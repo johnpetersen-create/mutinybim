@@ -679,9 +679,227 @@ export function nearCommandNames(guess: string, limit = 6): readonly string[] {
   return [...new Set([...(exact ? [exact] : []), ...spelled, ...searchCommands(typed, limit).map((c) => c.type)])].slice(0, limit);
 }
 
+/** Every recipe the kit serves, including kernel-generated recipes for active connector endTypes and service kinds. */
+export function allKitRecipes(): readonly KitRecipe[] {
+  return [...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()];
+}
+
+const NAMESPACE_TOPIC_STOP = new Set([
+  "kit", "script", "mutiny", "model", "element", "elements", "read", "create",
+  "update", "list", "get", "set", "check", "checks", "bim", "project", "add",
+  "new", "edit", "run", "apply", "data", "info", "query", "find", "by", "all",
+  "from", "to", "for", "of", "in", "on", "with", "and", "or", "the", "a", "an",
+]);
+
+function topicStem(word: string): string {
+  if (word.endsWith("ies") && word.length > 4) return `${word.slice(0, -3)}y`;
+  if (word.endsWith("ches") || word.endsWith("shes") || word.endsWith("xes")) return word.slice(0, -2);
+  if (word.endsWith("s") && !word.endsWith("ss") && word.length > 3) return word.slice(0, -1);
+  return word;
+}
+
+/** One kit namespace summarized automatically from `KIT_ENTRIES` — zero manual sync required when functions are added. */
+export interface KitNamespaceSummary {
+  readonly namespace: string;
+  readonly count: number;
+  readonly names: readonly string[];
+  readonly topics: readonly string[];
+}
+
+/**
+ * Dynamic catalog of every kit namespace derived directly from `KIT_ENTRIES`.
+ * Adding a function or namespace to `KIT_ENTRIES` updates this automatically,
+ * keeping top-level discovery O(namespaces) instead of O(all functions).
+ */
+export function kitNamespaceCatalog(maxTopics = 5): readonly KitNamespaceSummary[] {
+  const groups = new Map<string, KitEntry[]>();
+  for (const e of KIT_ENTRIES) {
+    const dot = e.name.indexOf(".");
+    const ns = dot < 0 ? "" : e.name.slice(0, dot);
+    const list = groups.get(ns) ?? [];
+    list.push(e);
+    groups.set(ns, list);
+  }
+  const out: KitNamespaceSummary[] = [];
+  for (const [namespace, entries] of groups.entries()) {
+    const names = entries.map((e) => (namespace ? e.name.slice(namespace.length + 1) : e.name));
+    if (!namespace) {
+      out.push({ namespace, count: entries.length, names, topics: [] });
+      continue;
+    }
+    const nsStem = topicStem(namespace.toLowerCase());
+    const df = new Map<string, { count: number; first: number; raw: string }>();
+    let ord = 0;
+    for (const e of entries) {
+      const seenInEntry = new Set<string>();
+      for (const rawTopic of e.topics) {
+        const clean = rawTopic.trim().toLowerCase();
+        if (!clean || clean.length > 22) continue;
+        const st = topicStem(clean);
+        const tokens = clean.split(/\s+/);
+        if (NAMESPACE_TOPIC_STOP.has(clean) || NAMESPACE_TOPIC_STOP.has(st)) continue;
+        if (st === nsStem || tokens.some((tok) => topicStem(tok) === nsStem)) continue;
+        if (seenInEntry.has(st)) continue;
+        seenInEntry.add(st);
+        const prev = df.get(st);
+        if (prev) prev.count += 1;
+        else df.set(st, { count: 1, first: ord++, raw: clean });
+      }
+    }
+    const topics = [...df.values()]
+      .sort((a, b) => b.count - a.count || a.raw.length - b.raw.length || a.first - b.first)
+      .slice(0, maxTopics)
+      .map((t) => t.raw);
+    out.push({ namespace, count: entries.length, names, topics });
+  }
+  return out;
+}
+
+/** Compact one-line summary for a namespace in the top-level reference index. */
+export function formatKitNamespaceLine(summary: KitNamespaceSummary): string {
+  if (!summary.namespace) return summary.names.join(",");
+  return summary.topics.length > 0
+    ? `${summary.namespace} (${summary.count}): ${summary.topics.join(", ")}`
+    : `${summary.namespace} (${summary.count}): ${summary.names.slice(0, 5).join(", ")}`;
+}
+
+/** Namespaces closest to a misspelled namespace guess. */
+export function nearNamespaceNames(guess: string, limit = 5): readonly string[] {
+  const namespaces = kitNamespaceCatalog().filter((n) => n.namespace).map((n) => n.namespace);
+  return spelledNear(guess, namespaces).slice(0, limit);
+}
+
+/** Above this many functions in a namespace response, omit full example/signature blobs until narrowed by `search` or `topic`. */
+export const COMPACT_NAMESPACE_THRESHOLD = 12;
+
+export interface KitNamespaceFunctionFull {
+  readonly name: string;
+  readonly signature: string;
+  readonly summary: string;
+  readonly example: string;
+}
+
+export interface KitNamespaceFunctionCompact {
+  readonly name: string;
+  readonly summary: string;
+}
+
+export interface KitNamespaceRecipeFull {
+  readonly name: string;
+  readonly task: string;
+  readonly summary: string;
+  readonly steps: readonly string[];
+  readonly example: string;
+}
+
+export interface KitNamespaceRecipeCompact {
+  readonly name: string;
+  readonly task: string;
+  readonly summary: string;
+}
+
+export interface KitNamespaceQueryResult {
+  readonly namespace: string;
+  readonly total: number;
+  readonly compact: boolean;
+  readonly search?: string;
+  readonly functions: readonly (KitNamespaceFunctionFull | KitNamespaceFunctionCompact)[];
+  readonly recipes?: readonly (KitNamespaceRecipeFull | KitNamespaceRecipeCompact)[];
+  readonly read_more?: string;
+}
+
+/**
+ * Progressive-disclosure lookup for a kit namespace, with optional `search` filter.
+ * Small namespaces (<= 12 matches) return full signatures and worked examples;
+ * large namespaces return a compact `name + summary + read` catalog so one call
+ * never dumps hundreds of kilobytes of code examples into agent context.
+ */
+export function queryKitNamespace(namespace: string, search?: string): KitNamespaceQueryResult | null {
+  const wanted = namespace.trim().toLowerCase();
+  const catalogEntry = kitNamespaceCatalog().find((n) => n.namespace.toLowerCase() === wanted && n.namespace !== "");
+  if (!catalogEntry) return null;
+  const canonical = catalogEntry.namespace;
+  const prefix = `${canonical.toLowerCase()}.`;
+  const allFns = KIT_ENTRIES.filter((e) => e.name.toLowerCase().startsWith(prefix));
+  const allRecipes = allKitRecipes().filter((r) => r.uses.some((u) => u.toLowerCase().startsWith(prefix)));
+
+  const q = search ? words(search) : [];
+  const phrase = search ? normalizeSearchPhrase(search) : "";
+  const matchedFns = q.length > 0
+    ? allFns
+        .map((e) => {
+          const options = kitOptions(e);
+          const s = score(q, phrase, [
+            { text: e.topics.join(" "), weight: 3 },
+            { text: e.name, weight: 3 },
+            { text: e.summary, weight: 2 },
+            { text: options.join(" "), weight: 2 },
+          ]);
+          return { entry: e, score: s };
+        })
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name))
+        .map((x) => x.entry)
+    : allFns;
+
+  const matchedRecipes = q.length > 0
+    ? allRecipes
+        .map((r) => ({
+          recipe: r,
+          score: score(q, phrase, [
+            { text: r.topics.join(" "), weight: 4 },
+            { text: r.task, weight: 4 },
+            { text: r.name, weight: 3 },
+            { text: r.summary, weight: 1 },
+          ]),
+        }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || a.recipe.name.localeCompare(b.recipe.name))
+        .map((x) => x.recipe)
+    : allRecipes;
+
+  const compact = matchedFns.length > COMPACT_NAMESPACE_THRESHOLD;
+  const functions = compact
+    ? matchedFns.map((e): KitNamespaceFunctionCompact => ({
+        name: e.name,
+        summary: e.summary,
+      }))
+    : matchedFns.map((e): KitNamespaceFunctionFull => ({
+        name: e.name,
+        signature: e.signature,
+        summary: e.summary,
+        example: e.example,
+      }));
+  const recipes = matchedRecipes.length > 0
+    ? compact
+      ? matchedRecipes.map((r): KitNamespaceRecipeCompact => ({
+          name: r.name,
+          task: r.task,
+          summary: r.summary,
+        }))
+      : matchedRecipes.map((r): KitNamespaceRecipeFull => ({
+          name: r.name,
+          task: r.task,
+          summary: r.summary,
+          steps: r.steps,
+          example: r.example,
+        }))
+    : undefined;
+
+  return {
+    namespace: canonical,
+    total: allFns.length,
+    compact,
+    ...(search?.trim() ? { search: search.trim() } : {}),
+    functions,
+    ...(recipes ? { recipes } : {}),
+    ...(compact ? { read_more: `Pass { namespace: "${canonical}", search: "<keyword>" } or { topic: "<name>" } for full signatures and worked examples.` } : {}),
+  };
+}
+
 /** The functions and recipes a guessed topic name most likely meant, best first: a near spelling, then a search on its words. */
 export function nearTopicNames(guess: string, limit = 5): readonly string[] {
-  const names = [...KIT_ENTRIES.map((e) => e.name), ...[...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()].map((r) => r.name)];
+  const names = [...KIT_ENTRIES.map((e) => e.name), ...allKitRecipes().map((r) => r.name)];
   const searched = searchReference(guess, limit + 3)
     .filter((h) => h.kind === "function" || h.kind === "recipe")
     .map((h) => h.name);
@@ -712,7 +930,7 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
   const nsPrefix = namespacePrefixOf(query);
   if (q.length === 0 && !nsPrefix) return [];
   const hits: { hit: ReferenceHit; score: number }[] = [];
-  const recipes = [...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()];
+  const recipes = allKitRecipes();
   for (const r of recipes) {
     const s = score(q, phrase, [{ text: r.topics.join(" "), weight: 4 }, { text: r.task, weight: 4 }, { text: r.name, weight: 3 }, { text: r.summary, weight: 1 }]);
     if (s > 0) hits.push({ hit: { kind: "recipe", name: r.name, task: r.task, summary: r.summary, steps: r.steps, uses: r.uses, example: r.example }, score: s + 1 });
@@ -3033,7 +3251,7 @@ export function referenceMarkdown(): string {
     "## Recipes",
     "",
   ];
-  for (const r of [...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()]) out.push(`### ${r.name}`, "", r.summary, "", ...r.steps.map((s, i) => `${i + 1}. ${s}`), "", `Uses: ${r.uses.map((u) => `\`${u}\``).join(", ")}`, "");
+  for (const r of allKitRecipes()) out.push(`### ${r.name}`, "", r.summary, "", ...r.steps.map((s, i) => `${i + 1}. ${s}`), "", `Uses: ${r.uses.map((u) => `\`${u}\``).join(", ")}`, "");
   out.push("## Kit functions", "");
   for (const e of KIT_ENTRIES) out.push(`### \`${e.name}\``, "", e.summary, "", "```ts", e.signature, "```", "", "```ts", e.example.trimEnd(), "```", "");
   out.push("## Commands (`ctx.edit`)", "");

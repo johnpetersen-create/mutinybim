@@ -13,24 +13,27 @@ import {
   ScriptOutputError,
   KIT_ENTRIES,
   KIT_EXAMPLES,
-  KIT_RECIPES,
   RECIPE_PACKS,
   RECIPE_STAGES,
+  allKitRecipes,
   kitExample,
   analyzeScriptOutputImpacts,
   checkScriptOutput,
   checkScriptSource,
   commandFields,
   commandNamed,
-  connectorEndTypesRecipe,
   evaluateClashReport,
   evaluateSelfClashes,
+  formatKitNamespaceLine,
+  kitNamespaceCatalog,
   kitUseWarnings,
   lintScript,
   nearCommandNames,
+  nearNamespaceNames,
   nearTopicNames,
   parseScriptOutput,
   partTypeItemsFromRun,
+  queryKitNamespace,
   readsWarnings,
   recipesForStage,
   runFailureWords,
@@ -983,33 +986,9 @@ function sliceSummary(slice: ModelSlice) {
   return { revision: slice.revision, elements: elementCount(slice.elements), kinds, selection: slice.selection.length, add_ons: (slice.addOns ?? []).map((a) => a.id) };
 }
 
-/** The kit's functions by namespace, one line each ("routes: along, branch, …"), so a prefix is sent once. */
-function kitByNamespace(): string[] {
-  const groups = new Map<string, string[]>();
-  for (const e of KIT_ENTRIES) {
-    const dot = e.name.indexOf(".");
-    const ns = dot < 0 ? "" : e.name.slice(0, dot);
-    groups.set(ns, [...(groups.get(ns) ?? []), dot < 0 ? e.name : e.name.slice(dot + 1)]);
-  }
-  // Comma-only joins: the index has a size budget, and every kit name is listed here.
-  return [...groups.entries()].map(([ns, names]) => (ns ? `${ns}: ${braceSubNames(names).join(",")}` : names.join(",")));
-}
-
-/** "decisions.why,decisions.record" -> "decisions.{why,record}", at the first name's place: the same names in fewer characters. */
-function braceSubNames(names: readonly string[]): string[] {
-  const subs = new Map<string, string[]>();
-  for (const name of names) {
-    const dot = name.indexOf(".");
-    if (dot > 0) subs.set(name.slice(0, dot), [...(subs.get(name.slice(0, dot)) ?? []), name.slice(dot + 1)]);
-  }
-  const out: string[] = [];
-  for (const name of names) {
-    const dot = name.indexOf(".");
-    const tails = dot > 0 ? subs.get(name.slice(0, dot)) ?? [] : [];
-    if (tails.length < 2) out.push(name);
-    else if (tails[0] === name.slice(dot + 1)) out.push(`${name.slice(0, dot)}.{${tails.join(",")}}`);
-  }
-  return out;
+/** Compact one-line namespace summaries derived dynamically from `KIT_ENTRIES` — O(namespaces), never O(all functions). */
+function kitIndexLines(): string[] {
+  return kitNamespaceCatalog().map(formatKitNamespaceLine);
 }
 
 const KEPT_HOURS = Math.round(KEPT_SCRIPT_KEEP_MS / 3_600_000);
@@ -1047,8 +1026,7 @@ const SENDING_WORDS = ["script id", "script_id", "replace", "replacement", "patc
 function referenceTopic(name: string) {
   const key = name.trim().toLowerCase();
   if (key === SENDING_SCRIPTS.name.toLowerCase()) return SENDING_SCRIPTS;
-  const endTypes = connectorEndTypesRecipe();
-  const recipe = [...KIT_RECIPES, endTypes].find((r) => r.name.toLowerCase() === key || r.task.toLowerCase() === key);
+  const recipe = allKitRecipes().find((r) => r.name.toLowerCase() === key || r.task.toLowerCase() === key);
   if (recipe) return { kind: "recipe", name: recipe.name, task: recipe.task, summary: recipe.summary, steps: recipe.steps, uses: recipe.uses, example: recipe.example };
   const entry = KIT_ENTRIES.find((e) => e.name.toLowerCase() === key);
   return entry ? { kind: "function", name: entry.name, summary: entry.summary, signature: entry.signature, example: entry.example } : null;
@@ -1105,14 +1083,14 @@ function stageAnswer(stage: RecipeStage, search: string | undefined, targetPacks
 
 const referenceIndex = (keepsScripts: boolean) => ({
   start_here: 'bim_script_reference({example:"<name>"})',
-  // "name: title", one string each: the same facts as objects, in fewer tokens (the index has a size budget).
-  examples: KIT_EXAMPLES.map((x) => `${x.name}: ${x.title}`),
+  // Keep the lookup name and omit the title only when it repeats the name.
+  examples: KIT_EXAMPLES.map(({ name, title }) => (name.replaceAll("-", " ").toLowerCase() === title.toLowerCase() ? name : `${name}: ${title}`)),
   workflow: "bim_check_output->bim_run_script->bim_apply_output",
   ...(keepsScripts ? { send_once: `script_id:{id}|{id,replace:[{old,new}]}; topic:"${SENDING_SCRIPTS.name}"` } : {}),
-  read_more: "stage|namespace|search|topic|command|example",
+  read_more: "stage|namespace(+search)|search|topic|command|example",
   module: '@permitzip/bim-script: export default defineScript({kind,reads,parameters,run})',
-  kit: kitByNamespace(),
-  tasks: Object.fromEntries([...KIT_RECIPES, connectorEndTypesRecipe()].map((r) => [r.task, r.name])),
+  kit: kitIndexLines(),
+  tasks: Object.fromEntries(allKitRecipes().map((r) => [r.task, r.name])),
   rules: {
     levels: "Level IDs: ctx.model.levels()",
     parts: "Define: parts.part + ctx.parts.define; place: equipment.place",
@@ -1166,7 +1144,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
       title: "Script kit reference",
       annotations: READ_ONLY_TOOL,
       description:
-        "Read once before writing a script. No args: index. stage: recipes. search/topic/example/command: lookup. library: saved scripts. script_id: inspect.",
+        "Read once before writing a script. No args: index. stage: recipes. namespace(+search)/search/topic/example/command: lookup. library: saved scripts. script_id: inspect.",
       inputSchema: {
         example: z.string().min(1).max(80).optional(),
         namespace: z.string().min(1).max(60).optional(),
@@ -1268,35 +1246,20 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           return json(found);
         }
         if (args.namespace) {
-          const ns = args.namespace.trim().toLowerCase();
-          const prefix = `${ns}.`;
-          const functions = KIT_ENTRIES.filter((e) => e.name.toLowerCase().startsWith(prefix)).map((e) => ({
-            name: e.name,
-            signature: e.signature,
-            summary: e.summary,
-            example: e.example,
-          }));
-          const recipes = KIT_RECIPES.filter((r) => r.uses.some((u) => u.toLowerCase().startsWith(prefix))).map((r) => ({
-            name: r.name,
-            task: r.task,
-            summary: r.summary,
-            steps: r.steps,
-            example: r.example,
-          }));
-          if (functions.length === 0) {
-            const namespaces = Object.keys(kitByNamespace());
+          const result = queryKitNamespace(args.namespace, args.search);
+          if (!result) {
+            const namespaces = kitNamespaceCatalog().filter((n) => n.namespace).map((n) => n.namespace);
+            const didYouMean = nearNamespaceNames(args.namespace, 5);
+            const hint = didYouMean.length ? ` Did you mean ${didYouMean.join(", ")}?` : "";
             return json({
               found: false,
               namespace: args.namespace,
               namespaces,
-              message: `No kit namespace "${args.namespace}". Available namespaces: ${namespaces.join(", ")}.`,
+              ...(didYouMean.length ? { did_you_mean: didYouMean } : {}),
+              message: `No kit namespace "${args.namespace}".${hint} Available namespaces: ${namespaces.join(", ")}.`,
             });
           }
-          return json({
-            namespace: ns,
-            functions,
-            ...(recipes.length > 0 ? { recipes } : {}),
-          });
+          return json(result);
         }
         if (args.search) {
           const hits = searchHits(args.search);
