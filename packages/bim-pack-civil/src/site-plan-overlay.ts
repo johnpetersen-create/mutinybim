@@ -15,7 +15,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { readFeatureLines, resolveFeatureLinePoints } from "./feature-lines";
 import { CIVIL_CLASS } from "./ids";
-import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
+import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, standardPlantCategory } from "./site-layout";
 import { evaluateSiteStatistics, isZoneOfCivilClass } from "./site-zoning";
 import { evaluateSweptPath } from "./swept-path";
 import { evaluateEscPlan } from "./esc";
@@ -892,15 +892,11 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
     // 2. Crisp botanical canopy fills & plant key callout tags (QR-1, AR-1, TG-1, IG-1, etc.)
     for (const p of elementsOfKind(ctx.model.elements, "part")) {
-      const isPlant =
-        p.classId === SITE_LAYOUT_CLASS.plant ||
-        p.typeId === "civil-tree-deciduous" ||
-        p.typeId === "civil-tree-evergreen" ||
-        p.typeId === "civil-shrub";
-      if (!isPlant) continue;
+      const typeCategory = standardPlantCategory(p.typeId);
+      if (p.classId !== SITE_LAYOUT_CLASS.plant && typeCategory === null) continue;
       if (!p.position) continue;
       const vals = (p.values ?? {}) as Record<string, unknown>;
-      const defaultCat = p.typeId === "civil-tree-evergreen" ? "evergreen_tree" : p.typeId === "civil-shrub" ? "shrub" : "shade_tree";
+      const defaultCat = typeCategory ?? "shade_tree";
       const cat = String(vals[SITE_LAYOUT_PARAM.plantCategory] ?? defaultCat);
       const isEvergreen = cat === "evergreen_tree";
       const isShrub = cat === "shrub";

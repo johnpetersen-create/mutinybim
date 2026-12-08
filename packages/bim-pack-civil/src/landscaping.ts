@@ -9,7 +9,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { defineCalc, type CalcOutput, type CalcValue, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { CIVIL_PACK_ID } from "./ids";
-import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
+import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, standardPlantCategory } from "./site-layout";
 import { isZoneOfCivilClass, pointInPolygon, polygonCentroid, polygonPerimeterFt, zoneOutlineOf } from "./site-zoning";
 
 import { type CivilCitation as Citation } from "./citations";
@@ -149,13 +149,7 @@ export function evaluateLandscaping(
   }
 
   // Plants & Plant Schedule aggregation (recognize both explicit civil.plant class and standard civil plant part types)
-  const plantParts = parts.filter(
-    (p) =>
-      p.classId === SITE_LAYOUT_CLASS.plant ||
-      p.typeId === "civil-tree-deciduous" ||
-      p.typeId === "civil-tree-evergreen" ||
-      p.typeId === "civil-shrub",
-  );
+  const plantParts = parts.filter((p) => p.classId === SITE_LAYOUT_CLASS.plant || standardPlantCategory(p.typeId) !== null);
   const grouped = new Map<
     string,
     {
@@ -179,8 +173,7 @@ export function evaluateLandscaping(
   for (const plant of plantParts) {
     const botanicalName = strVal(plant.values, SITE_LAYOUT_PARAM.botanicalName) ?? "Acer rubrum";
     const commonName = strVal(plant.values, SITE_LAYOUT_PARAM.commonName) ?? plant.mark ?? "Red Maple";
-    const defaultCategory =
-      plant.typeId === "civil-tree-evergreen" ? "evergreen_tree" : plant.typeId === "civil-shrub" ? "shrub" : "shade_tree";
+    const defaultCategory = standardPlantCategory(plant.typeId) ?? "shade_tree";
     const category = strVal(plant.values, SITE_LAYOUT_PARAM.plantCategory) ?? defaultCategory;
     const caliperIn = numVal(plant.values, SITE_LAYOUT_PARAM.plantCaliperIn);
     const heightFt = numVal(plant.values, SITE_LAYOUT_PARAM.plantHeightFt);

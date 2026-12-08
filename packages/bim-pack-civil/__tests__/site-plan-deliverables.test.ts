@@ -26,12 +26,15 @@ import {
   CIVIL_CLASS,
   CIVIL_PACK,
   CREATE_FEATURE_LINE,
+  DECIDUOUS_TREE_TYPE,
+  EVERGREEN_TREE_TYPE,
   NON_GRADING_FEATURE_LINE_ROLES,
   SITE_EASEMENT_SCHEDULE,
   SITE_LAYOUT_CLASS,
   SITE_LAYOUT_PARAM,
   SITE_PARKING_BAY_SCHEDULE,
   SITE_PLANT_SCHEDULE,
+  SHRUB_MASS_TYPE,
   evaluateEscPlan,
   evaluateLandscaping,
   evaluateSiteStatistics,
@@ -445,5 +448,28 @@ describe("Phase 3 (#318) Site Plan & Deliverables — Civil Pack", () => {
       model: m,
     });
     expect(calcRes.ok).toBe(true);
+  });
+
+  // Fails before the shrub type's own id was recognised: the counts looked for "civil-shrub", an id no part type is saved under.
+  test("A plant placed from the Civil tab is counted by its standard part type, with no plant class set on it", () => {
+    const m = runCmds(baseSiteModel(), [
+      {
+        type: "save_part_types",
+        types: [
+          { typeId: "civil-tree-deciduous", definition: DECIDUOUS_TREE_TYPE },
+          { typeId: "civil-tree-evergreen", definition: EVERGREEN_TREE_TYPE },
+          { typeId: "civil-shrub-mass", definition: SHRUB_MASS_TYPE },
+        ],
+      },
+      { type: "place_part", partId: "tool-tree", typeId: "civil-tree-deciduous", levelId: "L1", discipline: "civil", position: pt(20, 120), offsetMm: 0, rotationDeg: 0 },
+      { type: "place_part", partId: "tool-evergreen", typeId: "civil-tree-evergreen", levelId: "L1", discipline: "civil", position: pt(40, 120), offsetMm: 0, rotationDeg: 0 },
+      { type: "place_part", partId: "tool-shrub", typeId: "civil-shrub-mass", levelId: "L1", discipline: "civil", position: pt(60, 120), offsetMm: 0, rotationDeg: 0 },
+    ]);
+
+    const ls = evaluateLandscaping(m);
+    expect(ls.totalTrees).toBe(2);
+    expect(ls.totalShrubs).toBe(1);
+    expect(ls.plantSchedule.map((row) => row.category).sort()).toEqual(["evergreen_tree", "shade_tree", "shrub"]);
+    expect(ls.plantSchedule.find((row) => row.category === "shrub")?.elementIds).toEqual(["tool-shrub"]);
   });
 });

@@ -58,7 +58,7 @@ export function civilTab(c: CivilRibbon, select: RibbonGroup): RibbonTab {
     label: 'Storm & Utilities',
     commands: [
       cmd('route-utility', 'Utility pipe', Route, 'Route storm drainage (RCP), potable water (DI), fire main (NFPA 24), or gravity sanitary sewer (PVC SDR-35)', c.routePipe, ['storm', 'water', 'fire main', 'sanitary', 'sewer', 'pipe', 'utility']),
-      cmd('storm-inlet', 'Storm inlet', Grid2x2, 'Place a curb storm drain inlet structure on the site', c.placePart('civil-inlet-curb', 'storm inlet'), ['curb inlet', 'catch basin', 'storm']),
+      cmd('storm-inlet', 'Storm inlet', Grid2x2, 'Place a storm drain inlet structure on the site', c.placePart('civil-inlet-grate', 'storm inlet'), ['curb inlet', 'catch basin', 'storm']),
       cmd('storm-manhole', 'Storm manhole', CircleDot, 'Place a 48" precast storm drainage manhole', c.placePart('civil-manhole-48', 'storm manhole'), ['smh', 'manhole', 'storm']),
       cmd('fire-hydrant', 'Fire hydrant', Flame, 'Place a municipal fire hydrant on the fire protection loop', c.placePart('civil-fire-hydrant', 'fire hydrant'), ['hydrant', 'fire', 'nfpa 24']),
       cmd('water-meter-vault', 'Water meter vault', Gauge, 'Place a site water meter vault / 5 ft building point of connection', c.placePart('civil-water-meter-vault', 'water meter vault'), ['wmv', 'meter', 'water', 'poc']),
@@ -75,7 +75,7 @@ export function civilTab(c: CivilRibbon, select: RibbonGroup): RibbonTab {
       cmd('const-entrance', 'Const. entrance', HardHat, 'Place a Phase 1 stabilized construction entrance (CE) E&SC BMP', c.placePart('civil-esc-ce', 'stabilized construction entrance'), ['esc', 'ce', 'construction entrance', 'erosion']),
       cmd('inlet-protection', 'Inlet protection', ShieldAlert, 'Place a silt-sack storm inlet protection BMP (IP)', c.placePart('civil-esc-ip', 'inlet protection'), ['esc', 'ip', 'silt sack', 'erosion']),
       cmd('shade-tree', 'Shade tree', Trees, 'Place a deciduous shade tree (2.5" cal.) for parking/buffer landscaping', c.placePart('civil-tree-deciduous', 'shade tree'), ['tree', 'landscape', 'canopy']),
-      cmd('shrub', 'Shrub', Shrub, 'Place a foundation or island shrub (#3 container)', c.placePart('civil-shrub', 'shrub'), ['shrub', 'plant', 'landscape']),
+      cmd('shrub', 'Shrub', Shrub, 'Place a foundation or island shrub (#3 container)', c.placePart('civil-shrub-mass', 'shrub'), ['shrub', 'plant', 'landscape']),
       cmd('civil-catalog', 'All site parts', Landmark, 'Open the full part catalog to place any civil structure, E&SC BMP, or planting', c.browseCatalog, ['catalog', 'civil parts', 'site']),
     ],
   }

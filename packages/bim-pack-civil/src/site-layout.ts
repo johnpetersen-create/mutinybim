@@ -400,6 +400,27 @@ export const INLET_PROTECTION_TYPE: PartTypeDefinition = partTypeDefinitionSchem
   source: SITE_PART_SOURCE,
 });
 
+/**
+ * The ids the standard planting part types are saved in a model under: what
+ * the Civil tab's Shade tree and Shrub tools place, and what the plant
+ * schedule and the landscape plan recognise on a part with no plant class of
+ * its own. A stored id is never renamed.
+ */
+export const SITE_PLANT_TYPE_ID = {
+  deciduousTree: "civil-tree-deciduous",
+  evergreenTree: "civil-tree-evergreen",
+  shrub: "civil-shrub-mass",
+} as const;
+
+/** The plant category a standard planting part type stands for, or null for any other part type. */
+export function standardPlantCategory(typeId: string): "shade_tree" | "evergreen_tree" | "shrub" | null {
+  if (typeId === SITE_PLANT_TYPE_ID.deciduousTree) return "shade_tree";
+  if (typeId === SITE_PLANT_TYPE_ID.evergreenTree) return "evergreen_tree";
+  // "civil-shrub" is the id the counts looked for before they matched the shrub type's own; a model that saved a type under it still reads.
+  if (typeId === SITE_PLANT_TYPE_ID.shrub || typeId === "civil-shrub") return "shrub";
+  return null;
+}
+
 export const DECIDUOUS_TREE_TYPE: PartTypeDefinition = partTypeDefinitionSchema.parse({
   familyName: "Civil Landscaping",
   typeName: "Deciduous Shade Tree (2.5\" caliper, 20' Spread)",
