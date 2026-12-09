@@ -168,9 +168,13 @@ describe("explicit wall-to-roof attachments in default lint", () => {
     m.ok({ type: "create_element", kind: "architecture.roof", elementId: "roof", levelId: "L2", placement: { kind: "area", outline },
       values: { "architecture.roof_form": "gable", "architecture.slope_direction_deg": 0, "architecture.slope_rise": 0.1 } });
     addWall(m, "wall", 0, "structure");
-    // At the ridge x=1500 the roof is at 4550; the native wall between its saved stations is at 4400.
+    // Bound now, the wall peaks under the ridge (x=1500, 4550 above zero): nothing to report.
+    expect(element(m.head, "wall")).toMatchObject({ bodyProfile: [{ atMm: 0, topMm: 1400 }, { atMm: 1500, topMm: 1550 }, { atMm: 6000, topMm: 1100 }] });
+    expect(check(m.head)).toEqual([]);
+    // A top saved before the binder found an off-centre ridge (ends and middle only) is at 4400 there.
+    const stale = withStoredTop(m.head, [[0, 1400], [3000, 1400], [6000, 1100]]);
     for (const units of ["metric", "imperial"] as const) {
-      const model = { ...m.head, settings: { ...m.head.settings, unitSystem: units } };
+      const model = { ...stale, settings: { ...stale.settings, unitSystem: units } };
       const hit = expectOne(check(model), CLEARANCE);
       expect(hit.severity).toBe("warning");
       expect(hit.message).toContain(`${lengthText(150, units)} below`);

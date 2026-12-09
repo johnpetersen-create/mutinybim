@@ -98,6 +98,28 @@ describe("arch wall top and base bound to surfaces", () => {
     expect(wall(m, "e").height).toBe(4250);
   });
 
+  it("a wall under a gable roof whose ridge isn't over its middle gets its peak at the ridge, either way along it", () => {
+    const m = twoLevels("surface-bind-gable");
+    // 6 in 12 each way from a ridge on x = 3500 (the outline runs from x = -1000 to 8000), the eaves at Level 2.
+    const outline = [{ x: -1000, y: -500 }, { x: 8000, y: -500 }, { x: 8000, y: 1000 }, { x: -1000, y: 1000 }];
+    m.ok({ type: "create_element", elementId: "r", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline }, values: { "architecture.roof_form": "gable", "architecture.slope_rise": 0.5, "architecture.slope_direction_deg": 0 } });
+    // Its middle is at x = 3000, 500 mm short of the ridge.
+    m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } }, topSurface: { to: "roof", elementId: "r" } });
+    expect(wall(m, "w").bodyProfile).toEqual([
+      { atMm: 0, baseMm: 0, topMm: 4500 },
+      { atMm: 3500, baseMm: 0, topMm: 6250 },
+      { atMm: 6000, baseMm: 0, topMm: 5000 },
+    ]);
+    expect(wall(m, "w").height).toBe(6250);
+    // Drawn the other way and bound to whatever roof is over it: the same peak, 2500 mm from its start.
+    m.ok({ type: "create_element", elementId: "v", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 6000, y: 300 }, end: { x: 0, y: 300 } }, topSurface: { to: "roof" } });
+    expect(wall(m, "v").bodyProfile).toEqual([
+      { atMm: 0, baseMm: 0, topMm: 5000 },
+      { atMm: 2500, baseMm: 0, topMm: 6250 },
+      { atMm: 6000, baseMm: 0, topMm: 4500 },
+    ]);
+  });
+
   it("changing a roof re-sizes the walls under it (the edit hook reads any face row)", () => {
     const m = twoLevels("surface-bind-roof-edit");
     m.ok({ type: "create_element", elementId: "r", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline: FLOOR }, values: { "architecture.slope_rise": 0.25, "architecture.slope_direction_deg": 90 } });

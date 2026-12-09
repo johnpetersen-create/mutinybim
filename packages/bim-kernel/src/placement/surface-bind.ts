@@ -209,39 +209,42 @@ export function resolveBoundBody(model: ModelState, el: BimElement): BoundBody |
   if (typeof first === "string") return { ok: false, reason: first };
   const last = sample(length);
   if (typeof last === "string") return { ok: false, reason: last };
-  const samples: Sample[] = [first];
+  const found: Sample[] = [first];
   const isTerrainHit = (h: Hit): boolean => h.source.startsWith("terrain:");
-  // Halve a stretch whose two ends read different faces (or non-linear terrain) until the change is pinned down.
-  const refine = (a: Sample, b: Sample, depth: number): string | null => {
+  const sameSources = (a: Sample, b: Sample): boolean => a.base.source === b.base.source && a.top.source === b.top.source;
+  // Stretches under one element's face that still bend (a gable's ridge, a hip, a fold in terrain), pinned to a short pair.
+  const bent: Sample[] = [];
+  // Halve a stretch whose two ends read different faces, or whose middle is off the straight line between them (one
+  // element can have several faces: a gable roof is one roof), until the change is pinned down.
+  const refine = (a: Sample, b: Sample, depth: number, bends = false): string | null => {
     if (b.at - a.at <= SURFACE_STEP_MM || depth > 24) {
-      samples.push(b);
+      if (bends && sameSources(a, b)) bent.push(b);
+      found.push(b);
       return null;
     }
-    const sameSource = a.base.source === b.base.source && a.top.source === b.top.source;
+    const sameSource = sameSources(a, b);
     const terrain = isTerrainHit(a.base) || isTerrainHit(b.base) || isTerrainHit(a.top) || isTerrainHit(b.top);
-    if (sameSource && !terrain) {
-      samples.push(b);
-      return null;
-    }
     const mid = sample((a.at + b.at) / 2);
-    if (typeof mid === "string") return mid;
-    if (
-      sameSource &&
-      terrain &&
-      mid.base.source === a.base.source &&
-      mid.top.source === a.top.source &&
-      Math.abs(mid.base.z - (a.base.z + b.base.z) / 2) <= SAME_MM &&
-      Math.abs(mid.top.z - (a.top.z + b.top.z) / 2) <= SAME_MM
-    ) {
-      samples.push(b);
+    if (typeof mid === "string") {
+      // A gap in one face between two ends that read it (a hole in a slab) was never a reason to refuse.
+      if (sameSource && !terrain) {
+        found.push(b);
+        return null;
+      }
+      return mid;
+    }
+    const straight = Math.abs(mid.base.z - (a.base.z + b.base.z) / 2) <= SAME_MM && Math.abs(mid.top.z - (a.top.z + b.top.z) / 2) <= SAME_MM;
+    if (sameSource && sameSources(a, mid) && straight) {
+      found.push(b);
       return null;
     }
-    return refine(a, mid, depth + 1) ?? refine(mid, b, depth + 1);
+    return refine(a, mid, depth + 1, sameSource) ?? refine(mid, b, depth + 1, sameSource);
   };
   const middle = sample(length / 2);
   if (typeof middle === "string") return { ok: false, reason: middle };
   const failed = refine(first, middle, 0) ?? refine(middle, last, 0);
   if (failed) return { ok: false, reason: failed };
+  const samples = withBendsPlaced(found, new Set(bent));
 
   const stepped: WallBodyPoint[] = [];
   for (let i = 0; i < samples.length; i++) {
@@ -270,6 +273,44 @@ export function resolveBoundBody(model: ModelState, el: BimElement): BoundBody |
     profile: flat ? null : collinearDropped(stepped),
     sourceIds: [...ids].sort(),
   };
+}
+
+/**
+ * A bend found between two close samples (`ends`: the later of each pair) placed exactly: faces are planes, so the
+ * straight runs either side, continued, meet at the ridge or valley. A station goes in where they meet when that is
+ * between the pair; the other height (base, or top) is read along the pair.
+ */
+function withBendsPlaced(samples: readonly Sample[], ends: ReadonlySet<Sample>): Sample[] {
+  if (ends.size === 0) return [...samples];
+  const out: Sample[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    const b = samples[i] as Sample;
+    const a = samples[i - 1];
+    const before = samples[i - 2];
+    const after = samples[i + 1];
+    if (ends.has(b) && a && before && after) {
+      const meet = (z: (s: Sample) => number): { at: number; z: number } | null => {
+        const left = (z(a) - z(before)) / (a.at - before.at);
+        const right = (z(after) - z(b)) / (after.at - b.at);
+        if (!Number.isFinite(left) || !Number.isFinite(right) || Math.abs(left - right) < 1e-9) return null;
+        const at = (z(b) - z(a) + left * a.at - right * b.at) / (left - right);
+        return at > a.at && at < b.at ? { at, z: z(a) + left * (at - a.at) } : null;
+      };
+      const top = meet((s) => s.top.z);
+      const base = meet((s) => s.base.z);
+      const at = top?.at ?? base?.at;
+      if (at !== undefined) {
+        const t = (at - a.at) / (b.at - a.at);
+        out.push({
+          at,
+          base: { ...a.base, z: base && base.at === at ? base.z : lerp(a.base.z, b.base.z, t) },
+          top: { ...a.top, z: top ? top.z : lerp(a.top.z, b.top.z, t) },
+        });
+      }
+    }
+    out.push(b);
+  }
+  return out;
 }
 
 /** Profile points that sit on the straight line between their neighbours are dropped (a long run under one sloped roof is two points). */

@@ -3409,7 +3409,7 @@ export default defineScript({
 
 ## Wall-to-roof junctions
 
-Checks an uncovered span in plan and a 150 mm wall-top gap under a gable ridge with checks.clashReport({ types: ["junctions"] }), then verifies both repairs.
+Checks an uncovered span in plan with checks.clashReport({ types: ["junctions"] }) and verifies the repair, then shows a wall bound to a gable roof peaking under its off-centre ridge.
 
 Run it: `npm run example -- wall-junctions`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-junctions.ts`](../../packages/bim-script/examples/wall-junctions.ts).
 
@@ -3417,8 +3417,8 @@ Run it: `npm run example -- wall-junctions`, or paste it to an assistant connect
 /**
  * Checks two explicitly roof-bound walls with `checks.clashReport`.
  * A flat roof stops 8 ft short in plan. Extending it clears the coverage warning.
- * A gable roof covers its wall in plan, but the wall top falls 150 mm short at the
- * off-center ridge. Binding a wall segment to each side of the ridge clears that finding.
+ * A gable roof's ridge is 1500 mm along a wall, off its middle: bound to the roof, the
+ * wall top follows both slopes up to the ridge, so the clearance check finds nothing.
  *
  * Run locally with `npm run example -- wall-junctions`.
  */
@@ -3513,14 +3513,9 @@ export default defineScript({
     // Keep the gable separate from the flat-roof example. Kernel coordinates are in millimetres.
     const gableRoofId = "roof-gable";
     const gableWallId = "wall-gable";
-    const secondWallId = "wall-gable-east";
-    const ridgeMm = 1500;
-    const line = (fromMm: number, toMm: number) => ({
-      kind: "line" as const, start: { x: fromMm, y: 10000 }, end: { x: toMm, y: 10000 },
-    });
     const roofLevel = ctx.model.get(l2);
     if (roofLevel.kind !== "level") throw new Error("Expected the roof level.");
-    const bindToGable = { to: "roof", elementId: gableRoofId } as const;
+    // The ridge runs across the wall at x = 1500 mm, halfway across the roof (x -4000 to 7000), not over the wall's middle.
     ctx.edit({
       type: "create_element", kind: "architecture.roof", elementId: gableRoofId, levelId: l2,
       placement: { kind: "area", outline: [{ x: -4000, y: 9000 }, { x: 7000, y: 9000 },
@@ -3530,30 +3525,18 @@ export default defineScript({
     });
     ctx.edit({
       type: "create_element", kind: "wall", elementId: gableWallId, levelId: l1,
-      placement: line(0, 6000), size: { thicknessMm: 200 }, topSurface: bindToGable,
+      placement: { kind: "line", start: { x: 0, y: 10000 }, end: { x: 6000, y: 10000 } },
+      size: { thicknessMm: 200 }, topSurface: { to: "roof", elementId: gableRoofId },
     });
 
-    // The single wall's top reaches 4400 mm at the ridge. The roof underside there is 4550 mm.
-    ctx.report("Before binding each side of the ridge", checks.clashReport(ctx, {
+    // The wall's top rises to the ridge (4550 mm, 1500 mm along it) and falls to its east end: nothing to report.
+    const gableWall = ctx.model.get(gableWallId);
+    ctx.report("Wall top under the gable", gableWall.kind === "wall" ? gableWall.bodyProfile : null);
+    ctx.report("Off-centre gable ridge", checks.clashReport(ctx, {
       ids: [gableWallId], types: ["junctions"], detail: "full",
     }));
-
-    // Keep the same roof and wall footprint. Giving each segment an end under the ridge
-    // lets the wall binding follow both roof slopes through that point.
-    ctx.edit({
-      type: "set_element_placement", elementId: gableWallId,
-      placement: { ...line(0, ridgeMm), levelId: l1, startOffsetMm: 0, endOffsetMm: 0,
-        lateral: "center", vertical: "bottom", topSurface: bindToGable },
-    });
-    ctx.edit({
-      type: "create_element", kind: "wall", elementId: secondWallId, levelId: l1,
-      placement: line(ridgeMm, 6000), size: { thicknessMm: 200 }, topSurface: bindToGable,
-    });
-    ctx.report("After binding each side of the ridge", checks.clashReport(ctx, {
-      ids: [gableWallId, secondWallId], types: ["junctions"], detail: "full",
-    }));
     if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
-      ctx.note({ publicNote: "Demonstrated and verified repairs for roof coverage in plan and clearance at an off-center gable ridge." });
+      ctx.note({ publicNote: "Demonstrated and verified the repair for roof coverage in plan, and clearance at an off-center gable ridge." });
     }
     ctx.label("Wall-to-roof junction check and repair");
   },
