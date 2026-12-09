@@ -285,6 +285,14 @@ export class GeometryReader {
         out.unread ??= "a mesh";
         return;
       }
+      // Sets of faces, open or closed (Revit writes many door and window families this way): their corners, like a brep's.
+      case "IFCFACEBASEDSURFACEMODEL":
+      case "IFCSHELLBASEDSURFACEMODEL": {
+        const sets = e.args[0]?.kind === "list" ? e.args[0].items : [];
+        for (const set of sets) this.brepPoints(set, frame, out);
+        out.unread ??= "a mesh";
+        return;
+      }
       default:
         out.unread ??= `a ${e.type.replace(/^IFC/, "").toLowerCase()} shape`;
     }
