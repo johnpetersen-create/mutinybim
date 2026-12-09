@@ -1,4 +1,5 @@
 import { fromSI } from "@permitzip/bim-units";
+import { lengthText } from "../display-units";
 import { activeClassRegistry } from "../registry";
 import type { ObjectClass, Registry } from "../registry/types";
 import { fieldProviderRegistry } from "../fields/providers";
@@ -46,6 +47,8 @@ export interface PlanImportOptions {
 }
 
 const LEVEL_MATCH_MM = 50;
+/** A storey this far or more from the level it matched gets a report note: what stands on it sits off that level. */
+const LEVEL_OFFSET_NOTE_MM = 1;
 /** Group names a report note spells out before "and N more". */
 const GROUP_NAMES_SHOWN = 5;
 /** A group name longer than this is cut short in the note, so one name can't fill the report. */
@@ -169,6 +172,9 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       levels.find((l) => Math.abs(l.elevationMm - storey.elevationMm) <= LEVEL_MATCH_MM);
     if (match) {
       storeyLevel.set(storey.sourceId, match);
+      // Everything on the storey keeps the file's heights, so a level at another height puts that difference on all of it.
+      const off = storey.elevationMm - match.elevationMm;
+      if (Math.abs(off) >= LEVEL_OFFSET_NOTE_MM) notes.add(`Level "${match.name}" is at ${lengthText(match.elevationMm)} here but ${lengthText(storey.elevationMm)} in the file, so everything on it came in ${lengthText(Math.abs(off))} ${off > 0 ? "above" : "below"} the level, where the file has it; check the level's height`);
       continue;
     }
     let name = storey.name.trim() || `Level at ${Math.round(storey.elevationMm)} mm`;
