@@ -12,11 +12,16 @@ import { hostModel, IfcText } from "./i9-fixtures";
 
 const opts = { model: hostModel(), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Shell", disciplines: ["architecture"] };
 
-/** A 6000 x 200 x 3000 wall, cut by a half-space whose plane is level at `planeZ` (normal up) or upright at `planeX` (normal along the wall). */
-function cutWall(cut: { planeZ: number } | { planeX: number }, agreement: "T" | "F" = "T", bounded = true): string {
+/**
+ * A 6000 x 200 x 3000 wall, cut by a half-space whose plane is level at `planeZ` (normal up) or upright at `planeX`
+ * (normal along the wall). `scale`: the cut body sits in a mapped item scaled by it, drawn 1/scale as large so the wall
+ * is the same size; the plane is given in the item's own units. `door`: a door in the middle of the wall.
+ */
+function cutWall(cut: { planeZ: number } | { planeX: number }, agreement: "T" | "F" = "T", bounded = true, opts: { scale?: number; door?: boolean } = {}): string {
+  const k = opts.scale ?? 1;
   const t = IfcText.start("mm");
   t.storey("Level 1", 0);
-  const solid = t.extrude(t.rect(6000, 200, [3000, 0]), 3000);
+  const solid = t.extrude(t.rect(6000 / k, 200 / k, [3000 / k, 0]), 3000 / k);
   const position = "planeZ" in cut ? t.axis3([0, 0, cut.planeZ], [0, 0, 1], [1, 0, 0]) : t.axis3([cut.planeX, 0, 0], [1, 0, 0], [0, 1, 0]);
   const plane = t.add("IFCPLANE", `#${position}`);
   const boundary = t.add("IFCPOLYLINE", `(#${t.add("IFCCARTESIANPOINT", "(-10000.,-10000.)")},#${t.add("IFCCARTESIANPOINT", "(10000.,-10000.)")},#${t.add("IFCCARTESIANPOINT", "(10000.,10000.)")},#${t.add("IFCCARTESIANPOINT", "(-10000.,10000.)")},#${t.add("IFCCARTESIANPOINT", "(-10000.,-10000.)")})`);
@@ -24,11 +29,20 @@ function cutWall(cut: { planeZ: number } | { planeX: number }, agreement: "T" | 
     ? t.add("IFCPOLYGONALBOUNDEDHALFSPACE", `#${plane},.${agreement}.,#${t.axis3([0, 0, 0])},#${boundary}`)
     : t.add("IFCHALFSPACESOLID", `#${plane},.${agreement}.`);
   const clipped = t.add("IFCBOOLEANCLIPPINGRESULT", `.DIFFERENCE.,#${solid},#${half}`);
-  t.product("Level 1", "IFCWALL", "Wall A", [0, 0, 0], t.body([clipped], "Body", "Clipping"), ".STANDARD.", { axis: [1, 0, 0] });
+  let shape = t.body([clipped], "Body", "Clipping");
+  if (k !== 1) {
+    const rep = t.add("IFCSHAPEREPRESENTATION", `#${t.context},'Body','Clipping',(#${clipped})`);
+    const map = t.add("IFCREPRESENTATIONMAP", `#${t.axis3([0, 0, 0])},#${rep}`);
+    const operator = t.add("IFCCARTESIANTRANSFORMATIONOPERATOR3D", `$,$,#${t.pt(0, 0, 0)},${k.toFixed(3)},$`);
+    shape = t.body([t.add("IFCMAPPEDITEM", `#${map},#${operator}`)], "Body", "MappedRepresentation");
+  }
+  const wallId = t.product("Level 1", "IFCWALL", "Wall A", [0, 0, 0], shape, ".STANDARD.", { axis: [1, 0, 0] });
+  if (opts.door) t.door("Level 1", wallId, [0, 0], 3000, 900, 2100, "D1");
   return t.text();
 }
 
-const walls = (text: string) => importIfc(text, opts).report.classes.find((c) => c.classId === "arch.wall");
+const ofClass = (text: string, classId: string) => importIfc(text, opts).report.classes.find((c) => c.classId === classId);
+const walls = (text: string) => ofClass(text, "arch.wall");
 
 describe("a wall cut by a half-space", () => {
   it("converts when the cut's plane lies on its top face and removes nothing", () => {
@@ -47,6 +61,18 @@ describe("a wall cut by a half-space", () => {
 
   it("stays linked when the cut trims an end", () => {
     expect(walls(cutWall({ planeX: 5900 }, "F"))).toMatchObject({ converted: 0, linked: [{ reason: "its shape is cut by another shape", count: 1 }] });
+  });
+
+  it("brings in a door in a wall whose cut removes nothing", () => {
+    const text = cutWall({ planeZ: 3000 }, "F", true, { door: true });
+    expect(walls(text)).toMatchObject({ converted: 1, linked: [] });
+    expect(ofClass(text, "arch.door")).toMatchObject({ converted: 1, linked: [] });
+  });
+
+  it("keeps the 1 mm tolerance inside a scaled mapped item", () => {
+    // Scale 0.5: 3 item units under the top is 1.5 mm into the wall, a real cut; 1 unit is 0.5 mm, which removes nothing.
+    expect(walls(cutWall({ planeZ: 5997 }, "F", true, { scale: 0.5 }))).toMatchObject({ converted: 0, linked: [{ reason: "its shape is cut by another shape", count: 1 }] });
+    expect(walls(cutWall({ planeZ: 5999 }, "F", true, { scale: 0.5 }))).toMatchObject({ converted: 1, linked: [] });
   });
 
   it("reads the agreement flag: the same plane with the material below it removes the whole wall, so it stays linked", () => {
