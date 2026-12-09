@@ -4,7 +4,7 @@ import { wallBaseAtMm } from "../placement/surface-bind";
 import type { FieldDef } from "../registry/types";
 import { elementLevel } from "../surfaces/faces";
 import type { BimElement, ModelState, Opening } from "../types";
-import { rectangleAxis, verticalPrism } from "./shape";
+import { rectangleAxis, straightPieceAxis, verticalPrism } from "./shape";
 import type { ImportFieldCheck, ImportFieldProbe, ImportFieldValue, ImportProduct } from "./types";
 import { evidenceText } from "./object-evidence";
 
@@ -12,10 +12,12 @@ import { evidenceText } from "./object-evidence";
 export function wallFieldProbes(product: ImportProduct, fields: readonly FieldDef[]): ImportFieldProbe[] {
   const out: ImportFieldProbe[] = [];
   const [solid] = product.geometry.extrusions;
-  const prism = solid?.rectangle && !solid.outerBound ? verticalPrism(product.geometry) : null;
-  const thickness = prism ? rectangleAxis(prism.outline)?.thickness : undefined;
+  const prism = solid && !solid.outerBound ? verticalPrism(product.geometry) : null;
+  // A rectangular profile's short side; a footprint drawn as an outline (one with ends cut at an angle), the distance between its long sides.
+  const thickness = prism ? (solid?.rectangle ? rectangleAxis(prism.outline) : straightPieceAxis(prism.outline)?.axis)?.thickness : undefined;
   if (thickness !== undefined && Number.isFinite(thickness)) {
-    out.push({ kind: "wall-thickness", label: "Wall thickness", sourceField: "Short side of the IFC wall's rectangular profile in plan", sourceValue: lengthValue(thickness) });
+    const sourceField = solid?.rectangle ? "Short side of the IFC wall's rectangular profile in plan" : "Distance between the long sides of the IFC wall's footprint in plan";
+    out.push({ kind: "wall-thickness", label: "Wall thickness", sourceField, sourceValue: lengthValue(thickness) });
   }
   for (const field of fields) {
     if (out.length >= 5) break;

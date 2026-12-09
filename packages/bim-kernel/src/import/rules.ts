@@ -31,7 +31,7 @@ import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
-import { holedPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightSweep, verticalPrism } from "./shape";
+import { holedPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightPieceAxis, straightSweep, verticalPrism } from "./shape";
 import { OUTLINE_WITH_HOLES, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
 /**
@@ -90,9 +90,14 @@ function needLevel(ctx: ImportRuleContext, p: ImportProduct): Level | string {
  */
 const ON_DATUM_MM = 1;
 
-/** What `kernel.wall` read of a wall it brought in: the level it stands on (a door on another storey measures its sill from it). */
+/**
+ * What `kernel.wall` read of a wall it brought in: the level it stands on (a door on another storey measures its sill
+ * from it), and for a wall whose ends are cut at an angle its name and footprint, to compare with how it is drawn
+ * once every wall is in (`importedAngledWalls`).
+ */
 interface WallRead {
   readonly level: Level;
+  readonly angled?: { readonly label: string; readonly footprint: readonly Vec2[] };
 }
 
 /** Per plan (keyed on the plan's `joinedTo` closure, as the port maps are): source wall id -> what `kernel.wall` read of it. */
@@ -104,6 +109,13 @@ function rememberWall(scope: object, sourceId: string, read: WallRead): void {
   reads.set(sourceId, read);
 }
 
+/** The walls `kernel.wall` brought in with an end cut at an angle in the current plan: source id -> its name and the file's footprint. */
+export function importedAngledWalls(scope: object): ReadonlyMap<string, { readonly label: string; readonly footprint: readonly Vec2[] }> {
+  const out = new Map<string, { readonly label: string; readonly footprint: readonly Vec2[] }>();
+  for (const [sourceId, read] of wallReads.get(scope) ?? []) if (read.angled) out.set(sourceId, read.angled);
+  return out;
+}
+
 const wall: ImportRuleDef = {
   id: "kernel.wall",
   label: "Straight walls",
@@ -113,8 +125,12 @@ const wall: ImportRuleDef = {
     if (typeof level === "string") return fail(level);
     const prism = verticalPrism(p.geometry);
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
-    const axis = rectangleAxis(prism.outline);
-    if (!axis) return fail("its footprint isn't a rectangle (curved, tapered or angled ends)");
+    // A rectangle; or, read from its corners, a rectangle or a piece whose ends are cut at an angle (a mitred corner).
+    // An angled end isn't kept on the wall: the model draws it again where the wall meets its neighbour, and the plan
+    // says so when that doesn't come out as the file has it.
+    const piece = straightPieceAxis(prism.outline);
+    if (!piece) return fail("its footprint isn't one straight piece of one thickness (it is curved, tapered or stepped, or an end is cut sharper than 30 degrees)");
+    const { axis } = piece;
     const start = roundPlan(axis.start);
     const end = roundPlan(axis.end);
     // Where its bottom is when that isn't on its level, kept as a native wall keeps it: its line placement's two end
@@ -132,7 +148,7 @@ const wall: ImportRuleDef = {
         ? { placement: { kind: "line" as const, levelId: level.id, start, end, startOffsetMm: offsetMm, endOffsetMm: offsetMm, lateral: "center" as const, vertical: "bottom" as const } }
         : {}),
     };
-    rememberWall(ctx.joinedTo, p.sourceId, { level });
+    rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline } } : {}) });
     return { ok: true, records: [record] };
   },
 };

@@ -132,6 +132,115 @@ export function rectangleAxis(outline: readonly Vec2[]): PlanAxis | null {
   return ab >= bc ? { start: mid(a, d), end: mid(b, c), thickness: bc } : { start: mid(a, b), end: mid(d, c), thickness: ab };
 }
 
+/** A point is on a straight edge when it is this close to it, mm. */
+const ON_EDGE_MM = 0.5;
+/** Outlines with more corners than this aren't searched for points on a straight edge (the search is quadratic). */
+const ON_EDGE_MAX_POINTS = 64;
+
+/**
+ * The outline without the points that lie on a straight edge (where another piece touches a face, a file can add a
+ * point there), so a straight piece can be read from its corners. Each point dropped is within 0.5 mm of the edge
+ * that replaces it, measured against the outline as given, not against what is left after earlier drops: so the
+ * error never adds up, and a finely faceted curve keeps its facets. Not for rooms or floors, whose outlines keep
+ * such points. An outline of more than 64 points comes back as it is.
+ */
+export function withoutPointsOnEdges(outline: readonly Vec2[]): Vec2[] {
+  const n = outline.length;
+  if (n <= 3 || n > ON_EDGE_MAX_POINTS) return [...outline];
+  const keep = outline.map((_, i) => i);
+  /** Every point of the given outline from `from` round to `to` (both kept) is on the straight line between them. */
+  const straight = (from: number, to: number): boolean => {
+    const a = outline[from] as Vec2;
+    const b = outline[to] as Vec2;
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (l < 1e-9) return false;
+    for (let i = (from + 1) % n; i !== to; i = (i + 1) % n) {
+      const p = outline[i] as Vec2;
+      const off = Math.abs((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / l;
+      const along = ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / (l * l);
+      if (off > ON_EDGE_MM || along <= 0 || along >= 1) return false;
+    }
+    return true;
+  };
+  for (let changed = true; changed && keep.length > 3; ) {
+    changed = false;
+    for (let k = 0; k < keep.length && keep.length > 3; ) {
+      const prev = keep[(k + keep.length - 1) % keep.length] as number;
+      const next = keep[(k + 1) % keep.length] as number;
+      if (straight(prev, next)) {
+        keep.splice(k, 1);
+        changed = true;
+      } else k += 1;
+    }
+  }
+  return keep.map((i) => outline[i] as Vec2);
+}
+
+/** A straight piece's ends may be cut no sharper than this to its length, degrees. */
+const MIN_END_ANGLE_DEG = 30;
+/** The two long sides of a straight piece are parallel when they are the same distance apart at both ends to this, mm. */
+const PARALLEL_MM = 0.5;
+
+export interface AngledEndsAxis extends PlanAxis {
+  /** Each end's angle to the piece's length, start end first: 90 is square. */
+  readonly endAnglesDeg: readonly [number, number];
+}
+
+/**
+ * A four-corner footprint of one thickness whose ends may be cut at an angle (a corner mitred in the file): its
+ * centre line from the middle of one end edge to the middle of the other, and the distance between its two long
+ * sides. Null when no pair of opposite sides is parallel, when the piece isn't longer than it is thick, or when an
+ * end is cut sharper than 30 degrees to its length.
+ */
+export function angledEndsAxis(outline: readonly Vec2[]): AngledEndsAxis | null {
+  if (outline.length !== 4) return null;
+  const [a, b, c, d] = outline as [Vec2, Vec2, Vec2, Vec2];
+  const mid = (p: Vec2, q: Vec2): Vec2 => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+  // Long sides p0 → p1 and q0 → q1 (q runs the other way round); the end edges are q1 → p0 and p1 → q0.
+  const read = (p0: Vec2, p1: Vec2, q0: Vec2, q1: Vec2): (AngledEndsAxis & { readonly length: number }) | null => {
+    const ux = p1.x - p0.x;
+    const uy = p1.y - p0.y;
+    const lp = Math.hypot(ux, uy);
+    if (lp < 1 || Math.hypot(q1.x - q0.x, q1.y - q0.y) < 1) return null;
+    const away = (r: Vec2): number => ((r.x - p0.x) * uy - (r.y - p0.y) * ux) / lp;
+    const d0 = away(q0);
+    const d1 = away(q1);
+    if (Math.abs(d0 - d1) > PARALLEL_MM || Math.abs(d0) < 1) return null;
+    const start = mid(q1, p0);
+    const end = mid(p1, q0);
+    const length = Math.hypot(end.x - start.x, end.y - start.y);
+    const thickness = (Math.abs(d0) + Math.abs(d1)) / 2;
+    // Longer than thick, and running the way the long sides do (ends that cross over would turn it back).
+    if (length < thickness || ((end.x - start.x) * ux + (end.y - start.y) * uy) / (length * lp) < 0.999) return null;
+    const angle = (e0: Vec2, e1: Vec2): number => {
+      const cos = Math.abs((e1.x - e0.x) * ux + (e1.y - e0.y) * uy) / (Math.hypot(e1.x - e0.x, e1.y - e0.y) * lp);
+      return (Math.acos(Math.min(1, cos)) * 180) / Math.PI;
+    };
+    const endAnglesDeg: readonly [number, number] = [angle(q1, p0), angle(p1, q0)];
+    if (Math.min(...endAnglesDeg) < MIN_END_ANGLE_DEG) return null;
+    return { start, end, thickness, endAnglesDeg, length };
+  };
+  const ab = read(a, b, c, d);
+  const bc = read(b, c, d, a);
+  const best = ab && bc ? (ab.length >= bc.length ? ab : bc) : (ab ?? bc);
+  return best ? { start: best.start, end: best.end, thickness: best.thickness, endAnglesDeg: best.endAnglesDeg } : null;
+}
+
+/**
+ * A wall's footprint read as one straight piece of one thickness: a rectangle, or (after dropping points on a
+ * straight edge) a rectangle or a four-corner piece whose ends are cut at an angle. `outline` is the footprint as
+ * read; `angled` is set when an end isn't square. Null when it is none of these.
+ */
+export function straightPieceAxis(outline: readonly Vec2[]): { readonly axis: PlanAxis; readonly outline: readonly Vec2[]; readonly angled: boolean } | null {
+  const plain = rectangleAxis(outline);
+  if (plain) return { axis: plain, outline, angled: false };
+  const corners = withoutPointsOnEdges(outline);
+  const square = rectangleAxis(corners);
+  if (square) return { axis: square, outline: corners, angled: false };
+  const cut = angledEndsAxis(corners);
+  return cut ? { axis: cut, outline: corners, angled: true } : null;
+}
+
 /** Plan area of a closed outline, mm². */
 export function outlineArea(outline: readonly Vec2[]): number {
   let s = 0;

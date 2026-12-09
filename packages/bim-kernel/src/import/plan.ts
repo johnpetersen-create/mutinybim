@@ -1,5 +1,6 @@
 import { fromSI } from "@permitzip/bim-units";
 import { lengthText } from "../display-units";
+import { lineJoinsOf, type LineJoins } from "../joins/solve";
 import { activeClassRegistry } from "../registry";
 import type { ObjectClass, Registry } from "../registry/types";
 import { fieldProviderRegistry } from "../fields/providers";
@@ -7,12 +8,12 @@ import { withPackParameters } from "../fields/pack-parameters";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { elementsOfKind } from "../store";
 import { elementClass } from "../categories/element";
-import type { BimElement, ElementId, Level, ModelState, ParamValue } from "../types";
+import type { BimElement, ElementId, Level, ModelState, ParamValue, Vec2 } from "../types";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
 import { closeLinks } from "./links";
-import { importElementId, importedPartPortId, importedUnnamedValues } from "./rules";
+import { importElementId, importedAngledWalls, importedPartPortId, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
@@ -361,6 +362,20 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   }
   joinRuns({ source, record: planned, replace, converted: convertedRecord, joinedTo, level: levelFor, note, toleranceMm: opts.model.settings.connectorToleranceMm });
 
+  // A wall's end cut at an angle isn't kept on the wall: the model draws it again where the wall meets its neighbour.
+  // Once every wall is planned, say so for each such wall that won't be drawn as the file has it.
+  const angled = importedAngledWalls(joinedTo);
+  if (angled.size > 0) {
+    const elements: Record<string, BimElement> = { ...opts.model.elements };
+    for (const r of records) elements[r.id] = r;
+    for (const [sourceId, wall] of angled) {
+      const id = converted.get(sourceId);
+      const joins = id ? lineJoinsOf(elements, id) : null;
+      const text = joins ? angledEndNote(wall.label, wall.footprint, joins) : null;
+      if (text) note(text);
+    }
+  }
+
   // Groups, after every product: each asks for its class and that class's rule as a product does.
   const whyLeft = new Map<string, string>();
   let productOf: Map<string, ImportProduct> | null = null;
@@ -464,6 +479,31 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
   return { records, converted, report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+}
+
+/** How far a drawn corner may be from the file's before a wall's angled end is said not to come out as drawn, mm. */
+const ANGLED_END_MM = 1;
+
+/**
+ * The note for a wall whose ends are cut at an angle in the file when the model draws it more than 1 mm off that
+ * footprint (`joins` is how it is drawn once every wall is in), or null when it comes out as the file has it. An end
+ * with no wall meeting it on the same level is drawn square; one where other walls meet it too is drawn as they
+ * meet.
+ */
+function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoins): string | null {
+  const nearest = (p: Vec2, of: readonly Vec2[]) => Math.min(...of.map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
+  const [startLeft, endLeft, endRight, startRight] = joins.outline as [Vec2, Vec2, Vec2, Vec2];
+  const ends = [
+    { off: Math.max(nearest(startLeft, footprint), nearest(startRight, footprint)), style: joins.cleanups[0].style },
+    { off: Math.max(nearest(endLeft, footprint), nearest(endRight, footprint)), style: joins.cleanups[1].style },
+  ];
+  const back = Math.max(...footprint.map((p) => nearest(p, joins.outline)));
+  const worst = Math.max(back, ...ends.map((e) => e.off));
+  if (worst <= ANGLED_END_MM) return null;
+  const off = ends.filter((e) => e.off > ANGLED_END_MM);
+  const both = off.length === 2;
+  const why = [...new Set(off.map((e) => (e.style === "free" ? "no wall meeting it there came in on the same level, so that end is drawn square" : "the walls meeting it there don't make the file's corner")))];
+  return `${label}: the file cuts it at an angle where it meets another wall, but ${both ? "both ends are" : "one end is"} drawn up to ${lengthText(worst)} off the file's outline (${why.join("; ") || "its outline differs from the file's"}); check ${both ? "those corners" : "that corner"}`;
 }
 
 /**
