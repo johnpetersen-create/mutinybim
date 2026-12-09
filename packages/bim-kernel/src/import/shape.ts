@@ -103,15 +103,31 @@ export interface PlanAxis {
   readonly thickness: number;
 }
 
-/** A plan rectangle's centre line along its long side, or null when the outline isn't a rectangle. */
+/** A corner is square when the cosine between its sides is at most this (about half a degree). */
+const SQUARE_COS = 0.01;
+/** Opposite sides of a rectangle are the same length to this, mm (the figure two points are the same point to). */
+const SAME_LENGTH_MM = 0.5;
+
+/**
+ * A plan rectangle's centre line along its long side, or null when the outline isn't a rectangle: four corners, each
+ * square, and opposite sides the same length, so the answer doesn't hang on which corner the outline starts at (a
+ * tapered footprint is no rectangle from any of them).
+ */
 export function rectangleAxis(outline: readonly Vec2[]): PlanAxis | null {
   if (outline.length !== 4) return null;
   const [a, b, c, d] = outline;
   if (!a || !b || !c || !d) return null;
-  const ab = Math.hypot(b.x - a.x, b.y - a.y);
-  const bc = Math.hypot(c.x - b.x, c.y - b.y);
-  const dot = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y);
-  if (ab < 1 || bc < 1 || Math.abs(dot) / (ab * bc) > 0.01) return null;
+  const sides = [[a, b], [b, c], [c, d], [d, a]].map(([p, q]) => ({ x: (q as Vec2).x - (p as Vec2).x, y: (q as Vec2).y - (p as Vec2).y }));
+  const lengths = sides.map((s) => Math.hypot(s.x, s.y));
+  for (let i = 0; i < 4; i++) {
+    const s = sides[i] as Vec2;
+    const t = sides[(i + 1) % 4] as Vec2;
+    const ls = lengths[i] as number;
+    const lt = lengths[(i + 1) % 4] as number;
+    if (ls < 1 || Math.abs(s.x * t.x + s.y * t.y) / (ls * lt) > SQUARE_COS) return null;
+  }
+  const [ab, bc, cd, da] = lengths as [number, number, number, number];
+  if (Math.abs(ab - cd) > SAME_LENGTH_MM || Math.abs(bc - da) > SAME_LENGTH_MM) return null;
   const mid = (p: Vec2, q: Vec2): Vec2 => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
   return ab >= bc ? { start: mid(a, d), end: mid(b, c), thickness: bc } : { start: mid(a, b), end: mid(d, c), thickness: ab };
 }
