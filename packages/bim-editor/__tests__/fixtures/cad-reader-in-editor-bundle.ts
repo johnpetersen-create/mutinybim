@@ -10,17 +10,10 @@ import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { parseCadFile } from '@permitzip/bim-cad'
 import { EDITOR_MINIFY, PACKAGES_DIR, REPO_ROOT } from '../../demo/build'
+import { sampleFloorPlanDxf } from '../../demo/sample-dxf'
 
-/** An R12 DXF in inches: two lines, an arc and a label, the entities a minified bundle used to lose. */
-const DXF = [
-  '0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '9', '$INSUNITS', '70', '1', '0', 'ENDSEC',
-  '0', 'SECTION', '2', 'ENTITIES',
-  '0', 'LINE', '8', 'A-WALL', '10', '0', '20', '0', '30', '0', '11', '480', '21', '0', '31', '0',
-  '0', 'LINE', '8', 'A-WALL', '10', '480', '20', '0', '30', '0', '11', '480', '21', '360', '31', '0',
-  '0', 'ARC', '8', 'A-DOOR', '10', '200', '20', '0', '30', '0', '40', '36', '50', '0', '51', '90',
-  '0', 'TEXT', '8', 'A-ANNO-TEXT', '10', '70', '20', '100', '30', '0', '40', '12', '1', 'LIVING',
-  '0', 'ENDSEC', '0', 'EOF', '',
-].join('\n')
+/** The showcase's sample plan: lines, an arc and labels, the entities a minified bundle used to lose. */
+const DXF = sampleFloorPlanDxf()
 
 function summary(read: ReturnType<typeof parseCadFile>) {
   return {
@@ -52,7 +45,7 @@ async function main(): Promise<void> {
     const bytes = new TextEncoder().encode(DXF)
     const expected = summary(parseCadFile(bytes, { fileName: 'plan.dxf' }))
     const actual = summary(bundled.parseCadFile(bytes, { fileName: 'plan.dxf' }))
-    if (expected.segments < 3 || !expected.texts.includes('LIVING')) {
+    if (expected.segments !== 80 || expected.texts.length !== 5) {
       throw new Error(`the source reader itself misread the fixture: ${JSON.stringify(expected)}`)
     }
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {

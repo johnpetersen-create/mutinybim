@@ -13,6 +13,7 @@ import path from 'node:path'
 import { defaultOutDir, ensureEditorDemoBuilt, REPO_ROOT, PACKAGES_DIR, type BuildOptions, type BuildReport } from './build'
 import { MODEL_PATH } from './paths'
 import { SAMPLE_REFERENCE_FILE, SAMPLE_REFERENCE_HEIGHT, SAMPLE_REFERENCE_LINES, SAMPLE_REFERENCE_ROOT, SAMPLE_REFERENCE_WIDTH } from './quantity-reference'
+import { SAMPLE_DXF_NAME, sampleFloorPlanDxf } from './sample-dxf'
 
 async function buildQuantitySamplePdf() {
   const doc = await PDFDocument.create({ updateMetadata: false })
@@ -230,6 +231,7 @@ export function createEditorDemo(options: EditorDemoOptions): EditorDemo {
         imageUrl: `${SAMPLE_REFERENCE_ROOT}/preview.svg`, lineworkUrl: `${SAMPLE_REFERENCE_ROOT}/linework.json`,
       })
       else if (pathname === `${SAMPLE_REFERENCE_ROOT}/linework.json`) json(res, 200, { segments: SAMPLE_REFERENCE_LINES })
+      else if (pathname === `${SAMPLE_REFERENCE_ROOT}/${SAMPLE_DXF_NAME}`) send(res, 200, 'image/vnd.dxf', sampleFloorPlanDxf(), { 'content-disposition': `attachment; filename="${SAMPLE_DXF_NAME}"` })
       else return false
       return true
     }
