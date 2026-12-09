@@ -247,7 +247,8 @@ it.each([
   const deg = (value: number) => ({ kind: "angle", unit: "deg", value });
   const nativeAngle = turned ? 90 : 0;
   expect(row.openingGeometryChecks).toEqual([
-    expect.objectContaining({ label: "Bottom elevation", outcome: unreadGeometry ? "unread" : variant === "raised-bottom" ? "changed" : "preserved", sourceValue: unreadGeometry ? null : mm(variant === "raised-bottom" ? 75 : bottom), branchValue: mm(bottom) }),
+    // A door raised in the file keeps that height as its sill, so its bottom is preserved.
+    expect.objectContaining({ label: "Bottom elevation", outcome: unreadGeometry ? "unread" : "preserved", sourceValue: unreadGeometry ? null : mm(variant === "raised-bottom" ? 75 : bottom), branchValue: mm(variant === "raised-bottom" ? 75 : bottom) }),
     expect.objectContaining({ label: "Width axis in plan", outcome: axisUnread ? "unread" : variant === "rotated-body" ? "changed" : "preserved", sourceValue: axisUnread ? null : deg(variant === "rotated-body" ? 45 : nativeAngle), branchValue: deg(nativeAngle) }),
   ]);
 });

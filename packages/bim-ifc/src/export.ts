@@ -1210,7 +1210,10 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const line = hostEl ? hostLineOf(hostEl, els) : null;
       const v = hostVoidsOf(els, el.hostId).find((x) => x.elementId === el.id);
       const sill = v ? Math.min(...v.profile.map((q) => q.y)) : 0;
-      const hostBase = hostEl ? wallBaseAtMm(hostEl, el.offset) : 0;
+      // The host's base is measured from the host's level; the opening is placed in its own level's frame, which
+      // can be another storey (a door on Level 2 in a wall standing on Level 1). Move the base into that frame.
+      const frameZ = (levelId: string | null): number => (levelId ? (levelElevations.get(levelId) ?? 0) : 0);
+      const hostBase = hostEl ? wallBaseAtMm(hostEl, el.offset) + frameZ(placementLevelOf(hostEl)) - frameZ(placementLevelOf(el)) : 0;
       const angle = line ? (Math.atan2(line.end.y - line.start.y, line.end.x - line.start.x) * 180) / Math.PI : 0;
       const depth = line?.widthMm ?? 0;
       const placement = geo.placement(frame, geo.turned({ x: el.position.x, y: el.position.y, z: hostBase + sill }, angle));

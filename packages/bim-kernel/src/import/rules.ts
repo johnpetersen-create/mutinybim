@@ -25,6 +25,8 @@ import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
 import { PART_CATEGORIES, connectorSchema, type ParamDef, type PartCategory, type PartConnector, type PartTypeDefinition } from "../parts";
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { elementSolid } from "../drawing/solids";
+import { OPENING_SILL_KEY, OPENING_VOID_ROW } from "../hosting/rows";
+import { wallBaseAtMm } from "../placement/surface-bind";
 import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
@@ -81,6 +83,27 @@ function needLevel(ctx: ImportRuleContext, p: ImportProduct): Level | string {
   return ctx.level(p) ?? "it isn't on a storey this model has a level for";
 }
 
+/**
+ * A bottom this close to its datum (a wall's to its level, a door's to its wall's base) is on it. Levels are kept to
+ * 0.1 mm, so a storey whose height rounds (3054.35 mm) would otherwise put a 0.1 mm offset on every wall of that
+ * storey, and a 0.1 mm sill on every door in them.
+ */
+const ON_DATUM_MM = 1;
+
+/** What `kernel.wall` read of a wall it brought in: the level it stands on (a door on another storey measures its sill from it). */
+interface WallRead {
+  readonly level: Level;
+}
+
+/** Per plan (keyed on the plan's `joinedTo` closure, as the port maps are): source wall id -> what `kernel.wall` read of it. */
+const wallReads = new WeakMap<object, Map<string, WallRead>>();
+
+function rememberWall(scope: object, sourceId: string, read: WallRead): void {
+  let reads = wallReads.get(scope);
+  if (!reads) wallReads.set(scope, (reads = new Map()));
+  reads.set(sourceId, read);
+}
+
 const wall: ImportRuleDef = {
   id: "kernel.wall",
   label: "Straight walls",
@@ -92,15 +115,24 @@ const wall: ImportRuleDef = {
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
     const axis = rectangleAxis(prism.outline);
     if (!axis) return fail("its footprint isn't a rectangle (curved, tapered or angled ends)");
+    const start = roundPlan(axis.start);
+    const end = roundPlan(axis.end);
+    // Where its bottom is when that isn't on its level, kept as a native wall keeps it: its line placement's two end
+    // offsets. A wall standing on its level is written with no placement.
+    const offsetMm = steady(prism.bottom - level.elevationMm);
     const record: Wall = {
       ...base(ctx, p, level),
       kind: "wall",
-      start: roundPlan(axis.start),
-      end: roundPlan(axis.end),
+      start,
+      end,
       thickness: round(axis.thickness),
       height: round(prism.top - prism.bottom),
       wallType: typeNameOf(p, "Imported wall"),
+      ...(Math.abs(offsetMm) >= ON_DATUM_MM
+        ? { placement: { kind: "line" as const, levelId: level.id, start, end, startOffsetMm: offsetMm, endOffsetMm: offsetMm, lateral: "center" as const, vertical: "bottom" as const } }
+        : {}),
     };
+    rememberWall(ctx.joinedTo, p.sourceId, { level });
     return { ok: true, records: [record] };
   },
 };
@@ -358,7 +390,7 @@ const opening: ImportRuleDef = {
     const height = p.overall.height ?? b.max.z - b.min.z;
     if (!(width > 0) || !(height > 0)) return fail("its size couldn't be read");
     if (offset - width / 2 < -1 || offset + width / 2 > length + 1) return fail("it doesn't fit on the wall it is in");
-    const record: Opening = {
+    const plain: Opening = {
       ...base(ctx, p, level),
       kind: "opening",
       openingType,
@@ -370,9 +402,44 @@ const opening: ImportRuleDef = {
       // Derived from the host and offset on the edit.
       position: roundPlan({ x: host.start.x + (dx / length) * offset, y: host.start.y + (dy / length) * offset }),
     };
-    return { ok: true, records: [record] };
+    const sill = sillFromFile(p, ctx, b.min.z, host, level, plain);
+    return { ok: true, records: [sill === null ? plain : { ...plain, values: { ...plain.values, [OPENING_SILL_KEY]: sill } }] };
   },
 };
+
+/**
+ * The level a converted host wall stands on: the one `kernel.wall` read for it, else the opening's own when the wall
+ * is on it (a wall another rule brought in), else null.
+ */
+function hostLevel(ctx: ImportRuleContext, hostSourceId: string, host: Wall, own: Level): Level | null {
+  const read = wallReads.get(ctx.joinedTo)?.get(hostSourceId);
+  if (read) return read.level;
+  const onOwn = host.placement && "levelId" in host.placement ? host.placement.levelId === own.id : host.partition?.level === own.name;
+  return onOwn ? own : null;
+}
+
+/**
+ * The sill to write on an opening, from where its bottom is in the file: its height above the base of the wall it
+ * is in, as the model draws it (`hosting/rows.ts`) and as the linked copy for loads measures it. Null when the
+ * record already draws it there (a door on its wall's base, a window at the default), so such an opening comes in
+ * as the same record as before. An opening that starts below its wall's base is put on the base, with a note: a
+ * sill is 0 or more. An opening whose head ends above its wall's top keeps the file's sill; the model allows it.
+ */
+function sillFromFile(p: ImportProduct, ctx: ImportRuleContext, bottomMm: number, host: Wall, own: Level, plain: Opening): number | null {
+  const label = p.tag?.trim() || p.name?.trim() || p.sourceId;
+  const floor = p.hostId ? hostLevel(ctx, p.hostId, host, own) : null;
+  if (!floor) {
+    ctx.note(`${label}: the wall it is in stands on another level, so it was brought in at its usual height in that wall, not the file's; check it`);
+    return null;
+  }
+  const raw = steady(bottomMm - (floor.elevationMm + wallBaseAtMm(host, plain.offset)));
+  if (raw <= -ON_DATUM_MM) ctx.note(`${label}: it starts ${lengthText(-raw)} below the bottom of the wall it is in, so it was brought in standing on the wall's base`);
+  const drawn = OPENING_VOID_ROW.voidOf(plain, host, { [host.id]: host })?.profile.reduce((lo, q) => Math.min(lo, q.y), Infinity);
+  const sill = Math.max(0, raw) + 0;
+  // A sill on the base, by float noise, is the base: the same band as a wall's bottom on its level.
+  if (drawn === 0 && sill < ON_DATUM_MM) return null;
+  return sill === drawn ? null : sill;
+}
 
 function isRunDomain(v: unknown): v is RunDomain {
   return typeof v === "string" && (RUN_DOMAINS as readonly string[]).includes(v);
