@@ -128,11 +128,19 @@ function PartRow({
         )
       ) : null}
       {mine && !declining ? (
-        <div className="flex gap-2">
-          <Button size="sm" disabled={busy} onClick={() => void onDecide('approved')} data-testid="merge-approve">
-            Approve
-          </Button>
-          <AssuranceButton size="sm" offer={signing} busy={busy} onSecure={(a) => void onDecide('approved', undefined, a)} action="Approve" testId="merge-approve-signed" />
+        <div className="flex flex-wrap items-center gap-2">
+          {mine.state === 'approved' ? (
+            <Badge variant="secondary" data-testid="merge-approved-by-you">
+              Approved by you
+            </Badge>
+          ) : (
+            <>
+              <Button size="sm" disabled={busy} onClick={() => void onDecide('approved')} data-testid="merge-approve">
+                Approve
+              </Button>
+              <AssuranceButton size="sm" offer={signing} busy={busy} onSecure={(a) => void onDecide('approved', undefined, a)} action="Approve" testId="merge-approve-signed" />
+            </>
+          )}
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setDeclining(true)} data-testid="merge-decline">
             Decline…
           </Button>

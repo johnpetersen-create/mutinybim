@@ -19,13 +19,13 @@ const IN = 25.4;
 const FT = 304.8;
 
 /** Pipe systems whose vertical runs are stacks. */
-export const STACK_SYSTEM_KINDS = ["sanitary", "vent", "storm"] as const;
+export const STACK_SYSTEM_KINDS = ["sanitary", "vent", "storm", "condensate"] as const;
 const STACK_KINDS: ReadonlySet<string> = new Set(STACK_SYSTEM_KINDS);
 
 /** A drawn run that never crosses a floor counts as a stack once it rises this far (one storey; a fixture drop doesn't). */
 export const STACK_MIN_RISE_MM = 8 * FT;
 
-const SYSTEM_LETTER: Readonly<Record<(typeof STACK_SYSTEM_KINDS)[number], string>> = { sanitary: "S", vent: "V", storm: "ST" };
+const SYSTEM_LETTER: Readonly<Record<(typeof STACK_SYSTEM_KINDS)[number], string>> = { sanitary: "S", vent: "V", storm: "ST", condensate: "CD" };
 
 export const stackFilter: VerticalRunFilter = (elements, seg) => {
   if (seg.domain !== "pipe") return false;
@@ -294,7 +294,7 @@ export function stacksOf(elements: Elements, index: VerticalRunIndex = stackRunI
     const chain = index.byMember.get(r.pipeId) ?? null;
     if (!chain) {
       const el = elements[r.pipeId];
-      lost.push({ record: r, reason: el ? `Stack ${r.number}'s pipe is no longer vertical sanitary, vent or storm pipe; pick its pipe again` : `Stack ${r.number}'s pipe was deleted or redrawn; pick its pipe again` });
+      lost.push({ record: r, reason: el ? `Stack ${r.number}'s pipe is no longer vertical sanitary, vent, storm, or condensate pipe; pick its pipe again` : `Stack ${r.number}'s pipe was deleted or redrawn; pick its pipe again` });
     }
   }
   for (const chain of index.chains) {

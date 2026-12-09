@@ -760,6 +760,14 @@ function buildShowcase(modelId: string): ModelState {
     wall("wall-gap-east", "L1", 6000, 17000, 6000, 20750, 150, H1, "type-wall-interior"),
     wall("wall-gap-north", "L1", 6000, 21000, 0, 21000, 150, H1, "type-wall-interior"),
     wall("wall-gap-west", "L1", 0, 21000, 0, 17000, 150, H1, "type-wall-interior"),
+    // Isolated fixture for changing a wall's type (A-103, "Type swap"). Both
+    // walls are drawn with the starter 4 7/8" partition; the second is then
+    // retyped to the starter 8" CMU and takes its 7 5/8" thickness and name.
+    ...(["type-swap-partition", "type-swap-cmu"] as const).map((elementId, i): Command => ({
+      type: "create_element", elementId, levelId: "L1", kind: "wall", typeId: "architecture.type.interior_partition",
+      placement: { kind: "line", start: pt(-22000, 17500 + i * 1500), end: pt(-18000, 17500 + i * 1500) }, size: { heightMm: H1 },
+    })),
+    { type: "set_element_type", elementIds: ["type-swap-cmu"], typeId: "architecture.type.exterior_cmu_8" },
     // Commercial toilet privacy partitions in Restroom 102
     wall("w-l1-stall-1", "L1", 5.75 * FT, Y_WET + 4 * IN, 5.75 * FT, 26.0 * FT, STALL_T, Math.round(6 * FT), "type-wall-stall"),
     wall("w-l1-stall-2", "L1", 9.25 * FT, Y_WET + 4 * IN, 9.25 * FT, 26.0 * FT, STALL_T, Math.round(6 * FT), "type-wall-stall"),
@@ -2740,6 +2748,7 @@ function buildShowcase(modelId: string): ModelState {
     // ---- Architectural Views & Sheets (A-101 .. A-302) ----
     { type: "create_view", viewId: "view-plan-l1", name: "Level 1 — Floor Plan", viewType: "floor_plan", crop: { min: pt(-11 * FT, -11 * FT), max: pt(W_ALL + 11 * FT, D_ALL + 11 * FT) }, props: { level: "Level 1", scale: 48, viewTemplateId: "vt-arch-plan" } },
     { type: "create_view", viewId: "view-bulk-group-review", name: "Group assignment review", viewType: "floor_plan", crop: { min: pt(3100, 24800), max: pt(9100, 30000) }, props: { level: "Level 1", scale: 24, viewTemplateId: "vt-arch-plan" } },
+    { type: "create_view", viewId: "view-type-swap", name: "Type swap: partition to 8 in CMU", viewType: "floor_plan", crop: { min: pt(-22600, 16900), max: pt(-17400, 19600) }, props: { level: "Level 1", scale: 48, viewTemplateId: "vt-arch-plan" } },
     { type: "create_view", viewId: "view-wall-gap", name: "Wall gap review", viewType: "floor_plan", crop: { min: pt(-1500, 15500), max: pt(7500, 22500) }, props: { level: "Level 1", scale: 24, viewTemplateId: "vt-arch-plan" } },
     { type: "create_view", viewId: "view-plan-l2", name: "Level 2 — Floor Plan", viewType: "floor_plan", crop: { min: pt(-4 * FT, -7 * FT), max: pt(W_ALL + 4 * FT, D_ALL + 4 * FT) }, props: { level: "Level 2", scale: 64, viewTemplateId: "vt-arch-plan" } },
     // Space occupancy tags on Level 1 & Level 2 Architectural Plans using `general.space_occupancy`
@@ -2892,6 +2901,19 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 420 } },
     { type: "place_viewport", viewportId: "vp-sched-windows", sheetId: "sheet-a103", viewId: "view-sched-windows", center: { x: 605, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-walls", sheetId: "sheet-a103", viewId: "view-sched-walls", center: { x: 605, y: 420 } },
+    { type: "place_viewport", viewportId: "vp-type-swap", sheetId: "sheet-a103", viewId: "view-type-swap", center: { x: 431, y: 205 } },
+    {
+      type: "create_text_note",
+      itemId: "note-a103-type-swap",
+      ownerId: "sheet-a103",
+      at: { x: 376, y: 275 },
+      width: 110,
+      textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "TYPE SWAP: PARTITION TO 8\" CMU", bold: true }] },
+        { runs: [{ text: "Both walls were drawn as Interior partition 4 7/8\". The upper one was then given the Exterior 8\" CMU type and is now 7 5/8\" thick. The Wall Types schedule lists both." }] },
+      ],
+    },
 
     { type: "create_sheet", sheetId: "sheet-a104", number: "A-104", name: "REFLECTED CEILING PLAN", discipline: "architecture", group: "Architectural", sortOrder: 104 },
     { type: "place_viewport", viewportId: "vp-rcp-l1", sheetId: "sheet-a104", viewId: "view-rcp-l1", center: { x: 410, y: 305 } },
@@ -3618,6 +3640,8 @@ function buildShowcase(modelId: string): ModelState {
       props: {
         level: "Level 1",
         scale: 64,
+        viewBottomMm: 7.5 * FT,
+        showFloorUnderlay: true,
         viewTemplateId: "vt-elec-lighting",
       },
     },

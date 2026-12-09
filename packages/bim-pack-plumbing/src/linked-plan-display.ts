@@ -20,6 +20,6 @@ export const PLUMBING_LINKED_PLAN_DISPLAY: readonly LinkedPlanDisplayRow[] = [
     cut: true,
     below: true,
     above: false,
-    ceilingPlan: false,
+    ceilingPlan: true,
   },
 ];

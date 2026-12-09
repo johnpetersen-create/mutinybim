@@ -25,6 +25,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.materials`](#buildingmaterials): List every material registered in the active add-ons (`kernel.material`), with visual and building-envelope thermal properties.
 - [`building.assemblyThermal`](#buildingassemblythermal): Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered `kernel.material` conductivities.
 - [`building.setMaterial`](#buildingsetmaterial): Assign a registered material id (`building.materials()`) to one or more elements so both 2D plan poché and 3D textures reflect it.
+- [`building.setType`](#buildingsettype): Give elements a type (a custom type in the model or a starter type an add-on ships), or clear it with null.
 - [`building.lock`](#buildinglock): Pin / lock elements so interactive selection and drags leave them alone.
 - [`building.unlock`](#buildingunlock): Unpin / unlock previously locked elements (building, structure, parts, or MEP runs).
 - [`building.lockCategory`](#buildinglockcategory): Lock or unlock an entire view category across the model (e.g. lighting_fixtures, equipment, grids, or view markers: sections, elevations, callouts) to prevent accidental selection or agent edits.
@@ -575,6 +576,35 @@ export default defineScript({
   run(ctx) {
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     building.setMaterial(ctx, walls.element(1), "architecture.brick_red");
+  },
+});
+```
+
+</details>
+
+## building.setType
+
+Give elements a type (a custom type in the model or a starter type an add-on ships), or clear it with null. Any typed element (wall, slab, beam, column, component, opening) takes its new type's name and stated drawn size: e.g. a 4 7/8 in partition retyped to the 8 in CMU becomes 7 5/8 in (194 mm).
+
+```ts
+setType(ctx: ScriptContext, elementIds: string | readonly string[], typeId: string | null): void
+```
+
+Topics: type, wall type, retype, swap, thickness, cmu, partition, architecture
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const wall = building.wall(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) }, typeId: "architecture.type.interior_partition" });
+    building.setType(ctx, wall, "architecture.type.exterior_cmu_8");
+    const after = ctx.model.get(wall);
+    ctx.report("Retyped wall", { thicknessMm: after.kind === "wall" ? after.thickness : null });
   },
 });
 ```

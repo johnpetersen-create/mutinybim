@@ -1331,6 +1331,17 @@ export const building = {
     const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];
     ctx.edit({ type: "set_element_values", elementIds: ids, values: { [MATERIAL_ID_KEY]: materialId } });
   },
+  /**
+   * Give one or more elements a type (a custom type the model has, or a starter
+   * type an add-on ships, which comes with the change), or clear it with null.
+   * Any typed element (wall, slab, beam, column, component, opening) takes its
+   * new type's name and stated drawn size (a face-placed wall keeps its face,
+   * and openings check host bounds and neighbor overlap); clearing keeps the size.
+   */
+  setType(ctx: ScriptContext, elementIds: string | readonly string[], typeId: string | null): void {
+    const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];
+    ctx.edit({ type: "set_element_type", elementIds: ids, typeId });
+  },
   /** Pin / lock elements (building, structure, parts, or MEP runs) so edits leave them alone. */
   lock(ctx: ScriptContext, elementIds: string | readonly string[], reason = "Pinned by script"): void {
     const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];

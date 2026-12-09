@@ -59,7 +59,7 @@ const portRefSchema = z.object({ elementId: idSchema, port: z.string().min(1).ma
 export const routeEndpointSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("part"), partId: idSchema, connectorId: z.string().min(1).max(40) }),
   z.object({ kind: z.literal("run_end"), elementId: idSchema, port: z.string().min(1).max(40) }),
-  /** The route's first (or last) point is on this trunk's centreline; a tap, tee or wye is placed there. `face` top / bottom: it leaves a level trunk straight up or down. */
+  /** A side branch on a level trunk needs the route's first (or last) point on the trunk in plan. `face` top or bottom leaves a level trunk straight up or down. */
   z.object({
     kind: z.literal("run_branch"),
     segmentId: idSchema,
@@ -298,6 +298,10 @@ class RouteBuilder {
         }
         if (!next) refuse("invalid_value", "A branch needs a point on the trunk and at least one point beyond it");
         const left = { x: -axis.y, y: axis.x };
+        if (Math.abs(host.end.z - host.start.z) <= this.tol) {
+          const across = ((onTrunk.x - host.start.x) * left.x + (onTrunk.y - host.start.y) * left.y) / planAxis;
+          if (Math.abs(across) > hostHalfWidth(host.size) + this.tol) refuse("unsupported_geometry", `Move the branch point onto ${name} in plan`, [host.id]);
+        }
         const along = (next.x - onTrunk.x) * left.x + (next.y - onTrunk.y) * left.y;
         if (Math.abs(along) < this.tol) refuse("unsupported_geometry", `The branch has to leave ${name} from its side`, [host.id]);
         const side: 1 | -1 = along > 0 ? 1 : -1;

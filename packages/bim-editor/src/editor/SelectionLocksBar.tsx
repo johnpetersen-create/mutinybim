@@ -9,7 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { toggleSelectionLock, useSelectionLocks } from './selection-locks'
 import { SNAP_GRID_OPTIONS, setSnapGridMm, snapGridLabel, useSnapGridMm } from './snap-grid'
 
-const NON_LOCKABLE_VIEW_CATEGORIES: ReadonlySet<ViewCategory> = new Set(['tags', 'dimensions', 'rooms', 'opening_tags', 'insulation'])
+const NON_LOCKABLE_VIEW_CATEGORIES: ReadonlySet<ViewCategory> = new Set(['tags', 'dimensions', 'rooms', 'opening_tags', 'run_labels', 'part_marks', 'space_labels', 'insulation'])
 const LOCKABLE_CATEGORIES: ReadonlyArray<{ readonly id: string; readonly label: string }> = [
   ...(Object.entries(VIEW_CATEGORY_LABELS) as [ViewCategory, string][])
     .filter(([id]) => !NON_LOCKABLE_VIEW_CATEGORIES.has(id))

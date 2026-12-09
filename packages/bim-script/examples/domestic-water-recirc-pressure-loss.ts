@@ -82,6 +82,8 @@ export default defineScript({
       ],
     });
 
+    // connectInto picks the tee points on the level main at y = 12 ft.
+    // With routes.branch, put the first point on that centreline yourself.
     routes.connectInto(ctx, {
       from: [
         { elementId: wh.id, port: "cw" },

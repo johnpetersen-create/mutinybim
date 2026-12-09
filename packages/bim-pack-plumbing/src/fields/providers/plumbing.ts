@@ -124,7 +124,7 @@ const pipeFields: ProviderField[] = [
       read: (el, ctx) => finite(resolvePipingField(ctx.elements, el.id, `pipe.${end}`)?.value),
     }),
   ),
-  ...([["pipe.size_full", "Pipe size, spec and material"], ["pipe.material", "Pipe material"], ["pipe.system_code", "Pipe system code"], ["pipe.direction", "Pipe vertical direction (UP/DN)"], ["pipe.length_lf", "Pipe length, as tagged"], ["pipe.flow", "What the pipe carries, as tagged"], ["pipe.system", "Pipe system"]] as const).map(
+  ...([["pipe.size_full", "Pipe size, spec and material"], ["pipe.material", "Pipe material"], ["pipe.material_code", "Pipe material code"], ["pipe.system_code", "Pipe system code"], ["pipe.direction", "Pipe vertical direction (UP/DN)"], ["pipe.length_lf", "Pipe length, as tagged"], ["pipe.flow", "What the pipe carries, as tagged"], ["pipe.system", "Pipe system"]] as const).map(
     ([path, label]): ProviderField => ({ path, label, classes: PIPE, valueType: "text", writer: locked(DRAWN), group: "Pipe", read: resolvedText(path) }),
   ),
 ];

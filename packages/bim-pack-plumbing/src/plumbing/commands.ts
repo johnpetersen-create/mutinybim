@@ -109,14 +109,14 @@ function currentStack(e: Edit, sid: string): NamedVerticalRun {
   return el;
 }
 
-/** The pipe must be a vertical piece of sanitary, vent or storm pipe; returns the run's members for the duplicate check. */
+/** The pipe must be a vertical piece of sanitary, vent, storm, or condensate pipe; returns the run's members for the duplicate check. */
 function requireStackPipe(e: Edit, model: ModelState, pipeId: string): ReadonlySet<string> {
   const key = asElementId(pipeId);
   const el = e.reader.find(key);
   if (!el) refuse("element_not_found", `There is no pipe ${pipeId}. Pick the stack's pipe on the plan again`, [key]);
-  if (el.kind !== "run_segment" || el.domain !== "pipe") refuse("invalid_value", `${pipeId} is a ${el.kind.replace(/_/g, " ")}; pick a vertical sanitary, vent or storm pipe`, [key]);
+  if (el.kind !== "run_segment" || el.domain !== "pipe") refuse("invalid_value", `${pipeId} is a ${el.kind.replace(/_/g, " ")}; pick a vertical sanitary, vent, storm, or condensate pipe`, [key]);
   const chain = chainAt(model.elements, key, stackFilter);
-  if (!chain || !chain.pieces.includes(key)) refuse("invalid_value", `${pipeId} isn't a vertical sanitary, vent or storm pipe; pick a piece of the stack that runs up and down`, [key]);
+  if (!chain || !chain.pieces.includes(key)) refuse("invalid_value", `${pipeId} isn't a vertical sanitary, vent, storm, or condensate pipe; pick a piece of the stack that runs up and down`, [key]);
   return new Set([...chain.pieces, ...chain.offsets]);
 }
 

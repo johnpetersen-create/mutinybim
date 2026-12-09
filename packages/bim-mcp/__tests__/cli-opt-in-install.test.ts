@@ -14,9 +14,8 @@ import { ensureFirstPartyAddOns } from "@permitzip/bim-editor/contracts/building
 import { modelSetupHostPacks } from "@permitzip/bim-kernel";
 import { OPT_IN_ADDONS_ENV, modelStatePackSet } from "@permitzip/bim-kernel/packs";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
-import { parseArgs, startCli, starterModel, type CliOptions, type Started } from "../src/cli";
+import { parseArgs, startCli, starterModel, type CliOptions, type CliTransportOverrides, type Started } from "../src/cli";
 import { installLocalOptInAddOns } from "../src/local/opt-in";
-import * as transports from "../src/transports";
 
 // A listed package, as the host imports it by name: the slice 1 read fixture plus one agent tool for that read.
 jest.mock(
@@ -47,13 +46,15 @@ async function withList<T>(work: () => Promise<T>): Promise<T> {
 /** Starts the CLI on stdio with an in-memory client in place of the process's stdio. */
 async function start(argv: readonly string[]): Promise<{ cli: Started; client: Client }> {
   const client = new Client({ name: "opt-in-install", version: "1" });
-  jest.spyOn(transports, "serveStdio").mockImplementation(async (make) => {
-    const mcp = make();
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await Promise.all([client.connect(a), mcp.connect(b)]);
-    return mcp;
-  });
-  const cli = await startCli(parseArgs(argv) as CliOptions, REPO_ROOT, (host, files) => [localToolPacks(host, files)]);
+  const transportsOverride: CliTransportOverrides = {
+    serveStdio: async (make) => {
+      const mcp = make();
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([client.connect(a), mcp.connect(b)]);
+      return mcp;
+    },
+  };
+  const cli = await startCli(parseArgs(argv) as CliOptions, REPO_ROOT, (host, files) => [localToolPacks(host, files)], undefined, transportsOverride);
   return { cli, client };
 }
 

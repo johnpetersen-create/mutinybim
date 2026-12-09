@@ -429,6 +429,8 @@ interface ScriptInput {
   readonly branchRef?: BranchRef | null;
   readonly branches?: readonly BranchRef[];
   readonly branchesAvailable?: boolean;
+  /** Diagnostic note when linked surfaces were requested (`reads.linked` / linked queries) but unavailable or failed to load. */
+  readonly linkedNote?: string;
 }
 
 interface RunOnModel extends ScriptInput {
@@ -566,15 +568,26 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     const branchRef = branchesAvailable ? (session.branch?.() ?? null) : null;
     const liveBranches = branchesAvailable ? await listSessionBranches(session) : [];
     let linkedSources: readonly LinkedSurfaceSource[] | undefined;
+    let linkedNote: string | undefined;
     const wantsLinked = script.reads.linked === true || script.reads.all === true || LINKED_SCRIPT_USAGE_RE.test(script.source);
-    if (helpers.linkedSurfaces && wantsLinked) {
-      try {
-        const fetched = await helpers.linkedSurfaces(extra, args.project_id);
-        if (fetched.sources.length > 0) {
-          linkedSources = boundLinkedSources(fetched.sources);
+    if (wantsLinked) {
+      if (!helpers.linkedSurfaces) {
+        if (script.reads.linked === true) {
+          linkedNote = "This host has no linkedSurfaces provider configured, so ctx.model.linked* queries saw 0 linked elements.";
         }
-      } catch {
-        // Linked-surface failure must not block unrelated script runs; ctx.model.linked* gracefully sees [].
+      } else {
+        try {
+          const fetched = await helpers.linkedSurfaces(extra, args.project_id);
+          if (fetched.sources.length > 0) {
+            linkedSources = boundLinkedSources(fetched.sources);
+          }
+          if (fetched.note && (script.reads.linked === true || fetched.sources.length === 0)) {
+            linkedNote = fetched.note;
+          }
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err);
+          linkedNote = `Linked surface loading failed (${reason}); ctx.model.linked* queries saw 0 linked elements.`;
+        }
       }
     }
     const readSurfaces = scopedSurfaceReader(helpers, extra, modelArgs, head);
@@ -585,7 +598,16 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
         ...(args.seedRevision !== undefined ? { seedRevision: args.seedRevision } : {}),
         ...(linkedSources ? { linkedSources } : {}),
       }), readSurfaces);
-    return { slice, head, readSurfaces, branch: branchRef?.branchId ?? session.branch?.()?.branchId, branchRef, branches: liveBranches, branchesAvailable };
+    return {
+      slice,
+      head,
+      readSurfaces,
+      branch: branchRef?.branchId ?? session.branch?.()?.branchId,
+      branchRef,
+      branches: liveBranches,
+      branchesAvailable,
+      ...(linkedNote ? { linkedNote } : {}),
+    };
   });
 }
 
@@ -1633,6 +1655,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                 }
               : {}),
             ...(renderNote ? { render_note: renderNote } : {}),
+            ...(run.linkedNote ? { linked_note: run.linkedNote } : {}),
             ...exportedFileFields(exportedFiles),
             ...(plannedExports ? {
               export_manifest: { ...plannedExports, status: payload.apply_with ? "pending_approval" : "not_ready" },

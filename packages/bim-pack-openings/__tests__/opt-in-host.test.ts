@@ -14,10 +14,9 @@ import { DEFAULT_SETTINGS, executeCommand, modelSetupOf, type ModelState } from 
 import { OPT_IN_ADDONS_ENV } from "@permitzip/bim-kernel/packs";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
-import { parseArgs, startCli, type CliOptions, type Started } from "../../bim-mcp/src/cli";
+import { parseArgs, startCli, type CliOptions, type CliTransportOverrides, type Started } from "../../bim-mcp/src/cli";
 import { declaredReads } from "../../bim-mcp/src/examples";
 import { startInMemoryModelServer, type LocalModelServer } from "../../bim-mcp/src/local/model-server";
-import * as transports from "../../bim-mcp/src/transports";
 import { OPENINGS_READ_IDS, OPENINGS_SHOWCASE_DOORS, OPENINGS_SHOWCASE_SHEET, PACK_ID, PACK_VERSION, addOnPack, openings } from "../src";
 
 const LISTED = "bim-pack-openings";
@@ -54,13 +53,15 @@ function showcase(modelId: string, packs: readonly { id: string; version: string
 type RunBody = { status?: string; code?: string; message?: string; report?: { label: string; value: unknown }[] };
 type Tool = { content: { text: string }[] };
 
-function connect(client: Client): void {
-  jest.spyOn(transports, "serveStdio").mockImplementation(async (make) => {
-    const mcp = make();
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await Promise.all([client.connect(a), mcp.connect(b)]);
-    return mcp;
-  });
+function connect(client: Client): CliTransportOverrides {
+  return {
+    serveStdio: async (make) => {
+      const mcp = make();
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([client.connect(a), mcp.connect(b)]);
+      return mcp;
+    },
+  };
 }
 
 function withList(value: string | undefined): { set(): void; restore(): void } {
@@ -104,9 +105,9 @@ describe("a tool server that lists bim-pack-openings", () => {
 
   beforeAll(async () => {
     list.set();
-    connect(client);
+    const transportsOverride = connect(client);
     models = startInMemoryModelServer({ seededModelsOnly: true });
-    cli = await startCli(parseArgs(["--approve", "auto"]) as CliOptions, process.cwd(), undefined, { server: models, where: "a test model server" });
+    cli = await startCli(parseArgs(["--approve", "auto"]) as CliOptions, process.cwd(), undefined, { server: models, where: "a test model server" }, transportsOverride);
     await models.seed(level("pinned", [PIN]));
     await models.seed(level("unpinned", []));
     await models.seed(showcase("showcase-pinned", [PIN]));
@@ -163,8 +164,8 @@ describe("a tool server with no opt-in list", () => {
 
   beforeAll(async () => {
     list.set();
-    connect(client);
-    cli = await startCli(parseArgs([]) as CliOptions, process.cwd(), undefined, { server: startInMemoryModelServer({ seededModelsOnly: true }), where: "a test model server" });
+    const transportsOverride = connect(client);
+    cli = await startCli(parseArgs([]) as CliOptions, process.cwd(), undefined, { server: startInMemoryModelServer({ seededModelsOnly: true }), where: "a test model server" }, transportsOverride);
   }, 120_000);
 
   afterAll(async () => {

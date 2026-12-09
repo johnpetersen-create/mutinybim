@@ -56,7 +56,7 @@ test('a named panel schedule identifies its live panel after rename', () => {
   const row = screen.getByTestId('view-row-' + id)
   expect(row).toHaveTextContent(viewName)
   expect(row).toHaveTextContent('L1-REPLAY')
-  expect(screen.getByTestId('view-panel-' + id)).toHaveTextContent('L1-REPLAY')
+  expect(screen.getByTestId('view-bound-element-' + id)).toHaveTextContent('L1-REPLAY')
 })
 
 test('non-panel schedules stay unchanged without a bound panel label', () => {
@@ -78,5 +78,5 @@ test('non-panel schedules stay unchanged without a bound panel label', () => {
   render(panel())
   const otherRow = screen.getByTestId('view-row-' + otherId)
   expect(otherRow).toHaveTextContent('Feeder schedule')
-  expect(screen.queryByTestId('view-panel-' + otherId)).not.toBeInTheDocument()
+  expect(screen.queryByTestId('view-bound-element-' + otherId)).not.toBeInTheDocument()
 })

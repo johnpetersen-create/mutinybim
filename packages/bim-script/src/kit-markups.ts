@@ -21,7 +21,8 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { MAX_SCRIPT_RENDERS, type ScriptRenderRequest } from "./output";
-import { onWorking } from "./working";
+import { ScriptReadError } from "./slice";
+import { onWorking, sliceOf } from "./working";
 
 const MM_PER_IN = 25.4;
 const MM_PER_FT = 304.8;
@@ -381,6 +382,21 @@ function buildCommentPinPoints(at: Vec2, radiusMm = 4): Vec2[] {
   ];
 }
 
+function assertMarkupSliceReadable(ctx: ScriptContext, helper: string, sheetRef?: string): void {
+  const slice = sliceOf(ctx);
+  if (!slice || slice.complete === true || slice.reads.all === true) return;
+  const kinds = slice.reads.kinds ?? [];
+  if (kinds.includes("sheet") || kinds.includes("drawing_item")) return;
+  if (sheetRef !== undefined) {
+    const trimmed = sheetRef.trim();
+    const direct = slice.elements[trimmed];
+    if (direct?.kind === "sheet" && !direct.deleted) return;
+  }
+  throw new ScriptReadError(
+    `${helper} reads sheet markups, which this partial slice didn't request. Add "sheet" or "drawing_item" to reads.kinds (or set reads: { all: true }) and run the script again.`,
+  );
+}
+
 /**
  * `markups`: sheet review markups (felt-tip marker and highlighter strokes drawn
  * on sheets) and visual inspection helpers. Agents use `markups.sheetsWithMarkups`,
@@ -391,6 +407,7 @@ function buildCommentPinPoints(at: Vec2, radiusMm = 4): Vec2[] {
 export const markups = {
   /** Lists every sheet in the set that has review markups matching `status` (default "open"). */
   sheetsWithMarkups(ctx: ScriptContext, opts: { readonly status?: MarkupStatus | "all" } = {}): readonly MarkedSheetSummary[] {
+    assertMarkupSliceReadable(ctx, "markups.sheetsWithMarkups");
     const status = opts.status ?? "open";
     return onWorking(ctx, "markups.sheetsWithMarkups", (model) => {
       const idx = documentIndex(model);
@@ -437,6 +454,7 @@ export const markups = {
 
   /** Lists review markups on one sheet (by id or sheet number), including exact model coordinates for every viewport each stroke sits over. */
   list(ctx: ScriptContext, sheetRef: string, opts: { readonly status?: MarkupStatus | "all" } = {}): readonly SheetMarkupSummary[] {
+    assertMarkupSliceReadable(ctx, "markups.list", sheetRef);
     const status = opts.status ?? "all";
     return onWorking(ctx, "markups.list", (model) => {
       const sheet = resolveSheet(model, sheetRef);

@@ -84,6 +84,20 @@ describe("a wall's base on import", () => {
     expect(notes).toEqual([]);
   });
 
+  it("a storey matched by name at another height than the model's level keeps the file's heights, and the report says so once", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    f.storey("Level 2", 3150);
+    wallAt(f, "Level 2", "Upper A", [0, 0], 6000, 200, 3000);
+    wallAt(f, "Level 2", "Upper B", [0, 3000], 6000, 200, 3000);
+    wallAt(f, "Level 1", "Lower", [0, 6000], 6000, 200, 3000);
+    const model = hostModel([{ id: "L1", name: "Level 1", elevationMm: 0 }, { id: "L2", name: "Level 2", elevationMm: 3000 }]);
+    const { byName, notes } = plan(f.text(), model);
+    expect(get(byName, "Upper A")).toMatchObject({ kind: "wall", placement: { kind: "line", levelId: "L2", startOffsetMm: 150, endOffsetMm: 150 } });
+    expect(get(byName, "Lower")).not.toHaveProperty("placement");
+    expect(notes).toEqual([`Level "Level 2" is at 9'-10 1/8" here but 10'-4" in the file, so everything on it came in 0'-5 7/8" above the level, where the file has it; check the level's height`]);
+  });
+
   it("a storey height that rounds (3054.35 mm) puts no 0.1 mm offset on its walls and no 0.1 mm sill on its doors", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);

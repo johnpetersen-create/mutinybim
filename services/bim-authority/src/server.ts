@@ -46,13 +46,13 @@ import {
   type LineageStore,
 } from "@permitzip/bim-sync/lineages";
 import { LineageError, lineageModelId } from "@permitzip/bim-kernel/lineages";
-import { branchAcceptsEdits, branchClosedMessage, branchModelId, hostedIds, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
+import { ForkHistoryError, branchAcceptsEdits, branchClosedMessage, branchModelId, hostedIds, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
 import { unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
 import { bindServedModelState, ensureFirstPartyAddOns, setInstalledPacks, touchesModelSetup } from "./packs";
 import { loadOptInAddOns } from "./opt-in";
 import { loadConfig, servedModelId, type ServedModels } from "./config";
 import { OPENING_ELSEWHERE, RECONNECTING, REFRESHING_SIGN_IN, REVOKED, WRONG_MODEL } from "./messages";
-import { connect, LeaseHeldError, loadHeadTimed, PostgresCommitStore } from "./pg-store";
+import { connect, LeaseHeldError, loadHeadTimed, PostgresCommitStore, type QuerySql } from "./pg-store";
 import { PgBranchRegistry, loadBranchHead, type BaseSource } from "./pg-branches";
 import { PgLineageStore } from "./lineages/store";
 import { PgLineageCheckpointStore, lineageCheckpointer } from "./lineages/checkpoints";
@@ -224,9 +224,9 @@ const branchRegistry: BranchRegistry & LineageStore & ChildLineageRegistry = {
   deleteVersion: (id, versionId) => pgBranches.deleteVersion(id, versionId),
 };
 
-/** A base's changesets after a revision, from the database (the base is not served here). */
-async function storedChangesSince(modelId: string, revision: number): Promise<readonly Changeset[]> {
-  const rows = await sql<{ body: Changeset }[]>`select body from bim.changesets where model_id = ${modelId} and revision > ${revision} order by revision`;
+/** A base's changesets after a revision, from the database (reusing an existing snapshot transaction when given). */
+async function storedChangesSince(modelId: string, revision: number, db: QuerySql = sql): Promise<readonly Changeset[]> {
+  const rows = await db<{ body: Changeset }[]>`select body from bim.changesets where model_id = ${modelId} and revision > ${revision} order by revision`;
   return rows.map((r) => r.body);
 }
 
@@ -248,6 +248,29 @@ function baseSourceFor(baseModelId: string): BaseSource {
     async changesSince(revision: number): Promise<readonly Changeset[]> {
       const live = models.get(baseModelId);
       return live ? live.sequencer.changesSince(revision) : storedChangesSince(baseModelId, revision);
+    },
+    async snapshotSince(revision: number, callerTx?: QuerySql): Promise<{ readonly head: ModelState; readonly changes: readonly Changeset[] }> {
+      const live = models.get(baseModelId);
+      if (live) {
+        let head = await live.sequencer.head();
+        let changes = revision < head.revision ? await live.sequencer.changesSince(revision) : [];
+        if (revision < head.revision && changes.length < head.revision - revision) {
+          head = await live.sequencer.head();
+          changes = revision < head.revision ? await live.sequencer.changesSince(revision) : [];
+        }
+        return { head, changes };
+      }
+      if (callerTx) {
+        const head = (await loadHeadTimed(callerTx, baseModelId)).head.model;
+        const changes = revision < head.revision ? await storedChangesSince(baseModelId, revision, callerTx) : [];
+        return { head, changes };
+      }
+      return sql.begin("isolation level repeatable read read only", async (tx) => {
+        await tx`set local statement_timeout = '120s'`;
+        const head = (await loadHeadTimed(tx, baseModelId)).head.model;
+        const changes = revision < head.revision ? await storedChangesSince(baseModelId, revision, tx) : [];
+        return { head, changes };
+      });
     },
   };
 }
@@ -271,6 +294,23 @@ function lineageSourceFor(modelId: string): BaseSource {
       });
     },
     changesSince: (revision) => plain.changesSince(revision),
+    async snapshotSince(revision: number, callerTx?: QuerySql): Promise<{ readonly head: ModelState; readonly changes: readonly Changeset[] }> {
+      const live = models.get(modelId);
+      const ref = live || !parseBranchModelId(modelId) ? null : await pgBranches.get(modelId);
+      if (!ref) return plain.snapshotSince!(revision, callerTx);
+      const parent = lineageSourceFor(await pgLineages.parentModelIdOf(ref));
+      if (callerTx) {
+        const head = (await loadBranchHead(callerTx, modelId, ref.baseRevision, parent)).model;
+        const changes = revision < head.revision ? await storedChangesSince(modelId, revision, callerTx) : [];
+        return { head, changes };
+      }
+      return sql.begin("isolation level repeatable read read only", async (tx) => {
+        await tx`set local statement_timeout = '120s'`;
+        const head = (await loadBranchHead(tx, modelId, ref.baseRevision, parent)).model;
+        const changes = revision < head.revision ? await storedChangesSince(modelId, revision, tx) : [];
+        return { head, changes };
+      });
+    },
   };
 }
 
@@ -799,6 +839,11 @@ function onConnection(socket: WebSocket, req: IncomingMessage, urlModel: string 
           if (err instanceof NoSuchBranchError) {
             console.log("[bim-authority] asked for a branch that does not exist", { id, model: admission.modelId });
             deny(socket, NO_SUCH_MODEL);
+            return;
+          }
+          if (err instanceof ForkHistoryError) {
+            console.error("[bim-authority] branch history cannot be rebuilt", { id, model: admission.modelId, reason: err.message });
+            deny(socket, err.message);
             return;
           }
           console.error("[bim-authority] could not open the model", { modelId: admission.modelId, err });

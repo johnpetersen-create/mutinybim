@@ -399,6 +399,21 @@ export function sliceModel(
     const level = model.elements[el.levelId];
     if (level?.kind === "level") elements[level.id] = level;
   }
+  // Auto-hydrate sheet review markups (`drawing_item` with `shape === "markup"`)
+  // on any sheet present in the slice, so `markups.list` and `markups.sheetsWithMarkups`
+  // work reliably when a script declares `reads.kinds: ["sheet"]` (or reads a sheet by id)
+  // without hydrating unrelated views/viewports that the caller did not declare.
+  const sheetIds = new Set<string>();
+  for (const el of Object.values(elements)) {
+    if (el.kind === "sheet" && !el.deleted) sheetIds.add(el.id);
+  }
+  if (sheetIds.size > 0) {
+    for (const el of Object.values(model.elements)) {
+      if (el.kind === "drawing_item" && !el.deleted && el.shape === "markup" && sheetIds.has(el.ownerId)) {
+        if (!elements[el.id]) elements[el.id] = el;
+      }
+    }
+  }
   // Always hydrate the model's singleton `site` element (true north, shared coordinates,
   // geographic location, climate/design-day conditions) so `building.siteLocation`,
   // partial `building.setSiteLocation` updates, and altitude/solar calcs never silently

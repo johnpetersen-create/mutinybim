@@ -129,7 +129,12 @@ export interface PartView {
   /** Whose word this part still needs, in words ("Waiting for approval from J. Rao"). Null: approved. */
   readonly waiting: string | null
   /** The responsibility the viewer approves this part under; `null` with `asLead`. Absent: not theirs. */
-  readonly mine?: { readonly responsibilityId: string | null; readonly asLead: boolean }
+  readonly mine?: {
+    readonly responsibilityId: string | null
+    readonly asLead: boolean
+    /** The viewer's own standing on this part (`"approved"` hides duplicate Approve buttons until the branch changes). */
+    readonly state?: PartApprover["state"]
+  }
   readonly lastChangedRevision?: number
   /** No one covers it: the levels and systems its changes sit on, prefilled in "Take responsibility for this". */
   readonly suggested?: { readonly scope: { readonly levels?: readonly string[]; readonly systems?: readonly string[] }; readonly words: string }
@@ -187,14 +192,25 @@ export function proposalView(input: ProposalViewInput): ProposalView {
         : first.kind === "no_lead"
           ? `${NO_ONE_NAMED} ${NO_LEAD_WORDS}`
           : "Waiting"
+    const approvers = evaluator.approversOf(p)
+    const viewerLabel = input.labelOf(input.viewerId)
     const mineId = p.responsibilityIds.find((id) => myRows.has(id))
-    const mine = mineId ? { responsibilityId: mineId, asLead: false } : isLead && p.responsibilityIds.length === 0 ? { responsibilityId: null, asLead: true } : undefined
+    const myApprover = mineId
+      ? approvers.find((a) => a.responsibilityId === mineId)
+      : isLead && p.responsibilityIds.length === 0
+        ? approvers.find((a) => a.responsibilityId === null && (a.label === viewerLabel || a.label === `${viewerLabel} (project lead)`))
+        : undefined
+    const mine = mineId
+      ? { responsibilityId: mineId, asLead: false, ...(myApprover ? { state: myApprover.state } : {}) }
+      : isLead && p.responsibilityIds.length === 0
+        ? { responsibilityId: null, asLead: true, ...(myApprover ? { state: myApprover.state } : {}) }
+        : undefined
     return {
       discipline: p.discipline,
       deltaDigest: p.deltaDigest,
       uncovered: p.responsibilityIds.length === 0,
       elementCount: p.elementIds.length,
-      approvers: evaluator.approversOf(p),
+      approvers,
       waiting,
       ...(mine ? { mine } : {}),
       ...(p.lastChangedRevision !== undefined ? { lastChangedRevision: p.lastChangedRevision } : {}),

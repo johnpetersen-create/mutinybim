@@ -195,6 +195,13 @@ export class PgBranchRegistry implements BranchRegistry {
 export interface BaseSource {
   head(): Promise<ModelState>;
   changesSince(revision: number): Promise<readonly Changeset[]>;
+  /**
+   * Optional atomic snapshot of the base head together with every changeset
+   * strictly after `revision`. When reading from Postgres, reuses the caller's
+   * read-only repeatable-read transaction `tx` so head and changesets never
+   * straddle a commit or consume a second pool connection.
+   */
+  snapshotSince?(revision: number, tx?: Sql | Tx): Promise<{ readonly head: ModelState; readonly changes: readonly Changeset[] }>;
 }
 
 /**
@@ -208,8 +215,22 @@ export async function loadBranchHead(tx: Sql | Tx, branchId: string, baseRevisio
   const [row] = await tx<{ revision: string; settings: unknown; epoch: string }[]>`
     select revision::text, settings, created_at::text as epoch from bim.models where id = ${branchId}`;
   if (!row) throw new Error(`Branch ${branchId} not found`);
-  const baseHead = await base.head();
-  const at = forkState(baseHead, baseRevision, baseRevision < baseHead.revision ? await base.changesSince(baseRevision) : []);
+  let baseHead: ModelState;
+  let afterBase: readonly Changeset[];
+  if (base.snapshotSince) {
+    const snap = await base.snapshotSince(baseRevision, tx);
+    baseHead = snap.head;
+    afterBase = snap.changes;
+  } else {
+    baseHead = await base.head();
+    afterBase = baseRevision < baseHead.revision ? await base.changesSince(baseRevision) : [];
+    // Guard against a concurrent in-flight flush on the base between head() and changesSince().
+    if (baseRevision < baseHead.revision && afterBase.length < baseHead.revision - baseRevision) {
+      baseHead = await base.head();
+      afterBase = baseRevision < baseHead.revision ? await base.changesSince(baseRevision) : [];
+    }
+  }
+  const at = forkState(baseHead, baseRevision, afterBase);
   const fork: ModelState = { ...asBranchState(at, branchId), settings: readModelSettings(row.settings) };
   const checkpoint = await new PgLineageCheckpointStore(tx).latest(branchId, Number(row.revision));
   const usable = checkpoint && checkpoint.forkRevision === baseRevision ? checkpoint : null;

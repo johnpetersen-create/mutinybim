@@ -60,6 +60,13 @@ export interface ApprovalInputs {
    * part it touched (`inside_part`, the default), or every approver (`any_change`).
    */
   readonly reapproval?: "inside_part" | "any_change";
+  /**
+   * When true, an explicit approval by a project lead (`responsibilityId === null`)
+   * for a part's current digest satisfies that part's approval gate even when
+   * discipline responsibilities are still waiting (while keeping all original
+   * approver rows visible for auditability). Default false.
+   */
+  readonly leadOverride?: boolean;
 }
 
 export type ApprovalState = "approved" | "declined" | "waiting" | "stale";
@@ -143,6 +150,25 @@ export function approvalEvaluator(parts: readonly MergePart[], inputs: ApprovalI
     ...(record?.signoffSeq !== undefined ? { signoffSeq: record.signoffSeq } : {}),
   });
 
+  const leadOverridesOf = (part: MergePart): PartApprover[] => {
+    if (!inputs.leadOverride || part.responsibilityIds.length === 0) return [];
+    const overrides: PartApprover[] = [];
+    for (const lead of inputs.leads) {
+      const s = standing(`lead|${lead.ref}`, part, part.elementIds);
+      if (s.state === "approved") {
+        overrides.push({
+          responsibilityId: null,
+          label: `${lead.label} (project lead override)`,
+          state: "approved",
+          group: "lead_override",
+          rule: "any_one",
+          ...extra(s.record),
+        });
+      }
+    }
+    return overrides;
+  };
+
   const approversOf = (part: MergePart): PartApprover[] => {
     if (part.responsibilityIds.length === 0) {
       return inputs.leads.map((lead) => {
@@ -151,7 +177,7 @@ export function approvalEvaluator(parts: readonly MergePart[], inputs: ApprovalI
       });
     }
     const disciplineRule = inputs.ruleFor(part.discipline);
-    return part.responsibilityIds.map((id) => {
+    const base = part.responsibilityIds.map((id) => {
       const row = rows.get(id);
       const label = row?.party.label ?? "Someone no longer named";
       const group = disciplineRule === "any_one" ? `discipline|${part.discipline}` : (row?.approval?.group ?? id);
@@ -160,6 +186,8 @@ export function approvalEvaluator(parts: readonly MergePart[], inputs: ApprovalI
       const s = standing(`${id}|${row.party.ref}`, part, share.get(id) ?? part.elementIds);
       return { responsibilityId: id, label, state: s.state, group, rule, ...extra(s.record) };
     });
+    const overrides = leadOverridesOf(part);
+    return overrides.length > 0 ? [...base, ...overrides] : base;
   };
 
   const gate = (part: MergePart): PartWait[] => {
@@ -168,8 +196,14 @@ export function approvalEvaluator(parts: readonly MergePart[], inputs: ApprovalI
       if (inputs.leads.length === 0) return [{ kind: "no_lead" }];
       return approvers.some((a) => a.state === "approved") ? [] : [{ kind: "approval", waitingFor: approvers.map((a) => a.label) }];
     }
+    if (inputs.leadOverride && approvers.some((a) => a.group === "lead_override" && a.state === "approved")) {
+      return [];
+    }
     const groups = new Map<string, PartApprover[]>();
-    for (const a of approvers) groups.set(a.group, [...(groups.get(a.group) ?? []), a]);
+    for (const a of approvers) {
+      if (a.group === "lead_override") continue;
+      groups.set(a.group, [...(groups.get(a.group) ?? []), a]);
+    }
     const waitingFor: string[] = [];
     for (const members of groups.values()) {
       const rule = members[0]?.rule ?? "each";

@@ -1,15 +1,19 @@
 import {
   DEFAULT_SETTINGS,
+  approvalEvaluator,
   asElementId,
   asRevision,
   buildHistoryGraph,
+  collapseHistoryRows,
   executeCommand,
   rebaseCommands,
   resolveThreeWayMerge,
+  summarizeChangeset,
   threeWayMerge,
   withUpgradePolicy,
   type BimElement,
   type BranchRef,
+  type Changeset,
   type Command,
   type ElementId,
   type ModelState,
@@ -327,5 +331,148 @@ describe("field-level threeWayMerge, resolveThreeWayMerge & rebaseCommands", () 
     expect(keepBranch.conflicts).toHaveLength(0);
     expect(keepBranch.writes).toHaveLength(1);
     expect((keepBranch.writes[0]?.record as unknown as { constructionStageId?: string })?.constructionStageId).toBe("stage-2");
+  });
+
+  test("summarizeChangeset & buildHistoryGraph emit true merge edges for both partial and full branch merges, and collapseHistoryRows groups repetitive micro-commits", () => {
+    const mergeCs: Changeset = {
+      revision: asRevision(205),
+      baseRevision: asRevision(204),
+      idempotencyKey: "merge-1",
+      actor: { id: "u-lead", name: "Lead Reviewer", kind: "human" },
+      command: {
+        type: "merge_branch_part",
+        branchModelId: "demo~br-sheets",
+        discipline: "mechanical",
+        label: "Merge Sheet Cleanup: Mechanical",
+      },
+      elements: [],
+      removedIds: [asElementId("note-1")],
+      addedConnections: [],
+      removedConnections: [],
+      readSet: {},
+      authored: [],
+      intents: [],
+      rebased: false,
+      committedAt: "2026-12-09T16:47:00.000Z",
+    };
+    const sum = summarizeChangeset(mergeCs, "main");
+    expect(sum.mergedFromBranchId).toBe("br-sheets");
+    expect(sum.mergedDiscipline).toBe("mechanical");
+    expect(sum.summary).toContain("Merge Sheet Cleanup: Mechanical");
+
+    const branches: BranchRef[] = [
+      {
+        branchId: "br-sheets",
+        modelId: "demo~br-sheets",
+        baseModelId: "demo",
+        baseRevision: 200,
+        name: "Sheet Cleanup",
+        createdBy: "Engineer A",
+        createdAt: "2026-12-09T16:40:00.000Z",
+        state: "merged",
+      },
+    ];
+    const mainCommits = [
+      ...[201, 202, 203, 204].map((rev) => ({
+        revision: rev,
+        lineageId: "main",
+        actorName: "Engineer A",
+        actorKind: "human" as const,
+        committedAt: `2026-12-09T16:4${rev - 200}:00.000Z`,
+        summary: "Delete drawing item (1 record)",
+        commandType: "delete_drawing_item",
+        elementCount: 1,
+        changedIds: [`item-${rev}`],
+        rebased: false,
+      })),
+      sum,
+    ];
+    const graph = buildHistoryGraph({
+      mainModelId: "demo",
+      mainHead: 205,
+      mainCommits,
+      branches,
+      branchCommits: {
+        "br-sheets": [
+          {
+            revision: 201,
+            lineageId: "br-sheets",
+            actorName: "Engineer A",
+            actorKind: "human",
+            committedAt: "2026-12-09T16:45:00.000Z",
+            summary: "Cleaned title notes",
+            commandType: "edit_text_note",
+            elementCount: 2,
+            changedIds: ["n-1", "n-2"],
+            rebased: false,
+          },
+        ],
+      },
+      versions: [],
+    });
+
+    const mergeEdges = graph.edges.filter((e) => e.kind === "merge");
+    expect(mergeEdges).toHaveLength(1);
+    expect(mergeEdges[0]).toMatchObject({
+      fromNodeId: "br-sheets@201",
+      toNodeId: "main@205",
+      toLane: 0,
+      lineageId: "br-sheets",
+    });
+    expect(graph.nodes.find((n) => n.id === "main@205")?.isMergeCommit).toBe(true);
+
+    // 3 consecutive identical delete_drawing_item commits above the interleaved branch commit collapse into 1 expandable group, while merge/fork/tip nodes stay visible.
+    const collapsed = collapseHistoryRows(graph.nodes, graph.edges);
+    const groupRow = collapsed.rows.find((r) => r.kind === "group");
+    expect(groupRow).toBeDefined();
+    expect(groupRow?.kind === "group" && groupRow.count).toBe(3);
+    expect(groupRow?.kind === "group" && groupRow.summary).toBe("Delete drawing item ×3");
+
+    const expanded = collapseHistoryRows(graph.nodes, graph.edges, {
+      expandedGroupIds: new Set(groupRow ? [groupRow.id] : []),
+    });
+    expect(expanded.rows.some((r) => r.kind === "group")).toBe(false);
+    expect(expanded.rows.length).toBe(graph.nodes.length);
+  });
+
+  test("approvalEvaluator supports opt-in project lead override while keeping original discipline approvers in the audit trail", () => {
+    const part = {
+      discipline: "architecture",
+      responsibilityIds: ["resp-1", "resp-2"],
+      elementIds: [asElementId("wall-1")],
+    };
+    const baseInputs = {
+      responsibilities: [
+        { id: "resp-1", party: { kind: "person" as const, ref: "u-a", label: "Reviewer A" }, discipline: "architecture", acceptedAt: "2026-12-01T00:00:00Z" },
+        { id: "resp-2", party: { kind: "person" as const, ref: "u-b", label: "Reviewer B" }, discipline: "architecture", acceptedAt: "2026-12-01T00:00:00Z" },
+      ],
+      approvals: [
+        {
+          responsibilityId: null,
+          approverRef: "u-lead",
+          approverLabel: "Lead EOR",
+          decision: "approved" as const,
+          seenBranchHead: 10,
+          deltaDigest: "d-1",
+          decidedAt: "2026-12-09T17:00:00Z",
+        },
+      ],
+      leads: [{ ref: "u-lead", label: "Lead EOR" }],
+      ruleFor: () => "each" as const,
+      changedSince: () => new Set<ElementId>(),
+      digestOf: () => "d-1",
+    };
+
+    // Strict default (leadOverride omitted/false): still waits for both named discipline approvers.
+    const strict = approvalEvaluator([part], baseInputs);
+    expect(strict.gate(part)).toHaveLength(1);
+
+    // With leadOverride: true, the project lead approval unblocks the gate AND preserves original discipline rows in approversOf.
+    const withOverride = approvalEvaluator([part], { ...baseInputs, leadOverride: true });
+    expect(withOverride.gate(part)).toHaveLength(0);
+    const approvers = withOverride.approversOf(part);
+    expect(approvers.some((a) => a.label === "Reviewer A" && a.state === "waiting")).toBe(true);
+    expect(approvers.some((a) => a.label === "Reviewer B" && a.state === "waiting")).toBe(true);
+    expect(approvers.some((a) => a.label === "Lead EOR (project lead override)" && a.state === "approved")).toBe(true);
   });
 });

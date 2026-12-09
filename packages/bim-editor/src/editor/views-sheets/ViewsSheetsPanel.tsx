@@ -1,7 +1,7 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
-import { ArrowUpDown, Box, ChevronDown, ChevronRight, Compass, FileText, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Sparkles, SquareDashed, Stamp, TableProperties } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ArrowUpDown, Box, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Sparkles, SquareDashed, Stamp, TableProperties } from 'lucide-react'
 import { canonicalViewLevel, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -205,6 +205,16 @@ const VIEW_CATEGORY_ORDER: Readonly<Record<string, number>> = {
 
 export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, onRequest, onRenameView, userId, headerless = false }: Props) {
   const [viewsOpen, setViewsOpen] = useState(true)
+  const [allCollapsed, setAllCollapsed] = useState(false)
+  const [groupControl, setGroupControl] = useState<{ readonly open: boolean; readonly nonce: number }>({ open: true, nonce: 0 })
+  const toggleCollapseAll = useCallback(() => {
+    setAllCollapsed((wasCollapsed) => {
+      const nextOpen = wasCollapsed
+      setViewsOpen(nextOpen)
+      setGroupControl((prev) => ({ open: nextOpen, nonce: prev.nonce + 1 }))
+      return !wasCollapsed
+    })
+  }, [])
   const [viewGroupChoice, setViewGroupChoice] = useState<ViewGroupMode | null>(null)
   const [viewSortBy, setViewSortBy] = useState<ViewSortMode>('default')
   const index = useMemo(() => (model ? documentIndex(model) : null), [model])
@@ -370,6 +380,21 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                   <span className="ml-1.5 tabular-nums">{visibleViews.length}</span>
                 </Button>
               </CollapsibleTrigger>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="h-6 w-6 shrink-0 text-muted-foreground"
+                    onClick={toggleCollapseAll}
+                    aria-label={allCollapsed ? 'Expand all groups' : 'Collapse all groups'}
+                    data-testid="views-sheets-collapse-all"
+                  >
+                    {allCollapsed ? <ChevronsUpDown className="size-3.5" /> : <ChevronsDownUp className="size-3.5" />}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{allCollapsed ? 'Expand all groups' : 'Collapse all groups'}</TooltipContent>
+              </Tooltip>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="sm" className="h-6 shrink-0 px-1.5 text-[11px] text-muted-foreground" data-testid="views-group-sort-trigger">
@@ -410,7 +435,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
             <CollapsibleContent className="flex flex-col gap-1 pl-1" data-testid="views-section-content">
               {customViewGroups
                 ? customViewGroups.map((g) => (
-                    <Group key={g.label} title={g.label} count={g.items.length}>
+                    <Group key={g.label} title={g.label} count={g.items.length} control={groupControl}>
                       {g.subgroups
                         ? g.subgroups.map((sg) => (
                             <div key={`${g.label}:${sg.label}`} className="flex flex-col gap-0.5 pt-1 first:pt-0">
@@ -422,7 +447,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                                   key={view.id}
                                   view={view}
                                   levelName={viewLevelLabel(model, view)}
-                                  boundPanelName={viewBoundPanelLabel(model, view)}
+                                  boundElementName={viewBoundElementLabel(model, view)}
                                   groupedByLevel={viewGroupBy === 'level'}
                                   onSheet={sheetNumberOf.get(view.id) ?? null}
                                   staleReason={staleDetailReasons.get(view.id) ?? null}
@@ -441,7 +466,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                               key={view.id}
                               view={view}
                               levelName={viewLevelLabel(model, view)}
-                              boundPanelName={viewBoundPanelLabel(model, view)}
+                              boundElementName={viewBoundElementLabel(model, view)}
                               groupedByLevel={viewGroupBy === 'level'}
                               onSheet={sheetNumberOf.get(view.id) ?? null}
                               staleReason={staleDetailReasons.get(view.id) ?? null}
@@ -459,13 +484,13 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                     const views = visibleViews.filter((v) => v.viewType === group.type).sort(sortViews)
                     if (views.length === 0) return null
                     return (
-                      <Group key={group.type} title={group.title} count={views.length}>
+                      <Group key={group.type} title={group.title} count={views.length} control={groupControl}>
                         {views.map((view) => (
                           <ViewRow
                             key={view.id}
                             view={view}
                             levelName={viewLevelLabel(model, view)}
-                            boundPanelName={viewBoundPanelLabel(model, view)}
+                            boundElementName={viewBoundElementLabel(model, view)}
                             groupedByLevel={false}
                             onSheet={sheetNumberOf.get(view.id) ?? null}
                             staleReason={staleDetailReasons.get(view.id) ?? null}
@@ -482,13 +507,13 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                   })}
             </CollapsibleContent>
           </Collapsible>
-          <Group title="Sheets" count={sheets.length}>
+          <Group title="Sheets" count={sheets.length} control={groupControl}>
             {sheets.length === 0 ? (
               <p className="px-2 py-1 text-xs text-muted-foreground">No sheets yet. Use + to make one, then drag views onto it, or have the agent make the set.</p>
             ) : sheetGroups ? (
               <div className="flex flex-col gap-0.5 pl-1" data-testid="sheet-groups">
                 {sheetGroups.map((g) => (
-                  <Group key={g.label} title={g.label} count={g.items.length}>
+                  <Group key={g.label} title={g.label} count={g.items.length} control={groupControl}>
                     {g.items.map((sheet) => (
                       <SheetRow
                         key={sheet.id}
@@ -568,12 +593,11 @@ export function viewLevelLabel(model: ModelState | null, view: ViewElement): str
 }
 
 /**
- * Current name of the bound panel for a native panel schedule view, resolved by
- * `formSchedule.elementId` through the same `fieldText(..., 'name', ...)` path
- * the live panel schedule form uses. Returns null for non-panel schedules or
- * deleted/missing panels.
+ * Current label of the bound element for a native form schedule view, resolved
+ * by `formSchedule.elementId` through the same `formScheduleSupport` path the
+ * live schedule form uses. Returns null when unbound or missing.
  */
-export function viewBoundPanelLabel(model: ModelState | null, view: ViewElement): string | null {
+export function viewBoundElementLabel(model: ModelState | null, view: ViewElement): string | null {
   if (!model || view.viewType !== 'schedule') return null
   const fs = view.props?.formSchedule
   if (!fs) return null
@@ -598,8 +622,23 @@ function byLevelThenName(model: ModelState | null) {
     (viewLevelLabel(model, a) ?? '').localeCompare(viewLevelLabel(model, b) ?? '', undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true })
 }
 
-function Group({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
+function Group({
+  title,
+  count,
+  control,
+  children,
+}: {
+  title: string
+  count: number
+  control?: { readonly open: boolean; readonly nonce: number }
+  children: React.ReactNode
+}) {
   const [open, setOpen] = useState(true)
+  const controlNonce = control?.nonce ?? 0
+  const controlOpen = control?.open
+  useEffect(() => {
+    if (controlNonce > 0 && controlOpen !== undefined) setOpen(controlOpen)
+  }, [controlNonce, controlOpen])
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
       <CollapsibleTrigger asChild>
@@ -632,7 +671,7 @@ function OpenRow({ label, description, active, onOpen, testId }: { label: string
 function ViewRow({
   view,
   levelName,
-  boundPanelName,
+  boundElementName,
   groupedByLevel,
   onSheet,
   staleReason,
@@ -645,7 +684,7 @@ function ViewRow({
 }: {
   view: ViewElement
   levelName: string | null
-  boundPanelName?: string | null
+  boundElementName?: string | null
   groupedByLevel: boolean
   onSheet: string | null
   staleReason: string | null
@@ -661,8 +700,8 @@ function ViewRow({
   const draggable = canEdit && onSheet === null && !renaming
   const viewTypeLabel = view.viewType === 'profile' ? 'Profile' : VIEW_TYPE_LABEL[view.viewType]
   const levelSuffix = viewRowLevelSuffix(view.name, levelName, groupedByLevel)
-  const panelSuffix = boundPanelName?.trim() || null
-  const metaParts = [panelSuffix, levelSuffix].filter((part): part is string => Boolean(part))
+  const boundElementSuffix = boundElementName?.trim() || null
+  const metaParts = [boundElementSuffix, levelSuffix].filter((part): part is string => Boolean(part))
   const tooltipHeading = metaParts.length > 0 ? `${view.name} (${metaParts.join(' · ')})` : view.name
 
   const beginInlineRename = () => {
@@ -722,9 +761,9 @@ function ViewRow({
               }}
             >
               <span className="min-w-0 flex-1 truncate text-left">{view.name}</span>
-              {panelSuffix && (
-                <span className="min-w-0 max-w-[35%] shrink truncate text-[11px] text-muted-foreground" data-testid={`view-panel-${view.id}`}>
-                  {panelSuffix}
+              {boundElementSuffix && (
+                <span className="min-w-0 max-w-[35%] shrink truncate text-[11px] text-muted-foreground" data-testid={`view-bound-element-${view.id}`}>
+                  {boundElementSuffix}
                 </span>
               )}
               {levelSuffix && (

@@ -33,15 +33,17 @@ export interface LayoutSectionProps {
  */
 export function LayoutSection({ surface, id, title, meta, action, defaultCollapsed = false, testId, className, children }: LayoutSectionProps) {
   const prefs = useLayoutPrefs()
-  // A toggle made before the saved layout arrives wins over it.
-  const [local, setLocal] = useState<boolean | null>(null)
-  const collapsed = local ?? prefs.isCollapsed(surface, id, defaultCollapsed)
+  const bulkRev = prefs.bulkRevision(surface)
+  // A toggle made before the saved layout arrives wins over it, until a newer bulk collapse/expand runs.
+  const [local, setLocal] = useState<{ readonly collapsed: boolean; readonly rev: number } | null>(null)
+  const localCollapsed = local && local.rev === bulkRev ? local.collapsed : null
+  const collapsed = localCollapsed ?? prefs.isCollapsed(surface, id, defaultCollapsed)
   const contentId = `layout-section-${surface}-${id}`
   return (
     <Collapsible
       open={!collapsed}
       onOpenChange={(open) => {
-        setLocal(!open)
+        setLocal({ collapsed: !open, rev: bulkRev })
         prefs.setCollapsed(surface, id, !open)
       }}
       className={cn('flex shrink-0 flex-col', className)}

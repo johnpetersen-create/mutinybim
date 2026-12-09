@@ -134,6 +134,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["walls", "room from walls", "wall gap", "repair preview", "architecture"],
   },
   {
+    name: "wall-type-swap",
+    title: "Change a wall's type",
+    builds: "Draws two 4 7/8 in partitions and retypes one to the 8 in CMU with building.setType: it takes the CMU's name and its 7 5/8 in (194 mm) thickness. Reports both walls.",
+    topics: ["walls", "wall type", "retype", "type swap", "thickness", "cmu", "partition", "architecture"],
+  },
+  {
     name: "action-receipt-review",
     title: "Exact model action review",
     builds: "Stages a synthetic notes sheet using an exact action receipt. The file request is listed as excluded, and no model revision changes until ordinary approval. A report-only option avoids edits entirely.",

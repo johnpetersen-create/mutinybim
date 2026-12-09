@@ -57,6 +57,7 @@ export interface RouteSpec {
   readonly system: RouteRun["system"];
   /** Centreline height above the level. Absent: the height of what the route starts or ends on. */
   readonly height?: Measure;
+  /** For a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan. */
   readonly points: readonly RoutePoint[];
   readonly from?: Endpoint;
   readonly to?: Endpoint;
@@ -263,8 +264,10 @@ export const routes = {
   },
 
   /**
-   * A branch off a trunk: its first point is on the trunk's centreline, and
-   * the kernel places the tap, tee or wye there. `face` top or bottom leaves
+   * The kernel places a tap, tee or wye where the branch leaves the trunk.
+   * For a side branch on a level trunk, put the first point on the trunk in plan.
+   * The connector tolerance applies at the trunk's edges, or at its centreline
+   * for single-line pipe. `face` top or bottom leaves
    * a level trunk straight up or down (points may be omitted when dropping or
    * rising straight to a vertically aligned connector); absent, it leaves from
    * the side the next point is on.

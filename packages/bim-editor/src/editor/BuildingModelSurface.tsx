@@ -17,8 +17,9 @@ import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
 import { Avatar, AvatarFallback } from '../ui/avatar'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
-import { GitCompare, Inbox } from 'lucide-react'
-import { useAgentProposalQueue } from './proposals/AgentProposalQueue'
+import { GitCompare, Inbox, ShieldCheck } from 'lucide-react'
+import { useAgentProposalQueue } from './proposals/use-agent-proposal-queue'
+import { usePendingMergeApprovals } from './checklist/usePendingMergeApprovals'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { undrawnLoadHint } from './schedules/loads-list'
@@ -188,7 +189,6 @@ import { addOns, loadAddOns } from '../contracts/building-model/add-ons'
 
 import { MemoRibbon, useStableCommands, useStableRibbonTabs } from './ribbon/stable-ribbon'
 import { useModelPacks } from './state/use-model-packs'
-import { getStandardNoteSet, standardNoteParagraphs } from '@permitzip/bim-library'
 import { buildingModelQuickCommands, buildingModelRibbon, PROJECTION_SHORTCUT, type BoxCategory, type BuildingModelTool, type RibbonSelection } from './building-model-ribbon'
 import { OrientationControls } from './orientation/OrientationControls'
 import { OrbitPointMarker } from './orientation/OrbitPointMarker'
@@ -342,7 +342,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const linkSources = useMemo(() => linkSourcesOf(linkedModelsPort), [linkedModelsPort])
   const firmLibraryPort = host.data.firmLibrary
   const [membersOpen, setMembersOpen] = useState(false)
-  const membersModelId = parseBranchModelId(projectId)?.baseModelId ?? projectId
+  const mainModelId = (rawModelId: string): string => parseBranchModelId(rawModelId)?.baseModelId ?? rawModelId
+  const membersModelId = mainModelId(projectId)
   const sheetTitle = useMemo<SheetTitle>(() => ({ projectName, projectNumber: projectNumber ?? '', firmName: SHEET_FIRM_NAME }), [projectName, projectNumber])
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef<ModelSession | null>(null)
@@ -849,6 +850,20 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [knownBranches, setKnownBranches] = useState<readonly BranchRef[]>([])
   const [compareBranchSeed, setCompareBranchSeed] = useState<string | null>(null)
   const proposalQueue = useAgentProposalQueue(authorityModelId, Boolean(host.capabilities.devProposalQueue))
+  const pendingMergeApprovals = usePendingMergeApprovals(projectId, Boolean(authorityModelId))
+  const lastAnnouncedApprovalCountRef = useRef(0)
+  useEffect(() => {
+    if (pendingMergeApprovals.count > lastAnnouncedApprovalCountRef.current) {
+      const n = pendingMergeApprovals.count
+      toast.info(`${n} merge approval${n === 1 ? '' : 's'} waiting for you`, {
+        action: {
+          label: 'Open approvals',
+          onClick: () => setCoordinationOpen(true),
+        },
+      })
+    }
+    lastAnnouncedApprovalCountRef.current = pendingMergeApprovals.count
+  }, [pendingMergeApprovals.count])
   const reviewRailActive = !redlineReview && (reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
   const canShowRunMeasure = live3dOpen && !scheduleGridOpen
   const propertiesOpen = reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null)
@@ -3244,23 +3259,27 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     ? {
         disabledReason: editBlocked,
         run: (setId: string) => {
-          const set = getStandardNoteSet(setId)
-          if (!set) return
           const isSheet = drawingOpen === 'sheet'
-          const at = isSheet ? { x: 45, y: 55 } : { x: 0, y: 0 }
-          const refusal = submitWithUndo(
-            {
-              type: 'create_text_note',
-              itemId: newId('note'),
-              ownerId: standardNotesOwnerId,
-              at,
-              width: isSheet ? 170 : 120,
-              paragraphs: standardNoteParagraphs(setId),
-            },
-            `place ${set.title.toLowerCase()}`,
-          )
-          if (refusal) toast.error(refusal)
-          else toast(`Placed ${set.title} (${set.notes.length} notes) — drag it into position.`)
+          const ownerId = standardNotesOwnerId
+          // Dynamic import keeps @permitzip/bim-library (~252 KB) off the editor's first chunk.
+          void import('@permitzip/bim-library').then(({ getStandardNoteSet, standardNoteParagraphs }) => {
+            const set = getStandardNoteSet(setId)
+            if (!set) return
+            const at = isSheet ? { x: 45, y: 55 } : { x: 0, y: 0 }
+            const refusal = submitWithUndo(
+              {
+                type: 'create_text_note',
+                itemId: newId('note'),
+                ownerId,
+                at,
+                width: isSheet ? 170 : 120,
+                paragraphs: standardNoteParagraphs(setId),
+              },
+              `place ${set.title.toLowerCase()}`,
+            )
+            if (refusal) toast.error(refusal)
+            else toast(`Placed ${set.title} (${set.notes.length} notes) — drag it into position.`)
+          })
         },
       }
     : null
@@ -3725,7 +3744,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       )}
       {open.kind === 'sheet' && openSheet ? (
         <ModelFromStore store={modelStore}>
-          {(shown) => (shown ? <SheetFreshness projectId={projectId} modelId={config?.authority?.modelId ?? shown.modelId} sheetNumber={openSheet.number} revision={shown.revision} /> : null)}
+          {(shown) => (shown ? <SheetFreshness projectId={projectId} modelId={mainModelId(config?.authority?.modelId ?? shown.modelId)} sheetNumber={openSheet.number} revision={shown.revision} /> : null)}
         </ModelFromStore>
       ) : null}
       <ModelFromStore store={modelStore}>
@@ -3947,6 +3966,20 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     <GitCompare className="mr-1 size-3.5" aria-hidden />
                     Compare
                   </Button>
+                  {pendingMergeApprovals.count > 0 ? (
+                    <Button
+                      size="sm"
+                      variant={coordinationOpen ? 'secondary' : 'outline'}
+                      onClick={() => setCoordinationOpen(true)}
+                      data-testid="merge-approvals-badge"
+                    >
+                      <ShieldCheck className="mr-1 size-3.5" aria-hidden />
+                      Approvals
+                      <Badge className="ml-1.5 px-1.5 py-0 text-[10px]" variant="default">
+                        {pendingMergeApprovals.count}
+                      </Badge>
+                    </Button>
+                  ) : null}
                   {proposalQueue.available ? (
                     <Button
                       size="sm"
@@ -4352,7 +4385,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 return (
                   <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-col items-center gap-1.5">
                     <div className="pointer-events-auto max-w-xl">
-                      <SheetCodeChangeBanner projectId={projectId} modelId={config?.authority?.modelId ?? shownModel.modelId} model={shownModel} sheet={openSheet} viewerId={userId} onRecheck={() => setHistoryDialog('responsibilities')} />
+                      <SheetCodeChangeBanner projectId={projectId} modelId={mainModelId(config?.authority?.modelId ?? shownModel.modelId)} model={shownModel} sheet={openSheet} viewerId={userId} onRecheck={() => setHistoryDialog('responsibilities')} />
                     </div>
                     {links && links.total > 0 && (
                       <div
@@ -4527,7 +4560,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 spaces={{ projectId, mode: spacesTool.mode, drawerOpen: spacesOpen, onDrawn: spacesTool.onDrawn, onCancel: spacesTool.stop, onSeparatorLine: spacesTool.onSeparatorLine }}
                 ceilings={ceilingTool.canvas}
                 questions={{ onOpen: openQuestion, focusedQuestionId: questionFocus?.questionId ?? null }}
-                blockFreshness={openSheet ? (itemId) => <SheetFreshness projectId={projectId} modelId={config?.authority?.modelId ?? shownModel.modelId} sheetNumber={openSheet.number} revision={shownModel.revision} blockId={itemId} /> : undefined}
+                blockFreshness={openSheet ? (itemId) => <SheetFreshness projectId={projectId} modelId={mainModelId(config?.authority?.modelId ?? shownModel.modelId)} sheetNumber={openSheet.number} revision={shownModel.revision} blockId={itemId} /> : undefined}
                 onActiveViewChange={setSheetModelView}
                 onPlanPointer={setSheetPlanPointer}
                 suppressHint={Boolean(toolHint || dragHint || blocker)}
@@ -5091,7 +5124,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   <ChecklistPane
                     projectId={projectId}
                     branchChannel={syncChannel}
-                    modelId={config?.authority?.modelId ?? shown.modelId}
+                    modelId={mainModelId(config?.authority?.modelId ?? shown.modelId)}
                     model={shown}
                     canEdit={canEdit}
                     blockedReason={blockedReason ?? "Changing the checklist needs edit access to this project's model; ask a project lead."}
@@ -5111,7 +5144,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       onSelect: (ids) => void sessionRef.current?.selectGroup('box', ids, null),
                       // Round 9 lane Q9: who you are (Ask again, the bell), where notices go, and Revise the design opening a branch.
                       me: questionMe,
-                      notices: { projectId, modelId: config?.authority?.modelId ?? shown.modelId },
+                      notices: { projectId, modelId: mainModelId(config?.authority?.modelId ?? shown.modelId) },
                       revise: syncChannel
                         ? { create: async (name: string) => (await askBranch(syncChannel, { type: 'branch_create', name }, 'branch_saved')).branch.branchId, open: (branchId: string) => openBranch(branchId) }
                         : null,
@@ -5212,7 +5245,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             ) : organizationDialog === 'addons' ? (
               <AddonsPreview model={shown} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} />
             ) : organizationDialog === 'codes' ? (
-              <CodesOfRecordDialog projectId={projectId} modelId={config?.authority?.modelId ?? shown.modelId} model={shown} canEdit={canEdit} actorName={userName} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} />
+              <CodesOfRecordDialog projectId={projectId} modelId={mainModelId(config?.authority?.modelId ?? shown.modelId)} model={shown} canEdit={canEdit} actorName={userName} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} />
             ) : organizationDialog === 'message-units' ? (
               <MessageUnitsDialog model={shown} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} />
             ) : organizationDialog === 'stages' ? (

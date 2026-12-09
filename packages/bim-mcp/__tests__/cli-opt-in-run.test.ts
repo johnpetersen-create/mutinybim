@@ -17,10 +17,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { OPT_IN_ADDONS_ENV } from "@permitzip/bim-kernel/packs";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
-import { parseArgs, startCli, type CliOptions, type Started } from "../src/cli";
+import { parseArgs, startCli, type CliOptions, type CliTransportOverrides, type Started } from "../src/cli";
 import { declaredReads } from "../src/examples";
 import { startInMemoryModelServer, type LocalModelServer } from "../src/local/model-server";
-import * as transports from "../src/transports";
 
 const LISTED = "bim-pack-optintest";
 
@@ -66,14 +65,16 @@ describe("an opt-in add-on through bim_run_script", () => {
   beforeAll(async () => {
     listBefore = process.env[OPT_IN_ADDONS_ENV];
     process.env[OPT_IN_ADDONS_ENV] = LISTED;
-    jest.spyOn(transports, "serveStdio").mockImplementation(async (make) => {
-      const mcp = make();
-      const [a, b] = InMemoryTransport.createLinkedPair();
-      await Promise.all([client.connect(a), mcp.connect(b)]);
-      return mcp;
-    });
+    const transportsOverride: CliTransportOverrides = {
+      serveStdio: async (make) => {
+        const mcp = make();
+        const [a, b] = InMemoryTransport.createLinkedPair();
+        await Promise.all([client.connect(a), mcp.connect(b)]);
+        return mcp;
+      },
+    };
     models = startInMemoryModelServer({ seededModelsOnly: true });
-    cli = await startCli(parseArgs(["--approve", "auto"]) as CliOptions, process.cwd(), undefined, { server: models, where: "a test model server" });
+    cli = await startCli(parseArgs(["--approve", "auto"]) as CliOptions, process.cwd(), undefined, { server: models, where: "a test model server" }, transportsOverride);
     await models.seed(level("pinned", [PIN]));
     await models.seed(level("unpinned", []));
     await models.seed(level("other-version", [{ ...PIN, version: "0.2.0" }]));

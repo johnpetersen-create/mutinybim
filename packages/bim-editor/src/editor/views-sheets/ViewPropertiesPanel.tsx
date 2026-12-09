@@ -51,6 +51,7 @@ import { LinkedModelDisplayFields } from '../linked-display/LinkedModelDisplayCo
 import { makeLinkedDisplay } from '../linked-display/use-linked-display'
 import { CategoryGraphicsTable } from '../graphics/CategoryGraphicsTable'
 import { LayoutSection } from '../layout/LayoutSection'
+import { useLayoutPrefs } from '../layout/LayoutPrefsProvider'
 import { PROPERTIES_SURFACE } from '../layout/ResizableSideRail'
 import { DetailLinkedElements } from '../LinkedDetailsSection'
 
@@ -119,7 +120,7 @@ interface Props {
 }
 
 /** The open view's own properties. Each change saves on its own and can be undone. */
-const DRAFTING_LABEL: Record<DraftingCategory, string> = { detail_lines: 'Detail lines', hatching: 'Hatching and fills', masking: 'Masking regions', components: 'Detail components', insulation: 'Insulation', text: 'Text and notes', dimensions: 'Dimensions', tags: 'Tags', callouts: 'Callouts', clouds: 'Revision clouds' }
+const DRAFTING_LABEL: Record<DraftingCategory, string> = { detail_lines: 'Detail lines', hatching: 'Hatching and fills', masking: 'Masking regions', components: 'Detail components', insulation: 'Batt insulation (drafted)', text: 'Text and notes', dimensions: 'Dimensions', tags: 'Tags', callouts: 'Callouts', clouds: 'Revision clouds' }
 
 /** The on/off settings that tick at once: they show the new value before the view redraws. */
 export type QuickProps = Partial<Pick<ViewPropsPatch, 'hiddenCategories' | 'hiddenElementIds' | 'showClearanceLabels' | 'hideDeviceMarks' | 'hiddenDraftingCategories' | 'showHiddenLines' | 'hiddenLineCategories' | 'linkedHiddenLines' | 'showLineCodes' | 'cropView' | 'showCropBox' | 'annotationCrop'>>
@@ -239,6 +240,42 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
 
   const showWiringSection = !props.discipline || props.discipline.toLowerCase().startsWith('elec')
   const showPhotometricsSection = Boolean(props.photometrics?.photometricsMode && props.photometrics.photometricsMode !== 'off')
+  const layoutPrefs = useLayoutPrefs()
+  const hiddenElementCount = props.hiddenElementIds?.length ?? 0
+  const visibleSections = useMemo<readonly { readonly id: string; readonly defaultCollapsed: boolean }[]>(() => {
+    if (view.viewType === 'schedule') return []
+    const sections: { readonly id: string; readonly defaultCollapsed: boolean }[] = [
+      { id: 'vp-general', defaultCollapsed: false },
+    ]
+    if (isPlan) {
+      sections.push(
+        { id: 'vp-view-range', defaultCollapsed: false },
+        { id: 'vp-annotations', defaultCollapsed: false },
+        { id: 'vp-wiring', defaultCollapsed: !showWiringSection },
+        { id: 'vp-photometrics', defaultCollapsed: !showPhotometricsSection },
+      )
+    }
+    if (view.viewType !== 'detail') {
+      sections.push(
+        { id: 'vp-lines', defaultCollapsed: false },
+        { id: 'vp-visibility-graphics', defaultCollapsed: true },
+      )
+    }
+    if (view.viewType !== 'three_d') {
+      sections.push({ id: 'vp-drafting', defaultCollapsed: false })
+    }
+    if (view.viewType !== 'detail' && references.length > 0) {
+      sections.push({ id: 'vp-linked-models', defaultCollapsed: false })
+    }
+    if (view.viewType !== 'detail' && hiddenElementCount > 0) {
+      sections.push({ id: 'vp-hidden-elements', defaultCollapsed: false })
+    }
+    sections.push({ id: 'vp-crop', defaultCollapsed: false })
+    return sections
+  }, [view.viewType, isPlan, showWiringSection, showPhotometricsSection, references.length, hiddenElementCount])
+  const allCollapsed =
+    visibleSections.length > 0 &&
+    visibleSections.every((s) => layoutPrefs.isCollapsed(PROPERTIES_SURFACE, s.id, s.defaultCollapsed))
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="view-properties">
       <div className="flex min-w-0 items-start justify-between gap-2">
@@ -334,6 +371,25 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
         </>
       ) : (
       <>
+      <div className="flex items-center justify-between gap-2 pt-1">
+        <span className="text-xs font-medium text-muted-foreground">Sections</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-6 px-2 text-xs text-muted-foreground"
+          data-testid="vp-toggle-all-sections"
+          onClick={() =>
+            layoutPrefs.setManyCollapsed(
+              PROPERTIES_SURFACE,
+              visibleSections.map((s) => s.id),
+              !allCollapsed,
+            )
+          }
+        >
+          {allCollapsed ? 'Expand all' : 'Collapse all'}
+        </Button>
+      </div>
       <Separator />
       <LayoutSection surface={PROPERTIES_SURFACE} id="vp-general" title="General & scale">
         {!props.diagram && (
@@ -606,13 +662,22 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
                       setQuick({ hiddenDraftingCategories: [...next] }, `${v === true ? 'show' : 'hide'} ${DRAFTING_LABEL[c].toLowerCase()}`)
                     }}
                   />
-                  <FieldLabel htmlFor={`vp-draft-${c}`} className="font-normal">
-                    {DRAFTING_LABEL[c]}
-                  </FieldLabel>
+                  {c === 'insulation' ? (
+                    <FieldContent>
+                      <FieldLabel htmlFor={`vp-draft-${c}`} className="font-normal">
+                        {DRAFTING_LABEL[c]}
+                      </FieldLabel>
+                      <FieldDescription className="text-xs">2D drafted batt lines only. Graphic pipe and duct insulation is under Visibility / Graphics › Duct and pipe insulation.</FieldDescription>
+                    </FieldContent>
+                  ) : (
+                    <FieldLabel htmlFor={`vp-draft-${c}`} className="font-normal">
+                      {DRAFTING_LABEL[c]}
+                    </FieldLabel>
+                  )}
                 </Field>
               ))}
             </FieldGroup>
-            <FieldDescription>Hidden drafting stays in the view; it just doesn&apos;t show or print here. Tags are equipment and run labels, including automatic marks. Enlarged-plan callouts stay visible until Callouts is hidden.</FieldDescription>
+            <FieldDescription>Hidden drafting stays in the view; it just doesn&apos;t show or print here. Hiding Tags turns off placed tags and automatic labels together; to hide only Run labels (pipe &amp; duct), Equipment &amp; device marks, or Room &amp; space labels, use Visibility / Graphics. Enlarged-plan callouts stay visible until Callouts is hidden.</FieldDescription>
           </LayoutSection>
         </>
       )}
@@ -1116,6 +1181,21 @@ function HeightRangeFields({ view, levels, canEdit, set }: { view: ViewElement; 
           onCommit={(ft) => set({ viewDepthMm: ft * FT, ...(props.viewBottomMm === undefined ? { viewBottomMm: 0 } : {}) }, 'change how far below the bottom the view sees')}
         />
       </div>
+      {isRcp && (
+        <Field orientation="horizontal">
+          <Checkbox
+            id="vp-floor-underlay"
+            data-testid="vp-floor-underlay"
+            checked={props.showFloorUnderlay === true}
+            disabled={!canEdit}
+            onCheckedChange={(v) => set({ showFloorUnderlay: v === true }, v === true ? 'show floor underlay on ceiling plan' : 'hide floor underlay on ceiling plan')}
+          />
+          <FieldContent>
+            <FieldLabel htmlFor="vp-floor-underlay">Show floor underlay</FieldLabel>
+            <FieldDescription className="text-xs">Draws doors, swings, fixtures, and casework below the cut plane screened for coordination.</FieldDescription>
+          </FieldContent>
+        </Field>
+      )}
     </FieldSet>
   )
 }

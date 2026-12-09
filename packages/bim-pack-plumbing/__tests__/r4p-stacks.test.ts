@@ -70,8 +70,8 @@ describe("stacks from the drawn pipe", () => {
 
     expect(b.refused({ type: "edit_stack", stackId: "stk-b", number: "1" })).toBe("Stack 1 already exists. Give this one another number, or renumber stack 1 first");
     expect(b.refused({ type: "name_stacks", stacks: [{ stackId: "stk-c", pipeId: san.chain.pieces[1] ?? "" }] })).toBe("That pipe is already stack 1. Rename stack 1 instead");
-    expect(b.refused({ type: "name_stacks", stacks: [{ stackId: "stk-d", pipeId: san.chain.base?.drainId ?? "" }] })).toMatch(/isn't a vertical sanitary, vent or storm pipe/);
-    expect(b.refused({ type: "name_stacks", stacks: [{ stackId: "stk-e", pipeId: "cw-s1" }] })).toMatch(/isn't a vertical sanitary, vent or storm pipe/);
+    expect(b.refused({ type: "name_stacks", stacks: [{ stackId: "stk-d", pipeId: san.chain.base?.drainId ?? "" }] })).toMatch(/isn't a vertical sanitary, vent, storm, or condensate pipe/);
+    expect(b.refused({ type: "name_stacks", stacks: [{ stackId: "stk-e", pipeId: "cw-s1" }] })).toMatch(/isn't a vertical sanitary, vent, storm, or condensate pipe/);
 
     // 19, kitchen and laundry: the tag reads as on the 6144 plans.
     b.ok({ type: "edit_stack", stackId: "stk-a", number: "19", serves: "K/L", name: "Kitchen stack" });
@@ -109,6 +109,38 @@ describe("stacks from the drawn pipe", () => {
     // Schedules and Properties read the same values through the field registry.
     const fields = fieldProviderRegistry().fieldsFor("mep.pipe").map((f) => f.path);
     expect(fields).toEqual(expect.arrayContaining(["stack.tag", "stack.number", "stack.serves", "stack.dfu"]));
+  });
+
+  it("recognizes and names condensate stacks with CD system code and null DFU", () => {
+    const b = stackRisers();
+    const condSys = { id: "sys-cd", kind: "condensate" as const, name: "Condensate Drain" };
+    b.ok({
+      type: "route_run",
+      idPrefix: "cd",
+      levelId: "lvl-1",
+      domain: "pipe",
+      size: { shape: "pipe" as const, nominalMm: 1.5 * IN, material: "copper" as const },
+      elevationMm: 2 * FT,
+      system: condSys,
+      points: [
+        { x: 40 * FT, y: 0, elevationMm: 2 * FT },
+        { x: 40 * FT, y: 0, elevationMm: 28 * FT },
+      ],
+    });
+    const cd = stacksOf(b.head.elements).stacks.find((s) => s.systemId === condSys.id);
+    expect(cd).toBeDefined();
+    expect(cd?.systemCode).toBe("CD");
+    expect(cd?.dfuAtBase).toBeNull();
+    expect(cd?.floors.every((f) => f.dfu === null)).toBe(true);
+    expect(cd?.tag).toBe('1-1/2"//CD//?');
+
+    b.ok({ type: "name_stacks", stacks: [{ stackId: "stk-cd", pipeId: cd!.key, number: "CD-1", name: "AHU Condensate" }] });
+    const named = stackAt(b.head.elements, cd!.key);
+    expect(named?.systemCode).toBe("CD");
+    expect(named?.dfuAtBase).toBeNull();
+    expect(named?.tag).toBe('1-1/2"//CD//CD-1');
+    expect(resolveStackField(b.head.elements, cd!.key, "stack.system_code")).toEqual({ value: "CD", text: "CD" });
+    expect(resolveStackField(b.head.elements, cd!.key, "stack.dfu")).toEqual({ value: null, text: "" });
   });
 });
 

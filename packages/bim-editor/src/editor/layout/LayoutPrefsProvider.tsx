@@ -23,6 +23,9 @@ interface LayoutPrefsValue {
   readonly saveError: string | null
   isCollapsed(surface: string, sectionId: string, defaultCollapsed: boolean): boolean
   setCollapsed(surface: string, sectionId: string, collapsed: boolean): void
+  setManyCollapsed(surface: string, sectionIds: readonly string[], collapsed: boolean): void
+  /** Increments on each bulk collapse/expand for `surface`, so sections drop stale per-section local overrides. */
+  bulkRevision(surface: string): number
   width(surface: string): number | null
   setWidth(surface: string, px: number): void
   retryLoad(): void
@@ -56,6 +59,7 @@ export function LayoutPrefsProviderFrom({ port, children }: { port: EditorDataHo
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
+  const [bulkRevs, setBulkRevs] = useState<Readonly<Record<string, number>>>({})
   // Surfaces the person changed before the saved layout arrived: their change wins over the loaded one.
   const touched = useRef(new Set<string>())
   const latest = useRef<Surfaces>({})
@@ -155,6 +159,16 @@ export function LayoutPrefsProviderFrom({ port, children }: { port: EditorDataHo
       saveError,
       isCollapsed: (surface, sectionId, defaultCollapsed) => surfaces[surface]?.collapsed[sectionId] ?? defaultCollapsed,
       setCollapsed: (surface, sectionId, collapsed) => update(surface, (prev) => ({ ...prev, collapsed: { ...prev.collapsed, [sectionId]: collapsed } })),
+      setManyCollapsed: (surface, sectionIds, collapsed) => {
+        if (sectionIds.length === 0) return
+        update(surface, (prev) => {
+          const nextCollapsed: Record<string, boolean> = { ...prev.collapsed }
+          for (const id of sectionIds) nextCollapsed[id] = collapsed
+          return { ...prev, collapsed: nextCollapsed }
+        })
+        setBulkRevs((prev) => ({ ...prev, [surface]: (prev[surface] ?? 0) + 1 }))
+      },
+      bulkRevision: (surface) => bulkRevs[surface] ?? 0,
       width: (surface) => surfaces[surface]?.widthPx ?? null,
       setWidth: (surface, px) => update(surface, (prev) => ({ ...prev, widthPx: clampLayoutWidth(px) })),
       retryLoad: () => {
@@ -162,7 +176,7 @@ export function LayoutPrefsProviderFrom({ port, children }: { port: EditorDataHo
         setLoadAttempt((n) => n + 1)
       },
     }),
-    [missing, status, loadError, saveError, surfaces, update],
+    [missing, status, loadError, saveError, surfaces, bulkRevs, update],
   )
 
   return <LayoutPrefsContext.Provider value={value}>{children}</LayoutPrefsContext.Provider>
@@ -175,6 +189,8 @@ const NO_PREFS: LayoutPrefsValue = {
   saveError: null,
   isCollapsed: (_surface, _id, defaultCollapsed) => defaultCollapsed,
   setCollapsed: () => undefined,
+  setManyCollapsed: () => undefined,
+  bulkRevision: () => 0,
   width: () => null,
   setWidth: () => undefined,
   retryLoad: () => undefined,

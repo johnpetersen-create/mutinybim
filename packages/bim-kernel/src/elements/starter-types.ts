@@ -2,7 +2,7 @@ import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import { GLOBAL_PARTITION } from "../partition";
 import { REGISTRY_ID_PATTERN } from "../ids";
-import { asElementId, type ElementTypeElement, type ParamValue } from "../types";
+import { asElementId, type ElementTypeElement, type ElementTypeSize, type ParamValue } from "../types";
 
 /**
  * Starter element types (`kernel.starter_element_type` v1): the types an
@@ -25,7 +25,7 @@ export interface StarterElementTypeRow {
   readonly classId?: string;
   readonly values?: Readonly<Record<string, ParamValue>>;
   /** What an element of this type is drawn at when the drawing names no size, mm (`create_element`'s size). */
-  readonly size?: { readonly thicknessMm?: number; readonly widthMm?: number; readonly heightMm?: number };
+  readonly size?: ElementTypeSize;
   /** The type a tool starts with for its kind (and variant). At most one per kind and variant across the set in force. */
   readonly toolDefault?: boolean;
 }
@@ -78,6 +78,12 @@ export function defaultStarterType(kind: string, variant?: string): StarterEleme
   return starterElementTypes().find((r) => r.toolDefault === true && r.forKinds.includes(kind) && (r.variant === undefined || r.variant === variant)) ?? null;
 }
 
+/** The drawn size an element type states: its own `size`, falling back to a matching starter row for models saved before types stored `size`. */
+export function elementTypeSize(type: ElementTypeElement | null | undefined): ElementTypeSize | undefined {
+  if (!type) return undefined;
+  return type.size ?? starterElementType(type.id)?.size;
+}
+
 /** The type record a starter becomes in a model. */
 export function starterTypeRecord(row: StarterElementTypeRow): ElementTypeElement {
   return {
@@ -89,6 +95,7 @@ export function starterTypeRecord(row: StarterElementTypeRow): ElementTypeElemen
     name: row.name,
     forKinds: [...row.forKinds],
     ...(row.values && Object.keys(row.values).length > 0 ? { values: { ...row.values } } : {}),
+    ...(row.size && Object.keys(row.size).length > 0 ? { size: { ...row.size } } : {}),
     ...(row.classId !== undefined ? { classId: row.classId } : {}),
   };
 }

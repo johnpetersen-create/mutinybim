@@ -22,7 +22,7 @@ import { elementsOfKind } from "../store";
 import { asElementId, type BimElement, type Beam, type Column, type Component, type ElementId, type ElementTypeElement, type GridLine, type Level, type Opening, type ParamValue, type Partition, type Slab, type Vec2, type Wall } from "../types";
 import { ELEMENTS_CREATE_FEATURE } from "./create-feature";
 import { ELEMENT_TYPES_FEATURE, isCoreElement, peerReads, type CoreElement } from "./feature";
-import { starterElementType, starterTypeRecord } from "./starter-types";
+import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
 import { WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { upgradeToElementCore } from "./upgrade";
 
@@ -383,8 +383,8 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
     ...(type ? { typeId: type.id } : {}),
     ...(input.values && Object.keys(input.values).length > 0 ? { values: input.values as Readonly<Record<string, ParamValue>> } : {}),
   };
-  // A starter type's drawn size fills what the command leaves out.
-  const size = { ...(type ? starterElementType(type.id)?.size : undefined), ...input.size };
+  // A type's drawn size (whether a custom element_type or a starter) fills what the command leaves out.
+  const size = { ...elementTypeSize(type), ...input.size };
   let el: BimElement;
   const face = DRAWN[input.kind] === undefined ? kindRowOf(input.kind)?.create : undefined;
   if ((input.topSurface || input.baseSurface) && (face || placement.kind !== "line")) refuse("invalid_value", `${article(words(input.kind))} keeps no height of its own here, so its top and base can't follow a surface; leave them out`);
@@ -546,16 +546,16 @@ function createHosted(d: Draft, c: CreateHosted): string {
   const host = d.working[asElementId(c.hostId)] ?? d.reader.find(asElementId(c.hostId));
   const line = host ? hostLineOf(host, d.working) : null;
   if (!host || !line) refuse(host ? "wrong_kind" : "element_not_found", `${article(what)} needs a wall to sit in; click a wall`, host ? [host.id] : []);
-  const starterSize = c.typeId !== undefined ? starterElementType(c.typeId)?.size : undefined;
-  const width = c.size?.widthMm ?? starterSize?.widthMm;
+  const type = typeFor(d, c.typeId, "opening", openingType);
+  const typeSize = elementTypeSize(type);
+  const width = c.size?.widthMm ?? typeSize?.widthMm;
   if (width === undefined) refuse("invalid_value", `Give the ${what}'s width`);
   const len = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
   const units = unitSystemOf(d.reader.model);
   if (c.s - width / 2 < 0 || c.s + width / 2 > len) refuse("invalid_value", `The ${what} is ${lengthText(width, units)} wide and doesn't fit there: the wall is ${lengthText(len, units)} long. Move it along the wall or make it narrower`, [host.id]);
-  const type = typeFor(d, c.typeId, "opening", openingType);
   const values: Record<string, ParamValue> = { ...(c.values ?? {}) };
   if (c.side === -1) values["host.side"] = -1;
-  const height = c.size?.heightMm ?? starterSize?.heightMm ?? (openingType === "window" ? 1219 : 2134);
+  const height = c.size?.heightMm ?? typeSize?.heightMm ?? (openingType === "window" ? 1219 : 2134);
   // A sill given on the command (the opening's `opening.sill_mm` value) has to leave the opening inside its wall.
   const sill = values[OPENING_SILL_KEY];
   if (sill !== undefined) {

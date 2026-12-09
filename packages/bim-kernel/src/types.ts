@@ -419,6 +419,14 @@ export interface PartTypeElement extends ModelElementBase {
  * carries geometry and connectors. Written only to peers advertising
  * `elements:types`.
  */
+/** Drawn dimensions carried by an element type, mm (applied when creating or retyping an element). */
+export interface ElementTypeSize {
+  readonly thicknessMm?: number;
+  readonly widthMm?: number;
+  readonly heightMm?: number;
+  readonly depthMm?: number;
+}
+
 export interface ElementTypeElement extends ModelElementBase, ValuedCore {
   readonly kind: "element_type";
   /** Codes from registered classification systems, inherited by its instances (`qto:classification`). */
@@ -426,6 +434,8 @@ export interface ElementTypeElement extends ModelElementBase, ValuedCore {
   readonly name: string;
   /** Element kinds it may type (`["beam"]`). Absent: any building or structure kind. */
   readonly forKinds?: readonly string[];
+  /** Drawn dimensions for elements of this type, mm (`create_element` and `set_element_type`). */
+  readonly size?: ElementTypeSize;
 }
 
 /** A placed instance of a part type, hosted to a level. */

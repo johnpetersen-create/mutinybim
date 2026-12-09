@@ -42,10 +42,20 @@ export interface PrimitiveStyle {
 /**
  * Optional owner-item id attached to primitives emitted by an interactive
  * annotation (e.g. a rich-text note's leaders) so the editor can hide them
- * while the user is dragging that item live without repainting the whole sheet.
+ * while the user is dragging that item live without repainting the whole sheet,
+ * plus an optional `clipId` referencing `SheetScene.clipRegions` for hard
+ * viewport model clipping on screen (SVG `<clipPath>`) and print (PDF clip).
  */
 interface PrimitiveOwner {
   readonly noteId?: string;
+  readonly clipId?: string;
+}
+
+/** Paper-space clip region (mm) for a viewport's model geometry. */
+export interface SheetClipRegion {
+  readonly min: Vec2;
+  readonly max: Vec2;
+  readonly polygon?: readonly Vec2[];
 }
 
 export type Primitive =
@@ -242,6 +252,8 @@ export interface SheetScene {
   readonly codeSlot?: { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number };
   /** Rendered paper-mm bounds of expanded sheet items (`field_block` tables, live legends) keyed by `itemId` for canvas selection & drag. */
   readonly itemBounds?: Readonly<Record<string, SheetItemBox>>;
+  /** Paper-space model clip regions keyed by `Primitive.clipId` so SVG and PDF enforce viewport crop boundaries. */
+  readonly clipRegions?: Readonly<Record<string, SheetClipRegion>>;
   /** True when 2D plan line crossing breaks have already been applied to this scene (prevents redundant work in PDF export). */
   readonly crossingsBroken?: boolean;
 }

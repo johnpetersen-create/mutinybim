@@ -15,8 +15,11 @@ describe('memory and speed performance budgets across hardware tiers', () => {
 
     for (const tier of tiers) {
       const budgets = budgetsForTier(tier)
-      const t0 = performance.now()
-      let samples = 0
+      const cases: Array<{
+        readonly widthPx: number
+        readonly ratio: number
+        readonly visible: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number }
+      }> = []
 
       for (const widthPx of [900, 1800, 3600, 7200, 14400, 24000]) {
         const heightPx = (widthPx * pageH) / pageW
@@ -27,23 +30,38 @@ describe('memory and speed performance budgets across hardware tiers', () => {
           y1: Math.min(heightPx, heightPx * 0.35 + 900),
         }
         for (const rawDpr of [1, 1.5, 2, 3]) {
-          const ratio = Math.min(rawDpr, budgets.printedPdfMaxDpr)
-          const win = printedWindow(pageW, pageH, widthPx, ratio, visible, {
-            wholePagePixels: budgets.printedPdfWholePagePixels,
-            maxPixels: budgets.printedPdfMaxPixels,
-          })
-          const px = win.canvasW * win.canvasH
-          const isWhole = win.placement.width === 1 && win.placement.height === 1
-          // Whole-page renders stay within the whole-page ceiling; zoomed tiles stay within maxPixels.
-          if (isWhole) expect(px).toBeLessThanOrEqual(budgets.printedPdfWholePagePixels)
-          expect(px).toBeLessThanOrEqual(budgets.printedPdfMaxPixels)
-          samples++
+          cases.push({ widthPx, ratio: Math.min(rawDpr, budgets.printedPdfMaxDpr), visible })
         }
       }
 
-      const elapsedMs = performance.now() - t0
-      expect(samples).toBe(24)
-      expect(elapsedMs).toBeLessThan(50)
+      // First pass validates pixel bounds; keep Jest expect() assertions out of the timed loop.
+      const windowBudgets = {
+        wholePagePixels: budgets.printedPdfWholePagePixels,
+        maxPixels: budgets.printedPdfMaxPixels,
+      }
+      for (const c of cases) {
+        const win = printedWindow(pageW, pageH, c.widthPx, c.ratio, c.visible, windowBudgets)
+        const px = win.canvasW * win.canvasH
+        const isWhole = win.placement.width === 1 && win.placement.height === 1
+        // Whole-page renders stay within the whole-page ceiling; zoomed tiles stay within maxPixels.
+        if (isWhole) expect(px).toBeLessThanOrEqual(budgets.printedPdfWholePagePixels)
+        expect(px).toBeLessThanOrEqual(budgets.printedPdfMaxPixels)
+      }
+
+      // Measure printedWindow() itself across 3 passes (median) so OS/GC jitter on one pass
+      // does not mask regressions or cause false flakes; 24 O(1) calls must stay well under 5 ms.
+      const passMs: number[] = []
+      for (let pass = 0; pass < 3; pass++) {
+        const t0 = performance.now()
+        for (const c of cases) {
+          printedWindow(pageW, pageH, c.widthPx, c.ratio, c.visible, windowBudgets)
+        }
+        passMs.push(performance.now() - t0)
+      }
+      passMs.sort((a, b) => a - b)
+      const medianMs = passMs[1]!
+      expect(cases).toHaveLength(24)
+      expect(medianMs).toBeLessThan(5)
     }
   })
 

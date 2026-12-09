@@ -4,7 +4,7 @@ import { modelLevels, viewModelLevel } from "../levels";
 import { z } from "zod";
 import { emForCapHeight, textWidth } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
-import { pipeMaterialOf } from "../routing/pipe/material-rows";
+import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { systemLineCode } from "../routing/service-line-code";
 import { insulatedSizeLabel, insulationLabel } from "../routing/run-insulation";
 import { detailsLinkedToElement, formatSeeDetailRef, linkedDetailRefForView, type LinkedDetailRef } from "../drawing/detail-staleness";
@@ -995,6 +995,8 @@ export function tagFieldValue(model: Pick<ModelState, "elements">, el: BimElemen
         return insulatedSizeLabel(el.size, el.insulation);
       case "material":
         return el.size.shape === "pipe" ? pipeMaterialOf(el.size).label : "";
+      case "material_code":
+        return el.size.shape === "pipe" ? pipeMaterialShortCode(el.size) : "";
       case "insulation":
         return el.insulation ? insulationLabel(el.insulation) : "";
       case "cfm":

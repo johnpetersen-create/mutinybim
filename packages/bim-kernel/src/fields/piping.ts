@@ -1,6 +1,6 @@
 import { segmentLength3 } from "../routing/geometry";
 import { slopeInPerFt } from "../routing/pipe/gravity";
-import { pipeMaterialOf } from "../routing/pipe/material-rows";
+import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { pipeDims } from "../routing/pipe/specs";
 import { nominalSizeText, sizeLabel, systemRules } from "../routing/rules";
 import { systemLineCode } from "../routing/service-line-code";
@@ -24,6 +24,7 @@ export const PIPE_FIELD_PATHS: readonly FieldPathInfo[] = [
   { path: "pipe.size", label: "Pipe nominal size", on: "pipe", example: '1½"' },
   { path: "pipe.size_full", label: "Pipe size, spec and material", on: "pipe", example: '1½" Type L Copper' },
   { path: "pipe.material", label: "Pipe material", on: "pipe", example: "copper" },
+  { path: "pipe.material_code", label: "Pipe material code", on: "pipe", example: "C" },
   { path: "pipe.system_code", label: "Pipe system code", on: "pipe", example: "CW" },
   { path: "pipe.direction", label: "Vertical rise/drop direction (UP or DN)", on: "pipe", example: "DN" },
   { path: "pipe.length_ft", label: "Pipe length (ft)", on: "pipe", example: "93.4" },
@@ -95,6 +96,11 @@ export function resolvePipingField(elements: Elements, elementId: string, path: 
       if (seg.size.shape !== "pipe") return out(null, "");
       const label = pipeMaterialOf(seg.size).label;
       return out(label, label);
+    }
+    case "material_code": {
+      if (seg.size.shape !== "pipe") return out(null, "");
+      const code = pipeMaterialShortCode(seg.size);
+      return out(code, code);
     }
     case "system_code": {
       const code = systemLineCode(elements, seg.systemId) ?? "";

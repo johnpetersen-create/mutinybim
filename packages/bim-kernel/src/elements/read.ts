@@ -82,12 +82,21 @@ const valued = { ...classified, values: core.values };
 const kindOf = z.looseObject({ kind: z.string().min(1) });
 const runPoint = z.looseObject({ x: z.number(), y: z.number(), z: z.number() });
 
+const elementTypeSizeSchema = z
+  .looseObject({
+    thicknessMm: z.number().positive().optional(),
+    widthMm: z.number().positive().optional(),
+    heightMm: z.number().positive().optional(),
+    depthMm: z.number().positive().optional(),
+  })
+  .optional();
+
 const CLASSIFIED_SCHEMAS: Readonly<Record<ClassifiedKind, z.ZodType>> = {
   zone: z.looseObject({ ...base, ...valued, kind: z.literal("zone"), name: z.string(), purpose: z.string().min(1), spaceIds: z.array(z.string()), bounds: kindOf.optional() }),
   space: z.looseObject({ ...base, ...valued, kind: z.literal("space"), number: z.string(), name: z.string(), bounds: kindOf, origin: kindOf }),
   mep_system: z.looseObject({ ...base, ...valued, kind: z.literal("mep_system"), name: z.string(), systemKind: z.string().min(1), domain: z.string().min(1) }),
   run_segment: z.looseObject({ ...base, ...valued, kind: z.literal("run_segment"), domain: z.string().min(1), systemId: z.string(), levelId: z.string(), start: runPoint, end: runPoint, size: z.looseObject({ shape: z.string().min(1) }), branches: z.array(z.string()), flow: z.number() }),
-  element_type: z.looseObject({ ...base, ...valued, kind: z.literal("element_type"), name: z.string(), forKinds: z.array(z.string()).optional() }),
+  element_type: z.looseObject({ ...base, ...valued, kind: z.literal("element_type"), name: z.string(), forKinds: z.array(z.string()).optional(), size: elementTypeSizeSchema }),
   part: z.looseObject({ ...base, ...classified, kind: z.literal("part"), typeId: z.string(), levelId: z.string(), position: vec2, offsetMm: z.number(), rotationDeg: z.number(), mark: z.string(), values: z.record(z.string(), scalar) }),
 };
 

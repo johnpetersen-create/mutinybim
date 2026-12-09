@@ -213,7 +213,7 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_set_phase_filter` | ctx.edit: `create_phase_filter`, `update_phase_filter` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_delete_phase` | ctx.edit: `delete_phase` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_delete_phase_filter` | ctx.edit: `delete_phase_filter` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_set_element` | ctx.edit: `set_element_class`, `set_element_type`, `set_element_values` | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_set_element` | ctx.edit: `set_element_class`, `set_element_type` (`building.setType`), `set_element_values` | covered | script covers it → retirement candidate (maintainer's call) |
 
 ## parts
 

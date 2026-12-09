@@ -8,6 +8,7 @@ import {
   elementsOfKind,
   isDeterminationRecord,
   jurisdictionKey,
+  parseBranchModelId,
   projectJurisdiction,
   JURISDICTION_KEY,
   type BimElement,
@@ -75,6 +76,7 @@ export function CodesOfRecordDialog({
   readonly onClose: () => void
 }) {
   const codeChange = useEditorHost().data.codeChange
+  const baseModelId = parseBranchModelId(modelId)?.baseModelId ?? modelId
   const codes = codesOfRecord(model.elements)
 
   const saveCode = async (code: CodeOfRecord): Promise<string> => {
@@ -85,8 +87,8 @@ export function CodesOfRecordDialog({
     )
     if (refusal) throw new Error(refusal)
     const after = [...codes.filter((c) => c.discipline !== code.discipline), code]
-    const log = await fetchModelSignoffsFrom(codeChange, projectId, modelId)
-    const told = await tellSignersOfCodeChangeFrom(codeChange, { projectId, modelId, before: codes, after, log, current: { ...currentCodesFor(model), codesOfRecord: after } })
+    const log = await fetchModelSignoffsFrom(codeChange, projectId, baseModelId)
+    const told = await tellSignersOfCodeChangeFrom(codeChange, { projectId, modelId: baseModelId, before: codes, after, log, current: { ...currentCodesFor(model), codesOfRecord: after } })
     const older = told.reduce((n, t) => n + t.olderApprovals, 0)
     const written = told.reduce((n, t) => n + t.written, 0)
     return toldWords(older, written)

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { SyncScheduleConnection, type ActorRef, type ScheduleTarget } from '@permitzip/bim-sync'
 import { ScheduleColumnsSheet, ScheduleBuilder, ScheduleGrid, type BuilderSection, type ScheduleColumnStep, type ScheduleConnection as GridScheduleConnection, type ScheduleTarget as GridScheduleTarget } from '@permitzip/bim-schedules-ui'
 import { formulaEngine } from '@permitzip/bim-formula'
@@ -12,9 +12,10 @@ import type { SubmitCommand } from '../views-sheets/types'
 import { registryCatalog } from './registry-catalog'
 import { viewScheduleDefinition } from './schedule-planner'
 import { documentIndex, type Command, type ModelState, type ScheduleDefinitionV2, type ViewElement } from '@permitzip/bim-kernel'
+import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
 import { Button } from '../../ui/button'
-import { ArrowLeft, FileText, Printer } from 'lucide-react'
+import { ArrowLeft, FileText, Printer, RotateCw } from 'lucide-react'
 import { Spinner } from '../../ui/spinner'
 import type { ModelSession } from '../model-session'
 import { KernelCellPlanner } from './schedule-planner'
@@ -26,6 +27,50 @@ import { FormScheduleViewer } from './FormScheduleViewer'
 import { QuantityHandoffButton } from './QuantityHandoff'
 
 const PRESENCE_COLORS = ['#2563eb', '#db2777', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#ca8a04', '#dc2626'] as const
+
+/** Catches unexpected render errors inside `<ScheduleGrid>` so the pane shows a recoverable alert instead of a blank void. */
+export class ScheduleErrorBoundary extends Component<
+  { readonly onRetry: () => void; readonly resetKey: string; readonly children: ReactNode },
+  { readonly message: string | null; readonly key: string }
+> {
+  state = { message: null as string | null, key: this.props.resetKey }
+
+  static getDerivedStateFromError(err: unknown): { message: string } {
+    return { message: err instanceof Error ? err.message : String(err) }
+  }
+
+  static getDerivedStateFromProps(props: { readonly resetKey: string }, state: { readonly message: string | null; readonly key: string }) {
+    return props.resetKey === state.key ? null : { message: null, key: props.resetKey }
+  }
+
+  componentDidCatch(err: unknown) {
+    console.error('[ModelSchedulePane] the schedule could not be drawn', err)
+  }
+
+  render() {
+    if (this.state.message === null) return this.props.children
+    return (
+      <Alert variant="destructive" className="my-2 w-auto" data-testid="model-schedule-error">
+        <AlertTitle>This schedule couldn&apos;t be drawn</AlertTitle>
+        <AlertDescription>
+          <p>{this.state.message}</p>
+          <Button
+            size="sm"
+            variant="outline"
+            className="mt-2"
+            onClick={() => {
+              this.setState({ message: null })
+              this.props.onRetry()
+            }}
+          >
+            <RotateCw data-icon="inline-start" />
+            Retry
+          </Button>
+        </AlertDescription>
+      </Alert>
+    )
+  }
+}
 
 /** A steady colour per person, so the same colleague's outline looks the same every time. */
 export function presenceColor(id: string): string {
@@ -97,6 +142,7 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
   const library = useMemo(() => libraryPortFrom(firmLibrary), [firmLibrary])
   const definition = useMemo(() => (model ? viewScheduleDefinition(model, view.id) : null), [model, view.id])
   const [columnsOpen, setColumnsOpen] = useState(false)
+  const [retryNonce, setRetryNonce] = useState(0)
   const columnFields = useMemo(() => (definition?.source.kind === 'classes' ? catalog.fieldsFor(definition.source.classes) : []), [catalog, definition])
   // Every column change is the kernel's edit_schedule: the same step the agent and scripts send, one undo each.
   const sendSteps = (steps: readonly ScheduleColumnStep[], label: string): string | null => submit(editScheduleCommand(view.id, steps), label)
@@ -165,21 +211,23 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
       </div>}
       <ShowMainBeside channel={branchChannel} model={model} viewId={view.id} onShowInModel={onShowInModel} />
       {prefs.loaded ? (
-        <ScheduleGrid
-          key={view.id}
-          connection={gridConnection}
-          target={target}
-          title={view.name}
-          height={640}
-          onShowInModel={onShowInModel}
-          onOpenBuilder={editBlocked || !definition ? undefined : (section) => setBuilder({ section, definition })}
-          onOpenColumns={definition ? () => setColumnsOpen(true) : undefined}
-          onGoToSource={(_column, _cell, elementId) => {
-            if (elementId) onShowInModel([elementId])
-          }}
-          columnWidths={prefs.columnWidths}
-          onColumnWidthsChange={prefs.saveColumnWidths}
-        />
+        <ScheduleErrorBoundary resetKey={view.id} onRetry={() => setRetryNonce((n) => n + 1)}>
+          <ScheduleGrid
+            key={`${view.id}:${retryNonce}`}
+            connection={gridConnection}
+            target={target}
+            title={view.name}
+            height={640}
+            onShowInModel={onShowInModel}
+            onOpenBuilder={editBlocked || !definition ? undefined : (section) => setBuilder({ section, definition })}
+            onOpenColumns={definition ? () => setColumnsOpen(true) : undefined}
+            onGoToSource={(_column, _cell, elementId) => {
+              if (elementId) onShowInModel([elementId])
+            }}
+            columnWidths={prefs.columnWidths}
+            onColumnWidthsChange={prefs.saveColumnWidths}
+          />
+        </ScheduleErrorBoundary>
       ) : (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Spinner />

@@ -1,4 +1,4 @@
-import { DEFAULT_CUT_HEIGHT_MM, anchorOnlyReference, findLevelByName, sameFloor, type Level, type LinkedReferenceModel, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
+import { DEFAULT_CUT_HEIGHT_MM, anchorOnlyReference, findLevelByName, planBackgroundTopAboveLevelMm, sameFloor, type Level, type LinkedReferenceModel, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
 
 /**
  * What to cut the linked models at for one drawing view, and how the cut is
@@ -25,6 +25,8 @@ export type ViewBackgroundCut =
       readonly topAboveLevelMm?: number;
       /** A ceiling plan: looking up. */
       readonly lookingUp?: boolean;
+      /** Ceiling plans: also draw floor-level doors, swings, fixtures, and casework below the cut plane. */
+      readonly underlayBelow?: boolean;
       readonly detailLevel?: "coarse" | "medium" | "fine";
       /** Per linked model (link id), the storey a person said this view's level is. */
       readonly linkedStoreys?: Readonly<Record<string, string>>;
@@ -59,14 +61,18 @@ function backgroundCutOf(view: ViewElement, levels: readonly Level[]): ViewBackg
   const props = view.props ?? {};
   if ((view.viewType === "floor_plan" || view.viewType === "ceiling_plan") && props.level) {
     const chosen = hostLevel(levels, props.level, props.levelElevationMm)?.linkedStoreys;
+    const isRcp = view.viewType === "ceiling_plan";
+    const defaultCutMm = isRcp ? 2743.2 : DEFAULT_CUT_HEIGHT_MM;
+    const topAboveLevelMm = planBackgroundTopAboveLevelMm(view, levels);
     return {
       kind: "plan",
       level: props.level,
       ...(props.levelElevationMm !== undefined ? { levelElevationMm: props.levelElevationMm } : {}),
-      cutHeightMm: props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM,
+      cutHeightMm: props.cutHeightMm ?? defaultCutMm,
       ...(props.viewBottomMm !== undefined ? { lowestAboveLevelMm: props.viewBottomMm - (props.viewDepthMm ?? 0) } : {}),
-      ...(props.viewTopMm !== undefined ? { topAboveLevelMm: props.viewTopMm } : {}),
-      ...(view.viewType === "ceiling_plan" ? { lookingUp: true } : {}),
+      ...(topAboveLevelMm !== undefined ? { topAboveLevelMm } : {}),
+      ...(isRcp ? { lookingUp: true } : {}),
+      ...(isRcp && props.showFloorUnderlay ? { underlayBelow: true } : {}),
       ...(props.detailLevel && props.detailLevel !== "medium" ? { detailLevel: props.detailLevel } : {}),
       ...(chosen && Object.keys(chosen).length > 0 ? { linkedStoreys: chosen } : {}),
       ...detailOf(view),

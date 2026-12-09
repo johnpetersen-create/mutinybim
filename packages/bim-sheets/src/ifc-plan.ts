@@ -90,6 +90,8 @@ export interface PlanCutOptions {
   readonly display: LinkedPlanDisplay;
   /** A ceiling plan: looking up from the cut. */
   readonly lookingUp?: boolean;
+  /** Ceiling plans: also draw categories visible below the cut (doors, swings, fixtures, casework) as a floor underlay. */
+  readonly underlayBelow?: boolean;
   /** The view's detail level. Default medium. */
   readonly detail?: "coarse" | "medium" | "fine";
 }
@@ -203,6 +205,31 @@ function siFactor(unit: unknown): number {
   if (field(field(unit, "Name"), "value") !== "METRE") throw new Error("SI length unit is not METRE");
   const prefix = field(field(unit, "Prefix"), "value");
   return typeof prefix === "string" ? (SI_PREFIX[prefix] ?? Number.NaN) : 1;
+}
+
+/** Multiplier converting IFC PLANEANGLEUNIT parameter values (e.g. IFCTRIMMEDCURVE on IFCCIRCLE) to radians. */
+function planeAngleUnitRadians(api: IfcApi, modelId: number): number {
+  const assignments = api.GetLineIDsWithType(modelId, WebIFC.IFCUNITASSIGNMENT);
+  if (assignments.size() < 1) return 1;
+  const ua = line(api, modelId, assignments.get(0));
+  for (const u of listOf(field(ua, "Units"))) {
+    const id = refOf(u);
+    if (id === undefined) continue;
+    const unit = line(api, modelId, id);
+    if (field(field(unit, "UnitType"), "value") !== "PLANEANGLEUNIT") continue;
+    const t = typeName(api, modelId, id);
+    if (t === "IFCSIUNIT") return 1;
+    if (t === "IFCCONVERSIONBASEDUNIT") {
+      const mwuId = refOf(field(unit, "ConversionFactor"));
+      if (mwuId !== undefined) {
+        const value = numberOf(field(line(api, modelId, mwuId), "ValueComponent"));
+        if (value !== undefined && value > 0) return value;
+      }
+      const name = stringOf(field(unit, "Name"))?.toUpperCase() ?? "";
+      if (name.includes("DEG")) return Math.PI / 180;
+    }
+  }
+  return 1;
 }
 
 /**
@@ -335,6 +362,8 @@ interface SymbolContext {
   readonly modelId: number;
   /** IfcIndexedPolyCurve id -> segment kinds in order ("arc" | "line"), read from the STEP text. */
   readonly polyCurveSegments: ReadonlyMap<number, readonly ("arc" | "line")[]>;
+  /** Multiplier from IFC plane-angle parameters to radians (π/180 for DEGREE files, 1 for RADIAN). */
+  readonly angleUnitRadians: number;
   readonly chordError: number;
   readonly unsupported: Map<string, number>;
 }
@@ -395,6 +424,63 @@ function direction(api: IfcApi, modelId: number, id: number | undefined): Vec3 |
   return [c[0] ?? 0, c[1] ?? 0, c[2] ?? 0];
 }
 
+function booleanOf(value: unknown, fallback: boolean): boolean {
+  if (typeof value === "boolean") return value;
+  const v = field(value, "value");
+  if (typeof v === "boolean") return v;
+  if (typeof v === "string") {
+    const up = v.toUpperCase();
+    if (up === "T" || up === "TRUE") return true;
+    if (up === "F" || up === "FALSE") return false;
+  }
+  return fallback;
+}
+
+/** 2D center, local X-axis angle, and handedness (+1 CCW, -1 CW if Z points down) for IfcAxis2Placement2D/3D. */
+function circlePlacement2d(api: IfcApi, modelId: number, id: number | undefined): { cx: number; cy: number; baseAngle: number; zSign: number } {
+  if (id === undefined) return { cx: 0, cy: 0, baseAngle: 0, zSign: 1 };
+  const p = line(api, modelId, id);
+  const loc = point(api, modelId, refOf(field(p, "Location")));
+  const refDir = direction(api, modelId, refOf(field(p, "RefDirection"))) ?? [1, 0, 0];
+  const axis = direction(api, modelId, refOf(field(p, "Axis")));
+  const zSign = axis && axis[2] < 0 ? -1 : 1;
+  return { cx: loc[0], cy: loc[1], baseAngle: Math.atan2(refDir[1], refDir[0]), zSign };
+}
+
+function tessellateCircleArc(cx: number, cy: number, radius: number, startAngle: number, endAngle: number, ccw: boolean, chordError: number): [number, number][] {
+  if (!(radius > 0)) return [];
+  const twoPi = Math.PI * 2;
+  let sweep = ccw
+    ? ((endAngle - startAngle) % twoPi + twoPi) % twoPi
+    : -(((startAngle - endAngle) % twoPi + twoPi) % twoPi);
+  if (Math.abs(sweep) < 1e-6) sweep = ccw ? twoPi : -twoPi;
+  const cosHalf = Math.max(-1, Math.min(1, 1 - Math.max(chordError, radius * 1e-4) / radius));
+  const maxStep = Math.max(0.05, 2 * Math.acos(cosHalf));
+  const steps = Math.max(4, Math.min(128, Math.ceil(Math.abs(sweep) / maxStep)));
+  const out: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const a = startAngle + (sweep * i) / steps;
+    out.push([cx + radius * Math.cos(a), cy + radius * Math.sin(a)]);
+  }
+  return out;
+}
+
+function readTrimSelect(api: IfcApi, modelId: number, trimField: unknown): { pt?: [number, number]; param?: number } {
+  let pt: [number, number] | undefined;
+  let param: number | undefined;
+  for (const item of listOf(trimField)) {
+    const r = refOf(item);
+    if (r !== undefined) {
+      const p = point(api, modelId, r);
+      pt = [p[0], p[1]];
+      continue;
+    }
+    const n = numberOf(item);
+    if (n !== undefined) param = n;
+  }
+  return { pt, param };
+}
+
 /** Polylines (raw local units) for one curve; unknown curve types are counted, never silently dropped. */
 function curvePolylines(ctx: SymbolContext, id: number): [number, number][][] {
   const t = typeName(ctx.api, ctx.modelId, id);
@@ -430,6 +516,56 @@ function curvePolylines(ctx: SymbolContext, id: number): [number, number][][] {
       }),
     ];
   }
+  if (t === "IFCCIRCLE") {
+    const radius = numberOf(field(l, "Radius")) ?? 0;
+    const pl = circlePlacement2d(ctx.api, ctx.modelId, refOf(field(l, "Position")));
+    const poly = tessellateCircleArc(pl.cx, pl.cy, radius, pl.baseAngle, pl.baseAngle, true, ctx.chordError);
+    return poly.length >= 2 ? [poly] : [];
+  }
+  if (t === "IFCTRIMMEDCURVE") {
+    const basisId = refOf(field(l, "BasisCurve"));
+    if (basisId === undefined) return [];
+    const basisType = typeName(ctx.api, ctx.modelId, basisId);
+    const basisLine = line(ctx.api, ctx.modelId, basisId);
+    const trim1 = readTrimSelect(ctx.api, ctx.modelId, field(l, "Trim1"));
+    const trim2 = readTrimSelect(ctx.api, ctx.modelId, field(l, "Trim2"));
+    const sense = booleanOf(field(l, "SenseAgreement"), true);
+    if (basisType === "IFCCIRCLE") {
+      const radius = numberOf(field(basisLine, "Radius")) ?? 0;
+      const pl = circlePlacement2d(ctx.api, ctx.modelId, refOf(field(basisLine, "Position")));
+      const angleFor = (trim: { pt?: [number, number]; param?: number }): number | undefined => {
+        if (trim.pt) return Math.atan2(trim.pt[1] - pl.cy, trim.pt[0] - pl.cx);
+        if (trim.param !== undefined) return pl.baseAngle + pl.zSign * trim.param * ctx.angleUnitRadians;
+        return undefined;
+      };
+      const a1 = angleFor(trim1);
+      const a2 = angleFor(trim2);
+      if (a1 === undefined || a2 === undefined) return [];
+      const ccw = pl.zSign > 0 ? sense : !sense;
+      const poly = tessellateCircleArc(pl.cx, pl.cy, radius, a1, a2, ccw, ctx.chordError);
+      return poly.length >= 2 ? [poly] : [];
+    }
+    if (basisType === "IFCLINE") {
+      const pnt = point(ctx.api, ctx.modelId, refOf(field(basisLine, "Pnt")));
+      const vecId = refOf(field(basisLine, "Dir"));
+      const vecLine = vecId === undefined ? undefined : line(ctx.api, ctx.modelId, vecId);
+      const dir = vecLine ? (direction(ctx.api, ctx.modelId, refOf(field(vecLine, "Orientation"))) ?? [1, 0, 0]) : ([1, 0, 0] as Vec3);
+      const mag = (vecLine ? numberOf(field(vecLine, "Magnitude")) : undefined) ?? 1;
+      const dLen = Math.hypot(dir[0], dir[1]) || 1;
+      const ux = (dir[0] / dLen) * mag;
+      const uy = (dir[1] / dLen) * mag;
+      const ptFor = (trim: { pt?: [number, number]; param?: number }): [number, number] | undefined => {
+        if (trim.pt) return trim.pt;
+        if (trim.param !== undefined) return [pnt[0] + trim.param * ux, pnt[1] + trim.param * uy];
+        return undefined;
+      };
+      const p1 = ptFor(trim1);
+      const p2 = ptFor(trim2);
+      return p1 && p2 ? [[p1, p2]] : [];
+    }
+    ctx.unsupported.set(`IFCTRIMMEDCURVE(${basisType})`, (ctx.unsupported.get(`IFCTRIMMEDCURVE(${basisType})`) ?? 0) + 1);
+    return [];
+  }
   if (t === "IFCCOMPOSITECURVE") {
     const out: [number, number][][] = [];
     for (const s of listOf(field(l, "Segments"))) {
@@ -443,52 +579,60 @@ function curvePolylines(ctx: SymbolContext, id: number): [number, number][][] {
   return [];
 }
 
-/** FootPrint curves of one element, as flat raw-unit segments in the element's object frame. */
-function footprintSegments(ctx: SymbolContext, elementId: number): { segments: number[]; found: boolean } {
+/** 2D plan symbol curves of one element (FootPrint, falling back to Plan/Annotation unless `footprintOnly`), as flat raw-unit segments in the element's object frame. */
+function footprintSegments(ctx: SymbolContext, elementId: number, footprintOnly = false): { segments: number[]; found: boolean } {
   const productShape = refOf(field(line(ctx.api, ctx.modelId, elementId), "Representation"));
   if (productShape === undefined) return { segments: [], found: false };
-  const segments: number[] = [];
-  let found = false;
-  const walkItems = (items: unknown[], m: Mat4) => {
-    for (const it of items) {
-      const id = refOf(it);
-      if (id === undefined) continue;
-      const t = typeName(ctx.api, ctx.modelId, id);
-      const l = line(ctx.api, ctx.modelId, id);
-      if (t === "IFCMAPPEDITEM") {
-        const mapId = refOf(field(l, "MappingSource"));
-        if (mapId === undefined) continue;
-        const map = line(ctx.api, ctx.modelId, mapId);
-        const origin = placement3d(ctx.api, ctx.modelId, refOf(field(map, "MappingOrigin")));
-        const target = transformOperator(ctx.api, ctx.modelId, refOf(field(l, "MappingTarget")));
-        const repId = refOf(field(map, "MappedRepresentation"));
-        if (repId === undefined) continue;
-        walkItems(listOf(field(line(ctx.api, ctx.modelId, repId), "Items")), multiply(m, multiply(target, origin)));
-      } else if (t === "IFCGEOMETRICSET" || t === "IFCGEOMETRICCURVESET") {
-        walkItems(listOf(field(l, "Elements")), m);
-      } else {
-        for (const poly of curvePolylines(ctx, id)) {
-          for (let k = 0; k + 1 < poly.length; k++) {
-            const a = poly[k];
-            const b = poly[k + 1];
-            if (!a || !b) continue;
-            const pa = apply(m, a[0], a[1], 0);
-            const pb = apply(m, b[0], b[1], 0);
-            segments.push(pa[0], pa[1], pb[0], pb[1]);
+  const identity: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const collectForIds = (accepted: ReadonlySet<string>): { segments: number[]; found: boolean } => {
+    const segments: number[] = [];
+    let found = false;
+    const walkItems = (items: unknown[], m: Mat4) => {
+      for (const it of items) {
+        const id = refOf(it);
+        if (id === undefined) continue;
+        const t = typeName(ctx.api, ctx.modelId, id);
+        const l = line(ctx.api, ctx.modelId, id);
+        if (t === "IFCMAPPEDITEM") {
+          const mapId = refOf(field(l, "MappingSource"));
+          if (mapId === undefined) continue;
+          const map = line(ctx.api, ctx.modelId, mapId);
+          const origin = placement3d(ctx.api, ctx.modelId, refOf(field(map, "MappingOrigin")));
+          const target = transformOperator(ctx.api, ctx.modelId, refOf(field(l, "MappingTarget")));
+          const repId = refOf(field(map, "MappedRepresentation"));
+          if (repId === undefined) continue;
+          walkItems(listOf(field(line(ctx.api, ctx.modelId, repId), "Items")), multiply(m, multiply(target, origin)));
+        } else if (t === "IFCGEOMETRICSET" || t === "IFCGEOMETRICCURVESET") {
+          walkItems(listOf(field(l, "Elements")), m);
+        } else {
+          for (const poly of curvePolylines(ctx, id)) {
+            for (let k = 0; k + 1 < poly.length; k++) {
+              const a = poly[k];
+              const b = poly[k + 1];
+              if (!a || !b) continue;
+              const pa = apply(m, a[0], a[1], 0);
+              const pb = apply(m, b[0], b[1], 0);
+              segments.push(pa[0], pa[1], pb[0], pb[1]);
+            }
           }
         }
       }
+    };
+    for (const r of listOf(field(line(ctx.api, ctx.modelId, productShape), "Representations"))) {
+      const repId = refOf(r);
+      if (repId === undefined) continue;
+      const rep = line(ctx.api, ctx.modelId, repId);
+      const repIdent = (stringOf(field(rep, "RepresentationIdentifier")) ?? "").toLowerCase();
+      if (!accepted.has(repIdent)) continue;
+      found = true;
+      walkItems(listOf(field(rep, "Items")), identity);
     }
+    return { segments, found };
   };
-  for (const r of listOf(field(line(ctx.api, ctx.modelId, productShape), "Representations"))) {
-    const repId = refOf(r);
-    if (repId === undefined) continue;
-    const rep = line(ctx.api, ctx.modelId, repId);
-    if (stringOf(field(rep, "RepresentationIdentifier")) !== "FootPrint") continue;
-    found = true;
-    walkItems(listOf(field(rep, "Items")), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  }
-  return { segments, found };
+  const primary = collectForIds(new Set(["footprint"]));
+  if (footprintOnly || (primary.found && primary.segments.length > 0)) return primary;
+  const secondary = collectForIds(new Set(["plan", "annotation"]));
+  return secondary.found && secondary.segments.length > 0 ? secondary : primary;
 }
 
 // ---------------------------------------------------------------------------
@@ -504,6 +648,9 @@ interface Tri {
 
 /** Layer-joint linework of a cut element is drawn on its own category: `${category}${LAYER_JOINT}`. */
 export const LAYER_JOINT = ":LAYER_JOINT";
+
+/** Secondary FootPrint overlay linework (such as ACT ceiling grids on IFCCOVERING): `${category}${FOOTPRINT_GRID}`. */
+export const FOOTPRINT_GRID = ":GRID";
 
 export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): PlanCutResult {
   const t0 = performance.now();
@@ -551,6 +698,8 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
   let otherCategory = 0;
   let small = 0;
   const deferred = new Map<number, { category: string; tris: Tri[]; minZ: number; maxZ: number }>();
+  /** Body-drawn elements whose active rule requests a secondary FootPrint overlay (e.g. ceiling grid lines). */
+  const footprintOverlays = new Map<number, string>();
   // Looking up, nearer is lower: the hidden-line engine looks down, so a ceiling plan draws outlines as they are.
   const useHidden = opts.hiddenLines !== false && opts.lookingUp !== true;
   const hidden = new LinkedHiddenLines();
@@ -563,6 +712,7 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
     lowMm: lowestZ,
     highMm: opts.topAboveLevelMm === undefined ? Infinity : levelZ + opts.topAboveLevelMm,
     lookingUp: opts.lookingUp === true,
+    ...(opts.underlayBelow ? { underlayBelow: true } : {}),
     detail: opts.detail ?? "medium",
   };
 
@@ -659,6 +809,7 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
       deferred.set(mesh.expressID, { category, tris, minZ, maxZ });
       return;
     }
+    if (rule.footprintOverlay) footprintOverlays.set(mesh.expressID, category);
     drawFromMesh(mesh.expressID, category, tris, minZ, maxZ);
   });
   const tStream = performance.now();
@@ -667,6 +818,7 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
     api,
     modelId,
     polyCurveSegments: indexPolyCurveSegments(opts.bytes),
+    angleUnitRadians: planeAngleUnitRadians(api, modelId),
     chordError: (opts.chordErrorMm ?? 5) / 1000 / frame.lengthUnitMetres,
     unsupported: new Map(),
   };
@@ -694,6 +846,20 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
     if (useHidden) heldCategory.set(id, d.category);
     else push("projection", d.category, host);
     symbols += 1;
+  }
+  for (const [id, category] of footprintOverlays) {
+    const { segments, found } = footprintSegments(ctx, id, true);
+    if (!found || !segments.length) continue;
+    const placement = refOf(field(line(api, modelId, id), "ObjectPlacement"));
+    const world = placement === undefined ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] : mat4(api.GetWorldTransformMatrix(modelId, placement));
+    const m = multiply(rawToHostMm, world);
+    const host: number[] = [];
+    for (let i = 0; i + 3 < segments.length; i += 4) {
+      const a = apply(m, segments[i] ?? 0, segments[i + 1] ?? 0, 0);
+      const b = apply(m, segments[i + 2] ?? 0, segments[i + 3] ?? 0, 0);
+      host.push(a[0], a[1], b[0], b[1]);
+    }
+    push("projection", `${category}${FOOTPRINT_GRID}`, host);
   }
   const tSymbols = performance.now();
 

@@ -3,6 +3,7 @@
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, MoreHorizontal, Search } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '../../ui/button'
 import { ButtonGroup } from '../../ui/button-group'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '../../ui/dropdown-menu'
@@ -291,17 +292,23 @@ function SplitCommand({ command, compact }: { readonly command: RibbonCommand; r
 
 function CommandButton({ command, compact }: { readonly command: RibbonCommand; readonly compact: boolean }) {
   const Icon = command.icon
+  const disabledReason = command.disabledReason
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span>
+        <span
+          className={disabledReason ? 'inline-flex cursor-not-allowed' : 'inline-flex'}
+          onClick={() => {
+            if (disabledReason) toast.info(disabledReason)
+          }}
+        >
           <Button
             variant="ghost"
             size={compact ? 'icon-sm' : 'sm'}
-            className={command.pressed ? PRESSED_TOOL : undefined}
+            className={cn(command.pressed ? PRESSED_TOOL : undefined, disabledReason ? 'pointer-events-none' : undefined)}
             aria-label={command.ariaLabel ?? command.label}
             aria-pressed={command.pressed}
-            disabled={Boolean(command.disabledReason)}
+            disabled={Boolean(disabledReason)}
             onClick={(e) => {
               command.run?.()
               if (command.handsOffKeyboard) e.currentTarget.blur()

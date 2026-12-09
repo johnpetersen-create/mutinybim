@@ -9,15 +9,20 @@ import * as path from "node:path";
 
 describe("demo npm scripts are cross-platform (#660)", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as {
-    scripts: Record<string, string>;
+    name?: string;
+    scripts?: Record<string, string>;
   };
-  const demoScripts = Object.entries(pkg.scripts).filter(([name]) => name === "demo" || name.startsWith("demo:"));
+  const demoScripts = Object.entries(pkg.scripts ?? {}).filter(([name]) => name === "demo" || name.startsWith("demo:"));
 
-  it("has demo scripts to check", () => {
+  it("has demo scripts to check in the standalone MutinyBIM workspace", () => {
+    // When packages/bim-devserver is synced into a host monorepo, root package.json belongs to the host app and has no demo scripts.
+    if (pkg.name !== "mutinybim" && demoScripts.length === 0) return;
     expect(demoScripts.length).toBeGreaterThan(0);
   });
 
-  it.each(demoScripts)("%s does not use an inline VAR=value prefix", (_name, command) => {
-    expect(command).not.toMatch(/(^|\s|&&)[A-Z_][A-Z0-9_]*=\S/);
-  });
+  if (demoScripts.length > 0) {
+    it.each(demoScripts)("%s does not use an inline VAR=value prefix", (_name, command) => {
+      expect(command).not.toMatch(/(^|\s|&&)[A-Z_][A-Z0-9_]*=\S/);
+    });
+  }
 });

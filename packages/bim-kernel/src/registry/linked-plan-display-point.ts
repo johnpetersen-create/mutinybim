@@ -31,6 +31,12 @@ export interface LinkedPlanDisplayRow {
   readonly occludes?: boolean;
   /** Left out at Coarse detail. */
   readonly hideAtCoarse?: boolean;
+  /**
+   * Body-drawn elements (such as ceilings / IFCCOVERING) can also emit their
+   * IFC FootPrint GeometricCurveSet as a secondary overlay layer (`${entity}:GRID`)
+   * without replacing their body projection.
+   */
+  readonly footprintOverlay?: boolean;
 }
 
 export const LINKED_PLAN_DISPLAY_POINT = defineExtensionPoint<LinkedPlanDisplayRow>({
@@ -65,6 +71,8 @@ export interface LinkedPlanRule {
   readonly ceilingPlan: boolean;
   readonly occludes: boolean;
   readonly hideAtCoarse: boolean;
+  /** Body-drawn elements with `footprintOverlay: true` also emit their IFC FootPrint curves as a secondary overlay (`${entity}:GRID`). */
+  readonly footprintOverlay?: boolean;
 }
 
 export interface LinkedPlanDisplay {
@@ -75,7 +83,16 @@ export interface LinkedPlanDisplay {
 }
 
 function ruleOf(row: LinkedPlanDisplayRow): LinkedPlanRule {
-  return { drawAs: row.drawAs, cut: row.cut, below: row.below, above: row.above, ceilingPlan: row.ceilingPlan, occludes: row.occludes !== false, hideAtCoarse: row.hideAtCoarse === true };
+  return {
+    drawAs: row.drawAs,
+    cut: row.cut,
+    below: row.below,
+    above: row.above,
+    ceilingPlan: row.ceilingPlan,
+    occludes: row.occludes !== false,
+    hideAtCoarse: row.hideAtCoarse === true,
+    ...(row.footprintOverlay === true ? { footprintOverlay: true } : {}),
+  };
 }
 
 /** FNV-1a over the canonical rule text: short, stable, no crypto needed. */
@@ -119,8 +136,10 @@ export interface LinkedPlanRange {
   readonly lowMm: number;
   /** The highest height the view shows (its top); Infinity when it sets none. */
   readonly highMm: number;
-  /** A ceiling plan: looking up from the cut, so only what is cut or above it shows. */
+  /** A ceiling plan: looking up from the cut, so only what is cut or above it shows unless `underlayBelow` is set. */
   readonly lookingUp: boolean;
+  /** Ceiling plans: also draw categories visible below the cut (`rule.below` & `rule.ceilingPlan`) as a floor underlay. */
+  readonly underlayBelow?: boolean;
   readonly detail: "coarse" | "medium" | "fine";
 }
 
@@ -138,8 +157,9 @@ export function linkedPlanPlacement(rule: LinkedPlanRule | undefined, minZ: numb
   const cut = minZ < range.cutMm && maxZ > range.cutMm;
   const below = !cut && maxZ <= range.cutMm;
   if (range.lookingUp) {
-    // Looking up, a category shows where it is cut or above; nothing below the cut is seen.
-    if (!rule.ceilingPlan || below) return "skip";
+    // Looking up, a category shows where it is cut or above; below the cut only shows when the RCP enables floor underlay.
+    if (!rule.ceilingPlan) return "skip";
+    if (below) return range.underlayBelow && rule.below ? "below" : "skip";
     return cut ? (rule.cut ? "cut" : "skip") : "above";
   }
   if (cut) return rule.cut ? "cut" : "skip";

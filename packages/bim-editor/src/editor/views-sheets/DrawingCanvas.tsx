@@ -1092,6 +1092,8 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
     [plineSketch, toStored, items, model, send],
   )
 
+  const targetViewId = target.kind === 'detail' ? target.viewId : null
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = e.target instanceof HTMLElement ? e.target.tagName : ''
@@ -1199,12 +1201,26 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
         }
       }
       const plainKey = !e.metaKey && !e.ctrlKey && !e.altKey
-      if (plainKey && !e.repeat && target.kind === 'sheet' && !active && canEdit && !drag && !markupSessionRef.current) {
+      if (plainKey && !e.repeat && canEdit && !drag && !markupSessionRef.current) {
         const markupNext = applyMarkupShortcut(e.key, tool === 'markup', markupBrush)
         if (markupNext) {
           e.preventDefault()
-          setMarkupBrush(markupNext.brush)
-          setTool(markupNext.nextTool)
+          if (target.kind === 'sheet' && !active) {
+            setMarkupBrush(markupNext.brush)
+            setTool(markupNext.nextTool)
+          } else if (active) {
+            toast.info('Markups live on the sheet. Press Esc or double-click outside the viewport to exit in-place editing first.')
+          } else {
+            const hostViewport = targetViewId ? documentIndex(model).viewportByView.get(targetViewId) : undefined
+            const hostSheet = hostViewport ? model.elements[hostViewport.sheetId] : undefined
+            if (hostSheet?.kind === 'sheet' && !hostSheet.deleted && onOpenSheet) {
+              toast.info(`Markups live on sheets — open ${hostSheet.number} to redline this view.`, {
+                action: { label: `Open ${hostSheet.number}`, onClick: () => onOpenSheet(hostSheet.id) },
+              })
+            } else {
+              toast.info('Markups live on sheets — open a sheet from the Project Browser to redline this view.')
+            }
+          }
           return
         }
       }
@@ -1341,7 +1357,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [drag, setDrag, cancelMarkupSession, noteEdit, tool, setTool, selection, canEdit, send, active, finishEditing, items, editNote, draftInput, draft, selectedIds, selectedViewportIds, modelEdit, boundary, finishBoundary, cancelBoundary, plineSketch, finishPlineSketch, cancelPlineSketch, tracing, placing, modelView, startTagLike, activeAutoMark, tagSpecFromAutoMark, blockedReason, toStored, itemHitBox, target.kind, markupBrush, hoveredItemId, tabPreview, chainLocked, onCreateSimilar])
+  }, [drag, setDrag, cancelMarkupSession, noteEdit, tool, setTool, selection, canEdit, send, active, finishEditing, items, editNote, draftInput, draft, selectedIds, selectedViewportIds, modelEdit, boundary, finishBoundary, cancelBoundary, plineSketch, finishPlineSketch, cancelPlineSketch, tracing, placing, modelView, startTagLike, activeAutoMark, tagSpecFromAutoMark, blockedReason, toStored, itemHitBox, target.kind, targetViewId, model, onOpenSheet, markupBrush, hoveredItemId, tabPreview, chainLocked, onCreateSimilar])
 
   /** Paper point under a pointer event on the overlay or anything in it. */
   const paperOf = (e: React.PointerEvent<SVGElement>): Vec2 | null => {

@@ -29,6 +29,7 @@ import {
   SCHEDULE_FILTER_OPS,
   TITLE_BLOCK_TYPES,
   VIEW_CATEGORIES,
+  VIEW_FLOOR_UNDERLAY_FEATURE,
   VIEW_HIDDEN_ELEMENTS_FEATURE,
   VIEW_PROFILE_FEATURE,
   VIEW_RANGE_AND_BROWSER_FEATURE,
@@ -365,6 +366,8 @@ const viewPropsPatchObject = z
     viewTopMm: z.number().finite().min(-30000).max(60000).nullable(),
     /** null: reset to default automatic/associated behavior. */
     viewTopRef: z.enum(VIEW_TOP_REFS).nullable(),
+    /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane as a screened coordination underlay. */
+    showFloorUnderlay: z.boolean(),
     /** null: detach any bound view template. */
     viewTemplateId: id.nullable(),
     /** null: clear explicit browser group. */
@@ -1128,6 +1131,12 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   if (props.hiddenElementIds && props.hiddenElementIds.length > 0 && !peerReads(VIEW_HIDDEN_ELEMENTS_FEATURE)) fail("Hiding individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   if ((props.viewTopRef !== undefined || props.browserGroup !== undefined || props.sortOrder !== undefined) && !peerReads(VIEW_RANGE_AND_BROWSER_FEATURE)) {
     fail("Level-relative view range and browser view organization can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  }
+  if (props.showFloorUnderlay !== undefined && !peerReads(VIEW_FLOOR_UNDERLAY_FEATURE)) {
+    fail("Ceiling plan floor underlay can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  }
+  if (props.showFloorUnderlay !== undefined && viewType !== "ceiling_plan") {
+    fail("Floor underlay is only available on reflected ceiling plans.", [viewId]);
   }
   if (props.viewTemplateId !== undefined && !peerReads(VIEW_TEMPLATES_FEATURE)) {
     fail("View templates can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);

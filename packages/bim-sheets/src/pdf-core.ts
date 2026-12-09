@@ -7,8 +7,10 @@ import {
   PDFName,
   PDFString,
   StandardFonts,
+  clip,
   closePath,
   degrees,
+  endPath,
   lineTo,
   moveTo,
   popGraphicsState,
@@ -264,9 +266,43 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
       }
     }
   };
+  const clipRegions = scene.clipRegions ?? {};
+  let openClipId: string | undefined;
+  const setPdfClip = (next: string | undefined) => {
+    const resolved = next && clipRegions[next] ? next : undefined;
+    if (resolved === openClipId) return;
+    if (openClipId) page.pushOperators(popGraphicsState());
+    if (resolved) {
+      const reg = clipRegions[resolved]!;
+      const pts =
+        reg.polygon && reg.polygon.length >= 3
+          ? reg.polygon
+          : [
+              reg.min,
+              { x: reg.max.x, y: reg.min.y },
+              reg.max,
+              { x: reg.min.x, y: reg.max.y },
+            ];
+      const first = pts[0]!;
+      page.pushOperators(
+        pushGraphicsState(),
+        moveTo(x(first.x), y(first.y)),
+        ...pts.slice(1).map((q) => lineTo(x(q.x), y(q.y))),
+        closePath(),
+        clip(),
+        endPath(),
+      );
+    }
+    openClipId = resolved;
+  };
   const overlayStrokes: Array<Extract<SheetScene["primitives"][number], { kind: "stroke" }>> = [];
   for (let i = 0; i < scene.primitives.length; i++) {
     const p = scene.primitives[i]!;
+    if (p.kind === "stroke" && p.markupId) {
+      overlayStrokes.push(p);
+      continue;
+    }
+    setPdfClip(p.clipId);
     if (p.kind === "line") {
       const dot = detectSquareJunctionDot(scene.primitives, i);
       if (dot) {
@@ -422,6 +458,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
       }
     }
   }
+  setPdfClip(undefined);
 
   const blocks = scene.textBlocks ?? [];
   if (blocks.length > 0) {

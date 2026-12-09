@@ -22,6 +22,8 @@ const GOLDEN: Record<number, string> = {
   1: "7986d273d69ec2ad",
   // 2: linked categories from the add-ons' display rules, view top, ceiling plans. The architect-only fixture cuts the same.
   2: "7986d273d69ec2ad",
+  // 3: IFCTRIMMEDCURVE/IFCCIRCLE/IFCLINE 2D plan symbols, Plan/Annotation fallback, RCP doors/furniture/fixtures + underlayBelow.
+  3: "7986d273d69ec2ad",
 };
 
 describe("IFC cut version", () => {

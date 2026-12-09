@@ -75,6 +75,9 @@ export const VIEW_CATEGORY_LABELS: Readonly<Record<ViewCategory, string>> = {
   electrical_equipment: "Panels and electrical equipment",
   insulation: "Duct and pipe insulation",
   opening_tags: "Door and window tags",
+  run_labels: "Run labels (pipe & duct)",
+  part_marks: "Equipment & device marks",
+  space_labels: "Room & space labels",
 };
 
 export const BUILDING_VIEW_DISCIPLINE: ClassDiscipline = "architecture";
@@ -141,7 +144,7 @@ const DRAFTING_LABELS: Readonly<Record<DraftingCategory, string>> = {
   hatching: "Hatching and fills",
   masking: "Masking regions",
   components: "Detail components",
-  insulation: "Insulation (drafting)",
+  insulation: "Batt insulation (drafted)",
   text: "Text and notes",
   dimensions: "Dimensions (drafting)",
   tags: "Tags (drafting)",

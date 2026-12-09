@@ -151,10 +151,21 @@ export interface GivenModelServer {
   readonly where: string;
 }
 
-export async function startCli(options: CliOptions, repoRoot: string, packsFor?: LocalPacksFactory, given?: GivenModelServer): Promise<Started> {
+/** Optional transport overrides for in-process testing without mutating ESM exports. */
+export interface CliTransportOverrides {
+  readonly serveStdio?: typeof serveStdio;
+}
+
+export async function startCli(
+  options: CliOptions,
+  repoRoot: string,
+  packsFor?: LocalPacksFactory,
+  given?: GivenModelServer,
+  transportsOverride?: CliTransportOverrides,
+): Promise<Started> {
   const undo = await installLocalOptInAddOns();
   try {
-    const started = await serveLocal(options, repoRoot, packsFor, given);
+    const started = await serveLocal(options, repoRoot, packsFor, given, transportsOverride);
     if (!undo) return started;
     return { ...started, async close() {
       try { await started.close(); } finally { undo(); }
@@ -165,7 +176,13 @@ export async function startCli(options: CliOptions, repoRoot: string, packsFor?:
   }
 }
 
-async function serveLocal(options: CliOptions, repoRoot: string, packsFor?: LocalPacksFactory, given?: GivenModelServer): Promise<Started> {
+async function serveLocal(
+  options: CliOptions,
+  repoRoot: string,
+  packsFor?: LocalPacksFactory,
+  given?: GivenModelServer,
+  transportsOverride?: CliTransportOverrides,
+): Promise<Started> {
   // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is decided.
   installFirstPartyAddOns();
   const server = given ? given.server : options.modelServer ? remoteModelServer(options.modelServer, options.models) : startInMemoryModelServer();
@@ -192,7 +209,8 @@ async function serveLocal(options: CliOptions, repoRoot: string, packsFor?: Loca
     });
   }
   if (options.transport === "stdio") {
-    const mcp = await serveStdio(() => make());
+    const startStdio = transportsOverride?.serveStdio ?? serveStdio;
+    const mcp = await startStdio(() => make());
     log(`serving on stdio; models ${options.models.join(", ")} on ${where}`);
     return { server, close: async () => { await mcp.close(); await server.close(); } };
   }

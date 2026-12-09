@@ -24,6 +24,9 @@ export const NO_HIDDEN_EDGE_CATEGORIES: ReadonlySet<ViewCategory> = new Set([
   'rooms',
   'grids',
   'opening_tags',
+  'run_labels',
+  'part_marks',
+  'space_labels',
   'insulation',
 ])
 

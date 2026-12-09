@@ -28,8 +28,25 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${scene.paper.x} ${scene.paper.y}" width="100%" height="100%" font-family="Helvetica, Arial, sans-serif">`,
     `<rect x="0" y="0" width="${scene.paper.x}" height="${scene.paper.y}" fill="#fff"/>`,
   );
-  // A firm title block's faces, loaded from where the scene names them.
-  if (fonts.size > 0) parts.push(`<defs><style>${[...fonts.values()].map((f) => `@font-face{font-family:"${esc(f.family)}";font-weight:${f.weight};src:url("${esc(f.file)}")}`).join("")}</style></defs>`);
+  const clipRegions = scene.clipRegions ?? {};
+  const clipEntries = Object.entries(clipRegions);
+  // A firm title block's faces and per-viewport model clip paths.
+  if (fonts.size > 0 || clipEntries.length > 0) {
+    parts.push("<defs>");
+    if (fonts.size > 0) {
+      parts.push(`<style>${[...fonts.values()].map((f) => `@font-face{font-family:"${esc(f.family)}";font-weight:${f.weight};src:url("${esc(f.file)}")}`).join("")}</style>`);
+    }
+    for (const [id, reg] of clipEntries) {
+      if (reg.polygon && reg.polygon.length >= 3) {
+        parts.push(`<clipPath id="clip-${esc(id)}"><polygon points="${reg.polygon.map((q) => `${q.x.toFixed(2)},${q.y.toFixed(2)}`).join(" ")}"/></clipPath>`);
+      } else {
+        const w = Math.max(0, reg.max.x - reg.min.x);
+        const h = Math.max(0, reg.max.y - reg.min.y);
+        parts.push(`<clipPath id="clip-${esc(id)}"><rect x="${reg.min.x.toFixed(2)}" y="${reg.min.y.toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}"/></clipPath>`);
+      }
+    }
+    parts.push("</defs>");
+  }
   // Pictures under the linework, as printed; one the host hasn't loaded yet shows as a labelled frame.
   for (const im of scene.images ?? []) {
     const href = opts.imageHref?.(im.fileId) ?? null;
@@ -60,9 +77,22 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
   };
   const overlayStrokes: Array<Extract<SheetScene["primitives"][number], { kind: "stroke" }>> = [];
   const skipHidden = (prim: { readonly noteId?: string }) => Boolean(prim.noteId && opts.hideNoteIds?.has(prim.noteId));
+  let openClipId: string | undefined;
+  const setClip = (next: string | undefined) => {
+    const resolved = next && clipRegions[next] ? next : undefined;
+    if (resolved === openClipId) return;
+    if (openClipId) parts.push("</g>");
+    if (resolved) parts.push(`<g clip-path="url(#clip-${esc(resolved)})">`);
+    openClipId = resolved;
+  };
   for (let i = 0; i < scene.primitives.length; i++) {
     const p = scene.primitives[i]!;
     if (skipHidden(p)) continue;
+    if (p.kind === "stroke" && p.markupId) {
+      overlayStrokes.push(p);
+      continue;
+    }
+    setClip(p.clipId);
     if (p.kind === "line") {
       const dot = detectSquareJunctionDot(scene.primitives, i, skipHidden);
       if (dot) {
@@ -130,6 +160,7 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       }
     }
   }
+  setClip(undefined);
   // A note being edited in place is drawn by the editor from its draft instead.
   for (const block of scene.textBlocks ?? []) if (!opts.hideNoteIds?.has(block.itemId)) parts.push(textBlockToSvg(block));
   // On screen the placed standard detail is a labelled frame; the PDF writer

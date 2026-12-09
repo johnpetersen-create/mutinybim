@@ -283,7 +283,7 @@ describe("mutation proof: one change per rule on a clean door", () => {
         }
       }
     }
-    console.log(`gate mutation matrix (clean doors × rules):\n${lines.join("\n")}`);
+    process.stdout.write(`gate mutation matrix (clean doors × rules):\n${lines.join("\n")}\n`);
     for (const rule of ALL_RULE_IDS) expect([rule, (hits.get(rule) ?? 0) > 0]).toStrictEqual([rule, true]);
     // Review fix: the N/A cells are pinned, so a cell that used to pass can't quietly turn into an N/A.
     expect(na).toStrictEqual(EXPECTED_NA);

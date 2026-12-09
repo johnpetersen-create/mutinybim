@@ -66,6 +66,7 @@
       "@permitzip/bim-pack-thermal": ["./bim-pack-thermal/src/index.ts"],
       "@permitzip/bim-pack-site": ["./bim-pack-site/src/index.ts"],
       "@permitzip/bim-pack-development": ["./bim-pack-development/src/index.ts"],
+      "bim-pack-openings": ["./bim-pack-openings/src/index.ts"],
       "@permitzip/bim-first-party": ["./bim-first-party/src/index.ts"],
       "@permitzip/bim-first-party/seed": ["./bim-first-party/src/seed/index.ts"],
       "@permitzip/bim-calc": ["./bim-calc/src/index.ts"],

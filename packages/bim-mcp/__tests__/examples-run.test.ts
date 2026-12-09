@@ -181,6 +181,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(model.elements["junction-slab-level"]).toMatchObject({ elevationMm: 1150 });
   }, 120_000);
 
+  it("wall-type-swap retypes a partition to the 8 in CMU and the saved wall is 194 mm thick", async () => {
+    const { model, report } = await run("wall-type-swap");
+    expect(report).toEqual([{ label: "Wall type swap", value: {
+      before: { type: 'Interior partition 4 7/8"', thicknessMm: 124 },
+      after: { type: 'Exterior 8" CMU', thicknessMm: 194 },
+      unchanged: { type: 'Interior partition 4 7/8"', thicknessMm: 124 },
+    } }]);
+    const walls = ofKind(model, "wall").map((w) => [field<string>(w, "typeId"), field<number>(w, "thickness"), field<string>(w, "wallType")]);
+    expect(walls).toHaveLength(2);
+    expect(walls).toEqual(expect.arrayContaining([["architecture.type.exterior_cmu_8", 194, 'Exterior 8" CMU'], ["architecture.type.interior_partition", 124, 'Interior partition 4 7/8"']]));
+  }, 120_000);
+
   it("report-only CLI prints the report without saving a model", async () => {
     const out = await mkdtemp(resolve(tmpdir(), "mutinybim-example-report-"));
     try {

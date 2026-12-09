@@ -9,6 +9,7 @@ import { pinnedUse } from "../../spaces/space-use";
 import type { DrawingUnderlay, Space, Zone } from "../../spaces/types";
 import type { BimElement, ElementId, Room } from "../../types";
 import { levelOf, roomOf } from "./level-room";
+import { RISER_FIELDS } from "./riser";
 import { command, finite, locked, textOrNull, type ProviderField } from "./support";
 
 /**
@@ -334,7 +335,7 @@ export function spaceText(s: Space): string {
 
 export const SPATIAL_FIELD_PROVIDER: FieldProvider = {
   id: "base.spatial",
-  fields: [...buildingFields, ...spaceFields],
+  fields: [...buildingFields, ...spaceFields, ...RISER_FIELDS],
   resolvers: {
     on_level: onLevel,
     in_space: inSpace,
