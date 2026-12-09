@@ -82,6 +82,7 @@ import {
   type Zone,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
+import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
 import { elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
@@ -2083,6 +2084,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const bag = new PropertyBag();
     bag.set("MutinyBIM_System", { kind: "text", name: "Kind", value: sys.systemKind });
     if (typeof sys.classId === "string" && sys.classId !== "") bag.set("MutinyBIM_System", { kind: "text", name: "Class", value: sys.classId });
+    if (sys.design?.pipe?.slopes?.length) {
+      bag.set("MutinyBIM_System", { kind: "text", name: SYSTEM_SLOPE_BANDS, value: JSON.stringify(sys.design.pipe.slopes) });
+    }
     attachSets(ref, guid, sys.id, bag);
     const runs = runsBySystem.get(sys.id) ?? [];
     const memberIds = new Set<string>([...runs, ...runs.flatMap((r) => partsByRun.get(r) ?? [])]);

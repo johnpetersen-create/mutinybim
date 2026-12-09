@@ -557,7 +557,10 @@ export type PlanOrientation = (typeof PLAN_ORIENTATIONS)[number];
 
 export const DEFAULT_ANNOTATION_CROP_OFFSET_MM = 6;
 
-export const TITLE_BLOCK_TYPES = ["arch_d_mutinybim", "ansi_b_mutinybim"] as const;
+export const TITLE_BLOCK_TYPES = [
+  "arch_d_mutinybim", "ansi_b_mutinybim",
+  "iso_a0_mutinybim", "iso_a1_mutinybim", "iso_a2_mutinybim", "iso_a3_mutinybim", "iso_a4_mutinybim",
+] as const;
 export type TitleBlockType = (typeof TITLE_BLOCK_TYPES)[number];
 
 /** Editable title block text. Free-form keys beyond these print in order. */
@@ -675,6 +678,12 @@ export interface DrawingItem {
 export const PAPER_SIZES: Record<TitleBlockType, Vec2> = {
   arch_d_mutinybim: { x: 36 * 25.4, y: 24 * 25.4 },
   ansi_b_mutinybim: { x: 17 * 25.4, y: 11 * 25.4 },
+  // ISO 216 trimmed sheet sizes in millimetres, in landscape orientation.
+  iso_a0_mutinybim: { x: 1189, y: 841 },
+  iso_a1_mutinybim: { x: 841, y: 594 },
+  iso_a2_mutinybim: { x: 594, y: 420 },
+  iso_a3_mutinybim: { x: 420, y: 297 },
+  iso_a4_mutinybim: { x: 297, y: 210 },
 };
 
 /** A sheet's paper: its library title block's, else its built-in title block's. */

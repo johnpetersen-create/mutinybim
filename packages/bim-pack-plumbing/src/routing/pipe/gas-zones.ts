@@ -24,7 +24,7 @@ import type { LoadPointElement, BimElement, ElementId, ModelState, PartInstance,
 type Elements = Readonly<Record<string, BimElement>>;
 
 const MM_PER_FT = 304.8;
-export const IN_WC_PER_PSI = 27.7;
+export const IN_WC_PER_PSI = convert(1, "psi", "in_wc");
 /** Appliances take at most 1/2 psi (14 in. w.c.) at their inlet unless their data says otherwise; above that a regulator is needed ahead of them. */
 export const APPLIANCE_MAX_INLET_IN_WC = 14;
 /** At or above 1-1/2 psi the fuel gas code's high-pressure equation and tables apply. */
@@ -498,7 +498,7 @@ export function gasNetwork(model: Pick<ModelState, "elements">, systemId: string
       regulatorId: z.regulatorId,
       inletInWc: z.inletInWc,
       allowableDropInWc: z.allowableDropInWc,
-      highPressure: z.inletInWc >= HIGH_PRESSURE_IN_WC - 1e-6,
+      highPressure: z.inletInWc >= HIGH_PRESSURE_IN_WC - 1e-3,
       segments: live.map((s) => ({ id: s.id, elementId: s.elementId, parent: s.parent, lengthFt: r(s.lengthFt, 3), loadMbh: r(s.loadMbh, 3), label: s.label, material: s.material, nominalIn: s.nominalIn, fromSourceFt: r(s.sourceFt, 2) })),
       applianceIds: z.applianceIds,
       regulatorIds: z.regulatorIds,

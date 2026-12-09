@@ -268,25 +268,33 @@ export function ScheduleGrid(props: ScheduleGridProps) {
     return () => clearTimeout(t);
   }, [livePresence]);
 
-  const model = useMemo(
-    () =>
-      rowSet
-        ? buildGridModel({
-            rowSet,
-            units,
-            expanded,
-            overlays,
-            presence: livePresence,
-            explanations,
-            widths,
-            onGoToSource: (column, cell) => {
-              const el = cell.parent ? null : (rowSet.elementIds[rowSet.rowKeys.indexOf(cell.rowKey)] ?? null);
-              onGoToSource?.(column, cell, el);
-            },
-          })
-        : null,
-    [rowSet, units, expanded, overlays, livePresence, explanations, widths, onGoToSource],
-  );
+  const { model, renderError } = useMemo(() => {
+    if (!rowSet) return { model: null, renderError: null };
+    try {
+      return {
+        model: buildGridModel({
+          rowSet,
+          units,
+          expanded,
+          overlays,
+          presence: livePresence,
+          explanations,
+          widths,
+          onGoToSource: (column, cell) => {
+            const el = cell.parent ? null : (rowSet.elementIds[rowSet.rowKeys.indexOf(cell.rowKey)] ?? null);
+            onGoToSource?.(column, cell, el);
+          },
+        }),
+        renderError: null,
+      };
+    } catch (err) {
+      console.error("[ScheduleGrid] buildGridModel failed", err);
+      return {
+        model: null,
+        renderError: err instanceof Error ? err.message : "This schedule could not be displayed.",
+      };
+    }
+  }, [rowSet, units, expanded, overlays, livePresence, explanations, widths, onGoToSource]);
 
   const onEdit = useCallback(
     (intent: GridEditIntent) => {
@@ -428,6 +436,11 @@ export function ScheduleGrid(props: ScheduleGridProps) {
             {status.message} {status.reason === "denied" ? "Ask the project lead for access, then open it again." : "Open another schedule from Views and Sheets."}
           </AlertDescription>
         </Alert>
+      ) : renderError ? (
+        <Alert variant="destructive">
+          <AlertTitle>This schedule could not be displayed</AlertTitle>
+          <AlertDescription>{renderError}</AlertDescription>
+        </Alert>
       ) : model ? (
         <DataGrid
           ref={gridRef}
@@ -453,7 +466,12 @@ export function ScheduleGrid(props: ScheduleGridProps) {
             </Empty>
           }
         />
-      ) : null}
+      ) : (
+        <Alert>
+          <AlertTitle>This schedule is unavailable</AlertTitle>
+          <AlertDescription>No schedule rows were received from the model server. Try reopening it from Views and Sheets.</AlertDescription>
+        </Alert>
+      )}
       <ConfirmDialog
         open={confirm !== null}
         title={confirmTitle}

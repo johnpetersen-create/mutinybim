@@ -28,10 +28,24 @@ export function createScheduleUnits(profile: DisplayProfile = PROFILE_US_FEET_IN
     profile,
     format(kind, si, display) {
       if (Number.isNaN(si)) return "";
-      return formatter(kind, profile, override(display))(si);
+      try {
+        return formatter(kind, profile, override(display))(si);
+      } catch (err) {
+        if (err instanceof UnitError && display?.unit) {
+          return formatter(kind, profile, override({ precision: display.precision }))(si);
+        }
+        throw err;
+      }
     },
     heading(kind, display) {
-      return unitLabel(kind, profile, display?.unit ? { unit: display.unit } : undefined);
+      try {
+        return unitLabel(kind, profile, display?.unit ? { unit: display.unit } : undefined);
+      } catch (err) {
+        if (err instanceof UnitError && display?.unit) {
+          return unitLabel(kind, profile, undefined);
+        }
+        throw err;
+      }
     },
     parse(text, kind, display) {
       try {

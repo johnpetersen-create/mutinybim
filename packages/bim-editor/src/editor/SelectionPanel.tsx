@@ -1,7 +1,7 @@
 'use client'
 
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { elementClass, fieldProviderRegistry, headlineKindValue, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment } from '@permitzip/bim-kernel'
 import { formatter, PROFILE_US_FEET_INCHES, qty } from '@permitzip/bim-units'
 import { Button } from '../ui/button'
@@ -21,6 +21,7 @@ import { componentContributions } from './contributions/registry'
 import { PART_SECTION } from './contributions/slots'
 import type { PartSectionProps } from './contributions/types'
 import { PartProperties, type SaveLabel } from './PartProperties'
+import type { PartPositionPreview } from './inspector/PartPositionControls'
 import { PartSpaceProperties } from './PartSpaceProperties'
 import { ElementLinkedDetails } from './LinkedDetailsSection'
 import { PipeLoadRow } from './schedules/PipeLoadRow'
@@ -86,6 +87,7 @@ export function SelectionPanel({
   onEditDefinition,
   onRouteLike,
   onOpenView,
+  onPartPositionPreview,
 }: {
   projectId: string
   /** Library fields the part Inspector shows (baseline, firm, project). */
@@ -104,8 +106,15 @@ export function SelectionPanel({
   onRouteLike: (el: RunSegment | RunFitting) => void
   /** Jump straight to a detail view linked to the selected element. */
   onOpenView?: (viewId: string) => void
+  onPartPositionPreview?: (partId: string, preview: PartPositionPreview | null) => void
 }) {
   const view = useInspectorModel(viewStore)
+  const partId = selection.kind === 'authored' && selection.element.kind === 'part' ? selection.element.id : null
+  const previewPosition = useCallback((preview: PartPositionPreview | null) => {
+    const refusal = partId ? session?.previewPartPosition(partId, preview) ?? null : null
+    if (!refusal && partId) onPartPositionPreview?.(partId, preview)
+    return refusal
+  }, [session, partId, onPartPositionPreview])
   if (selection.kind === 'reference') {
     return (
       <LinkedElementProperties
@@ -173,6 +182,7 @@ export function SelectionPanel({
         levelName={level?.kind === 'level' ? level.name : 'No level'}
         canEdit={canEdit}
         saving={saveLabel}
+        onPositionPreview={previewPosition}
         saveMessage={saveMessage}
         formatValue={(def, value) => session.formatValue(def, value)}
         partsOfType={() => session.partsOfType(el.typeId)}

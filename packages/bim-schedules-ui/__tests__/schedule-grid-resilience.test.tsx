@@ -1,0 +1,59 @@
+/** @jest-environment jsdom */
+import "@testing-library/jest-dom";
+import { render, screen } from "@testing-library/react";
+import { MutinyThemeProvider } from "@permitzip/bim-ui";
+import type { UnitCode } from "@permitzip/bim-units";
+import { createScheduleUnits } from "../src/units";
+import { ScheduleGrid } from "../src/ScheduleGrid";
+import type { RowSet, ScheduleConnection, ScheduleEvent } from "../src/contracts";
+
+describe("ScheduleGrid and ScheduleUnits resilience", () => {
+  it("createScheduleUnits falls back to profile unit instead of throwing UnitError on mismatched column unit", () => {
+    const units = createScheduleUnits();
+    expect(() => units.heading("pressure", { unit: "W" as unknown as UnitCode })).not.toThrow();
+    expect(units.heading("pressure", { unit: "W" as unknown as UnitCode }).length).toBeGreaterThan(0);
+    expect(() => units.format("pressure", 100, { unit: "W" as unknown as UnitCode })).not.toThrow();
+  });
+
+  it("renders a visible destructive alert when buildGridModel fails instead of rendering blank", () => {
+    const badRowSet = {
+      viewId: "v-bad",
+      revision: 1,
+      columns: null as unknown as RowSet["columns"],
+      rowCount: 1,
+      rowKeys: ["r-1"],
+      elementIds: ["e-1"],
+      values: new Map(),
+      children: new Map(),
+    } as RowSet;
+
+    const connection: ScheduleConnection = {
+      actor: { id: "u-1", name: "Tester", color: "#2563eb" },
+      open: (_target, onEvent: (e: ScheduleEvent) => void) => {
+        onEvent({ type: "rows", rows: badRowSet });
+        return {
+          requestWindow: () => {},
+          edit: async () => ({ ok: true, revision: 1, refusals: [] }),
+          preview: async () => ({ typeScope: [], refusals: [] }),
+          explain: async () => "",
+          undo: async () => {},
+          redo: async () => {},
+          setEditingCell: () => {},
+          close: () => {},
+        };
+      },
+    };
+
+    render(
+      <MutinyThemeProvider>
+        <ScheduleGrid
+          title="Broken Schedule"
+          target={{ viewId: "v-bad" }}
+          connection={connection}
+        />
+      </MutinyThemeProvider>,
+    );
+
+    expect(screen.getByText("This schedule could not be displayed")).toBeInTheDocument();
+  });
+});

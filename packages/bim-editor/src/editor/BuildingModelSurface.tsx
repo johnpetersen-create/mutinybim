@@ -154,6 +154,8 @@ import type { RedlineReviewRequest } from './views-sheets/redline-review'
 import { routeSlope, slopeChoiceOf } from './route-slope'
 import type { ClickHandler, InheritPick } from './model-session'
 import type { DrawingTool } from './views-sheets/DrawingCanvas'
+import type { PartPositionPreview } from './inspector/PartPositionControls'
+import { privatePartPositionPreviewFor, type PrivatePartPositionPreview } from './views-sheets/private-part-position-preview'
 import { useDraftController } from './views-sheets/draft/useDraftController'
 import { printSheetPdf } from './views-sheets/print-sheet'
 import { useViewBackgroundsFrom, useWarmViewBackgroundsFrom } from './views-sheets/view-backgrounds'
@@ -423,6 +425,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [save, setSave] = useState<SaveState>({ pending: 0, retrying: 0, message: null })
   const [people, setPeople] = useState<ReadonlyMap<string, Presence>>(new Map())
   const [selection, setSelection] = useState<Selection | null>(null)
+  const [privatePartPositionPreview, setPrivatePartPositionPreview] = useState<PrivatePartPositionPreview | null>(null)
   /** The open model as the session last showed it (drag preview included), for every panel through selectors. */
   const [modelStore] = useState(() => new ModelStore())
   /** The session's committed view (no drag preview): the part and run properties in the Inspector read it. */
@@ -832,6 +835,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     latest.current = { openView, level, elevationOf, cameraFor: cameraMemory.cameraFor }
   })
   const openKey = open.kind === 'model' ? `model:${open.mode}` : open.kind === 'hub' ? `hub:${open.section}` : `${open.kind}:${open.id}:${openView?.version ?? 0}`
+  const privatePositionTargetKey = `${openKey}:${viewDisplay}:${sheetModelView ?? ''}`
+  const previewPositionForDrawing = useCallback((partId: string, preview: PartPositionPreview | null) => {
+    setPrivatePartPositionPreview((current) => preview
+      ? { partId, preview, targetKey: privatePositionTargetKey }
+      : current?.partId === partId ? null : current)
+  }, [privatePositionTargetKey])
+  const drawingPositionPreview = privatePartPositionPreviewFor(privatePartPositionPreview, privatePositionTargetKey)
   // Switching projection keeps the picture, so saving it on the view must not re-frame the camera to the crop box.
   const cameraKey = open.kind === 'model' || open.kind === 'hub' || !openView ? openKey : `${open.kind}:${open.id}:${framingSignature(openView)}`
 
@@ -4390,6 +4400,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 key={open.kind === 'sheet' ? open.id : openView?.id}
                 target={open.kind === 'sheet' ? { kind: 'sheet', sheetId: open.id } : { kind: 'detail', viewId: openView?.id ?? '' }}
                 model={shownModel}
+                privatePartPositionPreview={drawingPositionPreview ?? undefined}
                 historyChannel={syncChannel}
                 onCompareRedline3D={(request) => {
                   openItem({ kind: 'model', mode: '3d' }, 'model', false)
@@ -4595,6 +4606,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       setReviewDrawer('branch_diff')
                       setReviewRailExpandNonce((n) => n + 1)
                     }}
+                    onProposeMerge={() => setHistoryDialog('propose_merge')}
                     onCreateBranchFrom={(revision) => {
                       const match = (versionEntries ?? []).find((e) => e.revision === revision)
                       setStartFrom({ key: match?.key ?? 'now', nonce: Date.now() })
@@ -4907,7 +4919,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     />
                   ) : (
                   <SelectionPanel
+                    key={selection.kind === 'authored' && selection.element.kind === 'part' ? `${privatePositionTargetKey}:${selection.element.id}` : undefined}
                     projectId={projectId}
+                    onPartPositionPreview={previewPositionForDrawing}
                     equipmentParameters={equipmentLibrary.parameters}
                     selection={selection}
                     session={live}

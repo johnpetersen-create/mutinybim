@@ -36,6 +36,7 @@ import { PROPERTIES_DEFAULT_WIDTH_PX, PROPERTIES_SURFACE, ResizableSideRail } fr
 import { KeynotePicker } from './KeynotePicker'
 import { cleanKey, keynoteCommand } from './keynotes'
 import { useDrawnScene, type DrawingTarget } from './use-drawn-scene'
+import { withPrivatePartPositionPreview, type PrivatePartPositionPreview } from './private-part-position-preview'
 import type { ScalarHeatmapOverlay } from '@permitzip/bim-viewer-3d'
 import { PlanScalarHeatmapLayer } from './PlanScalarHeatmapLayer'
 import type { ModelEditBridge } from '../view-input/bridge'
@@ -177,6 +178,8 @@ const NEW_NOTE_WIDTH_MM = 76
 interface Props {
   readonly target: Target
   readonly model: ModelState
+  /** A local inspector pose used only to draw this sheet and its on-screen PDF preview. */
+  readonly privatePartPositionPreview?: Pick<PrivatePartPositionPreview, 'partId' | 'preview'>
   /** Existing history channel, for named targets of this sheet's accepted redline. */
   readonly historyChannel?: BranchChannel | null
   readonly onCompareRedline3D?: (request: RedlineReviewRequest) => void
@@ -342,7 +345,7 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+export function DrawingCanvas({ target, model, privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const paperRef = useRef<HTMLDivElement | null>(null)
@@ -399,7 +402,13 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
 
   // On sheets, render non-printing review markups in the dedicated `<SheetMarkupLayer>` above `PrintedPdfLayer`
   // so adding, editing, or erasing ink never rebuilds `SheetScene`, base SVG, or the printed PDF bitmap.
-  const drawn = useDrawnScene(model, target, sheetTitle, backgrounds, undefined, {
+  const drawingModel = useMemo(
+    () => privatePartPositionPreview
+      ? withPrivatePartPositionPreview(model, privatePartPositionPreview.partId, privatePartPositionPreview.preview)
+      : model,
+    [model, privatePartPositionPreview],
+  )
+  const drawn = useDrawnScene(drawingModel, target, sheetTitle, backgrounds, undefined, {
     includeMarkups: false,
     includeResolvedMarkups: false,
   })

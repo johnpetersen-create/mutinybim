@@ -20,4 +20,5 @@ export { priceTakeoff, pricingCoverage } from "../cost/price";
 export type { DerivedTotalProvenance, NoRateLine, PricedBreakdownTotals, PricedLine, PricedTakeoff, PriceTakeoffOptions, PricingCoverage, PricingCoverageStatus, UnpricedLine } from "../cost/price";
 export * from "../cost/reconciliation";
 export * from "../cost/integrity";
+export { prepareCurrencyEvidence, reopenCurrencyEvidence, type CurrencyEvidenceReceipt } from "../cost/currency-evidence";
 export * from "../schedules/templates/takeoff";

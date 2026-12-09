@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { ensureBimChartKinds } from "@permitzip/bim-editor/contracts/bim/chart-kinds";
 import { agentSheetTitle } from "./sheet-title";
 import type { FirmClassesSource, ViewToolsHost } from "./capabilities";
+import { validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
@@ -12,6 +13,7 @@ import {
   VIEW_CATEGORIES,
   NOTE_LIMITS,
   STANDARD_SCALES,
+  TITLE_BLOCK_TYPES,
   buildSheetSceneFor,
   canonicalJson,
   parseBranchModelId,
@@ -196,7 +198,18 @@ export function parseDocumentCommand(input: unknown): DocumentCommand | string {
   const converted = documentCommandFromAgent(blockDefaults(input));
   if (!converted.ok) return notSent(converted.message);
   const parsed = commandSchema.safeParse(converted.command);
-  if (!parsed.success) return notSent(commandIssueMessage(parsed.error, converted.command));
+  if (!parsed.success) {
+    const baseMsg = commandIssueMessage(parsed.error, converted.command);
+    const rawCmd = converted.command as Record<string, unknown> | undefined;
+    const hasScheduleV2 =
+      rawCmd && typeof rawCmd === "object" &&
+      ((rawCmd.props && typeof rawCmd.props === "object" && "scheduleV2" in (rawCmd.props as Record<string, unknown>)) ||
+        (Array.isArray(rawCmd.commands) && rawCmd.commands.some((c) => c && typeof c === "object" && "props" in c && (c as { props?: Record<string, unknown> }).props && "scheduleV2" in ((c as { props?: Record<string, unknown> }).props ?? {}))));
+    const scriptHint = hasScheduleV2
+      ? " Prefer bim_run_script with documents.schedule(ctx, { name, classes: [...], columns: [...], filters: [...], groups: [...], itemize: false }) — it validates and normalizes schedule definitions automatically."
+      : "";
+    return notSent(`${baseMsg}${scriptHint}`);
+  }
   const command = parsed.data;
   if (isBatchCommand(command) || isViewCommand(command) || isBlockCommand(command) || isSpaceDesignCommand(command) || isLoadLifecycleCommand(command) || isQuestionCommand(command) || isVerticalRunCommand(command)) return command;
   return `${command.type} isn't a views or sheets command (nor a live block, space, load or question one); use the model edit tools for it.`;
@@ -233,9 +246,32 @@ export const PREVIEWED_ON_MAIN = "Not saved: this change was previewed on Main, 
 const PREVIEW_CHANGE_LIMIT = 200;
 
 /** What a views/sheets change would do at the model's current revision, without saving it. `decide`: how the host decides it (a question command: the session's features and the agent's identity). */
+function scheduleV2ViewsInCommand(command: DocumentCommand): ReadonlyArray<{ readonly viewId: string; readonly scheduleV2: NonNullable<ViewProps["scheduleV2"]> }> {
+  const items: DocumentCommand[] = isBatchCommand(command) ? [...command.commands] : [command];
+  const out: Array<{ readonly viewId: string; readonly scheduleV2: NonNullable<ViewProps["scheduleV2"]> }> = [];
+  for (const item of items) {
+    if ((item.type === "create_view" || item.type === "set_view_properties") && item.props?.scheduleV2 && item.props.scheduleV2.presentation.kind !== "form") {
+      out.push({ viewId: item.viewId, scheduleV2: item.props.scheduleV2 });
+    }
+  }
+  return out;
+}
+
 export function previewDocumentEdit(model: ModelState, modelId: string, command: DocumentCommand, decide: (model: ModelState, command: DocumentCommand) => ReturnType<typeof executeCommand> = executeCommand) {
   const result = decide(model, command);
   if (!result.ok) return { status: "would_be_refused" as const, code: result.error.code, message: result.error.message, element_ids: result.error.elementIds, revision: model.revision };
+  for (const entry of scheduleV2ViewsInCommand(command)) {
+    const problems = validateScheduleDefinition(result.model, entry.scheduleV2, { viewId: entry.viewId, revision: result.model.revision });
+    if (problems.length > 0) {
+      return {
+        status: "would_be_refused" as const,
+        code: "invalid_schedule" as const,
+        message: `Schedule "${entry.scheduleV2.name}" cannot be opened: ${problems.map((p) => p.message).join(" ")} Use bim_run_script with documents.schedule(ctx, { name, classes, columns, filters, groups, itemize }) to author and validate schedules.`,
+        element_ids: [entry.viewId],
+        revision: model.revision,
+      };
+    }
+  }
   const changes = result.changedIds.map((elementId) => {
     const after = result.model.elements[elementId];
     return { element_id: elementId, kind: after?.kind ?? null, created: !model.elements[elementId], removed: Boolean(after && "deleted" in after && after.deleted) };
@@ -681,13 +717,13 @@ export function registerBimViewTools(server: McpServer, caller: ResolveBimCaller
     "bim_create_sheet",
     {
       title: "Create a sheet",
-      description: "Create a sheet with a number, name, title block (ARCH D 36x24 by default, or ANSI B 17x11) and title block fields (client, address, drawn_by, checked_by, date, status). Refused if the number is taken.",
+      description: "Create a sheet with a number, name, title block (ARCH D by default, ANSI B, or ISO A0 through A4 in landscape) and title block fields (client, address, drawn_by, checked_by, date, status). Refused if the number is taken.",
       inputSchema: {
         ...target,
         ...baseRevision,
         number: z.string().trim().min(1).max(40),
         name: z.string().trim().min(1).max(200),
-        title_block: z.enum(["arch_d_mutinybim", "ansi_b_mutinybim"]).optional(),
+        title_block: z.enum(TITLE_BLOCK_TYPES).optional(),
         fields: z.record(z.string().min(1).max(40), z.string().max(200)).optional(),
       },
     },

@@ -250,6 +250,8 @@ export function modelSetupHostPacks(): readonly Pack[] | null {
 }
 
 export interface ModelStateBinderOptions {
+  /** Resolve legacy settings-only pins when the host opens stateless sessions without binding models by id. */
+  readonly resolveSettingsPins?: boolean;
   /** Called once per new resolution that has missing pins or refused firm rows. */
   readonly onProblem?: (modelId: string, resolved: ResolvedModelPacks) => void;
 }
@@ -269,7 +271,7 @@ export function createModelStateBinder(available: () => readonly Pack[], options
   return (model) => {
     const setup = modelSetupOf(model);
     const hit = held.get(model.modelId);
-    if (!setup.hasEntries && !hit) return null;
+    if (!setup.hasEntries && !hit && !(options.resolveSettingsPins && setup.pins.length)) return null;
     const host = available();
     const revision = firstPartyBaseRevision();
     if (hit && hit.setupKey === setup.key && hit.revision === revision && (hit.host === host || hit.hostKey === hostKeyOf(host))) return hit.set;

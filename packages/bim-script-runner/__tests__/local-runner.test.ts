@@ -5,7 +5,9 @@
  * process and its output comes back re-parsed; a script that never ends is
  * stopped at the wall-clock cap (and says which cap), not left running.
  */
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { KIT_ENTRIES } from "@permitzip/bim-script";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import { SLICE_FORMAT, type ModelSlice } from "@permitzip/bim-script";
@@ -56,5 +58,29 @@ describe("local-runner", () => {
     expect(result).toMatchObject({ ok: false, code: "script_error" });
     expect(!result.ok && result.message).toContain("the part has no connector");
     expect(!result.ok && result.message).toContain(UNAWAITED_WORDS);
+  }, 120_000);
+
+  afterAll(() => {
+    runner.dispose();
+  });
+
+  it("removes its temporary bundle directory on dispose(), while leaving a caller-supplied outDir intact", async () => {
+    const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith("mutinybim-script-runner-")));
+    const tempRunner = new LocalScriptRunner({ repoRoot: REPO_ROOT, limits: { memoryMb: 512, wallMs: 3_000, outputBytes: 2 * 1024 * 1024 } });
+    expect(await tempRunner.availability()).toEqual({ ok: true });
+    const created = readdirSync(tmpdir()).filter((n) => n.startsWith("mutinybim-script-runner-") && !before.has(n));
+    expect(created).toHaveLength(1);
+    tempRunner.dispose();
+    expect(existsSync(join(tmpdir(), created[0]!))).toBe(false);
+
+    const callerDir = mkdtempSync(join(tmpdir(), "mutinybim-caller-outdir-"));
+    try {
+      const explicitRunner = new LocalScriptRunner({ repoRoot: REPO_ROOT, outDir: callerDir, limits: { memoryMb: 512, wallMs: 3_000, outputBytes: 2 * 1024 * 1024 } });
+      expect(await explicitRunner.availability()).toEqual({ ok: true });
+      explicitRunner.dispose();
+      expect(existsSync(callerDir)).toBe(true);
+    } finally {
+      rmSync(callerDir, { recursive: true, force: true });
+    }
   }, 120_000);
 });

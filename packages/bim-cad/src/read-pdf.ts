@@ -377,6 +377,9 @@ export function extractPdfVectorsFromOps(
   if (truncatedSegments) warnings.push(`PDF page exceeded ${maxSegments.toLocaleString("en-US")} vector segments; remaining segments were truncated.`);
   if (truncatedTexts) warnings.push(`PDF page exceeded ${maxTexts.toLocaleString("en-US")} text items; remaining text was truncated.`);
   if (segments.length === 0) warnings.push("No vector linework was found on this PDF page (it may be a raster scan).");
+  else if (texts.length === 0 && opts.maxTexts !== 0) {
+    warnings.push("Vector linework was extracted from this PDF page, but no usable text was found on it; room labels and other text were not imported.");
+  }
 
   const bounds = Number.isFinite(minX)
     ? { minX: r3(minX), minY: r3(minY), maxX: r3(maxX), maxY: r3(maxY) }

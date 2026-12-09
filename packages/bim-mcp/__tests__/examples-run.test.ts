@@ -17,6 +17,7 @@ import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
 import { lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, type ClashReport } from "@permitzip/bim-script";
+import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample, type ExampleRun } from "../src/examples";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -36,6 +37,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     // examples.generated.ts is stale: run `node packages/bim-script/scripts/write-examples.mjs`.
     // LF line endings: a Windows checkout (core.autocrlf) has CRLF on disk.
     for (const f of files) expect(KIT_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(DIR, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
+  });
+
+  // Examples for a model that pins an add-on (examples/opt-in/): a model-scoped reference topic serves them
+  // (cli-opt-in-run.test.ts runs the Showcase one through bim_run_script), so they aren't in the catalogue above.
+  it("every file in examples/opt-in is generated with its source", () => {
+    const optIn = resolve(DIR, "opt-in");
+    const files = readdirSync(optIn).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
+    expect(files.length).toBeGreaterThan(0);
+    expect(Object.keys(OPT_IN_EXAMPLE_SOURCES).sort()).toEqual(files);
+    for (const f of files) expect(OPT_IN_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(optIn, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
   });
 
   // A new model starts with "Level 1" (starterModel, as the tool server and the hosted app make it).

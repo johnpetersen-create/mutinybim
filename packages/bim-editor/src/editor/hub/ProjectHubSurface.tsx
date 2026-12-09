@@ -81,6 +81,7 @@ interface Props {
   readonly onSaveVersion?: (name: string) => Promise<void>
   readonly onOpenBranch?: (branch: BranchRef | null) => void
   readonly onCompareBranch?: (branchId: string) => void
+  readonly onProposeMerge?: () => void
   readonly onCreateBranchFrom?: (revision: number, versionName?: string) => void
 }
 
@@ -174,6 +175,7 @@ export function ProjectHubSurface({
   onSaveVersion,
   onOpenBranch,
   onCompareBranch,
+  onProposeMerge,
   onCreateBranchFrom,
 }: Props) {
   const host = useEditorHost()
@@ -466,6 +468,7 @@ export function ProjectHubSurface({
               onSaveVersion={onSaveVersion}
               onOpenBranch={onOpenBranch}
               onCompareBranch={onCompareBranch}
+              onProposeMerge={onProposeMerge}
               onCreateBranchFrom={onCreateBranchFrom}
               onShowInModel={onShowInModel}
               onOpenVersionsDialog={() => onOpenDialog('versions')}

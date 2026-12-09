@@ -12,7 +12,7 @@ Turn it on: `/mcp` (the default list).
 
 ### bim_script_reference
 
-Read once before writing a script. No args: index. stage: recipes. search/topic/example/command: lookup. library: saved scripts. script_id: inspect.
+Read once before writing a script. No args: index. stage: recipes. namespace(+search)/search/topic/example/command: lookup. library: saved scripts. script_id: inspect.
 
 Input: `example`?, `namespace`?, `search`?, `stage`?, `target_add_ons`?, `topic`?, `command`?, `library`?, `key`?, `version`?, `script_id`?, `lines`?, `grep`?, `context`?
 
@@ -666,7 +666,7 @@ Input: `project_id`, `model_id`, `base_revision`?, `view`, `if_placed`?
 
 ### bim_create_sheet
 
-Create a sheet with a number, name, title block (ARCH D 36x24 by default, or ANSI B 17x11) and title block fields (client, address, drawn_by, checked_by, date, status). Refused if the number is taken.
+Create a sheet with a number, name, title block (ARCH D by default, ANSI B, or ISO A0 through A4 in landscape) and title block fields (client, address, drawn_by, checked_by, date, status). Refused if the number is taken.
 
 Input: `project_id`, `model_id`, `base_revision`?, `number`, `name`, `title_block`?, `fields`?
 

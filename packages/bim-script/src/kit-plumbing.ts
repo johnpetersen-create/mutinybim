@@ -40,7 +40,7 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
 import { routes, type RouteHandle, type RoutePoint } from "./kit-routes";
@@ -60,7 +60,7 @@ import { onWorking } from "./working";
 
 const MM_PER_IN = 25.4;
 const MM_PER_FT = 304.8;
-const IN_WC_PER_PSI = 27.679904842545;
+const IN_WC_PER_PSI = convert(1, "psi", "in_wc");
 
 // ------------------------------------------------------------------ shared unit helpers
 

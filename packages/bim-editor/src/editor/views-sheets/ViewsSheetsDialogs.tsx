@@ -25,11 +25,7 @@ import { useEditorHost } from '@permitzip/bim-editor/host'
 import { loadTitleBlocksFrom, type TitleBlockChoice } from './title-blocks-client'
 import { ParameterInput } from './ParameterInput'
 import { SHEET_DISCIPLINE_NONE, sheetDisciplineChoices, suggestSheetDiscipline } from './sheet-category'
-
-const TITLE_BLOCK_LABEL: Record<TitleBlockType, string> = {
-  arch_d_mutinybim: 'ARCH D, 36" x 24"',
-  ansi_b_mutinybim: 'ANSI B, 17" x 11"',
-}
+import { builtInTitleBlockLabel, isoSheetPaperLabel } from './sheet-paper-label'
 
 const SHEET_FIELDS: ReadonlyArray<{ key: string; label: string; hint?: string }> = [
   { key: 'project_name', label: 'Project' },
@@ -434,7 +430,7 @@ export function SheetDialog({
                     <SelectLabel>Built in</SelectLabel>
                     {TITLE_BLOCK_TYPES.map((t) => (
                       <SelectItem key={t} value={`${BUILT_IN}${t}`}>
-                        {TITLE_BLOCK_LABEL[t]}
+                        {builtInTitleBlockLabel(t)}
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -590,7 +586,7 @@ export function PrintDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Print {sheet.number} to PDF</DialogTitle>
-          <DialogDescription>A vector PDF at true scale, {paperWords(sheetPaperSize(sheet))}. Printing doesn&apos;t issue the sheet.</DialogDescription>
+          <DialogDescription>A vector PDF at true scale, {isoSheetPaperLabel(sheet) ?? paperWords(sheetPaperSize(sheet))}. Printing doesn&apos;t issue the sheet.</DialogDescription>
         </DialogHeader>
         {pendingOnSheet > 0 ? (
           <RadioGroup value={choice} onValueChange={(v) => setChoice(v === 'saved' ? 'saved' : 'wait')} className="gap-3">

@@ -1373,6 +1373,10 @@ export class ModelSession {
     return this.view
   }
 
+  previewPartPosition(partId: string, preview: { values: Record<string, ParamValue>; positionId?: string } | null): string | null {
+    return this.viewer?.setPositionPreview(partId, preview) ?? null
+  }
+
   /** Draw the model as the open view sets it: its phase, phase filter and which groups show. */
   setDisplayContext(ctx: DisplayContext | null) {
     this.displayContext = ctx

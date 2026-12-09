@@ -50,6 +50,7 @@ export interface ImportLandInput {
   readonly source: ImportSource;
   readonly referenceId: string;
   readonly sourceKey: string;
+  readonly reviewedPipeSlopeGroups?: readonly string[];
   readonly branchName: string;
   readonly actor: Actor;
   readonly chunkSize?: number;
@@ -71,7 +72,10 @@ export class ImportRefusal extends Error {
 }
 
 export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLandInput): Promise<ImportLandResult> {
-  const plan: IfcImportPlan = planIfcImport(input.source, { model: input.main, referenceId: input.referenceId, sourceKey: input.sourceKey });
+  const plan: IfcImportPlan = planIfcImport(input.source, {
+    model: input.main, referenceId: input.referenceId, sourceKey: input.sourceKey,
+    ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}),
+  });
   if (plan.records.length === 0 || plan.report.converted === 0) return { status: "nothing", report: withObjectEvidence(plan, plan.report, [], false) };
   if (input.isCancelled?.()) return { status: "cancelled", report: plan.report, landed: 0 };
 

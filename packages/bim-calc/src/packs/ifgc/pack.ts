@@ -1,4 +1,4 @@
-import { parseGasCapacityTable, pressureInWc, type GasCapacityTable, type GasKind, type GasMaterial, type Pressure } from "../code-library/gas-table";
+import { GAS_IN_WC_PER_PSI, parseGasCapacityTable, pressureInWc, type GasCapacityTable, type GasKind, type GasMaterial, type Pressure } from "../code-library/gas-table";
 import { VFGC_2021_GAS_TABLES } from "../code-library/vfgc-2021-snapshot";
 import type { Citation, CodeEdition } from "../../types";
 
@@ -94,6 +94,9 @@ export function gasTableCite(table: GasCapacityTable): Citation {
   return { source: "code", code: table.code, edition: table.edition, clause: table.tableId, detail: `${table.meta.gas}, ${table.title.toLowerCase()}, inlet ${table.meta.inlet}, drop ${table.meta.drop}`, text: `${table.code} ${table.edition} ${table.tableId} (${table.source.kind === "code_library" ? "PermitZIP code library" : table.source.note})` };
 }
 
+/** Relative tolerance (0.2%) so exact UCUM psi (`27.6799 in. w.c./psi`) and legacy IFGC-rounded `27.7` entries (`55.4`/`27.7 in. w.c.`, 0.07% apart) match the same Table 402.4(n) heading without colliding with distinct pressure tables (≥ 20% apart). */
+const TABLE_PRESSURE_REL_TOL = 0.002;
+
 /** The table for this gas, material, inlet pressure and allowable drop, or null. Inlet "less than 2 psi" matches any inlet under 2 psi. */
 export function findGasTable(tables: readonly GasCapacityTable[], gas: GasKind, material: GasMaterial, inlet: Pressure, drop: Pressure): GasCapacityTable | null {
   const inletWc = pressureInWc(inlet);
@@ -101,9 +104,12 @@ export function findGasTable(tables: readonly GasCapacityTable[], gas: GasKind, 
   return (
     tables.find((t) => {
       if (t.gas !== gas || t.material !== material) return false;
-      if (Math.abs(pressureInWc(t.drop) - dropWc) > 1e-6) return false;
+      const tDrop = pressureInWc(t.drop);
+      if (Math.abs(tDrop - dropWc) > Math.max(1e-6, tDrop * TABLE_PRESSURE_REL_TOL)) return false;
       const tInlet = pressureInWc(t.inlet);
-      return t.inlet.lessThan ? inletWc < tInlet - 1e-9 : Math.abs(tInlet - inletWc) < 1e-6;
+      return t.inlet.lessThan
+        ? inletWc < tInlet - Math.max(1e-6, tInlet * 1e-4)
+        : Math.abs(tInlet - inletWc) <= Math.max(1e-6, tInlet * TABLE_PRESSURE_REL_TOL);
     }) ?? null
   );
 }
@@ -140,5 +146,5 @@ export function highPressureDiameter(cfh: number, lengthFt: number, p1Psig: numb
 
 /** Which equation 402.4 uses: high pressure at 1-1/2 psi and above. */
 export function usesHighPressure(inlet: Pressure): boolean {
-  return pressureInWc(inlet) >= 1.5 * 27.7 - 1e-9 && !inlet.lessThan;
+  return pressureInWc(inlet) >= 1.5 * GAS_IN_WC_PER_PSI - 1e-3 && !inlet.lessThan;
 }

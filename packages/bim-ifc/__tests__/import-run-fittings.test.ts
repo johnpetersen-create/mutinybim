@@ -16,6 +16,7 @@ import { building, defineScript, equipment, parts, routes, runScript, sliceModel
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
+import commercialKitchen from "../../bim-script/examples/commercial-kitchen-dwv-grease";
 import waterRecirc from "../../bim-script/examples/domestic-water-recirc-pressure-loss";
 import plumbingRiser from "../../bim-script/examples/plumbing-riser";
 import rooftopUnit from "../../bim-script/examples/rooftop-unit";
@@ -172,6 +173,52 @@ const unitWithTransition = defineScript({
 const NO_PLACE = "it branches off the side of a run, and the file doesn't say where on that run";
 
 describe("importIfc: run fittings and the joins through them (#59, #66)", () => {
+  it("lands the kitchen's modeled drainage slopes only for individually reviewed groups", async () => {
+    const model = (await build(commercialKitchen)).head;
+    const { ifc, globalIds, plan: unreviewed, segments } = roundTrip(model);
+    const groups = ["san-1", "gw-1"];
+    const reviewedPipeSlopeGroups = groups.map((id) => {
+      const guid = globalIds[id];
+      if (!guid) throw new Error(`Fixture did not export ${id}`);
+      return guid;
+    });
+    expect(landImport(empty(), unreviewed.records).dropped).toHaveLength(2);
+    expect(unreviewed.report.notes).toContain("Reviewed slope criteria not supplied for 2 file system(s). Destination slope rules still apply.");
+    expect(unreviewed.report.pipeSlopeReview).toEqual({ total: 2, groups: expect.arrayContaining(reviewedPipeSlopeGroups.map((sourceGroupId) =>
+      expect.objectContaining({ sourceGroupId, status: "not_reviewed", bands: [
+        { maxNominalIn: 2.5, inPerFt: 0.25 }, { maxNominalIn: 12, inPerFt: 0.125 },
+      ] }),
+    )) });
+    const one = importIfc(ifc, { model: empty(), ...PLAN, ...READ, reviewedPipeSlopeGroups: reviewedPipeSlopeGroups.slice(0, 1) });
+    expect(landImport(empty(), one.records).dropped).toHaveLength(1);
+    expect(Object.fromEntries(one.report.pipeSlopeReview?.groups.map((row) => [row.sourceGroupId, row.status]) ?? [])).toEqual({
+      [reviewedPipeSlopeGroups[0]!]: "planned",
+      [reviewedPipeSlopeGroups[1]!]: "not_reviewed",
+    });
+    const invalid = ifc.replace('"inPerFt":0.125', '"inPerFt":-0.125');
+    expect(invalid).not.toBe(ifc);
+    const malformed = importIfc(invalid, { model: empty(), ...PLAN, ...READ, reviewedPipeSlopeGroups });
+    expect(landImport(empty(), malformed.records).dropped).toHaveLength(1);
+    expect(malformed.report.pipeSlopeReview?.total).toBe(1);
+    const source = readIfcSource(ifc, READ);
+    const noRuns = planIfcImport({ ...source, products: [] }, { model: empty(), ...PLAN, reviewedPipeSlopeGroups });
+    expect(noRuns.report.pipeSlopeReview?.groups.map((row) => row.status)).toEqual(["not_planned", "not_planned"]);
+    const plan = importIfc(ifc, { model: empty(), ...PLAN, ...READ, reviewedPipeSlopeGroups });
+    const { twin } = twins(model, globalIds, plan);
+    const landed = landImport(empty(), plan.records);
+    const missingRuns = segments.flatMap((original) => {
+      const imported = twin(original.id);
+      return imported && landed.model.elements[imported.id]?.kind === "run_segment" ? [] : [original.id];
+    });
+    expect({ missingRuns, dropped: landed.dropped }).toEqual({ missingRuns: [], dropped: [] });
+    for (const id of groups) {
+      const original = model.elements[id];
+      const imported = ofKind(Object.values(landed.model.elements), "mep_system").find((system) => system.provenance?.ifcGlobalId === globalIds[id]);
+      if (original?.kind !== "mep_system" || imported?.kind !== "mep_system") throw new Error(`Missing system ${id}`);
+      expect(imported.design?.pipe?.slopes).toEqual(original.design?.pipe?.slopes);
+    }
+  });
+
   it("brings rooftop-unit's elbows back as fittings, and all six of the file's joins back on both records", async () => {
     const model = (await build(rooftopUnit)).head;
     const { ifc, plan, twin, twinRef, fittings, segments } = roundTrip(model);

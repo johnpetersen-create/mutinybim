@@ -16,6 +16,8 @@ import {
   GitBranch,
   GitCommitHorizontal,
   GitCompare,
+  GitMerge,
+  GitPullRequestArrow,
   Plus,
   RefreshCw,
   Tag,
@@ -39,6 +41,7 @@ export interface BranchHistoryGraphProps {
   readonly onSaveVersion?: (name: string) => Promise<void>
   readonly onOpenBranch?: (branch: BranchRef | null) => void
   readonly onCompareBranch?: (branchId: string) => void
+  readonly onProposeMerge?: () => void
   readonly onCreateBranchFrom?: (revision: number, versionName?: string) => void
   readonly onShowInModel: (ids: readonly string[], label?: string) => void
   readonly onOpenVersionsDialog?: () => void
@@ -62,6 +65,22 @@ function rowY(rowIndex: number): number {
   return rowIndex * ROW_H + ROW_H / 2
 }
 
+/**
+ * SVG path for a commit or fork edge. Fork edges (`x0 !== x1`) curve out onto
+ * the branch's own lane within at most one row (`ROW_H`) and then travel
+ * straight along `x1` so long-lived branches never visually hug Main's rail.
+ */
+export function historyGraphEdgePath(x0: number, y0: number, x1: number, y1: number): string {
+  if (x0 === x1) return `M ${x0} ${y0} L ${x1} ${y1}`
+  const span = Math.abs(y0 - y1)
+  const dir = y1 < y0 ? -1 : 1
+  const bendSpan = Math.min(ROW_H, span)
+  const bendY = y0 + dir * bendSpan
+  const midY = y0 + dir * (bendSpan / 2)
+  const curve = `M ${x0} ${y0} C ${x0} ${midY}, ${x1} ${midY}, ${x1} ${bendY}`
+  return span > bendSpan ? `${curve} L ${x1} ${y1}` : curve
+}
+
 function formatShortTime(iso: string): string {
   const t = Date.parse(iso)
   if (!Number.isFinite(t) || t <= 0) return 'baseline'
@@ -83,6 +102,7 @@ export function BranchHistoryGraph({
   onSaveVersion,
   onOpenBranch,
   onCompareBranch,
+  onProposeMerge,
   onCreateBranchFrom,
   onShowInModel,
   onOpenVersionsDialog,
@@ -95,6 +115,7 @@ export function BranchHistoryGraph({
   const [filterLane, setFilterLane] = useState<string | null>(null)
   const [tagName, setTagName] = useState('')
   const [savingTag, setSavingTag] = useState(false)
+  const [rebasing, setRebasing] = useState(false)
   const [nonce, setNonce] = useState(0)
 
   const refresh = useCallback(() => setNonce((n) => n + 1), [])
@@ -113,7 +134,7 @@ export function BranchHistoryGraph({
     let live = true
     setLoading(true)
     setError(null)
-    const shouldRefreshBranches = channel.branchesAvailable() && (branches.length === 0 || nonce > 0)
+    const shouldRefreshBranches = channel.branchesAvailable()
     const branchListPromise = shouldRefreshBranches
       ? ask(channel, { type: 'branch_list' }, 'branches')
           .then((r) => r.branches)
@@ -142,7 +163,7 @@ export function BranchHistoryGraph({
     return () => {
       live = false
     }
-  }, [channel, connected, model?.modelId, model?.revision, currentBranch?.branchId, currentBranch?.state, branches.length, branchesKey, versions.length, nonce])
+  }, [channel, connected, model?.modelId, model?.revision, currentBranch?.branchId, currentBranch?.state, currentBranch?.baseRevision, branches.length, branchesKey, versions.length, nonce])
 
   const effectiveBranches = useMemo(() => {
     const byId = new Map<string, BranchRef>()
@@ -150,7 +171,7 @@ export function BranchHistoryGraph({
     if (fetchedBranches) {
       for (const b of fetchedBranches) byId.set(b.branchId, b)
     }
-    if (currentBranch && !byId.has(currentBranch.branchId)) {
+    if (currentBranch) {
       byId.set(currentBranch.branchId, currentBranch)
     }
     return [...byId.values()]
@@ -217,6 +238,26 @@ export function BranchHistoryGraph({
       toast.error(err instanceof Error ? err.message : 'Could not save version.')
     } finally {
       setSavingTag(false)
+    }
+  }
+
+  async function handleRebaseSelected() {
+    if (!channel || !connected || !currentBranch || !canEdit || rebasing) return
+    setRebasing(true)
+    try {
+      const reply = await ask(channel, { type: 'branch_rebase' }, 'branch_rebase_result')
+      if (reply.status === 'conflict') {
+        toast.warning(reply.message)
+      } else if (reply.status === 'up_to_date') {
+        toast.info(reply.message)
+      } else {
+        toast.success(reply.message)
+      }
+      refresh()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not rebase branch from Main.')
+    } finally {
+      setRebasing(false)
     }
   }
 
@@ -383,10 +424,7 @@ export function BranchHistoryGraph({
                 const y0 = rowY(r0)
                 const x1 = laneX(edge.toLane)
                 const y1 = rowY(r1)
-                const d =
-                  x0 === x1
-                    ? `M ${x0} ${y0} L ${x1} ${y1}`
-                    : `M ${x0} ${y0} C ${x0} ${(y0 + y1) / 2}, ${x1} ${(y0 + y1) / 2}, ${x1} ${y1}`
+                const d = historyGraphEdgePath(x0, y0, x1, y1)
                 return (
                   <path
                     key={edge.id}
@@ -477,6 +515,14 @@ export function BranchHistoryGraph({
                           <span className="max-w-[120px] truncate">{v.name}</span>
                         </span>
                       ))}
+                      {node.commit.rebased ? (
+                        <span
+                          className="inline-flex shrink-0 items-center rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+                          data-testid={`graph-rebased-badge-${node.id}`}
+                        >
+                          rebased
+                        </span>
+                      ) : null}
                       <span className={`truncate ${node.commit.synthetic ? 'text-muted-foreground italic' : 'font-medium'}`}>
                         {node.commit.summary}
                       </span>
@@ -577,6 +623,33 @@ export function BranchHistoryGraph({
               </div>
 
               <div className="flex flex-col gap-1.5 border-t border-border pt-2.5">
+                {selectedBranch && selectedBranch.state === 'open' && currentBranch?.branchId === selectedBranch.branchId && selectedLane.behindCount > 0 && canEdit ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={rebasing || !connected || !channel}
+                    onClick={() => void handleRebaseSelected()}
+                    data-testid="graph-inspect-rebase"
+                  >
+                    {rebasing ? <Spinner /> : <GitPullRequestArrow className="mr-1.5 size-3.5" aria-hidden />}
+                    {rebasing ? 'Rebasing…' : `Rebase from Main (-${selectedLane.behindCount} behind)`}
+                  </Button>
+                ) : null}
+
+                {selectedBranch && selectedBranch.state === 'open' && currentBranch?.branchId === selectedBranch.branchId && onProposeMerge && canEdit ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onProposeMerge}
+                    data-testid="graph-inspect-merge"
+                  >
+                    <GitMerge className="mr-1.5 size-3.5" aria-hidden />
+                    Merge into Main
+                  </Button>
+                ) : null}
+
                 {selectedBranch && onCompareBranch ? (
                   <Button
                     type="button"

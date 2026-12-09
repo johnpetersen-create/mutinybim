@@ -16,7 +16,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FIRST_PARTY_ADDONS, installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { activePackSet, PACK_READ_POINT, type Pack } from "@permitzip/bim-kernel/packs";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
-import { KIT_ENTRIES, KIT_EXAMPLES, KIT_EXAMPLES_PATH, KIT_RECIPES, commandFields, connectorEndTypesByDomain, connectorEndTypesRecipe, kitDeclarations, scriptCommands, type KitEntry } from "@permitzip/bim-script";
+import { KIT_ENTRIES, KIT_EXAMPLES, KIT_EXAMPLES_PATH, allKitRecipes, commandFields, connectorEndTypesByDomain, kitDeclarations, scriptCommands, type KitEntry } from "@permitzip/bim-script";
 import { BIM_TOOL_PACKS } from "@permitzip/bim-plugin";
 import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer, toolFamily } from "@permitzip/bim-mcp";
 import { createLocalHost, startInMemoryModelServer, starterModel } from "@permitzip/bim-mcp/local";
@@ -130,7 +130,7 @@ function kitPages(files: Files): void {
 }
 
 function recipesPage(): string {
-  const body = [...KIT_RECIPES, connectorEndTypesRecipe()].flatMap((r) => [
+  const body = allKitRecipes().flatMap((r) => [
     `## ${r.name}`,
     "",
     `Task: ${r.task}`,
@@ -298,7 +298,7 @@ function indexPage(tools: readonly ListedTool[]): string {
       "## Writing scripts",
       "",
       `- [Example scripts](examples.md): ${KIT_EXAMPLES.length} whole scripts to copy`,
-      `- [Recipes](recipes.md): ${KIT_RECIPES.length} worked tasks`,
+      `- [Recipes](recipes.md): ${allKitRecipes().length} worked tasks`,
       `- Script kit: ${KIT_ENTRIES.length} functions`,
       ...kitLinks,
       `- [Edit commands](commands.md): ${scriptCommands().length} commands \`ctx.edit\` takes`,

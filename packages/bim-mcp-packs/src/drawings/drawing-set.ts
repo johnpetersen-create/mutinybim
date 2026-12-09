@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
   VIEWPORT_TITLES,
+  TITLE_BLOCK_TYPES,
   documentIndex,
   isQuestionCommand,
   layoutSheet,
@@ -195,7 +196,7 @@ export function registerBimDrawingSetTools(server: McpServer, caller: ResolveBim
         sheet: sheetRef,
         number: z.string().trim().min(1).max(40).optional(),
         name: z.string().trim().min(1).max(200).optional(),
-        title_block: z.enum(["arch_d_mutinybim", "ansi_b_mutinybim"]).optional(),
+        title_block: z.enum(TITLE_BLOCK_TYPES).optional(),
         fields: z.record(z.string().min(1).max(40), z.string().max(200)).optional(),
         add_revision: revisionInput.optional(),
         revisions: z.array(revisionInput).max(20).optional(),

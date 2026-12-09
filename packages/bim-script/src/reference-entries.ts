@@ -42,6 +42,15 @@ const layout = (body: string, reads = "{ levels: true }") => `${KIT}\nexport def
 const route = (body: string, reads = "{ levels: true }") => `${KIT}\nexport default defineScript({\n  kind: "route",\n  reads: ${reads},\n  parameters: {},\n  run(ctx) {\n${body}\n  },\n});\n`;
 const part = (body: string) => `${KIT}\nexport default defineScript({\n  kind: "part",\n  reads: {},\n  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },\n  run(ctx, v) {\n${body}\n  },\n});\n`;
 
+const exactCurrencyExample = layout(`    const source = { id: "approved", revision: "a1", sha256: "sha256:" + "a".repeat(64) };
+    const quote = { id: "sample-quote", revision: "q1", sha256: "sha256:" + "b".repeat(64) };
+    const receipt = cost.prepareCurrencyEvidence({
+      scenario: "Synthetic converted view", asOf: "2026-01-03", rounding: "half-even",
+      basis: { source, currency: "USD", lines: [{ id: "allowance", amount: { minor: 100, currency: "USD" } }] },
+      rate: { from: "USD", to: "JPY", targetPerSource: "150.5", effectiveDate: "2026-01-02", publishedOn: "2026-01-02", source: quote },
+    });
+    ctx.report("Reopened original quote", cost.reopenCurrencyEvidence(receipt));`, "{}").replace("defineScript, units", "defineScript, cost, units");
+
 const WALLS = `    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });`;
 const PLAN = `    const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });`;
 const REFERENCE_PDF = `    // Synthetic demonstration. Use the actual verified source and calibration on a project.
@@ -189,8 +198,22 @@ export default defineScript({
 `,
   },
   {
+    name: "cost.prepareCurrencyEvidence",
+    summary: "Build a replayable currency scenario with a named approved source, directional decimal quote, availability date, and explicit rounding. No rate is fetched. Keep approved amounts separate.",
+    signature: "prepareCurrencyEvidence(input: unknown): CurrencyEvidenceReceipt",
+    topics: ["currency", "exchange rate", "cost receipt", "approved budget"],
+    example: exactCurrencyExample,
+  },
+  {
+    name: "cost.reopenCurrencyEvidence",
+    summary: "Replay retained currency evidence with its own quote and check its contents. This does not authenticate approval or reopen a source file.",
+    signature: "reopenCurrencyEvidence(input: unknown): CurrencyEvidenceReceipt",
+    topics: ["currency", "exchange rate", "cost receipt", "reopen"],
+    example: exactCurrencyExample,
+  },
+  {
     name: "cost.convertCurrency",
-    summary: "Preserve an approved native currency amount beside an explicitly pinned FX display view without overwriting the approved amount.",
+    summary: "Preserve an approved native amount beside a pinned currency view. The quote is in major units, with one rounding into the target minor unit.",
     signature: "convertCurrency(approvedNative: Money, fx: PinnedCurrencyRate): PinnedCurrencyView",
     topics: ["cost", "currency", "fx", "exchange rate", "pinned"],
     example: `import { cost, defineScript } from "@permitzip/bim-script";
@@ -1370,10 +1393,10 @@ export default defineScript({
   },
   {
     name: "documents.sheet",
-    summary: "A new sheet (number, name, title block, optional `discipline`, `group`, and `sortOrder` for Views & Sheets discipline grouping/ordering); returns its id.",
+    summary: "A new sheet (number, name, title block, optional `discipline`, `group`, and `sortOrder` for Views & Sheets discipline grouping/ordering); returns its id. Built-in title blocks include ARCH D (default), ANSI B, and landscape ISO A0 through A4 (iso_a0_mutinybim through iso_a4_mutinybim).",
     signature: "sheet(ctx: ScriptContext, spec: { number: string; name: string; titleBlock?: TitleBlock; fields?: Record<string, string>; discipline?: string; group?: string; sortOrder?: number; id?: string }): string",
-    example: layout(`    documents.sheet(ctx, { number: "M-101", name: "Mechanical plan, Level 1", discipline: "mechanical", group: "Mechanical", sortOrder: 401 });`),
-    topics: ["sheet", "drawing", "title block", "sheets", "sheet group", "sheet discipline", "sort order"],
+    example: layout(`    documents.sheet(ctx, { number: "M-101", name: "Mechanical plan, Level 1", titleBlock: "iso_a1_mutinybim", discipline: "mechanical", group: "Mechanical", sortOrder: 401 });`),
+    topics: ["sheet", "drawing", "title block", "sheets", "sheet group", "sheet discipline", "sort order", "ISO 216", "DIN A"],
   },
   {
     name: "documents.setSheet",

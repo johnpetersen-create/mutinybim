@@ -1,7 +1,7 @@
 import { highPressureCfh, lowPressureCfh, usesHighPressure } from "@permitzip/bim-calc";
 import { nominalInOf, oneLineItemsExtent, oneLineTextHeight, pipeSegmentOf, pipeSpec, specOfSize } from "@permitzip/bim-kernel";
 import type { DiagramEdge, DiagramNode, OneLineItem, OneLineTextLine, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
-import { gasNetwork } from "../routing/pipe/gas-zones";
+import { gasNetwork, IN_WC_PER_PSI } from "../routing/pipe/gas-zones";
 import {
   applyRiserCrossingBreaks,
   filterRiserLevels,
@@ -530,8 +530,8 @@ export function layoutGasRiser(roots: readonly DiagramNode[], levels: readonly R
         const net = gasNetwork({ elements: els }, el.id);
         if (!net) continue;
         for (const z of net.zones) {
-          const inletPsi = z.inletInWc / 27.68;
-          const dropPsi = z.allowableDropInWc / 27.68;
+          const inletPsi = z.inletInWc / IN_WC_PER_PSI;
+          const dropPsi = z.allowableDropInWc / IN_WC_PER_PSI;
           const highP = usesHighPressure({ value: inletPsi, unit: "psi", lessThan: false });
           const lenFt = Math.max(10, Math.ceil(z.longestFt / 10) * 10);
           for (const zs of z.segments) {

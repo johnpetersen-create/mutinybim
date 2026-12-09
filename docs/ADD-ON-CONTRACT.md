@@ -86,7 +86,7 @@ from `@permitzip/bim-pack`. The most used ones:
 | `kernel.service` | `SERVICE_POINT` | What flows (storm water, gravity load), and which network adapter walks it. |
 | `kernel.network_adapter` | `NETWORK_ADAPTER_POINT` | Link rules and/or a network the kernel walks and totals. |
 | `kernel.command` | `COMMAND_POINT` | Your own commands, with a strict zod schema and an `execute`. They run through the same edit spine and conflict rules as kernel commands. |
-| `kernel.pack_read` / `kernel.command_builder` | `PACK_READ_POINT` / `COMMAND_BUILDER_POINT` | Reads that never edit, and builders that turn input into a kernel command (or a refusal in words). |
+| `kernel.pack_read` / `kernel.command_builder` | `PACK_READ_POINT` / `COMMAND_BUILDER_POINT` | Reads that never edit, and builders that turn input into a kernel command (or a refusal in words). A pinned add-on can offer a Showcase step with the read `<packId>.showcase_commands`. It takes `{ levelId }` and returns `{ commands }` in execution order or `{ refused }`. |
 | `kernel.agent_tool` | `AGENT_TOOL_POINT` | Agent tool descriptors: data only (name, description, JSON Schema input, read or write, and the command or read it maps to). |
 | `lint.rule` | `LINT_RULE_POINT` | Checks that run in the coordination lint. |
 | `calc.calc` | `CALC_POINT` | Calculations built with `defineCalc`: typed input, a worked example, and a result that names its method. |

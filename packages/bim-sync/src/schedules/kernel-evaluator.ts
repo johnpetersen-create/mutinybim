@@ -1,5 +1,5 @@
-import { canonicalJson, fieldProviderRegistry, type Changeset, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
-import { ScheduleDefinitionError, openSchedule, scheduleChangeFromChangeset, scheduleV1ToV2, V1_SCHEDULE_PROFILE_ID, type RowPatch, type ScheduleChange, type ScheduleEngineContext, type ScheduleSession } from "@permitzip/bim-kernel/schedules";
+import { canonicalJson, type Changeset, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { ScheduleDefinitionError, openScheduleWithFallback, scheduleChangeFromChangeset, scheduleV1ToV2, type RowPatch, type ScheduleChange, type ScheduleEngineContext, type ScheduleSession } from "@permitzip/bim-kernel/schedules";
 import { withModelPacks } from "@permitzip/bim-kernel/packs";
 import type { ScheduleApplyResult, ScheduleEvaluator, ScheduleInstance, ScheduleOpenResult } from "./evaluator";
 import type { ScheduleTarget } from "./protocol";
@@ -105,15 +105,7 @@ function refusal(err: unknown): ScheduleOpenResult {
  * (`circuit`, `load`) must read as v1 printed them.
  */
 export function openModelSchedule(model: ModelState, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
-  return withModelPacks(model.modelId, () => {
-    try {
-      return openSchedule(model, definition, ctx);
-    } catch (err) {
-      const providerFields = !ctx.registry && definition.display.profile !== V1_SCHEDULE_PROFILE_ID && err instanceof ScheduleDefinitionError && err.problems.some((p) => p.code === "unknown_field");
-      if (!providerFields) throw err;
-      return openSchedule(model, definition, { ...ctx, registry: fieldProviderRegistry() });
-    }
-  });
+  return withModelPacks(model.modelId, () => openScheduleWithFallback(model, definition, ctx));
 }
 
 export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "registry"> = {}): ScheduleEvaluator {

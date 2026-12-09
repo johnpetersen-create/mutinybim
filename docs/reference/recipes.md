@@ -574,3 +574,17 @@ Exact connector endType IDs declared by active add-ons — pipe: plumbing_gas.th
 4. Unknown or custom endType values are kept with an advisory warning so parts still preview and save, while declared IDs enable joint-compatibility and adapter checks.
 
 Uses: `PartBuilder.connector`, `PartBuilder.connectorAt`, `parts.part`
+
+## Connector system kinds
+
+Task: connector system kinds
+
+Exact registered systemKind IDs accepted by connectors, routes, and part checks (duct: 4, pipe: 28, electrical: 8). Call parts.systemKinds(domain?) inside any script to inspect them live; use "other" for unlisted specialty fluids.
+
+1. duct: `supply_air` (Supply air), `return_air` (Return air), `exhaust_air` (Exhaust air), `outside_air` (Outside air).
+2. pipe: `domestic_cold_water` (Domestic cold water, CW), `domestic_hot_water` (Domestic hot water, HW), `domestic_hot_water_return` (Domestic hot water return, HWR), `sanitary` (Sanitary, SAN), `vent` (Vent, V), `storm` (Storm, ST), `natural_gas` (Natural gas, G), `hydronic_supply` (Hydronic supply, HWS), `hydronic_return` (Hydronic return, HWR), `condensate` (Condensate, CD), `refrigerant` (Refrigerant, REF), `other` (Other), `grease_waste` (Grease waste, GW), `indirect_waste` (Indirect waste, IW), `fire_protection_wet` (Fire protection, wet, FP), `fire_protection_dry` (Fire protection, dry, FPD), `chilled_water_supply` (Chilled water supply, CWS), `chilled_water_return` (Chilled water return, CWR), `heating_water_supply` (Heating water supply, HWS), `heating_water_return` (Heating water return, HWR), `compressed_air` (Compressed air, CA), `vacuum` (Vacuum, VAC), `process_water` (Process water, PW), `civil.storm` (Storm (site)), `civil.water` (Water (site), W), `civil.fire_water` (Fire water (site), FP), `civil.sanitary` (Sanitary sewer (site), SS), `civil.gas_site` (Gas (site), G).
+3. electrical: `power` (Power), `lighting` (Lighting), `data` (Data), `fire_alarm` (Fire alarm, FA), `electrical.data_tray` (Data cable tray), `electrical.busway_path` (Busway coordination envelope), `civil.electric_site` (Electric (site), E), `civil.telecom` (Telecom (site), T).
+4. Unregistered systemKind IDs are rejected by PartBuilder.build(), bim_check_output, and bim_save_part_type before a part can be saved to the library.
+5. For project-specific specialty fluids not yet in a pack (e.g. chemical injection or RO reclaim), use systemKind: "other" on the connector and customize the system name / lineCode on the mep_system.
+
+Uses: `parts.systemKinds`, `PartBuilder.connector`, `PartBuilder.connectorAt`, `routes.along`

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { exportIfc } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, canonicalJson, elementValues, payloadDigest, sceneToSvg, type ElementKind, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, canonicalJson, elementValues, FederationError, payloadDigest, sceneToSvg, type ElementKind, type ModelState } from "@permitzip/bim-kernel";
 import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim-lint";
 import { renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
@@ -11,6 +11,7 @@ import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
+import { prepareNativeFederation, reviewNativeFederation } from "./federation-review";
 import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
@@ -52,6 +53,11 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   info <file>                                   what the model holds: levels, sheets, element counts, open issues
   query <file> [--kind a,b] [--level <name>] [--ids a,b] [--limit n]
                                                 elements with the facts an agent plans an edit from
+  federation prepare <plan.json> [--previous <milestone.json>]
+                                                print a content-pinned milestone with no model or file changes
+  federation compare <retained.json> <current.json> --retained-first <model.json> --retained-second <model.json>
+    --current-first <model.json> --current-second <model.json> [--date YYYY-MM-DD] [--mode coordination|planned|observed]
+    [--frame retained|current --out <new.glb>]   compare retained 3D milestones from exact sources in milestone order
   run <script.ts | example> --model <file> [--values <json>] [--apply]
                                                 check and preview a script on the model; --apply writes the file
   check <file> [--ruleset ${RULESETS.join("|")}] [--strict] [--max n]
@@ -298,6 +304,37 @@ async function cmdRun(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   return 0;
 }
 
+async function cmdFederation(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const [action, oldPath, nextPath] = p.positional;
+  if ([...p.on].some((flag) => flag !== "json")) throw new UsageError("Federation never edits the input models.");
+  if (action === "prepare" && oldPath && p.positional.length === 2) {
+    if ([...p.named.keys()].some((flag) => flag !== "previous")) throw new UsageError("Milestone preparation accepts only --previous.");
+    const result = await prepareNativeFederation(io, oldPath, p.named.get("previous"));
+    out(result, JSON.stringify(result, null, 2));
+    return 0;
+  }
+  if (action !== "compare" || !oldPath || !nextPath || p.positional.length !== 3) {
+    throw new UsageError("Use mutiny federation prepare or mutiny federation compare.");
+  }
+  const flags = ["retained-first", "retained-second", "current-first", "current-second", "date", "mode", "frame", "out"];
+  for (const flag of p.named.keys()) if (!flags.includes(flag)) throw new UsageError(`--${flag} is not a federation comparison option.`);
+  const a = p.named.get("retained-first"), b = p.named.get("retained-second");
+  const c = p.named.get("current-first"), d = p.named.get("current-second");
+  if (!a || !b || !c || !d) throw new UsageError("Name all four original snapshots in the same order as the sources in their milestones.");
+  const mode = p.named.get("mode") ?? "coordination";
+  if (mode !== "coordination" && mode !== "planned" && mode !== "observed") throw new UsageError("Choose coordination, planned or observed mode.");
+  const frame = p.named.get("frame"), target = p.named.get("out"), date = p.named.get("date");
+  if ((frame || target) && (!target || (frame !== "retained" && frame !== "current"))) {
+    throw new UsageError("To write a GLB, give both --frame retained|current and --out <new.glb>.");
+  }
+  const result = await reviewNativeFederation(io, {
+    retainedMilestone: oldPath, currentMilestone: nextPath, retainedModels: [a, b], currentModels: [c, d], mode,
+    ...(date && { date }), ...(target && (frame === "retained" || frame === "current") && { output: { frame, path: target } }),
+  });
+  out(result, `Verified both pinned disciplines at ${result.retained.date} and ${result.current.date} in ${result.frameId}. Use --json to read members and their separate planned and observed states.`);
+  return 0;
+}
+
 async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const file = p.positional[0];
   const model = await readModel(io, file);
@@ -510,6 +547,13 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     const json = parsed.on.has("json");
     const out: Out = (body, text) => io.stdout(json ? JSON.stringify(body, null, 2) : text);
     switch (command) {
+      case "federation":
+        try {
+          return await cmdFederation(io, parsed, out);
+        } catch (error) {
+          if (error instanceof FederationError) throw new Refusal(error.message);
+          throw error;
+        }
       case "site-clashes":
         return await cmdSiteClashes(io, parsed, out);
       case "new":

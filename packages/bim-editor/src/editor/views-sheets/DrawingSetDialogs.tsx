@@ -26,6 +26,7 @@ import { fetchSetStatusFrom, issueSetFrom, printSetFrom, type SetStatus } from '
 import type { SubmitCommand } from './types'
 import { useEditorHost, useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { IssueBlockedNotice } from '../code-change/IssueBlockedNotice'
+import { isoSheetPaperLabel } from './sheet-paper-label'
 
 /**
  * A person's drawing-set workflow in Views & Sheets: arrange a sheet's views,
@@ -211,6 +212,7 @@ function SheetPicker({ sheets, picked, disabled, onChange }: { sheets: readonly 
         {sheets.map((s) => {
           const included = picked.has(s.id)
           const paper = sheetPaperSize(s)
+          const paperLabel = isoSheetPaperLabel(s) ?? `${inches(paper.x)} × ${inches(paper.y)} in`
           const position = included ? `Planned page ${++page}` : 'Not selected'
           return <Field key={s.id} orientation="horizontal">
             <Checkbox
@@ -226,7 +228,7 @@ function SheetPicker({ sheets, picked, disabled, onChange }: { sheets: readonly 
             />
             <FieldLabel htmlFor={`set-sheet-${s.id}`} className="min-w-0 flex-col items-start gap-0 font-normal">
               <span className="break-words"><span className="font-medium">{s.number}</span> {s.title}</span>
-              <span className="text-xs text-muted-foreground">{position} · {inches(paper.x)} × {inches(paper.y)} in</span>
+              <span className="text-xs text-muted-foreground">{position} · {paperLabel}</span>
             </FieldLabel>
           </Field>
         })}

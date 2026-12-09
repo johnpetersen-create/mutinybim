@@ -4,6 +4,7 @@ import { isIfcGuid } from "../guid";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { fittingMakeOf } from "../fitting-params";
+import { SYSTEM_SLOPE_BANDS, readSystemSlopeBands } from "../system-slope-evidence";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, THERMAL_UNIT_TYPE, glassLabel, glassLayerCount, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "../glazing-pset";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
 import { UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
@@ -270,7 +271,8 @@ function groupStated(set: Readonly<Record<string, ParamValue>> | undefined): Imp
   };
   const systemKind = text("Kind");
   const classId = text("Class");
-  return systemKind || classId ? { systemKind, classId } : null;
+  const pipeSlopeBands = systemKind ? readSystemSlopeBands(set?.[SYSTEM_SLOPE_BANDS]) : undefined;
+  return systemKind || classId ? { systemKind, classId, ...(pipeSlopeBands ? { pipeSlopeBands } : {}) } : null;
 }
 
 /** The set the exporter writes on a group that is a served-from link: which member feeds the rest, from which output and positions. */

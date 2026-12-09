@@ -3,7 +3,7 @@
  *
  * Round 10 (coordinator, from V10's open item 5): an issued sheet's Verify
  * code sits in a clear part of the title block (the sheet-number box, right of
- * its label, above the number), inside the border, on both title blocks, and
+ * its label, above the number), inside the border, on every built-in title block, and
  * nothing the title block draws crosses it: not the box lines, the label, the
  * sheet number (a long one too), the revision table or the border.
  *
@@ -11,7 +11,7 @@
  * bottom-right edge, over the border line and the corner of the title block,
  * in the zone many printers can't print.
  */
-import { PAPER_SIZES, TEXT_WIDTH_PER_CHAR, buildSheetSceneFor, type Primitive, type Vec2 } from "@permitzip/bim-kernel";
+import { PAPER_SIZES, TITLE_BLOCK_TYPES, TEXT_WIDTH_PER_CHAR, buildSheetSceneFor, type Primitive, type Vec2 } from "@permitzip/bim-kernel";
 import { encodeQr, sheetCodeBox } from "@permitzip/bim-sheets";
 import { referenceBuilding } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
@@ -63,7 +63,7 @@ function hits(p: Primitive, r: Box): boolean {
 }
 
 describe("v10 Verify code in a clear zone of the title block", () => {
-  for (const titleBlock of ["arch_d_mutinybim", "ansi_b_mutinybim"] as const) {
+  for (const titleBlock of TITLE_BLOCK_TYPES) {
     it(`${titleBlock}: inside the border, and nothing on the sheet crosses it`, () => {
       const b = referenceBuilding();
       b.ok({

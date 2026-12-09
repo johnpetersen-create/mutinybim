@@ -178,6 +178,35 @@ describe("printed PDF", () => {
     expect(dimLine).toBeDefined();
   });
 
+  it.each([
+    ["iso_a0_mutinybim", 1189, 841],
+    ["iso_a1_mutinybim", 841, 594],
+    ["iso_a2_mutinybim", 594, 420],
+    ["iso_a3_mutinybim", 420, 297],
+    ["iso_a4_mutinybim", 297, 210],
+  ] as const)("prints %s at %i × %i mm with a 10 m line measuring 50 mm at 1:200", async (titleBlock, widthMm, heightMm) => {
+    let m = createDemoModel();
+    m = commit(m, { type: "create_view", viewId: "detail", name: "Scale check", viewType: "detail",
+      crop: { min: { x: -1000, y: -1000 }, max: { x: 7000, y: 9000 } } });
+    // A 6 m × 8 m diagonal distinguishes the scale bar from the title block's horizontal and vertical lines.
+    m = commit(m, { type: "add_drawing_item", itemId: "bar", ownerId: "detail", shape: "line",
+      points: [{ x: 0, y: 0 }, { x: 6000, y: 8000 }] });
+    m = commit(m, { type: "create_sheet", sheetId: "sheet", number: "A-101", name: "Scale check", titleBlock });
+    m = commit(m, { type: "place_viewport", viewportId: "vp", sheetId: "sheet", viewId: "detail", center: { x: 85, y: 70 }, scale: 200 });
+
+    const scene = buildSheetSceneFor(m, "sheet", { projectName: "Scale check" });
+    const { bytes } = await renderSheetPdfWith(scene, { title: "A-101", modelRevision: scene.revision, snapshotSha256: "test", renderer: "test" }, null, nodeNoteFonts());
+    const doc = await PDFDocument.load(bytes);
+    const box = doc.getPage(0).getMediaBox();
+    expect(box.width / MM_TO_PT).toBeCloseTo(widthMm, 4);
+    expect(box.height / MM_TO_PT).toBeCloseTo(heightMm, 4);
+    const strokes = await strokedLinesPt(bytes);
+    const bar = strokes.find(s => Math.abs(Math.abs(s.x2 - s.x1) / MM_TO_PT - 30) < 0.01
+      && Math.abs(Math.abs(s.y2 - s.y1) / MM_TO_PT - 40) < 0.01);
+    expect(bar).toBeDefined();
+    expect(Math.hypot(bar!.x2 - bar!.x1, bar!.y2 - bar!.y1) / MM_TO_PT).toBeCloseTo(50, 3);
+  });
+
   it("a cropped plan prints only what is inside its crop box, and no crop boundary", async () => {
     // The sheet's own revision cloud overlaps the plan; take it off so only the view's linework is near the frame.
     let m = commit(sheetModel(), { type: "delete_drawing_item", itemId: "c-1" });

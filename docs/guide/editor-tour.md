@@ -195,7 +195,14 @@ and **Tag styles**.
 ## Sheets
 
 Make a sheet with **Sheets › New sheet** or **+ › New sheet**, then drag
-views onto it. The **Sheets** tab has:
+views onto it. Under **Title block › Built in**, choose ARCH D, ANSI B, or an
+ISO landscape size from A0 through A4. To resize an existing sheet, open
+**Edit title block**. Print the exported PDF at actual size on matching paper
+to keep the drawing scale.
+
+[Title block picker in light mode](images/iso-paper-light.png) · [Dark mode](images/iso-paper-dark.png)
+
+The **Sheets** tab has:
 
 - **Title block**: the sheet number, name and title block fields.
 - **Arrange views**: rows or a grid inside the border.

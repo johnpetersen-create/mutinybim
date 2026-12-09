@@ -10,7 +10,7 @@
  * - BranchService on a branch returns the active branch's own commits even without `historyOfBranch`.
  */
 import '@testing-library/jest-dom'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
   DEFAULT_SETTINGS,
   asRevision,
@@ -33,7 +33,7 @@ import {
 } from '@permitzip/bim-sync'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
-import { BranchHistoryGraph } from '../src/editor/hub/BranchHistoryGraph'
+import { BranchHistoryGraph, historyGraphEdgePath } from '../src/editor/hub/BranchHistoryGraph'
 import { ProjectHubSurface } from '../src/editor/hub/ProjectHubSurface'
 import type { BranchChannel } from '../src/editor/branches/useBranches'
 
@@ -308,5 +308,119 @@ describe('ProjectHubSurface lineage pill & BranchHistoryGraph live branch commit
     if (res.type !== 'history_log_result') return
     expect(res.branchCommits[branch.branchId]).toHaveLength(1)
     expect(res.branchCommits[branch.branchId]![0]!.revision).toBe(2)
+  })
+
+  it('historyGraphEdgePath curves off Main within one row instead of hugging Main across many rows', () => {
+    // Same lane -> straight vertical line
+    expect(historyGraphEdgePath(16, 462, 16, 22)).toBe('M 16 462 L 16 22')
+    // Long fork (10 rows up): bends from x=16 to x=38 within 1 row (44px) then straight vertical along x=38
+    expect(historyGraphEdgePath(16, 462, 38, 22)).toBe('M 16 462 C 16 440, 38 440, 38 418 L 38 22')
+    // Short 1-row fork: single smooth S-curve with no extra line segment
+    expect(historyGraphEdgePath(16, 66, 38, 22)).toBe('M 16 66 C 16 44, 38 44, 38 22')
+  })
+
+  it('BranchHistoryGraph inspector shows Rebase from Main and Merge into Main buttons for a behind active branch and shows rebased badge', async () => {
+    const branch: BranchRef = {
+      branchId: 'br-4d',
+      modelId: `${MODEL_ID}~br-4d`,
+      baseModelId: MODEL_ID,
+      name: 'Schedule 4D',
+      state: 'open',
+      baseRevision: 10,
+      createdBy: 'Engineer',
+      createdAt: '2026-12-08T10:00:00.000Z',
+    }
+    const model = { ...initialModel(), modelId: branch.modelId, revision: asRevision(11) }
+    const sent: unknown[] = []
+    const onProposeMerge = jest.fn()
+    const channel: BranchChannel = {
+      branchesAvailable: () => true,
+      branch: () => branch,
+      request: async (msg) => {
+        sent.push(msg)
+        if (msg.type === 'branch_list') {
+          return { type: 'branches', requestId: 'r', branches: [branch] }
+        }
+        if (msg.type === 'branch_rebase') {
+          return {
+            type: 'branch_rebase_result',
+            requestId: 'r',
+            status: 'rebased',
+            branch: { ...branch, baseRevision: 15 },
+            previousBaseRevision: 10,
+            baseRevision: 15,
+            branchHead: 16,
+            mainHead: 15,
+            autoMergedIds: [],
+            conflicts: [],
+            message: 'Rebased onto Main Rev 15',
+          }
+        }
+        return {
+          type: 'history_log_result',
+          requestId: 'r',
+          mainHead: 15,
+          mainCommits: [
+            {
+              revision: 15,
+              lineageId: 'main',
+              actorName: 'Lead',
+              actorKind: 'human',
+              committedAt: '2026-12-08T11:00:00.000Z',
+              summary: 'Main update',
+              commandType: 'batch_edits',
+              elementCount: 2,
+              changedIds: ['w-1'],
+              rebased: false,
+            },
+          ],
+          branchCommits: {
+            'br-4d': [
+              {
+                revision: 11,
+                lineageId: 'br-4d',
+                actorName: 'Engineer',
+                actorKind: 'human',
+                committedAt: '2026-12-08T10:30:00.000Z',
+                summary: 'Rebased branch commit',
+                commandType: 'merge_branch_part',
+                elementCount: 3,
+                changedIds: ['w-2'],
+                rebased: true,
+              },
+            ],
+          },
+        }
+      },
+    }
+
+    render(
+      <BranchHistoryGraph
+        model={model}
+        channel={channel}
+        connected={true}
+        branches={[branch]}
+        currentBranch={branch}
+        versions={[]}
+        canEdit={true}
+        onProposeMerge={onProposeMerge}
+        onShowInModel={() => {}}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('graph-inspect-rebase')).toBeInTheDocument()
+    })
+    expect(screen.getByTestId('graph-inspect-rebase')).toHaveTextContent('Rebase from Main (-5 behind)')
+    expect(screen.getByTestId('graph-inspect-merge')).toHaveTextContent('Merge into Main')
+    expect(screen.getByTestId('graph-rebased-badge-br-4d@11')).toHaveTextContent('rebased')
+
+    fireEvent.click(screen.getByTestId('graph-inspect-merge'))
+    expect(onProposeMerge).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByTestId('graph-inspect-rebase'))
+    await waitFor(() => {
+      expect(sent.some((m) => (m as { type?: string }).type === 'branch_rebase')).toBe(true)
+    })
   })
 })

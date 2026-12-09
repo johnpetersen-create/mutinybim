@@ -111,9 +111,10 @@ export async function runScriptThroughCoreTools(
   installFirstPartyAddOns();
   const models = startInMemoryModelServer();
   const client = new Client({ name: "mutinybim-example", version: "1.0.0" });
+  let host: ReturnType<typeof createLocalHost> | null = null;
   try {
     await models.seed(start);
-    const host = createLocalHost({ server: models, repoRoot: options.repoRoot });
+    host = createLocalHost({ server: models, repoRoot: options.repoRoot });
     // The local command—not an agent request—chooses whether to send apply.
     const server = createBimToolServer({ host: { ...host, ...(options.apply ? { approvals: hostDecidedApproval } : {}) }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -135,6 +136,7 @@ export async function runScriptThroughCoreTools(
     const applied = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
     return { ok: applied.status === "saved", stage: "bim_apply_output", checked, preview, applied, model: await head() };
   } finally {
+    host?.dispose();
     await client.close();
     await models.close();
   }

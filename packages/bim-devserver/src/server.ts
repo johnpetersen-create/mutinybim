@@ -38,6 +38,8 @@ import { seedShowcaseCopies } from "./showcase-copies";
 import { DevProposalQueue, seedShowcaseProposals, type EnqueueProposalInput } from "./showcase-proposals";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { installOptInPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
+import { loadLocalOptInAddOns } from "../../bim-mcp/src/local/opt-in";
 import { AnalyticalDesignDaySolver, compileModelToEpJson, extractThermalEnvelopeAndAssumptions, HttpThermalSolver, validateEpJsonDocument } from "../../bim-pack-thermal/src";
 import { buildSampleMarketGas } from "../../bim-kernel/__tests__/fixtures/sample-market-gas";
 import { createEditorDemo, type EditorDemo } from "../../bim-editor/demo/server";
@@ -97,9 +99,13 @@ function firmPartsDemo(id: "firm-parts-a" | "firm-parts-b"): ModelState {
   return model;
 }
 
+// Opt-in add-ons (#447) the demo was started with: models that pin them can use them, and the Showcase seeds their sheets.
+const optInAddOns = await loadLocalOptInAddOns();
+if (optInAddOns.length) installOptInPacks(optInAddOns);
+
 const startingModel =
   process.env.BIM_DEV_MODEL === "showcase"
-    ? createShowcaseDemoModel("showcase-demo")
+    ? createShowcaseDemoModel("showcase-demo", { optIn: optInAddOns })
     : process.env.BIM_DEV_MODEL === "arch-overhaul"
       ? createArchOverhaulDemoModel("arch-overhaul-demo")
       : process.env.BIM_DEV_MODEL === "electrical-plan"

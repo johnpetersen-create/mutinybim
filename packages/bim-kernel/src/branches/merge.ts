@@ -58,6 +58,7 @@ function derivedTotalKeysOf(el: BimElement): ReadonlySet<string> {
  */
 const GRAPH_COUPLING_MERGE_KEYS = new Set([
   "feeds",
+  "served",
   "servedBy",
   "source",
   "members",

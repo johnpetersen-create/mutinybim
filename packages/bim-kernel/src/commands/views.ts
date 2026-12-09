@@ -14,6 +14,7 @@ import { ANNOTATION_LINKED_ANCHORS_FEATURE } from "../reference-geometry/linked-
 import { TAGS_MASK_LEADER_FEATURE } from "../organization/model";
 import { DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEATURE, DIAGRAM_LINK_LOADS_FEATURE } from "../diagrams/definition";
 import { viewGraphicsHintsRefusal, viewGraphicsRowByKey, type ViewGraphicsHints } from "../layout/view-graphics-point";
+import { normalizeScheduleDefinitionV2 } from "../schedules/definition";
 import {
   CUT_PATTERNS,
   DEFAULT_CUT_HEIGHT_MM,
@@ -245,7 +246,7 @@ const scheduleColumnBase = {
   widthMm: z.number().min(8).max(200).optional(),
   highlights: z.array(z.object({ when: scheduleFormula, tone: z.enum(["warning", "danger"]), reason: z.string().trim().min(1).max(200) }).strict()).max(8).readonly().optional(),
 };
-export const scheduleV2Schema = z
+export const scheduleV2ObjectSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
     source: z.discriminatedUnion("kind", [
@@ -293,6 +294,8 @@ export const scheduleV2Schema = z
     pins: z.array(z.object({ id: z.string().min(1).max(120), type: z.string().min(1).max(40).optional(), revision: z.number().int().min(1), contentHash: z.string().min(1).max(100), body: z.unknown() }).strict()).max(100).readonly().optional(),
   })
   .strict();
+
+export const scheduleV2Schema = z.preprocess(normalizeScheduleDefinitionV2, scheduleV2ObjectSchema);
 
 const calloutSpecSchema = z
   .object({

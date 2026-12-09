@@ -83,6 +83,15 @@ export const importReportSchema = z.object({
     total: z.number(), rows: z.array(objectEvidenceRowSchema),
     landing: z.object({ modelId: z.string(), revision: z.number().int().nonnegative() }).optional(),
   }).optional(),
+  pipeSlopeReview: z.object({
+    total: z.number().int().nonnegative(),
+    groups: z.array(z.object({
+      sourceGroupId: z.string().regex(/^[0-3][0-9A-Za-z_$]{21}$/),
+      name: z.string().max(80),
+      bands: z.array(z.object({ maxNominalIn: z.number().positive().max(1000), inPerFt: z.number().min(0).max(2) })).min(1).max(20),
+      status: z.enum(["not_reviewed", "planned", "not_planned"]),
+    })).max(32),
+  }).optional(),
 })
 export type ImportReportView = z.infer<typeof importReportSchema>
 export type ImportObjectEvidenceView = NonNullable<ImportReportView["objectEvidence"]>

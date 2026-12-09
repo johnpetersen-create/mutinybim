@@ -13,6 +13,23 @@ const rows = [
   { outcome: 'unreadable', sourceId: '000000000000000000001C', entity: 'IfcCurtainWall', name: null, reason: 'it has no shape of its own' },
 ] as const
 
+it.each(['light', 'dark'] as const)('shows bounded source slope evidence without implying it landed in %s mode', (colorScheme) => {
+  const bands = [{ maxNominalIn: 3, inPerFt: 0.125 }]
+  const report = importReportSchema.parse({ ...summary, pipeSlopeReview: { total: 4, groups: [
+    { sourceGroupId: rows[0].sourceId, name: 'South branch', bands, status: 'not_reviewed' },
+    { sourceGroupId: rows[1].sourceId, name: 'North branch', bands, status: 'planned' },
+    { sourceGroupId: rows[2].sourceId, name: 'East branch', bands, status: 'not_planned' },
+  ] } })
+  render(<MutinyThemeProvider colorScheme={colorScheme}><ImportReport report={report} /></MutinyThemeProvider>)
+  expect(screen.getByRole('region', { name: 'Source pipe slope criteria' })).toBeVisible()
+  expect(screen.getByText('South branch — Not reviewed, destination rules apply')).toBeVisible()
+  expect(screen.getByText('North branch — Included in the plan')).toBeVisible()
+  expect(screen.getByText('East branch — Not included in the plan')).toBeVisible()
+  expect(screen.getAllByText('Through 3 in nominal size: 0.125 in/ft')).toHaveLength(3)
+  expect(screen.getByText('Showing 3 of 4 file systems.')).toBeVisible()
+  expect(screen.getByText(/does not confirm that it landed/)).toBeVisible()
+})
+
 it.each(['light', 'dark'] as const)('shows accessible, selectable outcomes under the %s theme', (colorScheme) => {
   render(<MutinyThemeProvider colorScheme={colorScheme}>
     <ImportReport report={importReportSchema.parse({ ...summary, objectEvidence: { rows, total: 3 } })} />

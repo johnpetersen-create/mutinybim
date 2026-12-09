@@ -2,7 +2,7 @@ import { nominalInOf, PIPE_DESIGN_DEFAULTS, pipeSegmentOf, pipeSpec, runLabel, s
 import { evaluateCalcSheet, type CalcSheetBuildRequest, type CalcSheetCitation, type CalcSheetContext, type CalcSheetEvaluation, type CalcSheetSpec, type CalcSheetTemplateRow, type CalcTable, type CalcTableSource, type GoverningCell } from "@permitzip/bim-kernel/calc-sheets";
 import { highPressureCfh, lowPressureCfh, nominalLabel, usesHighPressure } from "@permitzip/bim-calc";
 import { GAS_FUEL_LABEL } from "../routing/pipe/gas-fuel";
-import { gasNetwork, pressureLabel, segmentBranchLengthFt, type GasNetwork, type GasZone } from "../routing/pipe/gas-zones";
+import { gasNetwork, IN_WC_PER_PSI, pressureLabel, segmentBranchLengthFt, type GasNetwork, type GasZone } from "../routing/pipe/gas-zones";
 
 /**
  * Gas pipe sizing as a live sheet (round 12 P12, upgraded in WS-1).
@@ -21,7 +21,6 @@ export const GAS_SIZING_TEMPLATE_ID = "gas_sizing";
 /** The library table slot the sheet reads unless a request names another (`options.table`). */
 export const GAS_SIZING_TABLE_SLOT = "gas_sizing_table";
 
-const IN_WC_PER_PSI = 27.68;
 const MM_PER_IN = 25.4;
 
 /** Standard IFGC developed length rows (ft) used for the built-in equation fallback table. */

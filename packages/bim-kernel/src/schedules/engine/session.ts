@@ -24,6 +24,7 @@ import {
   type RowValues,
   type ValueColumn,
 } from "@permitzip/bim-formula";
+import { fieldProviderRegistry } from "../../fields/providers";
 import { builtinRegistry } from "../../registry/builtin";
 import { buildClassIndex, recognizes } from "../../registry/recognition";
 import type { ObjectClass, Registry, RelationshipDef } from "../../registry/types";
@@ -354,13 +355,15 @@ class Planner {
       const t = r.type;
       if (!this.checkUnit(col, t.kind)) return null;
       const storage = storageOf(t);
+      const fallbackUnit = t.unit && (t.kind === undefined || unitAllowed(t.kind, t.unit)) ? t.unit : undefined;
+      const columnUnit = col.unit ?? fallbackUnit;
       const out: RowSetColumn = {
         ...base,
         heading: col.heading ?? t.label,
         kind: col.kind,
         valueType: t.valueType,
         ...(t.kind === undefined ? {} : { quantityKind: t.kind }),
-        ...(col.unit ?? t.unit ? { unit: col.unit ?? t.unit } : {}),
+        ...(columnUnit ? { unit: columnUnit } : {}),
         ...(t.choices ? { choices: t.choices } : {}),
         writer: t.writer,
         ...(t.lockedReason === undefined ? {} : { lockedReason: t.lockedReason }),
@@ -1356,6 +1359,29 @@ export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitio
   return new Session(model, definition, ctx.viewId, ctx.revision, ctx.registry ?? builtinRegistry());
 }
 
+/**
+ * Single canonical schedule opener shared by paper rendering, the live grid
+ * server, script reads, and command validation.
+ *
+ * Schedules that open over the built-in registry open identically to before; a
+ * native v2 schedule refused only for `unknown_field` retries over
+ * `fieldProviderRegistry()` so trade provider fields behave identically on
+ * paper, in the live grid, and in scripts. v1 schedules keep their v1 reading.
+ */
+export function openScheduleWithFallback(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
+  try {
+    return openSchedule(model, definition, ctx);
+  } catch (err) {
+    const retryWithProviders =
+      !ctx.registry &&
+      definition.display.profile !== V1_SCHEDULE_PROFILE_ID &&
+      err instanceof ScheduleDefinitionError &&
+      err.problems.some((p) => p.code === "unknown_field");
+    if (!retryWithProviders) throw err;
+    return openSchedule(model, definition, { ...ctx, registry: fieldProviderRegistry() });
+  }
+}
+
 /** Rebuild from scratch: what `apply` must always equal. */
 export function buildRowSet(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): RowSet {
   return openSchedule(model, definition, ctx).rows();
@@ -1364,7 +1390,7 @@ export function buildRowSet(model: ScheduleModel, definition: ScheduleDefinition
 /** Every problem with a definition, in plain words (empty: it builds). */
 export function validateScheduleDefinition(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): readonly ScheduleProblem[] {
   try {
-    openSchedule(model, definition, ctx);
+    openScheduleWithFallback(model, definition, ctx);
     return [];
   } catch (err) {
     if (err instanceof ScheduleDefinitionError) return err.problems;

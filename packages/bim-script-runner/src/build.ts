@@ -12,6 +12,7 @@
 import { build, type Plugin } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { OPT_IN_INVENTORY_FILE, checkOptInProbe, optInAddOnNames, optInPacksModule, optInProbeModule, type OptInAddOn, type OptInProbe } from "./opt-in";
@@ -76,8 +77,21 @@ async function probeOptInAddOns(specifiers: readonly string[], common: Common, r
   }
 }
 
-/** `repoRoot`: the checkout holding `packages/` (the kit resolves through its path map, else its node_modules links). */
+function entrypoints(repoRoot: string) {
+  const runner = join(repoRoot, HERE, "supervisor.ts");
+  const child = join(repoRoot, HERE, "child.ts");
+  if (existsSync(runner) && existsSync(child)) return { runner, child };
+  // A published install has the same source files under the runner package, not under a workspace's packages/.
+  const installed = createRequire(resolve(repoRoot, "package.json"));
+  return {
+    runner: installed.resolve("@permitzip/bim-script-runner/supervisor"),
+    child: installed.resolve("@permitzip/bim-script-runner/child"),
+  };
+}
+
+/** `repoRoot`: a source checkout holding `packages/`, or an installed workspace/package root (the kit resolves through its path map, else its node_modules links). */
 export async function buildScriptRunner(outDir: string, repoRoot = process.cwd(), options: BuildScriptRunnerOptions = {}): Promise<BuiltScriptRunner> {
+  const entries = entrypoints(repoRoot);
   const listed = options.optInAddOns ?? optInAddOnNames();
   const common = { bundle: true, platform: "node", format: "cjs", target: "node22", logLevel: "error", legalComments: "none", absWorkingDir: repoRoot } as const;
   // The checkout's own path map, so the kit, kernel and add-ons bundled are this checkout's (a worktree's node_modules links can lead to another checkout's packages).
@@ -90,8 +104,8 @@ export async function buildScriptRunner(outDir: string, repoRoot = process.cwd()
   const runner = join(outDir, SCRIPT_RUNNER_FILE);
   const child = join(outDir, SCRIPT_CHILD_FILE);
   const inventory = join(outDir, OPT_IN_INVENTORY_FILE);
-  await build({ ...common, entryPoints: [join(repoRoot, HERE, "supervisor.ts")], outfile: runner });
-  await build({ ...childCommon, entryPoints: [join(repoRoot, HERE, "child.ts")], outfile: child, plugins: [optInPlugin(optInAddOns, repoRoot)] });
+  await build({ ...common, entryPoints: [entries.runner], outfile: runner });
+  await build({ ...childCommon, entryPoints: [entries.child], outfile: child, plugins: [optInPlugin(optInAddOns, repoRoot)] });
   writeFileSync(inventory, `${JSON.stringify(optInAddOns, null, 2)}\n`);
   return { runner, child, inventory, optInAddOns };
 }

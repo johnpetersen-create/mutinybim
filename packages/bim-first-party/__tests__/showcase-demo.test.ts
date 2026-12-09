@@ -12,7 +12,7 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { buildSheetSceneFor, projectIssueVariant, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, planAutoPartMarks, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, projectIssueVariant, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
@@ -72,6 +72,33 @@ describe("createShowcaseDemoModel", () => {
     const existingSheetSvg = sceneToSvg(buildSheetSceneFor(model, "sheet-a101", { projectName: "MutinyBIM Showcase" }));
     expect(existingSheetSvg).not.toContain("atan2(1, 1)");
     expect(existingSheetSvg).not.toContain("atan2(1, -1)");
+  });
+
+  it("prints the A-105 overview labels clear of nearby marks and section cuts", () => {
+    const { primitives } = buildSheetSceneFor(model, "sheet-a105", { projectName: "Showcase" });
+    const labels = primitives.filter((p) => p.kind === "text");
+    const labelBounds = (text: string) => {
+      const matches = labels.filter((p) => p.text === text);
+      expect(matches).toHaveLength(1);
+      const label = matches[0]!;
+      expect(label.anchor).toBe("middle");
+      const halfWidth = paperTextWidth(text, label.size, label.bold) / 2;
+      return {
+        min: { x: label.at.x - halfWidth, y: label.at.y - label.size },
+        max: { x: label.at.x + halfWidth, y: label.at.y },
+      };
+    };
+    for (const [first, second] of [["W101", "WC-1"], ["KS-1", "RECEPTION & BREAK"]] as const) {
+      const a = labelBounds(first);
+      const b = labelBounds(second);
+      const gapX = Math.max(a.min.x, b.min.x) - Math.min(a.max.x, b.max.x);
+      const gapY = Math.max(a.min.y, b.min.y) - Math.min(a.max.y, b.max.y);
+      expect(Math.max(gapX, gapY)).toBeGreaterThan(0);
+    }
+    const cuts = primitives.filter((p) => p.kind === "line").filter((line) => line.dash && line.pen === "medium" && !line.tone);
+    expect(cuts.length).toBeGreaterThan(0);
+    const room = labelBounds("MEP / ELECTRICAL");
+    expect(cuts.filter((line) => clipSegment(line.a, line.b, room.min, room.max))).toEqual([]);
   });
 
   it("hides tags on the overall water plan and keeps the enlarged-plan callout", () => {
@@ -319,13 +346,14 @@ describe("createShowcaseDemoModel", () => {
     }
   });
 
-  it("renders all expected Arch D sheets cleanly with resolved callouts and passing normal + egress photometrics", () => {
+  it("renders all expected sheets cleanly with resolved callouts and passing normal + egress photometrics", () => {
     const sheets = active.filter((el): el is Extract<typeof el, { kind: "sheet" }> => el.kind === "sheet");
     expect(sheets.map((s) => s.number).sort()).toEqual([
       "A-101",
       "A-102",
       "A-103",
       "A-104",
+      "A-105",
       "A-151",
       "A-201",
       "A-301",
@@ -415,6 +443,10 @@ describe("createShowcaseDemoModel", () => {
       const svg = sceneToSvg(scene);
       expect(svg).toContain("<svg");
       expect(svg).not.toContain("?? DIMENSION REFERENCE MISSING");
+      if (sh.number === "A-105") {
+        expect(sh.props?.titleBlock).toBe("iso_a3_mutinybim");
+        expect(svg).toContain('viewBox="0 0 420 297"');
+      }
       if (sh.number === "G-024") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
         expect(svg.replace(/\u00a0/g, " ")).toContain("AUTHOR PDF REVIEW");

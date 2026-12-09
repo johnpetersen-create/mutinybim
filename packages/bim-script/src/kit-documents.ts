@@ -118,7 +118,6 @@ import {
   type ScheduleDefinition,
   type ScheduleDefinitionV2,
   type ScheduleFilter,
-  type ScheduleGroup,
   type ScheduleSort,
   type SheetTableBorder,
   type SheetTableDivider,
@@ -164,7 +163,8 @@ export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, Deliver
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
 import {
   mapConstructionActivities as reviewStageLinks,
-  openSchedule,
+  normalizeScheduleDefinitionV2,
+  openScheduleWithFallback,
   pinApprovedSchedule as pinPlannedBaseline,
   previewScheduleRebase as reviewPlannedRebase,
   readStyledGanttCells,
@@ -1182,18 +1182,19 @@ function classDefinition(spec: ClassScheduleSpec, title: string): ScheduleDefini
     return { id, kind: known(c) ? "field" : "parameter", path: c, ...(spec.totals && adds(c) ? { total: true } : {}) };
   });
   const levels = spec.levels?.filter((l) => l.trim().length > 0) ?? [];
-  return {
+  const raw = {
     name: title,
-    source: { kind: "classes", classes: [...spec.classes], includeSubclasses: spec.includeSubclasses ?? true, ...(levels.length > 0 ? { scope: { levels } } : {}) },
+    source: { kind: "classes" as const, classes: [...spec.classes], includeSubclasses: spec.includeSubclasses ?? true, ...(levels.length > 0 ? { scope: { levels } } : {}) },
     columns,
     filters: [...(spec.filters ?? [])],
     sort: (spec.sort ?? []).map((s) => (typeof s === "string" ? { path: s, direction: "asc" as const } : s)),
-    groups: (spec.groups ?? []).map((g): ScheduleGroup => (typeof g === "string" ? { path: g, header: true, footer: false, totals: false } : { path: g.path, header: g.header ?? true, footer: g.footer ?? false, totals: g.totals ?? false })),
+    groups: [...(spec.groups ?? [])],
     grandTotals: spec.totals ?? false,
     itemize: spec.itemize ?? true,
-    presentation: { kind: "list" },
+    presentation: { kind: "list" as const },
     display: { textSizeMm: 2.38, emptyText: "NONE", ...(spec.graphics ? { graphics: spec.graphics } : {}) },
   };
+  return normalizeScheduleDefinitionV2(raw) as ScheduleDefinitionV2;
 }
 
 function cellAt(values: ColumnValues | undefined, i: number): number | string | boolean | null {
@@ -1246,7 +1247,7 @@ function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
 
 function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string) {
   try {
-    return openSchedule(model, def, { viewId, revision: model.revision, registry: fieldProviderRegistry() });
+    return openScheduleWithFallback(model, def, { viewId, revision: model.revision });
   } catch (err) {
     if (err instanceof ScheduleDefinitionError) throw new ScriptRunError(`This schedule can't be built: ${err.problems.map((p) => p.message).join(" ")}`);
     throw err;

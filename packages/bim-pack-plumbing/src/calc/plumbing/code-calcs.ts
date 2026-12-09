@@ -1,7 +1,7 @@
 import { PIPE_DESIGN_DEFAULTS, PIPE_MATERIALS, PIPE_SPEC_IDS, pipeSpec } from "@permitzip/bim-kernel";
 import { flowTestSupplyPsi, hazenWilliamsPsiPer100Ft, hunterStyleGpm, interpolateTable } from "../../routing/pipe/hydraulics";
 import { z } from "zod";
-import { nominalLabel, parseGasCapacityTable, lookupGasSize, pressureInWc, type GasCapacityTable, type GasTableSize, type Pressure, methodCite, findGasTable, gasTableCite, GAS_PROPERTIES, highPressureCfh, highPressureDiameter, ifgcCite, isIfgcEdition, lowPressureCfh, lowPressureDiameter, usesHighPressure, type IfgcEdition, ipcCite, isIpcEdition, type IpcEdition, defineCalc, round, ipcTables } from "@permitzip/bim-calc";
+import { GAS_IN_WC_PER_PSI, nominalLabel, parseGasCapacityTable, lookupGasSize, pressureInWc, type GasCapacityTable, type GasTableSize, type Pressure, methodCite, findGasTable, gasTableCite, GAS_PROPERTIES, highPressureCfh, highPressureDiameter, ifgcCite, isIfgcEdition, lowPressureCfh, lowPressureDiameter, usesHighPressure, type IfgcEdition, ipcCite, isIpcEdition, type IpcEdition, defineCalc, round, ipcTables } from "@permitzip/bim-calc";
 import { ASHRAE_CURVES, BUILDING_TYPES, LEGACY_FIT_CITE, readCurve, type DemandCurve } from "../packs/hunter/curves";
 import type { CalcIssue, CalcStep, CalcValue, Citation, CodeEdition } from "@permitzip/bim-calc";
 import { greaseFixturesPipedTo, type PipedGreaseFixture } from "./grease-fixtures";
@@ -491,8 +491,8 @@ interface GasSegmentResult {
 
 function equationCfh(d: number, lengthFt: number, inlet: Pressure, drop: Pressure, gas: "natural" | "propane"): number {
   if (usesHighPressure(inlet)) {
-    const p1 = inlet.unit === "psi" ? inlet.value : inlet.value / 27.7;
-    const dp = drop.unit === "psi" ? drop.value : drop.value / 27.7;
+    const p1 = inlet.unit === "psi" ? inlet.value : inlet.value / GAS_IN_WC_PER_PSI;
+    const dp = drop.unit === "psi" ? drop.value : drop.value / GAS_IN_WC_PER_PSI;
     return highPressureCfh(d, lengthFt, p1, p1 - dp, gas);
   }
   return lowPressureCfh(d, lengthFt, pressureInWc(drop), gas);
@@ -500,8 +500,8 @@ function equationCfh(d: number, lengthFt: number, inlet: Pressure, drop: Pressur
 
 function equationDiameter(cfh: number, lengthFt: number, inlet: Pressure, drop: Pressure, gas: "natural" | "propane"): number {
   if (usesHighPressure(inlet)) {
-    const p1 = inlet.unit === "psi" ? inlet.value : inlet.value / 27.7;
-    const dp = drop.unit === "psi" ? drop.value : drop.value / 27.7;
+    const p1 = inlet.unit === "psi" ? inlet.value : inlet.value / GAS_IN_WC_PER_PSI;
+    const dp = drop.unit === "psi" ? drop.value : drop.value / GAS_IN_WC_PER_PSI;
     return highPressureDiameter(cfh, lengthFt, p1, p1 - dp, gas);
   }
   return lowPressureDiameter(cfh, lengthFt, pressureInWc(drop), gas);

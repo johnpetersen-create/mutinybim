@@ -15,7 +15,7 @@ import { importElementId, importedPartPortId, importedUnnamedValues } from "./ru
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
-import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPort, ImportProduct, ImportSource } from "./types";
+import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSlopeReviewRow, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
  * Plan an import (round 9 I9): every product of a linked model asks the
@@ -37,6 +37,8 @@ export interface PlanImportOptions {
   readonly referenceId: string;
   /** Short key for element ids (`imp.<key>.<GlobalId>`); the source version's id prefix. */
   readonly sourceKey: string;
+  /** Exact source-group GlobalIds whose stated system slope criteria were independently reviewed for this import. */
+  readonly reviewedPipeSlopeGroups?: readonly string[];
   /** Override the classes (tests); default: the model's set's registry. */
   readonly registry?: Registry;
   /** Override the rules (tests); default: the model's set's `kernel.ifc_import_rule` rows. */
@@ -48,6 +50,7 @@ const LEVEL_MATCH_MM = 50;
 const GROUP_NAMES_SHOWN = 5;
 /** A group name longer than this is cut short in the note, so one name can't fill the report. */
 const GROUP_NAME_MAX = 80;
+const PIPE_SLOPE_GROUPS_SHOWN = 32;
 
 /** "2 walls", "1 air terminal", "1 floor or slab": the label's nouns counted (registry labels are mostly plural, some singular). */
 function plural(n: number, label: string): string {
@@ -196,7 +199,25 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     return best ?? byElevation[0] ?? null;
   };
 
-  const groups = new Map<string, ImportGroup>(source.groups.map((g) => [g.sourceId, g]));
+  const reviewedPipeSlopeGroups = new Set(opts.reviewedPipeSlopeGroups);
+  const slopeReviewGroups: ImportPipeSlopeReviewRow[] = [];
+  let slopeGroupCount = 0;
+  let withheldSlopeGroupCount = 0;
+  const groups = new Map<string, ImportGroup>(source.groups.map((g) => {
+    if (!g.stated?.pipeSlopeBands) return [g.sourceId, g];
+    const selected = reviewedPipeSlopeGroups.has(g.sourceId);
+    slopeGroupCount++;
+    if (slopeReviewGroups.length < PIPE_SLOPE_GROUPS_SHOWN) slopeReviewGroups.push({
+      sourceGroupId: g.sourceId,
+      name: (g.name?.trim() || "Unnamed system").slice(0, GROUP_NAME_MAX),
+      bands: g.stated.pipeSlopeBands,
+      status: selected ? "not_planned" : "not_reviewed",
+    });
+    if (selected) return [g.sourceId, g];
+    withheldSlopeGroupCount++;
+    return [g.sourceId, { ...g, stated: { systemKind: g.stated.systemKind, classId: g.stated.classId } }];
+  }));
+  if (withheldSlopeGroupCount > 0) notes.add(`Reviewed slope criteria not supplied for ${withheldSlopeGroupCount} file system(s). Destination slope rules still apply.`);
   // Products by their type, read once on the first rule that asks (a file whose rules never ask doesn't build it).
   let byType: Map<string, ImportProduct[]> | null = null;
   const alone = new WeakMap<ImportProduct, readonly ImportProduct[]>();
@@ -412,6 +433,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const did = classes.filter((c) => c.converted > 0).map((c) => plural(c.converted, c.label));
   const left = classes.map((c) => ({ c, n: c.linked.reduce((t, r) => t + r.count, 0) })).filter((x) => x.n > 0).map((x) => plural(x.n, x.c.label));
   const summary = [did.length > 0 ? `Converted ${list(did)}.` : "Nothing in this linked model could be converted.", left.length > 0 ? `Left ${list(left)} as the linked model.` : "Everything else came in too."].join(" ");
+  const plannedSlopeGroups = new Set<string>();
+  if (slopeGroupCount > 0) {
+    for (const record of records) {
+      if (record.kind === "mep_system" && record.design?.pipe?.slopes && record.provenance?.ifcGlobalId) plannedSlopeGroups.add(record.provenance.ifcGlobalId);
+    }
+  }
   const report: IfcImportReport = {
     source: { id: source.id, label: source.label, disciplines: source.disciplines },
     converted: convertedCount,
@@ -420,6 +447,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     classes,
     notes: [...groupNotes, ...valueNotes, ...notes],
     summary,
+    ...(slopeGroupCount > 0 ? {
+      pipeSlopeReview: {
+        total: slopeGroupCount,
+        groups: slopeReviewGroups.map((row) => row.status === "not_planned" && plannedSlopeGroups.has(row.sourceGroupId) ? { ...row, status: "planned" } : row),
+      },
+    } : {}),
   };
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }

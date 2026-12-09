@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { convert, money, multiplyMoney, unitCandidates, type UnitCode } from "@permitzip/bim-units";
+import { convert, money, unitCandidates, type UnitCode } from "@permitzip/bim-units";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { constructionStageIdOf, qtoGroupOf } from "../qto/group";
 import { measureElement } from "../qto/measure";
@@ -9,6 +9,7 @@ import { elementValues } from "../store";
 import type { ModelState } from "../types";
 import { evaluatePriceTakeoff, priceTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
 import type { ReaderParty } from "./sources";
+import { convertPinnedMajorQuote } from "./currency-evidence";
 
 // ── 1. Multi-Contractor Bid Hot-Swap & Leveling ────────────────────────────
 
@@ -552,8 +553,17 @@ export function convertPinnedAmount(approvedNative: Money, fx: PinnedCurrencyRat
   if (!Number.isFinite(fx.rate) || fx.rate <= 0) {
     throw new Error("FX exchange rate must be a positive finite number.");
   }
-  const scaled = multiplyMoney(money(approvedNative.minor, approvedNative.currency), fx.rate);
-  const converted: Money = { minor: scaled.minor, currency: fx.toCurrency };
-  const payload = { approvedNative, converted, fx };
+  const date = new Date(`${fx.asOfDate}T00:00:00.000Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fx.asOfDate) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== fx.asOfDate) {
+    throw new Error("Pin the FX rate to a real as-of date.");
+  }
+  if (typeof fx.sourceRef !== "string" || !fx.sourceRef.trim() || !/^sha256:[a-f0-9]{64}$/.test(fx.sourceDigest)) {
+    throw new Error("Pin the FX rate to a named source and exact SHA-256 digest.");
+  }
+  const original = money(approvedNative.minor, approvedNative.currency);
+  const converted = convertPinnedMajorQuote(original, fx.toCurrency, fx.rate);
+  const pinned = { fromCurrency: fx.fromCurrency, toCurrency: fx.toCurrency, rate: fx.rate,
+    asOfDate: fx.asOfDate, sourceRef: fx.sourceRef, sourceDigest: fx.sourceDigest };
+  const payload = { approvedNative: original, converted, fx: pinned };
   return { ...payload, viewDigest: payloadDigest(canonicalBytes(payload)) };
 }

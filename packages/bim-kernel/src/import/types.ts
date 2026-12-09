@@ -1,6 +1,7 @@
 import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
 import type { VerticalJustification } from "../placement/geometric";
+import type { PipeDesign } from "../routing/pipe/design";
 
 /**
  * A linked model's products as the importer reads them, before anything
@@ -284,6 +285,8 @@ export interface ImportGroupStated {
   readonly systemKind: string | null;
   /** The class it is, with the values the class's fields take from its property sets. */
   readonly classId: string | null;
+  /** Source-declared size bands. The planner withholds them unless this exact group was reviewed. */
+  readonly pipeSlopeBands?: NonNullable<PipeDesign["slopes"]>;
 }
 
 export interface ImportSource {
@@ -386,6 +389,18 @@ export interface IfcImportReport {
   readonly summary: string;
   /** A bounded receipt for a finished proposal. Older reports do not have one. */
   readonly objectEvidence?: ImportObjectEvidence;
+  /** Source-declared slope criteria. A planned criterion is not a landed record or engineering approval. */
+  readonly pipeSlopeReview?: {
+    readonly total: number;
+    readonly groups: readonly ImportPipeSlopeReviewRow[];
+  };
+}
+
+export interface ImportPipeSlopeReviewRow {
+  readonly sourceGroupId: string;
+  readonly name: string;
+  readonly bands: NonNullable<PipeDesign["slopes"]>;
+  readonly status: "not_reviewed" | "planned" | "not_planned";
 }
 
 /** What an import writes: every record new, each carrying `provenance`. */

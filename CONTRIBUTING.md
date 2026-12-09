@@ -174,6 +174,34 @@ Every calculation must:
    - you added or updated tests that fail without your change;
    - you named any performance budget your change touches;
    - feature pull requests wire the capability into the Showcase project (`npm run demo`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.
+
+   A useful regression test proves the bug and guards against false positives. The missing-wall-base tests in `packages/bim-lint/__tests__/wall-junctions.test.ts` (in the `describe` block "explicit wall base attachments in default lint (#561)") are one example: they build a wall on Level 2 with an explicit slab support (`baseSurface: { to: "floor", elementId: "slab" }`), next to a wall whose base is selected automatically. The control assertion expects no findings at all, so automatic base selection and a valid cross-storey target stay clear:
+
+   ```ts
+   const m = buildBase();
+   expect(check(m.head)).toEqual([]);
+   ```
+
+   Then the test deletes the explicit support and expects exactly one warning on that wall, at the wall start, without the wall itself moving:
+
+   ```ts
+   m.ok({ type: "delete_elements", ids: ["slab"], policy: "disconnect" });
+   expect(check(m.head)).toEqual([
+     expect.objectContaining({
+       rule: "wall-junction-base-target",
+       severity: "warning",
+       elementIds: ["slab", "wall"],
+     }),
+   ]);
+   ```
+
+   Run just that file while you work:
+
+   ```bash
+   npx jest --runInBand packages/bim-lint/__tests__/wall-junctions.test.ts
+   ```
+
+   (Abbreviated from the tests in that file; the full version also asserts the wall element itself is unchanged after the delete, and the finding's position.)
    Note: fast DCO and proof-pack checks run on drafts, while heavy CI jobs
    (unit tests, Docker builds, perf gate) run automatically once a pull request
    is marked **Ready for review**.

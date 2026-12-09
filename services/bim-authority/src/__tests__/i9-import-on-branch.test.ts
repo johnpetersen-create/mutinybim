@@ -11,12 +11,15 @@
  * Fails on round 8b's code: there was no import command, no server path to
  * land one and no proposal owner.
  */
-import { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, IMPORT_SERVER_ONLY_REFUSAL, executeCommand, type Actor, type ModelState } from "@permitzip/bim-kernel";
-import { InMemoryBranchHost } from "@permitzip/bim-sync";
+import { DEFAULT_SETTINGS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, IMPORT_SERVER_ONLY_REFUSAL, asRevision, executeCommand, gatedRecordFeatures, type Actor, type ModelState } from "@permitzip/bim-kernel";
+import { InMemoryBranchHost, PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { exportIfc, readIfcSource, readStep } from "@permitzip/bim-ifc";
-import { twoLevels } from "../../../../packages/bim-kernel/__tests__/a13a-fixtures";
+import { runScript, sliceModel } from "@permitzip/bim-script";
+import { createHash } from "node:crypto";
+import { Log, twoLevels } from "../../../../packages/bim-kernel/__tests__/a13a-fixtures";
 import { ofType, ref, refs } from "../../../../packages/bim-ifc/__tests__/a13a-ifc-support";
 import { architectureAndStructure, hostModel, IfcText } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
+import commercialKitchen from "../../../../packages/bim-script/examples/commercial-kitchen-dwv-grease";
 import { ImportService, InMemoryImportRuns, landImportOnBranch, proposalOwnerCanWrite, type ImportLandDeps, type RunningConvert } from "../import";
 
 const rao: Actor = { id: "user-rao", name: "J. Rao", kind: "human" };
@@ -280,6 +283,72 @@ describe("i9 proposal owner (product decision answer 7)", () => {
 });
 
 describe("i9 import service", () => {
+  it("uses only the starter's finished review for the same source bytes and exact selected groups", async () => {
+    const seed = new Log({ modelId: "kitchen", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+    const output = await runScript(commercialKitchen, {
+      slice: sliceModel(seed.head, commercialKitchen.manifest.reads, [], [...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()]),
+      values: {}, scriptHash: "sha256:import-kitchen-review",
+    });
+    if (output.kind !== "edits") throw new Error(`Fixture script: ${output.kind}`);
+    for (const batch of output.batches) seed.ok(batch);
+    const { text } = exportIfc({
+      model: seed.head, project: { id: "2c9a7e14-5b3d-4f86-a1e0-7d4c3b2a1f09", name: "Synthetic kitchen" },
+      timeStamp: "2026-11-12T00:00:00",
+    });
+    const sha256 = createHash("sha256").update(text).digest("hex");
+    const host = await InMemoryBranchHost.start(main());
+    const runs = new InMemoryImportRuns();
+    const service = new ImportService({
+      runs, verify: async (token) => ({ userId: token }), canRead: async () => true,
+      servedModelId: (m) => m, mainHead: () => host.main.store.head(), landDeps: () => depsFor(host),
+      convert: ({ sha256: expected, read }) => {
+        expect(expected).toBe(sha256);
+        return { result: Promise.resolve(readIfcSource(text, read)), cancel: () => undefined };
+      },
+      allowedSource: () => true,
+    });
+    const login = { userId: rao.id };
+    const body = {
+      name: "Kitchen candidate", personName: rao.name, referenceId: "ref-kitchen", versionId: "ver-kitchen-1",
+      label: "Synthetic kitchen", disciplines: ["plumbing"], sourceUrl: "https://example.invalid/kitchen.ifc", sha256,
+    };
+    const waitForReport = async (id: string) => {
+      for (let i = 0; i < 50; i++) {
+        const run = await service.progress(id, login);
+        if (run?.status === "done" || run?.status === "failed") return run;
+        await settle();
+      }
+      throw new Error("Import did not finish in the test");
+    };
+    const before = await host.main.store.head();
+    const priorId = await service.start("site-1", login, body);
+    const prior = await waitForReport(priorId);
+    const groups = prior.report?.pipeSlopeReview?.groups;
+    expect(groups?.map((row) => row.status)).toEqual(["not_reviewed", "not_reviewed"]);
+    const groupIds = groups?.map((row) => row.sourceGroupId) ?? [];
+    const request = { ...body, name: "Kitchen reviewed", reviewSlopeFromRun: { runId: priorId, groupIds } };
+    const refusedRequests: readonly [string, { userId: string }, typeof request][] = [
+      ["site-1", { userId: "other-person" }, request],
+      ["site-2", login, request],
+      ["site-1", login, { ...request, referenceId: "different-reference" }],
+      ["site-1", login, { ...request, versionId: "later-version" }],
+      ["site-1", login, { ...request, sha256: "f".repeat(64) }],
+      ["site-1", login, { ...request, reviewSlopeFromRun: { runId: priorId, groupIds: ["000000000000000000001A"] } }],
+    ];
+    for (const [model, actor, candidate] of refusedRequests) {
+      await expect(service.start(model, actor, candidate)).rejects.toThrow("slope review no longer matches");
+    }
+    expect(runs.rows.size).toBe(1);
+    const valid = await waitForReport(await service.start("site-1", login, request));
+    expect(valid.status).toBe("done");
+    expect(valid.report?.pipeSlopeReview?.groups.map((row) => row.status)).toEqual(["planned", "planned"]);
+    expect(valid.landed).toBeGreaterThan(prior.landed);
+    const branch = await host.open(valid.branch?.modelId ?? "");
+    const elements = Object.values((await branch?.sequencer.head())?.elements ?? {});
+    expect(elements.filter((row) => row.kind === "mep_system" && row.design?.pipe?.slopes?.length)).toHaveLength(2);
+    expect(await host.main.store.head()).toEqual(before);
+  });
+
   it("runs a conversion to a branch, reports progress to its starter only, and Cancel during conversion makes no branch", async () => {
     const host = await InMemoryBranchHost.start(main());
     const runs = new InMemoryImportRuns();

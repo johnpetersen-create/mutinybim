@@ -250,16 +250,50 @@ describe("script-sent-once", () => {
     const c = await connect(localHost());
     const index = await c.call("bim_script_reference", {});
     expect(JSON.stringify(index).length).toBeLessThan(10_000);
+    // O(namespaces) progressive index stays comfortably below the 10k cap even as hundreds of functions are added.
+    expect(JSON.stringify(index).length).toBeLessThan(7_000);
     expect(index).not.toHaveProperty("part_definition");
     expect(index).not.toHaveProperty("recipes");
     expect(JSON.stringify(index)).not.toContain("export default defineScript({\\n");
-    expect(index.examples).toEqual(KIT_EXAMPLES.map(({ name, title }) => `${name}: ${title}`));
+    const examples = index.examples as string[];
+    expect(examples.map((row) => row.split(": ", 1)[0])).toEqual(KIT_EXAMPLES.map(({ name }) => name));
+    expect(examples).toContain("rooftop-unit");
+    for (const [i, { name, title }] of KIT_EXAMPLES.entries()) {
+      const row = examples[i];
+      if (row === name) expect(title.toLowerCase()).toBe(name.split("-").join(" "));
+      else expect(row).toBe(`${name}: ${title}`);
+    }
     const featured = KIT_EXAMPLES.find((x) => x.name === "rooftop-unit");
     if (!featured) throw new Error("Missing named sample.");
     const fullExample = await c.call("bim_script_reference", { example: featured.name });
     expect(fullExample).toMatchObject({ example: featured.name, title: featured.title, builds: featured.builds, source: featured.source });
-    expect(index.kit).toEqual(expect.arrayContaining([expect.stringMatching(/^routes: .*\balong\b/)]));
+    // Top-level kit lines summarize every namespace dynamically ("routes (20): duct, ..."), O(namespaces).
+    expect(index.kit).toEqual(expect.arrayContaining([expect.stringMatching(/^routes \(\d+\): /), expect.stringMatching(/^documents \(\d+\): /)]));
     expect(String(index.send_once)).toContain("script_id");
+
+    // Progressive namespace drill-down: large namespaces return compact name+summary; namespace+search narrows to full examples.
+    const routesNs = await c.call("bim_script_reference", { namespace: "routes" });
+    expect(routesNs).toMatchObject({ namespace: "routes", compact: true });
+    expect(String(routesNs.read_more)).toContain('topic: "<name>"');
+    expect((routesNs.functions as { name: string; summary?: string; example?: string }[]).some((f) => f.name === "routes.along" && typeof f.summary === "string" && f.example === undefined)).toBe(true);
+
+    const docsNs = await c.call("bim_script_reference", { namespace: "documents" });
+    expect(docsNs).toMatchObject({ namespace: "documents", compact: true });
+    expect(JSON.stringify(docsNs).length).toBeLessThan(45_000);
+
+    const docsUnderlay = await c.call("bim_script_reference", { namespace: "documents", search: "underlay" });
+    expect(docsUnderlay).toMatchObject({ namespace: "documents", search: "underlay", compact: false });
+    expect((docsUnderlay.functions as { name: string; example?: string }[]).length).toBeGreaterThan(0);
+    expect((docsUnderlay.functions as { name: string; example?: string }[]).every((f) => typeof f.example === "string")).toBe(true);
+
+    const missingNs = await c.call("bim_script_reference", { namespace: "documnts" });
+    expect(missingNs).toMatchObject({
+      found: false,
+      namespace: "documnts",
+      namespaces: expect.arrayContaining(["documents", "routes", "building"]),
+      did_you_mean: expect.arrayContaining(["documents"]),
+    });
+    expect(missingNs.namespaces).not.toContain("0");
 
     const search = await c.call("bim_script_reference", { search: "walls" });
     const hits = search.hits as { kind: string; name: string; example?: string; read?: string }[];

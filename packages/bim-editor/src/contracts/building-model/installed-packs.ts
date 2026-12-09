@@ -32,6 +32,8 @@ export function installPacksForTest(packs: readonly Pack[]): () => void {
 }
 
 let firstPartyInstalled = false
+/** Takes back the binder `ensureFirstPartyAddOns` registered; `installOptInPacks` uses it when it was the one that caused it. */
+let releaseFirstPartyHost: (() => void) | null = null
 
 /**
  * The first-party add-ons this process installed in the kernel, by
@@ -78,10 +80,41 @@ export function ensureFirstPartyAddOns(mode: 'development' | 'production' = proc
     installFirstPartyAddOns()
     rememberProcessInstall(FIRST_PARTY_ADDONS)
   }
-  installModelSetupHost(() => installed, {
+  releaseFirstPartyHost = installModelSetupHost(() => installed, {
     onProblem: (modelId, resolved) => console.error('[building-model] this model uses add-ons this server does not have; it opens without them', { modelId, missing: resolved.missing, firmProblems: resolved.firmProblems }),
   })
   firstPartyInstalled = true
+}
+
+/**
+ * The opt-in add-ons a host read at startup (`MUTINYBIM_OPT_IN_ADDONS`), for
+ * a host that opens models without binding them by id (the local tool
+ * server): a model's settings pins and add-on switches resolve against
+ * `packs` wherever a command runs or a script's slice is cut. Nothing joins
+ * `installedPacks()`, so no listed add-on's tools or settings rows appear:
+ * listing an add-on makes it available, and only a model's pin uses it.
+ *
+ * Sets up the first-party add-ons first, so a later `ensureFirstPartyAddOns`
+ * (a pack tool's) finds them done and never registers its binder above this
+ * one. The undo runs once (later calls do nothing) and takes back what this
+ * call registered: its binder, and the first-party one too when this call
+ * was the one that registered it. Undo nested installs in reverse order.
+ */
+export function installOptInPacks(packs: readonly Pack[]): () => void {
+  const registersFirstParty = !firstPartyInstalled
+  ensureFirstPartyAddOns()
+  const release = installModelSetupHost(() => packs, { resolveSettingsPins: true })
+  let undone = false
+  return () => {
+    if (undone) return
+    undone = true
+    release()
+    if (registersFirstParty && releaseFirstPartyHost) {
+      releaseFirstPartyHost()
+      releaseFirstPartyHost = null
+      firstPartyInstalled = false
+    }
+  }
 }
 
 /** A model's id and settings; with its records too, its own add-on switches and pinned disciplines count. */

@@ -19,6 +19,7 @@ import type { LinkedSupply } from '../electrical/linked-supply'
 import { builtinEquipmentParameters, declareOnType, type EquipmentParameter } from '../equipment-list/parameters'
 import { displayText, inspectorSections, planParameterEdit, storedValue, type InspectorParameter, type InspectorSection } from './parameter-model'
 import { partTypeEditBlockedReason } from '../parts-list/part-edit'
+import { PartPositionControls, type PartPositionPreview } from './PartPositionControls'
 
 export type SaveLabel = 'saved' | 'saving' | 'not_saved'
 
@@ -54,6 +55,7 @@ export interface PartInspectorProps {
   library?: readonly EquipmentParameter[]
   /** Any model command: declares a library field on the part's type before its first value. Absent: such fields are read-only, with the reason. */
   onCommand?: (command: Command) => string | null
+  onPositionPreview?: (preview: PartPositionPreview | null) => string | null
   /** The unit profile values are shown in. Absent: each value in the unit the part stores it (lengths in feet). */
   profile?: DisplayProfile
   /** Facets the sections come from (built-in plus the firm's library rows). Absent: the built-in registry. */
@@ -290,6 +292,9 @@ export function PartInspector(props: PartInspectorProps) {
           {statusText}
         </span>
       </div>
+      {type?.positions?.some((position) => position.role !== 'travel' || position.sweep) && props.onPositionPreview && props.onCommand && (
+        <PartPositionControls part={part} type={type} canEdit={canEdit} onPreview={props.onPositionPreview} onCommand={props.onCommand} />
+      )}
       <form onSubmit={apply} className="flex flex-col gap-3">
         <FieldSet data-testid="inspector-section-this-part">
           <FieldLegend variant="label">This part</FieldLegend>

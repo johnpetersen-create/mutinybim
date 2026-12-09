@@ -49,6 +49,15 @@ it.each(['light', 'dark'] as const)('shows selected page order and the actual pr
   expect(receipt.queryByTestId('drawing-set-output-not-confirmed')).toBeNull()
 })
 
+it('shows exact millimetres for ISO pages and preserves the inch label for US paper in the same print set', () => {
+  const iso = { ...second, props: { titleBlock: 'iso_a0_mutinybim' } } satisfies Sheet
+  const mixed = { ...model, elements: { ...model.elements, [iso.id]: iso } }
+  show(<PrintSetDialog {...baseProps} model={mixed} />, {})
+  const picker = within(screen.getByTestId('set-sheet-picker'))
+  expect(picker.getByText('Planned page 1 · 36 × 24 in')).toBeVisible()
+  expect(picker.getByText('Planned page 2 · ISO A0, 1189 × 841 mm')).toBeVisible()
+})
+
 it('does not present an unreported selected sheet as printed', async () => {
   show(<PrintSetDialog {...baseProps} />, { print: async () => printReply([page(first, 1)]) })
   fireEvent.click(screen.getByTestId('print-set-confirm'))

@@ -975,7 +975,7 @@ function pipeLoss(ctx: Context, size: RunSize, flow: number, lengthFt: number, z
   const idIn = bore.idMm / IN;
   const area = (Math.PI * (bore.idMm / 1000) ** 2) / 4;
   if (ctx.service === "gas") {
-    const highPressure = zoneInletInWc !== undefined && zoneInletInWc >= HIGH_PRESSURE_IN_WC - 1e-6;
+    const highPressure = zoneInletInWc !== undefined && zoneInletInWc >= HIGH_PRESSURE_IN_WC - 1e-3;
     const inletPsi = highPressure ? zoneInletInWc / IN_WC_PER_PSI : 0;
     const drop = highPressure
       ? ifgcHighPressureDropInWc(flow, Math.max(lengthFt, 0), idIn, inletPsi, ctx.gas)
@@ -1485,7 +1485,7 @@ function pressureWalk(
     const sizing = design.gasSizing ?? PIPE_DESIGN_DEFAULTS.gasSizing;
     const allowable = design.allowableDropInWc ?? PIPE_DESIGN_DEFAULTS.allowableDropInWc;
     const inlet = design.inletPressureInWc ?? PIPE_DESIGN_DEFAULTS.inletPressureInWc;
-    const highPressure = inlet >= HIGH_PRESSURE_IN_WC - 1e-6;
+    const highPressure = inlet >= HIGH_PRESSURE_IN_WC - 1e-3;
     const network = gasNetwork({ elements }, system.id, { firm: design, ...(gasSegs[0] ? { anchor: gasSegs[0].elementId } : {}) });
     if (network && network.zones.length > 1) return zonedGasReport(elements, network, gasSegs, fits, ends.map(rounded), ctx, design, b, warnings, load.get(walk.root) ?? 0);
     const designLengths = new Map<ElementId, number>();

@@ -209,7 +209,14 @@ export class ScheduleSubscriptions {
     evaluation.subs.set(sk, sub);
     this.metrics.opens += 1;
     this.metrics.open += 1;
-    this.sendRows(evaluation, sub);
+    try {
+      this.sendRows(evaluation, sub);
+    } catch (err) {
+      console.error("[bim-sync] schedule rows failed after open", { key, err });
+      this.metrics.failures += 1;
+      this.close(subscriber, subscriptionId, false);
+      this.deliver(subscriber, -1, { type: "schedule_closed", subscriptionId, reason: "closed", message: SCHEDULE_FAILED });
+    }
   }
 
   setWindow(subscriber: string, subscriptionId: string, window: ScheduleWindow): void {

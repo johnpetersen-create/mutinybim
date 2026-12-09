@@ -11,6 +11,9 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { installModelSetupHost } from "@permitzip/bim-kernel";
+import { PACK_READ_POINT, contribute, definePack, type Pack } from "@permitzip/bim-kernel/packs";
+import { addOnPack } from "../../bim-script-runner/__tests__/fixtures/opt-in-showcase";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { KIT_RECIPES, RECIPE_STAGES, recipesForStage } from "@permitzip/bim-script";
 import { createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
@@ -43,7 +46,18 @@ describe("reference-did-you-mean", () => {
     await Promise.all([server.connect(b), c.connect(a)]);
     const res = (await c.callTool({ name: "bim_script_reference", arguments: args })) as { content?: { text?: string }[] };
     await c.close();
-    return JSON.parse(res.content?.[0]?.text ?? "{}") as Body;
+    const text = res.content?.[0]?.text ?? "{}";
+    return text.trimStart().startsWith("{") ? (JSON.parse(text) as Body) : { refused: text };
+  }
+
+  /** Act as a server whose opt-in list (MUTINYBIM_OPT_IN_ADDONS) loaded `packs`, for the length of `fn`. */
+  async function withHostList(packs: readonly Pack[], fn: () => Promise<void>): Promise<void> {
+    const undo = installModelSetupHost(() => packs, { resolveSettingsPins: true });
+    try {
+      await fn();
+    } finally {
+      undo();
+    }
   }
 
   it("classifies every authored worked recipe exactly once", () => {
@@ -82,6 +96,61 @@ describe("reference-did-you-mean", () => {
       expect.objectContaining({ name: "CAD link", capability: expect.objectContaining({ status: "script_unavailable", reason: expect.stringContaining("Synthetic runner not installed") }) }),
     ]));
     expect(await models.head("demo")).toEqual(before);
+  });
+
+  it("lists, searches and describes a listed opt-in add-on's reads when asked with target_add_ons", async () => {
+    await withHostList([addOnPack], async () => {
+      const read = { kind: "read", name: "optintest.answer", label: "Opt-in answer", addOn: "optintest", version: "0.1.0", signature: 'ctx.read("optintest.answer", input)' };
+      const scoped = { target_add_ons: ["optintest"] };
+      expect((await reference(scoped)).addon_reads).toEqual([read, expect.objectContaining({ name: "optintest.showcase_commands" })]);
+      expect((await reference({ ...scoped, search: "optintest.*" })).hits).toEqual(expect.arrayContaining([read]));
+      expect(await reference({ ...scoped, topic: read.name })).toEqual(read);
+      expect(await reference({ ...scoped, topic: "optintest.showcase_commands" })).toMatchObject({ example: expect.stringContaining("Proposed Showcase edits") });
+      // Unasked, the index lists no reads, only how to ask; the read isn't a topic.
+      const standard = await reference({});
+      expect(standard.addon_reads).toBeUndefined();
+      expect(standard.opt_in_add_ons).toBe("optintest: target_add_ons:[id] lists its reads; a model must pin it to run them");
+      expect(await reference({ topic: read.name })).toMatchObject({ found: false });
+      // A first-party trade is on already: naming it lists no opt-in reads.
+      expect((await reference({ target_add_ons: ["mechanical"] })).addon_reads).toBeUndefined();
+      expect((await reference({ target_add_ons: ["elsewhere"] })).refused).toBe('This server has no opt-in add-on "elsewhere". It has: optintest. List each at most once.');
+      expect((await reference({ ...scoped, library: "list" })).refused).toBe("target_add_ons lists add-on reads in the index and lookups; saved scripts don't take it.");
+    });
+  });
+
+  it("a server with no opt-in list refuses target_add_ons outside a stage, and says so", async () => {
+    expect((await reference({})).opt_in_add_ons).toBeUndefined();
+    expect((await reference({ target_add_ons: ["optintest"] })).refused).toBe('This server has no opt-in add-on "optintest". It lists no opt-in add-ons. List each at most once.');
+  });
+
+  // A pack read's id isn't namespaced (PACK_READ_POINT), so an add-on can name a read like a kit topic.
+  it("a kit topic keeps its name when an add-on read shares it, and names the read too", async () => {
+    const clash = definePack({ id: "clash", name: "Name clash", version: "0.1.0", kernel: "^1.14.0" }, [
+      contribute(PACK_READ_POINT, [{ id: "units.mm", label: "Not the kit's millimetres", run: () => 1 }]),
+    ]);
+    await withHostList([clash], async () => {
+      const kit = await reference({ topic: "units.mm" });
+      expect(kit).toMatchObject({ kind: "function", name: "units.mm" });
+      const scoped = await reference({ target_add_ons: ["clash"], topic: "units.mm" });
+      expect(scoped).toMatchObject({ ...kit, addon_read: { kind: "read", name: "units.mm", addOn: "clash", signature: 'ctx.read("units.mm", input)' } });
+      expect(scoped.note).toBe('The clash add-on also has a read named "units.mm". This topic is the kit\'s units.mm; call the read with ctx.read("units.mm", input).');
+    });
+  });
+
+  // Registry ids hold a-z, 0-9, "_", "." and ":"; a locale's collation puts the punctuation first, code points don't.
+  // The s ids part ways by locale too: Estonian collation puts z before t, Lithuanian y before k.
+  it("lists and searches an add-on's reads in code-point order, whatever the machine's locale", async () => {
+    const order = ["mixed.alpha.x", "mixed.alpha2", "mixed.alpha:x", "mixed.alpha_2", "mixed.beta", "mixed.s_t", "mixed.s_z", "mixed.si", "mixed.sk", "mixed.st", "mixed.sy", "mixed.sz"];
+    const mixed = definePack({ id: "mixed", name: "Mixed punctuation", version: "0.1.0", kernel: "^1.14.0" }, [
+      contribute(PACK_READ_POINT, [...order].reverse().map((id) => ({ id, label: id, run: () => null }))),
+    ]);
+    await withHostList([mixed], async () => {
+      const listed = ((await reference({ target_add_ons: ["mixed"] })).addon_reads as { name: string }[]).map((r) => r.name);
+      expect(listed).toEqual(order);
+      // Every read here scores the same for this search, so the tie-break alone sets their order.
+      const searched = ((await reference({ target_add_ons: ["mixed"], search: "mixed.*" })).hits as { kind: string; name: string }[]).filter((h) => h.kind === "read").map((h) => h.name);
+      expect(searched).toEqual(order);
+    });
   });
 
   it.each([

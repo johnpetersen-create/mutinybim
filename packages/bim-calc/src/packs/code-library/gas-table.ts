@@ -1,3 +1,4 @@
+import { convert } from "@permitzip/bim-units";
 import type { CodeLibrarySection, CodeTable, CodeTableIssue } from "./types";
 
 /**
@@ -42,7 +43,8 @@ export interface GasCapacityTable extends CodeTable {
   readonly extraFittingFt: number | null;
 }
 
-const IN_WC_PER_PSI = 27.7;
+/** Exact psi-to-in. w.c. factor from `@permitzip/bim-units` (conventional 4 °C inch of water, ≈ 27.6799). */
+export const GAS_IN_WC_PER_PSI = convert(1, "psi", "in_wc");
 
 /** "11/4" (1-1/4), "1/2", "3", "13/8" (1-3/8) to inches. */
 export function parseNominal(s: string): number | null {
@@ -78,7 +80,7 @@ export function parsePressure(s: string): Pressure | null {
 }
 
 export function pressureInWc(p: Pressure): number {
-  return p.unit === "psi" ? p.value * IN_WC_PER_PSI : p.value;
+  return p.unit === "psi" ? p.value * GAS_IN_WC_PER_PSI : p.value;
 }
 
 function cellsOf(line: string): string[] {

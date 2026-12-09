@@ -1,12 +1,15 @@
 import {
   builtinFormTemplate,
   builtinPartType,
+  commandIssueMessage,
+  commandSchema,
   createTagStyleFromPreset,
   DEFAULT_SETTINGS,
   elementValues,
   exampleFoldingLeaves,
   END_INVERT_KEY,
   executeCommand,
+  installModelSetupHost,
   HANDOFF_FROM_SYSTEM_KEY,
   HANDOFF_TARGET_ID_KEY,
   HANDOFF_TO_SYSTEM_KEY,
@@ -24,6 +27,7 @@ import {
   type Vec2,
   type ViewElement,
 } from "@permitzip/bim-kernel";
+import { PACK_READ_POINT, PackSet, isPackRefusal, withModelStatePacks, type Pack } from "@permitzip/bim-kernel/packs";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { assignDataHallMepStageCommands, showcaseDataHall } from "./showcase-data-hall";
 import { activityMapShowcaseCommands } from "./activity-map-showcase";
@@ -463,12 +467,44 @@ const copper = (inches: number) => ({ shape: "pipe" as const, nominalMm: inches 
 const blackSteel = (inches: number) => ({ shape: "pipe" as const, nominalMm: inches * IN, material: "black_steel" as const });
 const castIron = (inches: number) => ({ shape: "pipe" as const, nominalMm: inches * IN, material: "cast_iron" as const });
 
-export function createShowcaseDemoModel(modelId = "showcase-demo"): ModelState {
+export function createShowcaseDemoModel(modelId = "showcase-demo", options: { optIn?: readonly Pack[] } = {}): ModelState {
   installFirstPartyAddOns();
   return withUpgradePolicy(
     () => true,
-    () => buildShowcase(modelId),
+    () => {
+      const model = buildShowcase(modelId);
+      return options.optIn?.length ? addShowcasePacks(model, options.optIn) : model;
+    },
   );
+}
+
+function addShowcasePacks(model: ModelState, packs: readonly Pack[]): ModelState {
+  const set = PackSet.create(packs);
+  let current: ModelState = { ...model, settings: { ...model.settings, packs: set.pins() } };
+  const restore = installModelSetupHost(() => packs, { resolveSettingsPins: true });
+  try {
+    return withModelStatePacks(current, () => {
+      for (const { packId, rows } of set.rowsByPack(PACK_READ_POINT)) {
+        if (!packs.some((p) => p.manifest.id === packId)) continue;
+        const hook = rows.find((r) => r.id === `${packId}.showcase_commands`);
+        if (!hook) continue;
+        const answer = hook.run(current, { levelId: "L1" });
+        if (isPackRefusal(answer)) throw new Error(`${hook.id}: ${answer.refused}`);
+        if (!answer || typeof answer !== "object" || !("commands" in answer) || !Array.isArray(answer.commands)) {
+          throw new Error(`${hook.id}: return { commands } with an array of edits for the Showcase.`);
+        }
+        const commands = answer.commands.map((raw: unknown, index: number) => {
+          const result = commandSchema.safeParse(raw);
+          if (!result.success) throw new Error(`${hook.id}, command ${index + 1}: ${commandIssueMessage(result.error, raw)}`);
+          return result.data;
+        });
+        current = runCmds(current, commands);
+      }
+      return current;
+    });
+  } finally {
+    restore();
+  }
 }
 
 function buildShowcase(modelId: string): ModelState {
@@ -2813,6 +2849,35 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-a104", number: "A-104", name: "REFLECTED CEILING PLAN", discipline: "architecture", group: "Architectural", sortOrder: 104 },
     { type: "place_viewport", viewportId: "vp-rcp-l1", sheetId: "sheet-a104", viewId: "view-rcp-l1", center: { x: 410, y: 305 } },
 
+    { type: "create_view", viewId: "view-plan-l1-overview", name: "Level 1 — 1:100 overview", viewType: "floor_plan",
+      crop: { min: pt(-11 * FT, -11 * FT), max: pt(W_ALL + 11 * FT, D_ALL + 11 * FT) },
+      props: { level: "Level 1", scale: 100, viewTemplateId: "vt-arch-plan" } },
+    // Keep room names clear of section cuts and line up the fixture marks above their symbols on A-105.
+    ...([
+      ["win-101", -2.5, 24.5], ["win-102", 9, 30],
+      ["wc-101", 4, 23.8], ["wc-102", 7.5, 23.8],
+      ["lav-101", 11, 23.8], ["lav-102", 14.6, 23.8],
+      ["wh-2", 7.5, 15.8], ["ks-101", 22, 15.2],
+    ] as const).map(([elementId, xFt, yFt]): Command => ({
+      type: "add_drawing_item", itemId: `tag-a105-${elementId}`, ownerId: "view-plan-l1-overview",
+      shape: "tag", points: [pt(xFt * FT, yFt * FT)],
+      tag: { elementId, template: "mark", styleId: "tst-mark-clean", leader: false, mask: false },
+    })),
+    ...([
+      ["sp-101", 8, 6, 2.5],
+      ["sp-102", 10.4, 26.4, 2.2],
+      ["sp-103", 29, 4, 1.9],
+      ["sp-104", 46, 3, 2.5],
+      ["sp-105", 51.5, 25.5, 1.9],
+    ] as const).map(([elementId, xFt, yFt, textSizeMm]): Command => ({
+      type: "add_drawing_item", itemId: `tag-a105-${elementId}`, ownerId: "view-plan-l1-overview",
+      shape: "tag", points: [pt(xFt * FT, yFt * FT)],
+      tag: { elementId, template: "name_number", textSizeMm, leader: false, mask: false },
+    })),
+    { type: "create_sheet", sheetId: "sheet-a105", number: "A-105", name: "LEVEL 1 OVERVIEW", discipline: "architecture",
+      group: "Architectural", sortOrder: 105, titleBlock: "iso_a3_mutinybim" },
+    { type: "place_viewport", viewportId: "vp-plan-l1-overview", sheetId: "sheet-a105", viewId: "view-plan-l1-overview", center: { x: 175, y: 140 }, titleOffsetMm: { x: 0, y: 16 } },
+
     { type: "create_sheet", sheetId: "sheet-a201", number: "A-201", name: "BUILDING SECTIONS", discipline: "architecture", group: "Architectural", sortOrder: 201 },
     { type: "place_viewport", viewportId: "vp-sec-ew", sheetId: "sheet-a201", viewId: "view-sec-ew", center: { x: 390, y: 185 } },
     { type: "place_viewport", viewportId: "vp-sec-ns", sheetId: "sheet-a201", viewId: "view-sec-ns", center: { x: 390, y: 430 } },
@@ -3040,6 +3105,32 @@ function buildShowcase(modelId: string): ModelState {
     },
     { type: "create_view", viewId: "view-sched-space-thermal", name: "Space Thermal Loads Schedule", viewType: "schedule", props: { discipline: "mechanical", scheduleV2: SPACE_THERMAL_LOADS_SCHEDULE } },
     { type: "create_view", viewId: "view-sched-envelope-thermal", name: "Building Envelope Thermal Schedule", viewType: "schedule", props: { discipline: "mechanical", scheduleV2: BUILDING_ENVELOPE_THERMAL_SCHEDULE } },
+    {
+      type: "create_view",
+      viewId: "view-sched-equipment-by-type",
+      name: "Mechanical Equipment Summary (By Type)",
+      viewType: "schedule",
+      props: {
+        discipline: "mechanical",
+        scheduleV2: {
+          ...MECHANICAL_EQUIPMENT_SCHEDULE,
+          name: "MECHANICAL EQUIPMENT SUMMARY (BY TYPE)",
+          itemize: false,
+          groups: [{ path: "type_mark", header: false, footer: false, totals: false }],
+          columns: [
+            { id: "type_mark", kind: "field", path: "type_mark", heading: "TYPE MARK" },
+            { id: "type_name", kind: "field", path: "type_name", heading: "TYPE" },
+            { id: "count", kind: "field", path: "count", heading: "QTY", total: true },
+            { id: "cooling_capacity", kind: "parameter", path: "cooling_capacity", heading: "COOLING", hideWhenEmpty: true },
+            { id: "heating_capacity", kind: "parameter", path: "heating_capacity", heading: "HEATING", hideWhenEmpty: true },
+            { id: "vendor.manufacturer", kind: "field", path: "vendor.manufacturer", heading: "MANUFACTURER", hideWhenEmpty: true },
+            { id: "vendor.model", kind: "field", path: "vendor.model", heading: "MODEL", hideWhenEmpty: true },
+          ],
+          filters: [{ path: "type_mark", op: "present" }],
+          sort: [{ path: "type_mark", direction: "asc" }],
+        },
+      },
+    },
     { type: "create_view", viewId: "view-diag-air", name: "Live Air Schematic", viewType: "detail", props: { discipline: "mechanical", diagram: { kind: "air_schematic", hints: { highlightCriticalPath: true } } } },
     { type: "create_sheet", sheetId: "sheet-m101", number: "M-101", name: "MECHANICAL HVAC PLAN & SCHEDULES", discipline: "mechanical", group: "Mechanical", sortOrder: 401 },
     { type: "place_viewport", viewportId: "vp-mech-l1", sheetId: "sheet-m101", viewId: "view-mech-l1", center: { x: 245, y: 195 } },

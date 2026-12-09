@@ -2,6 +2,7 @@
 // Verify the published file layout from tarballs rather than workspace links.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -60,6 +61,9 @@ try {
   const packed = JSON.parse(out);
   const packs = Array.isArray(packed) ? packed : Object.values(packed);
   assert.equal(packs.length, folders.length, "Every selected workspace must produce one tarball.");
+  const fingerprints = packs.map(({ name, version, filename }) => ({
+    name, version, sha256: createHash("sha256").update(fs.readFileSync(path.join(tarDir, filename))).digest("hex"),
+  })).sort((a, b) => a.name.localeCompare(b.name));
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "mutiny-package-smoke", private: true, type: "module" }));
   fs.writeFileSync(path.join(dir, "empty.npmrc"), "");
   npm(["install", "--ignore-scripts", "--no-audit", "--no-fund", "--prefer-online", "--fetch-retries", "1",
@@ -75,7 +79,7 @@ try {
   const proof = execFileSync(process.execPath, [smoke, entrypoint], {
     cwd: dir, env, encoding: "utf8", timeout: 80_000, stdio: ["ignore", "pipe", "inherit"],
   });
-  console.log(JSON.stringify({ node: process.versions.node, package: installed.name, version: installed.version, tarballs: packs.length, ...JSON.parse(proof) }, null, 2));
+  console.log(JSON.stringify({ node: process.versions.node, package: installed.name, version: installed.version, tarballs: packs.length, fingerprints, ...JSON.parse(proof) }, null, 2));
 } finally {
   // Only remove this run's unique directory, never the source tree or user files.
   assert.equal(path.dirname(dir), tempRoot);

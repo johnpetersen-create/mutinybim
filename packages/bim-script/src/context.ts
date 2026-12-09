@@ -14,6 +14,7 @@ import {
   executeCommand,
   isEditBatchCommand,
   linkedDetailImpacts,
+  modelSetupHostPacks,
   proposersFor,
   runProposer,
   storybookIndex,
@@ -63,7 +64,7 @@ import {
 } from "./output";
 import type { WorkNotes } from "./provenance";
 import { markScriptRefusal } from "./refusal";
-import { ScriptReadError, calcReadIssue, scriptCalcs, sliceAsModel, sliceReader, type ModelSlice, type SliceReader } from "./slice";
+import { ScriptReadError, calcReadIssue, scriptCalcs, sliceAsModel, sliceReader, type ModelSlice, type ScriptAddOn, type SliceReader } from "./slice";
 import { ScriptBuildError, bindWorking } from "./working";
 
 export { ScriptBuildError };
@@ -289,6 +290,15 @@ export interface RunScriptInput {
    * Absent: whatever is in force in this process.
    */
   readonly packs?: PackSet;
+  /**
+   * The opt-in add-ons this script machine carries, by id and version: the
+   * runner child passes the list it was built with (on the local tool server,
+   * the host's own opt-in list). Only the words of a refused add-on switch
+   * read it: for one of these, switching it on for the model outside the
+   * script is open, so the words say so. Absent: none known, and the kernel's
+   * words stand.
+   */
+  readonly carriedAddOns?: readonly ScriptAddOn[];
 }
 
 /** Words for the first-party trades a slice's add-ons leave out ("" when it names them all, or names none). */
@@ -297,6 +307,45 @@ function missingTradesWords(slice: ModelSlice): string {
   const missing = FIRST_PARTY_PACK_IDS.filter((id) => !slice.addOns?.some((a) => a.id === id)).map((id) => firstPartyPackName(id) ?? id);
   if (missing.length === 0) return "";
   return `. This model's add-ons don't include ${missing.join(", ")}`;
+}
+
+/**
+ * Why a read named for an add-on the model pins isn't here. A settings pin
+ * stays when the add-on is switched off for the model, so absence from the
+ * run isn't proof the server lacks it: when the script machine carries that
+ * exact version (`carried`, the host's opt-in list), the model has it switched
+ * off. Otherwise the server doesn't have that version, so the model runs
+ * without it (the binder leaves a pin its host lacks out). Null when the model
+ * pins no add-on by the read's prefix, or has that version loaded: "on this
+ * model" is then the true answer.
+ */
+function pinnedReadMissingWords(readId: string, slice: ModelSlice, loaded: PackSet, carried: readonly ScriptAddOn[] | undefined): string | null {
+  const dot = readId.indexOf(".");
+  if (dot <= 0) return null;
+  const pin = slice.settings.packs?.find((p) => p.id === readId.slice(0, dot));
+  if (!pin || loaded.packs.some((p) => p.manifest.id === pin.id && p.manifest.version === pin.version)) return null;
+  if (carried?.some((a) => a.id === pin.id && a.version === pin.version)) {
+    return `No add-on read "${readId}" here: ${pin.id} ${pin.version} is on this server but switched off for this model, so the run doesn't load it. A script can't switch add-ons on: switch it back on for the model outside the script, then run it again. ctx.reads() lists this run's reads`;
+  }
+  return `No add-on read "${readId}" here: this model pins ${pin.id} ${pin.version}, which this server doesn't have, so the model runs without it. Add it to the server first (opt-in add-ons go in MUTINYBIM_OPT_IN_ADDONS). ctx.reads() lists this run's reads`;
+}
+
+/**
+ * A script can't switch an add-on on. Where no host add-on list is registered
+ * (the runner child), the kernel can only say the add-on "isn't installed on
+ * this server". That isn't so when the model already uses that version (the
+ * slice names it) or the script machine carries it (`carried`, the host's
+ * opt-in list), and these words say what is. Null otherwise, so the kernel's
+ * words stand where they are true: for any other refusal, wherever a host list
+ * decided it, and for an add-on nothing says the host has.
+ */
+function addOnSwitchWords(slice: ModelSlice, carried: readonly ScriptAddOn[] | undefined, step: Command, error: CommandError): string | null {
+  if (step.type !== "set_model_addon" || !step.on || error.code !== "invalid_value" || modelSetupHostPacks() !== null) return null;
+  if (!error.message.includes("isn't installed on this server")) return null;
+  const names = (list: readonly ScriptAddOn[] | undefined) => list?.some((a) => a.id === step.packId && a.version === step.version) === true;
+  if (names(slice.addOns)) return `${step.packId} ${step.version} is already one of this model's add-ons, and a script can't switch add-ons on, so leave this step out`;
+  if (!names(carried)) return null;
+  return `a script can't switch an add-on on, and ${step.packId} ${step.version} isn't one of this model's add-ons: a script runs with only the add-ons its model already uses. ${step.packId} is an opt-in add-on on this server, which the Add-ons switches don't list: pin that version in the model's settings (settings.packs), then run the script again`;
 }
 
 /**
@@ -743,7 +792,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     },
     read<T>(id: string, readInput?: unknown): T {
       const def = withPackSet(input.packs, () => activePackSet().items(PACK_READ_POINT).find((r) => r.id === id));
-      if (!def) throw new ScriptRunError(`No add-on read "${id}" on this model. ctx.reads() lists them${missingTradesWords(input.slice)}.`);
+      if (!def) {
+        const words = withPackSet(input.packs, () => pinnedReadMissingWords(id, input.slice, activePackSet(), input.carriedAddOns)) ?? `No add-on read "${id}" on this model. ctx.reads() lists them`;
+        throw new ScriptRunError(`${words}${missingTradesWords(input.slice)}.`);
+      }
       const out: unknown = withPackSet(input.packs, () => def.run(working, readInput ?? {}));
       if (isRefusal(out)) throw new ScriptRunError(`${def.label}: ${out.refused}`);
       return out as T;
@@ -787,6 +839,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (!result.ok) {
         const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error) : null;
         if (outside) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside}`), result.error);
+        const switchWords = addOnSwitchWords(input.slice, input.carriedAddOns, step, result.error);
+        if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error);
         throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error);
       }
       for (const key of calcKeys.values()) key.advance(working, result);

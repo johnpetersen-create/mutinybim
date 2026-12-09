@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RUNNER_CONTRACT, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
@@ -20,7 +20,7 @@ import { RUNNER_RESULT_SCHEMA, toScriptRunResult } from "./result";
  * machine with a deny-all network instead.
  */
 export interface LocalScriptRunnerOptions {
-  /** The checkout holding `packages/` (the runner bundles from its sources). */
+  /** Source checkout or installed package root from which the runner's sources resolve. */
   readonly repoRoot: string;
   /** Where the two bundled files go; default a fresh temporary directory. */
   readonly outDir?: string;
@@ -37,13 +37,46 @@ export type LocalRunnerAvailability = { readonly ok: true } | { readonly ok: fal
 /** Node 22 or later: the permission model the child is started with. */
 const MIN_NODE_MAJOR = 22;
 
+const ownedTempDirs = new Set<string>();
+let exitHookRegistered = false;
+
+function removeTempDir(dir: string): void {
+  ownedTempDirs.delete(dir);
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Best-effort cleanup on exit or dispose; ignore already-removed or locked files.
+  }
+}
+
+function registerTempDir(dir: string): void {
+  ownedTempDirs.add(dir);
+  if (!exitHookRegistered) {
+    exitHookRegistered = true;
+    process.once("exit", () => {
+      for (const d of [...ownedTempDirs]) removeTempDir(d);
+    });
+  }
+}
+
 export class LocalScriptRunner implements ScriptRunner {
   readonly id = "local-process";
   readonly limits: RunnerLimits;
   private built: Promise<{ readonly runner: string; readonly child: string }> | null = null;
+  private ownedTempDir: string | null = null;
 
   constructor(private readonly options: LocalScriptRunnerOptions) {
     this.limits = options.limits ?? RUNNER_CONTRACT;
+  }
+
+  /** Remove the runner's temporary bundle directory (no-op when `outDir` was supplied by the caller). */
+  dispose(): void {
+    this.built = null;
+    if (this.ownedTempDir) {
+      const dir = this.ownedTempDir;
+      this.ownedTempDir = null;
+      removeTempDir(dir);
+    }
   }
 
   async availability(): Promise<LocalRunnerAvailability> {
@@ -60,10 +93,20 @@ export class LocalScriptRunner implements ScriptRunner {
 
   private files(): Promise<{ readonly runner: string; readonly child: string }> {
     if (!this.built) {
-      const out = this.options.outDir ?? join(realpathSync(mkdtempSync(join(tmpdir(), "mutinybim-script-runner-"))), "lib");
+      let tempRoot: string | null = null;
+      const out = this.options.outDir ?? (() => {
+        tempRoot = realpathSync(mkdtempSync(join(tmpdir(), "mutinybim-script-runner-")));
+        this.ownedTempDir = tempRoot;
+        registerTempDir(tempRoot);
+        return join(tempRoot, "lib");
+      })();
       const { tsconfig, optInAddOns } = this.options;
       this.built = buildScriptRunner(out, this.options.repoRoot, { ...(tsconfig === undefined ? {} : { tsconfig }), ...(optInAddOns === undefined ? {} : { optInAddOns }) }).catch((err: unknown) => {
         this.built = null;
+        if (tempRoot) {
+          if (this.ownedTempDir === tempRoot) this.ownedTempDir = null;
+          removeTempDir(tempRoot);
+        }
         throw err;
       });
     }

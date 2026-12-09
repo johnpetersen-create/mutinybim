@@ -367,25 +367,26 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
   it("extracts vector linework and text from a scaled PDF operator stream", () => {
     // PDF ops matching pdfjs OPS constants: moveTo(13), lineTo(14), rectangle(19), stroke(20), constructPath(91)
     const OPS = { save: 10, restore: 11, transform: 12, moveTo: 13, lineTo: 14, curveTo: 15, curveTo2: 16, curveTo3: 17, closePath: 18, rectangle: 19, stroke: 20, closeStroke: 21, fill: 22, eoFill: 23, fillStroke: 24, eoFillStroke: 25, closeFillStroke: 26, closeEOFillStroke: 27, endPath: 28, setStrokeRGBColor: 59, setStrokeGray: 57, setStrokeCMYKColor: 61, setFillRGBColor: 58, setFillGray: 56, setFillCMYKColor: 60, constructPath: 91 };
+    const opList = {
+      fnArray: [
+        OPS.setStrokeRGBColor,
+        OPS.moveTo,
+        OPS.lineTo,
+        OPS.stroke,
+        OPS.rectangle,
+        OPS.stroke,
+      ],
+      argsArray: [
+        [0.1, 0.2, 0.6],
+        [72, 72],
+        [288, 72],
+        [],
+        [72, 144, 144, 72],
+        [],
+      ],
+    };
     const { vectors } = extractPdfVectorsFromOps(
-      {
-        fnArray: [
-          OPS.setStrokeRGBColor,
-          OPS.moveTo,
-          OPS.lineTo,
-          OPS.stroke,
-          OPS.rectangle,
-          OPS.stroke,
-        ],
-        argsArray: [
-          [0.1, 0.2, 0.6],
-          [72, 72],
-          [288, 72],
-          [],
-          [72, 144, 144, 72],
-          [],
-        ],
-      },
+      opList,
       OPS,
       [{ str: "OFFICE 101", transform: [12, 0, 0, 12, 100, 170] }],
       612,
@@ -393,6 +394,16 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     );
     expect(vectors.segments.length).toBeGreaterThanOrEqual(5);
     expect(vectors.texts?.some((t) => t.text.includes("OFFICE 101"))).toBe(true);
+
+    // Same linework with no text items: keep the linework and warn about the missing text.
+    const noText = extractPdfVectorsFromOps(opList, OPS, [], 612, 792);
+    expect(noText.vectors.segments.length).toBeGreaterThanOrEqual(5);
+    expect(noText.vectors.texts).toBeUndefined();
+    expect(noText.warnings).toEqual(["Vector linework was extracted from this PDF page, but no usable text was found on it; room labels and other text were not imported."]);
+
+    // One valid text item clears the warning.
+    const oneText = extractPdfVectorsFromOps(opList, OPS, [{ str: "OFFICE 101", transform: [12, 0, 0, 12, 100, 170] }], 612, 792);
+    expect(oneText.warnings).toEqual([]);
   });
 
   it("seeds Showcase with linked CAD plan + vertical section, builds 3D batches, verifies alignment, and exports DWG", () => {

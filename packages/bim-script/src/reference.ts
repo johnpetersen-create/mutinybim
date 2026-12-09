@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { COMMAND_POINT, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
-import { activePackSet } from "@permitzip/bim-kernel/packs";
+import { PACK_READ_POINT, activePackSet, isFirstPartyPackId } from "@permitzip/bim-kernel/packs";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
+import { OPT_IN_EXAMPLE_SOURCES } from "./examples.generated";
 import { stepRefusal } from "./output";
 import { KIT_ENTRIES as BASE_KIT_ENTRIES, KIT_RECIPES, type KitEntry, type KitRecipe } from "./reference-entries";
 
@@ -74,6 +75,41 @@ function jsonSchemaOf(schema: z.ZodType): Json {
   const out = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
   const { $schema: _drop, ...rest } = out as Json;
   return rest;
+}
+
+/** A model-specific read as an agent can call it. Only selected opt-in packs advertise reads here. */
+export interface ScriptReadEntry {
+  readonly kind: "read";
+  readonly name: string;
+  readonly label: string;
+  readonly addOn: string;
+  readonly version: string;
+  readonly signature: string;
+}
+
+/** Code-point order: the same on every machine (a locale's collation puts "_", ":" and "." first, in its own order). */
+function codePointOrder(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function scriptAddOnReads(): readonly ScriptReadEntry[] {
+  const set = activePackSet();
+  const own = new Map(set.packs.filter((p) => !p.manifest.firstParty && !isFirstPartyPackId(p.manifest.id)).map((p) => [p.manifest.id, p.manifest]));
+  if (!own.size) return [];
+  return set.rowsByPack(PACK_READ_POINT).flatMap(({ packId, rows }) => {
+    const pack = own.get(packId);
+    return pack ? rows.map(({ id, label }): ScriptReadEntry => ({
+      kind: "read", name: id, label, addOn: packId, version: pack.version, signature: `ctx.read(${JSON.stringify(id)}, input)`,
+    })) : [];
+  }).sort((a, b) => codePointOrder(a.name, b.name));
+}
+
+/** One opt-in read's topic; the optional Showcase read (`<addOn>.showcase_commands`) comes with its worked script, examples/opt-in/showcase.ts. */
+export function scriptAddOnReadTopic(name: string) {
+  const key = name.trim().toLowerCase();
+  const read = scriptAddOnReads().find((r) => r.name.toLowerCase() === key);
+  const example = read && read.name === `${read.addOn}.showcase_commands` ? OPT_IN_EXAMPLE_SOURCES["showcase"] : undefined;
+  return read && example ? { ...read, example } : read;
 }
 
 /** A JSON Schema as a TypeScript type. `$ref` (recursive shapes) read as unknown. */
@@ -167,6 +203,7 @@ function brief(j: unknown, depth = 0): string {
 
 /** `options`: the option or field names the search words matched (`capEnd` for "cap"), when it was those that matched. */
 export type ReferenceHit =
+  | ScriptReadEntry
   | { readonly kind: "function"; readonly name: string; readonly summary: string; readonly signature: string; readonly example: string; readonly options?: readonly string[] }
   | { readonly kind: "recipe"; readonly name: string; readonly task: string; readonly summary: string; readonly steps: readonly string[]; readonly uses: readonly string[]; readonly example: string }
   | { readonly kind: "command"; readonly name: string; readonly from: string; readonly summary: string; readonly options?: readonly string[] }
@@ -679,9 +716,227 @@ export function nearCommandNames(guess: string, limit = 6): readonly string[] {
   return [...new Set([...(exact ? [exact] : []), ...spelled, ...searchCommands(typed, limit).map((c) => c.type)])].slice(0, limit);
 }
 
+/** Every recipe the kit serves, including kernel-generated recipes for active connector endTypes and service kinds. */
+export function allKitRecipes(): readonly KitRecipe[] {
+  return [...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()];
+}
+
+const NAMESPACE_TOPIC_STOP = new Set([
+  "kit", "script", "mutiny", "model", "element", "elements", "read", "create",
+  "update", "list", "get", "set", "check", "checks", "bim", "project", "add",
+  "new", "edit", "run", "apply", "data", "info", "query", "find", "by", "all",
+  "from", "to", "for", "of", "in", "on", "with", "and", "or", "the", "a", "an",
+]);
+
+function topicStem(word: string): string {
+  if (word.endsWith("ies") && word.length > 4) return `${word.slice(0, -3)}y`;
+  if (word.endsWith("ches") || word.endsWith("shes") || word.endsWith("xes")) return word.slice(0, -2);
+  if (word.endsWith("s") && !word.endsWith("ss") && word.length > 3) return word.slice(0, -1);
+  return word;
+}
+
+/** One kit namespace summarized automatically from `KIT_ENTRIES` — zero manual sync required when functions are added. */
+export interface KitNamespaceSummary {
+  readonly namespace: string;
+  readonly count: number;
+  readonly names: readonly string[];
+  readonly topics: readonly string[];
+}
+
+/**
+ * Dynamic catalog of every kit namespace derived directly from `KIT_ENTRIES`.
+ * Adding a function or namespace to `KIT_ENTRIES` updates this automatically,
+ * keeping top-level discovery O(namespaces) instead of O(all functions).
+ */
+export function kitNamespaceCatalog(maxTopics = 5): readonly KitNamespaceSummary[] {
+  const groups = new Map<string, KitEntry[]>();
+  for (const e of KIT_ENTRIES) {
+    const dot = e.name.indexOf(".");
+    const ns = dot < 0 ? "" : e.name.slice(0, dot);
+    const list = groups.get(ns) ?? [];
+    list.push(e);
+    groups.set(ns, list);
+  }
+  const out: KitNamespaceSummary[] = [];
+  for (const [namespace, entries] of groups.entries()) {
+    const names = entries.map((e) => (namespace ? e.name.slice(namespace.length + 1) : e.name));
+    if (!namespace) {
+      out.push({ namespace, count: entries.length, names, topics: [] });
+      continue;
+    }
+    const nsStem = topicStem(namespace.toLowerCase());
+    const df = new Map<string, { count: number; first: number; raw: string }>();
+    let ord = 0;
+    for (const e of entries) {
+      const seenInEntry = new Set<string>();
+      for (const rawTopic of e.topics) {
+        const clean = rawTopic.trim().toLowerCase();
+        if (!clean || clean.length > 22) continue;
+        const st = topicStem(clean);
+        const tokens = clean.split(/\s+/);
+        if (NAMESPACE_TOPIC_STOP.has(clean) || NAMESPACE_TOPIC_STOP.has(st)) continue;
+        if (st === nsStem || tokens.some((tok) => topicStem(tok) === nsStem)) continue;
+        if (seenInEntry.has(st)) continue;
+        seenInEntry.add(st);
+        const prev = df.get(st);
+        if (prev) prev.count += 1;
+        else df.set(st, { count: 1, first: ord++, raw: clean });
+      }
+    }
+    const topics = [...df.values()]
+      .sort((a, b) => b.count - a.count || a.raw.length - b.raw.length || a.first - b.first)
+      .slice(0, maxTopics)
+      .map((t) => t.raw);
+    out.push({ namespace, count: entries.length, names, topics });
+  }
+  return out;
+}
+
+/** Compact one-line summary for a namespace in the top-level reference index. */
+export function formatKitNamespaceLine(summary: KitNamespaceSummary): string {
+  if (!summary.namespace) return summary.names.join(",");
+  return summary.topics.length > 0
+    ? `${summary.namespace} (${summary.count}): ${summary.topics.join(", ")}`
+    : `${summary.namespace} (${summary.count}): ${summary.names.slice(0, 5).join(", ")}`;
+}
+
+/** Namespaces closest to a misspelled namespace guess. */
+export function nearNamespaceNames(guess: string, limit = 5): readonly string[] {
+  const namespaces = kitNamespaceCatalog().filter((n) => n.namespace).map((n) => n.namespace);
+  return spelledNear(guess, namespaces).slice(0, limit);
+}
+
+/** Above this many functions in a namespace response, omit full example/signature blobs until narrowed by `search` or `topic`. */
+export const COMPACT_NAMESPACE_THRESHOLD = 12;
+
+export interface KitNamespaceFunctionFull {
+  readonly name: string;
+  readonly signature: string;
+  readonly summary: string;
+  readonly example: string;
+}
+
+export interface KitNamespaceFunctionCompact {
+  readonly name: string;
+  readonly summary: string;
+}
+
+export interface KitNamespaceRecipeFull {
+  readonly name: string;
+  readonly task: string;
+  readonly summary: string;
+  readonly steps: readonly string[];
+  readonly example: string;
+}
+
+export interface KitNamespaceRecipeCompact {
+  readonly name: string;
+  readonly task: string;
+  readonly summary: string;
+}
+
+export interface KitNamespaceQueryResult {
+  readonly namespace: string;
+  readonly total: number;
+  readonly compact: boolean;
+  readonly search?: string;
+  readonly functions: readonly (KitNamespaceFunctionFull | KitNamespaceFunctionCompact)[];
+  readonly recipes?: readonly (KitNamespaceRecipeFull | KitNamespaceRecipeCompact)[];
+  readonly read_more?: string;
+}
+
+/**
+ * Progressive-disclosure lookup for a kit namespace, with optional `search` filter.
+ * Small namespaces (<= 12 matches) return full signatures and worked examples;
+ * large namespaces return a compact `name + summary + read` catalog so one call
+ * never dumps hundreds of kilobytes of code examples into agent context.
+ */
+export function queryKitNamespace(namespace: string, search?: string): KitNamespaceQueryResult | null {
+  const wanted = namespace.trim().toLowerCase();
+  const catalogEntry = kitNamespaceCatalog().find((n) => n.namespace.toLowerCase() === wanted && n.namespace !== "");
+  if (!catalogEntry) return null;
+  const canonical = catalogEntry.namespace;
+  const prefix = `${canonical.toLowerCase()}.`;
+  const allFns = KIT_ENTRIES.filter((e) => e.name.toLowerCase().startsWith(prefix));
+  const allRecipes = allKitRecipes().filter((r) => r.uses.some((u) => u.toLowerCase().startsWith(prefix)));
+
+  const q = search ? words(search) : [];
+  const phrase = search ? normalizeSearchPhrase(search) : "";
+  const matchedFns = q.length > 0
+    ? allFns
+        .map((e) => {
+          const options = kitOptions(e);
+          const s = score(q, phrase, [
+            { text: e.topics.join(" "), weight: 3 },
+            { text: e.name, weight: 3 },
+            { text: e.summary, weight: 2 },
+            { text: options.join(" "), weight: 2 },
+          ]);
+          return { entry: e, score: s };
+        })
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name))
+        .map((x) => x.entry)
+    : allFns;
+
+  const matchedRecipes = q.length > 0
+    ? allRecipes
+        .map((r) => ({
+          recipe: r,
+          score: score(q, phrase, [
+            { text: r.topics.join(" "), weight: 4 },
+            { text: r.task, weight: 4 },
+            { text: r.name, weight: 3 },
+            { text: r.summary, weight: 1 },
+          ]),
+        }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || a.recipe.name.localeCompare(b.recipe.name))
+        .map((x) => x.recipe)
+    : allRecipes;
+
+  const compact = matchedFns.length > COMPACT_NAMESPACE_THRESHOLD;
+  const functions = compact
+    ? matchedFns.map((e): KitNamespaceFunctionCompact => ({
+        name: e.name,
+        summary: e.summary,
+      }))
+    : matchedFns.map((e): KitNamespaceFunctionFull => ({
+        name: e.name,
+        signature: e.signature,
+        summary: e.summary,
+        example: e.example,
+      }));
+  const recipes = matchedRecipes.length > 0
+    ? compact
+      ? matchedRecipes.map((r): KitNamespaceRecipeCompact => ({
+          name: r.name,
+          task: r.task,
+          summary: r.summary,
+        }))
+      : matchedRecipes.map((r): KitNamespaceRecipeFull => ({
+          name: r.name,
+          task: r.task,
+          summary: r.summary,
+          steps: r.steps,
+          example: r.example,
+        }))
+    : undefined;
+
+  return {
+    namespace: canonical,
+    total: allFns.length,
+    compact,
+    ...(search?.trim() ? { search: search.trim() } : {}),
+    functions,
+    ...(recipes ? { recipes } : {}),
+    ...(compact ? { read_more: `Pass { namespace: "${canonical}", search: "<keyword>" } or { topic: "<name>" } for full signatures and worked examples.` } : {}),
+  };
+}
+
 /** The functions and recipes a guessed topic name most likely meant, best first: a near spelling, then a search on its words. */
 export function nearTopicNames(guess: string, limit = 5): readonly string[] {
-  const names = [...KIT_ENTRIES.map((e) => e.name), ...[...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()].map((r) => r.name)];
+  const names = [...KIT_ENTRIES.map((e) => e.name), ...allKitRecipes().map((r) => r.name)];
   const searched = searchReference(guess, limit + 3)
     .filter((h) => h.kind === "function" || h.kind === "recipe")
     .map((h) => h.name);
@@ -705,6 +960,18 @@ function score(query: readonly string[], phrase: string, fields: readonly { read
   return total;
 }
 
+/**
+ * Two hits with the same score: the kit's own (recipes, examples, functions,
+ * commands) by name as before, then a model's add-on reads in code-point
+ * order, so their order is the same on every machine. Keeping the two groups
+ * apart keeps the order total and leaves the kit's own order unchanged.
+ */
+function tiedHitOrder(a: ReferenceHit, b: ReferenceHit): number {
+  const aRead = a.kind === "read";
+  if (aRead !== (b.kind === "read")) return aRead ? 1 : -1;
+  return aRead ? codePointOrder(a.name, b.name) : a.name.localeCompare(b.name);
+}
+
 /** What the reference has on a topic ("how do I make a rooftop unit"), best first: recipes, kit functions and commands. */
 export function searchReference(query: string, limit = 8): readonly ReferenceHit[] {
   const q = words(query);
@@ -712,7 +979,7 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
   const nsPrefix = namespacePrefixOf(query);
   if (q.length === 0 && !nsPrefix) return [];
   const hits: { hit: ReferenceHit; score: number }[] = [];
-  const recipes = [...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()];
+  const recipes = allKitRecipes();
   for (const r of recipes) {
     const s = score(q, phrase, [{ text: r.topics.join(" "), weight: 4 }, { text: r.task, weight: 4 }, { text: r.name, weight: 3 }, { text: r.summary, weight: 1 }]);
     if (s > 0) hits.push({ hit: { kind: "recipe", name: r.name, task: r.task, summary: r.summary, steps: r.steps, uses: r.uses, example: r.example }, score: s + 1 });
@@ -730,6 +997,12 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
     if (inNs) nsMatches += 1;
     const matched = matchedOptions(q, options);
     if (s > 0) hits.push({ hit: { kind: "function", name: e.name, summary: e.summary, signature: e.signature, example: e.example, ...(matched.length > 0 ? { options: matched } : {}) }, score: s });
+  }
+  for (const read of scriptAddOnReads()) {
+    const inNs = nsPrefix !== null && read.name.toLowerCase().startsWith(nsPrefix);
+    if (inNs) nsMatches += 1;
+    const s = score(q, phrase, [{ text: read.name, weight: 4 }, { text: read.label, weight: 3 }, { text: read.addOn, weight: 2 }]);
+    if (s || inNs) hits.push({ hit: read, score: s + (inNs ? 25 : 0) });
   }
   for (const c of scriptCommands()) {
     const fields = commandOptions(c);
@@ -750,7 +1023,7 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
   }
   const effectiveLimit = nsPrefix && nsMatches > limit ? nsMatches : limit;
   return hits
-    .sort((a, b) => b.score - a.score || a.hit.name.localeCompare(b.hit.name))
+    .sort((a, b) => b.score - a.score || tiedHitOrder(a.hit, b.hit))
     .slice(0, effectiveLimit)
     .map((h) => h.hit);
 }
@@ -2846,11 +3119,22 @@ export interface BidLevelingComparison {
   readonly scopeGaps: readonly { readonly system: string; readonly code: string; readonly stageId: string | null; readonly missingInSources: readonly string[] }[];
 }
 export interface PinnedCurrencyRate {
-  readonly fromCurrency: string; readonly toCurrency: string; readonly rate: number; readonly source?: string; readonly sourceRef?: string; readonly sourceDigest?: string; readonly asOfDate?: string;
+  readonly fromCurrency: string; readonly toCurrency: string; readonly rate: number;
+  readonly asOfDate: string; readonly sourceRef: string; readonly sourceDigest: string;
 }
 export interface PinnedCurrencyView {
-  readonly original: Money; readonly converted: Money; readonly rate: PinnedCurrencyRate;
+  readonly approvedNative: Money; readonly converted: Money; readonly fx: PinnedCurrencyRate; readonly viewDigest: string;
 }
+export interface CurrencyEvidenceReceipt {
+  readonly schema: "mutiny-currency-evidence/v1"; readonly scenario: string; readonly asOf: string;
+  readonly rounding: "half-away-from-zero" | "half-even";
+  readonly basis: { readonly id: string; readonly revision: string; readonly sha256: string };
+  readonly rate: { readonly from: string; readonly to: string; readonly targetPerSource: string; readonly effectiveDate: string; readonly publishedOn: string;
+    readonly source: { readonly id: string; readonly revision: string; readonly sha256: string } };
+  readonly lines: readonly { readonly id: string; readonly original: Money; readonly converted: Money }[];
+  readonly sha256: string;
+}
+
 export type SheetMatchReason = "linked_detail" | "viewport_plan" | "viewport_3d" | "viewport_section" | "direct_anchor";
 export interface SheetElementMatch {
   readonly sheetId: string; readonly sheetNumber: string; readonly sheetTitle: string;
@@ -3022,7 +3306,7 @@ export function referenceMarkdown(): string {
     "## Recipes",
     "",
   ];
-  for (const r of [...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()]) out.push(`### ${r.name}`, "", r.summary, "", ...r.steps.map((s, i) => `${i + 1}. ${s}`), "", `Uses: ${r.uses.map((u) => `\`${u}\``).join(", ")}`, "");
+  for (const r of allKitRecipes()) out.push(`### ${r.name}`, "", r.summary, "", ...r.steps.map((s, i) => `${i + 1}. ${s}`), "", `Uses: ${r.uses.map((u) => `\`${u}\``).join(", ")}`, "");
   out.push("## Kit functions", "");
   for (const e of KIT_ENTRIES) out.push(`### \`${e.name}\``, "", e.summary, "", "```ts", e.signature, "```", "", "```ts", e.example.trimEnd(), "```", "");
   out.push("## Commands (`ctx.edit`)", "");

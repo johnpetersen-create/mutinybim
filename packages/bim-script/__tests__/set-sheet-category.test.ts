@@ -29,7 +29,7 @@ function commit(model: ModelState, command: Command): ModelState {
 }
 
 describe("documents.setSheet category fields", () => {
-  it("changes one field and clears discipline, group, and sort order with null", async () => {
+  it("can change the ISO sheet size and clear discipline, group, and sort order with null", async () => {
     let model: ModelState = { modelId: "m-ss", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     let sheetId = "";
     const script = defineScript({
@@ -37,8 +37,8 @@ describe("documents.setSheet category fields", () => {
       reads: { kinds: ["sheet"] },
       parameters: {},
       run(ctx) {
-        sheetId = documents.sheet(ctx, { number: "E-101", name: "Power", discipline: "electrical", group: "Power", sortOrder: 10, id: "s-power" });
-        documents.setSheet(ctx, sheetId, { discipline: "mechanical" });
+        sheetId = documents.sheet(ctx, { number: "E-101", name: "Power", titleBlock: "iso_a4_mutinybim", discipline: "electrical", group: "Power", sortOrder: 10, id: "s-power" });
+        documents.setSheet(ctx, sheetId, { discipline: "mechanical", titleBlock: "iso_a1_mutinybim" });
         documents.setSheet(ctx, sheetId, { discipline: null, group: null, sortOrder: null });
       },
     });
@@ -46,7 +46,8 @@ describe("documents.setSheet category fields", () => {
     expect(out.kind).toBe("edits");
     if (out.kind !== "edits") throw new Error("expected edits");
     const commands = out.batches[0]?.commands ?? [];
-    expect(commands[1]).toMatchObject({ type: "set_sheet_properties", sheetId, discipline: "mechanical" });
+    expect(commands[0]).toMatchObject({ type: "create_sheet", titleBlock: "iso_a4_mutinybim" });
+    expect(commands[1]).toMatchObject({ type: "set_sheet_properties", sheetId, discipline: "mechanical", titleBlock: "iso_a1_mutinybim" });
     expect(commands[1]).not.toHaveProperty("number");
     expect(commands[1]).not.toHaveProperty("name");
     expect(commands[2]).toMatchObject({ type: "set_sheet_properties", sheetId, discipline: null, group: null, sortOrder: null });
@@ -54,6 +55,7 @@ describe("documents.setSheet category fields", () => {
     const sheet = model.elements[sheetId];
     expect(sheet?.kind).toBe("sheet");
     if (sheet?.kind !== "sheet") return;
+    expect(sheet.props?.titleBlock).toBe("iso_a1_mutinybim");
     expect(sheet.number).toBe("E-101");
     expect(sheet.title).toBe("Power");
     expect(sheet.props?.discipline).toBeUndefined();

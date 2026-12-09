@@ -1,6 +1,7 @@
 export type * from "./types";
 export { SCHEDULE_VARIES_TEXT } from "./types";
-export { openSchedule, buildRowSet, validateScheduleDefinition, scheduleProfile, ScheduleDefinitionError, type ScheduleSession, type ScheduleEngineContext, type ScheduleModel } from "./session";
+export { openSchedule, openScheduleWithFallback, buildRowSet, validateScheduleDefinition, scheduleProfile, ScheduleDefinitionError, type ScheduleSession, type ScheduleEngineContext, type ScheduleModel } from "./session";
+export { normalizeScheduleDefinitionV2, normalizeScheduleFilterOp } from "../definition";
 export { planFieldEdit, type CellEditPlan, type ScheduleCellEdit } from "./edit";
 export { applyRowPatch, scheduleChangeFromChangeset } from "./patch";
 export { formScheduleToV2, scheduleV1ToV2, V1_SCHEDULE_PROFILE_ID } from "./v1";

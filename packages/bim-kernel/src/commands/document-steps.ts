@@ -4,7 +4,7 @@ import { asElementId, type ModelState } from "../types";
 import { applyFormScheduleSteps, applyScheduleSteps, editableScheduleOf } from "../schedules/engine/steps";
 import { formScheduleSchema } from "../schedules/forms/types";
 import { textReplaceOpsSchema } from "../annotation/text-patch";
-import { executeViewCommand, scheduleV2Schema } from "./views";
+import { executeViewCommand, scheduleV2ObjectSchema, scheduleV2Schema } from "./views";
 import { peerReads } from "../elements/feature";
 import { SCHEDULE_COLUMN_MAX_MM, SCHEDULE_COLUMN_MIN_MM } from "../schedules/view";
 
@@ -38,10 +38,10 @@ const columnId = z.string().trim().min(1).max(80);
 const position = z.number().int().min(0).max(200);
 
 /** The stored shapes a step carries, taken from the schedule a view stores. */
-export const scheduleColumnSchema = scheduleV2Schema.shape.columns.unwrap().element;
-export const scheduleFilterSchema = scheduleV2Schema.shape.filters.unwrap().element;
-export const scheduleSortSchema = scheduleV2Schema.shape.sort.unwrap().element;
-export const scheduleGroupSchema = scheduleV2Schema.shape.groups.unwrap().element;
+export const scheduleColumnSchema = scheduleV2ObjectSchema.shape.columns.unwrap().element;
+export const scheduleFilterSchema = scheduleV2ObjectSchema.shape.filters.unwrap().element;
+export const scheduleSortSchema = scheduleV2ObjectSchema.shape.sort.unwrap().element;
+export const scheduleGroupSchema = scheduleV2ObjectSchema.shape.groups.unwrap().element;
 
 const formNoteStepSchema = z
   .object({

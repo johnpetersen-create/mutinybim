@@ -58,6 +58,8 @@ export interface LocalHost extends BimToolHost {
   readonly caller: ResolveBimCaller;
   readonly runId: string;
   readonly library: BimToolHost["library"];
+  /** Releases resources owned by this host (such as the local script runner's temp bundle directory). */
+  dispose(): void;
 }
 
 export function createLocalHost(options: LocalHostOptions): LocalHost {
@@ -68,7 +70,8 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
   const models = localModelAccess(access);
   const library = new MemoryScriptLibrary(person);
   const kept = new MemoryScriptPreviewStore();
-  const runner = options.runner ?? new LocalScriptRunner({ repoRoot: options.repoRoot, limits: RUNNER_CONTRACT });
+  const ownedRunner = options.runner ? null : new LocalScriptRunner({ repoRoot: options.repoRoot, limits: RUNNER_CONTRACT });
+  const runner = options.runner ?? ownedRunner!;
   const scriptsOff = options.scripts === false;
   const allowPrivateNotes = options.includePrivateNotes === true;
   const runnerHost: ScriptRunnerHost = {
@@ -98,6 +101,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     renderImages: (_extra, _args, model, requests) => renderScriptRequests(model, requests),
     exportFiles: localScriptFileExporter(options.exportsDir),
     branches: options.branches ?? sessionBranchActions(activeBranches),
+    dispose: () => ownedRunner?.dispose(),
     ...(allowPrivateNotes
       ? {
           includePrivateNotes: () => true,

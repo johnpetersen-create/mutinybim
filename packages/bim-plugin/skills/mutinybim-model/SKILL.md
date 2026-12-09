@@ -69,9 +69,9 @@ blames.
 
 Units: distances, offsets and elevations in feet; duct sizes and paper
 positions in inches; airflow in CFM; pipe by nominal inches plus material.
-Kernel commands inside `bim_preview_views_sheets_edit` are millimetres
-unless you use the standalone tools' names (`crop_min_ft`, `cut_height_ft`,
-`center_in`, top-level `level`…), which are converted.
+Author views, schedules, sheets, viewports, notes, and spaces through
+`bim_run_script` (`@permitzip/bim-script` — `documents.*`, `building.*`);
+keep this pack for host-step tools (PDF printing, issue sets, linked models).
 
 Levels: every level input (`level`, `level_id`, area `level` on reads and
 edits, lint, schedules, views, `bim_update_level`) takes the level's id or its
@@ -105,14 +105,14 @@ so renaming the level carries them along.
 | `bim_lint_check` (no approval) | Every finding on the model, a `level`, or around `ids`, with the ruleset and tolerance used; `include_linked`, `include_accepted`; 25 a page (`offset`). The only basis for saying something is clash-free. With linked models, read `linked_coverage`: `complete` (every linked model checked), `none` (the project links none), `indexing` / `incomplete` (status `partial`, "linked coverage INCOMPLETE: N of M"): clashes with linked models are missing, so re-run in a minute and never call it clash-free until `complete` |
 | `bim_status_snapshot` (no approval) | End of a batch: counts, open findings by rule, this thread's last edits, up to 3 small pictures (the last-edited plan, sheet, a 3D view, or the `views` / `sheets` you name). Look at them and say what you see. Findings carry the same `linked_coverage`; the `lint` block on a saved edit never waits for linked models, so the first edits of a session may say they are still being indexed |
 
-### Previews and the views/sheets apply
+### Previews
 
 | Tool | Covers |
 | --- | --- |
 | `bim_preview_part_edit` | `bim_place_part`, `bim_move_elements`, `bim_rotate_elements`, `bim_copy_elements`, `bim_delete_elements`, `bim_set_parameters`, and from packs `bim_create_level`, `bim_save_part_definition` and `bim_set_element` |
 | `bim_preview_route_edit` | Every duct and pipe edit in `mutinybim-ducts-pipes`: `bim_route_run`, `bim_connect_runs`, `bim_disconnect_run`, `bim_resize_run`, `bim_slide_branch`, `bim_swap_fitting`, `bim_offset_run`, `bim_change_elevation`, `bim_set_system_design`, `bim_set_slope`, `bim_place_pipe_accessory`, `bim_split_run`, `bim_resize_stretch`, `bim_drag_run`, `bim_set_duct_insulation`; also `bim_set_fitting_coefficient_override` (in `mutinybim-calcs`) |
-| `bim_preview_views_sheets_edit` | Any views/sheets command (create / rename / duplicate / delete view, set view properties or crop, sheets and title blocks incl. `revisions`, viewports, drawing items: line, rect, cloud, dimension, and notes: `create_text_note`, `edit_text_note`, `resize_text_note`, `move_text_note`, `delete_text_note`), **or a `batch_documents` of up to 500 of them** (all or nothing, one approval). Also, one at a time: live sheet blocks (`add_field_block`, `edit_field_block`) and spaces, zones and underlays (`create_space`, `edit_space`, `delete_spaces`, `make_spaces_from_rooms`, `create_zone`, `edit_zone`, `delete_zones`, `place_underlay`, `calibrate_underlay`, `edit_underlay`, `delete_underlays`), loads, and questions (`add_question`, `answer_question`, `set_question_status`, `edit_question`, `delete_questions`). Returns a `preview_token`; save exactly that change with `bim_apply_views_sheets_edit`. Lengths in mm, paper positions and note widths / text heights in paper mm |
-| `bim_apply_views_sheets_edit` (approval) | Save exactly the change `bim_preview_views_sheets_edit` returned: same `command`, its `base_revision` and `preview_token`. A different command or revision is refused before anything is sent; a retry never saves twice. This is how a whole batch of sheets, viewports or annotation edits saves in one approval |
+
+For views, schedules (`documents.schedule`), sheets, viewports, annotations, spaces, zones, and loads, prefer the core script tools (`bim_run_script` + `bim_apply_output`, see the `mutinybim` skill) instead of legacy views/sheets preview/apply calls.
 
 ### Parts, any discipline (each needs approval)
 

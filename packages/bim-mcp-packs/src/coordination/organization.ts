@@ -12,6 +12,7 @@ import {
   groupIdOf,
   isOrganizationCommand,
   isOrganized,
+  modelSetupHostPacks,
   organizationOf,
   phaseDemolishedOf,
   viewPhaseFilterId,
@@ -304,7 +305,12 @@ export function registerBimOrganizationTools(server: McpServer, caller: ResolveB
         if (args.addon !== undefined) {
           const ref = args.addon.id.trim().toLowerCase();
           const pack = installedPacks().find((p) => p.manifest.id === args.addon?.id || p.manifest.name.trim().toLowerCase() === ref);
-          if (!pack) return `No add-on "${args.addon.id}" is installed here. Installed: ${installedPacks().map((p) => `${p.manifest.name} (${p.manifest.id})`).join(", ") || "none"}.`;
+          if (!pack) {
+            // An opt-in add-on (#447) is on the server for models that pin it, never on the installed list this switch reads.
+            const pinOnly = modelSetupHostPacks()?.find((p) => p.manifest.id === args.addon?.id || p.manifest.name.trim().toLowerCase() === ref);
+            if (pinOnly) return `${pinOnly.manifest.id} ${pinOnly.manifest.version} is on this server for models that pin it, and this switch turns on installed add-ons only. Pin that version in the model's settings (settings.packs) to use it.`;
+            return `No add-on "${args.addon.id}" is installed here. Installed: ${installedPacks().map((p) => `${p.manifest.name} (${p.manifest.id})`).join(", ") || "none"}.`;
+          }
           return { type: "set_model_addon", packId: pack.manifest.id, version: pack.manifest.version, on: args.addon.on };
         }
         if (args.group !== undefined) {
