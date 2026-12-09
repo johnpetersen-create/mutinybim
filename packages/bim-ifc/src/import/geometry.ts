@@ -246,8 +246,14 @@ export class GeometryReader {
       }
       case "IFCBOOLEANCLIPPINGRESULT":
       case "IFCBOOLEANRESULT": {
-        this.item(e.args[1] ?? { kind: "null" }, frame, out, depth + 1);
-        out.unread ??= "cut by another shape";
+        const first: ShapeReading = { extrusions: [], points: [], unread: null };
+        this.item(e.args[1] ?? { kind: "null" }, frame, first, depth + 1);
+        out.extrusions.push(...first.extrusions);
+        out.points.push(...first.points);
+        if (first.holed) out.holed = true;
+        if (first.unread) out.unread ??= first.unread;
+        // Revit often writes a cut whose plane lies on the wall's face: it removes nothing, so the wall reads as uncut.
+        if (!this.removesNothing(e, frame, first)) out.unread ??= "cut by another shape";
         return;
       }
       case "IFCMAPPEDITEM": {
@@ -288,6 +294,26 @@ export class GeometryReader {
       default:
         out.unread ??= `a ${e.type.replace(/^IFC/, "").toLowerCase()} shape`;
     }
+  }
+
+  /**
+   * A DIFFERENCE with a half-space that leaves every corner of the first solid on the kept side (within 1 mm).
+   * Bounded half-spaces are tested as their whole plane: if the plane misses the solid, the bounded part does too.
+   * Only exact corners count: extrusions of a polyline or rectangle, nothing curved or approximated.
+   */
+  private removesNothing(e: ReadEntity, frame: Frame, first: ShapeReading): boolean {
+    if (e.args[0]?.kind !== "enum" || e.args[0].value !== "DIFFERENCE") return false;
+    if (first.unread || first.extrusions.length === 0 || first.extrusions.some((x) => x.circle)) return false;
+    const cut = this.entity(e.args[2]);
+    if (!cut || !["IFCHALFSPACESOLID", "IFCPOLYGONALBOUNDEDHALFSPACE", "IFCBOXEDHALFSPACE"].includes(cut.type)) return false;
+    const plane = this.entity(cut.args[0]);
+    if (plane?.type !== "IFCPLANE") return false;
+    const local = compose(frame, this.axis2(plane.args[0]));
+    const flag = cut.args[1];
+    if (flag?.kind !== "enum" || (flag.value !== "T" && flag.value !== "F")) return false;
+    // AgreementFlag TRUE: the plane's normal points away from the half-space's material, the part that is removed.
+    const removedSide = flag.value === "T" ? -1 : 1;
+    return first.points.every((p) => removedSide * dot(local.z, add(p, mul(local.o, -1))) <= 1);
   }
 
   private brepPoints(shellRef: StepToken | undefined, frame: Frame, out: ShapeReading): void {
