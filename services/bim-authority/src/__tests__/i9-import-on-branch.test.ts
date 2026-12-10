@@ -221,12 +221,8 @@ it.each([
   if (result.status !== "done") throw new Error("no proposal");
   const row = result.report.objectEvidence?.rows.find((item) => item.sourceId === openingGuid);
   expect((await host.main.store.head()).revision).toBe(starting.revision);
-  if (variant === "no-host") {
-    expect(row).toMatchObject({ outcome: "linked", reason: "the file doesn't say which wall it is in" });
-    expect(row).not.toHaveProperty("fieldChecks");
-    expect(row).not.toHaveProperty("openingGeometryChecks");
-    return;
-  }
+  // With no fill link the door still converts, in the wall it sits inside (#859); the receipt says the file named no host.
+  const hostUnread = variant === "ambiguous" || variant === "no-host";
   if (row?.outcome !== "converted") throw new Error("expected a converted opening");
   const mm = (value: number) => ({ kind: "length", unit: "mm", value });
   const guid = { kind: "global-id", value: wallGuid };
@@ -237,7 +233,7 @@ it.each([
   if (wall?.outcome !== "converted") throw new Error("expected a converted wall");
   expect(onBranch).toHaveProperty("hostId", wall.elementId);
   expect(row.fieldChecks).toEqual([
-    expect.objectContaining({ label: "Host wall", outcome: variant === "ambiguous" ? "unread" : "preserved", sourceValue: variant === "ambiguous" ? null : guid, branchValue: guid }),
+    expect.objectContaining({ label: "Host wall", outcome: hostUnread ? "unread" : "preserved", sourceValue: hostUnread ? null : guid, branchValue: guid }),
     expect.objectContaining({ label: "Plan centre X", outcome: variant === "unread-placement" ? "unread" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(expected.x), branchValue: mm(expected.x) }),
     expect.objectContaining({ label: "Plan centre Y", outcome: variant === "unread-placement" ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
   ]);

@@ -31,6 +31,7 @@ import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
+import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
 import { holedPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightPieceAxis, straightSweep, verticalPrism } from "./shape";
 import { OUTLINE_WITH_HOLES, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
@@ -386,12 +387,16 @@ const opening: ImportRuleDef = {
   label: "Doors and windows in converted walls",
   forKinds: ["opening"],
   order: 20,
-  convert(p, ctx) {
-    const level = needLevel(ctx, p);
+  convert(product, ctx) {
+    const level = needLevel(ctx, product);
     if (typeof level === "string") return fail(level);
-    if (!p.hostId) return fail("the file doesn't say which wall it is in");
+    // A door or window the file doesn't link to a wall goes in the one wall it sits inside (`host-from-shape.ts`).
+    const found = product.hostId ? null : ctx.hostFromShape?.(product);
+    if (found && "reason" in found) return fail(found.reason);
+    const p = found ? { ...product, hostId: found.sourceId } : product;
+    if (!p.hostId) return fail(NO_HOST_IN_FILE);
     const host = ctx.converted(p.hostId);
-    if (!host || host.kind !== "wall") return fail("the wall it is in stays on the linked model");
+    if (!host || host.kind !== "wall") return fail(LINKED_HOST);
     const openingType = ctx.fields.openingType;
     if (typeof openingType !== "string") return fail(`${ctx.cls.label} doesn't say what kind of opening it is`);
     const b = p.geometry.bounds;
