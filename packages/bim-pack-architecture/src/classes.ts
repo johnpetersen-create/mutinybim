@@ -14,7 +14,7 @@ export const ARCHITECTURE_CLASSES: readonly PackClass[] = [
   { id: "arch.door", label: "Doors", discipline: "architecture", ifc: { entity: "IfcDoor", typeEntity: "IfcDoorType" }, recognize: { elementKinds: ["opening"], where: [{ path: "openingType", op: "equals", value: "door" }] } },
   { id: "arch.window", label: "Windows", discipline: "architecture", ifc: { entity: "IfcWindow", typeEntity: "IfcWindowType" }, recognize: { elementKinds: ["opening"], where: [{ path: "openingType", op: "equals", value: "window" }] } },
   { id: "arch.room", label: "Rooms", discipline: "architecture", ifc: { entity: "IfcSpace", predefinedType: "INTERNAL" }, recognize: { elementKinds: ["room"] } },
-  { id: "arch.component", label: "Components", discipline: "architecture", ifc: { entity: "IfcFurnishingElement" }, recognize: { elementKinds: ["component"] } },
+  { id: "arch.component", label: "Components", discipline: "architecture", ifc: { entity: "IfcFurnishingElement", import: { rule: "kernel.component", options: { category: "furniture" } } }, recognize: { elementKinds: ["component"] } },
   {
     id: "arch.ceiling",
     label: "Ceilings",
