@@ -72,6 +72,11 @@ export interface ImportRuleContext {
    * (`host-from-shape.ts`), or why there is none. Absent: hosts are only read from the file.
    */
   hostFromShape?(product: ImportProduct): HostFromShape;
+  /**
+   * The doors and windows in a wall: those the file links to it, and those the file links to no wall that sit inside
+   * it. Absent: none are known.
+   */
+  openingsIn?(wall: ImportProduct): readonly ImportProduct[];
 }
 
 /** What a rule that converts a group is given: the class the group resolved to, and the plan so far. */

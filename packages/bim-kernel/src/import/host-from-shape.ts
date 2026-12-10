@@ -26,7 +26,8 @@ const MAX_CELLS = 400;
 export const NO_HOST_IN_FILE = "the file doesn't say which wall it is in";
 export const LINKED_HOST = "the wall it is in stays on the linked model";
 
-export type HostFromShape = { readonly sourceId: string; readonly wall: Wall } | { readonly reason: string };
+/** The wall a door or window is in, or why none: `linked` names the one wall it is in when that wall stays linked. */
+export type HostFromShape = { readonly sourceId: string; readonly wall: Wall } | { readonly reason: string; readonly linked?: string };
 
 interface WallEntry {
   readonly product: ImportProduct;
@@ -93,7 +94,8 @@ export function hostFinder(
     if (holds.length === 0) return none;
     if (holds.length > 1) return { reason: `${NO_HOST_IN_FILE}, and it is inside ${holds.length} walls, so which one isn't clear` };
     const [one] = holds;
-    return one?.wall ? { sourceId: one.sourceId, wall: one.wall } : { reason: LINKED_HOST };
+    if (!one) return none;
+    return one.wall ? { sourceId: one.sourceId, wall: one.wall } : { reason: LINKED_HOST, linked: one.sourceId };
   };
 }
 

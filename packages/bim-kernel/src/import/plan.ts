@@ -306,6 +306,22 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   // Doors and windows the file doesn't link to a wall are put in the one wall they sit inside; counted for the report.
   const hostOf = hostFinder(chosen.flatMap((c) => (c.choice.rule.forKinds?.includes("wall") ? [c.product] : [])), levelFor, convertedRecord);
   const hostedByShape = new Set<string>();
+  // The doors and windows in each wall, by the file's link or else by where they are: a wall written as pieces
+  // converts only when its gaps are these (`kernel.wall`). Read once, before any wall converts.
+  let inWall: Map<string, ImportProduct[]> | null = null;
+  const openingsIn = (w: ImportProduct): readonly ImportProduct[] => {
+    if (!inWall) {
+      const found = new Map<string, ImportProduct[]>();
+      for (const { product, choice } of chosen) {
+        if (!choice.rule.forKinds?.includes("opening")) continue;
+        const at = product.hostId ? null : hostOf(product);
+        const host = product.hostId ?? (at && ("wall" in at ? at.sourceId : at.linked));
+        if (host) found.set(host, [...(found.get(host) ?? []), product]);
+      }
+      inWall = found;
+    }
+    return inWall.get(w.sourceId) ?? [];
+  };
   const hostFromShape = (p: ImportProduct) => {
     const found = hostOf(p);
     if ("wall" in found) hostedByShape.add(p.sourceId);
@@ -339,6 +355,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       provenance: (p) => ({ ifcGlobalId: p.sourceId, source: source.id }),
       note,
       hostFromShape,
+      openingsIn,
     };
     let result;
     try {

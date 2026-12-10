@@ -288,3 +288,71 @@ function dedupe(points: readonly Vec2[]): Vec2[] {
 export function roundPlan(p: Vec2): Vec2 {
   return { x: Math.round(p.x * 10) / 10 + 0, y: Math.round(p.y * 10) / 10 + 0 };
 }
+/** Pieces of a wall count as on one line, of one thickness and of one height, to this, mm. */
+const PIECE_RUN_MM = 0.5;
+
+export interface PieceRun {
+  /** The line through the pieces' middle, from the first piece's outer end to the last's. */
+  readonly start: Vec2;
+  readonly end: Vec2;
+  readonly thickness: number;
+  /** Bottom and top heights, mm. */
+  readonly bottom: number;
+  readonly top: number;
+  /** The gaps between the pieces, each as its two ends' distances from `start`, mm, in order. */
+  readonly gaps: readonly (readonly [number, number])[];
+}
+
+/**
+ * The solid as two or more upright rectangular pieces on one line, of one thickness and one height, with a gap
+ * between each piece and the next, or null. Some exporters write a wall with doors this way: a piece on each side
+ * of each door and a full-height gap where the door goes. The line is the longest piece's (a short stub beside a
+ * door can be shorter than it is thick); every piece's sides must lie on the longest one's.
+ */
+export function pieceRun(geometry: ImportGeometry): PieceRun | null {
+  if (geometry.unread || geometry.extrusions.length < 2) return null;
+  const pieces: { prism: VerticalPrism; corners: Vec2[]; axis: PlanAxis }[] = [];
+  for (const e of geometry.extrusions) {
+    const prism = prismOf(e);
+    const corners = prism ? withoutPointsOnEdges(prism.outline) : null;
+    const axis = corners ? rectangleAxis(corners) : null;
+    if (!prism || !corners || !axis) return null;
+    pieces.push({ prism, corners, axis });
+  }
+  const length = (a: PlanAxis): number => Math.hypot(a.end.x - a.start.x, a.end.y - a.start.y);
+  const longest = pieces.reduce((a, b) => (length(b.axis) > length(a.axis) ? b : a));
+  const l = length(longest.axis);
+  if (!(l > 0)) return null;
+  const ux = (longest.axis.end.x - longest.axis.start.x) / l;
+  const uy = (longest.axis.end.y - longest.axis.start.y) / l;
+  const o = longest.axis.start;
+  const along = (q: Vec2): number => (q.x - o.x) * ux + (q.y - o.y) * uy;
+  const across = (q: Vec2): number => -(q.x - o.x) * uy + (q.y - o.y) * ux;
+  const half = longest.axis.thickness / 2;
+  const spans: [number, number][] = [];
+  for (const { prism, corners } of pieces) {
+    if (Math.abs(prism.bottom - longest.prism.bottom) > PIECE_RUN_MM || Math.abs(prism.top - longest.prism.top) > PIECE_RUN_MM) return null;
+    const side = corners.map(across);
+    if (Math.abs(Math.min(...side) + half) > PIECE_RUN_MM || Math.abs(Math.max(...side) - half) > PIECE_RUN_MM) return null;
+    const ts = corners.map(along);
+    spans.push([Math.min(...ts), Math.max(...ts)]);
+  }
+  spans.sort((p, q) => p[0] - q[0]);
+  const t0 = (spans[0] as [number, number])[0];
+  const gaps: [number, number][] = [];
+  for (let i = 1; i < spans.length; i++) {
+    const g0 = (spans[i - 1] as [number, number])[1];
+    const g1 = (spans[i] as [number, number])[0];
+    if (g1 - g0 < PIECE_RUN_MM) return null;
+    gaps.push([g0 - t0, g1 - t0]);
+  }
+  const t1 = (spans[spans.length - 1] as [number, number])[1];
+  return {
+    start: { x: o.x + ux * t0, y: o.y + uy * t0 },
+    end: { x: o.x + ux * t1, y: o.y + uy * t1 },
+    thickness: longest.axis.thickness,
+    bottom: longest.prism.bottom,
+    top: longest.prism.top,
+    gaps,
+  };
+}

@@ -350,9 +350,10 @@ export class GeometryReader {
   }
 
   /**
-   * A closed shell that is one footprint pushed straight up, as that extrusion: every corner at its bottom or its top
-   * (within 0.5 mm), every face either flat at one of those heights or upright with the same width at its foot as at
-   * its head, and the upright faces' feet closing round one outline, with every corner of the flat faces on it. Else,
+   * A closed shell that is one footprint pushed straight up, as that extrusion: every face either flat at its bottom
+   * or its top (within 0.5 mm) or an upright rectangle, the upright faces on one side of it reaching from its bottom
+   * to its top between them (ArchiCAD splits a face where a door's floor meets it), and the upright faces' feet
+   * closing round one outline, with every corner of the flat faces on it. Else,
    * in words, why not (for reports and research only: the shape stays "a mesh").
    */
   meshPrism(shellRef: StepToken | undefined, frame: Frame): ImportExtrusion | string {
@@ -382,20 +383,20 @@ export class GeometryReader {
     }
     if (!(zMax - zMin > 1)) return "flat";
     const atTop = (z: number): boolean | null => (Math.abs(z - zMin) <= MESH_PRISM_MM ? false : Math.abs(z - zMax) <= MESH_PRISM_MM ? true : null);
-    const sides: [ImportPoint, ImportPoint][] = [];
+    const parts: { a: ImportPoint; b: ImportPoint; lo: number; hi: number }[] = [];
     const capPoints: ImportPoint[] = [];
     let bottoms = 0;
     let tops = 0;
     for (const pts of faces) {
       const up = pts.map((p) => atTop(p.z));
-      if (up.includes(null)) return "corners between its bottom and its top";
-      if (up.every((t) => t === up[0])) {
+      if (!up.includes(null) && up.every((t) => t === up[0])) {
         if (up[0]) tops += 1;
         else bottoms += 1;
         capPoints.push(...pts);
         continue;
       }
-      // An upright face: its corners on one line in plan, as wide at its head as at its foot.
+      // An upright face: an upright rectangle, its corners on one line in plan. ArchiCAD splits an end face where a
+      // door's floor meets it, so a face may cover only part of the height; the parts must add up to the whole.
       const far = (from: ImportPoint): ImportPoint => pts.reduce((best, p) => (Math.hypot(p.x - from.x, p.y - from.y) > Math.hypot(best.x - from.x, best.y - from.y) ? p : best), from);
       const b = far(pts[0] as ImportPoint);
       const a = far(b);
@@ -403,24 +404,49 @@ export class GeometryReader {
       if (l < MESH_PRISM_MM) return "a side face that isn't upright";
       const ux = (b.x - a.x) / l;
       const uy = (b.y - a.y) / l;
+      const lo = Math.min(...pts.map((p) => p.z));
+      const hi = Math.max(...pts.map((p) => p.z));
+      if (!(hi - lo > MESH_PRISM_MM)) return "a flat face between its bottom and its top";
       const span = [[Infinity, -Infinity], [Infinity, -Infinity]] as [number, number][];
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i] as ImportPoint;
+      for (const p of pts) {
         if (Math.abs((p.x - a.x) * uy - (p.y - a.y) * ux) > MESH_PRISM_MM) return "a side face that isn't upright";
-        const s = span[up[i] ? 1 : 0] as [number, number];
         const t = (p.x - a.x) * ux + (p.y - a.y) * uy;
-        s[0] = Math.min(s[0], t);
-        s[1] = Math.max(s[1], t);
+        const atLo = Math.abs(p.z - lo) <= MESH_PRISM_MM;
+        const atHi = Math.abs(p.z - hi) <= MESH_PRISM_MM;
+        if (!atLo && !atHi && Math.abs(t) > MESH_PRISM_MM && Math.abs(t - l) > MESH_PRISM_MM) return "corners between its bottom and its top";
+        if (atLo || atHi) {
+          const s = span[atHi ? 1 : 0] as [number, number];
+          s[0] = Math.min(s[0], t);
+          s[1] = Math.max(s[1], t);
+        }
       }
       const [foot, head] = span as [[number, number], [number, number]];
       if (Math.abs(foot[0] - head[0]) > MESH_PRISM_MM || Math.abs(foot[1] - head[1]) > MESH_PRISM_MM) return "a side face wider at its head than at its foot, or narrower";
       if (foot[1] - foot[0] < MESH_PRISM_MM) continue;
       const at = (t: number): ImportPoint => ({ x: a.x + ux * t, y: a.y + uy * t, z: zMin });
-      sides.push([at(foot[0]), at(foot[1])]);
+      parts.push({ a: at(foot[0]), b: at(foot[1]), lo, hi });
+    }
+    const same = (p: ImportPoint, q: ImportPoint): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= MESH_PRISM_MM;
+    // Parts of one upright side, put together: they must reach from the bottom to the top with no gap.
+    const sides: [ImportPoint, ImportPoint][] = [];
+    while (parts.length > 0) {
+      const one = parts.pop() as (typeof parts)[number];
+      const group = [one];
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const q = parts[i] as (typeof parts)[number];
+        if ((same(q.a, one.a) && same(q.b, one.b)) || (same(q.a, one.b) && same(q.b, one.a))) group.push(...parts.splice(i, 1));
+      }
+      group.sort((x, y) => x.lo - y.lo);
+      let reach = zMin;
+      for (const g of group) {
+        if (g.lo > reach + MESH_PRISM_MM) return "corners between its bottom and its top";
+        reach = Math.max(reach, g.hi);
+      }
+      if (reach < zMax - MESH_PRISM_MM) return "corners between its bottom and its top";
+      sides.push([one.a, one.b]);
     }
     if (bottoms === 0 || tops === 0) return "no flat bottom or top";
     // The feet of the upright faces, end to end round one outline.
-    const same = (p: ImportPoint, q: ImportPoint): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= MESH_PRISM_MM;
     const first = sides.pop();
     if (!first) return "no upright sides";
     const outline: ImportPoint[] = [first[0]];
