@@ -1009,8 +1009,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       continue;
     }
     const frame = world(placementRef);
-    // A wall drawn as a brep that is a straight upright prism reads as that prism.
-    const readOpts = { meshPrisms: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall") };
+    // A wall drawn as a brep that is a straight upright prism reads as that prism; a beam, as a prism along its length.
+    const readOpts = {
+      meshPrisms: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall"),
+      meshPrismsAlong: entity === "IfcBeam" || entity === "IfcBeamStandardCase" || general.includes("IfcBeam"),
+    };
     const shape = geo.readShape(e.args[6], frame, readOpts);
     if (shape.extrusions.length === 0 && shape.points.length === 0 && type) {
       // No shape of its own: its type's representation maps, placed at the product.

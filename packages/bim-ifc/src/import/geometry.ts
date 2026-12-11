@@ -5,8 +5,9 @@ import type { ReadEntity, StepFile, StepToken } from "../read";
  * Placements and the solids the importer reads exactly (round 9 I9): local
  * placements, extruded area solids of rectangle, circle and polyline
  * profiles (and the bounding rectangle of a standard steel section), mapped
- * items, bounding boxes, the bounds of meshes, and a wall's brep that is an
- * upright prism (as that extrusion). Everything else is
+ * items, bounding boxes, the bounds of meshes, a wall's brep that is an
+ * upright prism and a beam's brep that is a prism along its length (as that
+ * extrusion). Everything else is
  * reported in words and kept on the linked model.
  */
 
@@ -17,6 +18,11 @@ export interface ReadShapeOptions {
    * a brep beam or a lying member is upright too, and reading it as a vertical prism would turn it on its end.
    */
   readonly meshPrisms?: boolean;
+  /**
+   * Read a faceted brep that is one section pushed straight along its longest edge as that extrusion (see
+   * `meshPrismAlong`). For beams: a beam's length is its longest edge, whichever way it lies.
+   */
+  readonly meshPrismsAlong?: boolean;
 }
 
 /** Corners at the same height, or on the same upright face, to this, mm. */
@@ -303,7 +309,7 @@ export class GeometryReader {
       }
       case "IFCFACETEDBREP": {
         // ArchiCAD writes many walls as a brep (its "elements with junctions" export): one that is a straight upright prism reads as one.
-        const prism = opts.meshPrisms ? this.meshPrism(e.args[0], frame) : null;
+        const prism = opts.meshPrisms ? this.meshPrism(e.args[0], frame) : opts.meshPrismsAlong ? this.meshPrismAlong(e.args[0], frame) : null;
         if (prism && typeof prism !== "string") {
           out.extrusions.push(prism);
           for (const p of prism.base) out.points.push(p, add(p, prism.along));
@@ -445,6 +451,39 @@ export class GeometryReader {
     });
     if (!capPoints.every(onOutline)) return "a bottom or top with a corner inside its outline";
     return { base: outline, along: { x: 0, y: 0, z: zMax - zMin } };
+  }
+
+  /**
+   * A closed shell that is one section pushed straight along its longest edge, as that extrusion: `meshPrism` read
+   * with that edge as up, and the answer turned back. Else, in words, why not.
+   */
+  meshPrismAlong(shellRef: StepToken | undefined, frame: Frame): ImportExtrusion | string {
+    const shell = this.entity(shellRef);
+    const faceRefs = shell?.args[0]?.kind === "list" ? shell.args[0].items : [];
+    if (faceRefs.length > MESH_PRISM_MAX_FACES) return "too many faces";
+    let d: ImportPoint | null = null;
+    let longest = 0;
+    for (const f of faceRefs) {
+      const bounds = this.entity(f)?.args[0];
+      const loop = bounds?.kind === "list" ? this.entity(this.entity(bounds.items[0])?.args[0]) : undefined;
+      const pts = (loop?.args[0]?.kind === "list" ? loop.args[0].items : []).map((r) => this.point(r));
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        if (!a || !b) continue;
+        const v = rotate(frame, add(b, mul(a, -1)));
+        const l = Math.hypot(v.x, v.y, v.z);
+        if (l > longest) [longest, d] = [l, mul(v, 1 / l)];
+      }
+    }
+    if (!d) return "a face that couldn't be read";
+    // A turn that takes the longest edge to up: x level where it can be, y to make the set right-handed.
+    const x = norm(Math.hypot(d.x, d.y) > 1e-6 ? cross({ x: 0, y: 0, z: 1 }, d) : { x: 1, y: 0, z: 0 });
+    const turn: Frame = { o: { x: 0, y: 0, z: 0 }, x, y: cross(d, x), z: d };
+    const back: Frame = { o: turn.o, x: { x: x.x, y: turn.y.x, z: d.x }, y: { x: x.y, y: turn.y.y, z: d.y }, z: { x: x.z, y: turn.y.z, z: d.z } };
+    const prism = this.meshPrism(shellRef, compose(back, frame));
+    if (typeof prism === "string") return prism;
+    return { base: prism.base.map((p) => apply(turn, p)), along: rotate(turn, prism.along) };
   }
 
   private brepPoints(shellRef: StepToken | undefined, frame: Frame, out: ShapeReading): void {

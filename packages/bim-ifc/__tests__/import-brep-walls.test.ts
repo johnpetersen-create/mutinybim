@@ -4,7 +4,7 @@
  * A wall whose body is a faceted brep (ArchiCAD writes walls this way with "elements with junctions" exported as
  * BRep) converts like an extruded wall when the brep is one footprint pushed straight up: a box, or a piece whose
  * ends are cut at an angle, however its sides are split into faces. Any other brep wall stays linked as a mesh, and
- * a brep beam is read as before. Synthetic STEP only.
+ * a brep beam isn't read as an upright prism. Synthetic STEP only.
  *
  * Fails on main: every brep wall stayed linked as "its shape is a mesh", and the door in one with it.
  */
@@ -118,12 +118,12 @@ describe("a wall drawn as a faceted brep", () => {
     expect(linkedReasons(plan)).toEqual(["it isn't one straight, upright piece"]);
   });
 
-  it("a brep beam is read as before: a mesh, not stood on its end", () => {
+  it("a brep beam isn't stood on its end: it is read along its length (import-brep-beams.test.ts)", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     f.product("Level 1", "IFCBEAM", "Beam", [0, 0, 2600], f.body([brep(f, prismFaces([[0, -100], [4000, -100], [4000, 100], [0, 100]], 0, 400))], "Body", "Brep"), ".BEAM.");
     const plan = importIfc(f.text(), opts);
-    expect(plan.records.filter((r) => r.kind !== "level")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(["its shape is a mesh"]);
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(plan.records.filter((r) => r.kind !== "level")).toMatchObject([{ kind: "beam", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, placement: { startOffsetMm: 3000 } }]);
   });
 });

@@ -78,13 +78,14 @@ export interface StraightSweep {
 export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
   const [only, ...rest] = geometry.extrusions;
   if (!only || rest.length > 0 || geometry.unread) return null;
-  const centre = only.circle?.centre ?? centroid3(only.base);
-  const end = { x: centre.x + only.along.x, y: centre.y + only.along.y, z: centre.z + only.along.z };
   if (len(only.along) < 1) return null;
-  if (only.circle) return { start: centre, end, section: { shape: "round", diameter: only.circle.radius * 2 }, upright: true };
-  if (!only.rectangle) return null;
+  const sweep = (centre: ImportPoint) => ({ start: centre, end: { x: centre.x + only.along.x, y: centre.y + only.along.y, z: centre.z + only.along.z } });
+  if (only.circle) return { ...sweep(only.circle.centre), section: { shape: "round", diameter: only.circle.radius * 2 }, upright: true };
+  // A rectangle profile, or an outline that is one (a closed polyline, or the section of a brep read as a prism).
+  const corners = only.rectangle ? only.base : rectangleCorners(only.base);
+  if (!corners) return null;
   // Width across in plan, height up: the profile side closer to vertical is the height.
-  const [a, b, c] = only.base;
+  const [a, b, c] = corners;
   if (!a || !b || !c) return null;
   const side1 = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
   const side1Up = Math.abs(side1.z) / Math.max(len(side1), 1e-9);
@@ -93,7 +94,36 @@ export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
   const [width, height] = side1Up > 0.5 ? [l2, l1] : [l1, l2];
   // Within about half a degree of up (or of level, for the side across).
   const upright = side1Up > 0.99996 || side1Up < 0.009;
-  return { start: centre, end, section: { shape: "rect", width, height }, upright };
+  return { ...sweep(centroid3(corners)), section: { shape: "rect", width, height }, upright };
+}
+
+/**
+ * An outline's four corners when it is a rectangle, else null: repeated points (a closed polyline's last) and points
+ * on a straight edge dropped (within 0.5 mm), then four corners, square at the second, the fourth where the other
+ * three put it (within 0.5 mm), so opposite sides are equal and the four lie in one plane.
+ */
+function rectangleCorners(outline: readonly ImportPoint[]): readonly ImportPoint[] | null {
+  const pts = [...outline];
+  const sub = (p: ImportPoint, q: ImportPoint): ImportPoint => ({ x: p.x - q.x, y: p.y - q.y, z: p.z - q.z });
+  for (let i = 0; pts.length > 4 && i < pts.length; ) {
+    const p = pts[i] as ImportPoint;
+    const prev = pts[(i + pts.length - 1) % pts.length] as ImportPoint;
+    const next = pts[(i + 1) % pts.length] as ImportPoint;
+    const edge = sub(next, prev);
+    const l = len(edge);
+    const t = l < 1e-9 ? 0 : Math.max(0, Math.min(1, (sub(p, prev).x * edge.x + sub(p, prev).y * edge.y + sub(p, prev).z * edge.z) / (l * l)));
+    const off = len(sub(p, { x: prev.x + edge.x * t, y: prev.y + edge.y * t, z: prev.z + edge.z * t }));
+    if (len(sub(p, prev)) <= SAME_LENGTH_MM || off <= SAME_LENGTH_MM) {
+      pts.splice(i, 1);
+      i = 0;
+    } else i += 1;
+  }
+  const [a, b, c, d] = pts;
+  if (pts.length !== 4 || !a || !b || !c || !d) return null;
+  const ab = sub(a, b);
+  const cb = sub(c, b);
+  if (len(ab) < 1 || len(cb) < 1 || Math.abs(ab.x * cb.x + ab.y * cb.y + ab.z * cb.z) / (len(ab) * len(cb)) > SQUARE_COS) return null;
+  return len(sub(d, { x: a.x + cb.x, y: a.y + cb.y, z: a.z + cb.z })) <= SAME_LENGTH_MM ? pts : null;
 }
 
 export interface PlanAxis {
