@@ -18,6 +18,9 @@
  * on the first editor page (the default with BIM_DEV_MODEL, so browser tests
  * that only need the model don't pay for it), `off` serves no editor.
  *
+ * BIM_DEV_UNITS=metric (with BIM_DEV_MODEL=showcase): the Showcase opens as a
+ * metric model, so Properties and Selection read in millimetres and m².
+ *
  * BIM_DEV_AUTHORITY_URL (with BIM_DEV_SIGNIN_URL): the editor opens that model
  * server instead of the in-process one, signed in through the local sign-in
  * service (`docker compose up`; services/bim-authority/src/local-stack). `/demo-config.json` tells
@@ -105,7 +108,7 @@ if (optInAddOns.length) installOptInPacks(optInAddOns);
 
 const startingModel =
   process.env.BIM_DEV_MODEL === "showcase"
-    ? createShowcaseDemoModel("showcase-demo", { optIn: optInAddOns })
+    ? createShowcaseDemoModel("showcase-demo", { optIn: optInAddOns, ...(process.env.BIM_DEV_UNITS === "metric" ? { unitSystem: "metric" as const } : {}) })
     : process.env.BIM_DEV_MODEL === "arch-overhaul"
       ? createArchOverhaulDemoModel("arch-overhaul-demo")
       : process.env.BIM_DEV_MODEL === "electrical-plan"

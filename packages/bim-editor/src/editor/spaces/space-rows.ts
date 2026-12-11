@@ -1,11 +1,14 @@
 import {
+  areaText,
   derivedRegionsOfZone,
   elementsOfKind,
   fitsZonePurpose,
+  lengthText,
   outlineAreaMm2,
   pinnedUse,
   spaceBasis,
   spaceLabel,
+  unitSystemOf,
   zoneBoundsOf,
   zoneSpaceIds,
   zonesOfSpace,
@@ -14,6 +17,7 @@ import {
   type ModelState,
   type QuantityTotals,
   type Space,
+  type UnitSystem,
   type Zone,
   type ZonePurpose,
 } from '@permitzip/bim-kernel'
@@ -121,17 +125,18 @@ function markOf(model: ModelState, id: ElementId): string {
 /** What an outlined, derived or unknown zone covers, in words. Null for a spaces zone. */
 export function zoneBoundsLine(model: ModelState, zone: Zone): string | null {
   const b = zoneBoundsOf(zone)
+  const units = unitSystemOf(model)
   switch (b.kind) {
     case 'spaces':
       return null
     case 'outline':
-      return `Drawn outline, ${formatFt2((outlineAreaMm2(b.outline) / 1e6) * FT2_PER_M2)}`
+      return `Drawn outline, ${formatFt2((outlineAreaMm2(b.outline) / 1e6) * FT2_PER_M2, units)}`
     case 'derived': {
       const r = derivedRegionsOfZone(model, zone)
       if (!r || !r.ok) return r ? r.reason : null
       const first = r.regions[0]
-      const highFt = first ? Math.round(((first.topMm - first.bottomMm) / 304.8) * 10) / 10 : null
-      return `Follows ${markOf(model, b.hostId)}${highFt !== null ? `: up to ${highFt} ft above it` : ''}${first?.cite ? `, ${first.cite}` : ''}`
+      const high = !first ? null : units === 'metric' ? lengthText(first.topMm - first.bottomMm, units) : `${Math.round(((first.topMm - first.bottomMm) / 304.8) * 10) / 10} ft`
+      return `Follows ${markOf(model, b.hostId)}${high !== null ? `: up to ${high} above it` : ''}${first?.cite ? `, ${first.cite}` : ''}`
     }
     case 'unknown':
       return 'A kind of zone this version can’t show yet; it is kept as it is'
@@ -189,7 +194,9 @@ export function zoneServers(model: ModelState, purpose: ZonePurpose): { readonly
   return { fits: fits.sort(byLabel), others: others.sort(byLabel) }
 }
 
-export function formatFt2(v: number | null): string {
+/** An area given in ft² as a list prints it: `1,250 sq ft`, or `116.13 m²` in a metric model. */
+export function formatFt2(v: number | null, units: UnitSystem = 'imperial'): string {
+  if (v !== null && units === 'metric') return areaText((v / FT2_PER_M2) * 1e6, units)
   return v === null ? '—' : `${Math.round(v).toLocaleString('en-US')} sq ft`
 }
 

@@ -1,11 +1,11 @@
 'use client'
 
-import { editableLinePlacement, elementsOfKind, topLevelOf, type BimElement, type Command, type LinePlacement, type ModelState, type SurfaceBinding } from '@permitzip/bim-kernel'
+import { editableLinePlacement, elementsOfKind, topLevelOf, unitSystemOf, type UnitSystem, type BimElement, type Command, type LinePlacement, type ModelState, type SurfaceBinding } from '@permitzip/bim-kernel'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '../../ui/select'
-import { parseFeet } from '../parse-feet'
+import { parseFeet, parseLengthMm } from '../parse-feet'
 import { feetInches } from '../placement'
 import type { SubmitCommand } from '../views-sheets/types'
 
@@ -78,34 +78,43 @@ export function wallBaseCommand(model: ModelState, el: BimElement, choice: WallB
   return { type: 'set_element_placement', elementId: el.id, placement: { ...rest, startOffsetMm: offsetMm, endOffsetMm: offsetMm } }
 }
 
-/** A wall height as typed (10'-0", 9 ft 6 in, 108", 9.5), in mm; or why it doesn't read as one. */
-export function parseWallHeight(text: string): { readonly mm: number } | { readonly why: string } {
+/** A wall height as typed (10'-0", 9 ft 6 in, 108", 9.5; in a metric model 3000, 2.4 m), in mm; or why it doesn't read as one. */
+export function parseWallHeight(text: string, units: UnitSystem = 'imperial'): { readonly mm: number } | { readonly why: string } {
+  if (units === 'metric') {
+    const mm = parseLengthMm(text, units)
+    if (mm === null || mm <= 0) return { why: `"${text.trim()}" doesn't read as a height. Type millimetres or metres: 3000, 2.4 m.` }
+    return { mm: Math.round(mm * 10) / 10 }
+  }
   // 10'-0": the dash between feet and inches is how heights are written, not a minus.
   const ft = parseFeet(text.replace(/'\s*-\s*/, "' "))
   if (ft === null || ft <= 0) return { why: `"${text.trim()}" doesn't read as a height. Type feet and inches: 10'-0", 9 ft 6 in, 108".` }
   return { mm: Math.round(ft * FT_MM * 10) / 10 }
 }
 
-/** A typed offset in feet and inches as mm, or null. A leading minus is below; the dash between feet and inches is not. */
-function typedMm(text: string): number | null {
+/** A typed offset in feet and inches (millimetres in a metric model) as mm, or null. A leading minus is below; the dash between feet and inches is not. */
+function typedMm(text: string, units: UnitSystem): number | null {
+  if (units === 'metric') return parseLengthMm(text.trim(), units)
   const ft = parseFeet(text.trim().replace(/'\s*-\s*/, "' "))
   return ft === null ? null : ft * FT_MM
 }
 
 /** How tall a wall is, in words: one height, or the range a sloped or stepped top gives. */
-function tallWords(el: BimElement): string {
+function tallWords(el: BimElement, units: UnitSystem): string {
   if (el.kind !== 'wall') return ''
   const profile = el.bodyProfile
-  if (!profile || profile.length < 2) return `${feetInches(el.height)} tall`
+  if (!profile || profile.length < 2) return `${feetInches(el.height, units)} tall`
   const spans = profile.map((q) => q.topMm - q.baseMm)
-  return `${feetInches(Math.min(...spans))} to ${feetInches(Math.max(...spans))} tall`
+  return `${feetInches(Math.min(...spans), units)} to ${feetInches(Math.max(...spans), units)} tall`
 }
 
-const offsetWords = (mm: number | undefined, from: string): string => (mm ? `, ${feetInches(Math.abs(mm))} ${mm > 0 ? 'above' : 'below'} ${from}` : '')
+const offsetWords = (mm: number | undefined, from: string, units: UnitSystem): string => (mm ? `, ${feetInches(Math.abs(mm), units)} ${mm > 0 ? 'above' : 'below'} ${from}` : '')
 
-/** A feet-and-inches box that writes on Enter or when it loses focus; Esc puts back what is stored. */
-function LengthBox({ id, label, testId, mm, disabled, onCommit }: { readonly id: string; readonly label: string; readonly testId: string; readonly mm: number; readonly disabled: boolean; readonly onCommit: (text: string) => void }): ReactNode {
-  const shown = feetInches(mm)
+/** How to type an offset, in the model's units. */
+const offsetHint = (units: UnitSystem, example: string): string => (units === 'metric' ? 'Type millimetres, with a minus for below: -150, 0.3 m.' : `Type feet and inches, with a minus for below: ${example}.`)
+
+/** A length box in the model's units that writes on Enter or when it loses focus; Esc puts back what is stored. */
+function LengthBox({ id, label, testId, mm, units, disabled, onCommit }: { readonly id: string; readonly label: string; readonly testId: string; readonly mm: number; readonly units: UnitSystem; readonly disabled: boolean; readonly onCommit: (text: string) => void }): ReactNode {
+  const shown = feetInches(mm, units)
   const [text, setText] = useState(shown)
   const [synced, setSynced] = useState(shown)
   if (synced !== shown) {
@@ -137,6 +146,7 @@ function LengthBox({ id, label, testId, mm, disabled, onCommit }: { readonly id:
 
 export function WallTopField({ model, el, submit, editBlocked, notify, tiesStored = true, surfacesStored = true }: Props): ReactNode {
   const [why, setWhy] = useState<string | null>(null)
+  const units = unitSystemOf(model)
   const p = editableLinePlacement(el, model.elements)
   if (el.kind !== 'wall') return null
   const height = el.height
@@ -165,13 +175,13 @@ export function WallTopField({ model, el, submit, editBlocked, notify, tiesStore
     setWhy(null)
   }
   const commitHeight = (text: string) => {
-    const parsed = parseWallHeight(text)
+    const parsed = parseWallHeight(text, units)
     if ('why' in parsed) return setWhy(parsed.why)
     send({ heightMm: parsed.mm }, 'Set the wall height')
   }
   const commitOffset = (text: string) => {
-    const mm = typedMm(text)
-    if (mm === null) return setWhy(`"${text.trim()}" doesn't read as an offset. Type feet and inches, with a minus for below: -0'-6", 1 ft.`)
+    const mm = typedMm(text, units)
+    if (mm === null) return setWhy(`"${text.trim()}" doesn't read as an offset. ${offsetHint(units, `-0'-6", 1 ft`)}`)
     if (surface) send({ surface: surface.to, offsetMm: mm }, 'Set the wall top offset')
     else if (top) send({ topLevelId: top.id, offsetMm: mm }, 'Set the wall top offset')
   }
@@ -181,12 +191,12 @@ export function WallTopField({ model, el, submit, editBlocked, notify, tiesStore
     (!tiesStored && !top
       ? OLD_SERVER
       : surface
-        ? `Runs to ${surface.words}${offsetWords(offsetMm, 'it')}: ${tallWords(el)}. It follows ${surface.follows}.`
+        ? `Runs to ${surface.words}${offsetWords(offsetMm, 'it', units)}: ${tallWords(el, units)}. It follows ${surface.follows}.`
         : top
-          ? `Runs up to ${top.name}${offsetWords(offsetMm, top.name)}: ${tallWords(el)}. It follows ${top.name} and its own level when either moves.`
+          ? `Runs up to ${top.name}${offsetWords(offsetMm, top.name, units)}: ${tallWords(el, units)}. It follows ${top.name} and its own level when either moves.`
           : above.length > 0
-            ? `${tallWords(el)}, not tied to a level. Pick "Up to ${above[0]?.name ?? 'the level above'}" to make it follow that level${surfacesStored ? ', or run it to the slab above, a ceiling or a roof' : ''}.`
-            : `${tallWords(el)}. There is no level above this one to run up to.`) +
+            ? `${tallWords(el, units)}, not tied to a level. Pick "Up to ${above[0]?.name ?? 'the level above'}" to make it follow that level${surfacesStored ? ', or run it to the slab above, a ceiling or a roof' : ''}.`
+            : `${tallWords(el, units)}. There is no level above this one to run up to.`) +
       (!surfacesStored && !why && !blocked ? ` ${OLD_SURFACE_SERVER}` : '')
 
   return (
@@ -233,9 +243,9 @@ export function WallTopField({ model, el, submit, editBlocked, notify, tiesStore
           </SelectContent>
         </Select>
         {top || surface ? (
-          <LengthBox id="architecture-wall-top-offset" label="Top offset" testId="architecture-wall-top-offset" mm={offsetMm} disabled={blocked !== null} onCommit={commitOffset} />
+          <LengthBox id="architecture-wall-top-offset" label="Top offset" testId="architecture-wall-top-offset" mm={offsetMm} units={units} disabled={blocked !== null} onCommit={commitOffset} />
         ) : (
-          <LengthBox id="architecture-wall-height" label="Wall height" testId="architecture-wall-height" mm={height} disabled={blocked !== null} onCommit={commitHeight} />
+          <LengthBox id="architecture-wall-height" label="Wall height" testId="architecture-wall-height" mm={height} units={units} disabled={blocked !== null} onCommit={commitHeight} />
         )}
       </div>
       <FieldDescription data-testid="architecture-wall-top-words">{words}</FieldDescription>
@@ -245,6 +255,7 @@ export function WallTopField({ model, el, submit, editBlocked, notify, tiesStore
 
 export function WallBaseField({ model, el, submit, editBlocked, notify, surfacesStored = true }: Props): ReactNode {
   const [why, setWhy] = useState<string | null>(null)
+  const units = unitSystemOf(model)
   const p = editableLinePlacement(el, model.elements)
   if (el.kind !== 'wall') return null
   const level = p ? model.elements[p.levelId] : undefined
@@ -269,16 +280,16 @@ export function WallBaseField({ model, el, submit, editBlocked, notify, surfaces
     setWhy(null)
   }
   const commitOffset = (text: string) => {
-    const mm = typedMm(text)
-    if (mm === null) return setWhy(`"${text.trim()}" doesn't read as an offset. Type feet and inches, with a minus for below: 0'-6", -1 ft.`)
+    const mm = typedMm(text, units)
+    if (mm === null) return setWhy(`"${text.trim()}" doesn't read as an offset. ${offsetHint(units, `0'-6", -1 ft`)}`)
     send({ on: onFloor ? 'floor' : 'level', offsetMm: mm }, 'Set the wall base offset')
   }
   const words =
     why ??
     blocked ??
     (onFloor
-      ? `Stands on the top of the floor under it${offsetWords(offsetMm, 'it')}. It follows that floor.`
-      : `Stands on ${levelName}${offsetWords(offsetMm, levelName)}.${surfacesStored ? '' : ` ${OLD_SURFACE_SERVER}`}`)
+      ? `Stands on the top of the floor under it${offsetWords(offsetMm, 'it', units)}. It follows that floor.`
+      : `Stands on ${levelName}${offsetWords(offsetMm, levelName, units)}.${surfacesStored ? '' : ` ${OLD_SURFACE_SERVER}`}`)
 
   return (
     <Field data-testid="architecture-wall-base" data-base={onFloor ? 'floor' : 'level'}>
@@ -304,7 +315,7 @@ export function WallBaseField({ model, el, submit, editBlocked, notify, surfaces
             </SelectGroup>
           </SelectContent>
         </Select>
-        <LengthBox id="architecture-wall-base-offset" label="Base offset" testId="architecture-wall-base-offset" mm={offsetMm} disabled={blocked !== null} onCommit={commitOffset} />
+        <LengthBox id="architecture-wall-base-offset" label="Base offset" testId="architecture-wall-base-offset" mm={offsetMm} units={units} disabled={blocked !== null} onCommit={commitOffset} />
       </div>
       <FieldDescription data-testid="architecture-wall-base-words">{words}</FieldDescription>
     </Field>

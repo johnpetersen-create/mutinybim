@@ -73,7 +73,10 @@ describe("connect fixtures to the drain", () => {
   it("nothing can join: refused in words, nothing built", () => {
     const m = toiletRoom();
     expect(m.refused({ type: "connect_into", from: [{ elementId: "wc-1", port: "cw" }], into: "nearest", idPrefix: "ci" })).toMatch(/No run of the same system/);
-    expect(m.refused({ type: "connect_into", from: [{ elementId: "wc-1", port: "waste" }], into: "nope", idPrefix: "ci" })).toMatch(/There is no straight run nope/);
+    expect(m.refused({ type: "connect_into", from: [{ elementId: "wc-1", port: "waste" }], into: "nope", idPrefix: "ci" })).toMatch(/There is no run nope on the model/);
+    const missing = withUpgradePolicy(() => true, () => executeCommand(m.head, { type: "connect_into", from: [{ elementId: "wc-1", port: "waste" }], into: "nope", idPrefix: "ci" }));
+    // Refused as not found, by id: a script whose reads left the run out is told what to add (MutinyBench RJ-03).
+    expect(missing.ok ? null : { code: missing.error.code, ids: missing.error.elementIds }).toEqual({ code: "element_not_found", ids: ["nope"] });
   });
 
   it("a model server that doesn't read connect-into yet: refused in words, nothing built", () => {

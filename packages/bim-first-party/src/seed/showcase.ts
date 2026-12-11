@@ -21,6 +21,7 @@ import {
   takeoffScheduleDefinition,
   TILE_2FT_MM,
   TILE_4FT_MM,
+  unitSystemOf,
   withUpgradePolicy,
   type Command,
   type ModelState,
@@ -28,6 +29,7 @@ import {
   type Revision,
   type RunSize,
   type TagSpec,
+  type UnitSystem,
   type Vec2,
   type ViewElement,
 } from "@permitzip/bim-kernel";
@@ -475,13 +477,19 @@ const copper = (inches: number) => ({ shape: "pipe" as const, nominalMm: inches 
 const blackSteel = (inches: number) => ({ shape: "pipe" as const, nominalMm: inches * IN, material: "black_steel" as const });
 const castIron = (inches: number) => ({ shape: "pipe" as const, nominalMm: inches * IN, material: "cast_iron" as const });
 
-export function createShowcaseDemoModel(modelId = "showcase-demo", options: { optIn?: readonly Pack[] } = {}): ModelState {
+/**
+ * The Showcase campus. `unitSystem: "metric"` opens it as a metric model
+ * (`BIM_DEV_UNITS=metric npm run demo`): Properties, Selection, the Spaces
+ * list and messages read in millimetres and m² (#659).
+ */
+export function createShowcaseDemoModel(modelId = "showcase-demo", options: { optIn?: readonly Pack[]; unitSystem?: UnitSystem } = {}): ModelState {
   installFirstPartyAddOns();
   return withUpgradePolicy(
     () => true,
     () => {
       const model = addOverviewTags(buildShowcase(modelId));
-      return options.optIn?.length ? addShowcasePacks(model, options.optIn) : model;
+      const withPacks = options.optIn?.length ? addShowcasePacks(model, options.optIn) : model;
+      return options.unitSystem ? showcaseInUnits(withPacks, options.unitSystem) : withPacks;
     },
   );
 }
@@ -510,6 +518,12 @@ function addOverviewTags(model: ModelState): ModelState {
       type: "add_drawing_item", itemId: item.itemId, ownerId: overview, shape: "tag", points: [item.at], tag: item.tag,
     })),
   }]);
+}
+
+/** The Showcase switched to other display units, as Model settings would switch it (one recorded edit). */
+export function showcaseInUnits(model: ModelState, unitSystem: UnitSystem): ModelState {
+  const current = unitSystemOf(model);
+  return current === unitSystem ? model : runCmds(model, [{ type: "set_model_unit_system", unitSystem, expected: current }]);
 }
 
 function addShowcasePacks(model: ModelState, packs: readonly Pack[]): ModelState {
@@ -4274,6 +4288,18 @@ function buildShowcase(modelId: string): ModelState {
       at: { x: 410, y: 55 },
       width: 320,
       paragraphs: standardNoteParagraphs("electrical-demolition"),
+    },
+    {
+      type: "create_text_note",
+      itemId: "note-e001-type-undo-demo",
+      ownerId: "sheet-e001",
+      at: { x: 410, y: 440 },
+      width: 290,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE EXERCISE: UNDO AN EQUIPMENT TYPE CHANGE", bold: true }] },
+        { runs: [{ text: "In a demo copy, swap SD-RTU-1 to the 60 A fused disconnect from the starter library. Compare the rating labels on E-201." }] },
+        { runs: [{ text: "Undo that change. The original disconnect and its circuit return, and the newly added type is removed if no other equipment uses it." }] },
+      ],
     },
     // Mark SD-1(E) as Existing (halftone solid) and SD-2(D) as Demolished (dashed halftone + TO BE DEMOLISHED) on the One-Line Diagram
     {

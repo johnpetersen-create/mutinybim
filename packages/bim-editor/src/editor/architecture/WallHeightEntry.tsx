@@ -1,5 +1,6 @@
 'use client'
 
+import type { UnitSystem } from '@permitzip/bim-kernel'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
@@ -10,6 +11,8 @@ import { parseWallHeight } from './WallTopField'
 type Props = {
   /** The height the walls are drawn at now (shown to start from). */
   readonly currentMm: number
+  /** The model's units: the height is shown and typed in them. Absent: feet and inches. */
+  readonly units?: UnitSystem
   readonly onSet: (heightMm: number) => void
   readonly onClose: () => void
   readonly className?: string
@@ -21,11 +24,18 @@ type Props = {
  * height) sets the height for the walls that follow; Esc (or Cancel) closes
  * it and the tool stays in hand.
  */
-export function WallHeightEntry({ currentMm, onSet, onClose, className }: Props): ReactNode {
-  const [text, setText] = useState(feetInches(currentMm))
+export function WallHeightEntry({ currentMm, units = 'imperial', onSet, onClose, className }: Props): ReactNode {
+  const shown = feetInches(currentMm, units)
+  const [text, setText] = useState(shown)
+  const [synced, setSynced] = useState(shown)
   const [why, setWhy] = useState<string | null>(null)
+  if (synced !== shown) {
+    setSynced(shown)
+    setText(shown)
+    setWhy(null)
+  }
   const commit = () => {
-    const parsed = parseWallHeight(text)
+    const parsed = parseWallHeight(text, units)
     if ('why' in parsed) return setWhy(parsed.why)
     onSet(parsed.mm)
   }

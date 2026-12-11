@@ -10,6 +10,7 @@ import {
   partClearances,
   resolveGeometry,
   slabsUnder,
+  unitSystemOf,
   type ClearanceFace,
   type ClearanceOverride,
   type Command,
@@ -99,7 +100,7 @@ export function PartSpaceProperties({ projectId, model, part, type, canEdit, onC
                 <SelectGroup>
                   {decks.map((d) => (
                     <SelectItem key={d.id} value={d.id}>
-                      {d.name} (top {feetInches(d.topMm)})
+                      {d.name} (top {feetInches(d.topMm, unitSystemOf(model))})
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -139,6 +140,7 @@ export function PartSpaceProperties({ projectId, model, part, type, canEdit, onC
 
 function ClearanceList({
   projectId,
+  model,
   part,
   type,
   zones,
@@ -189,7 +191,7 @@ function ClearanceList({
                   {z.overridden ? ' (this part)' : ''}
                 </ItemTitle>
                 <ItemDescription className="text-xs">
-                  {CLEARANCE_PURPOSE_LABELS[z.purpose]} · {z.face} · {feetInches(depth)} deep{z.basis ? ` · NEC ${z.basis.edition} 110.26, condition ${z.basis.condition}` : ''}
+                  {CLEARANCE_PURPOSE_LABELS[z.purpose]} · {z.face} · {feetInches(depth, unitSystemOf(model))} deep{z.basis ? ` · NEC ${z.basis.edition} 110.26, condition ${z.basis.condition}` : ''}
                 </ItemDescription>
                 {maxShiftMm > 10 && (
                   <div className="mt-1 flex items-center gap-1" role="group" aria-label={`Shift ${z.name}`}>

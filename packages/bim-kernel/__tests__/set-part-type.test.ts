@@ -77,6 +77,14 @@ function placed(): Model {
   return m;
 }
 
+function withoutRevision({ version: _version, authoredRev: _authoredRev, ...values }: BimElement) {
+  return values;
+}
+
+function modelValues(elements: ModelState["elements"]) {
+  return Object.fromEntries(Object.entries(elements).map(([id, element]) => [id, withoutRevision(element)]));
+}
+
 describe("set_part_type", () => {
   it("turns a fused disconnect into a main-breaker panelboard and keeps the part", () => {
     const m = placed();
@@ -109,5 +117,51 @@ describe("set_part_type", () => {
     m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition });
     expect(() => m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id })).toThrow(/already/);
     expect(() => m.ok({ type: "set_part_type", partIds: ["p2"], typeId: DIFFUSER.id, partType: DIFFUSER.definition })).toThrow(/same category/);
+  });
+
+  it("undoes a change that brought in a new type: the part goes back and the new type goes away", () => {
+    const m = placed();
+    const before = m.head.elements;
+    expect(m.head.elements[PANEL.id]).toBeUndefined();
+    const change = m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition });
+    expect(m.el(PANEL.id).kind).toBe("part_type");
+    m.ok({ type: "undo", revision: change.revision });
+    expect(m.head.elements[PANEL.id]).toBeUndefined();
+    expect(modelValues(m.head.elements)).toEqual(modelValues(before));
+    const was = (id: string) => {
+      const element = before[id];
+      if (!element) throw new Error(`${id} was not on the model before the change`);
+      return element;
+    };
+    expect(m.el("p2").version).toBeGreaterThan(was("p2").version);
+    expect(m.el("feed-p2").version).toBeGreaterThan(was("feed-p2").version);
+    for (const [id, element] of Object.entries(before)) {
+      if (id !== "p2" && id !== "feed-p2") expect(m.el(id)).toEqual(element);
+    }
+  });
+
+  it("keeps a type that existed before the change", () => {
+    const m = placed();
+    m.ok({ type: "place_part", partId: "other-panel", typeId: PANEL.id, partType: PANEL.definition,
+      levelId: "lvl-1", position: { x: 4200, y: 1200 }, mark: "P3" });
+    const before = m.head.elements;
+    const change = m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id });
+    m.ok({ type: "undo", revision: change.revision });
+    expect(modelValues(m.head.elements)).toEqual(modelValues(before));
+    expect(m.el(PANEL.id)).toEqual(before[PANEL.id]);
+    expect(m.el("other-panel")).toEqual(before["other-panel"]);
+  });
+
+  it("refuses to remove an introduced type an unrelated part now uses", () => {
+    const m = placed();
+    const change = m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition });
+    m.ok({ type: "place_part", partId: "other-panel", typeId: PANEL.id,
+      levelId: "lvl-1", position: { x: 4200, y: 1200 }, mark: "P3" });
+    const before = canonicalJson(m.head);
+    const decision = planCommit(m.head, [], request(m.head.revision, { type: "undo", revision: change.revision }), NOW, m.log);
+    expect(decision).toMatchObject({ ok: false, error: {
+      code: "undo_refused", elementIds: ["other-panel"], message: expect.stringMatching(/1 other part now uses/),
+    } });
+    expect(canonicalJson(m.head)).toBe(before);
   });
 });

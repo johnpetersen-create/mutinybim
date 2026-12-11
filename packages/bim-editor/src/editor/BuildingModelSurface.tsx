@@ -43,7 +43,7 @@ import { confirmedProposalObject, type ProposalObjectFocus } from './ifc-import/
 import { LayoutPrefsProviderFrom } from '@permitzip/bim-editor/editor/layout/LayoutPrefsProvider'
 import { SurfaceRail, RAIL_DEFAULT_WIDTH_PX, type SurfaceRailProps } from './SurfaceRail'
 import { SIDE_RAIL_STRIP_PX } from './layout/ResizableSideRail'
-import { ModelStore, selectElement, shallowArrayEqual, type ModelSelector } from './model-store'
+import { ModelStore, selectElement, selectUnitSystem, shallowArrayEqual, type ModelSelector } from './model-store'
 import { RunEndMeasurement, type RunEndPins } from './RunEndMeasurement'
 import { createModelForIdsSelector, createSurfaceChromeSelector } from './surface-selectors-chrome'
 import { createCatalogSelector, createSystemsSelector, sameCounts, selectAddons, selectModelLevelNames, selectPlannedCounts, selectSite } from './state/surface-selectors'
@@ -453,6 +453,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [chromeSelector] = useState(createSurfaceChromeSelector)
   const model = useModelSelector(modelStore, chromeSelector)
   const printBlackOnly = useModelSelector(modelStore, printBlackOnlySelector)
+  const unitSystem = useModelSelector(modelStore, selectUnitSystem)
   /** The newest model, for handlers and effects; reading it never re-renders the surface. */
   const currentModel = useCallback((): ModelState | null => modelStore.getSnapshot().model, [modelStore])
   const selectedIds = useMemo<readonly string[]>(() => (selection?.kind === 'authored' ? [selection.element.id] : selection?.kind === 'group' ? selection.ids : []), [selection])
@@ -5235,6 +5236,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       scope={selection.scope}
                       count={selection.ids.length}
                       totals={groupTotals}
+                      units={unitSystem}
                       canEdit={canEdit}
                       onMove={(delta, upMm) => {
                         // null is success; only a missing session is "not connected".
