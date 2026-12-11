@@ -2,9 +2,9 @@
  * @jest-environment node
  *
  * A column whose body is a faceted brep (ArchiCAD writes its steel columns this way) converts like an extruded
- * column when the brep is one footprint pushed straight up: a solid box, or a square tube, read by its outside edge
- * the way an extruded hollow section already is. A round tube, a sloped top, or a wall with a shaft through it stays
- * linked. Synthetic STEP only.
+ * column when the brep is one solid footprint pushed straight up. A tube (square or round) stays linked: a native
+ * column is solid, so converting it would fill the hole. A sloped top, or a wall with a shaft through it, stays linked
+ * too. Synthetic STEP only.
  *
  * Fails on main: every brep column stayed linked as "its shape is a mesh".
  */
@@ -63,24 +63,22 @@ describe("a column drawn as a faceted brep", () => {
     expect(plan.records.find((r) => r.kind === "column")).toMatchObject({ position: { x: 2000, y: 1000 }, size: { x: 300, y: 300 }, height: 3000 });
   });
 
-  it("a square tube converts by its outside edge, as an extruded hollow section does", () => {
+  it("a square tube stays linked as a mesh: a native column is solid, so the hole would be lost", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     brepColumn(f, "K80/80/4", [3835, 4600, 500], tubeFaces(square(40), 3610, square(36)));
     const plan = importIfc(f.text(), opts);
-    expect(linkedReasons(plan)).toEqual([]);
-    expect(plan.records.find((r) => r.kind === "column")).toMatchObject({
-      position: { x: 3835, y: 4600 }, size: { x: 80, y: 80 }, height: 3610, placement: { offsetMm: 500 },
-    });
+    expect(plan.records.filter((r) => r.kind === "column")).toEqual([]);
+    expect(linkedReasons(plan)).toEqual(["its shape is a mesh"]);
   });
 
-  it("a round tube is read, but a column here is a rectangle, so it stays linked with that reason", () => {
+  it("a round tube stays linked as a mesh", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     brepColumn(f, "K152,4/12,5", [0, 0, 0], tubeFaces(polygon(76.2, 18), 2682, polygon(63.7, 18)));
     const plan = importIfc(f.text(), opts);
     expect(plan.records.filter((r) => r.kind === "column")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(["its section isn't a rectangle"]);
+    expect(linkedReasons(plan)).toEqual(["its shape is a mesh"]);
   });
 
   it("a sloped top stays linked as a mesh", () => {
