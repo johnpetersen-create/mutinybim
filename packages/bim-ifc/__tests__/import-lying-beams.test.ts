@@ -3,10 +3,10 @@
  *
  * A beam drawn as its plan footprint pushed straight up (ArchiCAD writes a flat steel strip this way: an 80 mm wide,
  * 6 m long rectangle in plan, pushed up its 8 mm thickness) converts as a beam lying along the footprint's long side,
- * the same beam as one extruded along its length. A beam pushed up further than its footprint is long stands upright,
+ * the same beam as one extruded along its length (a footprint has no direction, so its line starts at its west end). A beam pushed up further than its footprint is long stands upright,
  * and stays linked as before. Synthetic STEP only.
  *
- * Fails on main: the push up was taken as the beam's length, so the strip stayed linked as "it slopes".
+ * #922. Fails on main: the push up was taken as the beam's length, so the strip stayed linked as "it slopes".
  */
 import type { Beam } from "@permitzip/bim-kernel";
 import { importIfc } from "../src";
@@ -66,10 +66,7 @@ describe("a beam drawn as its plan footprint pushed straight up", () => {
     beamOf(f, "Strip", [0, 0, 5663], f.extrude(f.rect(6000, 80, [3000, 0]), 8, f.axis3([0, 0, -4])));
     const plan = importIfc(f.text(), opts);
     expect(linkedReasons(plan)).toEqual([]);
-    const [got] = beams(plan);
-    expect(got).toMatchObject({ widthMm: 80, depthMm: 8, placement: { startOffsetMm: 5667, endOffsetMm: 5667 } });
-    // Either end may be its start: the line is the strip's centre line.
-    expect([got?.start, got?.end].sort((p, q) => (p?.x ?? 0) - (q?.x ?? 0))).toEqual([{ x: 0, y: 0 }, { x: 6000, y: 0 }]);
+    expect(beams(plan)).toEqual(beams(alongStrip([0, 0, 5663])));
   });
 
   it("a beam pushed up further than its footprint is long stands upright, and stays linked as before", () => {
