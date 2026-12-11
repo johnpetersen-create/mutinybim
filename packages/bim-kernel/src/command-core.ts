@@ -110,6 +110,9 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "run_fitting" ? el.host?.s : placedAlong(el, "s");
     case "family":
       return el.kind === "run_fitting" ? el.family : undefined;
+    case "endAttachments.start":
+    case "endAttachments.end":
+      return el.kind === "wall" ? canonicalJson(el.endAttachments?.[field === "endAttachments.start" ? "start" : "end"] ?? null) : undefined;
     case "coefficientOverride.c":
       return el.kind === "run_fitting" ? el.coefficientOverride?.c ?? "none" : undefined;
     case "design":

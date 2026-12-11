@@ -119,123 +119,126 @@ function tokenizeNumbers(lines: readonly string[]): number[] {
   return out;
 }
 
-/** Find bracket `[i0, i1, t]` in a sorted ascending array `arr` for value `x`. */
-function bracket(arr: readonly number[], x: number): readonly [number, number, number] {
-  const n = arr.length;
-  if (n <= 1) return [0, 0, 0];
-  if (x <= arr[0]!) return [0, 0, 0];
-  if (x >= arr[n - 1]!) return [n - 1, n - 1, 0];
+/** Zero-allocation binary search returning lower bracket index in sorted ascending `arr` (when `arr[0] < x < arr[n-1]`). */
+function bracketLo(arr: readonly number[], x: number): number {
   let lo = 0;
-  let hi = n - 1;
+  let hi = arr.length - 1;
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
     if (arr[mid]! <= x) lo = mid;
     else hi = mid;
   }
-  const a = arr[lo]!;
-  const b = arr[hi]!;
-  const span = b - a;
-  const t = span > 1e-12 ? (x - a) / span : 0;
-  return [lo, hi, t];
-}
-
-/** Fold horizontal angle `phiDeg` according to Type C symmetry, returning `[h0, h1, tH]`. */
-function horizontalBracket(
-  horizontalAngles: readonly number[],
-  symmetry: IesSymmetry,
-  phiDeg: number,
-  photometricType: IesPhotometricType,
-): readonly [number, number, number] {
-  const n = horizontalAngles.length;
-  if (n <= 1 || symmetry === "axial") return [0, 0, 0];
-
-  if (photometricType !== 1) {
-    // Type B / A: clamp symmetric half-plane if grid starts at 0°
-    const first = horizontalAngles[0]!;
-    const v = first >= 0 ? Math.abs(phiDeg) : phiDeg;
-    return bracket(horizontalAngles, v);
-  }
-
-  // Normalize phi to [0, 360)
-  let phi = ((phiDeg % 360) + 360) % 360;
-
-  if (symmetry === "quadrant") {
-    if (phi > 180) phi = 360 - phi;
-    if (phi > 90) phi = 180 - phi;
-    return bracket(horizontalAngles, phi);
-  }
-
-  if (symmetry === "bilateral_0_180") {
-    if (phi > 180) phi = 360 - phi;
-    return bracket(horizontalAngles, phi);
-  }
-
-  if (symmetry === "bilateral_90_270") {
-    // Symmetric about the 90°–270° vertical plane: mirror [0, 90) and (270, 360) into [90, 270]
-    if (phi < 90) phi = 180 - phi;
-    else if (phi > 270) phi = 540 - phi;
-    return bracket(horizontalAngles, phi);
-  }
-
-  // Asymmetric full 0°..360° (handle wrap-around if last angle < 360°)
-  const last = horizontalAngles[n - 1]!;
-  if (phi > last && last < 360) {
-    const first = horizontalAngles[0]!;
-    const wrapSpan = 360 + first - last;
-    const t = wrapSpan > 1e-12 ? (phi - last) / wrapSpan : 0;
-    return [n - 1, 0, t];
-  }
-  return bracket(horizontalAngles, phi);
+  return lo;
 }
 
 /**
  * Sample effective candela `I(thetaDeg, phiDeg)` from a parsed IES photometric web
- * using bilinear angular interpolation over vertical (`thetaDeg`) and horizontal (`phiDeg`) grids.
+ * using zero-allocation bilinear angular interpolation over vertical (`thetaDeg`)
+ * and horizontal (`phiDeg`) grids.
  *
  * Returns effective candela (scaled by `web.candelaScale`, i.e. `multiplier * ballastFactor`).
  */
 export function sampleCandela(web: IesPhotometricWeb, thetaDeg: number, phiDeg: number): number {
   const vAngles = web.verticalAngles;
   const hAngles = web.horizontalAngles;
-  if (vAngles.length === 0 || hAngles.length === 0) return 0;
+  const vLen = vAngles.length;
+  const hLen = hAngles.length;
+  if (vLen === 0 || hLen === 0) return 0;
 
+  let vAngle: number;
+  const vMin = vAngles[0]!;
+  const vMax = vAngles[vLen - 1]!;
   if (web.photometricType === 1) {
-    // Type C: vertical angle theta in [0, 180]. Zero outside measured upper bound (e.g. direct-only 0..90°).
-    const vMin = vAngles[0]!;
-    const vMax = vAngles[vAngles.length - 1]!;
     if (thetaDeg > vMax + 1e-6) return 0;
     if (thetaDeg < vMin - 1e-6 && vMin > 1e-6) return 0;
-    const clampedTheta = Math.max(vMin, Math.min(vMax, thetaDeg));
-
-    const [v0, v1, tV] = bracket(vAngles, clampedTheta);
-    const [h0, h1, tH] = horizontalBracket(hAngles, web.symmetry, phiDeg, 1);
-
-    const row0 = web.candela[h0]!;
-    const row1 = web.candela[h1]!;
-    const c00 = row0[v0]!;
-    const c01 = row0[v1]!;
-    const c10 = row1[v0]!;
-    const c11 = row1[v1]!;
-
-    const c0 = c00 + (c01 - c00) * tV;
-    const c1 = c10 + (c11 - c10) * tV;
-    const raw = c0 + (c1 - c0) * tH;
-    return Math.max(0, raw * web.candelaScale);
+    vAngle = thetaDeg < vMin ? vMin : thetaDeg > vMax ? vMax : thetaDeg;
+  } else {
+    const thetaEff = vMin >= 0 ? Math.abs(thetaDeg) : thetaDeg;
+    if (thetaEff < vMin - 1e-6 || thetaEff > vMax + 1e-6) return 0;
+    vAngle = thetaEff;
   }
 
-  // Type B or Type A: vertical & horizontal angles in [-90, 90]
-  const vMin = vAngles[0]!;
-  const vMax = vAngles[vAngles.length - 1]!;
-  const thetaEff = vMin >= 0 ? Math.abs(thetaDeg) : thetaDeg;
-  if (thetaEff < vMin - 1e-6 || thetaEff > vMax + 1e-6) return 0;
-  const [v0, v1, tV] = bracket(vAngles, thetaEff);
-  const [h0, h1, tH] = horizontalBracket(hAngles, web.symmetry, phiDeg, web.photometricType);
+  let v0 = 0;
+  let v1 = 0;
+  let tV = 0;
+  if (vLen > 1) {
+    if (vAngle <= vMin) {
+      v0 = 0;
+      v1 = 0;
+    } else if (vAngle >= vMax) {
+      v0 = vLen - 1;
+      v1 = vLen - 1;
+    } else {
+      v0 = bracketLo(vAngles, vAngle);
+      v1 = v0 + 1;
+      const spanV = vAngles[v1]! - vAngles[v0]!;
+      tV = spanV > 1e-12 ? (vAngle - vAngles[v0]!) / spanV : 0;
+    }
+  }
+
+  let h0 = 0;
+  let h1 = 0;
+  let tH = 0;
+  if (hLen > 1 && web.symmetry !== "axial") {
+    if (web.photometricType !== 1) {
+      const first = hAngles[0]!;
+      const last = hAngles[hLen - 1]!;
+      const hVal = first >= 0 ? Math.abs(phiDeg) : phiDeg;
+      if (hVal <= first) {
+        h0 = 0;
+        h1 = 0;
+      } else if (hVal >= last) {
+        h0 = hLen - 1;
+        h1 = hLen - 1;
+      } else {
+        h0 = bracketLo(hAngles, hVal);
+        h1 = h0 + 1;
+        const spanH = hAngles[h1]! - hAngles[h0]!;
+        tH = spanH > 1e-12 ? (hVal - hAngles[h0]!) / spanH : 0;
+      }
+    } else {
+      let phi = ((phiDeg % 360) + 360) % 360;
+      if (web.symmetry === "quadrant") {
+        if (phi > 180) phi = 360 - phi;
+        if (phi > 90) phi = 180 - phi;
+      } else if (web.symmetry === "bilateral_0_180") {
+        if (phi > 180) phi = 360 - phi;
+      } else if (web.symmetry === "bilateral_90_270") {
+        if (phi < 90) phi = 180 - phi;
+        else if (phi > 270) phi = 540 - phi;
+      }
+      const first = hAngles[0]!;
+      const last = hAngles[hLen - 1]!;
+      if (web.symmetry === "asymmetric" && phi > last && last < 360) {
+        const wrapSpan = 360 + first - last;
+        h0 = hLen - 1;
+        h1 = 0;
+        tH = wrapSpan > 1e-12 ? (phi - last) / wrapSpan : 0;
+      } else if (phi <= first) {
+        h0 = 0;
+        h1 = 0;
+      } else if (phi >= last) {
+        h0 = hLen - 1;
+        h1 = hLen - 1;
+      } else {
+        h0 = bracketLo(hAngles, phi);
+        h1 = h0 + 1;
+        const spanH = hAngles[h1]! - hAngles[h0]!;
+        tH = spanH > 1e-12 ? (phi - hAngles[h0]!) / spanH : 0;
+      }
+    }
+  }
 
   const row0 = web.candela[h0]!;
-  const row1 = web.candela[h1]!;
   const c0 = row0[v0]! + (row0[v1]! - row0[v0]!) * tV;
+  if (h0 === h1 || tH === 0) {
+    const val = c0 * web.candelaScale;
+    return val > 0 ? val : 0;
+  }
+  const row1 = web.candela[h1]!;
   const c1 = row1[v0]! + (row1[v1]! - row1[v0]!) * tV;
-  return Math.max(0, (c0 + (c1 - c0) * tH) * web.candelaScale);
+  const val = (c0 + (c1 - c0) * tH) * web.candelaScale;
+  return val > 0 ? val : 0;
 }
 
 /**
@@ -243,36 +246,49 @@ export function sampleCandela(web: IesPhotometricWeb, thetaDeg: number, phiDeg: 
  * (need not be unit length): `-Z` is nadir, `+X` is C0° (length axis), `+Y` is C90° (width axis).
  */
 export function sampleCandelaDirection(web: IesPhotometricWeb, dx: number, dy: number, dz: number): number {
-  const len = Math.hypot(dx, dy, dz);
-  if (len < 1e-12) return 0;
-  const ux = dx / len;
-  const uy = dy / len;
-  const uz = dz / len;
+  const lenSq = dx * dx + dy * dy + dz * dz;
+  if (lenSq < 1e-24) return 0;
+  const invLen = 1 / Math.sqrt(lenSq);
+  const uz = dz * invLen;
 
   if (web.photometricType === 1) {
-    // Type C: theta = acos(-uz) in [0, 180], phi = atan2(uy, ux) in [0, 360)
-    const thetaDeg = Math.acos(Math.max(-1, Math.min(1, -uz))) * RAD;
-    const phiDeg = ((Math.atan2(uy, ux) * RAD) % 360 + 360) % 360;
+    // Type C: theta = acos(-uz) in [0, 180]; skip atan2 completely for axially symmetric webs!
+    const negUz = -uz < -1 ? -1 : -uz > 1 ? 1 : -uz;
+    const thetaDeg = Math.acos(negUz) * RAD;
+    if (web.symmetry === "axial" || web.horizontalAngles.length <= 1) {
+      return sampleCandela(web, thetaDeg, 0);
+    }
+    const rawPhi = Math.atan2(dy * invLen, dx * invLen) * RAD;
+    const phiDeg = rawPhi < 0 ? rawPhi + 360 : rawPhi;
     return sampleCandela(web, thetaDeg, phiDeg);
   }
+  const ux = dx * invLen;
+  const uy = dy * invLen;
   if (web.photometricType === 2) {
     // Type B: nadir is -Z; vertical angle in YZ plane, horizontal angle lateral along X
     if (-uz <= 0) return 0;
     const vDeg = Math.atan2(uy, -uz) * RAD;
-    const hDeg = Math.atan2(ux, Math.hypot(uy, uz)) * RAD;
+    const hDeg = Math.atan2(ux, Math.sqrt(uy * uy + uz * uz)) * RAD;
     return sampleCandela(web, vDeg, hDeg);
   }
   // Type A: vertical angle in XZ plane, horizontal angle lateral along Y
   if (-uz <= 0) return 0;
   const vDeg = Math.atan2(ux, -uz) * RAD;
-  const hDeg = Math.atan2(uy, Math.hypot(ux, uz)) * RAD;
+  const hDeg = Math.atan2(uy, Math.sqrt(ux * ux + uz * uz)) * RAD;
   return sampleCandela(web, vDeg, hDeg);
 }
 
 /** Interpolate TILT=INCLUDE multiplying factor for a given luminaire tilt angle in degrees. */
 export function sampleTiltFactor(web: IesPhotometricWeb, tiltDeg: number): number {
   if (!web.tilt || web.tilt.angles.length === 0) return 1;
-  const [i0, i1, t] = bracket(web.tilt.angles, Math.abs(tiltDeg));
+  const angles = web.tilt.angles;
+  const x = Math.abs(tiltDeg);
+  if (angles.length <= 1 || x <= angles[0]!) return web.tilt.factors[0] ?? 1;
+  if (x >= angles[angles.length - 1]!) return web.tilt.factors[angles.length - 1] ?? 1;
+  const i0 = bracketLo(angles, x);
+  const i1 = i0 + 1;
+  const span = angles[i1]! - angles[i0]!;
+  const t = span > 1e-12 ? (x - angles[i0]!) / span : 0;
   const f0 = web.tilt.factors[i0] ?? 1;
   const f1 = web.tilt.factors[i1] ?? f0;
   return f0 + (f1 - f0) * t;

@@ -6,6 +6,7 @@ import {
   normalizeLevelName,
   scheduleEmptyRow,
   sheetPaper,
+  sheetProof,
   viewLevelNames,
   type BimElement,
   type ModelState,
@@ -205,6 +206,40 @@ export const documentRules: readonly RuleDef[] = [
           }
         }
       }
+    },
+  },
+  {
+    id: "labels-collide-on-sheet",
+    version: 1,
+    pack: "documents",
+    severity: "warning",
+    title: "Printed labels on a sheet land on top of each other",
+    scope: "document",
+    kinds: ["sheet"],
+    run: (ctx, el) => {
+      if (el.kind !== "sheet" || el.deleted) return;
+      let proof: ReturnType<typeof sheetProof>;
+      try {
+        proof = sheetProof(ctx.model, el.id, { projectName: ctx.projectName ?? ctx.model.modelId, labelsOnly: true });
+      } catch (err) {
+        console.error("[bim-lint] a sheet could not be proofed for label collisions", { sheetId: el.id, err });
+        return;
+      }
+      const hits = proof.findings.filter((f) => f.kind === "collision");
+      if (hits.length === 0) return;
+      // Readable cases first: a dense view (a site plan at small scale) collides everywhere.
+      const shown = [...hits.filter((f) => !f.dense), ...hits.filter((f) => f.dense)];
+      const dense = proof.views.filter((v) => v.dense).map((v) => v.viewId);
+      const first = shown.slice(0, 2).map((f) => `${f.message.replace(/^estimated boxes of /, "").replace(/ collide:.*$/, "")} at ${Math.round(f.at.x)}, ${Math.round(f.at.y)} mm`);
+      const ids = [...new Set([el.id, ...shown.flatMap((f) => f.ids)])].slice(0, 12);
+      ctx.emit({
+        rule: "labels-collide-on-sheet",
+        severity: "warning",
+        elementIds: ids,
+        at: noAt(),
+        message: clip(`Sheet ${el.number}: ${proof.crowdedLabels} labels in ${hits.length} collisions (estimated text boxes)${dense.length > 0 ? `, ${dense.length} dense view${dense.length === 1 ? "" : "s"} (${dense.join(", ")})` : ""}; ${first.join("; ")}`),
+        fix: { tool: "bim_run_script", hint: "move the tags apart, or place the view at a larger scale" },
+      });
     },
   },
   {

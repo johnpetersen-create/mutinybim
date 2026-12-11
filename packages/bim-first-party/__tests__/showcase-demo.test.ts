@@ -148,6 +148,19 @@ describe("createShowcaseDemoModel", () => {
     expect(svg).toContain("TYPE SWAP: PARTITION TO 8&quot; CMU");
   });
 
+  it("preserves the specified southwest corner of Print / Plotter 105 on sheet A-101", () => {
+    const sheet = buildSheetSceneFor(model, "sheet-a101", { projectName: "Showcase" });
+    expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("at the southwest corner");
+    expect(model.elements["w-l1-print-w"]).toMatchObject({
+      kind: "wall", endAttachments: { start: { wallId: "w-l1-print-s", part: "start" } },
+    });
+    const rules = activeLintRules().filter(rule => rule.id === "wall-end-junction");
+    expect(rules).toHaveLength(1);
+    const engine = new LintEngine(rules);
+    engine.build(model);
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([]);
+  });
+
   it("brings the Level 2 wall heads to the west shed roof shown on sheet A-201", () => {
     const sheet = buildSheetSceneFor(model, "sheet-a201", { projectName: "Showcase" });
     expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("underside of the shed roof");

@@ -82,3 +82,18 @@ describe("slice-bound-surface: a wall's named roof comes with the wall", () => {
     expect(junctions(wallSlice())).toEqual(findings);
   });
 });
+
+it("reading one wall follows reciprocal named end attachments without including unrelated walls", () => {
+  const m = twoLevels();
+  const end = { x: 6000, y: 0 };
+  m.ok({ type: "create_element", kind: "wall", elementId: "first", levelId: "L1", placement: LINE });
+  m.ok({ type: "create_element", kind: "wall", elementId: "next", levelId: "L1",
+    placement: { kind: "line", start: end, end: { x: 6000, y: 3000 } } });
+  m.ok({ type: "create_element", kind: "wall", elementId: "unrelated", levelId: "L2", placement: LINE });
+  m.ok({ type: "set_wall_end_attachment", wallId: "first", end: "end", target: { wallId: "next", part: "start" } });
+  m.ok({ type: "set_wall_end_attachment", wallId: "next", end: "start", target: { wallId: "first", part: "end" } });
+
+  const slice = sliceModel(m.head, { ids: ["first"] });
+  expect(Object.keys(slice.elements).sort()).toEqual(["L1", "first", "next"]);
+  expect(junctions(sliceAsModel(slice))).toEqual([]);
+});

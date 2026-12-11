@@ -200,6 +200,7 @@ export class IndexState {
   private readonly byTypeId = new Map<string, Set<string>>();
   private readonly typeOf = new Map<string, string>();
   private readonly ceilings = new Set<string>();
+  private readonly wallsByEndTarget = new Map<string, Set<string>>();
   private levelElevations = new Map<string, number>();
   // Clash measurements, by pair and the far distance they were measured to.
   private readonly pairs = new Map<string, PairMeasure>();
@@ -439,7 +440,10 @@ export class IndexState {
   buildAll(): void {
     this.bulkLoad(() => {
       this.refreshLevels();
-      for (const el of elementValues(this.elements)) this.put(el);
+      for (const el of elementValues(this.elements)) {
+        this.indexEndAttachments(el, true);
+        this.put(el);
+      }
     });
   }
 
@@ -479,6 +483,8 @@ export class IndexState {
     for (const id of ids) {
       this.forgetPairs(id);
       const el = next[id];
+      this.indexEndAttachments(prev[id], false);
+      this.indexEndAttachments(el, true);
       if (el) this.put(el);
       else this.drop(id);
     }
@@ -598,6 +604,37 @@ export class IndexState {
       this.typeOf.set(id, now);
     } else {
       this.typeOf.delete(id);
+    }
+  }
+
+  /** Owners can be arbitrarily far from the intended wall after it moves or disappears. */
+  *wallsAttachedTo(targetIds: readonly string[]): Iterable<BimElement> {
+    const seen = new Set<string>();
+    for (const id of targetIds) {
+      const owners = this.wallsByEndTarget.get(id);
+      if (!owners) continue;
+      for (const ownerId of owners) {
+        const owner = this.elements[ownerId];
+        if (!owner || seen.has(ownerId)) continue;
+        seen.add(ownerId);
+        yield owner;
+      }
+    }
+  }
+
+  private indexEndAttachments(el: BimElement | undefined, add: boolean): void {
+    if (el?.kind !== "wall" || !el.endAttachments) return;
+    for (const end of ["start", "end"] as const) {
+      const target = el.endAttachments[end]?.wallId;
+      if (!target) continue;
+      const owners = this.wallsByEndTarget.get(target);
+      if (add) {
+        if (owners) owners.add(el.id);
+        else this.wallsByEndTarget.set(target, new Set([el.id]));
+      } else if (owners) {
+        owners.delete(el.id);
+        if (!owners.size) this.wallsByEndTarget.delete(target);
+      }
     }
   }
 
