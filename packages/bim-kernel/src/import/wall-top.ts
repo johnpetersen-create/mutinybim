@@ -118,6 +118,7 @@ export function cutTop(axis: PlanAxis, bottom: number, top: number, cuts: readon
     if (!last || Math.abs(last.z - z) > SAME_MM) stations.push({ atMm: from, z });
     stations.push({ atMm: b, z: zb + slope * eps });
   }
+  if (stations.length === 0) return TOP_NOT_PLANES;
   const end = stations[stations.length - 1];
   if (end && end.atMm < length - SAME_AT_MM) stations.push({ atMm: length, z: end.z });
   if (stations.some((s) => s.z - bottom < 1)) return TOP_AT_FOOT;

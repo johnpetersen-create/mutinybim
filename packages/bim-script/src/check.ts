@@ -111,6 +111,7 @@ function checkIn(model: ModelState, raw: unknown, options: CheckOptions): Output
       return { kind: "edits", ok: false, steps: output.steps, batches };
     }
     for (const id of applied.changedIds) touched.add(id);
+    for (const id of applied.removedIds) touched.add(id);
     const lint = options.lint ? options.lint(head, applied.model, applied.changedIds) : [];
     batches.push({ label: batch.label, steps: batch.commands.length, status: "checked", reopens: preview.reopens, quantityChanges: preview.quantityChanges, lint, fingerprint: preview.fingerprint });
     head = applied.model;

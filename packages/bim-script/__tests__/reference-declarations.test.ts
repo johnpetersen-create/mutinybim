@@ -18,6 +18,7 @@ const NEEDS_MODEL_CONTENT = new Set([
   "equipment.place",
   "documents.editSchedule",
   "documents.keynote",
+  "civil.terrainWallContact",
 ]);
 
 function head(): ModelState {

@@ -111,8 +111,14 @@ const DEDICATED_SPACE: DerivedZoneRuleDef = { id: DEDICATED_SPACE_RULE, label: "
 
 const ADAPTER: NetworkAdapterItem = { id: "electrical", adapter: electricalAdapter, sourcesFor: electricalSourcesFor, connect: electricalConnect };
 
+const ELECTRICAL_DIAGRAM_UI = {
+  treeOrdering: true,
+  emptyMessage: "nothing to draw yet. Place and feed panels from the Electrical tab.",
+} as const;
+
 const ONE_LINE: DiagramGraphDef = {
   kind: "one_line",
+  ui: ELECTRICAL_DIAGRAM_UI,
   build: (elements, hints) => electricalDiagramGraph(elements, hints),
   roots(elements, graph, hints) {
     if (hints.utility === false) return graph.roots;
@@ -122,7 +128,7 @@ const ONE_LINE: DiagramGraphDef = {
   },
 };
 
-const RISER: DiagramGraphDef = { kind: "electrical_riser", build: (elements, hints) => electricalDiagramGraph(elements, hints) };
+const RISER: DiagramGraphDef = { kind: "electrical_riser", ui: ELECTRICAL_DIAGRAM_UI, build: (elements, hints) => electricalDiagramGraph(elements, hints) };
 
 type Elements = Readonly<Record<string, BimElement>>;
 

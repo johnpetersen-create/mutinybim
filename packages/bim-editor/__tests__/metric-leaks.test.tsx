@@ -48,7 +48,7 @@ import { WallHeightEntry } from '../src/editor/architecture/WallHeightEntry'
 import { OpeningSillField } from '../src/editor/architecture/OpeningSillField'
 import { formatFt2 } from '../src/editor/spaces/space-rows'
 import { boundaryAreaText, boundaryLengthText } from '../src/editor/spaces/SpaceBoundaryProperties'
-import { ductSizeText, selectionRows } from '../src/editor/selection-rows'
+import { profileSizeText, selectionRows } from '../src/editor/selection-rows'
 import { GroupProperties } from '../src/editor/GroupProperties'
 import { PartInspector } from '../src/editor/inspector/PartInspector'
 import { TooltipProvider } from '../src/ui/tooltip'
@@ -172,8 +172,8 @@ describe('property surfaces that follow the model (#659)', () => {
     for (const el of [ductSeg, tap]) for (const [, v] of selectionRows(el, units).rows.slice(0, 2)) if (/\d/.test(v) && !v.startsWith('ds1') && !v.startsWith('t1')) expectMetric(v)
     expect(selectionRows(ductSeg).rows.slice(0, 2)).toEqual([['Size', '14" × 10"'], ['Length', '6.0 ft']])
     expect(selectionRows(tap).rows[0]).toEqual(['Position on trunk', '6.0 ft from start'])
-    expect(ductSizeText({ shape: 'round', diameter: 305 }, units)).toMatch(/^305 mm round$/)
-    expect(ductSizeText({ shape: 'round', diameter: 305 })).toBe('12" round')
+    expect(profileSizeText({ shape: 'round', diameter: 305 }, units)).toMatch(/^305 mm round$/)
+    expect(profileSizeText({ shape: 'round', diameter: 305 })).toBe('12" round')
     expectMetric(quantityText(model, 'length', 14, 'in'))
     expect(quantityText({ settings: { ...model.settings, unitSystem: 'imperial' as const } }, 'length', 14, 'in')).toBe('14.00 in')
   })

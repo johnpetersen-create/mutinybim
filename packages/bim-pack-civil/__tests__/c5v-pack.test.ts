@@ -62,6 +62,8 @@ describe("civil pack contract", () => {
       "civil.ada_slope_violation",
       "civil.pad_drainage_toward_building",
       "civil.daylight_outside_parcel",
+      "civil.terrain_wall_contact",
+      "civil.terrain_wall_grade",
       "civil.hgl_surcharge",
       "civil.velocity_out_of_range",
       "civil.pipe_undersized",
@@ -110,6 +112,7 @@ describe("civil pack contract", () => {
       "civil:schedule_template:site_plant_schedule",
     ]);
     expect(inside.reads).toEqual([
+      "civil.terrain_wall_findings",
       "civil.storm_network",
       "civil.grading_surfaces",
       "civil.site_diagnostics",

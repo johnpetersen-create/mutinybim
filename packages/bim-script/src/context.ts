@@ -936,7 +936,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   };
   bindWorking(ctx, {
     model: () => working, uneditedInput: () => steps.length || types.length ? undefined : initialModel,
-    packs: input.packs, touchedIds: () => [...touched], features, slice: input.slice,
+    // Removing a named target can leave a finding on the record that referred to it.
+    packs: input.packs, touchedIds: () => [...touched, ...deletedModelIds], features, slice: input.slice,
     recordBranchAction(action) {
       if (steps.length > 0 || types.length > 0) throw new ScriptBuildError(BRANCH_MIXED_ERROR);
       if (branchAction !== null) {

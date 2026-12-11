@@ -755,7 +755,14 @@ export function layoutAirSchematic(roots: readonly DiagramNode[], opts: AirSchem
 
 const NO_STORED_SPEC: PackRefusal = { refused: "An air schematic is drawn from the model's ducts, not from a stored spec" };
 
-export const AIR_SCHEMATIC_GRAPH_ROW: DiagramGraphDef = { kind: AIR_SCHEMATIC_KIND, build: (elements, hints) => airSchematicGraph(elements, hints) };
+export const AIR_SCHEMATIC_GRAPH_ROW: DiagramGraphDef = {
+  kind: AIR_SCHEMATIC_KIND,
+  ui: {
+    schematicHints: true,
+    emptyMessage: "nothing to draw yet. Place HVAC equipment and route ducts or hydronic piping from the Mechanical tab.",
+  },
+  build: (elements, hints) => airSchematicGraph(elements, hints),
+};
 
 export const AIR_SCHEMATIC_LAYOUT_ROW: DiagramLayoutRow = {
   kind: AIR_SCHEMATIC_KIND,

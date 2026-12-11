@@ -23,6 +23,8 @@ import { analyzeSiteUtilities } from "./utility-checks";
 import { evaluateSiteStatistics } from "./site-zoning";
 import { evaluateEscPlan } from "./esc";
 import { evaluateLandscaping } from "./landscaping";
+import { readTerrainWallContact, TERRAIN_WALL_CONTACT_KIND } from "./terrain-wall-intent";
+import { evaluateTerrainWallContact, terrainWallReadIssue } from "./wall-terrain-checks";
 
 /**
  * Pure model reads contributed by the Civil add-on (`PACK_READ_POINT`),
@@ -519,7 +521,27 @@ export const CIVIL_ESC_SUMMARY_READ: PackReadDef = {
   },
 };
 
+const CIVIL_TERRAIN_WALL_FINDINGS_READ: PackReadDef = {
+  id: "civil.terrain_wall_findings",
+  label: "Terrain contact and design grade along a named wall face",
+  run(model, input, scope) {
+    const { id, toleranceMm } = (input ?? {}) as { id?: unknown; toleranceMm?: unknown };
+    const unavailable = (reason: string) => ({ status: "unavailable", reason });
+    if (typeof id !== "string" || typeof toleranceMm !== "number" || !Number.isFinite(toleranceMm) || toleranceMm < 0) {
+      return unavailable("Provide a contact ID and a finite, nonnegative tolerance in millimetres.");
+    }
+    const record = model.elements[id];
+    const contact = record && readTerrainWallContact(record);
+    if (!contact) return unavailable(`Cannot read contact "${id}". Include its ID or "${TERRAIN_WALL_CONTACT_KIND}" in the script's reads.`);
+
+    const issue = scope && terrainWallReadIssue(model, contact, scope);
+    if (issue) return unavailable(issue);
+    return { status: "checked", findings: evaluateTerrainWallContact(model, contact, toleranceMm) };
+  },
+};
+
 export const CIVIL_PACK_READS: readonly PackReadDef[] = [
+  CIVIL_TERRAIN_WALL_FINDINGS_READ,
   CIVIL_STORM_NETWORK_READ,
   CIVIL_GRADING_SURFACES_READ,
   CIVIL_SITE_DIAGNOSTICS_READ,

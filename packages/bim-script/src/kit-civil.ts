@@ -2,6 +2,7 @@ import { type Command } from "@permitzip/bim-kernel";
 import { type RunResult } from "@permitzip/bim-calc";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import type { PlanPoint } from "./kit-building";
 import { documents } from "./kit-documents";
 import { levelOf } from "./levels";
 
@@ -188,6 +189,17 @@ export interface CivilZoningRequirementsSpec {
   readonly frontSetback?: Measure | number;
   readonly sideSetback?: Measure | number;
   readonly rearSetback?: Measure | number;
+}
+
+export interface CivilTerrainWallContactSpec {
+  readonly id: string;
+  readonly wallId: string;
+  readonly wallSide: "left" | "right";
+  readonly terrainId: string;
+  /** The two plan points that end the stretch. It runs between where they fall on the wall. */
+  readonly from: PlanPoint;
+  readonly to: PlanPoint;
+  readonly gradeLineId?: string;
 }
 
 export interface CivilGradingSpotSpec {
@@ -445,6 +457,24 @@ export const civil = {
       ...(levelId !== undefined ? { levelId } : {}),
     } as unknown as Command);
     return id;
+  },
+
+  /** Names the terrain expected at one face of a wall, between two plan points along it. */
+  terrainWallContact(ctx: ScriptContext, spec: CivilTerrainWallContactSpec): string {
+    const id = spec.id.trim();
+    const point = (at: PlanPoint, what: string) => ({ xMm: lengthMm(at.x, `${what} x`), yMm: lengthMm(at.y, `${what} y`) });
+    ctx.edit({
+      type: "civil.create_terrain_wall_contact",
+      id, wallId: spec.wallId, wallSide: spec.wallSide, terrainId: spec.terrainId,
+      from: point(spec.from, "Wall contact start"), to: point(spec.to, "Wall contact end"),
+      ...(spec.gradeLineId !== undefined ? { gradeLineId: spec.gradeLineId } : {}),
+    } as unknown as Command);
+    return id;
+  },
+
+  /** Reads the contact and optional design-height findings for one declared stretch. */
+  terrainWallFindings(ctx: ScriptContext, id: string, tolerance: Measure): unknown {
+    return ctx.read("civil.terrain_wall_findings", { id, toleranceMm: lengthMm(tolerance, "Wall contact tolerance") });
   },
 
   /** Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with optional pad exclusions and surface compositing; returns its element id. */

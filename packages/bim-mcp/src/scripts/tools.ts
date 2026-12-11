@@ -2,7 +2,7 @@ import { stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { DEFAULT_SETTINGS, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, modelSetupHostPacks, canonicalJson, checkAssistantSelection, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, hostedIds, isDeterminationRecord, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, modelSetupHostPacks, canonicalJson, checkAssistantSelection, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, hostedIds, isDeterminationRecord, recordsOfKinds, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import {
@@ -25,6 +25,7 @@ import {
   evaluateClashReport,
   evaluateSelfClashes,
   formatKitNamespaceLine,
+  junctionInputRules,
   kitNamespaceCatalog,
   kitUseWarnings,
   lintScript,
@@ -441,17 +442,21 @@ interface RunOnModel extends ScriptInput {
 /** `skip`: answers instead of running (a run already stopped on a cap with this script, values and revision). */
 type Skip = (slice: ModelSlice) => ScriptRunResult | null;
 
-type ReadBoundSurfaces = (model: ModelState, subjects: Iterable<BimElement>, options?: { readonly includeSlabSubjects: boolean }) => Promise<ModelState>;
+type ReadBoundSurfaces = (model: ModelState, subjects: Iterable<BimElement>, touched?: ReadonlySet<string>) => Promise<ModelState>;
 
 /** A scoped session cannot tell whether an absent surface was deleted or is on another storey. */
 function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: ModelArgs, base: ModelState): ReadBoundSurfaces | undefined {
   if (!args.level && !args.zone) return undefined;
   const cutKinds = withModelStatePacks(base, slabCutKinds);
+  const junctions = withModelStatePacks(base, junctionInputRules);
+  const junctionKinds = new Set<string>(junctions.flatMap(rule => rule.kinds));
   // What the whole model holds for each id looked up so far, at `base`'s revision (null: nothing). The preview's
   // clash check reuses what the slice already read, so one run opens the whole model at most once per id.
   const read = new Map<string, readonly BimElement[] | null>();
-  return async (model, subjects, options) => {
+  const resolvedJunctions = new Map<string, BimElement>();
+  return async (model, subjects, touched) => {
     const needed = new Set<string>();
+    const candidates = new Set<string>();
     const collect = (element: BimElement) => {
       if (element.kind === "wall" && element.endAttachments) {
         for (const attachment of [element.endAttachments.start, element.endAttachments.end]) {
@@ -461,7 +466,7 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
         }
       }
       // The slab can be the sole edited element when a bound wall keeps its saved body.
-      if (options?.includeSlabSubjects && cutKinds.length > 0 && element.kind === "slab" && base.elements[element.id]?.kind === "slab") {
+      if (touched && cutKinds.length > 0 && element.kind === "slab" && base.elements[element.id]?.kind === "slab") {
         needed.add(element.id);
       }
       const bound = surfaceBoundPlacement(element);
@@ -476,12 +481,38 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
         if (cutKinds.length > 0 && target?.kind === "slab" && base.elements[id] && binding.to === slabRole) needed.add(id);
       }
     };
-    for (const element of subjects) collect(element);
+    for (const element of subjects) {
+      collect(element);
+      if (junctionKinds.has(element.kind)) needed.add(element.id);
+    }
+    // A wall, its level or an opening type can be edited without editing the saved junction.
+    if (touched && junctions.length) withModelStatePacks(model, () => {
+      // An off-area opening can be the only link to an edited type. Likewise
+      // an off-area wall can be the only link to its level.
+      const sharedEdit = [...touched].some(id => {
+        const kind = (model.elements[id] ?? base.elements[id])?.kind;
+        return kind === "element_type" || kind === "level";
+      });
+      for (const rule of junctions) {
+        for (const subject of recordsOfKinds(model.elements, rule.kinds)) {
+          if (needed.has(subject.id) && !candidates.has(subject.id)) continue;
+          if (rule.dependencyIds(model, subject).some(id => touched.has(id))) {
+            needed.add(subject.id);
+            candidates.delete(subject.id);
+          } else if (sharedEdit) {
+            needed.add(subject.id);
+            candidates.add(subject.id);
+          }
+        }
+      }
+    });
     if (needed.size === 0) return model;
     // A chain of attachments may cross the area boundary in either direction.
     // Always use the preview's version of a wall that is already here.
     for (const id of needed) {
       const target = model.elements[id] ?? read.get(id)?.[0];
+      // The script may have changed a contact since its input slice was read.
+      if (resolvedJunctions.has(id) && resolvedJunctions.get(id) !== target) read.delete(id);
       if (target?.kind === "wall") collect(target);
     }
     if ([...needed].some(id => model.elements[id]?.kind !== "wall" && !read.has(id))) {
@@ -497,6 +528,20 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
             continue;
           }
           if (read.has(id)) continue;
+          // Resolve the preview's references at the same revision, including hosted
+          // openings outside the area. Only missing records are added below.
+          if (known && junctionKinds.has(known.kind)) {
+            const ids = withModelStatePacks(model, () => new Set(junctions.flatMap(rule =>
+              rule.kinds.includes(known.kind) ? rule.dependencyIds(full, known) : [])));
+            const related: BimElement[] = [];
+            for (const key of ids) {
+              const input = full.elements[key];
+              if (input) related.push(input);
+            }
+            read.set(id, related);
+            resolvedJunctions.set(id, known);
+            continue;
+          }
           const target = full.elements[id];
           if (!target) { read.set(id, null); continue; }
           if (target.kind === "wall") collect(target);
@@ -515,7 +560,9 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
     }
     const dependencies: Record<string, BimElement> = {};
     for (const id of needed) {
-      for (const element of read.get(id) ?? []) {
+      const related = read.get(id) ?? [];
+      if (candidates.has(id) && !related.some(input => touched?.has(input.id))) continue;
+      for (const element of related) {
         if (!model.elements[element.id] && !base.elements[element.id]) dependencies[element.id] = element;
       }
     }
@@ -729,7 +776,7 @@ async function checked(helpers: ScriptToolHost, run: RunOnModel, clashOptions?: 
               if (run.readSurfaces && (!clashOptions.types?.length || clashOptions.types.includes("junctions"))) {
                 const ids = clashOptions.scope === "touched" ? (clashOptions.ids?.length ? clashOptions.ids : touchedIds) : undefined;
                 const subjects = ids ? ids.flatMap(id => after.elements[id] ?? []) : elementValues(after.elements);
-                model = await run.readSurfaces(after, subjects, { includeSlabSubjects: ids !== undefined });
+                model = await run.readSurfaces(after, subjects, ids && new Set(ids));
               }
               return withModelStatePacks(model, () => evaluateClashReport(model, clashOptions, touchedIds));
             };

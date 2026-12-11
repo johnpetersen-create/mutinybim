@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 234 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 235 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -25,6 +25,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`change_elevation`](#change_elevation) | kernel |
 | [`civil.build_grading_surface`](#civilbuild_grading_surface) | add-on |
 | [`civil.create_feature_line`](#civilcreate_feature_line) | add-on |
+| [`civil.create_terrain_wall_contact`](#civilcreate_terrain_wall_contact) | add-on |
 | [`civil.import_landxml_pipe_networks`](#civilimport_landxml_pipe_networks) | add-on |
 | [`civil.import_landxml_surfaces`](#civilimport_landxml_surfaces) | add-on |
 | [`clear_classification`](#clear_classification) | kernel |
@@ -412,6 +413,16 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - targetSurfaceId?: string
 - stageId?: string
 - levelId?: string
+
+## civil.create_terrain_wall_contact
+
+- id: string
+- wallId: string
+- wallSide: "left"|"right"
+- terrainId: string
+- from: { xMm: number; yMm: number }
+- to: { xMm: number; yMm: number }
+- gradeLineId?: string
 
 ## civil.import_landxml_pipe_networks
 
