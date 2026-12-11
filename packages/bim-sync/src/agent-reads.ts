@@ -11,6 +11,7 @@ import {
   evaluateEquipmentSchedule,
   partitionKey,
   partitionOf,
+  GLOBAL_LEVEL,
   resolveFitting,
   runLabel,
   scaleLabel,
@@ -165,6 +166,21 @@ function partFacts(el: Extract<BimElement, { kind: "part" }>, model: ModelState)
   return facts;
 }
 
+/**
+ * A run piece's own level: the one its heights are measured from and the one
+ * connect-into matches a branch against. Its area files it under the floor it
+ * physically sits in, so a branch hung under Level 2's floor reads
+ * "Level 1|…" at "-1 ft"; without this an agent took that pipe for a Level 1
+ * pipe under the Level 1 slab (MutinyBench RJ-03).
+ */
+function runLevelFacts(el: Extract<BimElement, { kind: "run_segment" | "run_fitting" }>, model: ModelState): { level: string; level_note?: string } {
+  const own = model.elements[el.levelId];
+  const name = own?.kind === "level" ? own.name : el.levelId;
+  const filed = partitionOf(el).level;
+  if (filed === name || filed === GLOBAL_LEVEL) return { level: name };
+  return { level: name, level_note: `heights are from ${name}'s floor; its area says ${filed} because it sits below ${name}'s floor or above the next one, in ${filed}'s storey` };
+}
+
 function factsOf(el: BimElement, model: ModelState): Record<string, string | number | boolean> {
   switch (el.kind) {
     case "part":
@@ -212,6 +228,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
           ? { insulation: insulationLabel(el.insulation), inside_size: sizeLabel(ductAirway(el.size, el.insulation)), outside_size: sizeLabel(ductOuterSize(el.size, el.insulation)) }
           : {}),
         system: el.systemId,
+        ...runLevelFacts(el, model),
         from_ft: `${ft(el.start.x)}, ${ft(el.start.y)} at ${ft(el.start.z)} ft`,
         to_ft: `${ft(el.end.x)}, ${ft(el.end.y)} at ${ft(el.end.z)} ft`,
         length_ft: ft(Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z)),
@@ -232,6 +249,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...(el.coefficientOverride ? { engineer_c: `${el.coefficientOverride.c} (${el.coefficientOverride.role}, ${el.coefficientOverride.by})` } : {}),
         ...(el.insulation ? { insulation: insulationLabel(el.insulation) } : {}),
         system: el.systemId,
+        ...runLevelFacts(el, model),
         x_ft: ft(el.position.x),
         y_ft: ft(el.position.y),
         height_ft: ft(el.position.z),

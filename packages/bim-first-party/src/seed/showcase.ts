@@ -4289,6 +4289,18 @@ function buildShowcase(modelId: string): ModelState {
       width: 320,
       paragraphs: standardNoteParagraphs("electrical-demolition"),
     },
+    {
+      type: "create_text_note",
+      itemId: "note-e001-type-undo-demo",
+      ownerId: "sheet-e001",
+      at: { x: 410, y: 440 },
+      width: 290,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE EXERCISE: UNDO AN EQUIPMENT TYPE CHANGE", bold: true }] },
+        { runs: [{ text: "In a demo copy, swap SD-RTU-1 to the 60 A fused disconnect from the starter library. Compare the rating labels on E-201." }] },
+        { runs: [{ text: "Undo that change. The original disconnect and its circuit return, and the newly added type is removed if no other equipment uses it." }] },
+      ],
+    },
     // Mark SD-1(E) as Existing (halftone solid) and SD-2(D) as Demolished (dashed halftone + TO BE DEMOLISHED) on the One-Line Diagram
     {
       type: "set_element_phases",

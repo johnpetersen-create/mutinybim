@@ -216,3 +216,43 @@ describe("a wall whose top a wall record can't say stays linked", () => {
     expect(plan.records.filter((r) => r.kind === "slab")).toEqual([]);
   });
 });
+
+/** A brep box from y0 to y1 across, 0 to `length` along, whose top runs from `z0` to `z1` along it. */
+function slopedBox(y0: number, y1: number, length: number, z0: number, z1: number): P3[][] {
+  return [
+    [[0, y0, 0], [0, y1, 0], [length, y1, 0], [length, y0, 0]],
+    [[0, y0, z0], [length, y0, z1], [length, y1, z1], [0, y1, z0]],
+    [[0, y0, 0], [length, y0, 0], [length, y0, z1], [0, y0, z0]],
+    [[0, y1, 0], [0, y1, z0], [length, y1, z1], [length, y1, 0]],
+    [[0, y0, 0], [0, y0, z0], [0, y1, z0], [0, y1, 0]],
+    [[length, y0, 0], [length, y1, 0], [length, y1, z1], [length, y0, z1]],
+  ];
+}
+
+/** A wall written as one brep per layer, side by side. */
+function layeredWall(f: IfcText, name: string, layers: readonly (readonly (readonly P3[])[])[]): number {
+  return f.product("Level 1", "IFCWALL", name, [0, 0, 0], f.body(layers.map((faces) => brep(f, faces)), "Body", "Brep"), ".STANDARD.", { axis: [1, 0, 0] });
+}
+
+describe("a brep wall written as layers side by side, its top cut to a roof", () => {
+  it("converts as one wall when the layers' tops agree", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    // A knee wall under a roof falling along it, one brep per layer.
+    layeredWall(f, "Knee wall", [slopedBox(-100, 0, 4000, 1000, 1200), slopedBox(0, 100, 4000, 1000, 1200)]);
+    const plan = importIfc(f.text(), opts);
+    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 1, linked: [] });
+    const [wall] = wallsOf(plan);
+    expect(wall).toMatchObject({ thickness: 200, height: 1200 });
+    expect(profile(wall)).toEqual([[0, 0, 1000], [4000, 0, 1200]]);
+  });
+
+  it("stays linked when one layer stands higher than the other", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    layeredWall(f, "Knee wall", [slopedBox(-100, 0, 4000, 1000, 1200), slopedBox(0, 100, 4000, 1050, 1250)]);
+    const plan = importIfc(f.text(), opts);
+    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason: "its top isn't the same across its thickness (sloped across it, or cut over part of it)", count: 1 }] });
+  });
+});
+

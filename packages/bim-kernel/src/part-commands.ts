@@ -1259,7 +1259,8 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
     return k === "level" || k === "part_type" || k === "mep_system";
   }));
   if (holders.size > 0) {
-    const users = membersOf(model, holders).filter((id) => !removed.includes(id));
+    // Test the restored model: a part may stop using the type as part of this undo.
+    const users = membersOf({ ...model, elements: working }, holders);
     if (users.length > 0) {
       const parts = users.filter((id) => model.elements[id]?.kind === "part").length;
       const runs = users.length - parts;

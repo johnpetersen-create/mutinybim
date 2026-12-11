@@ -33,7 +33,7 @@ import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
-import { holedPrism, type HoledPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun } from "./shape";
+import { holedPrism, type HoledPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, layerStack } from "./shape";
 import { cutTop, withoutTopCuts } from "./wall-top";
 import { OUTLINE_WITH_HOLES, TOP_CUTS, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
@@ -133,6 +133,8 @@ export function importedAngledWalls(scope: object): ReadonlyMap<string, { readon
 /** Why a wall written as pieces stays linked: a gap between its pieces isn't a door's or a window's. */
 export const PIECES_GAP_NOT_FILLED = "it is in pieces, and a gap between them isn't filled by one door or window as wide as the gap that reaches the wall's top";
 
+const NOT_ONE_PIECE = "it isn't one straight, upright piece";
+
 const wall: ImportRuleDef = {
   id: "kernel.wall",
   label: "Straight walls",
@@ -144,10 +146,12 @@ const wall: ImportRuleDef = {
     const uncut = p.geometry.unread === TOP_CUTS ? withoutTopCuts(p.geometry) : null;
     const cuts = uncut?.cuts ?? null;
     const geometry = uncut?.geometry ?? p.geometry;
-    const prism = verticalPrism(geometry);
+    // One solid; or one solid per material layer, side by side, whose footprint together is the wall's.
+    const layers = layerStack(geometry);
+    const prism = layers ?? verticalPrism(geometry);
     if (!prism) {
       const run = cuts ? null : pieceRun(geometry);
-      if (!run) return fail(geometry.unread ? `its shape is ${geometry.unread}` : "it isn't one straight, upright piece");
+      if (!run) return fail(geometry.unread ? `its shape is ${geometry.unread}` : NOT_ONE_PIECE);
       if (!gapsAreOpenings(run, ctx.openingsIn?.(p) ?? [])) return fail(PIECES_GAP_NOT_FILLED);
       rememberWall(ctx.joinedTo, p.sourceId, { level });
       return { ok: true, records: [straightWall(ctx, p, level, run.start, run.end, run.thickness, run.bottom, run.top)] };
@@ -156,14 +160,22 @@ const wall: ImportRuleDef = {
     // An angled end isn't kept on the wall: the model draws it again where the wall meets its neighbour, and the plan
     // says so when that doesn't come out as the file has it.
     const piece = straightPieceAxis(prism.outline);
-    if (!piece) return fail("its footprint isn't one straight piece of one thickness (it is curved, tapered or stepped, or an end is cut sharper than 30 degrees)");
+    if (!piece) return fail(layers ? NOT_ONE_PIECE : "its footprint isn't one straight piece of one thickness (it is curved, tapered or stepped, or an end is cut sharper than 30 degrees)");
     const { axis } = piece;
+    // Layers run along the wall: a piece shorter than its layers are thick would read across them.
+    if (layers && !alongLayers(axis, layers.along)) return fail(NOT_ONE_PIECE);
     const top = cuts ? cutTop(axis, prism.bottom, prism.top, cuts) : null;
     if (typeof top === "string") return fail(top);
     rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline } } : {}) });
     return { ok: true, records: [straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, prism.bottom, top?.top ?? prism.top, top?.stations ?? undefined)] };
   },
 };
+
+/** Whether a wall's line runs the way its layers do (within about half a degree). */
+function alongLayers(axis: { readonly start: Vec2; readonly end: Vec2 }, along: Vec2): boolean {
+  const l = Math.hypot(axis.end.x - axis.start.x, axis.end.y - axis.start.y);
+  return l > 0 && Math.abs((axis.end.x - axis.start.x) * along.x + (axis.end.y - axis.start.y) * along.y) / l > 0.99996;
+}
 
 /**
  * A straight wall record from its line, thickness and bottom and top heights in the file; `stations`, its top along

@@ -10,6 +10,11 @@
  * into a 2 in. vent stack, and tags the drain and
  * branches with their size and slope.
  *
+ * The routes in this script are made in the same run. A later script tapping
+ * an existing branch should include "run_segment" and "run_fitting" in
+ * reads.kinds. Read the branch's level fact, not its area, when interpreting
+ * its elevation below the Level 2 floor.
+ *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- plumbing-riser`.
  */
