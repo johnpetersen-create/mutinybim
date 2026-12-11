@@ -336,8 +336,9 @@ export interface PieceRun {
 /**
  * The solid as two or more upright rectangular pieces on one line, of one thickness and one height, with a gap
  * between each piece and the next, or null. Some exporters write a wall with doors this way: a piece on each side
- * of each door and a full-height gap where the door goes. The line is the longest piece's (a short stub beside a
- * door can be shorter than it is thick); every piece's sides must lie on the longest one's.
+ * of each door and a full-height gap where the door goes. The line runs along the longest piece (a short stub beside
+ * a door can be shorter than it is thick), or across it when every piece is such a stub; every piece's sides must
+ * lie on the same two lines.
  */
 export function pieceRun(geometry: ImportGeometry): PieceRun | null {
   if (geometry.unread || geometry.extrusions.length < 2) return null;
@@ -353,17 +354,25 @@ export function pieceRun(geometry: ImportGeometry): PieceRun | null {
   const longest = pieces.reduce((a, b) => (length(b.axis) > length(a.axis) ? b : a));
   const l = length(longest.axis);
   if (!(l > 0)) return null;
-  const ux = (longest.axis.end.x - longest.axis.start.x) / l;
-  const uy = (longest.axis.end.y - longest.axis.start.y) / l;
-  const o = longest.axis.start;
-  const along = (q: Vec2): number => (q.x - o.x) * ux + (q.y - o.y) * uy;
-  const across = (q: Vec2): number => -(q.x - o.x) * uy + (q.y - o.y) * ux;
-  const half = longest.axis.thickness / 2;
-  const spans: [number, number][] = [];
-  for (const { prism, corners } of pieces) {
+  for (const prism of pieces.map((piece) => piece.prism)) {
     if (Math.abs(prism.bottom - longest.prism.bottom) > PIECE_RUN_MM || Math.abs(prism.top - longest.prism.top) > PIECE_RUN_MM) return null;
+  }
+  const u = { x: (longest.axis.end.x - longest.axis.start.x) / l, y: (longest.axis.end.y - longest.axis.start.y) / l };
+  const run = runAlong(pieces.map((piece) => piece.corners), u) ?? runAlong(pieces.map((piece) => piece.corners), { x: -u.y, y: u.x });
+  return run ? { ...run, bottom: longest.prism.bottom, top: longest.prism.top } : null;
+}
+
+/** Pieces whose sides lie on the same two lines running along `u`, with a gap between each piece and the next. */
+function runAlong(pieces: readonly Vec2[][], u: Vec2): Omit<PieceRun, "bottom" | "top"> | null {
+  const along = (q: Vec2): number => q.x * u.x + q.y * u.y;
+  const across = (q: Vec2): number => -q.x * u.y + q.y * u.x;
+  const first = (pieces[0] as Vec2[]).map(across);
+  const lo = Math.min(...first);
+  const hi = Math.max(...first);
+  const spans: [number, number][] = [];
+  for (const corners of pieces) {
     const side = corners.map(across);
-    if (Math.abs(Math.min(...side) + half) > PIECE_RUN_MM || Math.abs(Math.max(...side) - half) > PIECE_RUN_MM) return null;
+    if (Math.abs(Math.min(...side) - lo) > PIECE_RUN_MM || Math.abs(Math.max(...side) - hi) > PIECE_RUN_MM) return null;
     const ts = corners.map(along);
     spans.push([Math.min(...ts), Math.max(...ts)]);
   }
@@ -377,14 +386,9 @@ export function pieceRun(geometry: ImportGeometry): PieceRun | null {
     gaps.push([g0 - t0, g1 - t0]);
   }
   const t1 = (spans[spans.length - 1] as [number, number])[1];
-  return {
-    start: { x: o.x + ux * t0, y: o.y + uy * t0 },
-    end: { x: o.x + ux * t1, y: o.y + uy * t1 },
-    thickness: longest.axis.thickness,
-    bottom: longest.prism.bottom,
-    top: longest.prism.top,
-    gaps,
-  };
+  const mid = (lo + hi) / 2;
+  const at = (t: number): Vec2 => ({ x: t * u.x - mid * u.y, y: t * u.y + mid * u.x });
+  return { start: at(t0), end: at(t1), thickness: hi - lo, gaps };
 }
 
 /** Layers of a wall count as side by side, and of one height, to this, mm. */

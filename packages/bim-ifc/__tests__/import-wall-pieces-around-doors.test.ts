@@ -140,3 +140,34 @@ describe("a wall written as pieces with a gap at each door", () => {
     }
   });
 });
+
+describe("a wall in pieces each shorter than the wall is thick", () => {
+  it("two stubs either side of a door the file links to it: converts along the line through both, with the door in it", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    // Stubs 30 and 35 long, 100 thick and 2710 tall, with a 975 gap that the door fills.
+    const wall = extrudedPieces(f, "Stubs", [[0, 30], [1005, 1040]], 100, 2710);
+    f.door("Level 1", wall, [0, 0], 517.5, 975, 2710, "D1");
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    const record = plan.records.find((r) => r.kind === "wall");
+    // Either way along the line: the stubs alone don't say which end is the start.
+    expect(record).toMatchObject({ thickness: 100, height: 2710 });
+    const ends = record?.kind === "wall" ? [record.start, record.end].sort((p, q) => p.x - q.x) : [];
+    expect(ends).toEqual([{ x: 0, y: 0 }, { x: 1040, y: 0 }]);
+    const door = plan.records.find((r) => r.kind === "opening");
+    expect(door).toMatchObject({ hostId: record?.id, width: 975 });
+    expect(door?.kind === "opening" && record?.kind === "wall" && Math.abs(door.offset - Math.abs(517.5 - record.start.x))).toBeLessThan(0.1);
+  });
+
+  it("a door the file doesn't link, whose frame leaves less than 50 mm of the wall: both stay linked, the wall with the gap's reason", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    // As one sample writes it: the frame (1010) laps onto each stub, leaving 30 mm of the 1040 wall beside it.
+    extrudedPieces(f, "Stubs", [[0, 30], [1005, 1040]], 100, 2710);
+    loose(f, "door", "D1", [517.5, 0], 0, 1010, 2710, 930);
+    const plan = importIfc(f.text(), opts);
+    expect(plan.records).toEqual([]);
+    expect(linkedReasons(plan).sort()).toEqual([GAP_NOT_FILLED, "the file doesn't say which wall it is in, and it isn't inside a wall on its level, lined up with it"].sort());
+  });
+});
