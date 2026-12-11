@@ -353,6 +353,10 @@ export function sliceModel(
       if (el.kind === "run_segment") {
         if (el.links.start) linkedRunIds.push(el.links.start.elementId);
         if (el.links.end) linkedRunIds.push(el.links.end.elementId);
+        // And the branch fittings it hosts: without them an edit on the run is refused for an open
+        // "lists a branch into-…-f2 that isn't on it" issue (MutinyBench RJ-03: a script that read the
+        // Level 2 branch by id to tie a lavatory into it).
+        linkedRunIds.push(...el.branches);
       } else if (el.kind === "run_fitting") {
         for (const p of el.ports) if (p.link) linkedRunIds.push(p.link.elementId);
       }

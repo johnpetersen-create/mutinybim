@@ -37,7 +37,7 @@ export {
   sampleCurvePreviewSeries,
   type PerformanceLibraryPanelProps,
   type CurvePreviewSeries,
-} from './editor/performance/PerformanceLibraryPanel'
+} from './editor/ventilation/PerformanceLibraryPanel'
 export {
   ScenarioComparePanel,
   SCENARIO_PRESETS,
@@ -45,4 +45,4 @@ export {
   type ScenarioComparePanelProps,
   type ScenarioPresetId,
   type ScenarioPresetMeta,
-} from './editor/analysis/ScenarioComparePanel'
+} from './editor/ventilation/ScenarioComparePanel'

@@ -363,13 +363,20 @@ function addOnSwitchWords(slice: ModelSlice, carried: readonly ScriptAddOn[] | u
  * add to `reads` when the run didn't load or ask for that record. An
  * incomplete slice cannot tell "not on the model" from "not sent".
  */
-function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError): string | null {
+function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError, step?: Command): string | null {
   if (slice.complete) return null;
   const requested = slice.reads.ids === "selection" ? slice.selection : slice.reads.ids;
-  const outsideScope = (id: string) => id !== "" && !Object.hasOwn(working.elements, id) && !Object.hasOwn(slice.elements, id) && !requested?.includes(id);
+  const allRunsInSlice = step?.type === "connect_into" && step.into !== "nearest" && sliceHoldsAll(slice, "run_segment");
+  const { message } = error;
+  const outsideScope = (id: string) =>
+    id !== "" &&
+    !(allRunsInSlice && id === step.into) &&
+    !(slice.reads.levels && message.includes(`level ${id}`)) &&
+    !Object.hasOwn(working.elements, id) &&
+    !Object.hasOwn(slice.elements, id) &&
+    !requested?.includes(id);
   // A refusal can include the id of a proposed or edited record for context,
   // not just the missing record. Don't tell the script to read that id.
-  const { message } = error;
   const typed = error.elementIds.filter((id) => outsideScope(id) && message.includes(id));
   // Older lookup messages can name a missing dependency only in the words
   // (for example a sheet names the missing view, but the ID is the sheet).
@@ -380,6 +387,18 @@ function outsideSliceWords(slice: ModelSlice, working: ModelState, error: Comman
   const one = outside.length === 1;
   const level = outside.some((id) => message.includes(`level ${id}`)) && !slice.reads.levels;
   return `${outside.join(", ")} ${one ? "isn't" : "aren't"} in what this script reads, so this run can't see ${one ? "it" : "them"}, though the model may have ${one ? "it" : "them"}. Add ${outside.map((id) => `"${id}"`).join(", ")} to reads.ids${level ? ", or set reads.levels to true" : ""}, and run the script again.`;
+}
+
+/**
+ * A `connect_into` to the nearest run that found none, when this run's slice
+ * doesn't hold every run: the words name what to add to `reads`. Without them
+ * (MutinyBench RJ-03) a script that read only levels heard "No run of the same
+ * system is within 100 ft ... on its level" and the agent blamed the model.
+ */
+function nearestRunReadWords(slice: ModelSlice, step: Command, error: CommandError): string | null {
+  if (step.type !== "connect_into" || step.into !== "nearest") return null;
+  if (sliceHoldsAll(slice, "run_segment") || !error.message.includes("No run of the same system")) return null;
+  return `${error.message}. This script doesn't read every run ("run_segment" isn't in reads.kinds), so this run can't see runs the model may have: add "run_segment" to reads.kinds, or the run's id to reads.ids, and run the script again.`;
 }
 
 /** What a `ctx.decisions` reader asks about: the subjects it names, a key, superseded versions. */
@@ -864,8 +883,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       };
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
-        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error) : null;
+        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error, step) : null;
         if (outside) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside}`), result.error);
+        const nearest = nearestRunReadWords(input.slice, step, result.error);
+        if (nearest) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${nearest}`), result.error);
         const switchWords = addOnSwitchWords(input.slice, input.carriedAddOns, step, result.error);
         if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error);
         throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error);

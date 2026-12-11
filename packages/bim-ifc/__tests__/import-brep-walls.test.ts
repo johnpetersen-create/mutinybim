@@ -190,11 +190,23 @@ describe("a wall drawn as a faceted brep", () => {
     expect(linkedReasons(plan).sort()).toEqual([...Array<string>(3).fill("its shape is a mesh"), "its shape is an outline with holes"]);
   });
 
-  it("several breps, each a prism, stay linked as not one piece", () => {
+  it("several breps, each a prism, laid side by side as layers: one wall as thick as them (import-layered-walls.test.ts)", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     const inner = brep(f, prismFaces([[0, 0], [4000, 0], [4000, 100], [0, 100]], 0, 3000));
     const outer = brep(f, prismFaces([[0, -100], [4000, -100], [4000, 0], [0, 0]], 0, 3000));
+    f.product("Level 1", "IFCWALL", "Layers", [0, 0, 0], f.body([inner, outer], "Body", "Brep"), ".STANDARD.");
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(plan.records.filter((r) => r.kind === "wall")).toMatchObject([{ start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, thickness: 200, height: 3000 }]);
+  });
+
+  it("several breps, each a prism, that aren't one piece together stay linked", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    // The outer layer stops 100 short of the inner one: a stepped end.
+    const inner = brep(f, prismFaces([[0, 0], [4000, 0], [4000, 100], [0, 100]], 0, 3000));
+    const outer = brep(f, prismFaces([[0, -100], [3900, -100], [3900, 0], [0, 0]], 0, 3000));
     f.product("Level 1", "IFCWALL", "Layers", [0, 0, 0], f.body([inner, outer], "Body", "Brep"), ".STANDARD.");
     const plan = importIfc(f.text(), opts);
     expect(linkedReasons(plan)).toEqual(["it isn't one straight, upright piece"]);

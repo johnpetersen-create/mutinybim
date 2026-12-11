@@ -6,7 +6,7 @@ import { KernelError } from "../model";
 import { peerReads } from "../elements/feature";
 import type { ConnectFace, SourceCandidate, SourceEndRef, SourcesForFace } from "../connections/faces";
 import type { SystemKind } from "../parts";
-import type { BimElement, ElementId, ModelState, Vec2 } from "../types";
+import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { Chain } from "./connect-commands";
 import { FLEX_DOMAIN, FLEX_LENGTH_WARNING_MM } from "./flex";
 import { connectorSize, isVertical, partConnector, portInfo } from "./geometry";
@@ -93,6 +93,8 @@ export interface ConnectIntoSourcePlan {
 export interface ConnectIntoSourceRefusal {
   readonly source: ConnectIntoSource;
   readonly refused: string;
+  /** The ids the refusal names that the model doesn't hold (the source, or the run named in `into`). */
+  readonly missing?: readonly ElementId[];
 }
 
 export type ConnectIntoAnswer = ConnectIntoSourcePlan | ConnectIntoSourceRefusal;
@@ -157,9 +159,15 @@ interface SourceEnd {
   readonly ownRunId: ElementId | null;
 }
 
-function sourceEnd(elements: Elements, source: ConnectIntoSource): SourceEnd | string {
+/** A record the request names that the model doesn't hold: a script's slice may have left it out, so it is refused as not found, by id. */
+interface Missing {
+  readonly missing: string;
+  readonly words: string;
+}
+
+function sourceEnd(elements: Elements, source: ConnectIntoSource): SourceEnd | Missing | string {
   const el = elements[source.elementId];
-  if (!el) return `There is no ${source.elementId} in the model`;
+  if (!el) return { missing: source.elementId, words: `There is no ${source.elementId} in the model` };
   if (el.kind === "part") {
     const name = partLabelOf(elements, el);
     const type = elements[el.typeId];
@@ -333,11 +341,13 @@ function refused(message: string): Attempt {
 }
 
 /** The runs a source tries, nearest first: the one named, or the nearest that take it (read through the run index, never the whole model). */
-function runsFor(model: ModelState, end: SourceEnd, into: ConnectInto["into"]): { readonly runs: readonly RunSegment[]; readonly refused: string | null } {
+function runsFor(model: ModelState, end: SourceEnd, into: ConnectInto["into"]): { readonly runs: readonly RunSegment[]; readonly refused: string | null; readonly missing?: string } {
   const elements = model.elements;
   if (into !== "nearest") {
     const seg = elements[into];
-    if (seg?.kind !== "run_segment") return { runs: [], refused: `There is no straight run ${into} to connect into` };
+    // Not on the model (or not sent to a script's run, which can't tell the two apart): refused as not found, by id.
+    if (seg === undefined) return { runs: [], refused: `There is no run ${into} on the model to connect into`, missing: into };
+    if (seg.kind !== "run_segment") return { runs: [], refused: `There is no straight run ${into} to connect into` };
     const why = runRefusal(elements, end, seg);
     return why ? { runs: [], refused: why } : { runs: [seg], refused: null };
   }
@@ -406,9 +416,13 @@ function planWith(model: ModelState, request: ConnectInto, exec: Execute): { rea
       sources.push({ source, refused: end });
       return;
     }
-    const { runs, refused } = runsFor(chain.current, end, request.into);
+    if ("missing" in end) {
+      sources.push({ source, refused: end.words, missing: [asElementId(end.missing)] });
+      return;
+    }
+    const { runs, refused, missing } = runsFor(chain.current, end, request.into);
     if (refused !== null) {
-      sources.push({ source, refused });
+      sources.push({ source, refused, ...(missing !== undefined ? { missing: [asElementId(missing)] } : {}) });
       return;
     }
     let why: string | null = null;
@@ -455,6 +469,12 @@ export function executeConnectIntoCommand(model: ModelState, command: ConnectInt
   const refusals = plan.sources.filter(isConnectIntoRefusal);
   const joined = plan.sources.length - refusals.length;
   if (joined === 0) {
+    // Every source refused for a record the model doesn't hold: say so by id (code element_not_found), so a
+    // script whose reads left the record out is told what to add instead of "there is no run" (MutinyBench RJ-03).
+    const missing = [...new Set(refusals.flatMap((r) => r.missing ?? []))];
+    if (missing.length > 0 && refusals.every((r) => r.missing !== undefined)) {
+      refuse("element_not_found", refusals.length === 1 ? (refusals[0]?.refused ?? "Nothing could be connected") : `None could be connected. ${refusals.map((r) => r.refused).join(". ")}`, missing);
+    }
     refuse("unsupported_geometry", refusals.length === 1 ? (refusals[0]?.refused ?? "Nothing could be connected") : `None could be connected. ${refusals.map((r) => r.refused).join(". ")}`);
   }
   const done = chain.result(`Connected ${joined} of ${plan.sources.length}`);
@@ -495,7 +515,7 @@ export const physicalSourcesFor: SourcesForFace = (model, ref) => {
   const port = gripPort(elements, ref);
   if (port === null) return null;
   const end = sourceEnd(elements, { elementId: ref.elementId, port });
-  if (typeof end === "string" || !ROUTED_CONNECTOR_DOMAINS.has(end.carries)) return null;
+  if (typeof end === "string" || "missing" in end || !ROUTED_CONNECTOR_DOMAINS.has(end.carries)) return null;
   const candidates: SourceCandidate[] = [];
   for (const radius of NEAREST_RADII_MM) {
     for (const seg of runsNear(elements, end.levelId, end.position, radius, (s) => runRefusal(elements, end, s) === null).slice(0, GRIP_CANDIDATES)) {
@@ -518,6 +538,6 @@ export const physicalConnect: ConnectFace = (model, ref, source, newId) => {
   if (!answer) return null;
   if (isConnectIntoRefusal(answer)) return { ok: false, reason: answer.refused };
   const end = sourceEnd(elements, from[0] ?? { elementId: ref.elementId, port });
-  const who = typeof end === "string" ? ref.elementId : end.label;
+  const who = typeof end === "string" || "missing" in end ? ref.elementId : end.label;
   return { ok: true, commands: [{ type: "connect_into", from, into: seg.id, idPrefix: newId }], labels: [`Connect ${who} into the ${runLabel(elements, seg)}`] };
 };

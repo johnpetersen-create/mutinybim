@@ -113,7 +113,7 @@ describe("r15 wave 0 contracts", () => {
     expect(commandSchema.safeParse({ ...raw, extra: 1 }).success).toBe(false);
     const plan = planConnectInto(model, { from: raw.from, into: "r-1", idPrefix: "ci" });
     expect(plan.commands).toEqual([]);
-    expect(plan.sources).toEqual(raw.from.map((source) => ({ source, refused: `There is no ${source.elementId} in the model` })));
+    expect(plan.sources).toEqual(raw.from.map((source) => ({ source, refused: `There is no ${source.elementId} in the model`, missing: [source.elementId] })));
   });
 
   it("sheet set commands parse and refuse until D15 builds them", () => {

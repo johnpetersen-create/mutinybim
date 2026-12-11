@@ -7,7 +7,8 @@ import type { ReadEntity, StepFile, StepToken } from "../read";
  * profiles (and the bounding rectangle of a standard steel section), mapped
  * items, bounding boxes, the bounds of meshes, a wall's or a slab's brep
  * that is an upright prism (holes and all) and a beam's brep that is a prism
- * along its length (as that extrusion). Everything else is
+ * along its length (as that extrusion), and a space's footprint inside its
+ * bounding box (as that outline pushed up the box). Everything else is
  * reported in words and kept on the linked model.
  */
 
@@ -24,6 +25,11 @@ export interface ReadShapeOptions {
    */
   readonly meshPrismsAlong?: boolean;
   /**
+   * When the shape is only a bounding box, read its FootPrint (one closed polyline inside that box) as the outline
+   * pushed up the box's height (see `footprintPrism`). For spaces: ArchiCAD writes zones as a box and a footprint.
+   */
+  readonly footprints?: boolean;
+  /**
    * With `meshPrisms`: a brep that isn't such a prism only because thin horizontal slots are cut into it reads as the
    * prism without them (see `slottedPrism`). For walls: ArchiCAD writes some with 3 mm slots cut into them.
    */
@@ -35,6 +41,9 @@ export interface ReadShapeOptions {
    */
   readonly notchedPrisms?: boolean;
 }
+
+/** A footprint corner may stand this far outside its bounding box, mm. */
+const FOOTPRINT_IN_BOX_MM = 1;
 
 /** Corners at the same height, or on the same upright face, to this, mm. */
 const MESH_PRISM_MM = 0.5;
@@ -232,7 +241,54 @@ export class GeometryReader {
     if (!shape) return out;
     const reps = shape.args[2]?.kind === "list" ? shape.args[2].items : [];
     for (const rep of this.bodyFirst(reps)) this.readRepresentation(rep, frame, out, opts);
+    if (opts.footprints && out.extrusions.length === 0 && out.unread === "a box only") {
+      const prism = this.footprintPrism(reps, frame);
+      if (prism) {
+        out.extrusions.push(prism);
+        out.unread = null;
+      }
+    }
     return out;
+  }
+
+  /**
+   * A shape written as one bounding box and a FootPrint of one closed straight-edged outline that lies inside that box
+   * (within 1 mm): the outline pushed up from the box's bottom to its top. Null for anything else, so nothing is made up.
+   */
+  footprintPrism(reps: readonly StepToken[], frame: Frame): ImportExtrusion | null {
+    const ident = (rep: StepToken) => {
+      const v = this.entity(rep)?.args[1];
+      return v?.kind === "string" ? v.value.toLowerCase() : "";
+    };
+    const itemsOf = (rep: StepToken | undefined) => {
+      const r = this.entity(rep);
+      return r?.args[3]?.kind === "list" ? r.args[3].items : [];
+    };
+    const boxes = reps.filter((r) => ident(r) === "box");
+    const footprints = reps.filter((r) => ident(r) === "footprint");
+    if (boxes.length !== 1 || footprints.length !== 1) return null;
+    const boxItems = itemsOf(boxes[0]);
+    const box = boxItems.length === 1 ? this.entity(boxItems[0]) : null;
+    if (box?.type !== "IFCBOUNDINGBOX") return null;
+    const corner = this.point(box.args[0]);
+    const [dx = 0, dy = 0, dz = 0] = [1, 2, 3].map((i) => (this.num(box.args[i]) ?? 0) * this.scale);
+    if (!corner || !(dx > 0 && dy > 0 && dz > 0)) return null;
+    // One curve, alone or as the only member of a curve set.
+    const footItems = itemsOf(footprints[0]);
+    let curve = footItems.length === 1 ? this.entity(footItems[0]) : null;
+    if (curve?.type === "IFCGEOMETRICCURVESET" || curve?.type === "IFCGEOMETRICSET") {
+      const members = curve.args[0]?.kind === "list" ? curve.args[0].items : [];
+      curve = members.length === 1 ? this.entity(members[0]) : null;
+    }
+    const read = this.curvePoints(curve);
+    // An indexed curve's explicit segments that end where they start close it; `curvePoints` leaves that last point off.
+    const pts = read && read.length > 0 && segmentsClose(curve) ? [...read, read[0] as { x: number; y: number }] : read;
+    const first = pts?.[0];
+    const last = pts?.[pts.length - 1];
+    if (!pts || !first || !last || Math.hypot(first.x - last.x, first.y - last.y) > MESH_PRISM_MM || pts.length < 4) return null;
+    const inside = (v: number, lo: number, size: number) => v >= lo - FOOTPRINT_IN_BOX_MM && v <= lo + size + FOOTPRINT_IN_BOX_MM;
+    if (!pts.every((p) => inside(p.x, corner.x, dx) && inside(p.y, corner.y, dy))) return null;
+    return { base: pts.map((p) => apply(frame, { x: p.x, y: p.y, z: corner.z })), along: rotate(frame, { x: 0, y: 0, z: dz }) };
   }
 
   /** One IfcShapeRepresentation's items under `frame`, into `out`. */
@@ -892,6 +948,16 @@ export class GeometryReader {
 
 function hasArcs(segments: readonly StepToken[] | null): boolean {
   return segments?.some((s) => s.kind === "typed" && s.type === "IFCARCINDEX") ?? false;
+}
+
+/** An IfcIndexedPolyCurve whose explicit segments end at the point the first one starts from. */
+function segmentsClose(curve: ReadEntity | null): boolean {
+  if (curve?.type !== "IFCINDEXEDPOLYCURVE" || curve.args[1]?.kind !== "list") return false;
+  const segments = curve.args[1].items;
+  const indices = (t: StepToken | undefined) => (t?.kind === "typed" && t.value.kind === "list" ? t.value.items : []);
+  const start = indices(segments[0])[0];
+  const end = indices(segments[segments.length - 1]).at(-1);
+  return start?.kind === "number" && end?.kind === "number" && start.value === end.value;
 }
 
 /**

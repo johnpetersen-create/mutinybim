@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 'use client'
 
-import { useCallback, useMemo, useState, type KeyboardEvent } from 'react'
+import { lazy, Suspense, useCallback, useMemo, useState, type KeyboardEvent } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -62,10 +62,15 @@ import { Separator } from '../../ui/separator'
 import { Skeleton } from '../../ui/skeleton'
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
-import { ScenarioComparePanel } from '../analysis/ScenarioComparePanel'
-import { PerformanceLibraryPanel } from '../performance/PerformanceLibraryPanel'
 import { SiteOrientationControl } from '../site/SiteOrientationControl'
 import { ventilationEngine } from './pack'
+
+const LazyScenarioComparePanel = lazy(() =>
+  import('./ScenarioComparePanel').then((m) => ({ default: m.ScenarioComparePanel })),
+)
+const LazyPerformanceLibraryPanel = lazy(() =>
+  import('./PerformanceLibraryPanel').then((m) => ({ default: m.PerformanceLibraryPanel })),
+)
 
 export interface ThermalLoadsPanelProps {
   /** Null while the model is loading. */
@@ -2117,11 +2122,15 @@ export function ThermalLoadsPanel({
         </TabsContent>
 
         <TabsContent value="scenarios" className="flex flex-col gap-3" data-testid="thermal-scenarios-tab-content">
-          <ScenarioComparePanel model={model} canEdit={canEdit} onDispatch={onCommand} />
+          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+            <LazyScenarioComparePanel model={model} canEdit={canEdit} onDispatch={onCommand} />
+          </Suspense>
         </TabsContent>
 
         <TabsContent value="library" className="flex flex-col gap-3" data-testid="thermal-library-tab-content">
-          <PerformanceLibraryPanel model={model} canEdit={canEdit} onDispatch={onCommand} />
+          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+            <LazyPerformanceLibraryPanel model={model} canEdit={canEdit} onDispatch={onCommand} />
+          </Suspense>
         </TabsContent>
       </Tabs>
     </section>

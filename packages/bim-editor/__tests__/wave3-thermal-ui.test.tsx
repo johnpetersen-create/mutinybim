@@ -44,12 +44,12 @@ import {
   createDefaultCurveGrid,
   createDefaultScheduleGrid,
   sampleCurvePreviewSeries,
-} from '../src/editor/performance/PerformanceLibraryPanel'
+} from '../src/editor/ventilation/PerformanceLibraryPanel'
 import {
   SCENARIO_PRESETS,
   ScenarioComparePanel,
   buildPresetScenarioOverlay,
-} from '../src/editor/analysis/ScenarioComparePanel'
+} from '../src/editor/ventilation/ScenarioComparePanel'
 import {
   availableDiagramKinds,
   createDiagramCommand,
