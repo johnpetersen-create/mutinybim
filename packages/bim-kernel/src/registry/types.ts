@@ -84,6 +84,12 @@ export interface ObjectClassIfc {
   readonly objectType?: string;
   readonly typeEntity?: string;
   readonly schema?: string;
+  /**
+   * Import: a product is this class only when its predefined type (its own, else its type's) is `predefinedType`; one
+   * with none set isn't assumed to be. For an entity whose predefined type says what it is (an IfcCovering is a
+   * ceiling, flooring, cladding or insulation), not which kind of one thing it is (a flat or a gable roof).
+   */
+  readonly requiresPredefinedType?: boolean;
   /** How instances come in from IFC: a rule on `kernel.ifc_import_rule` and its options. Absent: the rule for the kind the class recognises (`import/`). */
   readonly import?: { readonly rule: string; readonly options?: Readonly<Record<string, string | number | boolean>> };
 }

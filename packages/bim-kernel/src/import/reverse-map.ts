@@ -12,7 +12,10 @@ import type { ImportGroup, ImportProduct } from "./types";
  * exactly, then a pack or library class over a built-in one, then the
  * deeper class. A class whose home names a different predefined type than
  * the product's is not a candidate. Only classes with a usable rule are
- * chosen; the rest are reported with the reason.
+ * chosen; the rest are reported with the reason. A product with no
+ * predefined type matches a class that names one, unless the class says its
+ * predefined type is what the product is (`requiresPredefinedType`): an
+ * untyped covering isn't assumed to be a ceiling.
  *
  * A class may be homed on a general entity and written as a more specific
  * one (one class covers a fitting on any run; the writer picks the entity for
@@ -108,9 +111,12 @@ export function reverseClassMap(registry: Registry, rules: readonly ImportRuleDe
     return ruleOf.get(cls.id) ?? null;
   };
 
+  const typeOf = (product: Pick<ImportProduct, "predefinedType">): string | null =>
+    product.predefinedType && !UNSET.has(product.predefinedType.toUpperCase()) ? product.predefinedType.toUpperCase() : null;
+
   const candidates = (product: Pick<ImportProduct, "entity" | "predefinedType" | "objectType">): ObjectClass[] => {
     const list = byEntity.get(product.entity.toUpperCase()) ?? [];
-    const pt = product.predefinedType && !UNSET.has(product.predefinedType.toUpperCase()) ? product.predefinedType.toUpperCase() : null;
+    const pt = typeOf(product);
     const ot = product.objectType?.trim().toLowerCase() || null;
     const scored: Array<{ cls: ObjectClass; score: readonly [number, number, number] }> = [];
     for (const { cls, hint, rank } of list) {
@@ -121,6 +127,7 @@ export function reverseClassMap(registry: Registry, rules: readonly ImportRuleDe
         exact = 2;
       } else if (hpt !== null) {
         if (pt !== null && pt !== hpt) continue;
+        if (pt === null && hint.requiresPredefinedType) continue;
         exact = pt === hpt ? 2 : 0;
       } else exact = 1;
       scored.push({ cls, score: [exact, rank[0], rank[1]] });
@@ -144,7 +151,13 @@ export function reverseClassMap(registry: Registry, rules: readonly ImportRuleDe
     candidates,
     choose(product) {
       // Its own entity first; then, nearest first, the more general entities it also is.
-      return first([...candidates(product), ...(product.generalEntities ?? []).flatMap((entity) => candidates({ ...product, entity }))], () => true);
+      const found = [...candidates(product), ...(product.generalEntities ?? []).flatMap((entity) => candidates({ ...product, entity }))];
+      if (found.length === 0 && typeOf(product) === null) {
+        // Say which class it would have been, had the file said what it is.
+        const held = (byEntity.get(product.entity.toUpperCase()) ?? []).find(({ hint }) => hint.requiresPredefinedType && hint.predefinedType);
+        if (held) return { ok: false, cls: null, reason: `it has no predefined type, and ${held.cls.label} takes only an ${held.hint.entity} marked ${held.hint.predefinedType?.toUpperCase()}` };
+      }
+      return first(found, () => true);
     },
     chooseGroup(group) {
       return first(candidates(group), (rule) => rule.convertGroup !== undefined);

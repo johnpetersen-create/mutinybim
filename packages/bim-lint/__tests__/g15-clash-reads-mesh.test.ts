@@ -8,12 +8,16 @@
  * all the way across, so the duct in the hollow was a hard clash.
  */
 import { MeshCache } from "@permitzip/bim-geometry";
-import { exampleRooftopUnit, setPartMeshProvider } from "@permitzip/bim-kernel";
+import { exampleFoldingLeaves, exampleRooftopUnit, setPartMeshProvider, withUpgradePolicy } from "@permitzip/bim-kernel";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
-import { FT, IN, Model, rulesFired, SUPPLY } from "./fixtures";
+import { LintEngine } from "../src";
+import { clearanceRules } from "../src/rules/packs/spatial";
+import { config, FT, IN, Model, rulesFired, SUPPLY } from "./fixtures";
 
+let mesh: MeshCache;
 beforeAll(async () => {
-  setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+  mesh = new MeshCache(await nodeManifoldEngine());
+  setPartMeshProvider(mesh);
 });
 afterAll(() => setPartMeshProvider(null));
 
@@ -39,4 +43,32 @@ describe("g15-clash-reads-mesh", () => {
     m.duct("sa", SUPPLY, [[20 - 300 / FT, 20], [20 + 300 / FT, 20]], ((14 + 20) * IN) / FT, small, "lvl-roof");
     expect((rulesFired(m.head, []).get("clash-hard") ?? []).length).toBeGreaterThan(0);
   });
+});
+
+it("keeps a possible travel contact when the modeled obstacle's solid cannot be read", () => {
+  const m = new Model();
+  withUpgradePolicy(() => true, () => m.ok({
+    type: "place_part", partId: "door", typeId: "folding-door", partType: exampleFoldingLeaves(),
+    levelId: "lvl-1", position: { x: 10_000, y: 10_000 }, mark: "FD-1",
+  }));
+  m.ok({
+    type: "place_part", partId: "rtu", typeId: "g15-rtu", partType: exampleRooftopUnit(),
+    levelId: "lvl-1", position: { x: 10_350, y: 10_550 }, mark: "RTU-1",
+  });
+  const engine = new LintEngine(clearanceRules);
+  engine.build(m.head);
+  const read = jest.spyOn(mesh, "pieces").mockImplementationOnce(() => {
+    throw new Error("The obstacle mesh is unavailable");
+  });
+  try {
+    const hits = engine.check({ config: config() }).filter((f) => f.subject === "door/travel.swept");
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(hits).toEqual([expect.objectContaining({
+      severity: "warning",
+      elementIds: ["door", "rtu"],
+      message: expect.stringMatching(/possible contact.*RTU-1/i),
+    })]);
+  } finally {
+    read.mockRestore();
+  }
 });

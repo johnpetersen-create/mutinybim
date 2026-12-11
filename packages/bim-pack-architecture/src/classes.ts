@@ -14,13 +14,13 @@ export const ARCHITECTURE_CLASSES: readonly PackClass[] = [
   { id: "arch.door", label: "Doors", discipline: "architecture", ifc: { entity: "IfcDoor", typeEntity: "IfcDoorType" }, recognize: { elementKinds: ["opening"], where: [{ path: "openingType", op: "equals", value: "door" }] } },
   { id: "arch.window", label: "Windows", discipline: "architecture", ifc: { entity: "IfcWindow", typeEntity: "IfcWindowType" }, recognize: { elementKinds: ["opening"], where: [{ path: "openingType", op: "equals", value: "window" }] } },
   { id: "arch.room", label: "Rooms", discipline: "architecture", ifc: { entity: "IfcSpace", predefinedType: "INTERNAL" }, recognize: { elementKinds: ["room"] } },
-  { id: "arch.component", label: "Components", discipline: "architecture", ifc: { entity: "IfcFurnishingElement" }, recognize: { elementKinds: ["component"] } },
+  { id: "arch.component", label: "Components", discipline: "architecture", ifc: { entity: "IfcFurnishingElement", import: { rule: "kernel.component", options: { category: "furniture" } } }, recognize: { elementKinds: ["component"] } },
   {
     id: "arch.ceiling",
     label: "Ceilings",
     discipline: "architecture",
-   
-    ifc: { entity: "IfcCovering", predefinedType: "CEILING" },
+    // A covering with no predefined type may be floor tiles, insulation or flashing as well as a ceiling.
+    ifc: { entity: "IfcCovering", predefinedType: "CEILING", requiresPredefinedType: true },
     recognize: { elementKinds: ["ceiling"] },
     description: "Typed horizontal surfaces: flat, sloped, clouds, soffits and open to structure, with what they are made of as an element type.",
   },

@@ -1,4 +1,5 @@
 import { documentIndex, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, recordsOfKinds, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { REACH_ZONE_RULES } from "./clearance-reach";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
 import { IndexState, pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/registry";
@@ -51,6 +52,8 @@ export interface LintScope {
   readonly changed: readonly string[];
   /** Known kinds of the changed elements across both sides of a committed edit. Used only to schedule readers. */
   readonly changedKinds?: ReadonlySet<string>;
+  /** Native obstacle boxes at both ends of an edit, individually and without scope-radius padding. */
+  readonly obstacleEditBoxes?: readonly Aabb[];
   /** Run every system and document rule on everything (a full check). */
   readonly all?: boolean;
   /**
@@ -153,8 +156,26 @@ export class LintEngine {
     this.current = model;
   }
 
+  /**
+   * `ids`, plus every indexed instance of any `part_type` or `element_type`
+   * among them. Type records have no body: their placed instances are what an
+   * edit to the type moves or resizes, in O(instances of that type).
+   */
+  withTypedInstances(ids: readonly string[], before: ModelState, after: ModelState): readonly string[] {
+    const types = ids.filter((id) => {
+      const k = before.elements[id]?.kind ?? after.elements[id]?.kind;
+      return k === "part_type" || k === "element_type";
+    });
+    if (types.length === 0 || !this.state) return ids;
+    const out = new Set(ids);
+    for (const typeId of types) {
+      for (const instId of this.state.instancesOfType(typeId)) out.add(instId);
+    }
+    return [...out];
+  }
+
   /** Boxes `ids` have in `model` (before the engine reads it): the scope of an edit on both sides. */
-  boxesIn(model: ModelState, ids: readonly string[]): Aabb[] {
+  boxesIn(model: ModelState, ids: readonly string[], obstacles?: Aabb[]): Aabb[] {
     const out: Aabb[] = [];
     const levelElevation = (name: string) => this.state?.elevationOfLevel(name) ?? null;
     for (const id of ids) {
@@ -170,7 +191,10 @@ export class LintEngine {
         continue;
       }
       const s = elementShape(model.elements, el, levelElevation);
-      if (s) out.push(s.box);
+      if (s) {
+        out.push(s.box);
+        if (el.kind !== "slab" && el.kind !== "room") obstacles?.push(s.box);
+      }
     }
     return out;
   }
@@ -244,6 +268,22 @@ export class LintEngine {
       tick();
     }
     if (inScope.size > 0) tick();
+
+    // A clearance zone can reach far past its owner's parked body (a deep service zone, a dedicated space, a
+    // travel's sweep), so a changed obstacle outside the scope box can still enter or leave it. Owners whose zones can
+    // reach a changed obstacle's box, before or after the edit, rerun every rule that tests those zones, as
+    // configured, exactly as a full check runs them; so do owners whose travel has no proven reach, which the
+    // clearance rule warns about on every run.
+    const obstacleBoxes = scope.obstacleEditBoxes;
+    const zoneRules = obstacleBoxes?.length ? elementRules.filter((r) => REACH_ZONE_RULES.has(r.id)) : [];
+    if (zoneRules.length > 0 && obstacleBoxes) {
+      for (const id of state.clearanceOwnersReaching(obstacleBoxes)) {
+        if (inScope.has(id)) continue;
+        const part = model.elements[id];
+        if (part?.kind === "part") for (const r of zoneRules) r.run(ctx, part);
+        tick();
+      }
+    }
 
     // Rules that read other kinds (`reads`): when the edit changed one of those kinds, re-run them on every element they lint, wherever it is.
     const readers = scope.all ? [] : elementRules.filter((r) => (r.reads?.length ?? 0) > 0);

@@ -1,4 +1,4 @@
-import { formatter, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, type Formatter } from "@permitzip/bim-units";
+import { formatter, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, qty, type DisplayProfile, type Formatter, type Kind, type UnitCode } from "@permitzip/bim-units";
 import type { ModelSettings } from "./types";
 
 /**
@@ -94,4 +94,31 @@ const METRIC_NUMBER = formatter("length", PROFILE_METRIC_MM, { label: "none" });
 export function paperSizeText(xMm: number, yMm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
   if (units === "metric") return `${METRIC_NUMBER(xMm * SI_PER_MM)} x ${paperLengthText(yMm, units)}`;
   return `${paperLengthText(xMm, units)} x ${paperLengthText(yMm, units)}`;
+}
+
+/** The display profile matching a model's `settings.unitSystem` (`PROFILE_US_FEET_INCHES` or `PROFILE_METRIC_MM`). */
+export function displayProfileOf(
+  source: { readonly settings?: Partial<ModelSettings> } | Partial<ModelSettings> | UnitSystem | null | undefined,
+): DisplayProfile {
+  const units = source === "imperial" || source === "metric" ? source : unitSystemOf(source);
+  return units === "metric" ? PROFILE_METRIC_MM : PROFILE_US_FEET_INCHES;
+}
+
+/**
+ * Format any physical quantity (`kind`) in the model's `settings.unitSystem`
+ * (imperial US engineering units or metric mm / SI units across all trades).
+ * When `rawUnit` is provided, converts `raw` from that unit to SI first; on
+ * imperial models, inch-native fields (`rawUnit === "in"`) stay in decimal inches.
+ */
+export function quantityText(
+  source: { readonly settings?: Partial<ModelSettings> } | Partial<ModelSettings> | UnitSystem | null | undefined,
+  kind: Kind,
+  raw: number,
+  rawUnit?: UnitCode,
+): string {
+  const units = source === "imperial" || source === "metric" ? source : unitSystemOf(source);
+  const si = rawUnit ? qty(kind, raw, rawUnit) : raw;
+  const profile = displayProfileOf(units);
+  const override = units === "imperial" && rawUnit === "in" ? { unit: rawUnit, precision: { kind: "decimals" as const, digits: 2 } } : undefined;
+  return formatter(kind, profile, override)(si);
 }
