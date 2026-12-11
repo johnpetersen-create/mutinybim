@@ -1009,12 +1009,14 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       continue;
     }
     const frame = world(placementRef);
-    const shape = geo.readShape(e.args[6], frame);
+    // A wall drawn as a brep that is a straight upright prism reads as that prism.
+    const readOpts = { meshPrisms: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall") };
+    const shape = geo.readShape(e.args[6], frame, readOpts);
     if (shape.extrusions.length === 0 && shape.points.length === 0 && type) {
       // No shape of its own: its type's representation maps, placed at the product.
       for (const m of refs(type.args[6])) {
         const map = file.entities.get(m);
-        if (map) geo.readRepresentation(map.args[1], compose(frame, geo.axis2(map.args[0])), shape);
+        if (map) geo.readRepresentation(map.args[1], compose(frame, geo.axis2(map.args[0])), shape, readOpts);
       }
     }
     const local = placement.type === "IFCLOCALPLACEMENT";

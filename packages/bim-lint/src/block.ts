@@ -1,4 +1,6 @@
 import { partLabelOf, routingIssues, runLabel, type ModelState, type RunIssue } from "@permitzip/bim-kernel";
+import type { Aabb } from "./geometry/convex";
+import { INCOMPLETE_TRAVEL_COVERAGE } from "./rules/packs/spatial";
 import { LintDeadline, type LintEngine, type LintRunOptions } from "./engine";
 import type { Finding, LintConfig } from "./types";
 
@@ -35,6 +37,7 @@ export interface LintBlock {
   /** Errors open around the edit now: clashes involving what it changed, and other findings in its scope (new and old). */
   readonly open_errors: number;
   readonly truncated: boolean;
+  /** Why the run deferred, or a travel whose coverage remained incomplete after this edit. */
   readonly reason?: string;
 }
 
@@ -89,13 +92,16 @@ export function lintEdit(engine: LintEngine, input: LintEditInput): LintBlock {
   const deadline = t0 + budget;
   const radius = config.scope_radius_ft * MM_PER_FT;
   if (engine.revision !== before.revision) engine.build(before);
-  const beforeBoxes = engine.boxesIn(before, changedIds);
-  const afterBoxes = engine.boxesIn(after, changedIds);
+  // A changed part_type or element_type moves/resizes its indexed instances as both clearance owners and obstacles.
+  const moved = engine.withTypedInstances(changedIds, before, after);
+  const obstacleEditBoxes: Aabb[] = [];
+  const beforeBoxes = engine.boxesIn(before, moved, obstacleEditBoxes);
+  const afterBoxes = engine.boxesIn(after, moved, obstacleEditBoxes);
   const docKinds = new Set(["view", "sheet", "viewport", "drawing_item"]);
-  const base = engine.scopeFor(changedIds, beforeBoxes, afterBoxes, radius);
+  const base = engine.scopeFor(moved, beforeBoxes, afterBoxes, radius);
   const documents: string[] = [];
   const changedKinds = new Set<string>();
-  for (const id of changedIds) {
+  for (const id of moved) {
     const was = before.elements[id]?.kind;
     const now = after.elements[id]?.kind;
     if (was !== undefined) changedKinds.add(was);
@@ -103,7 +109,7 @@ export function lintEdit(engine: LintEngine, input: LintEditInput): LintBlock {
     if ((was !== undefined && docKinds.has(was)) || (now !== undefined && docKinds.has(now))) documents.push(id);
   }
   // Both comparisons must schedule the same readers, even if a changed record exists on only one side.
-  const scope = { ...base, documents, pairsFrom: changedIds, changedKinds };
+  const scope = { ...base, documents, pairsFrom: moved, changedKinds, obstacleEditBoxes };
   const deferred = (reason: string): LintBlock => ({
     status: "deferred",
     ruleset: config.ruleset,
@@ -139,6 +145,10 @@ export function lintEdit(engine: LintEngine, input: LintEditInput): LintBlock {
   const cy = box ? (box.min.y + box.max.y) / 2 : 0;
   const fresh = byNearness(afterFindings.filter((f) => !had.has(f.id)), cx, cy);
   const near = engine.near(changedIds, radius, MAX_NEAR);
+  // A standing coverage warning is still material to this obstacle edit,
+  // even though its finding id is present on both sides of the delta.
+  const coverage = obstacleEditBoxes.length ? afterFindings.find((f) =>
+    f.rule === "clearance-intrusion" && f.message.startsWith(INCOMPLETE_TRAVEL_COVERAGE)) : undefined;
   const block: LintBlock = {
     status: "ok",
     ruleset: config.ruleset,
@@ -149,6 +159,7 @@ export function lintEdit(engine: LintEngine, input: LintEditInput): LintBlock {
     near: { level: near.level, room: near.room, host: near.host, radius_ft: config.scope_radius_ft, within: near.within.map((w) => `${w.name} (${w.distanceFt} ft ${w.direction})`) },
     open_errors: afterFindings.filter((f) => f.severity === "error").length,
     truncated: fresh.length > config.max_findings,
+    ...(coverage ? { reason: coverage.message } : {}),
   };
   const capped = capBlock(block);
   return { ...capped, ms: Math.round((performance.now() - t0) * 10) / 10 };

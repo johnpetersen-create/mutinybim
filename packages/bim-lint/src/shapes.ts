@@ -17,6 +17,7 @@ import {
   runLabel,
   sizeHeight,
   sizeWidth,
+  sweepWitnessPrisms,
   widthAxisFor,
   type BimElement,
   type ClassSolidPart,
@@ -26,6 +27,8 @@ import {
   type ResolvedPrimitive,
   type RunPoint,
   type RunSize,
+  type SweepState,
+  type Vec3,
 } from "@permitzip/bim-kernel";
 import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
 import { aabbOfPoints, boxConvex, hullConvex, loftConvex, p3, prismConvex, type Aabb, type Convex, type P3 } from "./geometry/convex";
@@ -194,6 +197,16 @@ function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): 
   }
   out.push(...partPieces(el, placedIntakePrimitives(type, el), z));
   return out;
+}
+
+/** Place the exact witness prisms in the model's coordinate frame. */
+export function sweepWitnessPieces(state: SweepState, part: PartInstance, baseMm: number): Convex[] {
+  const place = (point: Vec3) => {
+    const [x, y, z] = mountPoint(part.mount, point);
+    const world = partToWorld(part, { x, y });
+    return p3(world.x, world.y, z + baseMm);
+  };
+  return sweepWitnessPrisms(state).map(([start, end]) => loftConvex(start.map(place), end.map(place)));
 }
 
 /** Convex hull of plan points (counter-clockwise). */

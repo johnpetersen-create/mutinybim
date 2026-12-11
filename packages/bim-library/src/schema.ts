@@ -95,7 +95,7 @@ export const classItemSchema = z.object({
   discipline: disciplineId,
   parent: classId.optional(),
   abstract: z.boolean().optional(),
-  ifc: z.object({ entity: text(80), predefinedType: text(80).optional(), objectType: text(80).optional(), typeEntity: text(80).optional(), schema: text(40).optional() }).optional(),
+  ifc: z.object({ entity: text(80), predefinedType: text(80).optional(), objectType: text(80).optional(), typeEntity: text(80).optional(), schema: text(40).optional(), requiresPredefinedType: z.boolean().optional() }).optional(),
   recognize: recognitionSchema.optional(),
   /** The category its instances draw under (`electrical_devices`, another class). Absent: the kernel's mapping, then its parent. */
   drawsUnder: z.string().refine(isRegistryIdShape, "a category id such as electrical_devices or fp.sprinkler_head").optional(),

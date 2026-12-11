@@ -831,8 +831,8 @@ function sweptEnvelopes(def: PartTypeDefinition, part: PartInstance, drawnBox: {
   return out;
 }
 
-/** A placed part's clearance zones in the world (type zones with its overrides, then the envelopes of its current and travel positions, drawn or swept). Empty when its type has none. */
-export function partClearances(model: ModelState, part: PartInstance): PlacedClearance[] {
+/** A placed part's clearance zones in the world (type zones with its overrides, then the envelopes of its current and travel positions, drawn or swept). Obstacle lint can request only the swept envelopes. */
+export function partClearances(model: ModelState, part: PartInstance, scope: "all" | "swept" = "all"): PlacedClearance[] {
   if (part.planned !== undefined) return [];
   const type = model.elements[part.typeId];
   if (type?.kind !== "part_type") return [];
@@ -840,14 +840,14 @@ export function partClearances(model: ModelState, part: PartInstance): PlacedCle
   if (!def.clearances?.length && !part.clearances && !def.positions?.length) return [];
   const box = localBounds(resolveGeometry(def, part.values));
   const dim = (d: Dim) => resolveDim(def, part.values, d);
-  const zones = [
+  const zones = scope === "swept" ? sweptEnvelopes(def, part, box) : [
     ...resolveClearances(def.clearances, part.clearances, box, dim).map((z) => autoShiftClearanceForWalls(model, part, box, z)),
     ...resolvePositionEnvelopes(def.positions, part.positionId, box, dim, (name) => paramValue(def, part.values, name)),
     ...sweptEnvelopes(def, part, box),
   ];
   if (zones.length === 0) return [];
   const base = partBaseMm(model, part);
-  const floor = partFloorMm(model, part);
+  const floor = scope === "swept" ? base : partFloorMm(model, part);
   return zones.map((z) => placeClearance(z, part, base, floor));
 }
 
