@@ -17,7 +17,7 @@ export function sequencerLander(input: {
 }): MainLander {
   const session = `merge-${globalThis.crypto.randomUUID()}`;
   return {
-    async land({ writes, add, remove, label, discipline, mainHead }) {
+    async land({ writes, add, remove, label, discipline, disciplines, settings, mainHead }) {
       const base = mainHead ?? (await input.sequencer.head()).revision;
       const outcome = await input.sequencer.submit(
         {
@@ -25,9 +25,15 @@ export function sequencerLander(input: {
           baseRevision: base,
           actor: input.actor,
           clientSessionId: session,
-          command: { type: "merge_branch_part", branchModelId: input.branchModelId, discipline: discipline ?? "unassigned", label: label.slice(0, 160) },
+          command: {
+            type: "merge_branch_part",
+            branchModelId: input.branchModelId,
+            discipline: discipline ?? "unassigned",
+            ...(disciplines && disciplines.length > 1 ? { disciplines: [...disciplines] } : {}),
+            label: label.slice(0, 160),
+          },
         },
-        { mergeLanding: { writes, add, remove } },
+        { mergeLanding: { writes, add, remove, ...(settings ? { settings } : {}) } },
       );
       return outcome.status === "committed" ? { ok: true, revision: outcome.revision } : { ok: false, message: outcome.error.message };
     },

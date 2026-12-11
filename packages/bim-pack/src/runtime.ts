@@ -178,7 +178,7 @@ export { GEOMETRY_SOLID_PROGRAM_2_FEATURE, PART_MODEL_SCHEMA_2, PART_SYMBOL_VIEW
 export { DOCUMENTS_SHEET_SETS_FEATURE, SCHEDULES_EDIT_STEPS_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, PARTS_CLASS_SOLIDS_FEATURE, type ScheduleEditStep } from "@permitzip/bim-kernel";
 export { STARTER_ELEMENT_TYPE_POINT, type StarterElementTypeRow } from "@permitzip/bim-kernel";
 export { SURFACE_FACE_POINT, SURFACE_FACE_ROLES, WALLS_SURFACE_BINDING_FEATURE, surfaceFaceRow, type SurfaceFaceRow, type SurfaceFaceRole, type FacePair } from "@permitzip/bim-kernel";
-export { MATERIAL_POINT, MATERIAL_ID_KEY, MATERIAL_PATTERNS, MATERIAL_CUT_HATCHES, MATERIAL_SURFACE_HATCHES, allMaterials, materialOf, parseHexColor, materialCutGrey, resolveElementMaterial, type MaterialDef, type MaterialPattern, type MaterialCutHatch, type MaterialSurfaceHatch } from "@permitzip/bim-kernel";
+export { MATERIAL_POINT, MATERIAL_LAYER_SET_POINT, MATERIAL_ID_KEY, MATERIAL_EXTERIOR_ID_KEY, MATERIAL_INTERIOR_ID_KEY, MATERIAL_TOP_ID_KEY, MATERIAL_BOTTOM_ID_KEY, MATERIAL_PATTERNS, MATERIAL_CUT_HATCHES, MATERIAL_SURFACE_HATCHES, allMaterials, allMaterialLayerSets, materialLayerSetCatalogue, materialLayerSetOf, materialOf, parseHexColor, materialCutGrey, resolveElementMaterial, resolveElementFaceMaterials, type ElementFaceMaterials, type MaterialDef, type MaterialTextureMaps, type MaterialPattern, type MaterialCutHatch, type MaterialSurfaceHatch } from "@permitzip/bim-kernel";
 // Terrain surface queries, 3D mesh solids, station-elevation profile views, multi-port gravity inverts, crossings, cover depth, and service handoffs.
 export {
   SITE_CRS_FEATURE,

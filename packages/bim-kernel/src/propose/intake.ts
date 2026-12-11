@@ -1,4 +1,5 @@
 import { defineExtensionPoint } from "../packs/contract";
+import { MARK_MAX_LENGTH } from "../types";
 import type { PackRefusal } from "../packs/points";
 import { activePackSet } from "../packs/scope";
 
@@ -278,7 +279,7 @@ export function intakePlanCommands(proposal: IntakeProposal, ticked: ReadonlySet
       type: "plan_part",
       partId: options.partIdFor(row.key),
       typeId: options.typeId,
-      ...(mark !== undefined ? { mark: String(mark).slice(0, 40) } : {}),
+      ...(mark !== undefined ? { mark: String(mark).slice(0, MARK_MAX_LENGTH) } : {}),
       ...(Object.keys(rest).length > 0 ? { values: rest } : {}),
       note: `Read from ${proposal.source.name}${page}`.slice(0, 200),
     });

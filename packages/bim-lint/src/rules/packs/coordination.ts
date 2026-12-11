@@ -28,6 +28,17 @@ interface PairResult {
   readonly other: BodyRecord;
   readonly measure: PairMeasure;
   readonly clearanceMm: number;
+  readonly isStructure: boolean;
+}
+
+/** Numerical contact epsilon (mm) so flush tangent faces never false-positive as service hard clashes. */
+const SERVICE_OVERLAP_EPS_MM = 0.1;
+
+function isHardOverlap(p: PairResult, tolMm: number): boolean {
+  if (p.measure.kind !== "overlap") return false;
+  // Two MEP services physically overlapping is always a hard/self clash;
+  // tolerance_in applies only against architecture/structure.
+  return p.isStructure ? p.measure.depthMm > tolMm : p.measure.depthMm > SERVICE_OVERLAP_EPS_MM;
 }
 
 const cache = new WeakMap<RuleContext, Map<string, PairResult[]>>();
@@ -94,7 +105,7 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
     const measure = known ?? measureNeighbor(ctx, body, other, far);
     if (!known) ctx.remember(body.key, other.key, far, measure);
     if (measure.kind === "gap" && measure.gapMm >= clearanceMm) continue;
-    out.push({ other, measure, clearanceMm });
+    out.push({ other, measure, clearanceMm, isStructure });
   }
   return out;
 }
@@ -135,10 +146,10 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
   const mySystem = systemOf(el);
   const units = unitSystemOf(ctx.model);
   for (const p of pairsOf(ctx, el)) {
-    if (p.measure.kind !== "overlap" || p.measure.depthMm <= tol || otherSideSpeaks(ctx, el, p)) continue;
+    if (p.measure.kind !== "overlap" || !isHardOverlap(p, tol) || otherSideSpeaks(ctx, el, p)) continue;
     const same = mySystem !== null && p.other.elementId !== null && systemOf(ctx.model.elements[p.other.elementId]) === mySystem;
     if (same !== wantSelf) continue;
-    const depth = lengthText(p.measure.depthMm, units);
+    const depth = p.measure.depthMm < MM_PER_IN ? fineLengthText(p.measure.depthMm, units) : lengthText(p.measure.depthMm, units);
     const a = ctx.name(el.id);
     const b = otherName(ctx, p.other);
     const rule = wantSelf ? "clash-self" : "clash-hard";
@@ -219,13 +230,25 @@ export const coordinationRules: readonly RuleDef[] = [
       const tol = ctx.config.tolerance_in * MM_PER_IN;
       const units = unitSystemOf(ctx.model);
       for (const p of pairsOf(ctx, el)) {
-        const touching = p.measure.kind === "overlap" && p.measure.depthMm <= tol;
-        if ((!touching && p.measure.kind !== "gap") || otherSideSpeaks(ctx, el, p)) continue;
-        const gap = p.measure.kind === "gap" ? p.measure.gapMm : 0;
+        if (isHardOverlap(p, tol) || otherSideSpeaks(ctx, el, p)) continue;
         const a = ctx.name(el.id);
         const b = otherName(ctx, p.other);
         const clearance = lengthText(p.clearanceMm, units);
-        const message = touching ? `${a} touches ${b} (clearance ${clearance})` : `${a} is ${fineLengthText(gap, units)} from ${b} (clearance ${clearance})`;
+        if (p.measure.kind === "overlap") {
+          if (p.measure.depthMm > SERVICE_OVERLAP_EPS_MM) {
+            const depth = fineLengthText(p.measure.depthMm, units);
+            const message = `${a} overlaps ${b} by ${depth} (clearance ${clearance})`;
+            const hint = `move or reroute ${a} by at least ${lengthText(p.measure.depthMm + p.clearanceMm, units, { round: "up" })} (${depth} overlap + ${clearance} clearance)`;
+            emitPair(ctx, "clash-soft", "warning", el, p, message, hint, moveTool(el));
+          } else {
+            const message = `${a} touches ${b} (clearance ${clearance})`;
+            emitPair(ctx, "clash-soft", "warning", el, p, message, `give ${a} ${lengthText(p.clearanceMm, units, { round: "up" })} more room`, moveTool(el));
+          }
+          continue;
+        }
+        if (p.measure.kind !== "gap") continue;
+        const gap = p.measure.gapMm;
+        const message = `${a} is ${fineLengthText(gap, units)} from ${b} (clearance ${clearance})`;
         emitPair(ctx, "clash-soft", "warning", el, p, message, `give ${a} ${lengthText(p.clearanceMm - gap, units, { round: "up" })} more room`, moveTool(el));
       }
     },

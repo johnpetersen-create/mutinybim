@@ -12,6 +12,10 @@ export interface FloorJunctionWitness extends WallJunctionWitness {
   readonly wallBaseMm: number;
 }
 export type FloorJunctionClearance = JunctionClearance<FloorJunctionWitness>;
+export interface WallTopSlabWitness extends WallJunctionWitness {
+  readonly wallTopMm: number;
+}
+export type WallTopSlabClearance = JunctionClearance<WallTopSlabWitness>;
 type Elements = Readonly<Record<string, BimElement>>;
 
 /** Registered kinds whose hosted elements can cut a native slab. */
@@ -41,25 +45,40 @@ function hasValidHoles(slab: Slab): boolean {
   return valid;
 }
 
-/** Compare a stored wall foot to the named slab over its solid material, including authored holes.
- * The native face provider describes horizontal slabs whose top is on their level.
+/** The native face provider describes horizontal slabs whose top is on their level.
  * A registered cutter attached to the slab leaves its material domain unknown.
  */
-export function measureFloorJunctionClearance(elements: Elements, wall: Wall, slab: BimElement): FloorJunctionClearance {
+function namedSlabSurface(elements: Elements, wall: Wall, slab: BimElement, end: "baseSurface" | "topSurface") {
   const placement = surfaceBoundPlacement(wall);
-  const binding = placement?.baseSurface;
-  if (slab.kind !== "slab" || binding?.to !== "floor" || binding.elementId !== slab.id) return NO_JUNCTION;
-  if (!placement || elements[placement.levelId]?.kind !== "level") return NO_JUNCTION;
+  const binding = placement?.[end];
+  const target = end === "baseSurface" ? "floor" : "structure";
+  if (slab.kind !== "slab" || binding?.to !== target || binding.elementId !== slab.id) return null;
+  if (!placement || elements[placement.levelId]?.kind !== "level") return null;
   const p = slab.placement;
   if (p && (p.kind !== "area" || elements[p.levelId]?.kind !== "level" || p.slope ||
-            (p.offsetMm ?? 0) !== 0 || (p.vertical ?? "top") !== "top")) return NO_JUNCTION;
-  if (!Number.isFinite(slab.thickness) || slab.thickness <= 0 || !hasValidHoles(slab) || hasPotentialHostedCut(elements, slab)) return NO_JUNCTION;
+            (p.offsetMm ?? 0) !== 0 || (p.vertical ?? "top") !== "top")) return null;
+  if (!Number.isFinite(slab.thickness) || slab.thickness <= 0 || !hasValidHoles(slab) || hasPotentialHostedCut(elements, slab)) return null;
   const row = surfaceFaceRow(slab.kind);
   const outline = row?.footprint(slab, elements);
-  const elevation = row?.faceAt(slab, elements, wall.start)?.[binding.face ?? "top"];
-  if (!outline || elevation === undefined || !Number.isFinite(elevation)) return NO_JUNCTION;
-  return measureWallSurface(elements, wall, {
+  const face = binding.face ?? (target === "floor" ? "top" : "underside");
+  const elevation = row?.faceAt(slab, elements, wall.start)?.[face];
+  if (!outline || elevation === undefined || !Number.isFinite(elevation)) return null;
+  return {
     outline, holes: p?.holes, offsetMm: binding.offsetMm ?? 0,
     facets: () => [outline], faceAt: () => elevation,
-  }, "baseMm", (at, wallBaseMm) => ({ ...at, wallBaseMm }));
+  };
+}
+
+/** Compare a stored wall base to its named slab over the slab's solid material. */
+export function measureFloorJunctionClearance(elements: Elements, wall: Wall, slab: BimElement): FloorJunctionClearance {
+  const surface = namedSlabSurface(elements, wall, slab, "baseSurface");
+  if (!surface) return NO_JUNCTION;
+  return measureWallSurface(elements, wall, surface, "baseMm", (at, wallBaseMm) => ({ ...at, wallBaseMm }));
+}
+
+/** Compare a stored wall top to the bound face of its named overhead slab over solid material. */
+export function measureWallTopSlabClearance(elements: Elements, wall: Wall, slab: BimElement): WallTopSlabClearance {
+  const surface = namedSlabSurface(elements, wall, slab, "topSurface");
+  if (!surface) return NO_JUNCTION;
+  return measureWallSurface(elements, wall, surface, "topMm", (at, wallTopMm) => ({ ...at, wallTopMm }));
 }

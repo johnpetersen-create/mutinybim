@@ -12,6 +12,7 @@ import { agentDrawingPrompt } from '../../contracts/building-model/agent-drawing
 import type { SaveState } from './DrawingSetDialogs'
 import type { PanelRequest } from './ViewsSheetsPanel'
 import type { SubmitCommand } from './types'
+import { drawingSetsUnavailableReason } from '../host-capability-reasons'
 
 const ArrangeSheetDialog = dynamic(() => import('./DrawingSetDialogs').then((m) => m.ArrangeSheetDialog), { ssr: false })
 const RevisionsDialog = dynamic(() => import('./DrawingSetDialogs').then((m) => m.RevisionsDialog), { ssr: false })
@@ -91,12 +92,19 @@ export function DrawingSetRequests({
 }) {
   const host = useEditorHost()
   const needsServer = request?.kind === 'print_set' || request?.kind === 'issue_set'
+  // The ribbon and panel already show Print set and Issue set disabled where the host prints no sets;
+  // a request that still arrives (search, Print again) says why instead of opening a dialog that can only fail.
+  const setsUnavailable = drawingSetsUnavailableReason(host.data, host.capabilities)
   useEffect(() => {
-    if (needsServer && (!modelId || !model)) {
+    if (!needsServer) return
+    if (setsUnavailable) {
+      toast.info(setsUnavailable)
+      onDone()
+    } else if (!modelId || !model) {
       toast.error(NO_MODEL_SERVER)
       onDone()
     }
-  }, [needsServer, modelId, model, onDone])
+  }, [needsServer, setsUnavailable, modelId, model, onDone])
 
   // Make with the agent: no dialog here; Cmd+J opens with the drafted request, and this request is done.
   useEffect(() => {
@@ -134,9 +142,9 @@ export function DrawingSetRequests({
     case 'sheet_revisions':
       return <RevisionsDialog sheet={request.sheet} allSheets={sheets} onCancel={onDone} submit={submit} />
     case 'print_set':
-      return modelId ? <PrintSetDialog projectId={projectId} modelId={modelId} model={model} save={save} onCancel={onDone} /> : null
+      return modelId && !setsUnavailable ? <PrintSetDialog projectId={projectId} modelId={modelId} model={model} save={save} onCancel={onDone} /> : null
     case 'issue_set':
-      return modelId ? (
+      return modelId && !setsUnavailable ? (
         <IssueSetDialog projectId={projectId} modelId={modelId} model={model} save={save} canIssue={canEdit} blockedReason={blockedReason} onCancel={onDone} onPrintAgain={() => onRequest({ kind: 'print_set' })} />
       ) : null
     case 'export_ifc':

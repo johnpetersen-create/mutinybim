@@ -38,6 +38,7 @@
     "@permitzip/bim-first-party": "*",
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-library": "*",
+    "@permitzip/bim-pack-thermal": "*",
     "@permitzip/bim-plugin": "*",
     "@permitzip/bim-script": "*",
     "@permitzip/bim-script-runner": "*",

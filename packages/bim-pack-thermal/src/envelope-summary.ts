@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  describePlanOrientation,
   elementsOfKind,
   parseThermalTextValue,
+  planAzimuthFromNormal,
   siteBarometricPressurePa,
   siteOf,
   type AnalyticalSubSurface,
   type AnalyticalSurface,
+  type CompassPoint4,
+  type CompassPoint8,
   type ElementId,
   type ModelState,
+  type OrientationBearing,
   type SiteDesignCondition,
+  type SiteFrame,
   type Space,
   type Vec3,
 } from "@permitzip/bim-kernel";
@@ -34,6 +40,8 @@ import {
   type EpJsonCompileOptions,
   type EpJsonCompileResult,
   type LoadAssumptionSource,
+  type ResolvedSurfaceThermalAssembly,
+  type ThermalMassMode,
 } from "./epjson/compiler";
 
 /**
@@ -119,7 +127,16 @@ export interface EnvelopeAssemblySummaryRow {
   readonly assemblyName: string;
   readonly epConstructionName: string;
   readonly count: number;
+  /** Plan North cardinal orientations ("North" | "East" | "South" | "West" | "Roof / Horiz" | "Ground / Slab"). */
   readonly orientations: readonly CardinalOrientation[];
+  /** Plan North 4-point cardinals for vertical surfaces (e.g. ["S"]). Empty for horizontal roofs/slabs. */
+  readonly planCardinals: readonly CompassPoint4[];
+  /** True geographic 8-point compass bearings for vertical surfaces (e.g. ["SW"]). */
+  readonly trueCardinals: readonly CompassPoint8[];
+  /** True geographic azimuths (deg clockwise from True North) for vertical surfaces. */
+  readonly trueAzimuthsDeg: readonly number[];
+  /** Formatted true compass bearings (e.g. ["SW (216° True)"]). */
+  readonly trueBearings: readonly string[];
   readonly grossAreaM2: number;
   readonly grossAreaFt2: number;
   readonly openingAreaM2: number;
@@ -133,12 +150,27 @@ export interface EnvelopeAssemblySummaryRow {
   readonly shgc?: number;
   readonly visibleTransmittance?: number;
   readonly thermalSource: EnvelopeThermalSource;
+  /** Compilation thermal-mass mode so schedules and agents distinguish mass-bearing assemblies from massless stubs. */
+  readonly thermalMassMode: ThermalMassMode;
+  /** Area-weighted areal heat capacity across mass-bearing layers, J/(m²·K) (0 for massless / glazing / default). */
+  readonly heatCapacityJPerM2K: number;
   readonly ashrae901Limit: string;
   readonly compliance: EnvelopeComplianceStatus;
 }
 
 export interface OrientationExposureRow {
+  /** Plan North cardinal bucket ("North" | "East" | "South" | "West" | "Roof / Horiz" | "Ground / Slab"). */
   readonly orientation: CardinalOrientation;
+  /** Plan North 4-point cardinal label ("N" | "E" | "S" | "W") for vertical facades. */
+  readonly planCardinal?: CompassPoint4;
+  /** True geographic 8-point compass bearing (e.g. "SW") for vertical facades. */
+  readonly trueCardinal?: CompassPoint8;
+  /** True geographic azimuth (deg clockwise from True North) for vertical facades. */
+  readonly trueAzimuthDeg?: number;
+  /** Formatted true compass bearing (e.g. "SW (216° True)") for vertical facades. */
+  readonly trueBearingLabel?: string;
+  /** Combined display label separating Plan North from True North when rotated (e.g. "South (Plan) / SW (216° True)"). */
+  readonly displayLabel: string;
   readonly grossAreaM2: number;
   readonly grossAreaFt2: number;
   readonly glazingAreaM2: number;
@@ -148,6 +180,28 @@ export interface OrientationExposureRow {
   readonly netOpaqueAreaM2: number;
   readonly netOpaqueAreaFt2: number;
   readonly wwrPct: number;
+}
+
+export interface EnvelopeSurfaceDetailRow {
+  readonly surfaceId: string;
+  readonly spaceId: ElementId;
+  readonly category: EnvelopeCategory;
+  readonly assemblyName: string;
+  readonly epConstructionName: string;
+  readonly thermalMassMode: ThermalMassMode;
+  readonly heatCapacityJPerM2K: number;
+  readonly planOrientation: CardinalOrientation;
+  readonly planCardinal?: CompassPoint4;
+  readonly planAzimuthDeg?: number;
+  readonly trueCardinal?: CompassPoint8;
+  readonly trueAzimuthDeg?: number;
+  readonly trueBearingLabel?: string;
+  readonly orientationDisplayLabel: string;
+  readonly grossAreaM2: number;
+  readonly netAreaM2: number;
+  readonly uValueSi: number;
+  readonly rValueSi: number;
+  readonly thermalSource: EnvelopeThermalSource;
 }
 
 export interface EnvelopeTotalsSummary {
@@ -242,7 +296,14 @@ export interface ThermalSimulationBasisSummary {
   readonly barometricPressureKPa: number;
   readonly barometricPressurePsia: number;
   readonly climateZone: string;
+  /** Authoritative geographic rotation driving EnergyPlus `Building.north_axis` (deg). */
   readonly trueNorthDeg: number;
+  /** Display label for the model +Y Plan North axis (default "Plan North"). */
+  readonly planNorthLabel: string;
+  /** True when the site's true north rotation differs from Plan North (> 0.05°). */
+  readonly isRotatedFromTrueNorth: boolean;
+  /** Plan North (N/E/S/W) to True North compass bearing mapping for rotated sites. */
+  readonly planToTrueCardinalMap: Readonly<Record<CompassPoint4, OrientationBearing>>;
   readonly ashrae901Limits: Ashrae901ClimateLimits;
   readonly coolingSetpointF: number;
   readonly heatingSetpointF: number;
@@ -263,6 +324,8 @@ export interface ThermalSimulationBasisSummary {
 export interface ThermalEnvelopeAndAssumptionsReport {
   readonly assemblies: readonly EnvelopeAssemblySummaryRow[];
   readonly byOrientation: readonly OrientationExposureRow[];
+  /** Per-surface envelope details carrying separated Plan North vs True North orientation and thermal-mass metrics. */
+  readonly surfaces: readonly EnvelopeSurfaceDetailRow[];
   readonly totals: EnvelopeTotalsSummary;
   readonly spaceAssumptions: readonly SpaceLoadAssumptionRow[];
   readonly simulationBasis: ThermalSimulationBasisSummary;
@@ -285,22 +348,68 @@ function cToF(c: number): number {
   return (c * 9) / 5 + 32;
 }
 
-function classifyOrientation(normal: Vec3, category: AnalyticalSurface["category"], trueNorthDeg: number): CardinalOrientation {
-  if (category === "roof" || category === "ceiling") return "Roof / Horiz";
-  if (category === "floor_ground" || category === "floor_interior" || category === "floor_exterior") return "Ground / Slab";
-  // Project outward unit normal onto horizontal plane; rotate by trueNorthDeg so North = +Y (0°).
-  const rad = (trueNorthDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const nx = normal[0] * cos - normal[1] * sin;
-  const ny = normal[0] * sin + normal[1] * cos;
-  if (Math.hypot(nx, ny) < 0.25) return normal[2] >= 0 ? "Roof / Horiz" : "Ground / Slab";
-  // Azimuth clockwise from +Y (North = 0°, East = 90°, South = 180°, West = 270°)
-  const azDeg = ((Math.atan2(nx, ny) * 180) / Math.PI + 360) % 360;
-  if (azDeg >= 315 || azDeg < 45) return "North";
-  if (azDeg >= 45 && azDeg < 135) return "East";
-  if (azDeg >= 135 && azDeg < 225) return "South";
-  return "West";
+const COMPASS4_TO_CARDINAL: Readonly<Record<CompassPoint4, CardinalOrientation>> = {
+  N: "North",
+  E: "East",
+  S: "South",
+  W: "West",
+};
+
+const CARDINAL_TO_NOMINAL_PLAN_AZ: Readonly<Partial<Record<CardinalOrientation, number>>> = {
+  North: 0,
+  East: 90,
+  South: 180,
+  West: 270,
+};
+
+const COMPASS4_ORDER: readonly CompassPoint4[] = ["N", "E", "S", "W"];
+const COMPASS8_ORDER: readonly CompassPoint8[] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+interface ResolvedSurfaceOrientation {
+  readonly planOrientation: CardinalOrientation;
+  readonly bearing?: OrientationBearing;
+  readonly displayLabel: string;
+}
+
+function formatPlanOrientationDisplay(
+  planOrientation: CardinalOrientation,
+  bearing: OrientationBearing | undefined,
+  site: Pick<SiteFrame, "planNorthLabel">,
+): string {
+  if (!bearing) return planOrientation;
+  if (!bearing.isRotatedFromTrueNorth) return planOrientation;
+  const planTag = site.planNorthLabel?.trim();
+  const planQualifier = planTag && planTag.toLowerCase() !== "plan north" ? planTag : "Plan";
+  return `${planOrientation} (${planQualifier}) / ${bearing.trueBearingLabel}`;
+}
+
+function resolveSurfaceOrientation(
+  normal: Vec3,
+  category: AnalyticalSurface["category"],
+  site: Pick<SiteFrame, "trueNorthDeg" | "planNorthLabel">,
+): ResolvedSurfaceOrientation {
+  if (category === "roof" || category === "ceiling") {
+    return { planOrientation: "Roof / Horiz", displayLabel: "Roof / Horiz" };
+  }
+  if (category === "floor_ground" || category === "floor_interior" || category === "floor_exterior") {
+    return { planOrientation: "Ground / Slab", displayLabel: "Ground / Slab" };
+  }
+  if (Math.hypot(normal[0], normal[1]) < 0.25) {
+    const horiz: CardinalOrientation = normal[2] >= 0 ? "Roof / Horiz" : "Ground / Slab";
+    return { planOrientation: horiz, displayLabel: horiz };
+  }
+  const planAz = planAzimuthFromNormal(normal[0], normal[1]);
+  if (planAz === null) {
+    const horiz: CardinalOrientation = normal[2] >= 0 ? "Roof / Horiz" : "Ground / Slab";
+    return { planOrientation: horiz, displayLabel: horiz };
+  }
+  const bearing = describePlanOrientation(planAz, site);
+  const planOrientation = COMPASS4_TO_CARDINAL[bearing.planCardinal];
+  return {
+    planOrientation,
+    bearing,
+    displayLabel: formatPlanOrientationDisplay(planOrientation, bearing, site),
+  };
 }
 
 function resolveAssemblyLabel(model: ModelState, sourceElementId: ElementId | undefined, fallback: string): string {
@@ -346,14 +455,26 @@ function surfaceEnvelopeCategory(s: AnalyticalSurface): EnvelopeCategory | null 
 function resolveSurfaceThermalMetrics(
   s: AnalyticalSurface,
   epConstructionName: string,
-): { readonly uSi: number; readonly rSi: number; readonly source: EnvelopeThermalSource } {
-  const isDefault = epConstructionName.endsWith("_Default");
+  resolvedAssembly?: ResolvedSurfaceThermalAssembly,
+): {
+  readonly uSi: number;
+  readonly rSi: number;
+  readonly source: EnvelopeThermalSource;
+  readonly thermalMassMode: ThermalMassMode;
+  readonly heatCapacityJPerM2K: number;
+} {
+  const isDefault = resolvedAssembly ? resolvedAssembly.thermalMassMode === "default" : epConstructionName.endsWith("_Default");
+  const thermalMassMode: ThermalMassMode = resolvedAssembly?.thermalMassMode ?? (isDefault ? "default" : "no_mass");
+  const heatCapacityJPerM2K = resolvedAssembly?.heatCapacityJPerM2K ?? 0;
+
   if (s.uValue?.parsedNumericSi !== undefined && s.uValue.parsedNumericSi > 0) {
     const uSi = s.uValue.parsedNumericSi;
     return {
       uSi,
       rSi: 1 / uSi,
       source: s.materialLayerSetId ? "Layer Set" : "Authored",
+      thermalMassMode,
+      heatCapacityJPerM2K,
     };
   }
   if (s.rValue?.parsedNumericSi !== undefined && s.rValue.parsedNumericSi > 0) {
@@ -362,6 +483,8 @@ function resolveSurfaceThermalMetrics(
       uSi: 1 / totalR,
       rSi: totalR,
       source: s.materialLayerSetId ? "Layer Set" : "Authored",
+      thermalMassMode,
+      heatCapacityJPerM2K,
     };
   }
   if (s.assemblyThermal && s.assemblyThermal.rSiM2KPerW > 0) {
@@ -370,6 +493,17 @@ function resolveSurfaceThermalMetrics(
       uSi: 1 / totalR,
       rSi: totalR,
       source: "Layer Set",
+      thermalMassMode,
+      heatCapacityJPerM2K,
+    };
+  }
+  if (resolvedAssembly && resolvedAssembly.thermalMassMode !== "default" && resolvedAssembly.totalRSiM2KPerW > 0) {
+    return {
+      uSi: resolvedAssembly.uValueWPerM2K,
+      rSi: resolvedAssembly.totalRSiM2KPerW,
+      source: resolvedAssembly.thermalMassMode === "layered_mass" ? "Layer Set" : "Authored",
+      thermalMassMode,
+      heatCapacityJPerM2K,
     };
   }
   // Exact fallback matching compileModelToEpJson defaults
@@ -381,6 +515,8 @@ function resolveSurfaceThermalMetrics(
     uSi: 1 / totalR,
     rSi: totalR,
     source: isDefault ? "ASHRAE Default" : "Layer Set",
+    thermalMassMode,
+    heatCapacityJPerM2K,
   };
 }
 
@@ -600,23 +736,33 @@ export function extractThermalEnvelopeAndAssumptions(
     epConstructionName: string;
     count: number;
     orientations: Set<CardinalOrientation>;
+    planCardinals: Set<CompassPoint4>;
+    trueCardinals: Set<CompassPoint8>;
+    trueAzimuthsDeg: Set<number>;
+    trueBearings: Set<string>;
     grossAreaM2: number;
     openingAreaM2: number;
     netAreaM2: number;
     weightedUSiArea: number;
+    weightedHeatCapArea: number;
     weightedShgcArea: number;
     weightedVtArea: number;
     hasShgc: boolean;
     hasVt: boolean;
     sourceRank: number;
     thermalSource: EnvelopeThermalSource;
+    massModeRank: number;
+    thermalMassMode: ThermalMassMode;
     isGlazedDoor: boolean;
   }
 
   const assemblyMap = new Map<string, AssemblyAcc>();
-  const orientAcc = new Map<CardinalOrientation, { grossM2: number; glazingM2: number; doorM2: number; netOpaqueM2: number }>();
+  const orientAcc = new Map<
+    CardinalOrientation,
+    { grossM2: number; glazingM2: number; doorM2: number; netOpaqueM2: number; sumNx: number; sumNy: number }
+  >();
   for (const ori of ORIENTATION_ORDER) {
-    orientAcc.set(ori, { grossM2: 0, glazingM2: 0, doorM2: 0, netOpaqueM2: 0 });
+    orientAcc.set(ori, { grossM2: 0, glazingM2: 0, doorM2: 0, netOpaqueM2: 0, sumNx: 0, sumNy: 0 });
   }
 
   const sourcePriority: Record<EnvelopeThermalSource, number> = {
@@ -625,11 +771,20 @@ export function extractThermalEnvelopeAndAssumptions(
     "ASHRAE Default": 1,
   };
 
+  const massModePriority: Record<ThermalMassMode, number> = {
+    layered_mass: 5,
+    composite_mass: 4,
+    material_mass: 3,
+    no_mass: 2,
+    default: 1,
+  };
+
   function addAssemblySample(sample: {
     category: EnvelopeCategory;
     assemblyName: string;
     epConstructionName: string;
     orientation: CardinalOrientation;
+    bearing?: OrientationBearing;
     grossAreaM2: number;
     openingAreaM2: number;
     netAreaM2: number;
@@ -637,6 +792,8 @@ export function extractThermalEnvelopeAndAssumptions(
     shgc?: number;
     visibleTransmittance?: number;
     source: EnvelopeThermalSource;
+    thermalMassMode: ThermalMassMode;
+    heatCapacityJPerM2K: number;
     isGlazedDoor: boolean;
   }): void {
     const key = `${sample.category}::${sample.assemblyName}::${sample.epConstructionName}`;
@@ -648,27 +805,41 @@ export function extractThermalEnvelopeAndAssumptions(
         epConstructionName: sample.epConstructionName,
         count: 0,
         orientations: new Set(),
+        planCardinals: new Set(),
+        trueCardinals: new Set(),
+        trueAzimuthsDeg: new Set(),
+        trueBearings: new Set(),
         grossAreaM2: 0,
         openingAreaM2: 0,
         netAreaM2: 0,
         weightedUSiArea: 0,
+        weightedHeatCapArea: 0,
         weightedShgcArea: 0,
         weightedVtArea: 0,
         hasShgc: false,
         hasVt: false,
         sourceRank: 0,
         thermalSource: sample.source,
+        massModeRank: 0,
+        thermalMassMode: sample.thermalMassMode,
         isGlazedDoor: sample.isGlazedDoor,
       };
       assemblyMap.set(key, acc);
     }
     acc.count += 1;
     acc.orientations.add(sample.orientation);
+    if (sample.bearing) {
+      acc.planCardinals.add(sample.bearing.planCardinal);
+      acc.trueCardinals.add(sample.bearing.trueCardinal);
+      acc.trueAzimuthsDeg.add(roundN(sample.bearing.trueAzimuthDeg, 2));
+      acc.trueBearings.add(sample.bearing.trueBearingLabel);
+    }
     acc.grossAreaM2 += sample.grossAreaM2;
     acc.openingAreaM2 += sample.openingAreaM2;
     acc.netAreaM2 += sample.netAreaM2;
     const areaWeight = Math.max(sample.netAreaM2, sample.grossAreaM2, 1e-4);
     acc.weightedUSiArea += sample.uSi * areaWeight;
+    acc.weightedHeatCapArea += sample.heatCapacityJPerM2K * areaWeight;
     if (sample.shgc !== undefined) {
       acc.weightedShgcArea += sample.shgc * areaWeight;
       acc.hasShgc = true;
@@ -680,6 +851,10 @@ export function extractThermalEnvelopeAndAssumptions(
     if (sourcePriority[sample.source] > acc.sourceRank) {
       acc.sourceRank = sourcePriority[sample.source];
       acc.thermalSource = sample.source;
+    }
+    if (massModePriority[sample.thermalMassMode] > acc.massModeRank) {
+      acc.massModeRank = massModePriority[sample.thermalMassMode];
+      acc.thermalMassMode = sample.thermalMassMode;
     }
     if (sample.isGlazedDoor) acc.isGlazedDoor = true;
   }
@@ -697,6 +872,7 @@ export function extractThermalEnvelopeAndAssumptions(
   let glazingShgcArea = 0;
   let totalUaWPerK = 0;
 
+  const surfaceDetails: EnvelopeSurfaceDetailRow[] = [];
   const spaceAssumptions: SpaceLoadAssumptionRow[] = [];
   const nonConvexSpaceNames: string[] = [];
 
@@ -712,9 +888,11 @@ export function extractThermalEnvelopeAndAssumptions(
       if (!cat) continue;
       if (s.adjacency.kind === "outside") hasExteriorExposure = true;
 
-      const ori = classifyOrientation(s.normal, s.category, site.trueNorthDeg);
+      const resolvedOri = resolveSurfaceOrientation(s.normal, s.category, site);
+      const ori = resolvedOri.planOrientation;
       const epConst = compiled.surfaceConstructionNames.get(s.id) ?? "Const_ExteriorWall_Default";
-      const metrics = resolveSurfaceThermalMetrics(s, epConst);
+      const resolvedAssembly = compiled.surfaceThermalAssemblies.get(s.id);
+      const metrics = resolveSurfaceThermalMetrics(s, epConst, resolvedAssembly);
       const assemblyName = resolveAssemblyLabel(model, s.sourceElementId, cat);
 
       let subWindowM2 = 0;
@@ -737,6 +915,7 @@ export function extractThermalEnvelopeAndAssumptions(
             assemblyName: subAssemblyName,
             epConstructionName: subEpConst,
             orientation: ori,
+            ...(resolvedOri.bearing ? { bearing: resolvedOri.bearing } : {}),
             grossAreaM2: sub.grossAreaM2,
             openingAreaM2: 0,
             netAreaM2: sub.grossAreaM2,
@@ -744,6 +923,8 @@ export function extractThermalEnvelopeAndAssumptions(
             shgc: subMetrics.shgc,
             visibleTransmittance: subMetrics.visibleTransmittance,
             source: subMetrics.source,
+            thermalMassMode: subMetrics.source === "ASHRAE Default" ? "default" : "no_mass",
+            heatCapacityJPerM2K: 0,
             isGlazedDoor: subMetrics.isGlazedDoor,
           });
 
@@ -784,13 +965,42 @@ export function extractThermalEnvelopeAndAssumptions(
         assemblyName,
         epConstructionName: epConst,
         orientation: ori,
+        ...(resolvedOri.bearing ? { bearing: resolvedOri.bearing } : {}),
         grossAreaM2: s.grossAreaM2,
         openingAreaM2: subTotalM2,
         netAreaM2: netM2,
         uSi: metrics.uSi,
         shgc: effectiveWallShgc,
         source: metrics.source,
+        thermalMassMode: metrics.thermalMassMode,
+        heatCapacityJPerM2K: metrics.heatCapacityJPerM2K,
         isGlazedDoor: false,
+      });
+
+      surfaceDetails.push({
+        surfaceId: s.id,
+        spaceId: sp.spaceId,
+        category: cat,
+        assemblyName,
+        epConstructionName: epConst,
+        thermalMassMode: metrics.thermalMassMode,
+        heatCapacityJPerM2K: roundN(metrics.heatCapacityJPerM2K, 1),
+        planOrientation: ori,
+        ...(resolvedOri.bearing
+          ? {
+              planCardinal: resolvedOri.bearing.planCardinal,
+              planAzimuthDeg: resolvedOri.bearing.planAzimuthDeg,
+              trueCardinal: resolvedOri.bearing.trueCardinal,
+              trueAzimuthDeg: resolvedOri.bearing.trueAzimuthDeg,
+              trueBearingLabel: resolvedOri.bearing.trueBearingLabel,
+            }
+          : {}),
+        orientationDisplayLabel: resolvedOri.displayLabel,
+        grossAreaM2: roundN(s.grossAreaM2, 3),
+        netAreaM2: roundN(netM2, 3),
+        uValueSi: roundN(metrics.uSi, 4),
+        rValueSi: roundN(metrics.rSi, 3),
+        thermalSource: metrics.source,
       });
 
       const oriBucket = orientAcc.get(ori)!;
@@ -798,6 +1008,10 @@ export function extractThermalEnvelopeAndAssumptions(
       oriBucket.glazingM2 += subWindowM2 + (isCurtainWall ? netM2 : 0);
       oriBucket.doorM2 += subDoorM2;
       oriBucket.netOpaqueM2 += isCurtainWall ? 0 : netM2;
+      if (resolvedOri.bearing) {
+        oriBucket.sumNx += s.normal[0] * s.grossAreaM2;
+        oriBucket.sumNy += s.normal[1] * s.grossAreaM2;
+      }
 
       if (cat === "Exterior Wall") {
         grossExteriorWallM2 += s.grossAreaM2;
@@ -884,12 +1098,21 @@ export function extractThermalEnvelopeAndAssumptions(
       else if (check.compliance === "DEFAULT") defaultCount += 1;
 
       const orientations = ORIENTATION_ORDER.filter((o) => acc.orientations.has(o));
+      const planCardinals = COMPASS4_ORDER.filter((c) => acc.planCardinals.has(c));
+      const trueCardinals = COMPASS8_ORDER.filter((c) => acc.trueCardinals.has(c));
+      const trueAzimuthsDeg = [...acc.trueAzimuthsDeg].sort((a, b) => a - b);
+      const trueBearings = [...acc.trueBearings].sort();
+      const heatCapacityJPerM2K = roundN(acc.weightedHeatCapArea / denom, 1);
       return {
         category: acc.category,
         assemblyName: acc.assemblyName,
         epConstructionName: acc.epConstructionName,
         count: acc.count,
         orientations,
+        planCardinals,
+        trueCardinals,
+        trueAzimuthsDeg,
+        trueBearings,
         grossAreaM2: roundN(acc.grossAreaM2, 2),
         grossAreaFt2: roundN(acc.grossAreaM2 * M2_TO_FT2, 1),
         openingAreaM2: roundN(acc.openingAreaM2, 2),
@@ -903,6 +1126,8 @@ export function extractThermalEnvelopeAndAssumptions(
         ...(shgc !== undefined ? { shgc } : {}),
         ...(visibleTransmittance !== undefined ? { visibleTransmittance } : {}),
         thermalSource: acc.thermalSource,
+        thermalMassMode: acc.thermalMassMode,
+        heatCapacityJPerM2K,
         ashrae901Limit: check.limitLabel,
         compliance: check.compliance,
       };
@@ -916,8 +1141,23 @@ export function extractThermalEnvelopeAndAssumptions(
   const byOrientation: OrientationExposureRow[] = ORIENTATION_ORDER.map((ori) => {
     const b = orientAcc.get(ori)!;
     const isWall = ori === "North" || ori === "East" || ori === "South" || ori === "West";
+    const nominalPlanAz = CARDINAL_TO_NOMINAL_PLAN_AZ[ori];
+    let bearing: OrientationBearing | undefined;
+    if (isWall && nominalPlanAz !== undefined) {
+      const weightedPlanAz = Math.hypot(b.sumNx, b.sumNy) > 1e-4 ? planAzimuthFromNormal(b.sumNx, b.sumNy) : null;
+      bearing = describePlanOrientation(weightedPlanAz ?? nominalPlanAz, site);
+    }
     return {
       orientation: ori,
+      ...(bearing
+        ? {
+            planCardinal: bearing.planCardinal,
+            trueCardinal: bearing.trueCardinal,
+            trueAzimuthDeg: bearing.trueAzimuthDeg,
+            trueBearingLabel: bearing.trueBearingLabel,
+          }
+        : {}),
+      displayLabel: formatPlanOrientationDisplay(ori, bearing, site),
       grossAreaM2: roundN(b.grossM2, 2),
       grossAreaFt2: roundN(b.grossM2 * M2_TO_FT2, 1),
       glazingAreaM2: roundN(b.glazingM2, 2),
@@ -968,6 +1208,13 @@ export function extractThermalEnvelopeAndAssumptions(
 
   spaceAssumptions.sort((a, b) => a.spaceNumber.localeCompare(b.spaceNumber, undefined, { numeric: true }));
 
+  const planToTrueCardinalMap: Readonly<Record<CompassPoint4, OrientationBearing>> = {
+    N: describePlanOrientation(0, site),
+    E: describePlanOrientation(90, site),
+    S: describePlanOrientation(180, site),
+    W: describePlanOrientation(270, site),
+  };
+
   const simulationBasis: ThermalSimulationBasisSummary = {
     siteLabel: site.location?.label ?? site.climate?.stationName ?? "Site Location",
     latitudeDeg: roundN(site.location?.latitudeDeg ?? 37.54, 4),
@@ -976,7 +1223,10 @@ export function extractThermalEnvelopeAndAssumptions(
     barometricPressureKPa: roundN(barometricPa / 1000, 2),
     barometricPressurePsia: roundN(barometricPa / 6894.757, 2),
     climateZone: limits.climateZone,
-    trueNorthDeg: roundN(site.trueNorthDeg, 1),
+    trueNorthDeg: roundN(site.trueNorthDeg, 2),
+    planNorthLabel: site.planNorthLabel?.trim() || "Plan North",
+    isRotatedFromTrueNorth: Math.abs(site.trueNorthDeg) > 0.05,
+    planToTrueCardinalMap,
     ashrae901Limits: limits,
     coolingSetpointF: roundN(cToF(defaultCoolingSetpointC), 1),
     heatingSetpointF: roundN(cToF(defaultHeatingSetpointC), 1),
@@ -997,6 +1247,7 @@ export function extractThermalEnvelopeAndAssumptions(
   return {
     assemblies,
     byOrientation,
+    surfaces: surfaceDetails,
     totals,
     spaceAssumptions,
     simulationBasis,

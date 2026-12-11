@@ -1,5 +1,5 @@
 import type { Changeset } from "../changeset";
-import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
+import { asElementId, type BimElement, type ElementId, type ModelSettings, type ModelState } from "../types";
 import { ForkHistoryError } from "./fork";
 
 /**
@@ -41,6 +41,32 @@ export function stateAt(model: ModelState, revision: number, after: readonly Cha
   }
   for (const id of wanted) out[id] = model.elements[id] ?? null;
   return out;
+}
+
+/**
+ * The model's settings as they were at `revision`, from a later model and the
+ * changesets after `revision` up to it. The first changeset after `revision`
+ * that touched settings recorded what they were before (`beforeSettings`).
+ */
+export function settingsAt(model: ModelState, revision: number, after: readonly Changeset[]): ModelSettings {
+  if (!Number.isInteger(revision) || revision < 0) {
+    throw new ForkHistoryError(`Version ${revision} is not a saved version of this model.`);
+  }
+  if (revision > model.revision) {
+    throw new ForkHistoryError(`Version ${revision} is newer than this model (it is at version ${model.revision}).`);
+  }
+  if (revision === model.revision) return model.settings;
+  const steps = after.filter((cs) => cs.revision > revision && cs.revision <= model.revision).sort((a, b) => a.revision - b.revision);
+  if (steps.length !== model.revision - revision || steps.some((cs, i) => cs.revision !== revision + 1 + i)) {
+    throw new ForkHistoryError(`The history back to version ${revision} is no longer kept, so its model settings can't be read.`);
+  }
+  for (const cs of steps) {
+    if (cs.beforeSettings !== undefined) return cs.beforeSettings;
+    if (cs.settings !== undefined) {
+      throw new ForkHistoryError(`Version ${cs.revision} changed model settings without recording the previous settings, so they can't be read before it.`);
+    }
+  }
+  return model.settings;
 }
 
 /** Ids touched by any changeset in (from, to], sorted. `changesets` may hold more; only the range counts. */

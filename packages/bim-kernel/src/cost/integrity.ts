@@ -2,12 +2,12 @@
 import { convert, money, unitCandidates, type UnitCode } from "@permitzip/bim-units";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { constructionStageIdOf, qtoGroupOf } from "../qto/group";
-import { measureElement } from "../qto/measure";
-import type { TakeoffTotal } from "../qto/takeoff";
+import { measureClassOf, measureElement } from "../qto/measure";
+import { takeoffTotals, type TakeoffTotal } from "../qto/takeoff";
 import type { CostBasisLevel, Money } from "../qto/types";
 import { elementValues } from "../store";
 import type { ModelState } from "../types";
-import { evaluatePriceTakeoff, priceTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
+import { evaluatePriceTakeoff, nativeLineIdentity, priceTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
 import type { ReaderParty } from "./sources";
 import { convertPinnedMajorQuote } from "./currency-evidence";
 
@@ -107,22 +107,36 @@ export function compareCostSources(
     }
     scopeBySystem.set(system, scope);
   }
+  const anyNativeScope = [...pricedById.values()].some((r) => r.usesNativeScope);
+  const nativeScope = new Map<string, ScopeLine>();
+  if (anyNativeScope) {
+    for (const row of takeoffTotals(model.elements)) {
+      if (row.group.classification && scopeBySystem.has(row.group.classification.system)) continue;
+      const id = nativeLineIdentity(row);
+      const line: ScopeLine = { system: id.system, code: id.code, stageId: row.stageId };
+      nativeScope.set(scopeKey(line), line);
+    }
+  }
   const gapMap = new Map<string, ScopeLine & { missingInSources: string[] }>();
   const sources: BidLevelingSourceColumn[] = uniqueIds.map((id) => {
-    const { priced: p, systems } = pricedById.get(id)!;
+    const { priced: p, systems, usesNativeScope } = pricedById.get(id)!;
     // A book without rates can borrow the comparison's scope only when all
     // classified rates in the comparison point to the same system.
     const scopeSystems = systems.size === 0 && scopeBySystem.size === 1 ? scopeBySystem.keys() : systems;
     const pricedKeys = new Set(p.lines.map(scopeKey));
     const missingCodes = new Set<string>();
+    const recordMissing = (key: string, line: ScopeLine) => {
+      if (pricedKeys.has(key)) return;
+      missingCodes.add(`${line.system}:${line.code}`);
+      const gap = gapMap.get(key);
+      if (gap) gap.missingInSources.push(id);
+      else gapMap.set(key, { ...line, missingInSources: [id] });
+    };
     for (const system of scopeSystems) {
-      for (const [key, line] of scopeBySystem.get(system)!) {
-        if (pricedKeys.has(key)) continue;
-        missingCodes.add(`${line.system}:${line.code}`);
-        const gap = gapMap.get(key);
-        if (gap) gap.missingInSources.push(id);
-        else gapMap.set(key, { ...line, missingInSources: [id] });
-      }
+      for (const [key, line] of scopeBySystem.get(system)!) recordMissing(key, line);
+    }
+    if (usesNativeScope || (systems.size === 0 && scopeBySystem.size === 0 && anyNativeScope)) {
+      for (const [key, line] of nativeScope) recordMissing(key, line);
     }
     const sameCurrency = p.total.currency === refPriced.total.currency;
     const variance = sameCurrency ? { minor: p.total.minor - refPriced.total.minor, currency: p.total.currency } : null;
@@ -361,7 +375,14 @@ function elementSnapshot(model: ModelState, el: ReturnType<typeof elementValues>
   if (!measured) return null;
   const group = qtoGroupOf(model.elements, el);
   const c = group.classification;
-  const classificationKey = c && (systems.size === 0 || systems.has(c.system)) ? `${c.system}:${c.code}` : null;
+  let classificationKey: string | null = c && (systems.size === 0 || systems.has(c.system)) ? `${c.system}:${c.code}` : null;
+  if (classificationKey === null && (systems.has("class") || systems.has("type") || systems.has("kind"))) {
+    const cls = measureClassOf(model.elements, el);
+    const typeId = "typeId" in el && typeof el.typeId === "string" && el.typeId !== "" ? el.typeId : null;
+    if (systems.has("class") && cls) classificationKey = `class:${cls}`;
+    else if (systems.has("type") && typeId) classificationKey = `type:${typeId}`;
+    else if (systems.has("kind")) classificationKey = `kind:${el.kind}`;
+  }
   if (systems.size > 0 && classificationKey === null) return null;
   const stageId = constructionStageIdOf(el);
   const measures: Record<string, number> = {};

@@ -6,7 +6,7 @@ import type { BimElement, ElementId, PartTypeElement } from "../types";
 import { PARTS_FORMULA_INVERSE_TRIG_FEATURE, usesInverseTrig } from "../part-model/formula";
 import { activeServiceRegistry, connectorDomainIds, isKnownLoadService, isKnownSystemKind, loadServiceIds, serviceLabel, serviceWriteFeature, systemKindIds, type ServiceRegistry } from "./registry";
 import { peerReads } from "../elements/feature";
-import { CONNECTOR_END_TYPES_FEATURE, LINKS_DESIGN_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE } from "./types";
+import { CONNECTOR_END_TYPES_FEATURE, CONNECTOR_ROLE_FEATURE, LINKS_DESIGN_FEATURE, PARTS_CONNECTOR_DISPOSITIONS_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE } from "./types";
 import { BUILTIN_CONNECTOR_IDS, BUILTIN_SERVICES, BUILTIN_SYSTEM_KIND_IDS } from "./builtin";
 import { BUILTIN_LIBRARY_VERSION } from "../library/builtin";
 import { GEOMETRY_SOLID_PROGRAM_2_FEATURE } from "../part-model/schema-2";
@@ -154,18 +154,29 @@ export function serviceWriteRefusal(id: string, view: View, recordWords: string,
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-/** Whether `def` is a shipped starter/showcase type whose connector `endType` may downgrade cleanly for an older peer (matching `linkForPeer`). */
+/** Whether `def` is a shipped starter/showcase type whose connector `endType`, `role`, or `openAsDesigned` may downgrade cleanly for an older peer (matching `linkForPeer`). */
 export function downgradeShippedBuiltinEndTypes(typeId: string, def: Extract<BimElement, { kind: "part_type" }>["definition"]): Extract<BimElement, { kind: "part_type" }>["definition"] {
-  if (peerReads(CONNECTOR_END_TYPES_FEATURE)) return def;
+  const dropEndType = !peerReads(CONNECTOR_END_TYPES_FEATURE);
+  const dropRole = !peerReads(CONNECTOR_ROLE_FEATURE);
+  const dropOpen = !peerReads(PARTS_CONNECTOR_DISPOSITIONS_FEATURE);
+  if (!dropEndType && !dropRole && !dropOpen) return def;
   const isShipped = def.source.kind === "builtin" && (def.source.libraryVersion === BUILTIN_LIBRARY_VERSION || typeId.startsWith("builtin:") || typeId.startsWith("showcase:"));
-  if (!isShipped || !def.connectors.some((c) => c.endType !== undefined)) return def;
+  if (!isShipped) return def;
+  const needsDrop = def.connectors.some((c) => (dropEndType && c.endType !== undefined) || (dropRole && c.role !== undefined) || (dropOpen && c.openAsDesigned !== undefined));
+  if (!needsDrop) return def;
   return {
     ...def,
-    connectors: def.connectors.map(({ endType: _endType, ...rest }) => rest),
+    connectors: def.connectors.map((c) => {
+      const next: Record<string, unknown> = { ...c };
+      if (dropEndType) delete next.endType;
+      if (dropRole) delete next.role;
+      if (dropOpen) delete next.openAsDesigned;
+      return next as PartConnector;
+    }),
   };
 }
 
-/** A part type's connectors this command added or changed: their domain must be drawable, and new `values` / `endType` need the peer to read them. Shipped starter/showcase types downgrade cleanly for older peers by omitting `endType`, matching `linkForPeer`. */
+/** A part type's connectors this command added or changed: their domain must be drawable, and new `values` / `endType` / `role` / `openAsDesigned` need the peer to read them. Shipped starter/showcase types downgrade cleanly for older peers, matching `linkForPeer`. */
 function checkConnectors(working: Record<string, BimElement>, next: Extract<BimElement, { kind: "part_type" }>, prior: BimElement | undefined): void {
   const before = new Map<string, PartConnector>(prior?.kind === "part_type" ? prior.definition.connectors.map((c) => [c.id, c]) : []);
   // The kernel's own connector domains draw whichever add-ons are on; a row may add a domain of its own.
@@ -182,6 +193,12 @@ function checkConnectors(working: Record<string, BimElement>, next: Extract<BimE
     }
     const endTypeRefused = endTypeWriteRefusal(name, c.label, c.endType, was?.endType);
     if (endTypeRefused) refuse("invalid_value", endTypeRefused, [next.id]);
+    if (c.role !== undefined && c.role !== was?.role && !peerReads(CONNECTOR_ROLE_FEATURE)) {
+      refuse("invalid_value", `${name}'s ${c.label} role can't be saved yet: the model server this model is open on is an older version that doesn't store connector roles. Try again once the server is updated`, [next.id]);
+    }
+    if (c.openAsDesigned !== undefined && c.openAsDesigned !== was?.openAsDesigned && !peerReads(PARTS_CONNECTOR_DISPOSITIONS_FEATURE)) {
+      refuse("invalid_value", `${name}'s ${c.label} open-as-designed setting can't be saved yet: the model server this model is open on is an older version that doesn't store connector dispositions. Try again once the server is updated`, [next.id]);
+    }
   }
   if (downgraded !== next.definition) working[next.id] = { ...next, definition: downgraded };
 }
@@ -251,6 +268,13 @@ function checkTouched(base: Readonly<Record<string, BimElement>>, working: Recor
     if (next.kind === "part_type") {
       checkConnectors(working, next, base[id]);
       checkPartTypeFeatures(next, base[id]);
+    }
+    if (next.kind === "part" && next.connectorDispositions !== undefined) {
+      const prior = base[id];
+      const priorDisps = prior?.kind === "part" ? prior.connectorDispositions : undefined;
+      if (!sameJson(next.connectorDispositions, priorDisps) && !peerReads(PARTS_CONNECTOR_DISPOSITIONS_FEATURE)) {
+        refuse("invalid_value", `${recordName(next)}'s connector dispositions can't be saved yet: the model server this model is open on is an older version that doesn't store connector dispositions. Try again once the server is updated`, [next.id]);
+      }
     }
     if (next.kind === "service_link") linkForPeer(working, next, base[id]);
     after.clear();

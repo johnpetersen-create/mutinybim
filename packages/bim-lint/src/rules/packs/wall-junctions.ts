@@ -88,10 +88,17 @@ function checkVerticalClearance(ctx: RuleContext, wall: Wall, roof: BimElement, 
   emitFinding(ctx, CLEARANCE, wall, roof.id, marker.point, marker.wallTopMm, clearanceMessage(witnesses, marker, binding, unitSystemOf(ctx.model)));
 }
 
+/** A named target can be any installed surface kind. Its deletion must reach the wall that names it. */
+function targetReads(): readonly LintElementKind[] {
+  const set = activePackSet();
+  return set.memo("lint.wall-junction.targetReads", () => ["level", ...surfaceFaceKinds(set)] as LintElementKind[]);
+}
+
 function junctionRule(id: RuleId, title: string): RuleDef {
   return {
-    id, title, version: 1, pack: "coordination", severity: "warning", scope: "element", kinds: ["wall"],
-    get reads() { return junctionReads(); },
+    // Target, version 2: a missing named structure is reported as well as a missing roof (#416).
+    id, title, version: id === TARGET ? 2 : 1, pack: "coordination", severity: "warning", scope: "element", kinds: ["wall"],
+    get reads() { return id === TARGET ? targetReads() : junctionReads(); },
     run(ctx, wall) {
       if (wall.kind !== "wall") return;
       const binding = surfaceBoundPlacement(wall)?.topSurface;
@@ -100,9 +107,11 @@ function junctionRule(id: RuleId, title: string): RuleDef {
       const roofId = binding.elementId;
       const roof = ctx.model.elements[roofId];
       if (id === TARGET) {
-        // A missing generic structure record might have been a slab or deck. A named roof is explicit.
-        if (!roof && binding.to === "roof") {
-          emitPlanFinding(ctx, id, wall, roofId, wall.start, "The wall top refers to a missing roof. Choose its intended roof.");
+        // A named roof is explicit. A missing structure record does not say whether it was a slab or a deck.
+        if (!roof) {
+          emitPlanFinding(ctx, id, wall, roofId, wall.start, binding.to === "roof"
+            ? "The wall top refers to a missing roof. Choose its intended roof."
+            : "The element this wall top was attached to is missing. Choose a new target.");
         }
         return;
       }
@@ -139,11 +148,7 @@ function junctionRule(id: RuleId, title: string): RuleDef {
 const missingBaseTarget: RuleDef = {
   id: BASE_TARGET, title: "A wall's explicitly bound base target is missing",
   version: 1, pack: "coordination", severity: "warning", scope: "element", kinds: ["wall"],
-  get reads() {
-    const set = activePackSet();
-    return set.memo("lint.wall-junction.baseReads", () =>
-      ["level", ...surfaceFaceKinds(set)] as LintElementKind[]);
-  },
+  get reads() { return targetReads(); },
   run(ctx, wall) {
     if (wall.kind !== "wall") return;
     const targetId = surfaceBoundPlacement(wall)?.baseSurface?.elementId;
@@ -155,7 +160,7 @@ const missingBaseTarget: RuleDef = {
 };
 
 export const wallJunctionRules: readonly RuleDef[] = [
-  junctionRule(TARGET, "A wall's explicitly bound roof is missing"),
+  junctionRule(TARGET, "A wall's explicitly bound top target is missing"),
   junctionRule(COVERAGE, "A wall's bound roof stops short of the wall in plan"),
   missingBaseTarget,
   junctionRule(CLEARANCE, "A wall top differs from its intended roof height"),

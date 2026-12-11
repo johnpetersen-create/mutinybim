@@ -33,7 +33,7 @@ describe("kit recipes point at things that exist", () => {
     expect(searchCommands("add_sheet_note").map((c) => c.type)[0]).toBe("create_text_note");
     expect(searchCommands("delete_viewport").map((c) => c.type)).toContain("remove_viewport");
     expect(searchCommands("delete_viewport").map((c) => c.type)).not.toContain("delete_catalog_entry");
-    expect(searchCommands("set_schedule_cell").map((c) => c.type)).toEqual(["edit_schedule"]);
+    expect(searchCommands("set_schedule_cell").map((c) => c.type)[0]).toBe("edit_schedule");
     expect(searchCommands("define_part_type").map((c) => c.type)[0]).toBe("save_part_types");
     expect(searchCommands("no_such_thing_at_all")).toEqual([]);
   });

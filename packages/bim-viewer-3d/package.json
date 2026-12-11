@@ -17,7 +17,10 @@
     "./ifc-import": "./src/ifc-import.ts",
     "./light": "./src/light.ts",
     "./pan-buttons": "./src/pan-buttons.ts",
-    "./wheel-zoom": "./src/wheel-zoom.ts"
+    "./wheel-zoom": "./src/wheel-zoom.ts",
+    "./realistic-pipeline": "./src/realistic-pipeline.ts",
+    "./visual-assets": "./src/visual-assets.ts",
+    "./render-style-point": "./src/render-style-point.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"

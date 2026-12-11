@@ -15,7 +15,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
 - [`cost.priceDelta`](#costpricedelta): Price revision-to-revision quantity deltas privately per party for AIA-style change orders without storing money in the model.
-- [`cost.takeoff`](#costtakeoff): Compute native QTO totals from the working model grouped by classification code, stage, and type (quantities only — never prices).
+- [`cost.takeoff`](#costtakeoff): Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC).
 - [`cost.reconcile`](#costreconcile): Compare exact approved budget and detailed estimate snapshots with the same scope and currency.
 - [`cost.reportDigest`](#costreportdigest): Pin a retained structured cost report's canonical JSON on the source side.
 
@@ -177,7 +177,7 @@ Topics: currency, exchange rate, cost receipt, approved budget
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, cost, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, cost, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: {},
@@ -210,7 +210,7 @@ Topics: currency, exchange rate, cost receipt, reopen
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, cost, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, cost, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: {},
@@ -307,13 +307,13 @@ export default defineScript({
 
 ## cost.price
 
-Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Nothing is ever written to the model.
+Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Nothing is ever written to the model.
 
 ```ts
 price(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedTakeoff
 ```
 
-Topics: cost, price, labor, material, breakdown, takeoff, 5d
+Topics: cost, price, labor, material, breakdown, breakdownGaps, rate breakdown, takeoff, 5d, classId, systemKind, sizeGroup, coverage
 
 <details><summary>Example script</summary>
 
@@ -380,13 +380,13 @@ export default defineScript({
 
 ## cost.takeoff
 
-Compute native QTO totals from the working model grouped by classification code, stage, and type (quantities only — never prices). Supports CSI 2018, UniFormat II, and custom firm systems.
+Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC). Electrical branch circuits also emit 3D Manhattan `qto.conductor_length` / `qto.ground_length` when explicit `lengthFt` is unset. Quantities only — never prices.
 
 ```ts
 takeoff(ctx: ScriptContext, options?: TakeoffOptions): readonly TakeoffTotal[]
 ```
 
-Topics: cost, qto, takeoff, quantities, csi, uniformat, 5d
+Topics: cost, qto, takeoff, quantities, csi, uniformat, 5d, systemId, systemKind, conductor_length
 
 <details><summary>Example script</summary>
 

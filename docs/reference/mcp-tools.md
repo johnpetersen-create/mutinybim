@@ -60,7 +60,7 @@ Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `element_id`
 
 ### bim_validation_issues
 
-Open validation issues (disconnected connectors, undersized branches, …) with element IDs and revision.
+Model invariant issues (element IDs, revision). Use checks.openEnds / checks.clashes for open ends.
 
 Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `limit`?
 

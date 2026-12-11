@@ -1009,9 +1009,12 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       continue;
     }
     const frame = world(placementRef);
-    // A wall or column drawn as a brep that is a straight upright solid prism reads as that prism (a tube stays a mesh).
+    // A wall or column drawn as a brep that is a straight upright solid prism reads as that prism (a tube stays a mesh); a beam, as a prism along its length.
     const column = entity === "IfcColumn" || entity === "IfcColumnStandardCase" || general.includes("IfcColumn");
-    const readOpts = { meshPrisms: column || entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall") };
+    const readOpts = {
+      meshPrisms: column || entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall"),
+      meshPrismsAlong: entity === "IfcBeam" || entity === "IfcBeamStandardCase" || general.includes("IfcBeam"),
+    };
     const shape = geo.readShape(e.args[6], frame, readOpts);
     if (shape.extrusions.length === 0 && shape.points.length === 0 && type) {
       // No shape of its own: its type's representation maps, placed at the product.

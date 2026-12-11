@@ -76,13 +76,24 @@ function duplexSymbol(subscript?: string): SymbolPrimitive[] {
   ];
 }
 
-/** ANSI/NEC paper-scaled wall-mounted switch ($): crisp perpendicular stem touches wall face (y = 0) and swings with the wall normal while upright $ & subscripts stay clear of the wall on all 4 orientations. */
-function switchSymbol(subscript?: string): SymbolPrimitive[] {
+/** Paper-mm offset (in the switch's local frame, +y into room) of a switch's small letter from the centre of its "S": 3 and 4 sit low (subscript). */
+const SWITCH_SUBSCRIPT_OFFSET: readonly [number, number] = [1.15, -0.75];
+/** Paper-mm offset of the dimmer's "D" from the centre of its "S": raised so the D reads as a superscript, its baseline above the S's middle. */
+const SWITCH_SUPERSCRIPT_OFFSET: readonly [number, number] = [1.15, 0.85];
+
+/**
+ * ANSI/NEC paper-scaled wall-mounted switch ($): perpendicular stem touches wall face (y = 0) and the entire
+ * switch symbol (stem, "S", slash, and optional modifier letter) rotates as one unit with the part so wall-hosted
+ * switches orient cleanly on every wall angle while preserving real text glyphs. `position` puts the letter low
+ * (3-way, 4-way) or high (dimmer).
+ */
+function switchSymbol(letter?: string, position: "subscript" | "superscript" = "subscript"): SymbolPrimitive[] {
+  const offset = position === "superscript" ? SWITCH_SUPERSCRIPT_OFFSET : SWITCH_SUBSCRIPT_OFFSET;
   return [
     { kind: "line", from: [0, 0], to: [0, 1.45], pen: "medium", units: "paper" },
-    { kind: "text", at: [0, 3.0], text: "S", heightMm: 2.5, mask: true, units: "paper" },
-    { kind: "line", from: [0.32, 1.65], to: [-0.32, 4.35], pen: "medium", units: "paper", upright: true },
-    ...(subscript ? [{ kind: "text" as const, at: [0, 3.0] as [number, number], uprightOffset: [1.15, -0.75] as [number, number], text: subscript, heightMm: 1.4, anchor: "start" as const, units: "paper" as const }] : []),
+    { kind: "text", at: [0, 3.0], text: "S", heightMm: 2.5, mask: true, orientation: "with_part", units: "paper" },
+    { kind: "line", from: [0.32, 1.65], to: [-0.32, 4.35], pen: "medium", units: "paper" },
+    ...(letter ? [{ kind: "text" as const, at: [0, 3.0] as [number, number], uprightOffset: [offset[0], offset[1]] as [number, number], text: letter, heightMm: 1.4, anchor: "start" as const, orientation: "with_part" as const, units: "paper" as const }] : []),
   ];
 }
 
@@ -168,7 +179,7 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
       { kind: "box", center: [0, -10, 60], size: [55, 20, 95] },
       { kind: "box", center: [0, 3, 60], size: [70, 6, 115] },
     ],
-      symbol: switchSymbol("D"),
+      symbol: switchSymbol("D", "superscript"),
       tagFields: ["circuit"],
       source: source(version),
     },

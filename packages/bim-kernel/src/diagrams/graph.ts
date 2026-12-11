@@ -78,6 +78,8 @@ export interface DiagramNode {
   /** Piping: its place on the line, and where it is in the model (project mm, z above the project's zero). */
   readonly role?: DiagramPipeRole;
   readonly at?: { readonly x: number; readonly y: number; readonly z: number };
+  /** Ordered internal sections exposed when this node represents a composable part. */
+  readonly sections?: readonly DiagramSectionRef[];
 }
 
 export type DiagramWarningKind = "bus_above_feeding_breaker" | "breaker_above_bus" | "not_fed" | "loop" | "missing_data" | "fed_from_text_mismatch";
@@ -91,6 +93,29 @@ export interface DiagramWarning {
   readonly message: string;
 }
 
+/** Multigraph edge connecting arbitrary diagram nodes and optional port ids (loops, cascades, controls). */
+export interface DiagramLinkEdge {
+  readonly id: string;
+  readonly fromNodeId: string;
+  readonly fromPortId?: string;
+  readonly toNodeId: string;
+  readonly toPortId?: string;
+  readonly service?: string;
+  readonly kind?: "flow" | "return" | "bypass" | "control" | "signal";
+  readonly label?: string;
+  readonly load?: string;
+  readonly elementIds?: readonly ElementId[];
+  readonly selects?: ElementId;
+  readonly dashed?: boolean;
+}
+
+/** Reference to one internal section exposed on a composable equipment diagram node. */
+export interface DiagramSectionRef {
+  readonly sectionId: string;
+  readonly name: string;
+  readonly role: string;
+}
+
 export interface DiagramGraph {
   readonly roots: readonly DiagramNode[];
   readonly warnings: readonly DiagramWarning[];
@@ -98,6 +123,8 @@ export interface DiagramGraph {
   readonly reads: readonly ElementId[];
   /** Piping: every modelled pipe of the systems drawn (isometrics project these). */
   readonly pipes?: readonly DiagramPipe[];
+  /** Optional multigraph edges for closed loops, multi-stream cascades, and control/signal paths. */
+  readonly edges?: readonly DiagramLinkEdge[];
 }
 
 /** Every node of a graph, parents before children (emergency sources after their switch). */

@@ -88,6 +88,8 @@
       "@permitzip/bim-script-runner/result": ["./bim-script-runner/src/result.ts"],
       "@permitzip/bim-script-runner/local": ["./bim-script-runner/src/local.ts"],
       "@permitzip/bim-script-runner/container": ["./bim-script-runner/src/container.ts"],
+      "@permitzip/bim-object-store": ["./bim-object-store/src/object-store.ts"],
+      "@permitzip/bim-object-store/*": ["./bim-object-store/src/*"],
       "@permitzip/bim-units": ["./bim-units/src/index.ts"],
       "@permitzip/bim-units/kinds": ["./bim-units/src/kind-point.ts"],
       "@permitzip/bim-lint": ["./bim-lint/src/index.ts"],

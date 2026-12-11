@@ -1,5 +1,5 @@
 import { networkOf } from "./network";
-import { isSource, partNode, runNeighbours, type RunGraphNode } from "./routing/derive";
+import { isSourceNode, partNode, runNeighbours, type RunGraphNode } from "./routing/derive";
 import { len3, sub3 } from "./routing/geometry";
 import { sameSize } from "./routing/rules";
 import { RUN_DOMAINS, type RunDomain } from "./routing/types";
@@ -80,11 +80,7 @@ function routedGraph(elements: Elements, el: BimElement): Graph | null {
     },
     root: (nodes) => {
       const sorted = [...nodes].sort();
-      const source = sorted.find((n) => {
-        if (!n.includes("#")) return false;
-        const part = elements[idOfNode(n)];
-        return part?.kind === "part" && isSource(elements, part);
-      });
+      const source = sorted.find((n) => isSourceNode(elements, n));
       return source ?? sorted.find((n) => !n.includes("#")) ?? sorted[0];
     },
     sameStretch: (a, b) => {

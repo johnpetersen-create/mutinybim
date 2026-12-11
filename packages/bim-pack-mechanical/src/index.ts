@@ -51,7 +51,11 @@ export * from "./lint/route-crossings";
 export * from "./facets/heat-gain-row";
 export * from "./connections/taps-faces";
 export * from "./diagrams/air-schematic";
+export * from "./diagrams/hydronic-schematic";
+export * from "./diagrams/hvac-system-schematic";
+export * from "./diagrams/schematic-glyphs";
 export * from "./diagrams/hvac-plan-overlay";
+export * from "./connections/couplings";
 export { MECHANICAL_DESIGN_LIMIT_DEFAULTS, DUCT_CEILING_CLEARANCE_LIMIT_ID } from "./design-limits";
 // Round 15 M15: Connect › To duct, Size ducts on a whole air system, equipment and air device schedules.
 export * from "./connect/terminals";

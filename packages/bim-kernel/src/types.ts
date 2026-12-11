@@ -5,7 +5,7 @@ import { readStoredPackPins } from "./packs/pin";
  * MutinyBIM domain model. All lengths are millimetres in plan coordinates
  * (x east, y north). Identity is stable and never derived from geometry.
  */
-import type { PartTypeDefinition } from "./parts";
+import type { ConnectorDisposition, PartTypeDefinition } from "./parts";
 import type { ClearanceOverrides } from "./part-model/clearance";
 import type { PartHost } from "./spatial";
 import type { PortRef, RunElement } from "./routing/types";
@@ -157,6 +157,8 @@ export interface MaterialLayer {
 /** A wall, slab or roof build-up, exterior (or top) first. Referenced by id from a type's or an element's `values` (`elements/material-layers.ts`). */
 export interface MaterialLayerSet {
   readonly id: string;
+  /** Optional human-readable assembly name shown in pickers and schedules. */
+  readonly name?: string;
   readonly layers: readonly MaterialLayer[];
 }
 
@@ -223,6 +225,14 @@ export interface ElementCore extends ClassifiedCore {
   readonly constructionStageId?: string;
 }
 
+/**
+ * The longest mark (an opening's, a part's, a load point's) the model keeps: IFC's
+ * `Tag` is an IfcIdentifier of up to 255 characters, so a mark round-trips whole.
+ * Every writer, import and intake path checks this one limit. It was 40 before; a
+ * model saved then is still valid (a longer limit accepts every older mark).
+ */
+export const MARK_MAX_LENGTH = 255;
+
 export const KNOWN_OPENING_TYPES = ["door", "window"] as const;
 export type OpeningType = (typeof KNOWN_OPENING_TYPES)[number] | (string & {});
 
@@ -231,6 +241,12 @@ export type ComponentCategory = (typeof KNOWN_COMPONENT_CATEGORIES)[number] | (s
 
 export const KNOWN_COLUMN_MATERIALS = ["concrete", "steel"] as const;
 export type ColumnMaterial = (typeof KNOWN_COLUMN_MATERIALS)[number] | (string & {});
+
+/** The other wall and the part that one end of this wall is intended to meet in plan. */
+export interface WallEndAttachment {
+  readonly wallId: ElementId;
+  readonly part: "start" | "end" | "face" | (string & {});
+}
 
 export interface Wall extends ModelElementBase, ElementCore {
   readonly kind: "wall";
@@ -241,6 +257,8 @@ export interface Wall extends ModelElementBase, ElementCore {
   readonly thickness: number;
   readonly height: number;
   readonly wallType: string;
+  /** Opt-in, one-sided intent. The current join is derived independently from geometry. */
+  readonly endAttachments?: Readonly<Partial<Record<"start" | "end", WallEndAttachment>>>;
   /**
    * Derived, when a surface its top or base is bound to isn't level along it
    * (a sloped roof over it, two slabs of different depth): its base and top
@@ -303,11 +321,20 @@ export interface Column extends ModelElementBase, ElementCore {
   readonly height?: number;
 }
 
+/** Default cross-section width for a plain rectangular beam when neither the beam nor its type specifies one, mm. */
+export const DEFAULT_BEAM_WIDTH_MM = 200;
+/** Default cross-section depth for a plain rectangular beam when neither the beam nor its type specifies one, mm. */
+export const DEFAULT_BEAM_DEPTH_MM = 400;
+
 export interface Beam extends ModelElementBase, ElementCore {
   readonly kind: "beam";
   readonly sectionName: string;
   readonly start: Vec2;
   readonly end: Vec2;
+  /** Rectangular cross-section width across the beam's line, mm. Absent on older records (falls back to type size or 200 mm). */
+  readonly widthMm?: number;
+  /** Cross-section depth, mm. Absent on older records (falls back to type size or 400 mm). */
+  readonly depthMm?: number;
 }
 
 /** One level's piece of a vertical riser. All pieces sharing `riserId` are one riser through the building. */
@@ -470,6 +497,8 @@ export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly mount?: PartMount;
   /** Authored: hood, louver or screen per duct opening, over the type's (part-model/intake-hood.ts). */
   readonly intakes?: Readonly<Record<string, IntakeChoice>>;
+  /** Authored: connectors intentionally left unconnected, by connector id. */
+  readonly connectorDispositions?: Readonly<Record<string, ConnectorDisposition>>;
   /** Authored: the mounting plane it was placed on; changing the plane's height moves it (mounting-plane.ts). */
   readonly planeId?: ElementId;
   /**

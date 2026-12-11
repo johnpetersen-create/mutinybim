@@ -1,5 +1,5 @@
 import { fromSI } from "@permitzip/bim-units";
-import { DEFAULT_SETTINGS, asElementId, asRevision } from "../types";
+import { DEFAULT_SETTINGS, MARK_MAX_LENGTH, asElementId, asRevision } from "../types";
 import { activeClassRegistry } from "../registry";
 import { withPackParameters } from "../fields/pack-parameters";
 import { MATERIAL_ID_KEY } from "../materials/contract";
@@ -31,7 +31,8 @@ import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
-import { holedPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightPieceAxis, straightSweep, verticalPrism } from "./shape";
+import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
+import { holedPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun } from "./shape";
 import { OUTLINE_WITH_HOLES, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
 /**
@@ -56,6 +57,17 @@ const round = (n: number): number => Math.round(n * 10) / 10 + 0;
  */
 const steady = (n: number): number => (Math.sign(n) * Math.round(Math.round(Math.abs(n) * 1e6) / 1e5)) / 10 + 0;
 
+/**
+ * A product's tag (else its name) as the record's mark. One longer than the model keeps is shortened, and the
+ * import says so with the whole value, so nothing is cut without a word.
+ */
+function importedMark(ctx: ImportRuleContext, p: ImportProduct): string {
+  const source = p.tag?.trim() || p.name?.trim() || "";
+  if (source.length <= MARK_MAX_LENGTH) return source;
+  ctx.note(`A mark of ${source.length} characters is longer than the ${MARK_MAX_LENGTH} a mark keeps, so its first ${MARK_MAX_LENGTH} came in; check it against the file. The whole mark: "${source}"`);
+  return source.slice(0, MARK_MAX_LENGTH);
+}
+
 function base(ctx: ImportRuleContext, p: ImportProduct, level: Level, suffix?: string) {
   const values = ctx.values(p);
   return {
@@ -72,7 +84,7 @@ function base(ctx: ImportRuleContext, p: ImportProduct, level: Level, suffix?: s
 /** A member's IFC tag and material key belong to its own editable values. */
 function memberBase(ctx: ImportRuleContext, p: ImportProduct, level: Level) {
   const record = base(ctx, p, level);
-  const mark = p.tag?.trim().slice(0, 255);
+  const mark = p.tag?.trim().slice(0, MARK_MAX_LENGTH);
   const materialId = p.materialId ?? materialOf(p.material)?.id;
   return mark || materialId
     ? { ...record, values: { ...record.values, ...(mark ? { mark } : {}), ...(materialId ? { [MATERIAL_ID_KEY]: materialId } : {}) } }
@@ -116,6 +128,9 @@ export function importedAngledWalls(scope: object): ReadonlyMap<string, { readon
   return out;
 }
 
+/** Why a wall written as pieces stays linked: a gap between its pieces isn't a door's or a window's. */
+export const PIECES_GAP_NOT_FILLED = "it is in pieces, and a gap between them isn't filled by one door or window as wide as the gap that reaches the wall's top";
+
 const wall: ImportRuleDef = {
   id: "kernel.wall",
   label: "Straight walls",
@@ -124,34 +139,72 @@ const wall: ImportRuleDef = {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
     const prism = verticalPrism(p.geometry);
-    if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
+    if (!prism) {
+      const run = pieceRun(p.geometry);
+      if (!run) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
+      if (!gapsAreOpenings(run, ctx.openingsIn?.(p) ?? [])) return fail(PIECES_GAP_NOT_FILLED);
+      rememberWall(ctx.joinedTo, p.sourceId, { level });
+      return { ok: true, records: [straightWall(ctx, p, level, run.start, run.end, run.thickness, run.bottom, run.top)] };
+    }
     // A rectangle; or, read from its corners, a rectangle or a piece whose ends are cut at an angle (a mitred corner).
     // An angled end isn't kept on the wall: the model draws it again where the wall meets its neighbour, and the plan
     // says so when that doesn't come out as the file has it.
     const piece = straightPieceAxis(prism.outline);
     if (!piece) return fail("its footprint isn't one straight piece of one thickness (it is curved, tapered or stepped, or an end is cut sharper than 30 degrees)");
     const { axis } = piece;
-    const start = roundPlan(axis.start);
-    const end = roundPlan(axis.end);
-    // Where its bottom is when that isn't on its level, kept as a native wall keeps it: its line placement's two end
-    // offsets. A wall standing on its level is written with no placement.
-    const offsetMm = steady(prism.bottom - level.elevationMm);
-    const record: Wall = {
-      ...base(ctx, p, level),
-      kind: "wall",
-      start,
-      end,
-      thickness: round(axis.thickness),
-      height: round(prism.top - prism.bottom),
-      wallType: typeNameOf(p, "Imported wall"),
-      ...(Math.abs(offsetMm) >= ON_DATUM_MM
-        ? { placement: { kind: "line" as const, levelId: level.id, start, end, startOffsetMm: offsetMm, endOffsetMm: offsetMm, lateral: "center" as const, vertical: "bottom" as const } }
-        : {}),
-    };
     rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline } } : {}) });
-    return { ok: true, records: [record] };
+    return { ok: true, records: [straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, prism.bottom, prism.top)] };
   },
 };
+
+/** A straight wall record from its line, thickness and bottom and top heights in the file. */
+function straightWall(ctx: ImportRuleContext, p: ImportProduct, level: Level, from: Vec2, to: Vec2, thickness: number, bottom: number, top: number): Wall {
+  const start = roundPlan(from);
+  const end = roundPlan(to);
+  // Where its bottom is when that isn't on its level, kept as a native wall keeps it: its line placement's two end
+  // offsets. A wall standing on its level is written with no placement.
+  const offsetMm = steady(bottom - level.elevationMm);
+  return {
+    ...base(ctx, p, level),
+    kind: "wall",
+    start,
+    end,
+    thickness: round(thickness),
+    height: round(top - bottom),
+    wallType: typeNameOf(p, "Imported wall"),
+    ...(Math.abs(offsetMm) >= ON_DATUM_MM
+      ? { placement: { kind: "line" as const, levelId: level.id, start, end, startOffsetMm: offsetMm, endOffsetMm: offsetMm, lateral: "center" as const, vertical: "bottom" as const } }
+      : {}),
+  };
+}
+
+/** A door's or window's box may stop this short of covering its gap, mm. */
+const GAP_FILL_MM = 1;
+
+/**
+ * Whether the gaps between a wall's pieces are its doors' and windows': as many of them in the wall as gaps, and in
+ * each gap exactly one whose middle is in the gap, whose box spans the gap (a frame may lap onto the pieces) and
+ * whose top reaches the wall's top. The gap goes the wall's full height, so the door or window has to as well: else
+ * converting would put wall above it that the file doesn't have.
+ */
+function gapsAreOpenings(run: PieceRun, openings: readonly ImportProduct[]): boolean {
+  if (openings.length !== run.gaps.length) return false;
+  const l = Math.hypot(run.end.x - run.start.x, run.end.y - run.start.y);
+  const ux = (run.end.x - run.start.x) / l;
+  const uy = (run.end.y - run.start.y) / l;
+  const spans: { from: number; to: number }[] = [];
+  for (const o of openings) {
+    const b = o.geometry.bounds;
+    if (!b || b.max.z < run.top - GAP_FILL_MM) return false;
+    const ts = [[b.min.x, b.min.y], [b.max.x, b.max.y], [b.min.x, b.max.y], [b.max.x, b.min.y]].map(([x = 0, y = 0]) => (x - run.start.x) * ux + (y - run.start.y) * uy);
+    spans.push({ from: Math.min(...ts), to: Math.max(...ts) });
+  }
+  return run.gaps.every(([g0, g1]) => {
+    const inGap = spans.filter((s) => (s.from + s.to) / 2 > g0 && (s.from + s.to) / 2 < g1);
+    const [one] = inGap;
+    return inGap.length === 1 && one !== undefined && one.from <= g0 + GAP_FILL_MM && one.to >= g1 - GAP_FILL_MM;
+  });
+}
 
 const slab: ImportRuleDef = {
   id: "kernel.slab",
@@ -341,6 +394,7 @@ const beam: ImportRuleDef = {
       sectionName: p.sectionName?.slice(0, 200) ?? typeNameOf(p, sweep.section.shape === "round" ? `Ø${Math.round(sweep.section.diameter)}` : `${Math.round(sweep.section.width)}×${Math.round(sweep.section.height)}`),
       start,
       end,
+      ...(sweep.section.shape === "rect" ? { widthMm: round(sweep.section.width), depthMm: round(sweep.section.height) } : {}),
       placement: {
         kind: "line",
         levelId: level.id,
@@ -386,12 +440,16 @@ const opening: ImportRuleDef = {
   label: "Doors and windows in converted walls",
   forKinds: ["opening"],
   order: 20,
-  convert(p, ctx) {
-    const level = needLevel(ctx, p);
+  convert(product, ctx) {
+    const level = needLevel(ctx, product);
     if (typeof level === "string") return fail(level);
-    if (!p.hostId) return fail("the file doesn't say which wall it is in");
+    // A door or window the file doesn't link to a wall goes in the one wall it sits inside (`host-from-shape.ts`).
+    const found = product.hostId ? null : ctx.hostFromShape?.(product);
+    if (found && "reason" in found) return fail(found.reason);
+    const p = found ? { ...product, hostId: found.sourceId } : product;
+    if (!p.hostId) return fail(NO_HOST_IN_FILE);
     const host = ctx.converted(p.hostId);
-    if (!host || host.kind !== "wall") return fail("the wall it is in stays on the linked model");
+    if (!host || host.kind !== "wall") return fail(LINKED_HOST);
     const openingType = ctx.fields.openingType;
     if (typeof openingType !== "string") return fail(`${ctx.cls.label} doesn't say what kind of opening it is`);
     const b = p.geometry.bounds;
@@ -410,7 +468,7 @@ const opening: ImportRuleDef = {
       ...base(ctx, p, level),
       kind: "opening",
       openingType,
-      mark: (p.tag?.trim() || p.name?.trim() || "").slice(0, 40),
+      mark: importedMark(ctx, p),
       hostId: host.id,
       offset: round(offset),
       width: round(width),
@@ -1458,7 +1516,7 @@ const part: ImportRuleDef = {
       position: roundPlan(seat.origin),
       offsetMm: round(seat.origin.z - level.elevationMm),
       rotationDeg: seat.rotationDeg,
-      mark: (p.tag?.trim() || p.name?.trim() || "").slice(0, 40),
+      mark: importedMark(ctx, p),
       values: { ...ctx.values(p), ...instanceValues(p, type.definition.instanceParams) },
     };
     return { ok: true, records: [record] };

@@ -144,8 +144,11 @@ export class BranchService {
         const from = msg.fromRevision ?? head;
         if (from < head) forkSteps(head, from, await this.opts.history.changesBetween(from, head));
         else if (from > head) throw new BranchRefusal(`Version ${from} is newer than this model (it is at version ${head}).`);
+        const forkSettings = this.opts.history.settingsAt ? await this.opts.history.settingsAt(from) : undefined;
         // Round 11 (L11): any copy can be a parent; a branch session makes a copy of itself.
-        const branch = this.branch ? await createChildLineage(registry, { parent: this.branch, name: msg.name, baseRevision: from, createdBy: who.actorId }) : await registry.create({ baseModelId: this.baseModelId, name: msg.name, baseRevision: from, createdBy: who.actorId });
+        const branch = this.branch
+          ? await createChildLineage(registry, { parent: this.branch, name: msg.name, baseRevision: from, createdBy: who.actorId })
+          : await registry.create({ baseModelId: this.baseModelId, name: msg.name, baseRevision: from, createdBy: who.actorId, ...(forkSettings ? { settings: forkSettings } : {}) });
         return { type: "branch_saved", requestId, branch };
       }
       case "branch_close": {

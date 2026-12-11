@@ -1168,13 +1168,16 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
     const previewModel: ModelState = { ...model, elements: { ...model.elements, [el.id]: previewPart } }
     const lines: Array<{ readonly a: Vec2; readonly b: Vec2 }> = []
     const circles: Array<{ readonly c: Vec2; readonly r: number }> = []
-    const texts: Array<{ readonly at: Vec2; readonly text: string; readonly sizeMm: number; readonly anchor?: 'start' | 'middle' | 'end' }> = []
+    const texts: Array<{ readonly at: Vec2; readonly text: string; readonly sizeMm: number; readonly anchor?: 'start' | 'middle' | 'end'; readonly bold?: boolean; readonly italic?: boolean; readonly fontFamily?: string; readonly rotationDeg?: number }> = []
     const toPaper = (q: Vec2): Vec2 => modelToPaperPoint(view, { x: q.x, y: q.y, z })
     drawPartSymbol(
       previewModel,
       previewPart,
       (a, b) => lines.push({ a: toPaper(a), b: toPaper(b) }),
-      (pt, text, sizeMm, anchor) => texts.push({ at: toPaper(pt), text, sizeMm, anchor }),
+      (pt, text, sizeMm, anchor, style) => {
+        const st = typeof style === 'boolean' ? { bold: style } : style
+        texts.push({ at: toPaper(pt), text, sizeMm, anchor, ...(st?.bold ? { bold: true } : {}), ...(st?.italic ? { italic: true } : {}), ...(st?.fontFamily ? { fontFamily: st.fontFamily } : {}), ...(st?.rotationDeg ? { rotationDeg: st.rotationDeg } : {}) })
+      },
       null,
       view.view.props?.detailLevel ?? 'medium',
       {
@@ -1260,7 +1263,18 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
               <line key={`mwl-${i}`} x1={l.a.x} y1={l.a.y} x2={l.b.x} y2={l.b.y} stroke={PRIMARY} strokeWidth={0.45} strokeLinecap="round" />
             ))}
             {moveWallPreview.texts.map((t, i) => (
-              <text key={`mwt-${i}`} x={t.at.x} y={t.at.y} fontSize={t.sizeMm} textAnchor={t.anchor ?? 'middle'} fill={PRIMARY} fontFamily="sans-serif">
+              <text
+                key={`mwt-${i}`}
+                x={t.at.x}
+                y={t.at.y}
+                fontSize={t.sizeMm}
+                textAnchor={t.anchor ?? 'middle'}
+                fill={PRIMARY}
+                fontFamily={t.fontFamily ?? 'sans-serif'}
+                fontWeight={t.bold ? 'bold' : undefined}
+                fontStyle={t.italic ? 'italic' : undefined}
+                transform={t.rotationDeg ? `rotate(${(-t.rotationDeg).toFixed(2)} ${t.at.x.toFixed(2)} ${t.at.y.toFixed(2)})` : undefined}
+              >
                 {t.text}
               </text>
             ))}

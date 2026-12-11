@@ -12,7 +12,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`schedule.reorderStages`](#schedulereorderstages): Reorder all construction stages and milestones in the model.
 - [`schedule.assignElements`](#scheduleassignelements): Assign (or unassign with null) 3D model elements to a 4D construction stage.
 - [`schedule.shiftStage`](#scheduleshiftstage): Shift a construction stage by deltaDays (optionally cascading across downstream FS/SS/FF/SF dependents and shifting split work segments).
-- [`schedule.analyzeGantt`](#scheduleanalyzegantt): Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks.
+- [`schedule.analyzeGantt`](#scheduleanalyzegantt): Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks. `dataDate` is the option, else 35% through the planned span, else null with `dataDateSource: "none"`; the kit never reads the clock.
 - [`schedule.previewCascadeShift`](#schedulepreviewcascadeshift): Read-only preview of how shifting one stage by deltaDays cascades across downstream FS/SS/FF/SF dependents.
 
 ## schedule.stages
@@ -191,7 +191,7 @@ export default defineScript({
 
 ## schedule.analyzeGantt
 
-Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks.
+Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks. `dataDate` is the option, else 35% through the planned span, else null with `dataDateSource: "none"`; the kit never reads the clock.
 
 ```ts
 analyzeGantt(ctx: ScriptContext, options?: { readonly dataDate?: string }): GanttScheduleAnalysis
@@ -208,7 +208,7 @@ export default defineScript({
   reads: { kinds: ["construction_stage", "organization", "part"] },
   parameters: {},
   run(ctx) {
-    const analysis = schedule.analyzeGantt(ctx);
+    const analysis = schedule.analyzeGantt(ctx, { dataDate: "2026-08-15" });
     ctx.report("CPM summary", { stages: analysis.stages.length, critical: analysis.criticalStageIds.length, violations: analysis.dependencyViolations.length });
   },
 });

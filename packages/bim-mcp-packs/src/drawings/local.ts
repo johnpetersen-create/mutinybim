@@ -1,6 +1,10 @@
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import type { ObjectStore } from "@permitzip/bim-object-store";
+import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
+import { listFolder } from "@permitzip/bim-object-store/list-folder";
+import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import type { LinkedModelStoreys } from "@permitzip/bim-editor/contracts/building-model/linked-levels-contract";
 import { localFirmClasses, localSheetImages, localSheetPdfStore, localSheetTitle } from "../views/local";
 import { memoryBlockSnapshotStore, type BlockSnapshotStore } from "./block-snapshots";
@@ -36,7 +40,6 @@ function within(root: string, relative: string): string {
   return full;
 }
 
-const isMissing = (err: unknown) => typeof err === "object" && err !== null && "code" in err && err.code === "ENOENT";
 const isExisting = (err: unknown) => typeof err === "object" && err !== null && "code" in err && err.code === "EEXIST";
 
 /** Write once under `root`: true when the file was already there (a retry). */
@@ -52,49 +55,45 @@ async function writeOnce(root: string, relative: string, bytes: Uint8Array): Pro
   }
 }
 
-/** Printed and issued sets as files under `dir` (the tools' own project/model paths below it), linked as file URLs. There is no project Workspace to file an issue in. */
-export function localDrawingSetFiles(dir: string): DrawingSetFilesFor {
-  const files: DrawingSetFiles = {
-    async put(relative, bytes) {
-      const { full, existed } = await writeOnce(dir, relative, bytes);
-      return { existed, downloadUrl: pathToFileURL(full).href, expiresInSeconds: LOCAL_LINK_SECONDS };
+/** Where a stored set file is downloaded from, and for how long the link works. */
+export type DrawingSetLink = (key: string) => { readonly downloadUrl: string; readonly expiresInSeconds: number };
+
+const NOT_FILED = "This server keeps issued sets in its output folder; there is no project Workspace to file them in. The download link still works.";
+
+/**
+ * Printed and issued sets kept in an object store, under the tools' own
+ * project/model paths. There is no project Workspace to file an issue in.
+ * DrawingSetFiles reports failures by rejecting, so a store's error is thrown
+ * here as it is: the tool shows its message.
+ *
+ * @param store - Where the sets are kept.
+ * @param link - Where each stored file is downloaded from.
+ * @returns The set files the drawing-set tools write through.
+ */
+export function storeDrawingSetFiles(store: ObjectStore, link: DrawingSetLink): DrawingSetFiles {
+  return {
+    async put(key, bytes, contentType) {
+      const { existed } = valueOrThrow(await store.put(key, bytes, { contentType, ifAbsent: true }));
+      return { existed, ...link(key) };
     },
     async list(folder, limit) {
-      const full = within(dir, folder);
-      let names: string[];
-      try {
-        names = await readdir(full);
-      } catch (err) {
-        if (isMissing(err)) return [];
-        throw err;
-      }
-      const listed = await Promise.all(
-        names.map(async (name) => {
-          const info = await stat(path.join(full, name));
-          return info.isFile() ? { name, createdAt: info.birthtime.toISOString(), at: info.birthtimeMs } : null;
-        }),
-      );
-      return listed
-        .flatMap((f) => (f ? [f] : []))
-        .sort((a, b) => b.at - a.at || b.name.localeCompare(a.name))
+      const { objects } = valueOrThrow(await listFolder(store, folder.replace(/\/$/, "")));
+      return [...objects]
+        .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt) || b.name.localeCompare(a.name))
         .slice(0, limit)
-        .map(({ name, createdAt }) => ({ name, createdAt }));
+        .map(({ name, modifiedAt }) => ({ name, createdAt: modifiedAt }));
     },
-    async read(relative) {
-      try {
-        return new Uint8Array(await readFile(within(dir, relative)));
-      } catch (err) {
-        if (isMissing(err)) return null;
-        throw err;
-      }
-    },
-    async link(relative) {
-      return { downloadUrl: pathToFileURL(within(dir, relative)).href, expiresInSeconds: LOCAL_LINK_SECONDS };
-    },
+    read: async (key) => valueOrThrow(await store.getBytes(key)),
+    link: async (key) => link(key),
     async fileInProject() {
-      return { status: "not_filed", reason: "This server keeps issued sets in its output folder; there is no project Workspace to file them in. The download link still works." };
+      return { status: "not_filed", reason: NOT_FILED };
     },
   };
+}
+
+/** Printed and issued sets as files under `dir` (the tools' own project/model paths below it), linked as file URLs. */
+export function localDrawingSetFiles(dir: string): DrawingSetFilesFor {
+  const files = storeDrawingSetFiles(diskObjectStore(dir), (key) => ({ downloadUrl: valueOrThrow(diskFileUrl(dir, key)), expiresInSeconds: LOCAL_LINK_SECONDS }));
   return () => files;
 }
 

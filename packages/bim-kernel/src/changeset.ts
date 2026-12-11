@@ -29,6 +29,8 @@ import { asRevision, type BimElement, type Connection, type ElementId, type Mode
 import { nextConnections } from "./command-core";
 import type { CommandContext } from "./part-commands";
 import { isDeterminationRecord } from "./graph/records";
+import { changedSettingsKeys } from "./branches/merge";
+import { MODEL_SETTINGS_MERGE_ID } from "./branches/merge-types";
 
 /** What the model server hands a server-only command (`merge_branch_part`'s records); never from a client. */
 export type ServerCommandContext = Pick<CommandContext, "mergeLanding" | "importLanding" | "privateNotePublication"> & {
@@ -178,6 +180,27 @@ export function planCommit(
           error: { code: "conflict", message: `Main changed while merging: ${changedBy.actor.name} changed ${id}. Preview the merge again, then merge.`, elementIds: [id] },
           conflict: { withActor: changedBy.actor, withRevision: changedBy.revision, reason: "competing_authored_value" },
         };
+      }
+    }
+    if (server.mergeLanding?.settings !== undefined) {
+      const landingKeys = new Set(changedSettingsKeys(head.settings, server.mergeLanding.settings));
+      if (landingKeys.size > 0) {
+        const changedBy = [...others].reverse().find((cs) => {
+          if (cs.settings === undefined) return false;
+          if (cs.beforeSettings === undefined) return true;
+          return changedSettingsKeys(cs.beforeSettings, cs.settings).some((k) => landingKeys.has(k));
+        });
+        if (changedBy) {
+          return {
+            ok: false,
+            error: {
+              code: "conflict",
+              message: `Main changed while merging: ${changedBy.actor.name} changed model settings. Preview the merge again, then merge.`,
+              elementIds: [MODEL_SETTINGS_MERGE_ID],
+            },
+            conflict: { withActor: changedBy.actor, withRevision: changedBy.revision, reason: "competing_authored_value" },
+          };
+        }
       }
     }
   }

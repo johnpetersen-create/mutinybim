@@ -37,7 +37,7 @@ commands, one undo step) or **part types**. The core tools are:
 | `bim_model_summary` | Start here: counts by kind, levels, zones and disciplines, systems with total airflow, open issues, `notPlacedYet` (parts that exist but are not drawn yet), open questions and the **revision** |
 | `bim_query_elements` | Elements by kind (any kernel kind, `space`, `zone`, `drawing_underlay` and `question` included), `class` (a registry class id and its subclasses), level, zone, discipline or ids, with sizes, positions, airflow and connector ids. An unknown class is refused with close ids |
 | `bim_inspect_network` | One element's connections and its path up to the equipment, with airflow per piece |
-| `bim_validation_issues` | Open issues (disconnected connectors, undersized branches…) and the elements involved |
+| `bim_validation_issues` | Model invariant issues (broken links, mismatched sizes, invalid slopes/values); for open run ends or unconnected part connectors, use `checks.openEnds(ctx)` or `checks.clashes(ctx, { ruleset: "issue" })` |
 
 ### The workflow: reference → write → check → preview → approve
 
@@ -127,6 +127,35 @@ single calls. Use a family's single tools for one or two edits.
   `building.window`, `building.space` (supports `use` catalog id or `PinnedSpaceUse` and `occupants`), `building.spaceInWalls` (also supports `use` and `occupants`), `building.spaceUses`, `building.editSpace`,
   `building.ceiling` (outline, height, and optional real-scale ACT `grid`: `{ preset: "2x4" | "2x2" }` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`),
   `building.ceilingTileCenter` (snaps 2'×4' troffers to full tile centers and 2'×2' HVAC diffusers/grilles via `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` inside 2'×4' bays).
+- **Category locking (`building.lockCategory` / `building.lockableCategories`):**
+  Call `building.lockableCategories()` for the canonical lockable category list
+  (element categories such as `walls`, `doors_windows`, `ducts`, `pipes`,
+  `equipment`, `lighting_fixtures`, `grids`, plus view markers `sections`,
+  `elevations`, `callouts`). `building.lockCategory(ctx, category, locked)`
+  validates against that canonical list up front with `"Did you mean ...?"`
+  hints on typos.
+- **Envelope thermal inspection & script-first EnergyPlus 26.1:**
+  Inspect wall/roof/slab/window thermal layers and incomplete defaults with
+  `building.inspectAssembly(ctx, id)` and `building.assemblyThermal(layers)`;
+  audit 3D geometry, virtual air-wall/adiabatic boundaries (`boundaryOverride`:
+  `exterior | adiabatic | air_boundary | interior_virtual`), and multi-story
+  Open-to-Below voids (`spaceRole: "void_open_to_below"`, `verticalVoidLinks`,
+  `occupiedFloorAreaM2`, `excludedVoidAreaM2`) via `building.spaceBoundaries` /
+  `building.envelopeAudit`; review `mechanical.envelopeSchedule` for
+  `thermalMassMode`, `heatCapacityJPerM2K`, per-surface `surfaces`, and
+  separated Plan North vs True North (`planNorthLabel`, `trueNorthDeg`,
+  `trueAzimuthDeg`). Run EnergyPlus 26.1 script-first via
+  `thermal.compileEpJson`, `thermal.exportEpJson`, and
+  `thermal.runEnergyPlus(ctx, { writeback: true, calculationMethod: "energyplus_native" })`
+  (stay in the core pack — never invent static load tables).
+- **Equipment curves, schedules & composable part sections (`parts:sections_1`):**
+  Attach trade-neutral `PerformanceCurve` maps (`table_lookup`,
+  `table_lookup_nd`, `quadratic`, `cubic`, `biquadratic`),
+  `OperatingSchedule` keys (`scheduleKey`), and ordered sub-component
+  `sections` (`PartTypeDefinition.sections`) directly on part types or store
+  reusable templates in firm libraries (`performance_curve`,
+  `operating_schedule`); downstream thermal compilation emits native
+  EnergyPlus `Table:Lookup`, `Curve:*`, and `Schedule:Compact` objects.
 - **Level arguments are level ids** (from `building.level` or
   `ctx.model.levels()` with `reads.levels: true`). The kit's helpers also take
   the name of exactly one level the script read; raw `ctx.edit` commands take

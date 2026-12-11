@@ -1,0 +1,806 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import {
+  ORGANIZATION_PARTITION,
+  asElementId,
+  canonicalJson,
+  elementsOfKind,
+  executeCommand,
+  withUpgradePolicy,
+  type BimElement,
+  type ElementId,
+  type ModelState,
+  type OperatingSchedule,
+  type OrganizationElement,
+  type PartInstance,
+  type PartTypeDefinition,
+  type PartTypeElement,
+  type PerformanceCurve,
+  type ScenarioOverlay,
+  type ServiceLink,
+  type Zone,
+} from "@permitzip/bim-kernel";
+import { compileModelToEpJson, validateEpJsonDocument } from "../src";
+import {
+  applyAnnualRunPeriodToEpJson,
+  buildApplyScenarioCommands,
+  compareScenarios,
+  parseAnnualEnergyResults,
+} from "../src/epjson/annual-and-scenarios";
+import {
+  compileHvacTopologyToEpJson,
+  verifyEquipmentCutSheet,
+  type HvacTopologyZoneInput,
+} from "../src/epjson/hvac-topology";
+import {
+  BUILT_IN_WEATHER_STATIONS,
+  createDefaultWeatherAssetResolver,
+  parseEpwHeader,
+  synthesizeClimateZoneEpw,
+} from "../src/epjson/weather-catalog";
+
+beforeAll(() => {
+  installFirstPartyAddOns();
+});
+
+// ---------------------------------------------------------------- test fixtures
+
+function makePartType(
+  id: string,
+  partial: Pick<PartTypeDefinition, "familyName" | "typeName" | "category"> &
+    Partial<Omit<PartTypeDefinition, "familyName" | "typeName" | "category">>,
+): PartTypeElement {
+  return {
+    id: asElementId(id),
+    kind: "part_type",
+    version: 1,
+    authoredRev: {},
+    definition: {
+      familyName: partial.familyName,
+      typeName: partial.typeName,
+      category: partial.category,
+      typeParams: partial.typeParams ?? [],
+      typeValues: partial.typeValues ?? {},
+      instanceParams: partial.instanceParams ?? [],
+      connectors: partial.connectors ?? [],
+      geometry: partial.geometry ?? [],
+      symbol: partial.symbol ?? [],
+      tagFields: partial.tagFields ?? ["mark"],
+      source: partial.source ?? { kind: "builtin", libraryVersion: "1.0" },
+      ...(partial.typeMark ? { typeMark: partial.typeMark } : {}),
+      ...(partial.sections ? { sections: partial.sections } : {}),
+      ...(partial.sectionLinks ? { sectionLinks: partial.sectionLinks } : {}),
+      ...(partial.curves ? { curves: partial.curves } : {}),
+      ...(partial.scheduleKey ? { scheduleKey: partial.scheduleKey } : {}),
+    },
+  };
+}
+
+function makePart(
+  id: string,
+  typeId: string,
+  levelId: ElementId,
+  mark: string,
+  position: { readonly x: number; readonly y: number },
+  values: Readonly<Record<string, number | string | boolean>> = {},
+): PartInstance {
+  return {
+    id: asElementId(id),
+    kind: "part",
+    version: 1,
+    authoredRev: {},
+    typeId: asElementId(typeId),
+    levelId,
+    position,
+    offsetMm: 0,
+    rotationDeg: 0,
+    mark,
+    values,
+  };
+}
+
+function makeMechLink(id: string, sourceId: string, memberIds: readonly string[], description: string): ServiceLink {
+  return {
+    id: asElementId(id),
+    kind: "service_link",
+    version: 1,
+    authoredRev: {},
+    trade: "mechanical",
+    adapter: "mechanical",
+    role: "feeder",
+    source: { elementId: asElementId(sourceId), port: "out", positions: [] },
+    members: memberIds.map((m) => ({ elementId: asElementId(m), connector: "in" })),
+    description,
+  };
+}
+
+function makeOrgSchedule(id: string, schedule: OperatingSchedule): OrganizationElement {
+  return {
+    id: asElementId(id),
+    kind: "organization",
+    version: 1,
+    authoredRev: {},
+    partition: ORGANIZATION_PARTITION,
+    entry: {
+      type: "operating_schedule",
+      schedule,
+    },
+  };
+}
+
+function makeOrgCurve(id: string, key: string, curve: PerformanceCurve): OrganizationElement {
+  return {
+    id: asElementId(id),
+    kind: "organization",
+    version: 1,
+    authoredRev: {},
+    partition: ORGANIZATION_PARTITION,
+    entry: {
+      type: "performance_curve",
+      key,
+      name: key,
+      curve,
+    },
+  };
+}
+
+function makeZone(id: string, name: string, spaceIds: readonly ElementId[], servedBy?: string): Zone {
+  return {
+    id: asElementId(id),
+    kind: "zone",
+    version: 1,
+    authoredRev: {},
+    name,
+    purpose: "thermal",
+    spaceIds,
+    bounds: { kind: "spaces", spaceIds },
+    ...(servedBy ? { servedBy: asElementId(servedBy) } : {}),
+  };
+}
+
+function withoutExistingHvac(model: ModelState): ModelState {
+  const next: Record<string, BimElement> = {};
+  for (const [id, el] of Object.entries(model.elements)) {
+    if (el.kind === "part" || el.kind === "zone" || el.kind === "mep_system" || el.kind === "service_link") continue;
+    next[id] = el;
+  }
+  return { ...model, elements: next };
+}
+
+function withAddedElements(model: ModelState, extras: readonly BimElement[]): ModelState {
+  const nextElements: Record<string, BimElement> = { ...model.elements };
+  for (const el of extras) nextElements[el.id] = el;
+  return { ...model, elements: nextElements };
+}
+
+function zoneInputsFromShowcase(model: ModelState, maxZones = 3): {
+  readonly zones: readonly HvacTopologyZoneInput[];
+  readonly levelId: ElementId;
+} {
+  const compiled = compileModelToEpJson(model);
+  const spaces = [...elementsOfKind(model.elements, "space")];
+  const levelId = spaces.find((s) => s.levelId)?.levelId ?? asElementId("lvl-1");
+  const zones: HvacTopologyZoneInput[] = [];
+  for (const [spaceId, zoneName] of compiled.spaceToZoneName.entries()) {
+    zones.push({ spaceId, zoneName });
+    if (zones.length >= maxZones) break;
+  }
+  return { zones, levelId };
+}
+
+// ---------------------------------------------------------------- Track A2: HVAC topology & cut-sheet verification
+
+describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topology & cut-sheet verification", () => {
+  it("compiles DOAS-to-VAV-AHU cascade + CHW/HW/CW PlantLoops + buffer tank + model-embedded schedules & curves", () => {
+    const base = createShowcaseDemoModel("hvac-cascade-test");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    expect(zones.length).toBe(2);
+
+    const occSchedule: OperatingSchedule = {
+      id: "HVAC_Office_Hours",
+      name: "Office HVAC Availability",
+      valueType: "on_off",
+      rules: [
+        {
+          dayTypes: ["weekday"],
+          periods: [
+            { untilHour: 6, value: 0 },
+            { untilHour: 19, value: 1 },
+            { untilHour: 24, value: 0 },
+          ],
+        },
+        {
+          dayTypes: ["all_other_days"],
+          periods: [{ untilHour: 24, value: 0 }],
+        },
+      ],
+    };
+
+    const customChillerEirFplr: PerformanceCurve = {
+      kind: "quadratic",
+      independentVar: "plr",
+      dependentVar: "eir_plr_ratio",
+      coefficients: [0.18, 0.34, 0.48],
+      minX: 0.1,
+      maxX: 1.0,
+      minY: 0.15,
+      maxY: 1.2,
+    };
+
+    const vfdFanPowerCurve: PerformanceCurve = {
+      kind: "cubic",
+      independentVar: "flow_fraction",
+      dependentVar: "power_fraction",
+      coefficients: [0.03, 0.1, -0.08, 0.95],
+      minX: 0.2,
+      maxX: 1.0,
+      minY: 0.05,
+      maxY: 1.05,
+    };
+
+    const doasType = makePartType("pt-doas", {
+      familyName: "DOAS Energy Recovery Unit",
+      typeName: "DOAS-100OA-ERV",
+      category: "mechanical_equipment",
+      scheduleKey: "HVAC_Office_Hours",
+      sections: [
+        {
+          id: "erv",
+          name: "Enthalpy Wheel ERV",
+          role: "energy_recovery",
+          order: 0,
+          params: { sensible_effectiveness: 0.76, latent_effectiveness: 0.68, power_w: 180 },
+        },
+        {
+          id: "dx_cool",
+          name: "DX Cooling Coil",
+          role: "dx_cooling_coil",
+          order: 1,
+          params: { cooling_cop: 3.6 },
+        },
+        {
+          id: "fan",
+          name: "Supply Fan",
+          role: "supply_fan",
+          order: 2,
+          params: { fan_total_efficiency: 0.65, fan_pressure_rise_pa: 550 },
+        },
+      ],
+    });
+
+    const ahuType = makePartType("pt-vav-ahu", {
+      familyName: "Chilled Water VAV AHU",
+      typeName: "AHU-VAV-CHW-HW",
+      category: "mechanical_equipment",
+      scheduleKey: "HVAC_Office_Hours",
+      sections: [
+        { id: "chw_coil", name: "CHW Cooling Coil", role: "chw_coil", order: 0 },
+        { id: "hw_coil", name: "HW Heating Coil", role: "hw_coil", order: 1 },
+        {
+          id: "vfd_fan",
+          name: "Variable Speed Supply Fan",
+          role: "supply_fan",
+          order: 2,
+          params: { variable_speed: true, fan_total_efficiency: 0.66, fan_pressure_rise_pa: 1050 },
+          curves: { power_fraction: vfdFanPowerCurve },
+        },
+      ],
+    });
+
+    const vavType = makePartType("pt-vav-reheat", {
+      familyName: "VAV Terminal Unit",
+      typeName: "VAV-HW-Reheat",
+      category: "air_terminal",
+      sections: [{ id: "reheat", name: "HW Reheat Coil", role: "hw_coil", order: 0 }],
+    });
+
+    const chillerType = makePartType("pt-chiller", {
+      familyName: "Water-Cooled Centrifugal Chiller",
+      typeName: "CH-150T",
+      category: "mechanical_equipment",
+      curves: { chiller_eir_fplr: "chiller_eir_fplr_model" },
+    });
+
+    const boilerType = makePartType("pt-boiler", {
+      familyName: "Condensing Hot Water Boiler",
+      typeName: "BLR-1000MBH",
+      category: "mechanical_equipment",
+    });
+
+    const towerType = makePartType("pt-tower", {
+      familyName: "Induced Draft Cooling Tower",
+      typeName: "CT-150T",
+      category: "mechanical_equipment",
+    });
+
+    const tankType = makePartType("pt-chw-tank", {
+      familyName: "Chilled Water Buffer Tank",
+      typeName: "CHW-BUF-1000GAL",
+      category: "mechanical_equipment",
+      sections: [{ id: "tank", name: "Stratified Buffer Tank", role: "buffer_tank", order: 0, params: { tank_volume_m3: 4.2 } }],
+    });
+
+    const z0 = zones[0]!;
+    const z1 = zones[1]!;
+
+    const model = withAddedElements(withoutExistingHvac(base), [
+      makeOrgSchedule("org-sched-hvac", occSchedule),
+      makeOrgCurve("org-curve-chiller", "chiller_eir_fplr_model", customChillerEirFplr),
+      doasType,
+      ahuType,
+      vavType,
+      chillerType,
+      boilerType,
+      towerType,
+      tankType,
+      makePart("eq-doas-1", "pt-doas", levelId, "DOAS-1", { x: 0, y: 0 }),
+      makePart("eq-ahu-1", "pt-vav-ahu", levelId, "AHU-1", { x: 2000, y: 0 }),
+      makePart("eq-vav-1", "pt-vav-reheat", levelId, "VAV-1", { x: 1000, y: 1000 }, { space_id: z0.spaceId }),
+      makePart("eq-vav-2", "pt-vav-reheat", levelId, "VAV-2", { x: 3000, y: 1000 }, { space_id: z1.spaceId }),
+      makePart("eq-ch-1", "pt-chiller", levelId, "CH-1", { x: -2000, y: 0 }, { reference_cop: 6.1 }),
+      makePart("eq-blr-1", "pt-boiler", levelId, "B-1", { x: -2000, y: 2000 }, { thermal_efficiency: 0.92 }),
+      makePart("eq-ct-1", "pt-tower", levelId, "CT-1", { x: -4000, y: 0 }),
+      makePart("eq-tank-1", "pt-chw-tank", levelId, "BT-1", { x: -2000, y: -2000 }),
+      makeZone("zn-ahu-1", "AHU-1 Thermal Zone", [z0.spaceId, z1.spaceId], "eq-ahu-1"),
+      makeMechLink("lnk-doas-ahu", "eq-doas-1", ["eq-ahu-1"], "DOAS-1 preconditions AHU-1"),
+      makeMechLink("lnk-ahu-vav", "eq-ahu-1", ["eq-vav-1", "eq-vav-2"], "AHU-1 feeds VAV boxes"),
+      makeMechLink("lnk-chw", "eq-ch-1", ["eq-ahu-1", "eq-tank-1"], "CHW plant loop"),
+      makeMechLink("lnk-hw", "eq-blr-1", ["eq-ahu-1", "eq-vav-1", "eq-vav-2"], "HW plant loop"),
+      makeMechLink("lnk-cw", "eq-ct-1", ["eq-ch-1"], "CW condenser loop"),
+    ]);
+
+    const resA = compileHvacTopologyToEpJson(model, zones);
+    const resB = compileHvacTopologyToEpJson(model, zones);
+    expect(canonicalJson(resA.objects)).toBe(canonicalJson(resB.objects));
+
+    expect(resA.summary.mode).toBe("detailed");
+    expect(resA.summary.idealLoadsFallbackZones).toEqual([]);
+    expect(resA.summary.simulationControlOverrides).toEqual({
+      do_zone_sizing_calculation: "Yes",
+      do_system_sizing_calculation: "Yes",
+      do_plant_sizing_calculation: "Yes",
+    });
+
+    // Two AirLoopHVAC loops: DOAS with ERV + VAV AHU cascaded from DOAS
+    expect(Object.keys(resA.objects["AirLoopHVAC"] ?? {}).length).toBe(2);
+    const doasSummary = resA.summary.airLoops.find((a) => a.kind === "doas");
+    const ahuSummary = resA.summary.airLoops.find((a) => a.kind === "vav_ahu");
+    expect(doasSummary?.hasEnergyRecovery).toBe(true);
+    expect(ahuSummary?.cascadeFromAirLoop).toBe(doasSummary?.name);
+    expect(ahuSummary?.coolingCoilType).toBe("Coil:Cooling:Water");
+    expect(ahuSummary?.heatingCoilType).toBe("Coil:Heating:Water");
+    expect(ahuSummary?.fanType).toBe("Fan:VariableVolume");
+
+    // ERV, DX two-speed (on DOAS), CHW & HW coils, VAV Reheat terminals, and VFD fan coefficients
+    expect(Object.keys(resA.objects["HeatExchanger:AirToAir:SensibleAndLatent"] ?? {}).length).toBe(1);
+    expect(Object.keys(resA.objects["Coil:Cooling:DX:TwoSpeed"] ?? {}).length).toBe(1);
+    expect(Object.keys(resA.objects["Coil:Cooling:Water"] ?? {}).length).toBe(1);
+    expect(Object.keys(resA.objects["AirTerminal:SingleDuct:VAV:Reheat"] ?? {}).length).toBe(2);
+    const vfdFan = Object.values(resA.objects["Fan:VariableVolume"] ?? {})[0];
+    expect(vfdFan?.fan_power_coefficient_1).toBe(0.03);
+    expect(vfdFan?.fan_power_coefficient_4).toBe(0.95);
+
+    // Three PlantLoops: CHW (with Chiller + Stratified Buffer Tank), HW (Boiler), CW (CoolingTower)
+    expect(Object.keys(resA.objects["PlantLoop"] ?? {}).sort()).toEqual([
+      "CHW_PlantLoop",
+      "CW_PlantLoop",
+      "HW_PlantLoop",
+    ]);
+    expect(Object.keys(resA.objects["Chiller:Electric:EIR"] ?? {}).length).toBe(1);
+    expect(Object.keys(resA.objects["ThermalStorage:ChilledWater:Stratified"] ?? {}).length).toBe(1);
+    expect(Object.keys(resA.objects["Boiler:HotWater"] ?? {}).length).toBe(1);
+    expect(Object.keys(resA.objects["CoolingTower:SingleSpeed"] ?? {}).length).toBe(1);
+    expect(Object.keys(resA.objects["Pump:VariableSpeed"] ?? {}).length).toBe(3);
+
+    // Model-embedded schedule & curve compiled and bound
+    expect(resA.summary.compiledScheduleNames).toContain("HVAC_Office_Hours");
+    expect(resA.objects["Schedule:Compact"]?.["HVAC_Office_Hours"]).toBeDefined();
+    const chiller = Object.values(resA.objects["Chiller:Electric:EIR"] ?? {})[0];
+    const eirCurveName = String(
+      chiller?.electric_input_to_cooling_output_ratio_function_of_part_load_ratio_curve_name ?? "",
+    );
+    expect(resA.objects["Curve:Quadratic"]?.[eirCurveName]?.coefficient1_constant).toBe(0.18);
+
+    // Multi-system zone inlet NodeList (DOAS + VAV Reheat)
+    expect(resA.objects["NodeList"]?.[`${z0.zoneName}_InletNodeList`]).toBeDefined();
+  });
+
+  it("compiles ZoneHVAC FourPipeFanCoil + PTHP and warns on IdealLoads fallback for unserved zones", () => {
+    const base = createShowcaseDemoModel("hvac-zone-units-test");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 3);
+    expect(zones.length).toBe(3);
+
+    const fcuType = makePartType("pt-fcu", {
+      familyName: "Four-Pipe Fan Coil Unit",
+      typeName: "FCU-4P-600",
+      category: "mechanical_equipment",
+    });
+    const pthpType = makePartType("pt-pthp", {
+      familyName: "Packaged Terminal Heat Pump",
+      typeName: "PTHP-12K",
+      category: "mechanical_equipment",
+    });
+
+    const model = withAddedElements(withoutExistingHvac(base), [
+      fcuType,
+      pthpType,
+      makePart("eq-fcu-1", "pt-fcu", levelId, "FCU-1", { x: 0, y: 0 }, { space_id: zones[0]!.spaceId }),
+      makePart("eq-pthp-1", "pt-pthp", levelId, "PTHP-1", { x: 1000, y: 0 }, { space_id: zones[1]!.spaceId }),
+    ]);
+
+    const res = compileHvacTopologyToEpJson(model, zones);
+    expect(res.summary.mode).toBe("hybrid");
+    expect(res.summary.idealLoadsFallbackZones).toEqual([zones[2]!.zoneName]);
+    expect(Object.keys(res.objects["ZoneHVAC:FourPipeFanCoil"] ?? {}).length).toBe(1);
+    expect(Object.keys(res.objects["ZoneHVAC:PackagedTerminalHeatPump"] ?? {}).length).toBe(1);
+    expect(Object.keys(res.objects["ZoneHVAC:IdealLoadsAirSystem"] ?? {}).length).toBe(1);
+    // Synthesized CHW/HW loops for FCU coils + IdealLoads fallback warning
+    expect(res.objects["PlantLoop"]?.["CHW_PlantLoop"]).toBeDefined();
+    expect(res.objects["PlantLoop"]?.["HW_PlantLoop"]).toBeDefined();
+    expect(res.warnings.some((w) => w.includes(zones[2]!.zoneName) && w.includes("IdealLoads"))).toBe(true);
+  });
+
+  it("compiles gas-furnace RTU (DX TwoSpeed + Fuel + ConstantVolume) and supports explicit ideal_loads mode", () => {
+    const base = createShowcaseDemoModel("hvac-rtu-test");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+
+    const rtuType = makePartType("pt-rtu", {
+      familyName: "Rooftop Unit Gas/Electric",
+      typeName: "RTU-10T-Gas",
+      category: "mechanical_equipment",
+      sections: [
+        { id: "dx", name: "DX Cooling", role: "dx_cooling_coil", order: 0 },
+        { id: "furnace", name: "Gas Furnace", role: "furnace", order: 1, params: { burner_efficiency: 0.84 } },
+        { id: "fan", name: "Supply Fan", role: "supply_fan", order: 2 },
+      ],
+    });
+
+    const model = withAddedElements(base, [
+      rtuType,
+      makePart("eq-rtu-1", "pt-rtu", levelId, "RTU-1", { x: 0, y: 0 }),
+    ]);
+
+    const detailed = compileHvacTopologyToEpJson(model, zones);
+    expect(detailed.summary.airLoops.length).toBe(1);
+    expect(detailed.summary.airLoops[0]?.coolingCoilType).toBe("Coil:Cooling:DX:TwoSpeed");
+    expect(detailed.summary.airLoops[0]?.heatingCoilType).toBe("Coil:Heating:Fuel");
+    expect(detailed.summary.airLoops[0]?.fanType).toBe("Fan:ConstantVolume");
+
+    const ideal = compileHvacTopologyToEpJson(model, zones, { mode: "ideal_loads" });
+    expect(ideal.summary.mode).toBe("ideal_loads");
+    expect(ideal.summary.airLoops).toEqual([]);
+    expect(Object.keys(ideal.objects["ZoneHVAC:IdealLoadsAirSystem"] ?? {}).length).toBe(2);
+    expect(ideal.summary.simulationControlOverrides.do_system_sizing_calculation).toBe("No");
+  });
+
+  it("merges the compiled HVAC topology into the compileModelToEpJson document (auto mode) and keeps every zone equipped", () => {
+    const showcase = createShowcaseDemoModel("hvac-merge-regression");
+    const auto = compileModelToEpJson(showcase, { hvacMode: "auto" });
+    expect(auto.hvacTopology?.airLoops.length ?? 0).toBeGreaterThanOrEqual(1);
+    // Every air loop and plant loop in the summary is a real object in the document.
+    for (const loop of auto.hvacTopology?.airLoops ?? []) {
+      expect(Object.keys(auto.epJson["AirLoopHVAC"] ?? {})).toContain(loop.name);
+    }
+    for (const loop of auto.hvacTopology?.plantLoops ?? []) {
+      expect(Object.keys(auto.epJson["PlantLoop"] ?? {})).toContain(loop.name);
+    }
+    const zoneNames = Object.keys(auto.epJson["Zone"] ?? {});
+    const connected = new Set(Object.values(auto.epJson["ZoneHVAC:EquipmentConnections"] ?? {}).map((c) => (c as { zone_name: string }).zone_name));
+    expect(zoneNames.filter((z) => !connected.has(z))).toEqual([]);
+    expect(validateEpJsonDocument(auto.epJson).ok).toBe(true);
+    expect(auto.jsonText).toContain("AirLoopHVAC");
+  });
+
+  it("verifies valid equipment cut-sheet curves and catches non-monotonic, negative, and missing curves", () => {
+    const base = createShowcaseDemoModel("cut-sheet-test");
+
+    const goodFanCurve: PerformanceCurve = {
+      kind: "cubic",
+      independentVar: "flow_fraction",
+      dependentVar: "power_fraction",
+      coefficients: [0.04, 0.09, -0.07, 0.94],
+      minX: 0.2,
+      maxX: 1.0,
+    };
+    const goodChillerCapFt: PerformanceCurve = {
+      kind: "biquadratic",
+      independentVars: ["chw_c", "cw_c"],
+      independentUnits: ["degC", "degC"],
+      dependentVar: "cap_ratio",
+      coefficients: [0.258, 0.039, -0.00022, 0.047, -0.00094, -0.00034],
+      minX: 5,
+      maxX: 10,
+      minY: 24,
+      maxY: 35,
+    };
+
+    const badPowerCurve: PerformanceCurve = {
+      kind: "quadratic",
+      independentVar: "plr",
+      dependentVar: "power_fraction",
+      // Peaks in the middle then drops & goes negative at PLR = 1.0
+      coefficients: [0.2, 2.0, -2.5],
+      minX: 0.1,
+      maxX: 1.0,
+    };
+
+    const goodType = makePartType("pt-good-equip", {
+      familyName: "Verified Chiller-AHU",
+      typeName: "VER-1",
+      category: "mechanical_equipment",
+      curves: { cap_ft: "model_cap_ft" },
+      sections: [
+        {
+          id: "fan",
+          name: "VFD Supply Fan",
+          role: "supply_fan",
+          order: 0,
+          curves: { power_fraction: goodFanCurve },
+        },
+      ],
+    });
+
+    const badType = makePartType("pt-bad-equip", {
+      familyName: "Bad Curve Unit",
+      typeName: "BAD-1",
+      category: "mechanical_equipment",
+      curves: { eir_fplr: "missing_org_key" },
+      sections: [
+        {
+          id: "fan",
+          name: "Broken Power Curve Fan",
+          role: "supply_fan",
+          order: 0,
+          curves: { power_fraction: badPowerCurve },
+        },
+      ],
+    });
+
+    const model = withAddedElements(base, [
+      makeOrgCurve("org-good-cap", "model_cap_ft", goodChillerCapFt),
+      goodType,
+      badType,
+    ]);
+
+    const okResult = verifyEquipmentCutSheet(model, "pt-good-equip", {
+      power_fraction: [
+        { label: "50pct_flow", input: 0.5, expectedValue: 0.185, tolerance: 0.02 },
+        { label: "100pct_flow", input: 1.0, expectedValue: 1.0, tolerance: 0.01 },
+      ],
+    });
+    expect(okResult.ok).toBe(true);
+    expect(okResult.curvesEvaluated).toBe(2);
+    expect(okResult.issues.filter((i) => i.severity === "error")).toEqual([]);
+
+    const badResult = verifyEquipmentCutSheet(model, "pt-bad-equip");
+    expect(badResult.ok).toBe(false);
+    expect(badResult.issues.some((i) => i.code === "missing_curve_reference")).toBe(true);
+    expect(badResult.issues.some((i) => i.code === "negative_physical_output")).toBe(true);
+    expect(badResult.issues.some((i) => i.code === "non_monotonic_power_curve")).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- Track B1: Weather catalog, annual runs & scenarios
+
+describe("@permitzip/bim-pack-thermal Track B1: offline 8,760-hr EPW catalog, annual parser & live scenario engine", () => {
+  it("synthesizes deterministic 8,760-hour EPW files for all 8 ASHRAE starter climate zones and parses EPW headers", async () => {
+    expect(BUILT_IN_WEATHER_STATIONS.map((s) => s.climateZone)).toEqual([
+      "1A",
+      "2A",
+      "3B",
+      "3C",
+      "4A",
+      "4C",
+      "5A",
+      "6A",
+    ]);
+
+    const nyA = synthesizeClimateZoneEpw("4A");
+    const nyB = synthesizeClimateZoneEpw("tmyx:4A:new_york");
+    expect(nyA.digest).toBe(nyB.digest);
+    expect(nyA.digest.startsWith("sha256:")).toBe(true);
+
+    const parsed = parseEpwHeader(nyA.epwText);
+    expect(parsed.valid).toBe(true);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.city).toBe("New York");
+    expect(parsed.wmoStation).toBe("725030");
+    expect(parsed.dataRowCount).toBe(8760);
+    expect(parsed.groundTemperaturesC?.length).toBe(12);
+
+    // Check hourly data row structure & physical invariants (dewPoint <= dryBulb, RH in [1,100], solar peak vs night)
+    const lines = nyA.epwText.trim().split("\n");
+    expect(lines.length).toBe(8 + 8760);
+    const janMidnight = lines[8]!.split(",");
+    const julyNoon = lines[8 + 200 * 24 + 12]!.split(",");
+    expect(janMidnight.length).toBe(35);
+    expect(julyNoon.length).toBe(35);
+    expect(Number(janMidnight[7])).toBeLessThanOrEqual(Number(janMidnight[6])); // dp <= db
+    expect(Number(janMidnight[13])).toBe(0); // midnight GHI = 0
+    expect(Number(julyNoon[13])).toBeGreaterThan(400); // July midday GHI > 400 Wh/m²
+    expect(Number(julyNoon[6])).toBeGreaterThan(Number(janMidnight[6])); // summer warmer than winter
+
+    // Resolver supports ref, climate zone, WMO id, city, custom overrides, and returns null for unknown
+    const resolver = createDefaultWeatherAssetResolver({
+      "custom:site": nyA.epwText,
+    });
+    const available = await resolver.listAvailable!();
+    expect(available.length).toBe(9);
+    expect((await resolver.resolve("6A"))?.stationMeta?.city).toBe("Minneapolis");
+    expect((await resolver.resolve("722020"))?.stationMeta?.city).toBe("Miami");
+    expect((await resolver.resolve("custom:site"))?.digest).toBe(nyA.digest);
+    expect(await resolver.resolve("nonexistent:station")).toBeNull();
+  });
+
+  it("applies annual RunPeriod, Site:Location, SummaryReports, and monthly Output:Meter without mutating base epJSON", () => {
+    const model = createShowcaseDemoModel("annual-runperiod-test");
+    const compiled = compileModelToEpJson(model);
+    const beforeSnapshot = canonicalJson(compiled.epJson);
+    const weather = synthesizeClimateZoneEpw("5A");
+
+    const annual = applyAnnualRunPeriodToEpJson(compiled.epJson, { weather });
+
+    // Input epJSON stays strictly immutable
+    expect(canonicalJson(compiled.epJson)).toBe(beforeSnapshot);
+    expect(annual.locationApplied).toBe(true);
+    expect(annual.epwDigest).toBe(weather.digest);
+    expect(annual.epJsonDigest.startsWith("sha256:")).toBe(true);
+
+    const doc = annual.epJson as Record<string, Record<string, Record<string, unknown>>>;
+    expect(doc.RunPeriod?.Annual).toMatchObject({
+      begin_month: 1,
+      begin_day_of_month: 1,
+      end_month: 12,
+      end_day_of_month: 31,
+    });
+    expect(doc.SimulationControl?.["SimulationControl 1"]?.run_simulation_for_weather_file_run_periods).toBe("Yes");
+    expect(doc["Site:Location"]?.["Chicago, IL"]?.latitude).toBeCloseTo(41.98, 2);
+    expect(Object.keys(doc["Output:Meter"] ?? {}).length).toBeGreaterThanOrEqual(8);
+
+    const check = validateEpJsonDocument(annual.epJson);
+    expect(check.ok).toBe(true);
+    expect(check.errors).toEqual([]);
+  });
+
+  it("parses EnergyPlus annual tabular CSV + meter CSV and structured JSON into AnnualEnergyReport", () => {
+    const tabularCsv = [
+      "REPORT:,Annual Building Utility Performance Summary",
+      "Site and Source Energy",
+      ",Metric,Total Energy [GJ],Energy Per Total Building Area [MJ/m2]",
+      ",Total Site Energy,360.00,360.00",
+      "End Uses",
+      ",End Use,Electricity [GJ],Natural Gas [GJ],Water [m3]",
+      ",Heating,0.00,108.00,0.00",
+      ",Cooling,72.00,0.00,0.00",
+      ",Interior Lighting,54.00,0.00,0.00",
+      ",Interior Equipment,72.00,0.00,0.00",
+      ",Fans,36.00,0.00,0.00",
+      ",Pumps,18.00,0.00,0.00",
+      ",Total End Uses,252.00,108.00,0.00",
+      "Comfort and Setpoint Not Met Summary",
+      ",Metric,Facility [Hours]",
+      ",Time Setpoint Not Met During Occupied Heating,12.5",
+      ",Time Setpoint Not Met During Occupied Cooling,8.0",
+    ].join("\n");
+
+    const meterCsv = [
+      "Date/Time,Electricity:Facility [J](Monthly),NaturalGas:Facility [J](Monthly)",
+      "January,21600000000,72000000000",
+      "February,18000000000,54000000000",
+      "March,18000000000,36000000000",
+      "April,18000000000,18000000000",
+      "May,21600000000,0",
+      "June,25200000000,0",
+      "July,28800000000,0",
+      "August,28800000000,0",
+      "September,21600000000,0",
+      "October,18000000000,18000000000",
+      "November,18000000000,36000000000",
+      "December,21600000000,72000000000",
+    ].join("\n");
+
+    const report = parseAnnualEnergyResults({ tabularCsv, meterCsv }, 1000, {
+      electricityRateUsdPerKwh: 0.15,
+      gasRateUsdPerTherm: 1.465,
+    });
+
+    expect(report.source).toBe("energyplus_csv");
+    expect(report.totalSiteKwh).toBeCloseTo(100_000, 0); // 360 GJ = 100,000 kWh
+    expect(report.siteEuiKwhPerM2Yr).toBeCloseTo(100, 0);
+    expect(report.siteEuiKbtuPerFt2Yr).toBeCloseTo(31.7, 1);
+    expect(report.unmetHeatingHours).toBe(12.5);
+    expect(report.unmetCoolingHours).toBe(8.0);
+    expect(report.endUses.heatingKwh).toBeCloseTo(30_000, 0);
+    expect(report.endUses.coolingKwh).toBeCloseTo(20_000, 0);
+    expect(report.endUses.lightingKwh).toBeCloseTo(15_000, 0);
+    expect(report.endUses.electricityTotalKwh).toBeCloseTo(70_000, 0);
+    expect(report.endUses.fuelTotalKwh).toBeCloseTo(30_000, 0);
+    expect(report.monthlyKwh.length).toBe(12);
+    expect(report.monthlyKwh[0]).toBeCloseTo(26_000, 0); // 6,000 elec + 20,000 gas
+    expect(report.estimatedAnnualEnergyCostUsd).toBeGreaterThan(10_000);
+
+    // Structured JSON parsing
+    const fromJson = parseAnnualEnergyResults(
+      {
+        totalSiteKwh: 50_000,
+        unmetHeatingHours: 2,
+        unmetCoolingHours: 1,
+        peakDemandKw: 42.5,
+        endUses: { heatingKwh: 15_000, coolingKwh: 15_000, lightingKwh: 10_000, equipmentKwh: 10_000 },
+      },
+      500,
+    );
+    expect(fromJson.source).toBe("energyplus_json");
+    expect(fromJson.peakDemandKw).toBe(42.5);
+    expect(fromJson.siteEuiKwhPerM2Yr).toBeCloseTo(100, 1);
+  });
+
+  it("compares live ScenarioOverlay options purely and emits undoable batch_edits commands that apply cleanly", () => {
+    const model = createShowcaseDemoModel("scenario-compare-test");
+    const baseSnapshot = canonicalJson(model.elements);
+
+    const highPerfOverlay: ScenarioOverlay = {
+      scenario: {
+        id: "opt-high-perf-envelope",
+        label: "High-Performance Glazing + LED Retrofit",
+        kind: "alternative",
+      },
+      selectors: [
+        {
+          where: { kind: "opening" },
+          values: {
+            "architecture.thermal_transmittance": 1.35,
+            "architecture.shgc": 0.24,
+          },
+        },
+        {
+          where: { kind: "space" },
+          values: {
+            "mechanical.lighting_w_per_m2": 5.0,
+          },
+        },
+      ],
+    };
+
+    const comparison = compareScenarios(model, [highPerfOverlay], {
+      scenarioCapexUsd: { "opt-high-perf-envelope": 25_000 },
+    });
+
+    // Pure: base model was never mutated
+    expect(canonicalJson(model.elements)).toBe(baseSnapshot);
+
+    expect(comparison.scenarios.length).toBe(1);
+    const opt = comparison.scenarios[0]!;
+    expect(opt.changedElementIds.length).toBeGreaterThan(0);
+    expect(opt.envelopeUaWPerK).toBeLessThan(comparison.baseline.envelopeUaWPerK);
+    expect(opt.peakCoolingW).toBeLessThan(comparison.baseline.peakCoolingW);
+    expect(opt.annualEnergy.siteEuiKbtuPerFt2Yr).toBeLessThan(comparison.baseline.annualEnergy.siteEuiKbtuPerFt2Yr);
+    expect(opt.annualEnergyCostSavingsUsd).toBeGreaterThan(0);
+    expect(opt.incrementalCapexUsd).toBe(25_000);
+    expect(opt.simplePaybackYears).not.toBeNull();
+    expect(comparison.rankedByEui[0]).toBe("opt-high-perf-envelope");
+
+    // Precomputed worker AnnualEnergyReport override path
+    const workerOverride = parseAnnualEnergyResults({ totalSiteKwh: 12_000, peakDemandKw: 14 }, comparison.baseline.conditionedAreaM2);
+    const withWorker = compareScenarios(model, [highPerfOverlay], {
+      annualReportsByScenarioId: { "opt-high-perf-envelope": workerOverride },
+    });
+    expect(withWorker.scenarios[0]?.annualEnergy.totalSiteKwh).toBe(12_000);
+    expect(withWorker.scenarios[0]?.annualEnergy.source).toBe("energyplus_json");
+
+    // Build & execute undoable batch_edits commands directly onto the live model
+    const cmds = buildApplyScenarioCommands(model, highPerfOverlay);
+    expect(cmds.length).toBe(1);
+    expect(cmds[0]?.type).toBe("batch_edits");
+
+    const applied = withUpgradePolicy(() => true, () => executeCommand(model, cmds[0]!));
+    expect(applied.ok).toBe(true);
+    if (applied.ok) {
+      // Re-running buildApplyScenarioCommands on the updated model emits zero commands (idempotent)
+      const second = buildApplyScenarioCommands(applied.model, highPerfOverlay);
+      expect(second).toEqual([]);
+    }
+  });
+});

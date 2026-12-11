@@ -132,7 +132,7 @@ describe("explicit wall-to-roof attachments in default lint", () => {
     expect(check(m.head)).toEqual([]);
   });
 
-  it("leaves a 150 mm fixed-height gap, automatic roof selection, and a short bound slab outside the roof checks", () => {
+  it("leaves a 150 mm fixed-height gap, automatic roof selection, and a short bound slab outside the roof checks until the slab is deleted", () => {
     const m = twoLevels();
     addRoof(m);
     m.ok({ type: "create_element", kind: "wall", elementId: "fixed", levelId: "L1", placement: LINE, size: { heightMm: 3850 } });
@@ -144,7 +144,11 @@ describe("explicit wall-to-roof attachments in default lint", () => {
     expect(check(m.head)).toEqual([]);
     m.ok({ type: "delete_elements", ids: ["slab"], policy: "disconnect" });
     expect(element(m.head, "slab-wall")).toMatchObject({ placement: { topSurface: { to: "structure", elementId: "slab" } } });
-    expect(check(m.head)).toEqual([]);
+    // The record no longer says what the structure was, so the finding names no kind.
+    expect(check(m.head)).toEqual([expect.objectContaining({
+      rule: TARGET, severity: "warning", elementIds: ["slab", "slab-wall"],
+      message: "The element this wall top was attached to is missing. Choose a new target.",
+    })]);
   });
 
   it("keeps a phase-hidden roof as an existing target", () => {

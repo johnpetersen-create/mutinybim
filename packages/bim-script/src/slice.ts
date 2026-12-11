@@ -366,7 +366,24 @@ export function sliceModel(
   // Named surface bindings need the line's own levels as well as each target and its level.
   // Even a missing target's plan marker is located on the line's level (#434).
   let slabCuts: readonly string[] | undefined;
-  for (const el of Object.values(elements)) {
+  const subjects = Object.values(elements);
+  for (const el of subjects) {
+    if (el.kind === "wall" && el.endAttachments) {
+      const level = elementLevel(model.elements, el);
+      if (level) elements[level.id] = level;
+      for (const attachment of [el.endAttachments.start, el.endAttachments.end]) {
+        if (!attachment) continue;
+        const target = model.elements[attachment.wallId];
+        if (target?.kind !== "wall") continue;
+        // A newly included wall can have bindings of its own. Visit it once, even in a cycle.
+        if (!elements[target.id]) {
+          elements[target.id] = target;
+          subjects.push(target);
+        }
+        const targetLevel = elementLevel(model.elements, target);
+        if (targetLevel) elements[targetLevel.id] = targetLevel;
+      }
+    }
     const bound = surfaceBoundPlacement(el);
     if (!bound || (bound.topSurface?.elementId === undefined && bound.baseSurface?.elementId === undefined)) continue;
     for (const id of [bound.levelId, bound.topLevelId]) {
@@ -374,14 +391,15 @@ export function sliceModel(
       const level = model.elements[id];
       if (level?.kind === "level") elements[id] = level;
     }
-    for (const id of [bound.topSurface?.elementId, bound.baseSurface?.elementId]) {
-      if (id === undefined) continue;
+    for (const [binding, slabRole] of [[bound.topSurface, "structure"], [bound.baseSurface, "floor"]] as const) {
+      if (binding?.elementId === undefined) continue;
+      const id = binding.elementId;
       const target = model.elements[id];
       if (!target) continue;
       if (!elements[target.id]) elements[target.id] = target;
       const level = elementLevel(model.elements, target);
       if (level && !elements[level.id]) elements[level.id] = level;
-      if (target.kind === "slab" && bound.baseSurface?.to === "floor" && bound.baseSurface.elementId === id) {
+      if (target.kind === "slab" && binding.to === slabRole) {
         const cutKinds = slabCuts ??= withModelStatePacks(model, slabCutKinds);
         if (cutKinds.length === 0) continue;
         for (const hostedId of hostedIds(model.elements, id)) {

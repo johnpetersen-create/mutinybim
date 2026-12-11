@@ -79,6 +79,14 @@ export function hasPositions(kind: DistributionKind): boolean {
   return !NO_POSITIONS.has(kind);
 }
 
+/**
+ * Overcurrent protection role of a distribution node:
+ * - `"branch_ocpd"`: panelboard/switchboard (outgoing link `ratingA` is the breaker)
+ * - `"integral_ocpd"`: fused disconnect (`mainA` fuses are the OCPD)
+ * - `"passthrough"`: non-fused disconnect, ATS, meter, tap box, transformer, generator
+ */
+export type OcpdRole = "branch_ocpd" | "integral_ocpd" | "passthrough";
+
 /** A part that other things are fed from. */
 export interface DistributionInfo {
   readonly kind: DistributionKind;
@@ -99,6 +107,10 @@ export interface DistributionInfo {
   readonly alternateInput: string | null;
   /** The output links leave from. */
   readonly port: "bus" | "secondary" | "load";
+  /** Overcurrent protection role of this node. */
+  readonly ocpdRole: OcpdRole;
+  /** Set on `kind === "disconnect"`: true when fused, false when non-fused. */
+  readonly fused?: boolean;
 }
 
 function typeOf(elements: Elements, part: PartInstance): PartTypeElement | null {
@@ -208,14 +220,22 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
     const supply = primaryText ? parseVoltageSystem(primaryText) : pv !== null ? voltageSystemFrom(pv, pph, pph === 3 ? 3 : 2) : null;
     const system = secondaryText ? parseVoltageSystem(secondaryText) : sv !== null ? voltageSystemFrom(sv, sph) : null;
     if (!supply || !system) return null;
-    return { kind, name, system, supply, spaces: null, busA: null, mainA: null, kva, input, alternateInput: null, port: "secondary" };
+    return { kind, name, system, supply, spaces: null, busA: null, mainA: null, kva, input, alternateInput: null, port: "secondary", ocpdRole: "passthrough" };
   }
   const text = str(type, part, "voltage_system");
   const v = num(type, part, "voltage");
   const system = text ? parseVoltageSystem(text) : v !== null && phases !== null ? voltageSystemFrom(v, phases, wires) : null;
   if (!system) return null;
-  if (!hasPositions(kind)) return { kind, name, system, supply: system, spaces: null, busA, mainA, kva, input, alternateInput, port: "load" };
-  return { kind, name, system, supply: system, spaces: spaces !== null ? Math.floor(spaces) : null, busA, mainA, kva, input, alternateInput: null, port: "bus" };
+  if (!hasPositions(kind)) {
+    if (kind === "disconnect") {
+      const words = `${type.definition.familyName} ${type.definition.typeName}`;
+      const fused = mainA !== null || (!/non[- ]?fused/i.test(words) && /\bfused\b/i.test(words));
+      const ocpdRole: OcpdRole = fused ? "integral_ocpd" : "passthrough";
+      return { kind, name, system, supply: system, spaces: null, busA, mainA, kva, input, alternateInput, port: "load", ocpdRole, fused };
+    }
+    return { kind, name, system, supply: system, spaces: null, busA, mainA, kva, input, alternateInput, port: "load", ocpdRole: "passthrough" };
+  }
+  return { kind, name, system, supply: system, spaces: spaces !== null ? Math.floor(spaces) : null, busA, mainA, kva, input, alternateInput: null, port: "bus", ocpdRole: "branch_ocpd" };
 }
 
 /** What one electrical connector of a part needs from its source. */

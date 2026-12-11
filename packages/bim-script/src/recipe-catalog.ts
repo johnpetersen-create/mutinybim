@@ -33,6 +33,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Tags": { stage: "document" },
   "Dimensions": { stage: "document" },
   "Checks and lint": { stage: "check" },
+  "Open ends and connector dispositions": { stage: "check" },
   "Imports": { stage: "exchange" },
   "PDF reference measurements and quantity handoff": { stage: "exchange", access: "app_and_script" },
   "IFC export": { stage: "exchange" },
@@ -64,6 +65,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Export 3D/DWG": { stage: "exchange" },
   "CAD link": { stage: "exchange" },
   "Hosted model branching": { stage: "setup" },
+  "Photorealistic rendering, PBR materials & walkthroughs": { stage: "document" },
 };
 
 /** Leave unclassified recipes available through exact topic search. Coverage is enforced by a catalogue test. */

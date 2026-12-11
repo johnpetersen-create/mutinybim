@@ -1,5 +1,59 @@
-import { PIPING_DIAGRAM_KINDS, diagramKindLabel, diagramNodes, documentIndex, type Command, type DiagramHints, type ModelState, type PipeLabel, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
+import { DIAGRAM_KINDS, PIPING_DIAGRAM_KINDS, diagramKindLabel, diagramKinds, diagramNodes, documentIndex, type Command, type DiagramHints, type ModelState, type PipeLabel, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 import { requireAddOns } from '../../contracts/building-model/add-ons'
+
+/** Electrical diagrams backed by the electrical feeder/controls graph. */
+export const ELECTRICAL_DIAGRAM_KINDS: ReadonlySet<StoredDiagramKind> = new Set([
+  'one_line',
+  'electrical_riser',
+  'controls_diagram',
+])
+
+/** Composable mechanical/thermal schematic kinds supporting internal cutaway sections, control links, and system scope filters. */
+export const COMPOSABLE_SCHEMATIC_KINDS: ReadonlySet<StoredDiagramKind> = new Set([
+  'hydronic_schematic',
+  'hvac_system_schematic',
+])
+
+export interface DiagramScopePreset {
+  readonly id: string
+  readonly label: string
+  readonly scope: string | undefined
+}
+
+/** System scope presets for `hydronic_schematic` views. */
+export const HYDRONIC_SCOPE_PRESETS: readonly DiagramScopePreset[] = [
+  { id: 'all', label: 'All hydronic loops', scope: undefined },
+  { id: 'chilled_water', label: 'Chilled water (CWS / CWR)', scope: 'chilled_water' },
+  { id: 'heating_water', label: 'Heating water (HWS / HWR)', scope: 'heating_water' },
+  { id: 'condenser_water', label: 'Condenser / general hydronic', scope: 'condenser_water' },
+  { id: 'refrigerant', label: 'Refrigerant / DX / VRF', scope: 'refrigerant' },
+]
+
+/** System scope presets for `hvac_system_schematic` views. */
+export const HVAC_SCOPE_PRESETS: readonly DiagramScopePreset[] = [
+  { id: 'all', label: 'Coupled air + hydronic plant', scope: undefined },
+  { id: 'air', label: 'Air-side only', scope: 'air' },
+  { id: 'hydronic', label: 'Hydronic plant only', scope: 'hydronic' },
+]
+
+/** Return the built-in `systemScope` presets for a diagram kind, or an empty list for free-form scopes. */
+export function scopePresetsForDiagramKind(kind: StoredDiagramKind): readonly DiagramScopePreset[] {
+  if (kind === 'hydronic_schematic') return HYDRONIC_SCOPE_PRESETS
+  if (kind === 'hvac_system_schematic') return HVAC_SCOPE_PRESETS
+  return []
+}
+
+/** True when a diagram kind supports composable schematic hints (`showInternalSections`, `showControls`, `systemScope`). */
+export function supportsSchematicHints(kind: StoredDiagramKind): boolean {
+  return !PIPING_DIAGRAM_KINDS.has(kind) && !ELECTRICAL_DIAGRAM_KINDS.has(kind)
+}
+
+/** Every live diagram kind available from active `DIAGRAM_GRAPH_POINT` packs (with built-in fallback). */
+export function availableDiagramKinds(): readonly { readonly kind: StoredDiagramKind; readonly label: string }[] {
+  const registered = diagramKinds()
+  if (registered.length > 0) return registered
+  return DIAGRAM_KINDS.map((kind) => ({ kind, label: diagramKindLabel(kind) }))
+}
 
 /** Which systems a piping diagram draws: the risers on a plumbing set (sanitary with its vents, domestic water, gas), or all of them. */
 export const PIPING_SYSTEM_PRESETS = [
@@ -30,6 +84,16 @@ export const PIPE_LABEL_CHOICES: ReadonlyArray<{ readonly id: PipeLabel; readonl
 export const isPipingDiagram = (view: ViewElement): boolean => {
   const kind = view.props?.diagram?.kind
   return kind !== undefined && PIPING_DIAGRAM_KINDS.has(kind)
+}
+
+export const isElectricalDiagram = (view: ViewElement): boolean => {
+  const kind = view.props?.diagram?.kind
+  return kind !== undefined && ELECTRICAL_DIAGRAM_KINDS.has(kind)
+}
+
+export const isComposableSchematicDiagram = (view: ViewElement): boolean => {
+  const kind = view.props?.diagram?.kind
+  return kind !== undefined && supportsSchematicHints(kind)
 }
 
 /**
@@ -72,7 +136,7 @@ export function hintsCommand(view: ViewElement, patch: Partial<{ [K in keyof Dia
 /** Where a piece of equipment sits among what its source feeds: the parent and the siblings in drawing order. */
 export function siblingsOf(model: ModelState, view: ViewElement, elementId: string): { parentId: string; ids: string[] } | null {
   const def = view.props?.diagram
-  if (!def || PIPING_DIAGRAM_KINDS.has(def.kind)) return null
+  if (!def || !ELECTRICAL_DIAGRAM_KINDS.has(def.kind)) return null
   const graph = requireAddOns().electrical.electricalDiagramGraph(model.elements, def.hints)
   for (const n of diagramNodes(graph)) {
     const i = n.children.findIndex((c) => c.id === elementId)

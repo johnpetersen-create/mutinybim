@@ -1,4 +1,5 @@
 import { asCeiling, ceilingReference, ceilingSlope } from "../ceilings/read";
+import { beamDimensions } from "../elements/read";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
@@ -1036,8 +1037,8 @@ function appendElementGeometry(
       if (len < 1e-6) return "handled";
       const u = { x: d.x / len, y: d.y / len };
       const n = perp(u);
-      const halfW = 100;
-      const depth = 400;
+      const { widthMm, depthMm: depth } = beamDimensions(model.elements, el);
+      const halfW = widthMm / 2;
       const p = el.placement?.kind === "line" ? el.placement : null;
       const startOff = p?.startOffsetMm ?? 0;
       const endOff = p?.endOffsetMm ?? 0;

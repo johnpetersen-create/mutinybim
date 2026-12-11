@@ -2,6 +2,8 @@ import type { NoteParagraph } from "../annotation/rich-text";
 import type { DrawingItem } from "../documents";
 import { asElementId, type BimElement, type ElementId, type Vec2, type ViewElement } from "../types";
 import {
+  oneLineArcPoints,
+  oneLineCirclePoints,
   layoutOneLine,
   ONE_LINE_TEXT_MM,
   oneLineItemsExtent,
@@ -42,6 +44,8 @@ export interface DiagramNodeBox {
   readonly max: Vec2;
   /** A drawn piece of pipe: every element it stands for (selecting any of them in the model lights it). Absent: equipment. */
   readonly pipe?: { readonly elementIds: readonly ElementId[] };
+  /** Optional internal section id when this hit box identifies a sub-component inside a composable equipment schematic. */
+  readonly sectionId?: string;
 }
 
 /** Geometry of a diagram text block's visible leader (drawing mm, y up) so editors can render draggable elbow and host-constrained anchor handles. */
@@ -150,6 +154,9 @@ function moveItem(item: OneLineItem, d: Vec2): OneLineItem {
       return { ...item, points: [shift(item.points[0], d), shift(item.points[1], d)] };
     case "polyline":
       return { ...item, points: item.points.map((p) => shift(p, d)) };
+    case "circle":
+    case "arc":
+      return { ...item, center: shift(item.center, d) };
     case "oval":
       return { ...item, center: shift(item.center, d) };
     case "text":
@@ -768,7 +775,7 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
   for (const item of items) {
     const vis = nodeVisuals?.get(item.nodeId);
     const tone = vis?.tone === "halftone" ? ("halftone" as const) : undefined;
-    const isDashed = (item.shape === "line" || item.shape === "polyline" ? item.dashed : false) || vis?.dashed === true;
+    const isDashed = (item.shape === "line" || item.shape === "polyline" || item.shape === "circle" || item.shape === "arc" ? item.dashed : false) || vis?.dashed === true;
     switch (item.shape) {
       case "component":
         out.push({
@@ -788,12 +795,47 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
         });
         break;
       case "polyline":
+        if (item.closed && item.fill) {
+          out.push({
+            ...base(n++),
+            shape: "region",
+            points: [...item.points],
+            fill: { pattern: "solid", ...(item.fill === "mask" ? { masking: true } : {}) },
+          });
+        }
         out.push({
           ...base(n++),
           shape: "polyline",
           points: [...item.points],
           lineStyle: { weight: item.weight, ...(isDashed ? { pattern: "dashed" as const } : {}), ...(tone ? { tone } : {}), ...(item.endDot ? { endDot: true } : {}) },
           ...(item.closed ? { closed: true } : {}),
+        });
+        break;
+      case "circle": {
+        const pts = oneLineCirclePoints(item.center, item.radiusMm);
+        if (item.fill) {
+          out.push({
+            ...base(n++),
+            shape: "region",
+            points: pts,
+            fill: { pattern: "solid", ...(item.fill === "mask" ? { masking: true } : {}) },
+          });
+        }
+        out.push({
+          ...base(n++),
+          shape: "polyline",
+          points: pts,
+          closed: true,
+          lineStyle: { weight: item.weight, ...(isDashed ? { pattern: "dashed" as const } : {}), ...(tone ? { tone } : {}) },
+        });
+        break;
+      }
+      case "arc":
+        out.push({
+          ...base(n++),
+          shape: "polyline",
+          points: oneLineArcPoints(item.center, item.radiusMm, item.startDeg, item.sweepDeg),
+          lineStyle: { weight: item.weight, ...(isDashed ? { pattern: "dashed" as const } : {}), ...(tone ? { tone } : {}) },
         });
         break;
       case "oval": {

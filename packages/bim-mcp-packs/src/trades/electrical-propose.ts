@@ -3,7 +3,7 @@ import { z } from "zod";
 import { schemaOnce, schemaOnce2, schemaOnce3 } from "../support/edit-schemas";
 import { resolveNecEdition, type NecEditionYear } from "@permitzip/bim-calc";
 import { readEquipmentList, serviceSize, type LoadClass, acceptProposalCommand, buildProposal, type ProposeArgs, type ReceptacleProposal, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, EQUIPMENT_LIST_ARGS, PROPOSE_ARGS } from "@permitzip/bim-pack-electrical";
-import { traceRoomsCommand, type ModelState } from "@permitzip/bim-kernel";
+import { MARK_MAX_LENGTH, traceRoomsCommand, type ModelState } from "@permitzip/bim-kernel";
 import { tradeBaseRevision as baseRevision, explain, failure, runEdit, tradeTarget as target, text, withSession, type Extra, type ResolveBimCaller } from "../runtime";
 import type { ProjectAdoptionLookup } from "../calc/capabilities";
 import { noAdoptedElectricalCode } from "../calc/local";
@@ -77,7 +77,7 @@ const mm = (p: { x: number; y: number }) => ({ x: Math.round(p.x * FT), y: Math.
 export const TRACE_ARGS = {
   level: z.string().trim().min(1).max(200).describe("Level id or name."),
   rooms: z.array(z.object({ number: z.string().trim().max(40), name: z.string().trim().min(1).max(120), outline_ft: z.array(ptFt).min(3).max(200) }).strict()).min(1).max(200),
-  openings: z.array(z.object({ kind: z.enum(["door", "window"]), at_ft: ptFt.describe("Centre, on a room edge."), width_ft: z.number().positive().max(60), mark: z.string().max(40).optional() }).strict()).max(500).optional(),
+  openings: z.array(z.object({ kind: z.enum(["door", "window"]), at_ft: ptFt.describe("Centre, on a room edge."), width_ft: z.number().positive().max(60), mark: z.string().max(MARK_MAX_LENGTH).optional() }).strict()).max(500).optional(),
   casework: z.array(z.object({ type_name: z.string().trim().min(1).max(120).describe('"Base cabinet with countertop", "Kitchen island countertop", "Kitchen sink", "Range", "Lavatory", "Washer".'), at_ft: ptFt, size_ft: ptFt, rotation_deg: z.number().finite().min(-360).max(360).optional() }).strict()).max(500).optional(),
   wall_thickness_in: z.number().positive().max(48).default(5),
 };

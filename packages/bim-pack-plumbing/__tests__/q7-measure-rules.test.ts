@@ -12,7 +12,7 @@
  * Fails on the old code: nothing read the measure-rule point, so there was no
  * `qto.*` value anywhere.
  */
-import { asElementId, measureElement, measuredValue, measureRuleFor, type BimElement } from "@permitzip/bim-kernel";
+import { asElementId, measureElement, measuredValue, measureRuleFor, priceTakeoff, takeoffTotals, type BimElement, type CostRate, type CostSourceDef } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { PLUMBING_GAS_PACK } from "../src";
 import { ceilingRecord, FT, modelOf, openingRecord, rect, wallRecord } from "../../bim-kernel/__tests__/q7-fixtures";
@@ -73,6 +73,87 @@ describe("q7 measure rules", () => {
       expect(measureElement(m.elements, p2)?.sizeGroup).toBe('4" cast iron');
       expect(measuredValue(m.elements, "p1", "qto.length")).toBeCloseTo((30 * FT) / 1000, 6);
       expect(measuredValue(m.elements, "p2", "qto.length")).toBeCloseTo(Math.hypot(40 * FT, 3 * FT) / 1000, 6);
+    });
+  });
+
+  it("separates same-size pipe takeoff by systemId and systemKind and prices them independently", () => {
+    const sys = (id: string, name: string, systemKind: string): BimElement => {
+      const r: unknown = {
+        id: asElementId(id),
+        kind: "mep_system",
+        version: 1,
+        authoredRev: {},
+        name,
+        systemKind,
+        domain: "pipe",
+        entryId: asElementId(`${id}-entry`),
+      };
+      return r as BimElement;
+    };
+    const pipe = (id: string, systemId: string, nominalMm: number, material: string, lengthFt: number): BimElement => {
+      const r: unknown = {
+        id: asElementId(id),
+        kind: "run_segment",
+        version: 1,
+        authoredRev: {},
+        domain: "pipe",
+        systemId: asElementId(systemId),
+        levelId: asElementId("lvl-1"),
+        start: { x: 0, y: 0, z: 0 },
+        end: { x: lengthFt * FT, y: 0, z: 0 },
+        size: { shape: "pipe", nominalMm, material },
+        links: {},
+        branches: [],
+        flow: 0,
+      };
+      return r as BimElement;
+    };
+    const m = modelOf(
+      [
+        sys("sys-dcw", "Domestic Cold Water", "domestic_cold_water"),
+        sys("sys-ref", "Refrigerant Liquid", "refrigerant_liquid"),
+        sys("sys-san", "Sanitary Waste", "sanitary"),
+        sys("sys-cond", "Condensate Drain", "condensate"),
+        pipe("p-dcw", "sys-dcw", 25.4, "copper", 50),
+        pipe("p-ref", "sys-ref", 25.4, "copper", 40),
+        pipe("p-san", "sys-san", 50.8, "pvc", 60),
+        pipe("p-cond", "sys-cond", 50.8, "pvc", 20),
+      ],
+      "q7-plumbing-systems",
+    );
+    const plumbing = PackSet.create([PLUMBING_GAS_PACK]);
+    withPackSet(plumbing, () => {
+      const lengths = takeoffTotals(m.elements).filter((t) => t.measure.key === "qto.length");
+      expect(lengths).toHaveLength(4);
+
+      const bySys = Object.fromEntries(lengths.map((l) => [l.systemId, l]));
+      expect(bySys["sys-dcw"]).toMatchObject({ sizeGroup: '1" copper', systemId: "sys-dcw", systemKind: "domestic_cold_water", elementCount: 1 });
+      expect(bySys["sys-ref"]).toMatchObject({ sizeGroup: '1" copper', systemId: "sys-ref", systemKind: "refrigerant_liquid", elementCount: 1 });
+      expect(bySys["sys-san"]).toMatchObject({ sizeGroup: '2" PVC', systemId: "sys-san", systemKind: "sanitary", elementCount: 1 });
+      expect(bySys["sys-cond"]).toMatchObject({ sizeGroup: '2" PVC', systemId: "sys-cond", systemKind: "condensate", elementCount: 1 });
+      expect(bySys["sys-dcw"]!.value).toBeCloseTo((50 * FT) / 1000, 6);
+      expect(bySys["sys-ref"]!.value).toBeCloseTo((40 * FT) / 1000, 6);
+
+      const prov = { ownedBy: { party: "plumb-sub" }, source: "pipe-book", date: "2026-12-10" };
+      const rates: CostRate[] = [
+        { classId: "mep.pipe", sizeGroup: '1" copper', systemKind: "domestic_cold_water", measure: "qto.length", per: "ft", unitRate: { minor: 2_000, currency: "USD" }, provenance: prov },
+        { classId: "mep.pipe", sizeGroup: '1" copper', systemKind: "refrigerant_liquid", measure: "qto.length", per: "ft", unitRate: { minor: 3_500, currency: "USD" }, provenance: prov },
+        { classId: "mep.pipe", sizeGroup: '2" PVC', systemKind: "sanitary", measure: "qto.length", per: "ft", unitRate: { minor: 1_500, currency: "USD" }, provenance: prov },
+        { classId: "mep.pipe", sizeGroup: '2" PVC', systemKind: "condensate", measure: "qto.length", per: "ft", unitRate: { minor: 1_000, currency: "USD" }, provenance: prov },
+      ];
+      const book: CostSourceDef = {
+        id: "book-pipe-sys",
+        party: { kind: "sub", id: "plumb-sub", label: "Plumbing Sub" },
+        basis: "estimate",
+        currency: "USD",
+        effectiveDate: "2026-12-10",
+        visibility: { kind: "party_only" },
+        rates: () => rates,
+      };
+      const priced = priceTakeoff(m, "book-pipe-sys", "plumb-sub", { sources: [book] });
+      expect(priced.coverage).toEqual({ status: "complete", pricedCount: 4, unpricedCount: 0 });
+      // 50*$20 ($1,000) + 40*$35 ($1,400) + 60*$15 ($900) + 20*$10 ($200) = $3,500
+      expect(priced.total).toEqual({ minor: 350_000, currency: "USD" });
     });
   });
 });

@@ -52,8 +52,9 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     const constructions = doc.Construction ?? {};
     const infiltration = doc["ZoneInfiltration:DesignFlowRate"] ?? {};
 
-    // Authored wall, roof, slab, window, and door constructions must be emitted (not degraded to defaults)
-    expect(constructions["Const_NoMass_R4_38"]).toBeDefined();
+    // Authored wall, roof, slab, window, and door constructions must be emitted (not degraded to defaults;
+    // mass-bearing wall materials compile as real Material composite assemblies rather than Material:NoMass)
+    expect(constructions["Const_Composite_architecture.stucco_white_t254_R4_38"]).toBeDefined();
     expect(constructions["Const_NoMass_R5_71"]).toBeDefined();
     expect(constructions["Const_NoMass_R5_38"]).toBeDefined();
     expect(constructions["Const_NoMass_R1_76"]).toBeDefined();
@@ -91,9 +92,11 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(names.some((n) => n.includes("Storefront Curtain Wall"))).toBe(true);
     expect(names.some((n) => n.includes("Honed Terrazzo"))).toBe(true);
 
-    // Every authored assembly row carries its real EnergyPlus construction name
+    // Every authored assembly row carries its real EnergyPlus construction name & thermal mass metadata
     const stucco = report.assemblies.find((a) => a.assemblyName.includes("Smooth White Stucco"));
-    expect(stucco?.epConstructionName).toBe("Const_NoMass_R4_38");
+    expect(stucco?.epConstructionName).toBe("Const_Composite_architecture.stucco_white_t254_R4_38");
+    expect(stucco?.thermalMassMode).toBe("composite_mass");
+    expect(stucco?.heatCapacityJPerM2K).toBeGreaterThan(0);
     expect(stucco?.compliance).toBe("PASS");
 
     const cardinal = report.byOrientation.filter(
@@ -293,7 +296,7 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(envBlock.unresolved).toEqual([]);
     expect(asmBlock.unresolved).toEqual([]);
     expect(envBlock.text).toContain("BUILDING ENVELOPE & FENESTRATION SCHEDULE");
-    expect(envBlock.text).toContain("Const_NoMass_R4_38");
+    expect(envBlock.text).toContain("Const_Composite_architecture.stucco_white_t254_R4_38");
     expect(envBlock.text).toContain("Const_Window_U1_98_S0_34");
     expect(envBlock.text).toContain("90.1 PASS");
     expect(asmBlock.text).toContain("HVAC LOAD BASIS & ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE");

@@ -415,6 +415,29 @@ function BidLevelingTable({ comparison, model }: { readonly comparison: BidLevel
   )
 }
 
+/**
+ * Rates whose breakdown doesn't add up to their unit rate (#780): the amounts use the unit rate, so the
+ * material, labor and markup shown beside them don't reach it. Says which rates and by how much; null when none.
+ */
+export function BreakdownGapsNotice({ gaps }: { readonly gaps: PricedTakeoff['breakdownGaps'] }) {
+  if (!gaps || gaps.length === 0) return null
+  return (
+    <Alert data-testid="price-with-breakdown-gaps">
+      <AlertTriangle className="size-4" aria-hidden />
+      <AlertTitle>
+        {gaps.length === 1 ? "A rate's breakdown doesn't add up to its unit rate" : `${gaps.length} rates' breakdowns don't add up to their unit rates`}
+      </AlertTitle>
+      <AlertDescription className="flex flex-col gap-1 text-xs">
+        {gaps.map((g) => (
+          <span key={`${g.system}-${g.code}-${g.measure}-${g.stageId ?? ''}-${g.typeId ?? ''}`} data-testid="price-with-breakdown-gap">
+            {g.message}
+          </span>
+        ))}
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 function PricedTable({ model, readable, priced }: { readonly model: ModelState; readonly readable: ReadablePriceBook; readonly priced: PricedTakeoff }) {
   const { book } = readable
   const owner = book.owner.name ?? 'another company'
@@ -428,6 +451,7 @@ function PricedTable({ model, readable, priced }: { readonly model: ModelState; 
 
   return (
     <div className="flex flex-col gap-2">
+      <BreakdownGapsNotice gaps={priced.breakdownGaps} />
       {priced.breakdownTotals && (
         <div className="grid grid-cols-2 gap-2 rounded-md border bg-muted/30 p-2 text-xs sm:grid-cols-6" data-testid="price-with-breakdown-summary">
           <div>

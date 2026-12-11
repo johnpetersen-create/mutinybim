@@ -4,6 +4,7 @@ import {
   UNSIGNED_PROVIDER_ID,
   type BranchRef,
   type BranchState,
+  type ModelSettings,
   type SavedVersion,
 } from "@permitzip/bim-kernel";
 import {
@@ -28,7 +29,7 @@ export interface BranchRegistry {
   /** One branch by its model id (`<base>~<branch>`), or null when there is none. */
   get(branchModelId: string): Promise<BranchRef | null>;
   /** Record a branch and pin the base's history at `baseRevision` against retention. O(1): nothing is copied. */
-  create(input: { readonly baseModelId: string; readonly name: string; readonly baseRevision: number; readonly createdBy: string }): Promise<BranchRef>;
+  create(input: { readonly baseModelId: string; readonly name: string; readonly baseRevision: number; readonly createdBy: string; readonly settings?: ModelSettings }): Promise<BranchRef>;
   /** Close an open branch (nothing reaches Main); releases its history pin. */
   close(branchModelId: string, closedBy: string): Promise<BranchRef>;
   /** Advance an open branch's base revision (and its history pin) after a clean rebase onto its parent. */

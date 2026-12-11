@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { builtinPartType, canonicalJson, commandIssueMessage, commandSchema, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { MARK_MAX_LENGTH, builtinPartType, canonicalJson, commandIssueMessage, commandSchema, type Command, type ModelState } from "@permitzip/bim-kernel";
 import type { IntakeProposal } from "@permitzip/bim-kernel/intake";
 import type { Capability } from "../capabilities";
 import type { PictureRowsReader } from "./capabilities";
@@ -41,7 +41,7 @@ export class PictureNotFound extends Error {
 const rowArg = z.object({
   key: z.string().min(1).max(40),
   page: z.number().int().min(1).max(500),
-  mark: z.string().max(40).optional(),
+  mark: z.string().max(MARK_MAX_LENGTH).optional(),
   values: z.record(z.string().min(1).max(120), z.union([z.string().max(400), z.number().finite()])),
 });
 type RowArg = z.infer<typeof rowArg>;
@@ -51,16 +51,16 @@ export function previewRows(proposal: IntakeProposal, markField = "mark"): { row
   const rows = proposal.rows.slice(0, MAX_ROWS).map((r) => {
     const { [markField]: mark, ...values } = r.values;
     const rawMark = mark !== undefined ? String(mark) : undefined;
-    const markTooLong = rawMark !== undefined && rawMark.length > 40;
+    const markTooLong = rawMark !== undefined && rawMark.length > MARK_MAX_LENGTH;
     const markHeading = r.cells.find((c) => c.field === markField)?.heading || proposal.columns.find((c) => c.field === markField)?.heading || markField;
     const checkThis = r.cells.filter((c) => !c.sure).map((c) => `${c.heading || `column ${c.column + 1}`}: "${c.text}"`);
     if (markTooLong) {
-      checkThis.push(`${markHeading}: "${rawMark}" (shortened to 40 characters)`);
+      checkThis.push(`${markHeading}: "${rawMark}" (shortened to ${MARK_MAX_LENGTH} characters)`);
     }
     return {
       key: r.key,
       page: r.page + 1,
-      ...(rawMark !== undefined ? { mark: rawMark.slice(0, 40) } : {}),
+      ...(rawMark !== undefined ? { mark: rawMark.slice(0, MARK_MAX_LENGTH) } : {}),
       values,
       ticked: r.sure && !markTooLong,
       check_this: checkThis,

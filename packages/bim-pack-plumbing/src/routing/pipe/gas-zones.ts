@@ -1,5 +1,5 @@
 import { convert, QUANTITY_BINDINGS } from "@permitzip/bim-units";
-import { paramValue, partConnectionTypeLoad, resolveConnectors, connectionTypeOfLoadPoint, loadPointLabel, loadPointQuantities, runEndOf, resolveFitting, len3, sub3, isSource, type RunGraphNode, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, type GasKind, type PipeDesign, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree } from "@permitzip/bim-kernel";
+import { paramValue, partConnectionTypeLoad, resolveConnectors, connectionTypeOfLoadPoint, loadPointLabel, loadPointQuantities, runEndOf, resolveFitting, len3, sub3, isSourceNode, type RunGraphNode, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, type GasKind, type PipeDesign, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree } from "@permitzip/bim-kernel";
 import { REGULATOR_PARAMS } from "./families";
 import type { LoadPointElement, BimElement, ElementId, ModelState, PartInstance, MepSystem, PipeMaterial, RunFitting, RunSegment } from "@permitzip/bim-kernel";
 
@@ -245,7 +245,7 @@ export function gasSourceNode(elements: Elements, nodes: readonly RunGraphNode[]
   if (supplies) return supplies;
   return partNodes.find((n) => {
     const p = elements[idOf(n)];
-    return p?.kind === "part" && isSource(elements, p) && !gasInputOf(elements, p, n.slice(n.indexOf("#") + 1), design).found;
+    return p?.kind === "part" && isSourceNode(elements, n) && !gasInputOf(elements, p, n.slice(n.indexOf("#") + 1), design).found;
   });
 }
 

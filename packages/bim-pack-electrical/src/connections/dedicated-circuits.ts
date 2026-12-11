@@ -1,5 +1,5 @@
 import { executeCommand, type Command, type BimElement, type ModelState, type PartInstance, serviceLinkName } from "@permitzip/bim-kernel";
-import { branchSizingA, type ElectricalLoadEngine } from "./engine";
+import { branchSizingA, effectiveBranchPoles, type ElectricalLoadEngine } from "./engine";
 import { distributionOf, electricalConnectorIds } from "./systems";
 import { existingPhaseOf, isCircuitableLoad, memberName } from "./panel";
 
@@ -117,7 +117,7 @@ export function planDedicatedCircuits(model: ModelState, partIds: readonly strin
       name,
       linkId,
       circuitName: made?.kind === "service_link" ? serviceLinkName(at.elements, made) : linkId,
-      poles: link?.positions.length ?? 0,
+      poles: link ? effectiveBranchPoles(link) : 0,
       va: link?.inventory.va ?? 0,
       sizingA,
       breakerA,

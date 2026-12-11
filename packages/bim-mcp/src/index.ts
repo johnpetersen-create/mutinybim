@@ -22,6 +22,19 @@ export {
   type PersistedExportLocation,
 } from "./scripts/export-files";
 export {
+  ENERGYPLUS_NATIVE_ENGINE,
+  createAnalysisRunner,
+  createDefaultThermalAnalysisRunner,
+  createEnergyPlusAnalysisHandler,
+  registerDefaultThermalAnalysisHandler,
+  resolveThermalWorkerEnv,
+  type AnalysisEngineContext,
+  type AnalysisEngineHandler,
+  type AnalysisWritebackExecutor,
+  type EnergyPlusAnalysisHandlerConfig,
+  type ResolvedThermalWorkerConfig,
+} from "./scripts/analysis-runner";
+export {
   HOST_STEP_TOOL_NAMES,
   LEGACY_TOOL_SCRIPT_EQUIVALENTS,
   appendLegacyToolNudge,

@@ -1,6 +1,6 @@
 import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry } from "@permitzip/bim-kernel";
 import type { PartTypeItem, ScriptItem } from "@permitzip/bim-library";
-import type { ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
+import type { ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
 import type { AgentEditResult, AgentSession } from "@permitzip/bim-sync";
 import type { ApprovalGate } from "./approvals";
 import type { BranchActions } from "./branches";
@@ -199,6 +199,34 @@ export interface AuthorizeAsk {
   readonly projectId: string;
 }
 
+/** Outcome of one host-executed external simulation / analysis request (`ctx.analyze` / `thermal.runEnergyPlus`). */
+export interface ScriptAnalysisResult {
+  readonly engine: string;
+  readonly label?: string;
+  readonly status: "completed" | "failed" | "skipped";
+  /** Engine-specific structured result payload (e.g. EnergyPlus zone loads, annual EUI, diagnostics). */
+  readonly summary?: Readonly<Record<string, unknown>>;
+  /** Optional writeback commands proposed or applied to persist verified simulation outputs into the model. */
+  readonly writebackCommands?: readonly Command[];
+  /** Number of model elements updated when writeback ran on the host. */
+  readonly writtenBackCount?: number;
+  /** Optional revision number after host writeback commit. */
+  readonly writtenBackRevision?: number;
+  readonly warnings?: readonly string[];
+  readonly error?: string;
+}
+
+/** Host-side executor for `ctx.analyze` requests (e.g. `energyplus_native` via remote/local thermal worker). */
+export type ScriptAnalysisRunner = (args: {
+  readonly extra: unknown;
+  readonly projectId: string;
+  readonly modelId?: string;
+  readonly model: ModelState;
+  readonly requests: readonly ScriptAnalysisRequest[];
+  /** True during dry-run / preview mode; hosts skip model writeback during preview unless explicitly previewing. */
+  readonly dryRun: boolean;
+}) => Promise<readonly ScriptAnalysisResult[]>;
+
 /** What the script tools need from a host. */
 export interface ScriptToolHost {
   readonly withModel: ModelAccess["withModel"];
@@ -227,6 +255,8 @@ export interface ScriptToolHost {
   readonly renderImages?: ScriptImageRenderer;
   /** Optional host-side exporter for `ctx.export` / `documents.exportModel` requests (writes 3D/BIM files and returns download links or paths). */
   readonly exportFiles?: ScriptFileExporter;
+  /** Optional host-side executor for `ctx.analyze` requests (e.g. `energyplus_native` thermal simulation + writeback). */
+  readonly runAnalyses?: ScriptAnalysisRunner;
   /** Reason this host cannot attach artifacts to the requested destination, before proposing an edit. */
   readonly exportDestinationIssue?: (args: { readonly project_id: string; readonly model_id?: string }) => string | undefined;
   /**

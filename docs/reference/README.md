@@ -6,29 +6,31 @@ Generated from the code on every change, for people and for agents. For guides a
 
 ## Writing scripts
 
-- [Example scripts](examples.md): 39 whole scripts to copy
-- [Recipes](recipes.md): 52 worked tasks
-- Script kit: 414 functions
-  - [ctx: the script context](script-kit/ctx.md): 31 functions
+- [Example scripts](examples.md): 42 whole scripts to copy
+- [Recipes](recipes.md): 59 worked tasks
+- Script kit: 446 functions
+  - [ctx: the script context](script-kit/ctx.md): 32 functions
   - [units](script-kit/units.md): 10 functions
-  - [building](script-kit/building.md): 51 functions
-  - [routes](script-kit/routes.md): 20 functions
+  - [building](script-kit/building.md): 55 functions
+  - [routes](script-kit/routes.md): 21 functions
   - [equipment](script-kit/equipment.md): 5 functions
-  - [parts](script-kit/parts.md): 11 functions
+  - [parts](script-kit/parts.md): 12 functions
   - [PartBuilder](script-kit/part-builder.md): 24 functions
-  - [documents](script-kit/documents.md): 127 functions
+  - [documents](script-kit/documents.md): 128 functions
   - [markups](script-kit/markups.md): 16 functions
   - [drafting](script-kit/drafting.md): 25 functions
-  - [checks](script-kit/checks.md): 6 functions
+  - [checks](script-kit/checks.md): 8 functions
   - [cost](script-kit/cost.md): 12 functions
   - [schedule](script-kit/schedule.md): 8 functions
   - [electrical](script-kit/electrical.md): 10 functions
   - [plumbing](script-kit/plumbing.md): 12 functions
-  - [mechanical](script-kit/mechanical.md): 11 functions
+  - [mechanical](script-kit/mechanical.md): 13 functions
+  - [thermal](script-kit/thermal.md): 10 functions
   - [civil](script-kit/civil.md): 27 functions
+  - [rendering](script-kit/rendering.md): 10 functions
   - [branches](script-kit/branches.md): 6 functions
   - [defineScript](script-kit/define-script.md): 2 functions
-- [Edit commands](commands.md): 229 commands `ctx.edit` takes
+- [Edit commands](commands.md): 234 commands `ctx.edit` takes
 - [Calcs](calcs.md): 55 calculations `ctx.calc` runs
 - [Pack reads](reads.md): 24 reads `ctx.read` runs
 - TypeScript declarations: the whole kit as one `script-kit.d.ts`, for an agent or editor that type-checks scripts. The docs site builds it; `kitDeclarations()` in `@permitzip/bim-script` returns it.

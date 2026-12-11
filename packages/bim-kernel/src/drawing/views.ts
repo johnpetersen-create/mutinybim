@@ -345,6 +345,7 @@ function textIn(p: Painter, at: Vec2, text: string, size: number, anchor: "start
     ...(st.fontFamily ? { fontFamily: st.fontFamily } : {}),
     ...(st.mask ? { mask: true } : {}),
     ...(st.color ? { color: st.color } : {}),
+    ...(st.rotationDeg ? { rotate: -st.rotationDeg } : {}),
     ...(tone !== "ink" ? { tone } : {}),
   });
 }
@@ -839,7 +840,7 @@ function displayOf(model: ModelState, view: ViewElement): Display {
 export const HIDDEN_DASH: readonly number[] = [1.5, 1];
 const hidesEdges = (s: VisualStyle) => s !== "wireframe";
 const drawsEdges = (s: VisualStyle) => s !== "shaded";
-const fillsFaces = (s: VisualStyle) => s === "shaded" || s === "shaded_edges";
+const fillsFaces = (s: VisualStyle) => s === "shaded" || s === "shaded_edges" || s === "realistic";
 
 /** Surface grey per role in shaded styles, before lighting. */
 const ROLE_GREY: Readonly<Record<SolidRole, number>> = { mep: 0.72, equipment: 0.62, architecture: 0.86 };
@@ -1980,6 +1981,25 @@ function ftInPlan(mm: number): string {
  * Spaces sit in the global partition and name their level by id, so they are
  * read by level, not with the level's elements.
  */
+/** Printed lines and model-space anchor points for a space's default label; shared by drawing and Print Proof. */
+export function spaceLabelLines(
+  model: ModelState,
+  space: { readonly name: string; readonly number: string },
+  center: Vec2,
+  scale: number,
+): ReadonlyArray<{ readonly text: string; readonly at: Vec2; readonly sizeMm: number }> {
+  const rs = resolveTextStyle(model, "space_label");
+  const sz = rs?.textSizeMm ?? 2.5;
+  const fmt = (s: string) => (rs ? (rs.uppercase ? s.toUpperCase() : s) : s.toUpperCase());
+  const lines = [space.name.trim(), space.number.trim()].filter((x) => x !== "").map(fmt);
+  const stepWorld = (sz + 1.2) * scale;
+  return lines.map((text, i) => ({
+    text,
+    at: { x: center.x, y: center.y + ((lines.length - 1) / 2 - i) * stepWorld },
+    sizeMm: sz,
+  }));
+}
+
 function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shownAs: DisplayResolver, taggedHere: ReadonlySet<string>): void {
   const level = viewModelLevel(model, view.props?.level, view.props?.levelElevationMm);
   if (!level || !categoryLook(view, "rooms").visible || !spaceLabelsShown(view)) return;
@@ -2000,20 +2020,15 @@ function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shown
     }
     if (!outline || outline.length < 3) continue;
     const rs = resolveTextStyle(model, "space_label");
-    const sz = rs?.textSizeMm ?? 2.5;
-    const fmt = (s: string) => (rs ? (rs.uppercase ? s.toUpperCase() : s) : s.toUpperCase());
-    const lines = [space.name.trim(), space.number.trim()].filter((x) => x !== "").map(fmt);
-    if (lines.length === 0) continue;
+    const positioned = spaceLabelLines(model, space, centroidOf(outline), p.scale);
+    if (positioned.length === 0) continue;
     const spaceTone = shown.halftone ? "halftone" : lookTone(look, disciplineTone(view, space));
     const styleObj = rs
       ? { bold: rs.bold, italic: rs.italic, fontFamily: rs.fontFamily, mask: rs.mask ?? true, color: rs.color }
       : { mask: true };
-    const center = centroidOf(outline);
-    const stepWorld = (sz + 1.2) * p.scale;
-    lines.forEach((line, i) => {
-      const dy = ((lines.length - 1) / 2 - i) * stepWorld;
-      textIn(p, { x: center.x, y: center.y + dy }, line, sz, "middle", spaceTone, styleObj);
-    });
+    for (const line of positioned) {
+      textIn(p, line.at, line.text, line.sizeMm, "middle", spaceTone, styleObj);
+    }
   }
 }
 

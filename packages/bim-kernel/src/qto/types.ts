@@ -215,9 +215,20 @@ export interface CostProvenance {
 }
 
 export interface CostRate {
-  readonly classification: ClassificationAssignment;
+  /** Classification code this rate targets; omit when targeting by native selector (`classId`, `groupKey`, `typeId`, etc.). */
+  readonly classification?: ClassificationAssignment;
+  /** Native class id selector (e.g. `"acme.partition"`). Matches lines whose `classId` or `group.key` (`"class:<id>"`) matches. */
+  readonly classId?: string;
+  /** Exact takeoff group key selector (e.g. `"class:acme.partition"`, `"type:t-1hr"`, `"kind:opening"`). */
+  readonly groupKey?: string;
   readonly stageId?: string;
   readonly typeId?: string;
+  /** Optional size/material group filter (matches `TakeoffTotal.sizeGroup`). */
+  readonly sizeGroup?: string;
+  /** Optional system record id filter (matches `TakeoffTotal.systemId`). */
+  readonly systemId?: string;
+  /** Optional system kind filter (matches `TakeoffTotal.systemKind`). */
+  readonly systemKind?: string;
   /** Price per one unit of `measure` (all-in unit rate). */
   readonly unitRate: Money;
   /** Optional industry-standard unit cost build-up (material, labor hours/crew, equipment, subcontract, indirects & OH&P). */

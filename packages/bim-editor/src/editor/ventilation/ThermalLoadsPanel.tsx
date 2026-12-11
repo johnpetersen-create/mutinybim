@@ -61,6 +61,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Separator } from '../../ui/separator'
 import { Skeleton } from '../../ui/skeleton'
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
+import { ScenarioComparePanel } from '../analysis/ScenarioComparePanel'
+import { PerformanceLibraryPanel } from '../performance/PerformanceLibraryPanel'
+import { SiteOrientationControl } from '../site/SiteOrientationControl'
 import { ventilationEngine } from './pack'
 
 export interface ThermalLoadsPanelProps {
@@ -1402,6 +1406,20 @@ export function ThermalLoadsPanel({
         </p>
       ) : null}
 
+      <Tabs defaultValue="loads" className="flex flex-col gap-3">
+        <TabsList className="w-full" aria-label="Thermal analysis views">
+          <TabsTrigger value="loads" className="text-xs" data-testid="thermal-tab-loads">
+            Loads &amp; Envelope
+          </TabsTrigger>
+          <TabsTrigger value="scenarios" className="text-xs" data-testid="thermal-tab-scenarios">
+            Scenarios
+          </TabsTrigger>
+          <TabsTrigger value="library" className="text-xs" data-testid="thermal-tab-library">
+            Curves &amp; Schedules
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="loads" className="flex flex-col gap-3">
       {/* Section 1: Site & Design Day Switcher */}
       <Card size="sm" data-testid="thermal-site-section">
         <CardHeader className="pb-1">
@@ -1514,6 +1532,13 @@ export function ThermalLoadsPanel({
               </AlertDescription>
             </Alert>
           )}
+          <Separator className="my-1" />
+          <SiteOrientationControl
+            model={model}
+            canEdit={canEdit}
+            onDispatch={onCommand}
+            compact
+          />
         </CardContent>
       </Card>
 
@@ -2089,6 +2114,16 @@ export function ThermalLoadsPanel({
           </CardContent>
         </Card>
       ) : null}
+        </TabsContent>
+
+        <TabsContent value="scenarios" className="flex flex-col gap-3" data-testid="thermal-scenarios-tab-content">
+          <ScenarioComparePanel model={model} canEdit={canEdit} onDispatch={onCommand} />
+        </TabsContent>
+
+        <TabsContent value="library" className="flex flex-col gap-3" data-testid="thermal-library-tab-content">
+          <PerformanceLibraryPanel model={model} canEdit={canEdit} onDispatch={onCommand} />
+        </TabsContent>
+      </Tabs>
     </section>
   )
 }

@@ -6,6 +6,7 @@ import {
   type BimElement,
   type Changeset,
   type Connection,
+  type ModelSettings,
   type ModelState,
 } from "@permitzip/bim-kernel";
 import {
@@ -36,6 +37,8 @@ export interface LineageCheckpointBody {
   readonly removedIds: readonly string[];
   readonly addedConnections: readonly Connection[];
   readonly removedConnections: readonly Connection[];
+  /** Model settings at the checkpoint revision (absent on checkpoints written by older releases). */
+  readonly settings?: ModelSettings;
 }
 
 /** Write a checkpoint once a copy has this many own revisions past its last one (or its fork). */
@@ -65,6 +68,7 @@ export function lineageCheckpointBody(lineageId: string, forkRevision: number, h
     removedIds,
     addedConnections: net.added,
     removedConnections: net.removed,
+    settings: head.settings,
   };
 }
 
@@ -110,6 +114,7 @@ export function openLineageHead(input: { readonly fork: ModelState; readonly che
       intents: [],
       rebased: false,
       committedAt: new Date(0).toISOString(),
+      ...(cp.settings ? { settings: cp.settings } : {}),
     };
     model = { ...applyChangeset(model, step), revision: asRevision(cp.checkpoint.revision) };
     from = cp.checkpoint.revision;

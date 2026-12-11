@@ -9,7 +9,7 @@
  */
 import { builtinPartType, catalogElementId, connectionTypes, executeCommand, partTypeIssues, resolveField, type Command, type ConnectionTypeEntry, type ModelState, type PartTypeDefinition, type Room } from "@permitzip/bim-kernel";
 import { feederTypeText, feederTypes, linkConstruction, type CircuitTemplateEntry, type FeederTypeEntry } from "../src/catalog";
-import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, distributionOf, electricalCheck, electricalDiagramGraph, equipmentConnectionOf, feederTypeInfoOf, panelSchedule, phaseState, planCircuitTemplate, planRebalance, suggestUnits, uncircuitedLoads, type ElectricalRules } from "@permitzip/bim-pack-electrical";
+import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, distributionOf, effectiveBranchPoles, electricalCheck, electricalDiagramGraph, equipmentConnectionOf, feederTypeInfoOf, panelSchedule, phaseState, planCircuitTemplate, planRebalance, suggestUnits, uncircuitedLoads, type ElectricalRules } from "@permitzip/bim-pack-electrical";
 import { Building, referenceBuilding, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const positionsOf = (b: Building, id: string) => {
@@ -487,14 +487,54 @@ describe("built-in electrical parts", () => {
     b.valid();
   });
 
-  it("MUA-1 through a non-fused disconnect: H1's breaker feeds the disconnect, the disconnect serves the unit", () => {
+  it("MUA-1 through a non-fused disconnect: H1's breaker feeds the disconnect, the disconnect serves the unit (#843)", () => {
     const b = referenceDistribution();
     placeBuiltin(b, "ds", "builtin:disconnect-nf-30-480@1", { panel_name: "DS-MUA-1" });
-    b.place("mua", "mech3", { voltage: 480, load_va: 10_000, mocp: 20 }, "MUA-1");
+    b.place("mua", "mech3", { voltage: 480, load_va: 10_000, mca: 16, mocp: 20 }, "MUA-1");
     b.ok({ type: "create_service_link", linkId: "f-ds", sourceId: "h1", members: [{ elementId: "ds" }], electrical: { ratingA: 20 } });
     b.ok({ type: "create_service_link", linkId: "c-mua", sourceId: "ds", members: [{ elementId: "mua" }] });
     expect(panelSchedule(b.head.elements, "h1")?.circuits[0]).toMatchObject({ name: "H1-1,3,5", role: "feeder", feeds: { name: "DS-MUA-1" } });
-    expect(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY).report(b.head, "h1")?.connectedVa).toBe(10_000);
+    const dsEl = b.el("ds");
+    expect(dsEl.kind === "part" ? distributionOf(b.head.elements, dsEl) : null).toMatchObject({ kind: "disconnect", ocpdRole: "passthrough", fused: false, busA: 30, mainA: null });
+
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    expect(engine.report(b.head, "h1")?.connectedVa).toBe(10_000);
+    const dsReport = engine.report(b.head, "ds");
+    // 3-phase 480 V load (10 kVA / (480 * sqrt(3)) = 12.03 A) must NOT be divided by 277 V (36.1 A)!
+    expect(dsReport?.links[0]?.phases).toEqual([0, 1, 2]);
+    expect(dsReport?.links[0] ? effectiveBranchPoles(dsReport.links[0]) : 0).toBe(3);
+    expect(dsReport?.findings.filter((f) => f.kind === "circuit_overloaded" || f.kind === "equipment_protection")).toEqual([]);
+    const checkOk = electricalCheck(engine, b.head);
+    expect(checkOk.filter((f) => f.severity === "error")).toEqual([]);
+
+    // Raising H1's upstream breaker above MUA-1's 20 A MOCP must flag equipment_protection via upstream OCPD walk,
+    // even though DS-MUA-1 is a non-fused 30 A disconnect with no breaker of its own.
+    b.ok({ type: "edit_service_link", linkId: "f-ds", electrical: { ratingA: 30 } });
+    const overMocp = engine.report(b.head, "ds")?.findings.filter((f) => f.kind === "equipment_protection") ?? [];
+    expect(overMocp).toHaveLength(1);
+    expect(overMocp[0]).toMatchObject({ severity: "error", message: expect.stringMatching(/H1-1,3,5.*30 A breaker.*above its 20 A maximum overcurrent protection/) });
+  });
+
+  it("fused disconnect uses its integral fuses as OCPD, and non-fused switch below MCA warns (#843)", () => {
+    const b = referenceDistribution();
+    placeBuiltin(b, "ds-f", "builtin:disconnect-fused-60-480@1", { panel_name: "DS-RTU-1" }); // 60 A switch, 40 A fuses
+    b.place("rtu", "mech3", { voltage: 480, load_va: 18_000, mca: 28, mocp: 35 }, "RTU-1");
+    b.ok({ type: "create_service_link", linkId: "f-dsf", sourceId: "h1", members: [{ elementId: "ds-f" }], electrical: { ratingA: 60 } });
+    b.ok({ type: "create_service_link", linkId: "c-rtu", sourceId: "ds-f", members: [{ elementId: "rtu" }] });
+    const dsfEl = b.el("ds-f");
+    expect(dsfEl.kind === "part" ? distributionOf(b.head.elements, dsfEl) : null).toMatchObject({ kind: "disconnect", ocpdRole: "integral_ocpd", fused: true, busA: 60, mainA: 40 });
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const fuseFindings = engine.report(b.head, "ds-f")?.findings.filter((f) => f.kind === "equipment_protection") ?? [];
+    expect(fuseFindings).toHaveLength(1);
+    expect(fuseFindings[0]).toMatchObject({ severity: "error", message: expect.stringMatching(/DS-RTU-1.*40 A fuses.*above its 35 A maximum overcurrent protection/) });
+
+    // Non-fused 30 A disconnect serving a 35 A MCA load warns that switch rating is below MCA.
+    placeBuiltin(b, "ds-small", "builtin:disconnect-nf-30-480@1", { panel_name: "DS-BIG" });
+    b.place("big", "mech3", { voltage: 480, load_va: 20_000, mca: 35, mocp: 45 }, "BIG-1");
+    b.ok({ type: "create_service_link", linkId: "f-big", sourceId: "h1", members: [{ elementId: "ds-small" }], electrical: { ratingA: 40 } });
+    b.ok({ type: "create_service_link", linkId: "c-big", sourceId: "ds-small", members: [{ elementId: "big" }] });
+    const swWarn = engine.report(b.head, "ds-small")?.findings.filter((f) => f.kind === "equipment_protection") ?? [];
+    expect(swWarn.some((f) => f.severity === "warning" && /30 A switch rating; switch rating is below MCA/.test(f.message))).toBe(true);
   });
 });
 

@@ -783,6 +783,59 @@ describe("Photometrics materials, glazing, furniture, surfaces, 3D stairs & 3D s
     expect(glassFc).toBeLessThan(openFc * 0.92);
   });
 
+  it("invalidates warm photometrics occlusion cache on wall element_type material edits (concrete -> glazing) with warm/cold parity", () => {
+    const troffer = builtinPartType("builtin:troffer-2x4-led@1")!;
+    const m1 = runCmds(emptyModel("glazing-type-edit-test"), [
+      { type: "save_part_types", types: [{ typeId: troffer.id, definition: troffer.definition }] },
+      {
+        type: "create_element_type",
+        typeId: "wt-mid",
+        name: "Mid Partition",
+        forKinds: ["wall"],
+        values: { "material.id": "architecture.cmu_concrete" },
+      },
+      {
+        type: "add_architecture",
+        levelId: "L1",
+        walls: [{ wallId: "w-mid", start: { x: 10 * FT, y: 0 }, end: { x: 10 * FT, y: 12 * FT }, thicknessMm: 100, heightMm: 3000 }],
+        rooms: [
+          {
+            roomId: "r-east",
+            number: "102",
+            name: "Adj Room",
+            outline: [
+              { x: 10 * FT, y: 0 },
+              { x: 16 * FT, y: 0 },
+              { x: 16 * FT, y: 12 * FT },
+              { x: 10 * FT, y: 12 * FT },
+            ],
+          },
+        ],
+        openings: [],
+        casework: [],
+      },
+      { type: "set_element_type", elementIds: ["w-mid"], typeId: "wt-mid" },
+      { type: "place_part", partId: "f1", typeId: troffer.id, levelId: "L1", position: { x: 6 * FT, y: 6 * FT }, offsetMm: 9 * FT, mark: "F1" },
+    ]);
+
+    // Warm caches on concrete wall type
+    const beforeFc = evaluateNormalPhotometrics(m1, { interReflectance: false }).spaces[0]!.avgFc;
+    expect(beforeFc).toBe(0);
+
+    // Edit ONLY the element_type material (wall instance untouched)
+    const m2 = runCmds(m1, [
+      { type: "set_element_values", elementIds: ["wt-mid"], values: { "material.id": "architecture.clear_glazing" } },
+    ]);
+    const warmAfter = evaluateNormalPhotometrics(m2, { interReflectance: false }).spaces[0]!;
+    const coldModel: ModelState = { ...m2, elements: { ...m2.elements } };
+    const coldAfter = evaluateNormalPhotometrics(coldModel, { interReflectance: false }).spaces[0]!;
+
+    expect(warmAfter.avgFc).toBeGreaterThan(2);
+    expect(warmAfter.avgFc).toBe(coldAfter.avgFc);
+    expect(warmAfter.minFc).toBe(coldAfter.minFc);
+    expect(warmAfter.maxFc).toBe(coldAfter.maxFc);
+  });
+
   it("casts furniture/cabinet shadows in detailed & surfaces modes, evaluates kitchen counters at top Z, and ignores furniture in simplified mode", () => {
     const troffer = builtinPartType("builtin:troffer-2x4-led@1")!;
     const counterDef = {

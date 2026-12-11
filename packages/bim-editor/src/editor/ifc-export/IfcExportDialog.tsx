@@ -13,6 +13,7 @@ import { Spinner } from '../../ui/spinner'
 import type { IfcExportView } from '../../contracts/building-model/ifc-export-contract'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { fetchIfcExportsFrom, ifcExportDownloadUrlFrom, startIfcExportFrom } from './ifc-export-client'
+import { ifcExportUnavailableReason } from '../host-capability-reasons'
 
 /**
  * Building Model › Sheets › Issue › Export IFC. Writes the last saved model
@@ -48,7 +49,10 @@ export function IfcExportDialog({ projectId, modelId, pendingEdits, onClose }: {
   pendingEdits: number
   onClose: () => void
 }) {
-  const ifcExport = useEditorHost().data.ifcExport
+  const host = useEditorHost()
+  const ifcExport = host.data.ifcExport
+  // Where the host has no IFC export the ribbon shows Export IFC disabled; a request that still arrives says why and asks nothing.
+  const unavailable = ifcExportUnavailableReason(host.data, host.capabilities)
   const [exports, setExports] = useState<IfcExportView[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
@@ -74,6 +78,7 @@ export function IfcExportDialog({ projectId, modelId, pendingEdits, onClose }: {
   }
 
   useEffect(() => {
+    if (unavailable) return
     let live = true
     void fetchList().then((got) => {
       if (!live) return
@@ -83,7 +88,7 @@ export function IfcExportDialog({ projectId, modelId, pendingEdits, onClose }: {
     return () => {
       live = false
     }
-  }, [fetchList])
+  }, [fetchList, unavailable])
 
   const run = async () => {
     if (!modelId) return
@@ -115,7 +120,7 @@ export function IfcExportDialog({ projectId, modelId, pendingEdits, onClose }: {
     }
   }
 
-  const exportDisabled = !modelId ? "This project's model server isn't connected, so there is no saved model to export. Reload, or ask an admin to connect it." : running ? 'An export is running.' : null
+  const exportDisabled = unavailable ?? (!modelId ? "This project's model server isn't connected, so there is no saved model to export. Reload, or ask an admin to connect it." : running ? 'An export is running.' : null)
   const anyRunning = running || (exports ?? []).some((e) => e.status === 'exporting')
 
   return (
@@ -140,7 +145,7 @@ export function IfcExportDialog({ projectId, modelId, pendingEdits, onClose }: {
             </AlertDescription>
           </Alert>
         )}
-        {exports === null && !loadError ? (
+        {unavailable ? null : exports === null && !loadError ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Spinner />
             Loading exports…

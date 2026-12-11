@@ -107,7 +107,7 @@ const distributionRules: readonly RuleDef[] = [
   },
 ];
 
-/** Overcurrent devices for 240.24(D): equipment with breakers or fuses. */
+/** Overcurrent devices for 240.24(D): equipment with breakers or fuses (excludes non-fused pass-through disconnects). */
 const OCPD_KINDS = new Set(["panelboard", "switchboard", "disconnect"]);
 
 function wordsIn(text: string): string {
@@ -128,7 +128,7 @@ function ignitableReason(space: Space): string | null {
 function ocpdOf(ctx: RuleContext, el: BimElement): { readonly part: PartInstance; readonly name: string } | null {
   if (el.kind !== "part" || el.planned !== undefined) return null;
   const info = distributionOf(ctx.model.elements, el);
-  return info && OCPD_KINDS.has(info.kind) ? { part: el, name: info.name } : null;
+  return info && OCPD_KINDS.has(info.kind) && info.ocpdRole !== "passthrough" ? { part: el, name: info.name } : null;
 }
 
 function segmentMeetsBox(a: { x: number; y: number }, b: { x: number; y: number }, box: { x0: number; y0: number; x1: number; y1: number }): boolean {

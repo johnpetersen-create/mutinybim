@@ -169,9 +169,9 @@ Close the far end of a duct or pipe run with a cap: `capEnd: true` on the route 
 1. Draw the run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }).
 2. There is no separate command or kit function that places a cap. The caps routes.fittingTypes lists (duct.cap.flat) are what capEnd places; ctx.edit's route_run takes the same capEnd.
 3. A run already in the model that ends open: continue it from that end with routes.along({ from: routes.atRunEnd(segmentId, "end"), points: […], capEnd: true }).
-4. bim_validation_issues doesn't list open ends. Run checks.clashes(ctx, { ruleset: "issue" }) for informational open-run-end findings, and say which ends are intentionally open.
+4. bim_validation_issues doesn't list open ends. Run checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }) for open-run-end and open-part-connector findings, and mark intentionally open part ports with parts.setConnectorDisposition.
 
-Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.clashes`
+Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.openEnds`, `checks.clashes`
 
 ## Pipe routing
 
@@ -209,12 +209,25 @@ Task: lint and checks
 
 Find what is wrong with bim_validation_issues (a core read), then fix it in one script; a calculation can check a design before it is drawn.
 
-1. bim_validation_issues lists the model's own checks (a run not connected to equipment, a missing size, a slope below the minimum). It doesn't list an open duct or pipe end: to close one, route it with `capEnd: true` (bim_script_reference({ search: "cap" })).
+1. bim_validation_issues lists model-invariant checks (broken links, missing sizes, slopes below minimum). It doesn't list open duct/pipe ends or unconnected part connectors: inspect them with checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }), and close open run ends with `capEnd: true` (bim_script_reference({ search: "cap" })).
 2. One script fixes them (ctx.edit with the command that corrects each); ctx.calc checks a size or a slope before the script draws it.
 3. checks.clashes runs the coordination check (clashes, clearances) on the model as the script has it, so a script can route, check and move in one run.
 4. Accepting a coordination finding and lint settings are kept by the host app: not a script's job.
 
-Uses: `ctx.calc`, `checks.clashes`, `ctx.edit`, `ctx.model`
+Uses: `ctx.calc`, `checks.clashes`, `checks.openEnds`, `ctx.edit`, `ctx.model`
+
+## Open ends and connector dispositions
+
+Task: open ends and connectors
+
+Audit open run ends and unconnected placed-part connectors with checks.openEnds(ctx), declare per-connector source/load/passthrough roles and openAsDesigned ports on custom parts, and mark intentionally open ports on placed parts with parts.setConnectorDisposition.
+
+1. Call checks.openEnds(ctx) (or checks.clashes(ctx, { ruleset: "issue" })) to inspect every open run end and unconnected part connector across duct, pipe, and electrical domains.
+2. On custom part definitions, pass explicit role ("source" | "load" | "passthrough") on PartBuilder.connector and PartBuilder.connectorAt so flow and load propagation classify equipment inlets as loads and discharge ports as sources, and pass openAsDesigned: true on ports intentionally open to atmosphere or space.
+3. On placed parts, mark intentionally open ports via parts.setConnectorDisposition(ctx, partId, connectorId, { status: "open_as_designed" | "capped" | "future", reason }), or pass null to clear an instance disposition so open-end checks inspect it again.
+4. bim_inspect_network also returns openConnectors on placed parts showing each free port and its disposition.
+
+Uses: `checks.openEnds`, `parts.setConnectorDisposition`, `PartBuilder.connector`, `PartBuilder.connectorAt`, `checks.clashes`
 
 ## Imports
 
@@ -574,6 +587,19 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 
 Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebaseFromMain`, `branches.proposeMerge`
 
+## Photorealistic rendering, PBR materials & walkthroughs
+
+Task: realistic rendering
+
+Assign PBR materials and multi-layer assemblies, attach GLB visual assets, and create realistic 3D hero or eye-level walkthrough views.
+
+1. Discover registered PBR materials via `rendering.materials(ctx, { pattern?, query? })` and multi-layer envelope assemblies (`kernel.material_layer_set`) via `rendering.layerSets(ctx, { query? })` (which includes total thickness and ISO 6946 R-value / U-value).
+2. Assign an assembly with `rendering.setLayerSet(ctx, elementIds, layerSetId)` (driving exterior/interior/top/bottom 3D finishes and thermal calcs from one source of truth), or override individual faces via `rendering.setFaceMaterials(ctx, elementIds, { exterior, interior, top, bottom })`.
+3. Bind optional glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
+4. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
+
+Uses: `rendering.materials`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
+
 ## Connector end types
 
 Task: connector end types
@@ -600,3 +626,69 @@ Exact registered systemKind IDs accepted by connectors, routes, and part checks 
 5. For project-specific specialty fluids not yet in a pack (e.g. chemical injection or RO reclaim), use systemKind: "other" on the connector and customize the system name / lineCode on the mep_system.
 
 Uses: `parts.systemKinds`, `PartBuilder.connector`, `PartBuilder.connectorAt`, `routes.along`
+
+## Locking view categories (canonical ids)
+
+Task: lock categories
+
+Lock or unlock whole model categories with `building.lockCategory(ctx, category, locked)`. Validated against `building.lockableCategories()`: duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts.
+
+1. Call `building.lockableCategories()` to list every canonical lockable category programmatically (duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts).
+2. Call `building.lockCategory(ctx, category, true)` to freeze a category against accidental edits or agent moves, or `false` to unlock it. Unknown spellings fail fast with a "Did you mean ...?" hint matching the kernel `lock_category` command.
+3. Display-only overlays (`tags`, `dimensions`, `rooms`, `insulation`, `opening_tags`, `run_labels`, `part_marks`, `space_labels`) are excluded from the quick-lock toolbar; view markers (`sections`, `elevations`, `callouts`) are first-class lockable categories.
+
+Uses: `building.lockCategory`, `building.lockableCategories`, `building.lock`, `building.unlock`
+
+## Envelope thermal inspection & EnergyPlus 26.1 workflow
+
+Task: energyplus thermal envelope
+
+Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, `heatCapacityJPerM2K`), Plan North vs True North bearings, virtual air-wall/adiabatic boundaries, and Open-to-Below voids before compiling or running EnergyPlus 26.1.
+
+1. Inspect individual walls, roofs, slabs, openings, or `element_type` records with `building.inspectAssembly(ctx, id)` to see authored U-value/R-value/SHGC, material thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`), `materialLayerSetId`, `boundary.condition`, and any `incompleteFields` falling back to ASHRAE defaults or legacy text.
+2. Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`.
+3. Audit 3D analytical boundaries with `building.spaceBoundaries(ctx)` and `building.envelopeAudit(ctx)`: check watertightness, non-convex reflex corners, virtual air-wall / adiabatic edge overrides (`space.edge_boundaries` / `boundary.condition`: `exterior | adiabatic | air_boundary | interior_virtual` surfaced as `boundaryOverride` and `adjacency.kind === "air_boundary"`), and multi-story Open-to-Below voids (`space.role: "void_open_to_below"` surfaced via `verticalVoidLinks`, `occupiedFloorAreaM2`, and `excludedVoidAreaM2`).
+4. Inspect the EnergyPlus-synced envelope schedule with `mechanical.envelopeSchedule(ctx)`: review `assemblies` (`thermalMassMode`: `layered_mass | material_mass | composite_mass | no_mass | default`, `heatCapacityJPerM2K`, U/R/SHGC, ASHRAE 90.1 compliance), per-surface `surfaces` and `byOrientation` (separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal` / `orientationDisplayLabel`), and `simulationBasis` (`trueNorthDeg`, `planNorthLabel`, `epJsonDigest`).
+5. Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so verified cooling/heating loads write back cleanly as `calculationMethod: "energyplus_native"` with provenance.
+
+Uses: `building.inspectAssembly`, `building.assemblyThermal`, `building.materials`, `building.spaceBoundaries`, `building.envelopeAudit`, `building.siteLocation`, `mechanical.envelopeSchedule`, `mechanical.setSpaceThermalLoads`
+
+## Performance curves, operating schedules & composable part sections
+
+Task: performance curves schedules part sections
+
+Author trade-neutral `PerformanceCurve` maps (`table_lookup`, `table_lookup_nd`, `quadratic`, `cubic`, `biquadratic`), `OperatingSchedule` profiles, and ordered `PartTypeDefinition.sections` (`parts:sections_1`) that compile directly to EnergyPlus 26.1 `Table:Lookup`, `Curve:*`, and `Schedule:Compact` objects.
+
+1. Define equipment performance maps with the kernel `PerformanceCurve` union: `table_lookup` (1D `points` with `linear` or Fritsch-Carlson `cubic` interpolation + `clamp`/`linear` extrapolation), `table_lookup_nd` (1D–4D `axes` + row-major `values`), `quadratic` (`[c0, c1, c2]`), `cubic` (`[c0, c1, c2, c3]`), or `biquadratic` (`[c1..c6]` in `(x, y)`). Store reusable curves in firm libraries (`performance_curve`) or inline on a part type's `curves`.
+2. Define hourly/day-type/seasonal `OperatingSchedule` profiles (`valueType`: `fraction | temperature | on_off | control_type | activity_level | number`) using seasonal `rules` (`throughMonth`, `throughDay`, `dayTypes`: `weekday | saturday | sunday | holiday | summer_design_day | winter_design_day | all_days | all_other_days`) with either explicit `periods` ending at `24:00` or a 24-element `hourly` shorthand. Store reusable schedules in firm libraries (`operating_schedule`) and reference them by `scheduleKey`.
+3. Model multi-section assemblies (AHUs, rooftop units, chiller skids, switchgear lineups) via `PartTypeDefinition.sections`: ordered `PartSection` entries (`id`, `name`, `role`, `order`, `quantity`, `partTypeId`, `connectorIds`, `classification`, `params`, `curves`, `scheduleKey`). Kernel `partTypeIssues` validates connector bindings and curve math, `partSectionBomLines` projects sub-component BOM rollups, and `partTypeProtocolFeatures` automatically advertises `parts:sections_1`.
+
+Uses: `parts.part`, `ctx.parts.define`
+
+## Modular HVAC/hydronic equipment, live schematics, EnergyPlus loops & cut-sheet checks
+
+Task: modular hvac hydronic schematic airloop plantloop cut sheet
+
+Compose modular air-handling & hydronic plant equipment with ordered `sections` + `sectionLinks`, wire equipment logically with `mechanical.linkSystems`, open live `hvac_system_schematic` / `hydronic_schematic` cutaway views, compile real EnergyPlus `AirLoopHVAC` / `PlantLoop` topology, and verify cut-sheet curves.
+
+1. Author reusable project operating schedules and performance curves with `thermal.upsertSchedule(ctx, schedule)` and `thermal.upsertCurve(ctx, key, curve, name)` so equipment part types can reference them cleanly by key.
+2. Author composable `PartTypeDefinition.sections` (e.g. `intake`, `heat_recovery`, `filter`, `cooling_coil`, `heating_coil`, `fan`, `evaporator`, `compressor`, `condenser`) and `sectionLinks` (`flow`, `return`, `thermal_coupling`, `control`) for modular DOAS/AHU and chiller/boiler equipment.
+3. Connect central plant or pre-conditioning equipment to downstream units in one line with `mechanical.linkSystems(ctx, { sourceId, sourcePort, members, description, design })` (`adapter: "mechanical"`).
+4. Create live cutaway engineering diagrams via `mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic" | "hydronic_schematic", showInternalSections: true, showControls: true })`.
+5. Verify every authored curve against structural bounds, monotonicity, and rated/part-load operating points with `thermal.verifyEquipmentCutSheet(ctx, partTypeId, checkPoints?)`, then compile real EnergyPlus `AirLoopHVAC` and `PlantLoop` topology with `thermal.compileEpJson(ctx, { hvacMode: "auto" })`.
+
+Uses: `thermal.upsertSchedule`, `thermal.upsertCurve`, `thermal.listPerformanceData`, `thermal.verifyEquipmentCutSheet`, `thermal.compileEpJson`, `mechanical.linkSystems`, `mechanical.createSchematicView`
+
+## Annual 8,760-hr EPW compilation & live ScenarioOverlay comparison
+
+Task: annual epw weather scenario overlay compare eui payback
+
+Select an offline ASHRAE climate-zone EPW weather station, compile an annual 8,760-hr EnergyPlus RunPeriod with monthly meters, compare N pure-model `ScenarioOverlay` design alternatives (UA, WWR, peak loads, EUI, energy cost savings, payback), and apply the winning option undoably.
+
+1. Inspect built-in offline ASHRAE 169 starter stations with `thermal.listWeatherStations()` (1A Miami through 6A Minneapolis).
+2. Compile an annual 8,760-hr EnergyPlus 26.1 epJSON RunPeriod with `thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" } })` (or queue a full worker run via `thermal.runEnergyPlus(ctx, { hvacMode: "auto", annual: true })`).
+3. Define one or more `ScenarioOverlay` alternatives using explicit `overrides` or concise `selectors` (`where: { kind, typeId, classId, spaceUse }`) for glazing U/SHGC, wall assemblies, LPD, or setpoints.
+4. Run `thermal.compareScenarios(ctx, scenarios, { scenarioCapexUsd })` synchronously without mutating the model to rank options by Site EUI and annual energy cost savings.
+5. Commit the chosen alternative through undoable kernel commands via `thermal.applyScenario(ctx, winner)`.
+
+Uses: `thermal.listWeatherStations`, `thermal.compileEpJson`, `thermal.runEnergyPlus`, `thermal.compareScenarios`, `thermal.applyScenario`

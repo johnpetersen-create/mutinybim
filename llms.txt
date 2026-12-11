@@ -30,7 +30,9 @@ The core MCP server (`/mcp`) lists at most 10 tools by default; all other single
 - [electrical](docs/reference/script-kit/electrical.md): IES LM-63 photometrics, normal illuminance, NFPA 101 / IBC emergency egress checks, and 2D plan overlays.
 - [plumbing](docs/reference/script-kit/plumbing.md): Pack-decoupled plumbing & fuel-gas design, sizing, reports, cleanouts, vertical stacks, combustion vents, schedules, risers, and calc sheets.
 - [mechanical](docs/reference/script-kit/mechanical.md): Pack-decoupled HVAC & mechanical design, duct/hydronic sizing, dampers, diffusers, balance reports, and mechanical schedules.
+- [thermal](docs/reference/script-kit/thermal.md): Script-first EnergyPlus 26.1 epJSON compilation, `.epjson` file export, and host-executed native thermal simulation with approval-gated per-space load writeback.
 - [civil](docs/reference/script-kit/civil.md): Pack-decoupled civil site engineering: LandXML TIN import, feature lines, Constrained Delaunay TIN building, topsoil/shrink-swell earthwork, Kirpich/TR-55 hydrology, FHWA HEC-22 HGL/EGL backwater, inlet capacity & curves, and Modified Puls detention routing.
+- [rendering](docs/reference/script-kit/rendering.md): Photorealistic PBR material inspection and multi-face finish assignment, glTF/GLB visual asset attachment on part types, realistic 3D presentation views, room-centered eye-level walkthrough presets, and GLB export summaries.
 - [branches](docs/reference/script-kit/branches.md): Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, and propose merges back to Main.
 - [defineScript](docs/reference/script-kit/define-script.md): The one top-level function: a script's kind, what it reads, its parameters and its `run`.
 - [Edit commands](docs/reference/commands.md): every command ctx.edit takes, with its fields

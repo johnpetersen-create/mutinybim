@@ -28,6 +28,7 @@ export function forkState(model: ModelState, revision: number, after: readonly C
   if (steps.length === 0) return model;
   const draft = draftElements(model.elements);
   let connections = model.connections;
+  let settings = model.settings;
   for (const cs of steps) {
     const before = cs.before ?? {};
     for (const id of [...cs.elements.map((el) => el.id), ...(cs.removedIds ?? [])]) {
@@ -36,8 +37,9 @@ export function forkState(model: ModelState, revision: number, after: readonly C
       else delete draft[id];
     }
     connections = nextConnections(connections, { removedConnections: cs.addedConnections, addedConnections: cs.removedConnections });
+    if (cs.beforeSettings !== undefined) settings = cs.beforeSettings;
   }
-  return { ...model, revision: asRevision(revision), elements: freezeElements(draft), connections };
+  return { ...model, revision: asRevision(revision), elements: freezeElements(draft), connections, settings };
 }
 
 /**
@@ -56,6 +58,9 @@ export function forkSteps(headRevision: number, revision: number, after: readonl
     const before = cs.before;
     const recorded = before !== undefined && [...cs.elements.map((el) => el.id), ...(cs.removedIds ?? [])].every((id) => id in before);
     if (!recorded) throw new ForkHistoryError(`Version ${cs.revision} was saved by an older release that didn't record what it replaced, so a branch can't start before it. Pick version ${cs.revision} or newer.`);
+    if (cs.settings !== undefined && cs.beforeSettings === undefined) {
+      throw new ForkHistoryError(`Version ${cs.revision} changed model settings without recording the previous settings, so a branch can't start before it. Pick version ${cs.revision} or newer.`);
+    }
   }
   return steps;
 }

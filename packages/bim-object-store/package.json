@@ -1,0 +1,26 @@
+{
+  "name": "@permitzip/bim-object-store",
+  "version": "0.2.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-object-store"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "description": "Where a host keeps stored files (sets, exports, images, underlays): one small ObjectStore interface (.), its keys (./object-key), results and errors (./result, ./errors), an in-memory store (./memory), a scoped view (./scoped) and a disk store (./disk, Node only). Bucket backends plug in behind the same interface. No dependencies. Must not import any host app's code.",
+  "exports": {
+    ".": "./src/object-store.ts",
+    "./*": "./src/*.ts"
+  },
+  "files": [
+    "src",
+    "LICENSE"
+  ],
+  "scripts": {
+    "type-check": "tsc -p ../tsconfig.bim.json"
+  }
+}

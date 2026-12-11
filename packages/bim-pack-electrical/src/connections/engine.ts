@@ -77,11 +77,24 @@ export function vaPerAmp(s: VoltageSystem): number {
   return s.phases === 3 ? Math.sqrt(3) * s.lineToLine : s.lineToLine;
 }
 
+/** Effective pole count of a branch or pass-through circuit link. */
+export function effectiveBranchPoles(
+  link: Pick<LinkLoad, "positions"> & { readonly phases?: readonly number[]; readonly poles?: number },
+): number {
+  if (link.positions.length > 0) return link.positions.length;
+  if (link.poles !== undefined && link.poles > 0) return link.poles;
+  if (link.phases && link.phases.length > 0) return link.phases.length;
+  return 1;
+}
+
 /** The current a branch circuit's breaker is sized for: its connected load, continuous loads at 125%, at the circuit's voltage. */
-export function branchSizingA(link: Pick<LinkLoad, "inventory" | "positions">, system: VoltageSystem): number {
+export function branchSizingA(
+  link: Pick<LinkLoad, "inventory" | "positions"> & { readonly phases?: readonly number[]; readonly poles?: number },
+  system: VoltageSystem,
+): number {
   let sizingVa = 0;
   for (const b of link.inventory.buckets.values()) sizingVa += b.continuous ? b.va * 1.25 : b.va;
-  return sizingVa / circuitVaPerAmp(system, Math.max(1, link.positions.length));
+  return sizingVa / circuitVaPerAmp(system, effectiveBranchPoles(link));
 }
 
 /** One phase's current from the VA on it: over line-to-neutral, else (delta) over V/√3. */
@@ -227,9 +240,15 @@ export class ElectricalLoadEngine {
     const parts: Inventory[] = [];
     const refusals: Array<{ elementId: ElementId; message: string }> = [];
     let typicalMax = 1;
-    const first = link.members[0];
-    const firstPart = first ? elements[first.elementId] : undefined;
-    const poles = first && firstPart?.kind === "part" ? (electricalConnectorOf(elements, firstPart, first.connector)?.poles ?? 1) : 1;
+    let maxMemberPoles = 0;
+    for (const m of link.members) {
+      const member = elements[m.elementId];
+      if (member?.kind === "part") {
+        const mp = electricalConnectorOf(elements, member, m.connector)?.poles ?? 1;
+        if (mp > maxMemberPoles) maxMemberPoles = mp;
+      }
+    }
+    const poles = link.source.positions.length > 0 ? link.source.positions.length : Math.max(1, maxMemberPoles);
     const phases = phasesOf(link, info.system, poles);
     for (const m of link.members) {
       const member = elements[m.elementId];
@@ -460,6 +479,56 @@ interface Supply {
   readonly supply: SupplyFrom;
 }
 
+export interface EffectiveOcpd {
+  readonly ratingA: number;
+  readonly deviceKind: "breaker" | "fuses";
+  readonly label: string;
+  readonly elementIds: readonly ElementId[];
+}
+
+/**
+ * Resolve the actual overcurrent protective device governing `link` leaving `nodePart`:
+ * - `branch_ocpd` (panelboard / switchboard): the outgoing link's `ratingA` breaker
+ * - `integral_ocpd` (fused disconnect): its `mainA` fuses (falling back to `link.ratingA` only when `mainA === null`)
+ * - `passthrough` (non-fused disconnect, ATS, tap box, meter, etc.): walk upstream via `supplyOf`
+ *   until reaching an `integral_ocpd` or `branch_ocpd`. Never treats a non-fused switch rating as OCPD.
+ */
+export function effectiveOcpdFor(
+  elements: Elements,
+  nodePart: PartInstance,
+  nodeInfo: DistributionInfo,
+  link: Pick<LinkLoad, "linkId" | "name" | "ratingA">,
+): EffectiveOcpd | null {
+  if (nodeInfo.ocpdRole === "branch_ocpd") {
+    if (link.ratingA === null) return null;
+    return { ratingA: link.ratingA, deviceKind: "breaker", label: link.name, elementIds: [link.linkId] };
+  }
+  if (nodeInfo.ocpdRole === "integral_ocpd") {
+    const ratingA = nodeInfo.mainA ?? link.ratingA;
+    if (ratingA === null) return null;
+    return { ratingA, deviceKind: "fuses", label: nodeInfo.name, elementIds: [nodePart.id, link.linkId] };
+  }
+  const seen = new Set<ElementId>([nodePart.id]);
+  let curPart = nodePart;
+  let curInfo = nodeInfo;
+  while (true) {
+    const up = supplyOf(elements, curPart, curInfo);
+    if (!up || seen.has(up.source.id)) return null;
+    seen.add(up.source.id);
+    const upInfo = up.sourceInfo;
+    if (upInfo.ocpdRole === "integral_ocpd") {
+      const ratingA = upInfo.mainA ?? up.supply.ratingA;
+      if (ratingA !== null) return { ratingA, deviceKind: "fuses", label: upInfo.name, elementIds: [up.source.id, up.link.id] };
+    }
+    if (upInfo.ocpdRole === "branch_ocpd") {
+      if (up.supply.ratingA !== null) return { ratingA: up.supply.ratingA, deviceKind: "breaker", label: up.supply.name, elementIds: [up.link.id] };
+      return null;
+    }
+    curPart = up.source;
+    curInfo = upInfo;
+  }
+}
+
 function supplyOf(elements: Elements, part: PartInstance, info: DistributionInfo): Supply | null {
   const link = info.input ? linkServing(elements, part.id, info.input) : null;
   const source = link ? elements[link.source.elementId] : undefined;
@@ -469,7 +538,14 @@ function supplyOf(elements: Elements, part: PartInstance, info: DistributionInfo
   const e = link.electrical;
   const built = linkConstruction(elements, link);
   const poles = link.source.positions.length;
-  const device = e?.ratingA !== undefined ? ` via ${e.ratingA} A ${poles > 0 ? `${poles}-pole ` : ""}breaker` : "";
+  const device =
+    sourceInfo.ocpdRole === "integral_ocpd"
+      ? (sourceInfo.mainA ?? e?.ratingA) !== null && (sourceInfo.mainA ?? e?.ratingA) !== undefined
+        ? ` via ${sourceInfo.mainA ?? e?.ratingA} A fuses`
+        : ""
+      : sourceInfo.ocpdRole === "branch_ocpd" && e?.ratingA !== undefined
+        ? ` via ${e.ratingA} A ${poles > 0 ? `${poles}-pole ` : ""}breaker`
+        : "";
   const text = `${sourceInfo.name}${device}${e?.feederType ? ` (${e.feederType})` : ""}`;
   return {
     link,
@@ -524,8 +600,23 @@ function findingsOf(elements: Elements, part: PartInstance, info: DistributionIn
     out.push({ kind: "overloaded", severity: "error", message: `${info.name} is overloaded: it needs ${amps(capacity.loadA)} (the calculated load with continuous loads at 125%) and can carry ${amps(capacity.limitedBy.amps)}, limited by ${capacity.limitedBy.description}`, elementIds: [part.id] });
   }
   for (const l of loads.links) {
-    if (l.role !== "branch" || l.ratingA === null || l.inventory.va === 0) continue;
+    if (l.role !== "branch" || l.inventory.va === 0) continue;
     const a = branchSizingA(l, info.system);
+    if (info.ocpdRole === "passthrough") {
+      // Non-fused pass-through device: capacityOf already checks busA; only flag if link carries an explicit switch rating below the load.
+      if (l.ratingA !== null && a > l.ratingA + 1e-9) {
+        out.push({ kind: "circuit_overloaded", severity: "warning", message: `${l.name}${l.description ? ` (${l.description})` : ""} needs ${a.toFixed(1)} A with continuous loads at 125%, on a ${amps(l.ratingA)} switch`, elementIds: [l.linkId] });
+      }
+      continue;
+    }
+    if (info.ocpdRole === "integral_ocpd") {
+      const fuseA = info.mainA ?? l.ratingA;
+      if (fuseA !== null && a > fuseA + 1e-9) {
+        out.push({ kind: "circuit_overloaded", severity: "warning", message: `${l.name}${l.description ? ` (${l.description})` : ""} needs ${a.toFixed(1)} A with continuous loads at 125%, on ${amps(fuseA)} fuses`, elementIds: [part.id, l.linkId] });
+      }
+      continue;
+    }
+    if (l.ratingA === null) continue;
     if (a > l.ratingA + 1e-9) out.push({ kind: "circuit_overloaded", severity: "warning", message: `${l.name}${l.description ? ` (${l.description})` : ""} needs ${a.toFixed(1)} A with continuous loads at 125%, on a ${amps(l.ratingA)} breaker`, elementIds: [l.linkId] });
   }
   const unbalance = loads.inventory.va > 0 ? phaseUnbalance(perPhase) : null;
@@ -553,15 +644,22 @@ function findingsOf(elements: Elements, part: PartInstance, info: DistributionIn
     out.push({ kind: "fed_from_text_mismatch", severity: "warning", message: `${info.name}'s typed Fed from says "${typed.typed}", but its feeder comes from ${typed.linkedSourceName}; schedules print ${typed.linkedSourceName}. Clear the typed text or re-feed ${info.name}`, elementIds: [part.id, typed.linkedSourceId] });
   }
   for (const l of loads.links) {
-    if (l.role !== "branch" || l.members.length !== 1 || l.ratingA === null) continue;
+    if (l.role !== "branch" || l.members.length !== 1) continue;
     const m = l.members[0];
     const member = m ? elements[m.elementId] : undefined;
     if (!m || member?.kind !== "part") continue;
     const plate = equipmentNameplate(elements, member);
-    if (plate.mocpA !== null && l.ratingA > plate.mocpA + 1e-9) {
-      out.push({ kind: "equipment_protection", severity: "error", message: `${l.name}: ${m.name}'s ${amps(l.ratingA)} breaker is above its ${amps(plate.mocpA)} maximum overcurrent protection (nameplate); use ${amps(plate.mocpA)} or less`, elementIds: [l.linkId, member.id] });
-    } else if (plate.mcaA !== null && l.ratingA + 1e-9 < plate.mcaA) {
-      out.push({ kind: "equipment_protection", severity: "warning", message: `${l.name}: ${m.name}'s minimum circuit ampacity is ${amps(plate.mcaA)}, more than its ${amps(l.ratingA)} breaker; the breaker would trip under normal load`, elementIds: [l.linkId, member.id] });
+    const ocpd = effectiveOcpdFor(elements, part, info, l);
+    if (ocpd !== null) {
+      const ids = [...new Set<ElementId>([...ocpd.elementIds, l.linkId, member.id])];
+      if (plate.mocpA !== null && ocpd.ratingA > plate.mocpA + 1e-9) {
+        out.push({ kind: "equipment_protection", severity: "error", message: `${ocpd.label}: ${m.name}'s ${amps(ocpd.ratingA)} ${ocpd.deviceKind} is above its ${amps(plate.mocpA)} maximum overcurrent protection (nameplate); use ${amps(plate.mocpA)} or less`, elementIds: ids });
+      } else if (plate.mcaA !== null && ocpd.ratingA + 1e-9 < plate.mcaA) {
+        out.push({ kind: "equipment_protection", severity: "warning", message: `${ocpd.label}: ${m.name}'s minimum circuit ampacity is ${amps(plate.mcaA)}, more than its ${amps(ocpd.ratingA)} ${ocpd.deviceKind}; the ${ocpd.deviceKind === "fuses" ? "fuses would blow" : "breaker would trip"} under normal load`, elementIds: ids });
+      }
+    }
+    if (info.kind === "disconnect" && info.busA !== null && plate.mcaA !== null && info.busA + 1e-9 < plate.mcaA) {
+      out.push({ kind: "equipment_protection", severity: "warning", message: `${info.name}: ${m.name}'s minimum circuit ampacity is ${amps(plate.mcaA)}, more than its ${amps(info.busA)} switch rating; switch rating is below MCA`, elementIds: [part.id, l.linkId, member.id] });
     }
   }
   const unloaded = loads.links.flatMap((l) => l.members.filter((m) => m.va <= 0 && !m.demolished).map((m) => ({ m, l })));

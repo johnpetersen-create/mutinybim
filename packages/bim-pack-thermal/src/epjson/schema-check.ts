@@ -330,7 +330,8 @@ export function validateEpJsonDocument(doc: Record<string, unknown>): EpJsonVali
   }
 
   const constructions = classMap(doc, "Construction") ?? {};
-  const constructionNames = new Set<string>(Object.keys(constructions));
+  const airBoundaryConstructions = classMap(doc, "Construction:AirBoundary") ?? {};
+  const constructionNames = new Set<string>([...Object.keys(constructions), ...Object.keys(airBoundaryConstructions)]);
 
   // 6. Construction -> Material referential integrity
   for (const [name, c] of Object.entries(constructions)) {

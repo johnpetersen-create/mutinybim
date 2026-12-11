@@ -315,6 +315,7 @@ export const buildingEnvelopeSummaryCalc = defineCalc({
       detail: {
         assemblies: report.assemblies,
         byOrientation: report.byOrientation,
+        surfaces: report.surfaces,
         totals: report.totals,
         spaceAssumptions: report.spaceAssumptions,
         simulationBasis: report.simulationBasis,

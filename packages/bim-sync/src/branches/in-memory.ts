@@ -205,6 +205,7 @@ export class InMemoryBranchHost {
       store: registry,
       line: (id) => hostOf().line(id),
       ...(opts.acts ? { acts: opts.acts } : {}),
+      upgradePolicy: async (targetLineageId) => (await hostOf().servedLineage(targetLineageId)).sequencer.upgradePolicy(),
       lander: async (targetLineageId, actor, fromLineageId) => {
         const host = hostOf();
         const target = await host.servedLineage(targetLineageId);
@@ -376,6 +377,7 @@ export class InMemoryBranchHost {
             branchHeadModel,
             mainHistory: parentHistory,
             branchHistory: ownHistory,
+            upgradePolicy: sequencer.upgradePolicy(),
             ...(resolutions && resolutions.length > 0 ? { resolutions } : {}),
             actor: {
               id: who.actorId,

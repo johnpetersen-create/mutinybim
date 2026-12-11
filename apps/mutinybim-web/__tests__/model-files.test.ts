@@ -8,7 +8,8 @@
  * start, and deleting a model deletes its files.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -23,6 +24,10 @@ import type { WebConfig } from "../src/config";
 import { openDb, type WebStore } from "../src/db";
 import { openSupabaseStore } from "../src/db-supabase";
 import { createModelFileStore } from "../src/model-file-store";
+import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
+import { ok, valueOrThrow } from "@permitzip/bim-object-store/result";
+import { readAll } from "@permitzip/bim-object-store/streams";
+import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
 import { downloadName, fileGroups, fileKindHint, fileKindLabel, formatBytes, modelFileId, type ModelFile, type NewModelFile } from "../src/model-files";
 import { migrateSqliteToSupabase } from "../src/migrate-sqlite";
 import type { Fetch } from "../src/oauth";
@@ -33,6 +38,8 @@ let base = "";
 const REDIRECT = "https://assistant.example/oauth/callback";
 const SETS_FAMILY = toolFamily("bim_print_set_pdf") ?? "";
 const BUILDING = `projects/${HOSTED_PROJECT_ID}/building-model`;
+/** A model file store's disk folder, linked as the app links it. */
+const onDisk = (root: string) => ({ store: diskObjectStore(root), localFileUrl: (key: string) => valueOrThrow(diskFileUrl(root, key)) });
 
 async function start(): Promise<App> {
   const config = (port: number): WebConfig => ({ port, host: "127.0.0.1", origin: `http://127.0.0.1:${port}`, dataDir, modelLimit: 5, signupOpen: true, providers: [], quote: null, secure: false });
@@ -181,6 +188,9 @@ test("a set an assistant prints and issues is on the model's Files page, and dow
   // The links the tools hand back are this app's own, not paths on the server's disk.
   expect(printed.download_url).toMatch(new RegExp(`^${base}/files/f-[0-9a-f]{32}$`));
   expect(issued.download_url).toMatch(new RegExp(`^${base}/files/f-[0-9a-f]{32}$`));
+  // An issue's manifest has no row to download through; it is linked where it is stored, as before.
+  expect(issued.manifest_url).toMatch(/^file:\/\/.*\/manifest\.json$/);
+  expect(JSON.parse(await readFile(fileURLToPath(String(issued.manifest_url)), "utf8"))).toEqual(expect.any(Object));
 
   const saved = rows("SELECT kind, name, revision, sha256, size_bytes, content_type, created_by FROM model_files WHERE model_id = ? ORDER BY kind", modelId);
   expect(saved).toEqual([
@@ -289,7 +299,7 @@ test("sets stored before the table existed are listed once at start, for the mod
   await again.settled();
   expect(rows("SELECT count(*) AS n FROM model_files")).toEqual([{ n: 4 }]);
   await rm(path.join(dataDir, "assistant-files", ".model-files-backfilled-v1"));
-  const store = createModelFileStore({ root: path.join(dataDir, "assistant-files"), files: again.db.files, origin: base });
+  const store = createModelFileStore({ ...onDisk(path.join(dataDir, "assistant-files")), files: again.db.files, origin: base });
   expect(await store.backfill()).toEqual({ found: 8, saved: 1, failed: 0 });
   expect(await store.backfill()).toBe("done_before");
 });
@@ -322,6 +332,13 @@ test("deleting a model deletes its files' rows and contents and leaves another m
   expect((await get(`/files/${modelFileId(keptPrint)}`, owner)).status).toBe(200);
   expect((await get(`/files/${modelFileId(keptIssue)}`, owner)).status).toBe(200);
 
+  // A file the disk refuses to read is a 503 that says to try again, not a crash or a missing file.
+  await chmod(path.join(files, keptIssue), 0o000);
+  const refused = await get(`/files/${modelFileId(keptIssue)}`, owner);
+  expect(refused.status).toBe(503);
+  expect(await refused.text()).toContain("answering right now. Try the download again in a minute.");
+  await chmod(path.join(files, keptIssue), 0o644);
+
   // A listed file whose contents went missing says so instead of failing.
   await rm(path.join(files, keptPrint));
   const gone = await get(`/files/${modelFileId(keptPrint)}`, owner);
@@ -334,7 +351,7 @@ describe("the hosted set store", () => {
     const db = openDb(path.join(dataDir, "accounts.sqlite"));
     await db.createUser({ id: "alex", email: "alex@example.test", displayName: "Alex", passwordHash: null });
     await db.createModel({ id: "m-plantroom", ownerId: "alex", name: "Plant room" });
-    const files = createModelFileStore({ root: path.join(dataDir, "assistant-files"), files: db.files, origin: "https://app.example.test" });
+    const files = createModelFileStore({ ...onDisk(path.join(dataDir, "assistant-files")), files: db.files, origin: "https://app.example.test" });
     return { db, files, sets: files.setFilesFor("alex")({} as never, HOSTED_PROJECT_ID) };
   }
 
@@ -362,9 +379,39 @@ describe("the hosted set store", () => {
       expect(await sets.list(`${BUILDING}/sets/m-plantroom/prints`, 10)).toHaveLength(2);
       expect(new TextDecoder().decode((await sets.read(`${stem}.pdf`)) ?? new Uint8Array())).toContain("a print");
       expect(await sets.fileInProject({ storagePath: `${stem}.pdf`, name: "x", sizeBytes: 1, sha256: "x", userId: "alex" })).toMatchObject({ status: "not_filed" });
-      expect(await files.open({ storage_key: `alex/sets/${stem}.pdf` })).toEqual({ path: path.join(dataDir, "assistant-files", "alex", "sets", `${stem}.pdf`), sizeBytes: bytes.byteLength });
-      expect(await files.open({ storage_key: "../accounts.sqlite" })).toBeNull();
-      expect(await files.open({ storage_key: "alex/sets/nothing.pdf" })).toBeNull();
+      const opened = valueOrThrow(await files.open({ storage_key: `alex/sets/${stem}.pdf` }));
+      expect(opened?.info.sizeBytes).toBe(bytes.byteLength);
+      expect(opened ? Buffer.from(await readAll(opened.body)).equals(Buffer.from(bytes)) : false).toBe(true);
+      expect(await files.open({ storage_key: "../accounts.sqlite" })).toEqual(ok(null));
+      expect(await files.open({ storage_key: "alex/sets/nothing.pdf" })).toEqual(ok(null));
+    } finally { await db.close(); }
+  });
+
+  test("runs on any object store: records, reads, backfills and removes without a disk folder", async () => {
+    const db = openDb(path.join(dataDir, "accounts.sqlite"));
+    try {
+      await db.createUser({ id: "alex", email: "alex@example.test", displayName: "Alex", passwordHash: null });
+      await db.createModel({ id: "m-plantroom", ownerId: "alex", name: "Plant room" });
+      const objects = memoryObjectStore();
+      const files = createModelFileStore({ store: objects, localFileUrl: (key) => `memory:${key}`, files: db.files, origin: "https://app.example.test" });
+      // SAFETY: the hosted set store never reads the tool call's context; the other tests here pass it the same way.
+      const sets = files.setFilesFor("alex")({} as never, HOSTED_PROJECT_ID);
+      const stem = `${BUILDING}/sets/m-plantroom/prints/2026-11-30T10-00-00-000Z-rev2-abc`;
+      const bytes = pdf("a print in memory");
+      await sets.put(`${stem}.pdf`, bytes, "application/pdf");
+      await sets.put(`${stem}.json`, new TextEncoder().encode(JSON.stringify({ kind: "set_print", modelId: "m-plantroom", modelRevision: 2, pdfFile: `${stem}.pdf`,
+        pdfSha256: sha(bytes), sheets: [{ number: "M-101", title: "Plant room" }], printedBy: "alex", printedByName: "Alex's assistant", printedAt: "2026-11-30T10:00:00.000Z" })), "application/json");
+      const [row] = await db.files.of("m-plantroom");
+      expect(row).toMatchObject({ kind: "printed_set", storage_key: `alex/sets/${stem}.pdf`, sha256: sha(bytes) });
+      if (!row) throw new Error("no row");
+      expect((await files.describe([row])).get(row.id)).toEqual({ sheets: [{ number: "M-101", title: "Plant room", revision: null }], madeWith: "Alex's assistant" });
+      const opened = valueOrThrow(await files.open(row));
+      expect(opened ? sha(await readAll(opened.body)) : null).toBe(sha(bytes));
+      expect(await files.backfill()).toEqual({ found: 1, saved: 0, failed: 0 });
+      expect(await files.backfill()).toBe("done_before");
+      await files.removeStored("m-plantroom", [row]);
+      expect(await files.open(row)).toEqual(ok(null));
+      expect(await objects.list(`alex/sets/${BUILDING}/sets`)).toEqual(ok({ objects: [], folders: [] }));
     } finally { await db.close(); }
   });
 
@@ -460,7 +507,7 @@ test("the base model file store refuses private-copy exports and drawing PDFs be
   const person = userId("copy-file-author@example.com");
   const root = path.join(dataDir, "copy-file-store");
   const sources: string[] = [];
-  const store = createModelFileStore({ root, files: running.db.files, origin: base, canPublishFrom: async (source) => {
+  const store = createModelFileStore({ ...onDisk(root), files: running.db.files, origin: base, canPublishFrom: async (source) => {
     sources.push(source);
     return source === modelId;
   } });
@@ -485,7 +532,7 @@ test("3D exports saved via saveExport appear in model files and download exact b
   const modelId = await makeModel(cookie, "Export Shop", "sample");
   const userId = String(rows("SELECT id FROM users WHERE email = ?", "exporter@example.com")[0]?.id ?? "");
   const db = openDb(path.join(dataDir, "accounts.sqlite"));
-  const store = createModelFileStore({ root: path.join(dataDir, "assistant-files"), files: db.files, origin: base });
+  const store = createModelFileStore({ ...onDisk(path.join(dataDir, "assistant-files")), files: db.files, origin: base });
   const glbBytes = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]);
   const sha256 = createHash("sha256").update(glbBytes).digest("hex");
   const saved = await store.saveExport({
@@ -524,7 +571,7 @@ test("withdrawing a live-model share denies an existing issued PDF link without 
   const modelId = await makeModel(owner, "Sample Coordination Building");
   const bytes = pdf("approved coordination sheet");
   const person = userId(ownerEmail);
-  const store = createModelFileStore({ root: path.join(dataDir, "assistant-files"), files: running.db.files, origin: base });
+  const store = createModelFileStore({ ...onDisk(path.join(dataDir, "assistant-files")), files: running.db.files, origin: base });
   const sets = store.setFilesFor(person)({} as never, HOSTED_PROJECT_ID);
   const issueId = "11111111-2222-4333-8444-555555555555";
   const pdfFile = `${BUILDING}/issues/${issueId}/set.pdf`;

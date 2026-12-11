@@ -15,20 +15,22 @@ const LOADING = 'The model is still loading.'
 /** The Mechanical tab's actions from what the surface offers every add-on (Connect › To duct and Analyze › Size ducts come from `useAirPlans`). */
 export function mechanicalRibbonFrom(s: Pick<WorkflowServices, 'model' | 'editBlocked' | 'modelToolsOff' | 'routeAs' | 'choosePlace' | 'openDiagram' | 'notify' | 'serverFeatures'>, plans: { readonly connectToDuct: MechanicalAction; readonly sizeDucts: MechanicalAction } = { connectToDuct: { run: () => undefined, blocked: LOADING }, sizeDucts: { run: () => undefined, blocked: LOADING } }): MechanicalRibbon {
   const toolsBlocked = s.model ? (s.modelToolsOff ? 'Route duct and place equipment in a plan or the 3D model: open one from the Views and sheets panel.' : s.editBlocked) : LOADING
-  const kind = AIR_SCHEMATIC_KIND
   const features = s.serverFeatures
+  const diagramAction = (kind: string): MechanicalAction => ({
+    run: () => {
+      const refusal = s.openDiagram(kind)
+      if (refusal) s.notify(refusal, 'error')
+    },
+    blocked: s.model ? diagramKindStoreRefusal(kind, (feature) => features === undefined || features.includes(feature)) : LOADING,
+  })
   return {
     routeDuct: { run: () => s.routeAs('duct'), blocked: toolsBlocked },
     placeEquipment: { run: s.choosePlace, blocked: toolsBlocked },
     connectToDuct: plans.connectToDuct,
     sizeDucts: plans.sizeDucts,
-    airSchematic: {
-      run: () => {
-        const refusal = s.openDiagram(kind)
-        if (refusal) s.notify(refusal, 'error')
-      },
-      blocked: s.model ? diagramKindStoreRefusal(kind, (feature) => features === undefined || features.includes(feature)) : LOADING,
-    },
+    airSchematic: diagramAction(AIR_SCHEMATIC_KIND),
+    hydronicSchematic: diagramAction('hydronic_schematic'),
+    hvacSystemSchematic: diagramAction('hvac_system_schematic'),
   }
 }
 

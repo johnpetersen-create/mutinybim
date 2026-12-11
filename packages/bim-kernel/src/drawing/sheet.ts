@@ -420,6 +420,7 @@ export function buildSheetScene(model: ModelState, def: SheetDefinition): SheetS
               ...(style?.italic ? { italic: true } : {}),
               ...(style?.fontFamily ? { fontFamily: style.fontFamily } : {}),
               ...(style?.color ? { color: style.color } : {}),
+              ...(style?.rotationDeg ? { rotate: -style.rotationDeg } : {}),
             }),
           null,
           "medium",

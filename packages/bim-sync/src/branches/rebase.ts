@@ -4,10 +4,14 @@ import {
   branchAcceptsEdits,
   branchClosedMessage,
   ForkHistoryError,
+  MODEL_SETTINGS_MERGE_ID,
   planCommit,
   resolveThreeWayMerge,
+  settingsAt,
   stateAt,
   threeWayMerge,
+  threeWayMergeSettings,
+  withUpgradePolicy,
   type Actor,
   type BimElement,
   type BranchRef,
@@ -15,11 +19,16 @@ import {
   type ElementId,
   type MergeConflict,
   type MergeResolution,
+  type ModelSettings,
   type ModelState,
+  type UpgradePolicy,
 } from "@permitzip/bim-kernel";
 import { netConnectionChanges } from "@permitzip/bim-kernel/lineages";
+import { peerHas, serverProtocol } from "../protocol-version";
 import type { HistoryReader } from "./history";
 import { BranchRefusal } from "./registry";
+
+const defaultServerUpgradePolicy: UpgradePolicy = (feature) => peerHas(serverProtocol(), feature);
 
 /**
  * Host-independent branch rebase engine: pulls the parent's (Main's) latest
@@ -46,6 +55,8 @@ export interface ComputeBranchRebaseInput {
   readonly actor: Actor;
   /** Optional explicit per-element or per-field conflict resolutions (`ours` = Main, `theirs` = branch). */
   readonly resolutions?: readonly MergeResolution[];
+  /** Peer-read policy for gated schema features (defaults to this server's advertised protocol). */
+  readonly upgradePolicy?: UpgradePolicy;
   readonly now?: () => string;
 }
 
@@ -158,9 +169,34 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
       ? resolveThreeWayMerge(readBase, readMain, readBranch, onBranch, onMain, input.resolutions, connChanges)
       : threeWayMerge(readBase, readMain, readBranch, onBranch, onMain, connChanges);
 
-  const autoMergedIds = merged.autoMerged ?? [];
+  let baseSettings: ModelSettings;
+  try {
+    baseSettings = settingsAt(mainHeadModel, oldBase, mainChanges);
+  } catch (err) {
+    if (!(err instanceof ForkHistoryError)) throw err;
+    if (mainHistory.settingsAt) {
+      baseSettings = await mainHistory.settingsAt(oldBase);
+    } else {
+      const firstBranchSettings = branchChanges.find((cs) => cs.beforeSettings !== undefined)?.beforeSettings;
+      baseSettings = firstBranchSettings ?? mainHeadModel.settings;
+    }
+  }
+  const branchSettings: ModelSettings =
+    branchHeadModel?.settings ??
+    [...branchChanges].reverse().find((cs) => cs.settings !== undefined)?.settings ??
+    baseSettings;
+  const settingsMerged = threeWayMergeSettings(baseSettings, mainHeadModel.settings, branchSettings, input.resolutions);
 
-  if (merged.conflicts.length > 0) {
+  const autoMergedIds: ElementId[] = [
+    ...(merged.autoMerged ?? []),
+    ...(settingsMerged.autoMergedKeys.length > 0 ? [MODEL_SETTINGS_MERGE_ID] : []),
+  ];
+  const allConflicts: MergeConflict[] = [
+    ...merged.conflicts,
+    ...(settingsMerged.conflict ? [settingsMerged.conflict] : []),
+  ];
+
+  if (allConflicts.length > 0) {
     return {
       status: "conflict",
       previousBaseRevision: oldBase,
@@ -168,19 +204,17 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
       branchHead,
       mainHead,
       autoMergedIds,
-      conflicts: merged.conflicts,
-      message: `Cannot rebase "${branch.name}" onto Main Rev ${mainHead}: ${merged.conflicts.length} conflict${merged.conflicts.length === 1 ? "" : "s"} found. Nothing was changed.`,
+      conflicts: allConflicts,
+      message: `Cannot rebase "${branch.name}" onto Main Rev ${mainHead}: ${allConflicts.length} conflict${allConflicts.length === 1 ? "" : "s"} found. Nothing was changed.`,
     };
   }
 
-  const branchSettings = [...branchChanges].reverse().find((cs) => cs.settings !== undefined)?.settings;
-  const mainChangedSettings = mainChanges.some((cs) => cs.settings !== undefined);
   const baseBranch = asBranchState(mainHeadModel, branch.modelId);
-  const rebasedFork: ModelState =
-    branchSettings && !mainChangedSettings ? { ...baseBranch, settings: branchSettings } : baseBranch;
-
   const hasWrites =
-    merged.writes.length > 0 || merged.addConnections.length > 0 || merged.removeConnections.length > 0;
+    merged.writes.length > 0 ||
+    merged.addConnections.length > 0 ||
+    merged.removeConnections.length > 0 ||
+    settingsMerged.nextSettings !== null;
 
   if (!hasWrites) {
     return {
@@ -189,7 +223,7 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
       baseRevision: mainHead,
       branchHead: mainHead,
       mainHead,
-      model: rebasedFork,
+      model: baseBranch,
       ownChangeset: null,
       autoMergedIds,
       conflicts: [],
@@ -197,23 +231,33 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     };
   }
 
-  const decision = planCommit(
-    rebasedFork,
-    [],
-    {
-      idempotencyKey: `rebase-${branch.branchId}-${oldBase}-to-${mainHead}-${globalThis.crypto.randomUUID()}`.slice(0, 128),
-      baseRevision: mainHead,
-      actor,
-      command: {
-        type: "merge_branch_part",
-        branchModelId: branch.modelId,
-        discipline: "rebase",
-        label: `Rebase "${branch.name}" onto Main Rev ${mainHead}`.slice(0, 160),
+  const policy = input.upgradePolicy ?? defaultServerUpgradePolicy;
+  const decision = withUpgradePolicy(policy, () =>
+    planCommit(
+      baseBranch,
+      [],
+      {
+        idempotencyKey: `rebase-${branch.branchId}-${oldBase}-to-${mainHead}-${globalThis.crypto.randomUUID()}`.slice(0, 128),
+        baseRevision: mainHead,
+        actor,
+        command: {
+          type: "merge_branch_part",
+          branchModelId: branch.modelId,
+          discipline: "rebase",
+          label: `Rebase "${branch.name}" onto Main Rev ${mainHead}`.slice(0, 160),
+        },
       },
-    },
-    now,
-    [],
-    { mergeLanding: { writes: merged.writes, add: merged.addConnections, remove: merged.removeConnections } },
+      now,
+      [],
+      {
+        mergeLanding: {
+          writes: merged.writes,
+          add: merged.addConnections,
+          remove: merged.removeConnections,
+          ...(settingsMerged.nextSettings ? { settings: settingsMerged.nextSettings } : {}),
+        },
+      },
+    ),
   );
 
   if (!decision.ok) {
@@ -233,9 +277,20 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
   const ownChangeset: Changeset = {
     ...decision.changeset,
     rebased: true,
-    ...(branchSettings && !mainChangedSettings ? { settings: branchSettings, beforeSettings: baseBranch.settings } : {}),
   };
   const autoPart = autoMergedIds.length > 0 ? `, ${autoMergedIds.length} auto-merged` : "";
+  const settingsPart =
+    settingsMerged.nextSettings !== null
+      ? merged.writes.length > 0
+        ? " + model settings"
+        : "model settings"
+      : "";
+  const replayDesc =
+    merged.writes.length > 0
+      ? `${merged.writes.length} record${merged.writes.length === 1 ? "" : "s"}${settingsPart} replayed`
+      : settingsPart
+        ? `${settingsPart} replayed`
+        : "0 records replayed";
   return {
     status: "rebased",
     previousBaseRevision: oldBase,
@@ -246,6 +301,6 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     ownChangeset,
     autoMergedIds,
     conflicts: [],
-    message: `Rebased "${branch.name}" onto Main Rev ${mainHead} (from Rev ${oldBase}; ${merged.writes.length} record${merged.writes.length === 1 ? "" : "s"} replayed${autoPart}).`,
+    message: `Rebased "${branch.name}" onto Main Rev ${mainHead} (from Rev ${oldBase}; ${replayDesc}${autoPart}).`,
   };
 }

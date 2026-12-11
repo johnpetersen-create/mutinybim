@@ -6,7 +6,13 @@
  * A merge is never a change order and never carries a cost: a part lands on
  * Main as ordinary revisions attributed to the person who pressed Merge.
  */
-import type { BimElement, Connection, ElementId } from "../types";
+import { asElementId, type BimElement, type Connection, type ElementId, type ModelSettings } from "../types";
+
+/** Synthetic element id representing `ModelState.settings` in merge parts, conflicts, and resolutions. */
+export const MODEL_SETTINGS_MERGE_ID: ElementId = asElementId("__model_settings__");
+
+/** Discipline key for governed `ModelState.settings` changes (routed to the project lead). */
+export const MODEL_SETTINGS_DISCIPLINE = "model_settings";
 
 /** One discipline's share of a merge, and the responsibilities that approve it. */
 export interface MergePart {
@@ -98,8 +104,33 @@ export interface PartVerdict {
   readonly words: string | null;
 }
 
+/** Outcome of a key-level three-way merge over `ModelSettings`. */
+export interface SettingsMergeResult {
+  /** Merged settings to write, or `null` when identical to `ours` (`main`). */
+  readonly nextSettings: ModelSettings | null;
+  readonly changedKeys: readonly string[];
+  readonly autoMergedKeys: readonly string[];
+  readonly alreadyOnMainKeys: readonly string[];
+  readonly conflict: MergeConflict | null;
+}
+
+/**
+ * One atomic landing unit on Main (Tarjan strongly-connected component):
+ * length 1 for acyclic parts; >1 when mutually dependent parts form a cycle
+ * and must commit together in a single Main revision.
+ */
+export interface LandingGroup {
+  readonly parts: readonly MergePart[];
+  /** Union of `elementIds` across `parts`, deduplicated in deterministic part order. */
+  readonly elementIds: readonly ElementId[];
+  /** Deduplicated disciplines in deterministic part order. */
+  readonly disciplines: readonly string[];
+}
+
 /** What a merge apply may land, and what waits. */
 export interface LandingPlan {
   readonly verdicts: readonly PartVerdict[];
   readonly landingElementIds: readonly ElementId[];
+  /** Atomic landing groups for landing parts, in dependency-first topological order. */
+  readonly landingGroups: readonly LandingGroup[];
 }

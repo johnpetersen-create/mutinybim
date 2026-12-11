@@ -163,6 +163,14 @@ export function fitRiserLayoutWidth(layout: PipingLayout, maxWidthMm: number): P
           const cx = Math.min(rightBound - widthMm / 2, Math.max(curMinX + widthMm / 2, mapX(item.center.x)));
           return { ...item, center: { x: Math.round(cx * 100) / 100, y: item.center.y }, widthMm };
         }
+        case "circle": {
+          const cx = Math.min(rightBound - item.radiusMm, Math.max(curMinX + item.radiusMm, mapX(item.center.x)));
+          return { ...item, center: { x: Math.round(cx * 100) / 100, y: item.center.y } };
+        }
+        case "arc": {
+          const cx = Math.min(rightBound - item.radiusMm, Math.max(curMinX + item.radiusMm, mapX(item.center.x)));
+          return { ...item, center: { x: Math.round(cx * 100) / 100, y: item.center.y } };
+        }
         case "text": {
           if (item.nodeId === "levels") {
             const widthMm = Math.round(Math.min(item.widthMm, Math.max(10, gutter - 2)) * 100) / 100;

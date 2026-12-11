@@ -38,6 +38,7 @@ export * from "./diagrams/plumbing-topology";
 export * from "./diagrams/piping-layout";
 export * from "./diagrams/isometric-layout";
 export * from "./diagrams/layout-rows";
+export * from "./diagrams/riser-bands";
 export * from "./fields/plumbing";
 export * from "./fields/gas";
 export { GAS_FIELD_PROVIDER, GAS_SERVES_RULE, gasIndex, gasOutletsServedBy, type GasIndex } from "./fields/providers/gas";

@@ -75,7 +75,7 @@ export function hunterChartData(chart: HunterChart, curves?: readonly string[]):
   };
 }
 
-/** The Hunter curve as a sheet chart kind (`registerChartKind`). Param `curves`: comma-separated curve ids; absent: all. */
+/** The Hunter curve as a sheet chart kind (contributed at `kernel.chart_kind`). Param `curves`: comma-separated curve ids; absent: all. */
 export const HUNTER_CHART_KIND: ChartKind = {
   id: "plumbing.hunter_curve",
   label: "Hunter curve (water demand)",
@@ -87,5 +87,10 @@ export const HUNTER_CHART_KIND: ChartKind = {
   },
 };
 
-/** Every chart kind bim-calc offers a host to register. */
+/**
+ * Every plumbing sheet chart kind. The add-on contributes them at
+ * `kernel.chart_kind`, so a chart figure draws its axes, curves and design
+ * points in every host that installs the add-on (the editor, print, the model
+ * server, scripts), not only where a host remembered `registerChartKind`.
+ */
 export const BIM_CALC_CHART_KINDS: readonly ChartKind[] = [HUNTER_CHART_KIND, FRICTION_LOSS_CHART_KIND];

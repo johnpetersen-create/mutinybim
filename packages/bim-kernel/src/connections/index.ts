@@ -18,3 +18,4 @@ export * from "./handoff";
 // Connector end types and integrity checks (round 9 J9).
 export * from "./end-types";
 export * from "./integrity";
+export * from "./open-ends";

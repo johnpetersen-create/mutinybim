@@ -13,6 +13,7 @@ import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext,
 import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
 import { closeLinks } from "./links";
+import { hostFinder } from "./host-from-shape";
 import { importElementId, importedAngledWalls, importedPartPortId, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
@@ -302,6 +303,30 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
   }
   chosen.sort((a, b) => (a.choice.rule.order ?? 10) - (b.choice.rule.order ?? 10));
+  // Doors and windows the file doesn't link to a wall are put in the one wall they sit inside; counted for the report.
+  const hostOf = hostFinder(chosen.flatMap((c) => (c.choice.rule.forKinds?.includes("wall") ? [c.product] : [])), levelFor, convertedRecord);
+  const hostedByShape = new Set<string>();
+  // The doors and windows in each wall, by the file's link or else by where they are: a wall written as pieces
+  // converts only when its gaps are these (`kernel.wall`). Read once, before any wall converts.
+  let inWall: Map<string, ImportProduct[]> | null = null;
+  const openingsIn = (w: ImportProduct): readonly ImportProduct[] => {
+    if (!inWall) {
+      const found = new Map<string, ImportProduct[]>();
+      for (const { product, choice } of chosen) {
+        if (!choice.rule.forKinds?.includes("opening")) continue;
+        const at = product.hostId ? null : hostOf(product);
+        const host = product.hostId ?? (at && ("wall" in at ? at.sourceId : at.linked));
+        if (host) found.set(host, [...(found.get(host) ?? []), product]);
+      }
+      inWall = found;
+    }
+    return inWall.get(w.sourceId) ?? [];
+  };
+  const hostFromShape = (p: ImportProduct) => {
+    const found = hostOf(p);
+    if ("wall" in found) hostedByShape.add(p.sourceId);
+    return found;
+  };
 
   for (const { product, choice } of chosen) {
     const { cls } = choice;
@@ -329,6 +354,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       saysClass: (p, recognisedAs) => saysClass(p, mappedValues(withPackParameters(registry), cls.id, p), cls.id, recognisedAs, registry),
       provenance: (p) => ({ ifcGlobalId: p.sourceId, source: source.id }),
       note,
+      hostFromShape,
+      openingsIn,
     };
     let result;
     try {
@@ -360,6 +387,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (!own && linkedRows) linkedEvidence(product, "its conversion did not create an editable element");
     line(landed.id, landed.id, landed.label).converted += 1;
   }
+  const inferred = [...hostedByShape].filter((id) => converted.has(id)).length;
+  if (inferred > 0) note(`${inferred === 1 ? "1 door or window" : `${inferred} doors or windows`}: the file doesn't say which wall ${inferred === 1 ? "it is" : "each is"} in, so it was put in the one wall it sits inside; check ${inferred === 1 ? "it" : "them"}`);
   joinRuns({ source, record: planned, replace, converted: convertedRecord, joinedTo, level: levelFor, note, toleranceMm: opts.model.settings.connectorToleranceMm });
 
   // A wall's end cut at an angle isn't kept on the wall: the model draws it again where the wall meets its neighbour.

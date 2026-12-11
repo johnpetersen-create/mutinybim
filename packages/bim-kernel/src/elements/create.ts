@@ -19,7 +19,7 @@ import { builtinRegistry } from "../registry/builtin";
 import { kindRowOf } from "../kinds/rows";
 import { currentSchemaVersion } from "../schema-version/registry";
 import { elementsOfKind } from "../store";
-import { asElementId, type BimElement, type Beam, type Column, type Component, type ElementId, type ElementTypeElement, type GridLine, type Level, type Opening, type ParamValue, type Partition, type Slab, type Vec2, type Wall } from "../types";
+import { MARK_MAX_LENGTH, asElementId, type BimElement, type Beam, type Column, type Component, type ElementId, type ElementTypeElement, type GridLine, type Level, type Opening, type ParamValue, type Partition, type Slab, type Vec2, type Wall } from "../types";
 import { ELEMENTS_CREATE_FEATURE } from "./create-feature";
 import { ELEMENT_TYPES_FEATURE, isCoreElement, peerReads, type CoreElement } from "./feature";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
@@ -157,7 +157,7 @@ export const createCommandSchemas = [
     typeId: idSchema.optional(),
     /** An opening's door or window. */
     openingType: z.string().trim().min(1).max(40).optional(),
-    mark: z.string().trim().max(40).optional(),
+    mark: z.string().trim().max(MARK_MAX_LENGTH).optional(),
     values: valuesSchema.optional(),
     size: sizeSchema.optional(),
   }),
@@ -427,7 +427,17 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
         break;
       }
       case "beam": {
-        const beam: Beam = { ...base, ...core, kind: "beam", sectionName: type?.name ?? input.label ?? "Beam", start, end, placement: p };
+        const beam: Beam = {
+          ...base,
+          ...core,
+          kind: "beam",
+          sectionName: type?.name ?? input.label ?? "Beam",
+          start,
+          end,
+          ...(size.widthMm !== undefined ? { widthMm: size.widthMm } : {}),
+          ...(size.depthMm !== undefined ? { depthMm: size.depthMm } : {}),
+          placement: p,
+        };
         el = finished(beam, level);
         break;
       }

@@ -55,7 +55,9 @@ export type OneLineTextRole = "equipment" | "device" | "conductor" | "note";
 export type OneLineItem =
   | { readonly shape: "component"; readonly symbolId: string; readonly at: Vec2; readonly widthMm: number; readonly heightMm: number; readonly nodeId: string; readonly rotationDeg?: number }
   | { readonly shape: "line"; readonly points: readonly [Vec2, Vec2]; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean }
-  | { readonly shape: "polyline"; readonly points: readonly Vec2[]; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean; readonly closed?: boolean; readonly endDot?: boolean }
+  | { readonly shape: "polyline"; readonly points: readonly Vec2[]; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean; readonly closed?: boolean; readonly endDot?: boolean; readonly fill?: "solid" | "mask" }
+  | { readonly shape: "circle"; readonly center: Vec2; readonly radiusMm: number; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean; readonly fill?: "solid" | "mask" }
+  | { readonly shape: "arc"; readonly center: Vec2; readonly radiusMm: number; readonly startDeg: number; readonly sweepDeg: number; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean }
   | {
       readonly shape: "text";
       readonly at: Vec2;
@@ -144,6 +146,11 @@ export function oneLineItemsExtent(items: readonly OneLineItem[]): { min: Vec2; 
       case "polyline":
         for (const p of item.points) grow(p);
         break;
+      case "circle":
+      case "arc":
+        grow({ x: item.center.x - item.radiusMm, y: item.center.y - item.radiusMm });
+        grow({ x: item.center.x + item.radiusMm, y: item.center.y + item.radiusMm });
+        break;
       case "oval":
         grow({ x: item.center.x - item.widthMm / 2, y: item.center.y - item.heightMm / 2 });
         grow({ x: item.center.x + item.widthMm / 2, y: item.center.y + item.heightMm / 2 });
@@ -182,6 +189,27 @@ export function layoutOneLine(spec: OneLineSpec, options: OneLineLayoutOptions =
   const out = row.layout(spec, { model: options.model ?? NO_MODEL, ...(options.orientation ? { orientation: options.orientation } : {}) });
   if (isPackRefusal(out)) throw new Error(out.refused);
   return out;
+}
+
+/** Sample a full circle into a closed polyline, drawing mm. */
+export function oneLineCirclePoints(center: Vec2, radiusMm: number, segments = 24): Vec2[] {
+  const pts: Vec2[] = [];
+  for (let i = 0; i < segments; i++) {
+    const a = (Math.PI * 2 * i) / segments;
+    pts.push(round({ x: center.x + radiusMm * Math.cos(a), y: center.y + radiusMm * Math.sin(a) }));
+  }
+  return pts;
+}
+
+/** Sample a circular arc into an open polyline, drawing mm (degrees CCW from +x). */
+export function oneLineArcPoints(center: Vec2, radiusMm: number, startDeg: number, sweepDeg: number, minSegments = 12): Vec2[] {
+  const steps = Math.max(minSegments, Math.ceil((Math.abs(sweepDeg) / 360) * 32));
+  const pts: Vec2[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const a = ((startDeg + (sweepDeg * i) / steps) * Math.PI) / 180;
+    pts.push(round({ x: center.x + radiusMm * Math.cos(a), y: center.y + radiusMm * Math.sin(a) }));
+  }
+  return pts;
 }
 
 /** A closed outline for an oval of this size (straight sides, round ends), drawing mm. */
@@ -233,6 +261,10 @@ export function oneLineCommands(ownerId: string, layout: OneLineLayout, idPrefix
         return [{ type: "add_drawing_item", itemId, ownerId, shape: "line", points: [...item.points], lineStyle: { weight: item.weight, ...pattern }, detailGroup }];
       case "polyline":
         return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: [...item.points], lineStyle: { weight: item.weight, ...pattern }, ...(item.closed ? { closed: true } : {}), detailGroup }];
+      case "circle":
+        return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: oneLineCirclePoints(item.center, item.radiusMm), closed: true, lineStyle: { weight: item.weight, ...pattern }, detailGroup }];
+      case "arc":
+        return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: oneLineArcPoints(item.center, item.radiusMm, item.startDeg, item.sweepDeg), lineStyle: { weight: item.weight, ...pattern }, detailGroup }];
       case "oval":
         return [
           { type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: ovalOutline(item.center, item.widthMm, item.heightMm), closed: true, lineStyle: { weight: "thin" }, detailGroup },

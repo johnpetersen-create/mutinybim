@@ -128,6 +128,9 @@ const serviceLink: ImportRuleDef = {
       linkId: ctx.idFor(group.sourceId),
       sourceId: from.id,
       ...(said && said.positions.length > 0 ? { positions: [...said.positions] } : {}),
+      ...(said?.adapter ? { adapter: said.adapter } : {}),
+      ...(said?.role ? { role: said.role } : {}),
+      ...(said?.sourcePort ? { sourcePort: said.sourcePort } : {}),
       // Listed once the rest is read: the command's schema holds one request to so many members, and a link may have
       // more (members are added to one over several requests), so the whole membership isn't put through that limit.
       members: [],

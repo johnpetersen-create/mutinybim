@@ -3,8 +3,10 @@ import {
   type AuthorRef,
   type MergeWrite,
   type ModelState,
+  type UpgradePolicy,
   UNSIGNED_PROVIDER_ID,
   canonicalJson,
+  withUpgradePolicy,
 } from "@permitzip/bim-kernel";
 import {
   acceptBack,
@@ -27,6 +29,7 @@ import {
 import type { PrincipalLineage } from "../authorization";
 import type { HistoryReader } from "../branches/history";
 import type { MainLander } from "../merge/engine";
+import { peerHas, serverProtocol } from "../protocol-version";
 import { LINEAGES_ACCEPT_BACK_FEATURE, LINEAGES_REVIEW_FEATURE, LINEAGES_ROLES_FEATURE, type LineageClientMessage, type LineageServerMessage } from "./protocol";
 import { canAct, LINEAGE_RIGHTS_WORDS, rightsOn, type LineageEditScope, type LineageRights, type LineageRow } from "./rights";
 
@@ -87,6 +90,8 @@ export interface LineageServiceOptions {
   readonly acts?: LineageActRecorder;
   /** Lands an accept back on the target copy as the person. Absent: accept back is not served. */
   readonly lander?: (targetLineageId: string, actor: Actor, fromLineageId: string) => Promise<MainLander>;
+  /** Peer-read policy for gated schema features on the target lineage (defaults to this server's protocol). */
+  readonly upgradePolicy?: (targetLineageId: string) => Promise<UpgradePolicy> | UpgradePolicy;
   readonly now?: () => string;
 }
 
@@ -227,7 +232,12 @@ export class LineageService {
         const pin = chain.find((l) => l.lineage.id === to)?.pinnedAt;
         if (pin === undefined || pin === null) throw new LineageError(`"${to}" isn't a copy "${msg.from}" came from, so nothing can go back to it from there.`);
         const [child, target] = await Promise.all([this.side(msg.from, pin), this.side(to, pin)]);
-        const result = acceptBack({ lookup, child, target, recordIds: msg.recordIds, deltaDigest: msg.deltaDigest });
+        const policy: UpgradePolicy = this.opts.upgradePolicy
+          ? await this.opts.upgradePolicy(to)
+          : (feature) => peerHas(serverProtocol(), feature);
+        const result = withUpgradePolicy(policy, () =>
+          acceptBack({ lookup, child, target, recordIds: msg.recordIds, deltaDigest: msg.deltaDigest }),
+        );
         if (!result.ok) throw new LineageError(`${result.conflicts.length} of these records were also changed on the copy they go back to. Look at the differences again, then pick records that weren't.`);
         if (!result.landing.ok) throw new LineageError(result.landing.error.message);
         const landed = result.landing;

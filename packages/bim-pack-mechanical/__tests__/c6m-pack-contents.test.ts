@@ -50,9 +50,9 @@ describe("the Mechanical add-on", () => {
     expect(count(CALC_POINT)).toBeGreaterThanOrEqual(4);
     // Round 14 M14: the rated-crossing and ceiling-clearance route checks join the four balance rules.
     expect(count(LINT_RULE_POINT)).toBe(6);
-    // Round 14 M14: the air schematic is drawn from Mechanical's own graph and layout rows.
-    expect(count(DIAGRAM_GRAPH_POINT)).toBe(1);
-    expect(count(DIAGRAM_LAYOUT_POINT)).toBe(1);
+    // Round 14 M14: air schematic; Wave 3: composable hydronic_schematic and hvac_system_schematic diagrams.
+    expect(count(DIAGRAM_GRAPH_POINT)).toBe(3);
+    expect(count(DIAGRAM_LAYOUT_POINT)).toBe(3);
     // Declared by lane T: none yet (the duct and airflow tools are generic host tools).
     expect(count(AGENT_TOOL_POINT)).toBe(0);
     // Round 13 (K13 step 1.4): the duct schedule's velocity and friction read (`run_performance`).

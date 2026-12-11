@@ -76,6 +76,24 @@ export const MAX_SCRIPT_REPORT_BYTES = 16 * 1024;
 export const MAX_SCRIPT_RENDERS = 6;
 /** At most this many file exports requested per run. */
 export const MAX_SCRIPT_EXPORTS = 6;
+/** At most this many host-executed external simulation / analysis requests in one script output. */
+export const MAX_SCRIPT_ANALYSES = 8;
+
+/**
+ * An external simulation / analysis run requested by a script (e.g. `engine: "energyplus_native"`).
+ * Executed asynchronously by the host after the script returns (and after any edits in the same
+ * script are committed or previewed), keeping the script sandbox deterministic and network-free.
+ */
+export interface ScriptAnalysisRequest {
+  /** Extensible analysis engine id (e.g. `"energyplus_native"`). */
+  readonly engine: string;
+  /** Optional human-readable label for the analysis run. */
+  readonly label?: string;
+  /** Engine-specific JSON-serializable options (e.g. `weatherId`, `designDayOnly`, `timeoutMs`). */
+  readonly options?: Readonly<Record<string, unknown>>;
+  /** When `true`, the host writes verified results back to the model via engine-specific commands. */
+  readonly writeback?: boolean;
+}
 
 /** Low-token notice of an active decision, local rule, or review record impacted by a script's edits. Never includes `privateNote`. */
 export interface ScriptDecisionImpact {
@@ -126,6 +144,7 @@ export type ScriptOutput =
       readonly report?: readonly ScriptReport[];
       readonly renders?: readonly ScriptRenderRequest[];
       readonly exports?: readonly ScriptExportRequest[];
+      readonly analyses?: readonly ScriptAnalysisRequest[];
       readonly decisionImpacts?: readonly ScriptDecisionImpact[];
       readonly detailImpacts?: readonly ScriptDetailImpact[];
       readonly publicNote?: string;
@@ -138,6 +157,7 @@ export type ScriptOutput =
       readonly report?: readonly ScriptReport[];
       readonly renders?: readonly ScriptRenderRequest[];
       readonly exports?: readonly ScriptExportRequest[];
+      readonly analyses?: readonly ScriptAnalysisRequest[];
       readonly publicNote?: string;
     }
   | {
@@ -263,6 +283,17 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
     .strict(),
 ]);
 
+export const scriptAnalysisRequestSchema = z
+  .object({
+    engine: z.string().trim().min(1).max(80),
+    label: z.string().trim().min(1).max(160).optional(),
+    options: z.record(z.string(), z.unknown()).optional(),
+    writeback: z.boolean().optional(),
+  })
+  .strict();
+
+const analysesSchema = z.array(scriptAnalysisRequestSchema).max(MAX_SCRIPT_ANALYSES).optional();
+
 /** The envelope as JSON (what a runner returns); batches and definitions are re-parsed by `parseScriptOutput`. */
 export const scriptOutputSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -273,6 +304,7 @@ export const scriptOutputSchema = z.discriminatedUnion("kind", [
     report: reportSchema,
     renders: rendersSchema,
     exports: exportsSchema,
+    analyses: analysesSchema,
     decisionImpacts: decisionImpactsSchema,
     detailImpacts: detailImpactsSchema,
     publicNote: publicNoteSchema,
@@ -284,6 +316,7 @@ export const scriptOutputSchema = z.discriminatedUnion("kind", [
     report: reportSchema,
     renders: rendersSchema,
     exports: exportsSchema,
+    analyses: analysesSchema,
     publicNote: publicNoteSchema,
   }),
   z.object({
@@ -348,6 +381,7 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
   }
   const renders = out.renders && out.renders.length > 0 ? { renders: out.renders } : {};
   const exportsPart = out.exports && out.exports.length > 0 ? { exports: out.exports } : {};
+  const analysesPart = out.analyses && out.analyses.length > 0 ? { analyses: out.analyses } : {};
   if (out.kind === "part_types") {
     return {
       kind: "part_types",
@@ -359,6 +393,7 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
       ...report,
       ...renders,
       ...exportsPart,
+      ...analysesPart,
       ...publicNote,
     };
   }
@@ -378,7 +413,7 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
     return { type: "batch_edits", label: b.label, commands: parsed.data.commands };
   });
   if (steps !== out.steps) throw new ScriptOutputError(`The output says ${out.steps} steps but its batches hold ${steps}.`);
-  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...decisionImpacts, ...detailImpacts, ...publicNote, ...actionPart };
+  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...analysesPart, ...decisionImpacts, ...detailImpacts, ...publicNote, ...actionPart };
 }
 
 /** A runner's reports, held to the same size the kit keeps them to. */

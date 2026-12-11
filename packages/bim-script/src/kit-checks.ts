@@ -1,11 +1,14 @@
 import { LintEngine, readLintConfig, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
+  DEFAULT_SETTINGS,
   buildHistoryGraph,
   collapseHistoryRows,
   elementValues,
+  openEndsOf,
   rebaseCommands as kernelRebaseCommands,
   resolveThreeWayMerge,
   threeWayMerge,
+  threeWayMergeSettings,
   type BimElement,
   type BuildHistoryGraphInput,
   type CollapsedHistoryLayout,
@@ -15,14 +18,18 @@ import {
   type HistoryGraphEdge,
   type HistoryGraphNode,
   type MergeResolution,
+  type ModelSettings,
   type ModelState,
+  type OpenEnd,
   type RebaseCommandsResult,
+  type SettingsMergeResult,
   type ThreeWayMerge,
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { ScriptReadError } from "./slice";
-import { onCompleteWorking, onWorkingWithTouched } from "./working";
+import { onCompleteWorking, onWorking, onWorkingWithTouched } from "./working";
+import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -49,7 +56,7 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   dedicated_space: ["dedicated-space-intrusion"],
   ceiling: ["duct-ceiling-clearance"],
   placement: ["outside-building", "floating-equipment", "buried-equipment", "no-host"],
-  junctions: ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance"],
+  junctions: ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-end-junction"],
   connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch"],
 };
 
@@ -241,10 +248,18 @@ export interface MergeBranchesSpec {
   readonly changedOnOurs?: readonly string[];
   /** Optional per-element or per-field conflict resolutions supplied by the agent or reviewer. */
   readonly resolutions?: readonly MergeResolution[];
+  /** Optional base `ModelSettings` for key-level three-way settings merge. */
+  readonly baseSettings?: ModelSettings;
+  /** Optional target (`ours`) `ModelSettings`; defaults to `ours.settings` or the live working model's `settings` when settings merge is requested. */
+  readonly oursSettings?: ModelSettings;
+  /** Optional incoming (`theirs`) `ModelSettings` for key-level three-way settings merge. */
+  readonly theirsSettings?: ModelSettings;
 }
 
 export interface MergeBranchesReport extends ThreeWayMerge {
   readonly clean: boolean;
+  /** Present when `baseSettings`, `oursSettings`, or `theirsSettings` is supplied. */
+  readonly settings?: SettingsMergeResult;
 }
 
 export interface RebaseCommandsSpec {
@@ -277,6 +292,12 @@ function asElementMap(src: ModelState | ElementSnapshotMap, label: string, helpe
     : (src as ElementSnapshotMap);
 }
 
+function settingsOfSnapshot(src: ModelState | ElementSnapshotMap | undefined): ModelSettings | undefined {
+  return src && "settings" in src && typeof (src as ModelState).revision === "number"
+    ? (src as ModelState).settings
+    : undefined;
+}
+
 function inferChangedIds(base: ElementSnapshotMap, side: ElementSnapshotMap): ElementId[] {
   const keys = new Set<string>([...Object.keys(base), ...Object.keys(side)]);
   const changed: ElementId[] = [];
@@ -289,7 +310,77 @@ function inferChangedIds(base: ElementSnapshotMap, side: ElementSnapshotMap): El
   return changed;
 }
 
+export interface OpenEndsSpec {
+  /** "touched" (only elements this script created or edited), "level", or "all" (default). */
+  readonly scope?: ClashScope;
+  /** One level's open ends only (its id or name). */
+  readonly level?: string;
+  /** Restrict to specific element IDs. */
+  readonly ids?: readonly string[];
+  /** Restrict to connector/run domains (`"duct"`, `"pipe"`, `"electrical"`). */
+  readonly domains?: readonly ("duct" | "pipe" | "electrical")[];
+  /** Include ports marked `open_as_designed` / `capped` / `future` or hooded intakes (default false). */
+  readonly includeIntentional?: boolean;
+}
+
+export interface OpenEndsReport {
+  readonly scope: ClashScope;
+  readonly total: number;
+  readonly runEnds: readonly OpenEnd[];
+  readonly partConnectors: readonly OpenEnd[];
+  readonly intentionalCount: number;
+  readonly byDomain: Readonly<Record<string, number>>;
+  readonly summary: string;
+}
+
+export function evaluateOpenEnds(model: ModelState, spec: OpenEndsSpec = {}, touchedIds: readonly string[] = []): OpenEndsReport {
+  const scope: ClashScope = spec.scope ?? "all";
+  const ids =
+    spec.ids && spec.ids.length > 0
+      ? spec.ids
+      : scope === "touched"
+        ? touchedIds
+        : undefined;
+  if (scope === "touched" && (!ids || ids.length === 0)) {
+    return { scope, total: 0, runEnds: [], partConnectors: [], intentionalCount: 0, byDomain: {}, summary: "No open run ends or unconnected part connectors" };
+  }
+  let wantedLevelId: string | null = null;
+  if (spec.level) {
+    const q = spec.level.trim().toLowerCase();
+    const matched = elementValues(model.elements).find(
+      (el) => el.kind === "level" && (el.id.toLowerCase() === q || el.name.toLowerCase() === q),
+    );
+    wantedLevelId = matched?.kind === "level" ? matched.id : spec.level;
+  }
+  const all = openEndsOf(model.elements, {
+    ...(ids && ids.length > 0 ? { ids: ids as readonly ElementId[] } : {}),
+    ...(spec.domains && spec.domains.length > 0 ? { domains: spec.domains } : {}),
+    includeIntentional: true,
+  }).filter((e) => wantedLevelId === null || e.levelId === wantedLevelId);
+  const intentionalCount = all.filter((e) => e.disposition !== null).length;
+  const visible = spec.includeIntentional ? all : all.filter((e) => e.disposition === null);
+  const runEnds = visible.filter((e) => e.kind === "run_end");
+  const partConnectors = visible.filter((e) => e.kind === "part_connector");
+  const byDomain: Record<string, number> = {};
+  for (const e of visible) byDomain[e.domain] = (byDomain[e.domain] ?? 0) + 1;
+  const summary =
+    visible.length === 0
+      ? `No open run ends or unconnected part connectors${intentionalCount > 0 ? ` (${intentionalCount} intentionally open)` : ""}`
+      : `${visible.length} open end${visible.length === 1 ? "" : "s"} (${runEnds.length} run end${runEnds.length === 1 ? "" : "s"}, ${partConnectors.length} part connector${partConnectors.length === 1 ? "" : "s"})${intentionalCount > 0 && !spec.includeIntentional ? `, ${intentionalCount} intentionally open` : ""}`;
+  return { scope, total: visible.length, runEnds, partConnectors, intentionalCount, byDomain, summary };
+}
+
 export const checks = {
+  /**
+   * Segments and fittings that reach no equipment: by default no part joined
+   * to a run of `system`, directly (`run_segment.links`) or through a fitting
+   * port (`run_fitting.ports[].link`). Check this before deleting "orphan"
+   * runs. Reads: `part`, `run_segment`, `run_fitting` (and `mep_system` to name
+   * a system).
+   */
+  orphanRuns(ctx: ScriptContext, options: OrphanRunsOptions = {}): OrphanRunsReport {
+    return onWorking(ctx, "checks.orphanRuns", (model) => orphanRuns(model, options));
+  },
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, and `maxFindings`. */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);
@@ -303,7 +394,11 @@ export const checks = {
     const raw = toRawOptions(spec);
     return onWorkingWithTouched(ctx, "checks.clashReport", (model, touchedIds) => evaluateClashReport(model, raw, touchedIds));
   },
-  /** Field-level 3-way branch merge & conflict inspection/resolution: auto-merges disjoint field edits and returns structured per-field conflicts (`base / ours / theirs`) for agents or reviewers to resolve. */
+  /** Unified inventory of open duct/pipe run ends and unconnected placed-part connectors (duct, pipe, electrical), respecting intentional dispositions (`connectorDispositions`, `openAsDesigned`, weather hoods). */
+  openEnds(ctx: ScriptContext, spec: OpenEndsSpec = {}): OpenEndsReport {
+    return onWorkingWithTouched(ctx, "checks.openEnds", (model, touchedIds) => evaluateOpenEnds(model, spec, touchedIds));
+  },
+  /** Field-level 3-way branch merge & conflict inspection/resolution: auto-merges disjoint field edits (and optional `ModelSettings` via `threeWayMergeSettings`) and returns structured per-field conflicts (`base / ours / theirs`) for agents or reviewers to resolve. */
   mergeBranches(ctx: ScriptContext, spec: MergeBranchesSpec): MergeBranchesReport {
     const runMerge = (model: ModelState): MergeBranchesReport => {
       const baseMap = asElementMap(spec.base, "base", "checks.mergeBranches");
@@ -316,7 +411,23 @@ export const checks = {
         spec.resolutions && spec.resolutions.length > 0
           ? resolveThreeWayMerge(at(baseMap), at(oursMap), at(theirsMap), onTheirs, onOurs, spec.resolutions)
           : threeWayMerge(at(baseMap), at(oursMap), at(theirsMap), onTheirs, onOurs);
-      return { ...merged, clean: merged.conflicts.length === 0 };
+      const mergeSettings =
+        spec.baseSettings !== undefined || spec.oursSettings !== undefined || spec.theirsSettings !== undefined;
+      const settings: SettingsMergeResult | undefined = mergeSettings
+        ? threeWayMergeSettings(
+            spec.baseSettings ?? settingsOfSnapshot(spec.base) ?? DEFAULT_SETTINGS,
+            spec.oursSettings ?? (spec.ours !== undefined ? settingsOfSnapshot(spec.ours) : model.settings) ?? DEFAULT_SETTINGS,
+            spec.theirsSettings ?? settingsOfSnapshot(spec.theirs) ?? DEFAULT_SETTINGS,
+            spec.resolutions ?? [],
+          )
+        : undefined;
+      const conflicts = settings?.conflict ? [...merged.conflicts, settings.conflict] : merged.conflicts;
+      return {
+        ...merged,
+        conflicts,
+        ...(settings ? { settings } : {}),
+        clean: conflicts.length === 0,
+      };
     };
     // A partial read can omit an existing record; that is not a deletion.
     return spec.ours === undefined
