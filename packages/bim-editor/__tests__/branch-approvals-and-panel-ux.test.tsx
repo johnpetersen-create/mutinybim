@@ -3,6 +3,8 @@ import '@testing-library/jest-dom'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
   DEFAULT_SETTINGS,
+  MODEL_SETTINGS_DISCIPLINE,
+  MODEL_SETTINGS_MERGE_ID,
   asElementId,
   asRevision,
   executeCommand,
@@ -10,6 +12,7 @@ import {
   type ModelState,
   type ViewElement,
 } from '@permitzip/bim-kernel'
+import type { MergePreview } from '@permitzip/bim-sync'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { TooltipProvider } from '../src/ui/tooltip'
@@ -19,6 +22,7 @@ import { LayoutPrefsProviderFrom } from '../src/editor/layout/LayoutPrefsProvide
 import { ViewPropertiesPanel } from '../src/editor/views-sheets/ViewPropertiesPanel'
 import { ViewsSheetsPanel } from '../src/editor/views-sheets/ViewsSheetsPanel'
 import { BranchHistoryGraph } from '../src/editor/hub/BranchHistoryGraph'
+import { ProposeMergeDialog } from '../src/editor/merge/ProposeMergeDialog'
 import { proposalView } from '../src/contracts/bim/merge/model'
 import { MergesWaiting } from '../src/editor/checklist/MergesWaiting'
 
@@ -390,5 +394,115 @@ describe('branch approvals normalization, schedule pane resilience, and properti
     expect(groupRow).toHaveTextContent('Delete drawing item ×3')
     fireEvent.click(groupRow)
     expect(screen.getByTestId('graph-node-main@202')).toBeInTheDocument()
+  })
+
+  test('#828 & #848 ProposeMergeDialog displays settings-only parts without take-responsibility and renders multi-discipline SCC landings sharing one revision without duplicate keys', async () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
+    const jsonOk = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as unknown as Response
+    const merges = jest.fn(async () =>
+      jsonOk({
+        viewerId: 'user-1',
+        proposals: [
+          {
+            id: 'prop-1',
+            branchId: 'br-1',
+            branchName: 'Units & SCC',
+            baseRevision: 10,
+            branchHead: 11,
+            mainHead: 10,
+            proposedBy: 'user-1',
+            proposedByLabel: 'User 1',
+            status: 'open',
+            parts: [
+              {
+                discipline: MODEL_SETTINGS_DISCIPLINE,
+                responsibilityIds: [],
+                elementIds: [MODEL_SETTINGS_MERGE_ID],
+                deltaDigest: 'a'.repeat(64),
+                lastChangedRevision: 11,
+                waiting: null,
+                approvers: [],
+              },
+            ],
+            conflicts: [],
+          },
+        ],
+      }),
+    )
+    const recordLanded = jest.fn(async () => jsonOk({ ok: true }))
+    const host = {
+      ...local,
+      data: {
+        ...local.data,
+        responsibilities: {
+          ...local.data.responsibilities,
+          merges,
+          recordLanded,
+        },
+      },
+    } as unknown as ReturnType<typeof createLocalEditorHost>
+
+    const preview: MergePreview = {
+      branchId: 'br-1',
+      branchName: 'Units & SCC',
+      baseRevision: 10,
+      branchHead: 11,
+      mainHead: 10,
+      parts: [
+        {
+          discipline: MODEL_SETTINGS_DISCIPLINE,
+          responsibilityIds: [],
+          elementIds: [MODEL_SETTINGS_MERGE_ID],
+          deltaDigest: 'a'.repeat(64),
+          lastChangedRevision: 11,
+          approvers: [],
+        },
+      ],
+      conflicts: [],
+      alreadyOnMain: 0,
+      settingsChange: { changedKeys: ['unitSystem', 'strictProvenance'] },
+    }
+
+    const requestApply = jest.fn(async () => ({
+      allLanded: true,
+      waiting: [],
+      landed: [
+        { discipline: 'mechanical', revision: 12, elementIds: [asElementId('sd-1')], deltaDigest: 'b'.repeat(64) },
+        { discipline: 'plumbing', revision: 12, elementIds: [asElementId('sd-2')], deltaDigest: 'c'.repeat(64) },
+      ],
+    }))
+
+    try {
+      render(
+        <EditorHostProvider host={host}>
+          <ProposeMergeDialog
+            open
+            onOpenChange={jest.fn()}
+            projectId="proj-1"
+            branchId="br-1"
+            blockedReason={null}
+            requestPreview={async () => preview}
+            requestApply={requestApply}
+          />
+        </EditorHostProvider>,
+      )
+
+      await waitFor(() => {
+        expect(screen.getByText('2 settings (unitSystem, strictProvenance)')).toBeInTheDocument()
+      })
+      // Model settings are project-lead governed; never offer "Take responsibility for this".
+      expect(screen.queryByTestId('propose-merge-take')).toBeNull()
+
+      fireEvent.click(screen.getByTestId('propose-merge-merge'))
+      await waitFor(() => {
+        expect(screen.getByTestId('propose-merge-result')).toBeInTheDocument()
+      })
+      expect(screen.getByText(/Mechanical landed as version 12\./)).toBeInTheDocument()
+      expect(screen.getByText(/Plumbing landed as version 12\./)).toBeInTheDocument()
+      expect(errorSpy.mock.calls.some((call) => String(call[0] ?? '').includes('same key'))).toBe(false)
+    } finally {
+      errorSpy.mockRestore()
+    }
   })
 })

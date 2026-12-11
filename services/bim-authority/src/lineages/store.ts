@@ -2,6 +2,7 @@ import {
   branchModelId,
   readAuthorRef,
   type BranchRef,
+  type ModelSettings,
 } from "@permitzip/bim-kernel";
 import {
   lineageChain,
@@ -141,7 +142,7 @@ export class PgLineageStore implements LineageStore, ChildLineageRegistry {
     return parent ? lineageModelId(ref.baseModelId, parent.lineage) : ref.baseModelId;
   }
 
-  async createCopy(input: { readonly baseModelId: string; readonly lineage: Omit<Lineage, "id">; readonly editScope: LineageEditScope }): Promise<LineageRow> {
+  async createCopy(input: { readonly baseModelId: string; readonly lineage: Omit<Lineage, "id">; readonly editScope: LineageEditScope; readonly settings?: ModelSettings }): Promise<LineageRow> {
     if (!(await this.stored())) throw new BranchRefusal(COPY_OF_COPY_UNAVAILABLE);
     const parent = input.lineage.parent;
     if (!parent) throw new BranchRefusal("A copy names the copy it starts from.");
@@ -151,8 +152,9 @@ export class PgLineageStore implements LineageStore, ChildLineageRegistry {
     const parentModelId = lineageModelId(input.baseModelId, parentRow.lineage);
     const id = branchModelId(input.baseModelId, newCopyId());
     const l = input.lineage;
+    const forkSettings = input.settings !== undefined ? this.sql.json(JSON.parse(JSON.stringify(input.settings))) : null;
     try {
-      // One statement: the copy's model row (same project and settings as its base), its copy row, and the pin on its parent's line.
+      // One statement: the copy's model row (same project and fork-revision settings as its base), its copy row, and the pin on its parent's line.
       const [made] = await this.sql<{ id: string }[]>`
         with base as (
           select m.id, m.project_id, m.host_project_id, m.settings from bim.models m where m.id = ${input.baseModelId} and m.base_model_id is null
@@ -161,7 +163,7 @@ export class PgLineageStore implements LineageStore, ChildLineageRegistry {
         ), made as (
           insert into bim.models (id, project_id, host_project_id, revision, lease_generation, settings,
                                   base_model_id, base_revision, branch_name, branch_state, branch_created_by, branch_created_at)
-          select ${id}, b.project_id, b.host_project_id, ${parent.revision}, 0, b.settings,
+          select ${id}, b.project_id, b.host_project_id, ${parent.revision}, 0, coalesce(${forkSettings}, b.settings),
                  b.id, ${parent.revision}, ${l.name}, 'open', ${l.createdBy.subject}, now()
           from base b, parent
           returning id

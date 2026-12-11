@@ -24,8 +24,11 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty
 import { Input } from '../../ui/input'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../../ui/item'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
+import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
+import { drawingSetsUnavailableReason } from '../host-capability-reasons'
 import { VIEW_DRAG_TYPE, VIEW_TYPE_LABEL, sameOpen, type CreatableViewType, type OpenItem } from './types'
 import { SHEET_DISCIPLINE_NONE, disciplineDisplayLabel, sheetDisciplineChoices, sheetGroupLabel, suggestSheetDiscipline } from './sheet-category'
+import { availableDiagramKinds } from '../diagrams/diagram-commands'
 
 export type PanelRequest =
   | { readonly kind: 'new_view'; readonly viewType: CreatableViewType }
@@ -142,26 +145,17 @@ export function NewMenuItems({ onRequest, disabled }: { onRequest: (request: Pan
       <DropdownMenuSeparator />
       <DropdownMenuLabel>Diagrams from the model</DropdownMenuLabel>
       <DropdownMenuGroup>
-        <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: 'one_line' })} data-testid="new-view-one-line">
-          <Network data-icon="inline-start" />
-          One-line diagram
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: 'electrical_riser' })}>
-          <Network data-icon="inline-start" />
-          Electrical riser diagram
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: 'controls_diagram' })} data-testid="new-view-controls-diagram">
-          <Network data-icon="inline-start" />
-          Lighting controls diagram
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: 'plumbing_riser' })} data-testid="new-view-plumbing-riser">
-          <Network data-icon="inline-start" />
-          Plumbing riser diagram
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: 'plumbing_isometric' })} data-testid="new-view-plumbing-isometric">
-          <Network data-icon="inline-start" />
-          Plumbing isometric
-        </DropdownMenuItem>
+        {availableDiagramKinds().map((item) => (
+          <DropdownMenuItem
+            key={item.kind}
+            disabled={disabled}
+            onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: item.kind })}
+            data-testid={`new-view-${item.kind.replace(/_/g, '-')}`}
+          >
+            <Network data-icon="inline-start" />
+            {item.label}
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
       <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_sheet' })}>
@@ -204,6 +198,9 @@ const VIEW_CATEGORY_ORDER: Readonly<Record<string, number>> = {
 }
 
 export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, onRequest, onRenameView, userId, headerless = false }: Props) {
+  const host = useOptionalEditorHost()
+  // Where the host prints no sets, say so on the buttons before anyone presses them.
+  const setsUnavailable = host ? drawingSetsUnavailableReason(host.data, host.capabilities) : null
   const [viewsOpen, setViewsOpen] = useState(true)
   const [allCollapsed, setAllCollapsed] = useState(false)
   const [groupControl, setGroupControl] = useState<{ readonly open: boolean; readonly nonce: number }>({ open: true, nonce: 0 })
@@ -558,20 +555,27 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
             </div>
             {sheets.length > 0 && (
               <div className="flex gap-1 px-1 pt-1">
-                <Button variant="outline" size="sm" className="flex-1" onClick={() => onRequest({ kind: 'print_set' })} data-testid="panel-print-set">
-                  <Printer data-icon="inline-start" />
-                  Print set…
-                </Button>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span className="flex flex-1">
-                      <Button variant="outline" size="sm" className="flex-1" disabled={!canEdit} onClick={() => onRequest({ kind: 'issue_set' })} data-testid="panel-issue-set">
+                      <Button variant="outline" size="sm" className="flex-1" disabled={setsUnavailable !== null} onClick={() => onRequest({ kind: 'print_set' })} data-testid="panel-print-set">
+                        <Printer data-icon="inline-start" />
+                        Print set…
+                      </Button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{setsUnavailable ?? 'Print the drawing set to one PDF, a page per sheet, at scale'}</TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="flex flex-1">
+                      <Button variant="outline" size="sm" className="flex-1" disabled={!canEdit || setsUnavailable !== null} onClick={() => onRequest({ kind: 'issue_set' })} data-testid="panel-issue-set">
                         <Stamp data-icon="inline-start" />
                         Issue set…
                       </Button>
                     </span>
                   </TooltipTrigger>
-                  <TooltipContent>{canEdit ? 'Check the set against its last print, add the revision row and issue it' : blockedReason}</TooltipContent>
+                  <TooltipContent>{setsUnavailable ?? (canEdit ? 'Check the set against its last print, add the revision row and issue it' : blockedReason)}</TooltipContent>
                 </Tooltip>
               </div>
             )}

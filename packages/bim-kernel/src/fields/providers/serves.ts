@@ -5,7 +5,7 @@ import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
 import { resolveConnectors, type SystemKind } from "../../parts";
 import type { FieldProvider, RelationshipResolver } from "../../registry/types";
-import { isSource, runNeighbours } from "../../routing/derive";
+import { isSourceConnector, runNeighbours } from "../../routing/derive";
 import { loadIndexOf } from "../../requirements/load-index";
 import { elementsOfKind } from "../../store";
 import type { BimElement, ElementId, PartInstance } from "../../types";
@@ -209,7 +209,8 @@ function servesIndex(elements: Elements): ServesIndex {
     const piped = pipedServes(elements, part);
     for (const to of union(drawnServes(elements, part, piped))) push(to, part.id);
     if (piped.length === 0) continue;
-    if (isCouplerPart(elements, part) || isSource(elements, part)) {
+    const isPipedSource = isCouplerPart(elements, part) || supplyConnectors(elements, part).some((cid) => isSourceConnector(elements, part, cid));
+    if (isPipedSource) {
       for (const to of piped) if (!sourceFor.has(to)) sourceFor.set(to, part.id);
     } else {
       inline.push([part.id, piped]);

@@ -1,6 +1,6 @@
 import { canonicalJson } from "../canonical";
 import { withModelStatePacks } from "../packs/scope";
-import type { ScenarioOverlay } from "../requirements/scenario";
+import { applyScenarioOverlayToElements, type ScenarioOverlay } from "../requirements/scenario";
 import { spaceOf, spacesOfZone } from "../spaces/space-index";
 import { draftElements, elementsOfKind } from "../store";
 import type { BimElement, ElementId, ModelState } from "../types";
@@ -375,19 +375,11 @@ function analyse(model: ModelState, state: GraphState, ids: readonly string[], a
 }
 
 function overlayAfter(elements: Elements, overlay: ScenarioOverlay): { readonly after: Elements; readonly ids: string[] } {
-  const draft = draftElements(elements);
-  const ids: string[] = [];
-  for (const o of overlay.overrides ?? []) {
-    const el = draft[o.elementId];
-    if (!el) {
-      console.error(`[bim-kernel/graph] scenario ${overlay.scenario.id} overrides ${o.elementId}, which isn't in the model; that override is skipped`);
-      continue;
-    }
-    const prior = "values" in el && typeof el.values === "object" && el.values !== null ? (el.values as Readonly<Record<string, number | string | boolean>>) : {};
-    draft[o.elementId] = Object.assign({}, el, { values: { ...prior, ...o.values } });
-    ids.push(o.elementId);
+  const { afterElements, changedIds, skippedIds } = applyScenarioOverlayToElements(elements, overlay);
+  for (const id of skippedIds) {
+    console.error(`[bim-kernel/graph] scenario ${overlay.scenario.id} overrides ${id}, which isn't in the model; that override is skipped`);
   }
-  return { after: draft, ids };
+  return { after: afterElements, ids: [...changedIds] };
 }
 
 /** What re-opens if the target changes, ranked, with each cause named, plus the quantity deltas of a proposed edit. */

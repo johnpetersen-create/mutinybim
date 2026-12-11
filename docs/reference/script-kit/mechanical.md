@@ -15,8 +15,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.psychrometrics`](#mechanicalpsychrometrics): Evaluates ASHRAE Fundamentals Ch. 1 moist-air properties and HVAC processes (`state`, `siteCondition`, `mix`, `coil`, `erv`) using the model's site barometric pressure by default, including cold-climate ice branch (`-100 °C` to `200 °C`) and multi-design-day DOAS/RTU lookups.
 - [`mechanical.ventilationMultiZone`](#mechanicalventilationmultizone): Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.
 - [`mechanical.designDayLoads`](#mechanicaldesigndayloads): Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from #304 3D space boundaries and site design days; pass `{ apply: true }` to persist calculated `load_point` records (`basis: "calc"`) onto each space.
-- [`mechanical.envelopeSchedule`](#mechanicalenvelopeschedule): Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (walls, roofs, slabs, windows, doors, U-factors, effective R-values, SHGC, EnergyPlus construction names, cardinal WWR, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, plug load density, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).
+- [`mechanical.envelopeSchedule`](#mechanicalenvelopeschedule): Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).
 - [`mechanical.setSpaceThermalLoads`](#mechanicalsetspacethermalloads): Sets or clears per-space thermal internal-load parameters (`mechanical.lighting_w_per_m2`, `mechanical.plug_load_w_per_m2`, `mechanical.infiltration_ach`, cooling/heating setpoints) via typed `bim-units` measures so EnergyPlus 26.1, design-day loads, Sheet M-303, and the editable Space Thermal Loads Schedule stay synchronized.
+- [`mechanical.linkSystems`](#mechanicallinksystems): Queue a logical or control mechanical `create_service_link` (`adapter: "mechanical"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata.
+- [`mechanical.createSchematicView`](#mechanicalcreateschematicview): Create a live composable mechanical schematic view (`"hydronic_schematic"` or `"hvac_system_schematic"`) via `create_view` with `showInternalSections`, `showControls`, and `systemScope` diagram hints.
 
 ## mechanical.setSystemDesign
 
@@ -31,7 +33,7 @@ Topics: mechanical, hvac, duct design, system design, duct insulation, friction 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -58,7 +60,7 @@ Topics: mechanical, hvac, size ducts, duct sizing, equal friction, resize_stretc
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -86,7 +88,7 @@ Topics: mechanical, hvac, air balance, pressurization, makeup air, outdoor air, 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true, calc: ["mech.pressurization"] },
@@ -114,7 +116,7 @@ Topics: mechanical, hvac, damper, fire damper, smoke damper, volume damper, back
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -141,7 +143,7 @@ Topics: mechanical, hvac, accessory, inline fan, vav, duct accessory, insert par
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -168,7 +170,7 @@ Topics: mechanical, hvac, diffuser, grille, air terminal, connect diffusers, con
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -197,7 +199,7 @@ Topics: mechanical, hvac, psychrometrics, enthalpy, wet bulb, dew point, humidit
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true, calc: ["mech.psychrometric_state"] },
@@ -224,7 +226,7 @@ Topics: mechanical, hvac, ventilation, ashrae 62.1, multi-zone, ev, vot, outdoor
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true, calc: ["mech.ventilation_multi_zone"] },
@@ -251,7 +253,7 @@ Topics: mechanical, hvac, thermal, loads, cooling, heating, design day, energypl
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true, kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"], calc: ["mech.thermal_design_day_loads"] },
@@ -267,18 +269,18 @@ export default defineScript({
 
 ## mechanical.envelopeSchedule
 
-Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (walls, roofs, slabs, windows, doors, U-factors, effective R-values, SHGC, EnergyPlus construction names, cardinal WWR, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, plug load density, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).
+Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).
 
 ```ts
 envelopeSchedule(ctx: ScriptContext, spec?: BuildingEnvelopeScheduleSpec): BuildingEnvelopeScheduleResult
 ```
 
-Topics: mechanical, hvac, envelope, ashrae 90.1, ashrae 183, wwr, u-factor, r-value, shgc, energyplus, load assumptions, infiltration, lpd, epd, plug load
+Topics: mechanical, hvac, envelope, ashrae 90.1, ashrae 183, wwr, u-factor, r-value, shgc, thermal mass, thermalMassMode, heatCapacityJPerM2K, plan north, true north, trueAzimuthDeg, surfaces, energyplus, load assumptions, infiltration, lpd, epd, plug load
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, mechanical } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true, kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"], calc: ["mech.building_envelope_summary"] },
@@ -305,7 +307,7 @@ Topics: mechanical, hvac, thermal, lpd, lighting power density, plug load, equip
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true, kinds: ["space"] },
@@ -314,6 +316,60 @@ export default defineScript({
     const officeId = building.space(ctx, { level: "L1", number: "101", name: "Office", use: "office_space", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }, { x: units.ft(20), y: units.ft(15) }, { x: units.ft(0), y: units.ft(15) }] });
     const res = mechanical.setSpaceThermalLoads(ctx, { spaceId: officeId, lightingPowerDensity: units.of("power_per_area", 0.64, "W/ft2"), plugLoadDensity: units.of("power_per_area", 0.85, "W/ft2"), infiltration: units.of("air_change_rate", 0.35, "ACH"), coolingSetpoint: units.of("temperature", 74, "degF"), heatingSetpoint: units.of("temperature", 70, "degF") });
     ctx.report("Space thermal loads", res);
+  },
+});
+```
+
+</details>
+
+## mechanical.linkSystems
+
+Queue a logical or control mechanical `create_service_link` (`adapter: "mechanical"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata.
+
+```ts
+linkSystems(ctx: ScriptContext, spec: LinkMechanicalSystemsSpec): LinkMechanicalSystemsResult
+```
+
+Topics: mechanical, hvac, link, service_link, doas, ahu, chiller, boiler, bms, controls, hydronic, schematic, topology, coupling
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, equipment, mechanical, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const rtu = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });
+    const vav = equipment.place(ctx, { level: "L1", type: "builtin:vav-8@1", at: { x: units.ft(25), y: units.ft(10) }, mark: "VAV-1" });
+    mechanical.linkSystems(ctx, { sourceId: rtu.id, sourcePort: "supply", members: [{ elementId: vav.id, connector: "inlet" }], description: "Primary air feed", design: { kind: "flow", service: "supply_air", flowCfm: 1200, label: "SA" } });
+  },
+});
+```
+
+</details>
+
+## mechanical.createSchematicView
+
+Create a live composable mechanical schematic view (`"hydronic_schematic"` or `"hvac_system_schematic"`) via `create_view` with `showInternalSections`, `showControls`, and `systemScope` diagram hints.
+
+```ts
+createSchematicView(ctx: ScriptContext, spec: CreateMechanicalSchematicViewSpec): CreateMechanicalSchematicViewResult
+```
+
+Topics: mechanical, hvac, schematic, diagram, hydronic_schematic, hvac_system_schematic, cutaway, sections, controls, view
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic", name: "HVAC System Schematic", showInternalSections: true, showControls: true });
   },
 });
 ```

@@ -16,14 +16,15 @@
  */
 import { canonicalJson } from "../canonical";
 import { canonicalize, sha256HexOf } from "../authorship/canonical";
-import { finish, type ExecuteResult } from "../command-core";
+import { finish, withReportingSettings, type ExecuteResult } from "../command-core";
 import { TrackedReader } from "../model";
 import { mergedPhaseOrderProblem } from "../organization/phase-order";
+import { currentSchemaVersion, schemaSteps, schemaVersionOf } from "../schema-version/registry";
 import { draftElements } from "../store";
 import { treeNetwork } from "../tree-network";
-import type { BimElement, Connection, ConnectorRef, ElementId, ModelState } from "../types";
+import { readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState } from "../types";
 import type { ElementCoverage } from "../responsibility/types";
-import type { ConnectionChanges, ElementAt, MergeConflict, MergeConflictKind, MergeFieldConflict, MergePart, MergeResolution, MergeWrite, ThreeWayMerge } from "./merge-types";
+import { MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
 
 const IGNORED_MERGE_KEYS = new Set(["version", "authoredRev"]);
 
@@ -188,10 +189,32 @@ function conflictKindOf(base: BimElement | null, main: BimElement | null, branch
   return "both_modified";
 }
 
-/** A record's content without the per-side bookkeeping (version counters, authored-revision stamps). */
+/**
+ * Upgrade one record in-memory through its pure per-record schema steps so
+ * three-way merge compares semantic content rather than quiet on-edit schema
+ * representation differences (e.g. flat legacy field vs lifted parameter value).
+ */
+function normalizeSchemaForMerge(el: BimElement | null): BimElement | null {
+  if (el === null) return null;
+  const chain = schemaSteps(el.kind);
+  if (chain.length === 0) return el;
+  const current = currentSchemaVersion(el.kind);
+  let record = el;
+  let version = schemaVersionOf(record);
+  while (version < current) {
+    const step = chain.find((s) => s.from === version);
+    if (!step || !step.upgrade) break;
+    record = Object.assign({}, step.upgrade(record), { schemaVersion: step.to });
+    version = step.to;
+  }
+  return record;
+}
+
+/** A record's content without the per-side bookkeeping (version counters, authored-revision stamps, or quiet schema representation differences). */
 function content(el: BimElement | null): string {
-  if (el === null) return "null";
-  const { version: _v, authoredRev: _a, ...rest } = el;
+  const norm = normalizeSchemaForMerge(el);
+  if (norm === null) return "null";
+  const { version: _v, authoredRev: _a, ...rest } = norm;
   return canonicalJson(rest);
 }
 
@@ -306,9 +329,13 @@ export function threeWayMerge(
     }
     const kind = conflictKindOf(baseEl, ours, theirs);
     if (baseEl !== null && ours !== null && theirs !== null && baseEl.kind === ours.kind && baseEl.kind === theirs.kind) {
-      const baseRec = baseEl as unknown as Record<string, unknown>;
-      const oursRec = ours as unknown as Record<string, unknown>;
-      const theirsRec = theirs as unknown as Record<string, unknown>;
+      const sameSchema = schemaVersionOf(baseEl) === schemaVersionOf(ours) && schemaVersionOf(ours) === schemaVersionOf(theirs);
+      const cmpBase = sameSchema ? baseEl : (normalizeSchemaForMerge(baseEl) ?? baseEl);
+      const cmpOurs = sameSchema ? ours : (normalizeSchemaForMerge(ours) ?? ours);
+      const cmpTheirs = sameSchema ? theirs : (normalizeSchemaForMerge(theirs) ?? theirs);
+      const baseRec = cmpBase as unknown as Record<string, unknown>;
+      const oursRec = cmpOurs as unknown as Record<string, unknown>;
+      const theirsRec = cmpTheirs as unknown as Record<string, unknown>;
       const graphFields = collectGraphCouplingConflictFields(baseRec, oursRec, theirsRec);
       if (graphFields.length > 0) {
         conflicts.push({
@@ -492,15 +519,192 @@ export function partDeltaDigest(part: Pick<MergePart, "elementIds">, baseRevisio
   return sha256HexOf(canonicalize({ baseRevision, elements, v: 1 }));
 }
 
+const MODEL_SETTINGS_KEYS = [
+  "minStraightMm",
+  "tapEndClearanceMm",
+  "minTapSpacingMm",
+  "connectorToleranceMm",
+  "packs",
+  "requirementsSources",
+  "strictProvenance",
+  "unitSystem",
+] as const;
+
+type ModelSettingsKey = (typeof MODEL_SETTINGS_KEYS)[number];
+
+const REPORTING_SETTINGS_KEYS = new Set<string>(["unitSystem", "strictProvenance"]);
+
+function normalizeSettingValue(settings: ModelSettings, key: ModelSettingsKey): unknown {
+  const raw = settings[key];
+  if (key === "unitSystem") return raw ?? "imperial";
+  if (key === "strictProvenance") return raw ?? false;
+  return raw;
+}
+
+/** Keys whose effective values differ between two `ModelSettings` objects. */
+export function changedSettingsKeys(before: ModelSettings, after: ModelSettings): string[] {
+  const out: string[] = [];
+  for (const key of MODEL_SETTINGS_KEYS) {
+    if (!sameValue(normalizeSettingValue(before, key), normalizeSettingValue(after, key))) {
+      out.push(key);
+    }
+  }
+  return out;
+}
+
+/**
+ * Key-level three-way merge over `ModelSettings`.
+ * Disjoint key edits on Main (`ours`) and the branch (`theirs`) auto-merge;
+ * edits reverted back to `base` are treated as semantic no-ops; competing
+ * edits to the same key return a structured `MergeConflict` under
+ * `MODEL_SETTINGS_MERGE_ID` (resolvable via `resolutions`).
+ */
+export function threeWayMergeSettings(
+  base: ModelSettings,
+  ours: ModelSettings,
+  theirs: ModelSettings,
+  resolutions: readonly MergeResolution[] = [],
+): SettingsMergeResult {
+  const resList = resolutions.filter((r) => r.elementId === MODEL_SETTINGS_MERGE_ID);
+  const wholeRes = resList.find((r) => !r.field);
+  const rawOut: Record<string, unknown> = { ...ours };
+  const changedKeys: string[] = [];
+  const autoMergedKeys: string[] = [];
+  const alreadyOnMainKeys: string[] = [];
+  const conflictFields: MergeFieldConflict[] = [];
+
+  for (const key of MODEL_SETTINGS_KEYS) {
+    const bNorm = normalizeSettingValue(base, key);
+    const oNorm = normalizeSettingValue(ours, key);
+    const tNorm = normalizeSettingValue(theirs, key);
+    const oChanged = !sameValue(bNorm, oNorm);
+    const tChanged = !sameValue(bNorm, tNorm);
+
+    if (!tChanged) {
+      if (ours[key] !== undefined) rawOut[key] = ours[key];
+      else delete rawOut[key];
+      continue;
+    }
+    if (!oChanged) {
+      if (theirs[key] !== undefined) rawOut[key] = theirs[key];
+      else delete rawOut[key];
+      changedKeys.push(key);
+      continue;
+    }
+    if (sameValue(oNorm, tNorm)) {
+      if (ours[key] !== undefined) rawOut[key] = ours[key];
+      else delete rawOut[key];
+      alreadyOnMainKeys.push(key);
+      continue;
+    }
+
+    const res = wholeRes ?? resList.find((r) => r.field === key || r.field === `settings.${key}`);
+    if (res) {
+      if (res.choose === "ours") {
+        if (ours[key] !== undefined) rawOut[key] = ours[key];
+        else delete rawOut[key];
+        alreadyOnMainKeys.push(key);
+      } else if (res.choose === "theirs") {
+        if (theirs[key] !== undefined) rawOut[key] = theirs[key];
+        else delete rawOut[key];
+        changedKeys.push(key);
+        autoMergedKeys.push(key);
+      } else {
+        const chosen = wholeRes && isPlainRecord(res.value) ? res.value[key] : res.value;
+        if (chosen !== undefined) rawOut[key] = chosen;
+        else delete rawOut[key];
+        changedKeys.push(key);
+        autoMergedKeys.push(key);
+      }
+      continue;
+    }
+
+    conflictFields.push({ path: key, base: bNorm ?? null, ours: oNorm ?? null, theirs: tNorm ?? null });
+    changedKeys.push(key);
+  }
+
+  // Track disjoint keys auto-merged when Main changed at least one other key and Branch changed this key.
+  const mainTouchedAny = MODEL_SETTINGS_KEYS.some((key) => !sameValue(normalizeSettingValue(base, key), normalizeSettingValue(ours, key)));
+  if (mainTouchedAny && conflictFields.length === 0) {
+    for (const key of changedKeys) {
+      if (!autoMergedKeys.includes(key)) autoMergedKeys.push(key);
+    }
+  }
+
+  const conflict: MergeConflict | null =
+    conflictFields.length > 0
+      ? {
+          elementId: MODEL_SETTINGS_MERGE_ID,
+          kind: "both_modified",
+          fields: conflictFields,
+          words: `Main and this branch both changed model settings (${conflictFields.map((f) => f.path).join(", ")}), differently. Reconcile them on the branch, then propose again.`,
+        }
+      : null;
+
+  if (conflict) {
+    return { nextSettings: null, changedKeys, autoMergedKeys, alreadyOnMainKeys, conflict };
+  }
+
+  const validated = readModelSettings(rawOut);
+  const diffFromOurs = changedSettingsKeys(ours, validated);
+  return {
+    nextSettings: diffFromOurs.length === 0 ? null : validated,
+    changedKeys: diffFromOurs,
+    autoMergedKeys,
+    alreadyOnMainKeys,
+    conflict: null,
+  };
+}
+
+/** Deterministic approval digest for a branch's `ModelSettings` change. */
+export function settingsDeltaDigest(baseRevision: number, settings: ModelSettings): string {
+  return sha256HexOf(canonicalize({ baseRevision, settings: readModelSettings(settings), v: 1 }));
+}
+
 /**
  * Land merged writes on Main as one ordinary revision: the branch's records
  * replace Main's (or remove them), and the branch's connections are made and
  * cut. Every element written is read from Main first, so the commit's read
  * set refuses it when Main moved on underneath.
  */
-export function landMergePart(main: ModelState, writes: readonly MergeWrite[], connections: { readonly add: readonly Connection[]; readonly remove: readonly Connection[] } = { add: [], remove: [] }): ExecuteResult {
-  const reader = new TrackedReader(main);
-  const working = draftElements(main.elements);
+export function landMergePart(
+  main: ModelState,
+  writes: readonly MergeWrite[],
+  connections: { readonly add: readonly Connection[]; readonly remove: readonly Connection[] } = { add: [], remove: [] },
+  settings?: ModelSettings,
+): ExecuteResult {
+  const nextSettings = settings !== undefined ? readModelSettings(settings) : undefined;
+  const settingsChanged = nextSettings !== undefined && changedSettingsKeys(main.settings, nextSettings).length > 0;
+  const onlyReporting =
+    settingsChanged &&
+    changedSettingsKeys(main.settings, nextSettings).every((k) => REPORTING_SETTINGS_KEYS.has(k));
+
+  if (writes.length === 0 && connections.add.length === 0 && connections.remove.length === 0 && settingsChanged && nextSettings !== undefined) {
+    if (onlyReporting) {
+      return withReportingSettings(
+        {
+          ok: true,
+          model: main,
+          changedIds: [],
+          removedIds: [],
+          addedConnections: [],
+          removedConnections: [],
+          readSet: {},
+          authored: [],
+          intents: [],
+        },
+        nextSettings,
+      );
+    }
+    const baseWithSettings: ModelState = { ...main, settings: nextSettings };
+    const reader = new TrackedReader(baseWithSettings);
+    const working = draftElements(baseWithSettings.elements);
+    return finish(reader, working, [], [], () => [], {});
+  }
+
+  const workingBase: ModelState = settingsChanged && nextSettings !== undefined ? { ...main, settings: nextSettings } : main;
+  const reader = new TrackedReader(workingBase);
+  const working = draftElements(workingBase.elements);
   const touched: ElementId[] = [];
   const removed: ElementId[] = [];
   for (const w of writes) {
@@ -515,7 +719,7 @@ export function landMergePart(main: ModelState, writes: readonly MergeWrite[], c
     working[w.elementId] = w.record;
     touched.push(w.elementId);
   }
-  const live = new Set(main.connections.map((c) => c.id));
+  const live = new Set(workingBase.connections.map((c) => c.id));
   const landed = finish(reader, working, touched, [], () => [], {
     removedIds: removed,
     removedConnections: connections.remove.filter((c) => live.has(c.id)),

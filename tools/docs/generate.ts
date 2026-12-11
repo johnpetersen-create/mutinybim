@@ -48,7 +48,9 @@ const KIT_PAGES: readonly { readonly ns: string; readonly file: string; readonly
   { ns: "electrical", file: "electrical", title: "electrical", about: "IES LM-63 photometrics, normal illuminance, NFPA 101 / IBC emergency egress checks, and 2D plan overlays." },
   { ns: "plumbing", file: "plumbing", title: "plumbing", about: "Pack-decoupled plumbing & fuel-gas design, sizing, reports, cleanouts, vertical stacks, combustion vents, schedules, risers, and calc sheets." },
   { ns: "mechanical", file: "mechanical", title: "mechanical", about: "Pack-decoupled HVAC & mechanical design, duct/hydronic sizing, dampers, diffusers, balance reports, and mechanical schedules." },
+  { ns: "thermal", file: "thermal", title: "thermal", about: "Script-first EnergyPlus 26.1 epJSON compilation, `.epjson` file export, and host-executed native thermal simulation with approval-gated per-space load writeback." },
   { ns: "civil", file: "civil", title: "civil", about: "Pack-decoupled civil site engineering: LandXML TIN import, feature lines, Constrained Delaunay TIN building, topsoil/shrink-swell earthwork, Kirpich/TR-55 hydrology, FHWA HEC-22 HGL/EGL backwater, inlet capacity & curves, and Modified Puls detention routing." },
+  { ns: "rendering", file: "rendering", title: "rendering", about: "Photorealistic PBR material inspection and multi-face finish assignment, glTF/GLB visual asset attachment on part types, realistic 3D presentation views, room-centered eye-level walkthrough presets, and GLB export summaries." },
   { ns: "branches", file: "branches", title: "branches", about: "Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, and propose merges back to Main." },
   { ns: "", file: "define-script", title: "defineScript", about: "The one top-level function: a script's kind, what it reads, its parameters and its `run`." },
 ];

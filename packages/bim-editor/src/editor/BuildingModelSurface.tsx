@@ -165,6 +165,7 @@ import { ViewerStatsFeed, ViewerStatsReadout } from './ViewerStatsReadout'
 import { CropBoxOverlay } from './views-sheets/CropBoxOverlay'
 import { useCrop3d } from './views-sheets/use-crop-3d'
 import { linkDescription, linkSourcesOf, linkUnavailableReason } from './linked-api'
+import { drawingSetsUnavailableReason, ifcExportUnavailableReason } from './host-capability-reasons'
 import { useLinkedDisplay } from './linked-display/use-linked-display'
 import { useLinkedReferenceLoader } from './linked-reference/use-linked-reference'
 import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rememberClip, subscribeClip, typingIn } from './views-sheets/draft/copy-paste'
@@ -1027,14 +1028,149 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   // A walk shows its keys while it holds, however it started (the toolbar's Walk button or W); they leave with it.
   useEffect(() => {
     if (!viewer) return
-    return viewer.onWalkChange((walking) => setToolHint((hint) => (walking ? WALKING_HINT : hint === WALKING_HINT ? null : hint)))
+    const GAME_WALK_HINT = 'Game Walk — WASD / Arrows move · Click viewport for mouse look · Shift sprint · C crouch · Esc exit'
+    const offWalk = viewer.onWalkChange((walking) => setToolHint((hint) => (walking ? WALKING_HINT : hint === WALKING_HINT ? null : hint)))
+    const offGameWalk = viewer.onGameWalkChange((active) => setToolHint((hint) => (active ? GAME_WALK_HINT : hint === GAME_WALK_HINT ? null : hint)))
+    return () => {
+      offWalk()
+      offGameWalk()
+    }
   }, [viewer])
 
-  // An open plan or 3D view shows the live model in the visual style it sets; otherwise shaded with edges, as before.
-  const liveStyle = openView && !showDrawing ? openView.props?.visualStyle ?? 'shaded_edges' : 'shaded_edges'
+  // Live 3D visual style: open view's style (if any), or the user's quick-toggle on the free 3D model tab.
+  const [freeVisualStyle, setFreeVisualStyle] = useState<'shaded_edges' | 'realistic'>('shaded_edges')
+  const liveStyle = openView && !showDrawing ? openView.props?.visualStyle ?? 'shaded_edges' : freeVisualStyle
   useEffect(() => {
     viewer?.setVisualStyle(liveStyle)
   }, [viewer, liveStyle])
+
+  const [walkDropMode, setWalkDropMode] = useState(false)
+  const [gameWalking, setGameWalking] = useState(false)
+
+  useEffect(() => {
+    if (!viewer) {
+      setGameWalking(false)
+      return
+    }
+    setGameWalking(viewer.gameWalking?.() ?? false)
+    const unsub = viewer.onGameWalkChange?.((active) => {
+      setGameWalking(active)
+      if (active) {
+        sessionRef.current?.clearHover()
+        setToolHint(null)
+      }
+    })
+    return () => { unsub?.() }
+  }, [viewer])
+
+  useEffect(() => {
+    if (!walkDropMode) {
+      viewer?.setWalkDropPreview?.(null)
+      return
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setWalkDropMode(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      viewer?.setWalkDropPreview?.(null)
+    }
+  }, [walkDropMode, viewer])
+
+  useEffect(() => {
+    if (showDrawing || planOpen) setWalkDropMode(false)
+  }, [showDrawing, planOpen])
+
+  const dropAtGroundFloor = useCallback(() => {
+    if (!viewer) return
+    let xM = 0
+    let yM = 0
+    let zM = 0
+    if (model) {
+      const levels = elementsOfKind(model.elements, 'level')
+      const sortedLevels = [...levels].sort((a, b) => a.elevationMm - b.elevationMm)
+      const groundLevel = sortedLevels.find((l) => l.elevationMm >= -100) ?? sortedLevels[0]
+      const groundElevMm = groundLevel?.elevationMm ?? 0
+      const groundLevelId = groundLevel?.id
+      const groundLevelName = groundLevel?.name
+      const onGround = (lvl?: string) => !groundLevel || !lvl || lvl === groundLevelId || lvl === groundLevelName
+      const rooms = elementsOfKind(model.elements, 'room').filter(
+        (e) => e.outline.length >= 3 && onGround(e.partition?.level),
+      )
+      const pickRoom = rooms.find((r) => /lobby|reception|entry|living|studio/i.test(r.name)) ?? rooms[0]
+      if (pickRoom) {
+        let sx = 0
+        let sy = 0
+        for (const p of pickRoom.outline) {
+          sx += p.x
+          sy += p.y
+        }
+        xM = sx / pickRoom.outline.length / 1000
+        yM = groundElevMm / 1000
+        zM = -(sy / pickRoom.outline.length) / 1000
+      } else {
+        const slabs = elementsOfKind(model.elements, 'slab').filter(
+          (e) => e.outline.length >= 3 && e.partition?.discipline !== 'civil' && onGround(e.partition?.level),
+        )
+        const slab = slabs[0]
+        if (slab) {
+          let sx = 0
+          let sy = 0
+          for (const p of slab.outline) {
+            sx += p.x
+            sy += p.y
+          }
+          xM = sx / slab.outline.length / 1000
+          yM = groundElevMm / 1000
+          zM = -(sy / slab.outline.length) / 1000
+        }
+      }
+    }
+    setWalkDropMode(false)
+    if (projection !== 'perspective') viewer.setProjection('perspective')
+    viewer.dropIntoGameWalk?.({ x: xM, y: yM, z: zM })
+  }, [viewer, model, projection])
+
+  const handleWalkToggle = useCallback(() => {
+    if (!viewer) return
+    if (viewer.gameWalking?.()) {
+      viewer.setGameWalk(false)
+      return
+    }
+    if (viewer.walking()) {
+      viewer.setWalk(false)
+      return
+    }
+    if (walkDropMode) {
+      setWalkDropMode(false)
+      return
+    }
+    if (projection !== 'perspective') {
+      viewer.setProjection('perspective')
+    }
+    if (viewer.isCameraAerial?.()) {
+      setWalkDropMode(true)
+    } else {
+      viewer.setGameWalk(true)
+    }
+  }, [viewer, walkDropMode, projection])
+
+  const saved3dViews = useMemo(() => {
+    if (!model) return []
+    const views = documentIndex(model).views
+      .filter((v) => v.viewType === 'three_d')
+      .map((v) => ({ id: v.id, name: v.name, realistic: v.props?.visualStyle === 'realistic' }))
+    // Walkthroughs & realistic views first so they are one click away in the 3D orientation menu.
+    return views.sort((a, b) => {
+      const aWalk = a.name.toLowerCase().includes('walkthrough') ? 0 : a.realistic ? 1 : 2
+      const bWalk = b.name.toLowerCase().includes('walkthrough') ? 0 : b.realistic ? 1 : 2
+      return aWalk - bWalk || a.name.localeCompare(b.name)
+    })
+  }, [model])
 
   // The live model draws by the open view's phase, phase filter and groups (or the free model's own choices).
   const displayContext = useMemo<DisplayContext>(() => (openView ? displayContextOf(openView) : freeDisplay), [openView, freeDisplay])
@@ -1670,10 +1806,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     lastPointer.current = { x: e.clientX, y: e.clientY, shift: e.shiftKey, alt: e.altKey }
+    const session = sessionRef.current
+    if (!session || movingOriginRef.current || session.viewer?.gameWalking?.()) return
     const wasDrag = arbiter.active()?.moved === true
     arbiter.move(e.pointerId, e.clientX, e.clientY)
-    const session = sessionRef.current
-    if (!session || movingOriginRef.current) return
     if (boxRef.current) {
       // Select's box keeps the hover (and its Tab pre-highlight) until the press turns into a drag.
       if (!wasDrag && arbiter.active()?.moved) session.clearHover()
@@ -1931,7 +2067,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const session = sessionRef.current
-    if (!session || e.button !== 0 || movingOriginRef.current) return
+    if (!session || e.button !== 0 || movingOriginRef.current || session.viewer?.gameWalking?.()) return
     routeResult.release()
     arbiter.attach(session.viewer ?? null)
     // One owner per press, decided here: tool > grab > click > camera (input/gesture-arbiter.ts).
@@ -2516,6 +2652,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       if (showDrawing || scheduleGridOpen) return
       // Walking the 3D view with W A S D, E and Q (`walk-keys.ts`): the camera has those keys, and Esc leaves the walk before anything else.
       const walker = session?.viewer
+      if (walker?.gameWalking?.()) {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          walker.setGameWalk(false)
+        }
+        return
+      }
       if (walker) {
         const walk = walkKeyAction(e, walker.walking())
         if (walk === 'start') {
@@ -3523,6 +3666,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     openLink: () => setLinkOpen(true),
     linkDescription: linkDescription(linkSources),
     linkUnavailableReason: linkUnavailableReason(linkSources, hostCapabilities.hostName),
+    ifcExportUnavailableReason: ifcExportUnavailableReason(host.data, hostCapabilities),
+    drawingSetsUnavailableReason: drawingSetsUnavailableReason(host.data, hostCapabilities),
     openConnectAgent: () => setConnectAgentOpen(true),
     addLevel: () => setLevelRequest('add'),
     addMountingPlane: () => setPlaneDialogOpen(true),
@@ -3818,6 +3963,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             onOpenView: (id: string) => openItem({ kind: 'view', id }, 'model'),
             onClose: () => setOpenRail(null),
             projectId,
+            canEdit,
+            blockedReason: editBlocked,
+            onCommand: submitWithUndo,
           },
         }
       : null,
@@ -4306,7 +4454,57 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onCreateElevation={(side) => void createElevation(side)}
               projection={projection}
               onProjectionChange={changeProjection}
+              saved3dViews={saved3dViews}
+              onOpen3dView={(id) => openItem({ kind: 'view', id })}
+              walkDropActive={walkDropMode}
+              onWalkToggle={handleWalkToggle}
             />
+          )}
+          {walkDropMode && viewer && live3dOpen && (
+            <>
+              <div
+                className="absolute inset-0 z-20 cursor-crosshair"
+                data-testid="walk-drop-capture"
+                onPointerMove={(e) => {
+                  const pt = viewer.pickWalkDropPoint?.(e.clientX, e.clientY) ?? null
+                  viewer.setWalkDropPreview?.(pt)
+                }}
+                onPointerLeave={() => viewer.setWalkDropPreview?.(null)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  const pt = viewer.pickWalkDropPoint?.(e.clientX, e.clientY) ?? null
+                  if (pt) {
+                    setWalkDropMode(false)
+                    viewer.dropIntoGameWalk?.(pt)
+                  }
+                }}
+              />
+              <div
+                className="pointer-events-none absolute inset-x-3 top-3 z-30 flex justify-center"
+                data-testid="walk-drop-hud"
+              >
+                <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-full border bg-background/95 px-3 py-1.5 text-xs shadow-md backdrop-blur">
+                  <span className="font-medium">Click any floor or room to walk from there</span>
+                  <Button
+                    size="sm"
+                    variant="default"
+                    className="h-6 px-2.5 text-xs"
+                    onClick={dropAtGroundFloor}
+                    data-testid="walk-drop-ground-floor"
+                  >
+                    Drop at Ground Floor
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-xs"
+                    onClick={() => setWalkDropMode(false)}
+                  >
+                    Cancel (Esc)
+                  </Button>
+                </div>
+              </div>
+            </>
           )}
           {redlineReview && live3dOpen && (
             <ModelFromStore store={modelStore}>
@@ -4844,12 +5042,31 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onUseArchitectLevels={() => setLevelRequest('architect')}
             />
           )}
-          {toolHint && !dragHint && !blocker && (
+          {gameWalking && !showDrawing && !planOpen && (
+            <div
+              className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border bg-background/95 px-3.5 py-1.5 text-xs text-foreground shadow-md backdrop-blur-sm"
+              data-testid="walk-controls-hud"
+              style={propertiesOpen ? { marginLeft: -(propertiesWidth / 2) } : undefined}
+            >
+              <span className="font-semibold">WASD / Arrows</span> Move
+              <span className="mx-2 text-muted-foreground">·</span>
+              <span className="font-semibold">Click or Drag</span> Look
+              <span className="mx-2 text-muted-foreground">·</span>
+              <span className="font-semibold">Shift</span> Sprint
+              <span className="mx-2 text-muted-foreground">·</span>
+              <span className="font-semibold">C</span> Crouch
+              <span className="mx-2 text-muted-foreground">·</span>
+              <span className="font-semibold">Scroll</span> Speed
+              <span className="mx-2 text-muted-foreground">·</span>
+              <span className="font-semibold">Esc</span> Exit
+            </div>
+          )}
+          {!gameWalking && toolHint && !dragHint && !blocker && (
             <ToolHintBar text={toolHint} tone={toolHint === refusal ? 'warning' : 'info'} style={propertiesOpen ? { right: propertiesWidth + 24 } : undefined} />
           )}
           {showDrawing && <TrackpadHint />}
-          {viewer && !showDrawing && !scheduleGridOpen && <OrbitPointMarker viewer={viewer} enabled={!planOpen} />}
-          {viewer && !showDrawing && !scheduleGridOpen && <ZoomThroughNotice viewer={viewer} />}
+          {viewer && !showDrawing && !scheduleGridOpen && <OrbitPointMarker viewer={viewer} enabled={!planOpen && !gameWalking} />}
+          {viewer && !showDrawing && !scheduleGridOpen && !gameWalking && <ZoomThroughNotice viewer={viewer} />}
           {backSheet && !showDrawing && !drawingSection && !scheduleGridOpen && (
             <Button size="sm" variant="secondary" className="absolute left-3 top-3 shadow-sm" onClick={() => openItem({ kind: 'sheet', id: backSheet.id })} data-testid="back-to-sheet">
               <ArrowLeft data-icon="inline-start" />
@@ -5207,6 +5424,19 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               viewer={viewer}
               lightingPreset={lightingPreset}
               onLightingPresetChange={applyLightingPreset}
+              realistic={liveStyle === 'realistic'}
+              onToggleRealistic={() => {
+                const next = liveStyle === 'realistic' ? 'shaded_edges' : 'realistic'
+                if (openView && !showDrawing) {
+                  if (canEdit) {
+                    submitWithUndo({ type: 'set_view_properties', viewId: openView.id, props: { visualStyle: next } }, `set ${openView.name} visual style to ${next}`)
+                  } else {
+                    viewer?.setVisualStyle(next)
+                  }
+                } else {
+                  setFreeVisualStyle(next)
+                }
+              }}
               is3d={!showDrawing && !planOpen}
               userId={userId}
               hasSelection={selectedIds.length > 0}

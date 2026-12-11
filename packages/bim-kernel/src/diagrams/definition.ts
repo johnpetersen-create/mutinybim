@@ -118,6 +118,12 @@ export const diagramHintsSchema = z
     maxWidthMm: z.number().finite().min(80).max(5000),
     /** Tighten horizontal column and stack spacing for dense multi-stack risers. Absent: standard spacing. */
     compact: z.boolean(),
+    /** Draw internal part sections inside composable schematic blocks. Absent: true for composable parts. */
+    showInternalSections: z.boolean(),
+    /** Draw logical control and signal links alongside physical flow paths on system schematics. Absent: true. */
+    showControls: z.boolean(),
+    /** Filter a system schematic to a named scope or subsystem group (add-on defined). */
+    systemScope: z.string().trim().min(1).max(40),
   })
   .partial()
   .strict();
@@ -128,6 +134,8 @@ export const DIAGRAM_FAULT_CURRENT_FEATURE = "diagrams:fault_current";
 export const DIAGRAM_FILTERS_FEATURE = "diagrams:filters";
 /** Peers that store and evaluate distribution link demand-load labels (`showLinkLoads`). */
 export const DIAGRAM_LINK_LOADS_FEATURE = "diagrams:link_loads";
+/** Peers that store composable schematic hints (`showInternalSections`, `showControls`, `systemScope`). */
+export const DIAGRAM_SCHEMATIC_HINTS_FEATURE = "diagrams:schematic_hints";
 
 export const diagramDefinitionSchema = z
   .object({ kind: z.string().max(80).regex(DIAGRAM_KIND_ID, "A diagram kind is lower case words with underscores (an add-on's own: <pack>.<name>)."), hints: diagramHintsSchema.optional() })

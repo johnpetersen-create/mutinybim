@@ -17,10 +17,56 @@ import { elementLevel, surfaceFaceKinds, surfaceFaceRow } from "../surfaces/face
 import { surfacesAt, type LinkedSurfaceSource, type SurfaceOrigin } from "../surfaces/surfaces-at";
 import type { BimElement, ElementId, Level, MaterialLayerSet, ModelState, Opening, Vec2, Wall, WallBodyPoint } from "../types";
 import { boundaryFactsIn, type BoundaryFact } from "./boundary-facts";
+import {
+  isAirVoidSpace,
+  pairVerticalVoidBoundary,
+  parseEdgeBoundaryOverrides,
+  resolveEdgeBoundaryOverride,
+  resolveWallEdgeBoundary,
+  rollupSpaceFloorAreas,
+  spaceRoleOf,
+  type BoundaryConditionOverride,
+  type SpaceRole,
+  type VerticalVoidLink,
+  type WallEdgeAdjacency,
+} from "./boundary-semantics";
 import { ancestorsOf } from "./nesting";
 import { boxOf, cleanOutline, containsPoint, MM2_PER_M2, outlineAreaMm2, spaceOutlines } from "./space-geometry";
 import { spaceAt, spaceMeasure, spacesOnLevel } from "./space-index";
 import type { BoundaryRef, Space } from "./types";
+
+export {
+  BOUNDARY_CONDITION_OVERRIDES,
+  ELEMENT_BOUNDARY_CONDITION_KEY,
+  MIN_VOID_OVERLAP_AREA_M2,
+  SPACE_EDGE_BOUNDARIES_KEY,
+  SPACE_EDGE_BOUNDARY_PREFIX,
+  SPACE_ROLE_KEY,
+  SPACE_ROLES,
+  countsTowardFloorArea,
+  countsTowardOccupiedFloorArea,
+  edgeBoundaryValueKey,
+  encodeEdgeBoundaryOverrides,
+  isAirVoidSpace,
+  isBoundaryConditionOverride,
+  isOccupiedSpace,
+  isSpaceRole,
+  pairVerticalVoidBoundary,
+  parseEdgeBoundaryOverrides,
+  resolveEdgeBoundaryOverride,
+  resolveWallEdgeBoundary,
+  rollupSpaceFloorAreas,
+  spaceRoleOf,
+  type BoundaryConditionOverride,
+  type ResolveEdgeBoundaryOptions,
+  type ResolvedWallBoundary,
+  type SpaceAreaRollupInput,
+  type SpaceFloorAreaRollup,
+  type SpaceRole,
+  type VerticalVoidLink,
+  type WallEdgeAdjacency,
+  type WallEdgeCategory,
+} from "./boundary-semantics";
 
 /**
  * Shared 3D analytical space-boundary extractor (permitzip/mutinybim#304).
@@ -133,7 +179,8 @@ export type SurfaceAdjacency =
   | { readonly kind: "outside" }
   | { readonly kind: "ground" }
   | { readonly kind: "adiabatic" }
-  | { readonly kind: "surface"; readonly adjacentSpaceId: ElementId };
+  | { readonly kind: "surface"; readonly adjacentSpaceId: ElementId }
+  | { readonly kind: "air_boundary"; readonly adjacentSpaceId?: ElementId };
 
 export interface AnalyticalSubSurface {
   readonly id: string;
@@ -162,6 +209,8 @@ export interface AnalyticalSurface {
   readonly spaceId?: ElementId;
   readonly category: AnalyticalSurfaceCategory;
   readonly adjacency: SurfaceAdjacency;
+  /** Explicit boundary-condition override applied to this surface, when authored or paired as a vertical opening. */
+  readonly boundaryOverride?: BoundaryConditionOverride;
   /** 3D vertices in model mm, strictly CCW viewed from outside so `normal` points strictly outward. */
   readonly verticesMm: readonly Vec3[];
   /** Unit outward normal in model coordinates (x east, y north, z up). */
@@ -180,10 +229,13 @@ export interface AnalyticalSurface {
   readonly subSurfaces: readonly AnalyticalSubSurface[];
 }
 
+export type AnalyticalSpaceSurface = AnalyticalSurface;
+
 export interface SpaceAnalyticalBoundaries {
   readonly spaceId: ElementId;
   readonly spaceNumber: string;
   readonly spaceName: string;
+  readonly spaceRole: SpaceRole;
   readonly levelId?: ElementId;
   readonly verticalBounds: SpaceVerticalBounds;
   readonly surfaces: readonly AnalyticalSurface[];
@@ -192,6 +244,8 @@ export interface SpaceAnalyticalBoundaries {
   readonly watertight: boolean;
   readonly volumeM3: number;
   readonly floorAreaM2: number;
+  /** Plan opening area (m²) excluded from `floorAreaM2` when `spaceRole === "void_open_to_below"`. */
+  readonly excludedVoidAreaM2: number;
   readonly exteriorWallGrossAreaM2: number;
   readonly exteriorWallNetAreaM2: number;
   readonly windowAreaM2: number;
@@ -201,21 +255,26 @@ export interface SpaceAnalyticalBoundaries {
   readonly reflexVertices: readonly ReflexVertex[];
 }
 
+export interface SpaceBoundarySummary {
+  readonly spaceCount: number;
+  readonly floorAreaM2: number;
+  readonly occupiedFloorAreaM2: number;
+  readonly excludedVoidAreaM2: number;
+  readonly volumeM3: number;
+  readonly exteriorWallGrossAreaM2: number;
+  readonly exteriorWallNetAreaM2: number;
+  readonly windowAreaM2: number;
+  readonly wwr: number;
+  readonly watertightCount: number;
+  readonly nonConvexCount: number;
+}
+
 export interface ModelAnalyticalBoundaries {
   readonly spaces: readonly SpaceAnalyticalBoundaries[];
   readonly bySpaceId: ReadonlyMap<ElementId, SpaceAnalyticalBoundaries>;
   readonly shadingSurfaces: readonly AnalyticalSurface[];
-  readonly totals: {
-    readonly spaceCount: number;
-    readonly floorAreaM2: number;
-    readonly volumeM3: number;
-    readonly exteriorWallGrossAreaM2: number;
-    readonly exteriorWallNetAreaM2: number;
-    readonly windowAreaM2: number;
-    readonly wwr: number;
-    readonly watertightCount: number;
-    readonly nonConvexCount: number;
-  };
+  readonly verticalVoidLinks: readonly VerticalVoidLink[];
+  readonly totals: SpaceBoundarySummary;
 }
 
 export interface AnalyticalBoundaryOptions {
@@ -227,12 +286,16 @@ export interface AnalyticalBoundaryOptions {
 
 // ---------------------------------------------------------------- convexity & reflex vertices
 
-function normalizeCcwOutline(outline: readonly Vec2[]): Vec2[] {
+function normalizeCcwOutlineWithOrientation(outline: readonly Vec2[]): { readonly ccw: Vec2[]; readonly reversed: boolean } {
   const cleaned = cleanOutline(outline);
-  if (cleaned.length < 3) return [];
+  if (cleaned.length < 3) return { ccw: [], reversed: false };
   const area = signedArea(cleaned);
-  if (Math.abs(area) < 1e-6) return [];
-  return area < 0 ? [...cleaned].reverse() : cleaned;
+  if (Math.abs(area) < 1e-6) return { ccw: [], reversed: false };
+  return area < 0 ? { ccw: [...cleaned].reverse(), reversed: true } : { ccw: cleaned, reversed: false };
+}
+
+function normalizeCcwOutline(outline: readonly Vec2[]): Vec2[] {
+  return normalizeCcwOutlineWithOrientation(outline).ccw;
 }
 
 /**
@@ -1048,7 +1111,7 @@ export function resolveSpaceVerticalBounds(
 
 // ---------------------------------------------------------------- adjacency probing
 
-function probeSpaceOtherSide(elements: Elements, space: Space, levelId: ElementId | undefined, a: Vec2, b: Vec2): SurfaceAdjacency {
+function probeSpaceOtherSide(elements: Elements, space: Space, levelId: ElementId | undefined, a: Vec2, b: Vec2): WallEdgeAdjacency {
   if (!levelId) return { kind: "outside" };
   const len = Math.hypot(b.x - a.x, b.y - a.y);
   if (len < LEN_EPS_MM) return { kind: "outside" };
@@ -1296,7 +1359,9 @@ interface EdgeSpec {
   readonly end: Vec2;
   readonly host?: BimElement;
   readonly virtual: boolean;
-  readonly adjacency: SurfaceAdjacency;
+  readonly isSeparator: boolean;
+  readonly adjacency: WallEdgeAdjacency;
+  readonly boundaryOverride?: BoundaryConditionOverride;
   readonly wallSpans?: readonly WallSpan[];
 }
 
@@ -1304,6 +1369,49 @@ interface WallFace {
   readonly edge: EdgeSpec;
   readonly surface: AnalyticalSurface;
   readonly stations: readonly { x: number; y: number; zBot: number; zTop: number }[];
+}
+
+function convexPieces(ccw: readonly Vec2[]): ReadonlyArray<readonly Vec2[]> {
+  if (ccw.length < 3) return [];
+  if (isOutlineConvex(ccw)) return [ccw];
+  return triangulateCcwIndices(ccw).map(([ia, ib, ic]) => [ccw[ia] as Vec2, ccw[ib] as Vec2, ccw[ic] as Vec2]);
+}
+
+function polygonOverlapAreaMm2(polyA: readonly Vec2[], polyB: readonly Vec2[]): number {
+  const ccwA = normalizeCcwOutline(polyA);
+  const ccwB = normalizeCcwOutline(polyB);
+  if (ccwA.length < 3 || ccwB.length < 3) return 0;
+  const boxA = boxOf(ccwA);
+  const boxB = boxOf(ccwB);
+  if (boxA.maxX <= boxB.minX || boxB.maxX <= boxA.minX || boxA.maxY <= boxB.minY || boxB.maxY <= boxA.minY) {
+    return 0;
+  }
+  const piecesA = convexPieces(ccwA);
+  const piecesB = convexPieces(ccwB);
+  let totalMm2 = 0;
+  for (const pA of piecesA) {
+    const bA = boxOf(pA);
+    for (const pB of piecesB) {
+      const bB = boxOf(pB);
+      if (bA.maxX <= bB.minX || bB.maxX <= bA.minX || bA.maxY <= bB.minY || bB.maxY <= bA.minY) continue;
+      let cur: Vec2[] = [...pA];
+      for (let i = 0; i < pB.length && cur.length >= 3; i++) {
+        const u = pB[i] as Vec2;
+        const v = pB[(i + 1) % pB.length] as Vec2;
+        cur = clipPolygonHalfPlane(cur, (p) => cross2(u, v, p));
+      }
+      if (cur.length >= 3) totalMm2 += outlineAreaMm2(cur);
+    }
+  }
+  return totalMm2;
+}
+
+function horizontalOverlapAreaM2(outlineA: readonly Vec2[], outlinesB: ReadonlyArray<readonly Vec2[]>): number {
+  let sumMm2 = 0;
+  for (const oB of outlinesB) {
+    sumMm2 += polygonOverlapAreaMm2(outlineA, oB);
+  }
+  return sumMm2 / MM2_PER_M2;
 }
 
 function wallSourceProps(elements: Elements, host: BimElement | undefined, opts?: AnalyticalBoundaryOptions) {
@@ -1332,6 +1440,7 @@ function buildTopFacets(
   assemblyThermal: AssemblyThermalSummary | undefined,
   uValue: ParsedThermalValue | undefined,
   rValue: ParsedThermalValue | undefined,
+  boundaryOverride?: BoundaryConditionOverride,
 ): AnalyticalSurface[] {
   const cleaned = cleanPoly3(topLoop);
   if (cleaned.length < 3) return [];
@@ -1347,6 +1456,7 @@ function buildTopFacets(
       spaceId,
       category,
       adjacency,
+      ...(boundaryOverride ? { boundaryOverride } : {}),
       verticesMm: oriented,
       normal: om.normal,
       grossAreaM2: om.areaM2,
@@ -1440,12 +1550,18 @@ function extractOutlineSurfaces(
   lowestStoryElevationMm: number,
   opts?: AnalyticalBoundaryOptions,
   wallFaces?: WallFace[],
-): { readonly surfaces: AnalyticalSurface[]; readonly floorAreaM2: number; readonly topRefPoint: Vec3 } {
+): {
+  readonly surfaces: AnalyticalSurface[];
+  readonly floorAreaM2: number;
+  readonly topRefPoint: Vec3;
+  readonly voidLinks: readonly VerticalVoidLink[];
+} {
   const elements = model.elements;
   const n = edges.length;
   const outline2: Vec2[] = edges.map((e) => e.start);
   const probe = interiorPointOfOutline(outline2);
   const baseZ = verticalBounds.baseElevationMm;
+  const voidLinks: VerticalVoidLink[] = [];
 
   // Resolve top surface element for per-vertex elevation sampling (sloped roof / sloped ceiling).
   const topSurfaceElId =
@@ -1608,24 +1724,20 @@ function extractOutlineSurfaces(
     };
 
     const profileStations = profiledHost ? profiledHost.bodyProfile.map((p) => p.atMm) : [];
+    const resolvedWall = resolveWallEdgeBoundary(edge.adjacency, edge.isSeparator, edge.boundaryOverride);
     const subSurfaces =
-      host && !edge.virtual
+      host && !resolvedWall.virtual
         ? extractSubSurfacesForWallEdge(elements, host, wallId, a, b, metrics.normal, wallBaseAt, wallTopAt, profileStations)
         : [];
     const subAreaSum = subSurfaces.reduce((sum, s) => sum + s.grossAreaM2, 0);
     const netAreaM2 = Math.max(0, metrics.areaM2 - subAreaSum);
 
-    const category: AnalyticalSurfaceCategory = edge.virtual
-      ? "air_wall"
-      : edge.adjacency.kind === "surface"
-        ? "interior_wall"
-        : "exterior_wall";
-
     const surface: AnalyticalSurface = {
       id: wallId,
       spaceId: space.id,
-      category,
-      adjacency: edge.adjacency,
+      category: resolvedWall.category,
+      adjacency: resolvedWall.adjacency,
+      ...(resolvedWall.boundaryOverride ? { boundaryOverride: resolvedWall.boundaryOverride } : {}),
       verticesMm: wallVerts,
       normal: metrics.normal,
       grossAreaM2: metrics.areaM2,
@@ -1640,27 +1752,47 @@ function extractOutlineSurfaces(
   }
 
   // Floor surface: reversed bottom perimeter (CW in XY -> outward normal points -Z down).
+  const floorVerts = cleanPoly3([...bottomPerimeter3].reverse());
+  const floorMetrics = surfaceMetrics(floorVerts);
+
   const lowerLevels = allLevels
     .filter((l) => l.elevationMm < baseZ - LEN_EPS_MM)
     .sort((a, b) => b.elevationMm - a.elevationMm);
   const belowSpace = findAdjacentSpaceOnLevel(elements, lowerLevels, probe, space.id);
-  const floorCategory: AnalyticalSurfaceCategory = belowSpace
-    ? "floor_interior"
-    : baseZ <= lowestStoryElevationMm + LEN_EPS_MM
-      ? "floor_ground"
-      : "floor_exterior";
-  const floorAdjacency: SurfaceAdjacency = belowSpace
-    ? { kind: "surface", adjacentSpaceId: belowSpace.id }
-    : baseZ <= lowestStoryElevationMm + LEN_EPS_MM
-      ? { kind: "ground" }
-      : { kind: "outside" };
+  const spaceIsVoid = isAirVoidSpace(space);
+
+  let floorCategory: AnalyticalSurfaceCategory;
+  let floorAdjacency: SurfaceAdjacency;
+  let floorBoundaryOverride: BoundaryConditionOverride | undefined;
+
+  if (spaceIsVoid) {
+    const overlapM2 = belowSpace ? horizontalOverlapAreaM2(outline2, spaceOutlines(elements, belowSpace)) : 0;
+    const voidLink = belowSpace
+      ? pairVerticalVoidBoundary(space, belowSpace, overlapM2 > 0 ? overlapM2 : floorMetrics.areaM2)
+      : null;
+    if (voidLink) voidLinks.push(voidLink);
+    floorCategory = "floor_interior";
+    floorAdjacency = voidLink ? voidLink.upperSurfaceAdjacency : { kind: "air_boundary" };
+    floorBoundaryOverride = "air_boundary";
+  } else {
+    floorCategory = belowSpace
+      ? "floor_interior"
+      : baseZ <= lowestStoryElevationMm + LEN_EPS_MM
+        ? "floor_ground"
+        : "floor_exterior";
+    floorAdjacency = belowSpace
+      ? { kind: "surface", adjacentSpaceId: belowSpace.id }
+      : baseZ <= lowestStoryElevationMm + LEN_EPS_MM
+        ? { kind: "ground" }
+        : { kind: "outside" };
+  }
 
   const atProbe = surfacesAt(
     model,
     { point: probe, ...(spaceLevelIdOf(space) ? { levelId: spaceLevelIdOf(space) } : {}), elevationMm: baseZ },
     opts?.linked ?? [],
   );
-  const floorSourceId = atProbe.ok && atProbe.floor ? originElementId(atProbe.floor.source) : undefined;
+  const floorSourceId = !spaceIsVoid && atProbe.ok && atProbe.floor ? originElementId(atProbe.floor.source) : undefined;
   const floorSourceEl = floorSourceId ? elements[floorSourceId] : undefined;
   const floorLayerSetId = materialLayerSetIdOf(elements, floorSourceEl);
   const floorLayerSet = floorLayerSetId && opts?.materialLayerSets ? opts.materialLayerSets.get(floorLayerSetId) : undefined;
@@ -1668,14 +1800,13 @@ function extractOutlineSurfaces(
   const floorRawU = floorSourceEl ? readFirstValue(elements, floorSourceEl, U_VALUE_KEYS, U_VALUE_SUFFIXES) : undefined;
   const floorRawR = floorSourceEl ? readFirstValue(elements, floorSourceEl, R_VALUE_KEYS, R_VALUE_SUFFIXES) : undefined;
 
-  const floorVerts = cleanPoly3([...bottomPerimeter3].reverse());
-  const floorMetrics = surfaceMetrics(floorVerts);
   if (floorMetrics.areaM2 > 1e-9) {
     surfaces.push({
       id: `${idPrefix}:floor`,
       spaceId: space.id,
       category: floorCategory,
       adjacency: floorAdjacency,
+      ...(floorBoundaryOverride ? { boundaryOverride: floorBoundaryOverride } : {}),
       verticesMm: floorVerts,
       normal: floorMetrics.normal,
       grossAreaM2: floorMetrics.areaM2,
@@ -1696,15 +1827,31 @@ function extractOutlineSurfaces(
     .filter((l) => l.elevationMm > baseZ + LEN_EPS_MM)
     .sort((a, b) => a.elevationMm - b.elevationMm);
   const aboveSpace = findAdjacentSpaceOnLevel(elements, upperLevels, probe, space.id);
-  const topCategory: "ceiling" | "roof" = aboveSpace ? "ceiling" : "roof";
-  const topAdjacency: SurfaceAdjacency = aboveSpace
-    ? { kind: "surface", adjacentSpaceId: aboveSpace.id }
-    : { kind: "outside" };
+  const aboveIsVoid = aboveSpace !== null && isAirVoidSpace(aboveSpace);
 
-  const roofAboveId = atProbe.ok && atProbe.roof ? originElementId(atProbe.roof.source) : undefined;
-  const structAboveId = atProbe.ok && atProbe.structureAbove ? originElementId(atProbe.structureAbove.source) : undefined;
-  const topElId =
-    topCategory === "roof"
+  let topCategory: "ceiling" | "roof";
+  let topAdjacency: SurfaceAdjacency;
+  let topBoundaryOverride: BoundaryConditionOverride | undefined;
+
+  if (aboveSpace && aboveIsVoid) {
+    const overlapM2 = horizontalOverlapAreaM2(outline2, spaceOutlines(elements, aboveSpace));
+    const voidLink = pairVerticalVoidBoundary(aboveSpace, space, overlapM2 > 0 ? overlapM2 : floorMetrics.areaM2);
+    if (voidLink) voidLinks.push(voidLink);
+    topCategory = "ceiling";
+    topAdjacency = voidLink ? voidLink.lowerSurfaceAdjacency : { kind: "air_boundary", adjacentSpaceId: aboveSpace.id };
+    topBoundaryOverride = "air_boundary";
+  } else {
+    topCategory = aboveSpace ? "ceiling" : "roof";
+    topAdjacency = aboveSpace
+      ? { kind: "surface", adjacentSpaceId: aboveSpace.id }
+      : { kind: "outside" };
+  }
+
+  const roofAboveId = !aboveIsVoid && atProbe.ok && atProbe.roof ? originElementId(atProbe.roof.source) : undefined;
+  const structAboveId = !aboveIsVoid && atProbe.ok && atProbe.structureAbove ? originElementId(atProbe.structureAbove.source) : undefined;
+  const topElId = aboveIsVoid
+    ? undefined
+    : topCategory === "roof"
       ? (roofAboveId ?? topSurfaceElId ?? structAboveId)
       : (topSurfaceElId ?? structAboveId);
   const topEl = topElId ? elements[topElId] : undefined;
@@ -1725,11 +1872,12 @@ function extractOutlineSurfaces(
     topThermal,
     topRawU !== undefined ? parseThermalTextValue(topRawU, "u_value") : undefined,
     topRawR !== undefined ? parseThermalTextValue(topRawR, "r_value") : undefined,
+    topBoundaryOverride,
   );
   surfaces.push(...topFacets);
 
   const refPt: Vec3 = floorVerts[0] ?? [0, 0, baseZ];
-  return { surfaces, floorAreaM2: floorMetrics.areaM2, topRefPoint: refPt };
+  return { surfaces, floorAreaM2: floorMetrics.areaM2, topRefPoint: refPt, voidLinks };
 }
 
 // ---------------------------------------------------------------- space analytical boundary extraction
@@ -1742,28 +1890,35 @@ function buildEdgesForBoundedSpace(elements: Elements, space: Space): EdgeSpec[]
   const levelId = space.bounds.levelId;
   const rawPts = rawRefs.map((r) => r.start);
   const isCcw = signedArea(rawPts) >= 0;
+  const parsedOverrides = parseEdgeBoundaryOverrides(space);
 
   if (isCcw) {
     const facts = boundaryFactsIn(elements, space);
     let factIdx = 0;
     const out: EdgeSpec[] = [];
-    for (const ref of rawRefs) {
+    for (let idx = 0; idx < rawRefs.length; idx++) {
+      const ref = rawRefs[idx] as BoundaryRef;
       const host = elements[ref.elementId];
       let fact: BoundaryFact | undefined;
       if (host) {
         fact = facts[factIdx];
         factIdx += 1;
       }
-      const adjacency: SurfaceAdjacency =
+      const inferred: WallEdgeAdjacency =
         fact?.otherSide.kind === "space"
           ? { kind: "surface", adjacentSpaceId: fact.otherSide.spaceId }
           : { kind: "outside" };
+      const isSeparator = fact?.virtual ?? host?.kind === "space_separator";
+      const override = resolveEdgeBoundaryOverride(space, idx, { segmentId: ref.elementId, host, parsedOverrides });
+      const resolved = resolveWallEdgeBoundary(inferred, isSeparator, override);
       out.push({
         start: ref.start,
         end: ref.end,
         ...(host ? { host } : {}),
-        virtual: fact?.virtual ?? host?.kind === "space_separator",
-        adjacency,
+        virtual: resolved.virtual,
+        isSeparator,
+        adjacency: resolved.adjacency,
+        ...(resolved.boundaryOverride ? { boundaryOverride: resolved.boundaryOverride } : {}),
       });
     }
     return out;
@@ -1775,14 +1930,21 @@ function buildEdgesForBoundedSpace(elements: Elements, space: Space): EdgeSpec[]
     start: r.end,
     end: r.start,
   }));
-  return reversed.map((ref) => {
+  return reversed.map((ref, revIdx) => {
+    const origIdx = rawRefs.length - 1 - revIdx;
     const host = elements[ref.elementId];
+    const inferred = probeSpaceOtherSide(elements, space, levelId, ref.start, ref.end);
+    const isSeparator = host?.kind === "space_separator";
+    const override = resolveEdgeBoundaryOverride(space, origIdx, { segmentId: ref.elementId, host, parsedOverrides });
+    const resolved = resolveWallEdgeBoundary(inferred, isSeparator, override);
     return {
       start: ref.start,
       end: ref.end,
       ...(host ? { host } : {}),
-      virtual: host?.kind === "space_separator",
-      adjacency: probeSpaceOtherSide(elements, space, levelId, ref.start, ref.end),
+      virtual: resolved.virtual,
+      isSeparator,
+      adjacency: resolved.adjacency,
+      ...(resolved.boundaryOverride ? { boundaryOverride: resolved.boundaryOverride } : {}),
     };
   });
 }
@@ -1790,25 +1952,35 @@ function buildEdgesForBoundedSpace(elements: Elements, space: Space): EdgeSpec[]
 function buildEdgesForOutline(
   elements: Elements,
   space: Space,
-  outline: readonly Vec2[],
+  ccw: readonly Vec2[],
+  reversed: boolean,
   wallsOnLevel: readonly Wall[],
 ): EdgeSpec[] {
-  const ccw = normalizeCcwOutline(outline);
   if (ccw.length < 3) return [];
   const levelId = spaceLevelIdOf(space);
+  const parsedOverrides = parseEdgeBoundaryOverrides(space);
+  const n = ccw.length;
   const out: EdgeSpec[] = [];
-  for (let i = 0; i < ccw.length; i++) {
+  for (let i = 0; i < n; i++) {
     const a = ccw[i] as Vec2;
-    const b = ccw[(i + 1) % ccw.length] as Vec2;
+    const b = ccw[(i + 1) % n] as Vec2;
+    const origIdx = reversed ? (n - 2 - i + n) % n : i;
     const wallSpans: WallSpan[] = [];
     const wall = matchWallToEdge(elements, wallsOnLevel, a, b, wallSpans);
-    const adjacency = probeSpaceOtherSide(elements, space, levelId, a, b);
+    const inferred = probeSpaceOtherSide(elements, space, levelId, a, b);
+    const override = resolveEdgeBoundaryOverride(space, origIdx, {
+      ...(wall ? { segmentId: wall.id, host: wall } : {}),
+      parsedOverrides,
+    });
+    const resolved = resolveWallEdgeBoundary(inferred, false, override);
     out.push({
       start: a,
       end: b,
       ...(wall ? { host: wall } : {}),
-      virtual: false,
-      adjacency,
+      virtual: resolved.virtual,
+      isSeparator: false,
+      adjacency: resolved.adjacency,
+      ...(resolved.boundaryOverride ? { boundaryOverride: resolved.boundaryOverride } : {}),
       wallSpans,
     });
   }
@@ -1838,7 +2010,9 @@ interface WallPiece {
   readonly lo: number;
   hi: number;
   readonly host?: BimElement;
-  readonly adjacency: SurfaceAdjacency;
+  readonly adjacency: WallEdgeAdjacency;
+  readonly isSeparator: boolean;
+  readonly boundaryOverride?: BoundaryConditionOverride;
   readonly parentId: string;
   readonly openings: AnalyticalSubSurface[];
 }
@@ -1980,14 +2154,23 @@ function subdivideWallRun(
 
   const pieces: WallPiece[] = [];
   const levelId = spaceLevelIdOf(space);
-  const sameAdjacency = (p: SurfaceAdjacency, q: SurfaceAdjacency) => p.kind === q.kind &&
-    (p.kind !== "surface" || (q.kind === "surface" && p.adjacentSpaceId === q.adjacentSpaceId));
+  const sameAdjacency = (p: WallEdgeAdjacency, q: WallEdgeAdjacency): boolean => {
+    if (p.kind !== q.kind) return false;
+    if (p.kind === "surface" && q.kind === "surface") return p.adjacentSpaceId === q.adjacentSpaceId;
+    if (p.kind === "air_boundary" && q.kind === "air_boundary") return p.adjacentSpaceId === q.adjacentSpaceId;
+    return true;
+  };
   for (const [i, { edge, surface }] of run.entries()) {
     const start = i === 0 ? 0 : station(edge.start);
     const end = i === run.length - 1 ? length : station(edge.end);
     const envelope = PROBES_MM.flatMap((d) => [point(start, d), point(end, d)]);
-    const breaks = split && levelId && edge.adjacency.kind === "surface"
-      ? neighbourCuts(elements, space, levelId, envelope, station, outward, start, end) : [];
+    const breaks =
+      split &&
+      levelId &&
+      (edge.adjacency.kind === "surface" ||
+        (edge.adjacency.kind === "air_boundary" && edge.adjacency.adjacentSpaceId !== undefined))
+        ? neighbourCuts(elements, space, levelId, envelope, station, outward, start, end)
+        : [];
     for (const owner of split ? owners : [{ lo: start, hi: end, host: replacements[i] }]) {
       const from = Math.max(start, owner.lo);
       const to = Math.min(end, owner.hi);
@@ -1996,7 +2179,9 @@ function subdivideWallRun(
       const classified = stations.slice(1).map((hi, j) => {
         const lo = stations[j]!;
         const hit = breaks.length ? probeSpaceOtherSide(elements, space, levelId, point(lo), point(hi)) : edge.adjacency;
-        return { lo, hi, adjacency: hit.kind === "surface" ? hit : edge.adjacency };
+        const baseAdj: WallEdgeAdjacency = hit.kind === "surface" ? hit : edge.adjacency;
+        const resolvedAdj = resolveWallEdgeBoundary(baseAdj, edge.isSeparator, edge.boundaryOverride).adjacency;
+        return { lo, hi, adjacency: resolvedAdj };
       }).filter((p) => p.hi - p.lo > LEN_EPS_MM);
       const host = owner.host ?? edge.host;
       const thickness = host?.kind === "wall" ? host.thickness : 0;
@@ -2011,8 +2196,24 @@ function subdivideWallRun(
       }
       for (const part of classified) {
         const last = pieces.at(-1);
-        if (last && last.host === owner.host && sameAdjacency(last.adjacency, part.adjacency)) last.hi = part.hi;
-        else pieces.push({ ...part, host: owner.host, parentId: surface.id, openings: [] });
+        if (
+          last &&
+          last.host === owner.host &&
+          last.boundaryOverride === edge.boundaryOverride &&
+          last.isSeparator === edge.isSeparator &&
+          sameAdjacency(last.adjacency, part.adjacency)
+        ) {
+          last.hi = part.hi;
+        } else {
+          pieces.push({
+            ...part,
+            host: owner.host,
+            isSeparator: edge.isSeparator,
+            ...(edge.boundaryOverride ? { boundaryOverride: edge.boundaryOverride } : {}),
+            parentId: surface.id,
+            openings: [],
+          });
+        }
       }
     }
   }
@@ -2043,6 +2244,7 @@ function subdivideWallRun(
         return (moreOverlap || distance(best) - distance(p)) > 0 ? p : best;
       })];
     for (const p of targets) {
+      if (resolveWallEdgeBoundary(p.adjacency, p.isSeparator, p.boundaryOverride).virtual) continue;
       const clip = covered && !crowded && targets.length > 1;
       const lo = clip ? Math.max(start, p.lo) : start;
       const hi = clip ? Math.min(end, p.hi) : end;
@@ -2063,9 +2265,18 @@ function subdivideWallRun(
   return pieces.map((p, i) => {
     const verticesMm = cleanPoly3([...slice(bottom, p.lo, p.hi), ...slice(top, p.lo, p.hi).reverse()]);
     const metrics = surfaceMetrics(verticesMm);
-    return { id: ids[i]!, spaceId: space.id, adjacency: p.adjacency,
-      category: p.adjacency.kind === "surface" ? "interior_wall" : "exterior_wall",
-      verticesMm, normal: metrics.normal, grossAreaM2: metrics.areaM2, tiltDeg: metrics.tiltDeg, azimuthDeg: metrics.azimuthDeg,
+    const resolved = resolveWallEdgeBoundary(p.adjacency, p.isSeparator, p.boundaryOverride);
+    return {
+      id: ids[i]!,
+      spaceId: space.id,
+      adjacency: resolved.adjacency,
+      category: resolved.category,
+      ...(resolved.boundaryOverride ? { boundaryOverride: resolved.boundaryOverride } : {}),
+      verticesMm,
+      normal: metrics.normal,
+      grossAreaM2: metrics.areaM2,
+      tiltDeg: metrics.tiltDeg,
+      azimuthDeg: metrics.azimuthDeg,
       netAreaM2: Math.max(0, metrics.areaM2 - p.openings.reduce((sum, sub) => sum + sub.grossAreaM2, 0)),
       ...wallSourceProps(elements, p.host, opts),
       subSurfaces: p.openings.map((sub) => ({ ...sub, normal: metrics.normal })),
@@ -2080,6 +2291,7 @@ function subdivideOutlineWalls(
   const eligible = walls.filter((wall) => wallMeetsRoomHeight(elements, wall, bounds));
   const eligibleSet = new Set<BimElement>(eligible);
   const straight = ({ edge: p }: WallFace, { edge: q }: WallFace) => {
+    if (p.boundaryOverride !== q.boundaryOverride || p.isSeparator !== q.isSeparator) return false;
     const dx = p.end.x - p.start.x;
     const dy = p.end.y - p.start.y;
     const ex = q.end.x - q.start.x;
@@ -2099,24 +2311,33 @@ function subdivideOutlineWalls(
   return out.every((s) => original.has(s)) ? faces.map((f) => f.surface) : out;
 }
 
+interface ExtractedSpaceInternal {
+  readonly boundary: SpaceAnalyticalBoundaries;
+  readonly voidLinks: readonly VerticalVoidLink[];
+}
+
 function extractSpaceBoundariesInternal(
   model: ModelState,
   space: Space,
   allLevels: readonly Level[],
   lowestStoryElevationMm: number,
   opts?: AnalyticalBoundaryOptions,
-): SpaceAnalyticalBoundaries | null {
+): ExtractedSpaceInternal | null {
   if (space.bounds.kind === "none") return null;
   const elements = model.elements;
   const levelId = spaceLevelIdOf(space);
   const level = levelOfId(elements, levelId);
   const verticalBounds = resolveSpaceVerticalBounds(model, space, opts);
+  const spaceRole = spaceRoleOf(space);
 
-  const outlines = spaceOutlines(elements, space).map(normalizeCcwOutline).filter((o) => o.length >= 3);
-  if (outlines.length === 0) return null;
+  const normalizedOutlines = spaceOutlines(elements, space)
+    .map(normalizeCcwOutlineWithOrientation)
+    .filter((o) => o.ccw.length >= 3);
+  if (normalizedOutlines.length === 0) return null;
 
   const allSurfaces: AnalyticalSurface[] = [];
   const shellSurfaces: AnalyticalSurface[] = [];
+  const voidLinks: VerticalVoidLink[] = [];
   let totalFloorAreaM2 = 0;
   let refPoint: Vec3 | null = null;
 
@@ -2126,18 +2347,20 @@ function extractSpaceBoundariesInternal(
     const res = extractOutlineSurfaces(model, space, edges, verticalBounds, space.id, allLevels, lowestStoryElevationMm, opts);
     allSurfaces.push(...res.surfaces);
     shellSurfaces.push(...res.surfaces);
+    voidLinks.push(...res.voidLinks);
     totalFloorAreaM2 += res.floorAreaM2;
     refPoint = res.topRefPoint;
   } else {
     const wallsOnLvl = elementsOfKind(elements, "wall").filter((w) => wallOnLevel(elements, w, levelId, level?.name));
-    for (let oIdx = 0; oIdx < outlines.length; oIdx++) {
-      const o = outlines[oIdx] as readonly Vec2[];
-      const edges = buildEdgesForOutline(elements, space, o, wallsOnLvl);
+    for (let oIdx = 0; oIdx < normalizedOutlines.length; oIdx++) {
+      const { ccw, reversed } = normalizedOutlines[oIdx]!;
+      const edges = buildEdgesForOutline(elements, space, ccw, reversed, wallsOnLvl);
       if (edges.length < 3) continue;
-      const prefix = outlines.length === 1 ? space.id : `${space.id}:outline:${oIdx}`;
+      const prefix = normalizedOutlines.length === 1 ? space.id : `${space.id}:outline:${oIdx}`;
       const faces: WallFace[] = [];
       const res = extractOutlineSurfaces(model, space, edges, verticalBounds, prefix, allLevels, lowestStoryElevationMm, opts, faces);
       shellSurfaces.push(...res.surfaces);
+      voidLinks.push(...res.voidLinks);
       allSurfaces.push(...subdivideOutlineWalls(elements, space, faces, wallsOnLvl, verticalBounds, opts), ...res.surfaces.slice(faces.length));
       totalFloorAreaM2 += res.floorAreaM2;
       if (!refPoint) refPoint = res.topRefPoint;
@@ -2188,28 +2411,34 @@ function extractSpaceBoundariesInternal(
   const wwr = exteriorWallGrossAreaM2 > 1e-9 ? windowAreaM2 / exteriorWallGrossAreaM2 : 0;
 
   const reflexVertices: ReflexVertex[] = [];
-  for (const o of outlines) {
-    reflexVertices.push(...detectOutlineReflexVertices(o));
+  for (const { ccw } of normalizedOutlines) {
+    reflexVertices.push(...detectOutlineReflexVertices(ccw));
   }
   const isConvex = reflexVertices.length === 0;
+  const isVoid = spaceRole === "void_open_to_below";
 
   return {
-    spaceId: space.id,
-    spaceNumber: space.number,
-    spaceName: space.name,
-    ...(levelId ? { levelId } : {}),
-    verticalBounds,
-    surfaces: allSurfaces,
-    closureFluxM2,
-    watertight,
-    volumeM3,
-    floorAreaM2: totalFloorAreaM2,
-    exteriorWallGrossAreaM2,
-    exteriorWallNetAreaM2,
-    windowAreaM2,
-    wwr,
-    isConvex,
-    reflexVertices,
+    boundary: {
+      spaceId: space.id,
+      spaceNumber: space.number,
+      spaceName: space.name,
+      spaceRole,
+      ...(levelId ? { levelId } : {}),
+      verticalBounds,
+      surfaces: allSurfaces,
+      closureFluxM2,
+      watertight,
+      volumeM3,
+      floorAreaM2: isVoid ? 0 : totalFloorAreaM2,
+      excludedVoidAreaM2: isVoid ? totalFloorAreaM2 : 0,
+      exteriorWallGrossAreaM2,
+      exteriorWallNetAreaM2,
+      windowAreaM2,
+      wwr,
+      isConvex,
+      reflexVertices,
+    },
+    voidLinks,
   };
 }
 
@@ -2409,13 +2638,13 @@ export function extractSpaceAnalyticalBoundaries(
   if (el?.kind !== "space") return null;
   const allLevels = elementsOfKind(model.elements, "level");
   const lowestStoryZ = lowestBuildingStoryElevation(allLevels);
-  return extractSpaceBoundariesInternal(model, el, allLevels, lowestStoryZ, opts);
+  return extractSpaceBoundariesInternal(model, el, allLevels, lowestStoryZ, opts)?.boundary ?? null;
 }
 
 /**
  * Extract 3D analytical boundaries for every geometric space in `model`, plus
- * exterior shading surfaces and model-wide totals. Memoized per `model.elements`
- * identity in a `WeakMap` when called with default options.
+ * exterior shading surfaces, vertical void opening links, and model-wide totals.
+ * Memoized per `model.elements` identity in a `WeakMap` when called with default options.
  */
 export function extractModelAnalyticalBoundaries(
   model: ModelState,
@@ -2434,7 +2663,7 @@ export function extractModelAnalyticalBoundaries(
 
   const spaces: SpaceAnalyticalBoundaries[] = [];
   const bySpaceId = new Map<ElementId, SpaceAnalyticalBoundaries>();
-  let floorAreaM2 = 0;
+  const voidLinkByPair = new Map<string, VerticalVoidLink>();
   let volumeM3 = 0;
   let exteriorWallGrossAreaM2 = 0;
   let exteriorWallNetAreaM2 = 0;
@@ -2445,25 +2674,48 @@ export function extractModelAnalyticalBoundaries(
   for (const sp of rawSpaces) {
     const extracted = extractSpaceBoundariesInternal(model, sp, allLevels, lowestStoryZ, opts);
     if (!extracted) continue;
-    spaces.push(extracted);
-    bySpaceId.set(extracted.spaceId, extracted);
-    floorAreaM2 += extracted.floorAreaM2;
-    volumeM3 += extracted.volumeM3;
-    exteriorWallGrossAreaM2 += extracted.exteriorWallGrossAreaM2;
-    exteriorWallNetAreaM2 += extracted.exteriorWallNetAreaM2;
-    windowAreaM2 += extracted.windowAreaM2;
-    if (extracted.watertight) watertightCount += 1;
-    if (!extracted.isConvex) nonConvexCount += 1;
+    const { boundary, voidLinks } = extracted;
+    spaces.push(boundary);
+    bySpaceId.set(boundary.spaceId, boundary);
+    for (const link of voidLinks) {
+      const pairKey = `${link.upperSpaceId}::${link.lowerSpaceId}`;
+      const existing = voidLinkByPair.get(pairKey);
+      if (!existing || link.overlapAreaM2 > existing.overlapAreaM2) {
+        voidLinkByPair.set(pairKey, link);
+      }
+    }
+    volumeM3 += boundary.volumeM3;
+    exteriorWallGrossAreaM2 += boundary.exteriorWallGrossAreaM2;
+    exteriorWallNetAreaM2 += boundary.exteriorWallNetAreaM2;
+    windowAreaM2 += boundary.windowAreaM2;
+    if (boundary.watertight) watertightCount += 1;
+    if (!boundary.isConvex) nonConvexCount += 1;
   }
+
+  const areaRollup = rollupSpaceFloorAreas(spaces);
+  const verticalVoidLinks = [...voidLinkByPair.values()].sort((a, b) =>
+    a.upperSpaceId < b.upperSpaceId
+      ? -1
+      : a.upperSpaceId > b.upperSpaceId
+        ? 1
+        : a.lowerSpaceId < b.lowerSpaceId
+          ? -1
+          : a.lowerSpaceId > b.lowerSpaceId
+            ? 1
+            : 0,
+  );
 
   const shadingSurfaces = extractExteriorShadingSurfaces(model);
   const result: ModelAnalyticalBoundaries = {
     spaces,
     bySpaceId,
     shadingSurfaces,
+    verticalVoidLinks,
     totals: {
       spaceCount: spaces.length,
-      floorAreaM2,
+      floorAreaM2: areaRollup.floorAreaM2,
+      occupiedFloorAreaM2: areaRollup.occupiedFloorAreaM2,
+      excludedVoidAreaM2: areaRollup.excludedVoidAreaM2,
       volumeM3,
       exteriorWallGrossAreaM2,
       exteriorWallNetAreaM2,

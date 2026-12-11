@@ -1,8 +1,8 @@
 import {
   componentBeyond,
   connectionTypeOf,
+  connectorRoleOf,
   fixtureKeyOf,
-  isSource,
   loadPointLoad,
   loadPointTotals,
   loadTypicalOf,
@@ -95,7 +95,7 @@ export { isHeaterOutlet as isHotWaterCouplingOutlet, isHeaterInlet as isHotWater
 
 /** Hot-water WSFU drawn by one modeled part connector (without needing a separate load_point). */
 export function partHotWaterWsfu(elements: Elements, part: PartInstance, connectorId: string): number {
-  if (isSource(elements, part) || isHotWaterCoupler(elements, part)) return 0;
+  if (connectorRoleOf(elements, part, connectorId) !== "load" || isHotWaterCoupler(elements, part)) return 0;
   const type = elements[part.typeId];
   if (type?.kind !== "part_type") return 0;
   const c = resolveConnectors(type.definition, part.values).find((x) => x.id === connectorId);

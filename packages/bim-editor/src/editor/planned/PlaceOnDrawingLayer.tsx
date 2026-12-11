@@ -111,7 +111,7 @@ export function PlaceOnDrawingLayer({ model, view, spec, paperOf, submit, hint, 
     const corners = view.mapping.kind === 'plan' ? [partToWorld(at, { x: box.min[0], y: box.min[1] }), partToWorld(at, { x: box.max[0], y: box.min[1] }), partToWorld(at, { x: box.max[0], y: box.max[1] }), partToWorld(at, { x: box.min[0], y: box.max[1] })].map((q) => modelToPaperPoint(view, { x: q.x, y: q.y, z })) : null
     const lines: Array<{ readonly a: Vec2; readonly b: Vec2 }> = []
     const circles: Array<{ readonly c: Vec2; readonly r: number }> = []
-    const texts: Array<{ readonly at: Vec2; readonly text: string; readonly sizeMm: number; readonly anchor?: 'start' | 'middle' | 'end' }> = []
+    const texts: Array<{ readonly at: Vec2; readonly text: string; readonly sizeMm: number; readonly anchor?: 'start' | 'middle' | 'end'; readonly bold?: boolean; readonly italic?: boolean; readonly fontFamily?: string; readonly rotationDeg?: number }> = []
     if (view.mapping.kind === 'plan' && definition) {
       const previewTypeId = asElementId('__place_preview_type__')
       const previewType: PartTypeElement = { id: previewTypeId, kind: 'part_type', version: 0, authoredRev: {}, definition }
@@ -137,7 +137,10 @@ export function PlaceOnDrawingLayer({ model, view, spec, paperOf, submit, hint, 
         previewModel,
         previewPart,
         (a, b) => lines.push({ a: toPaper(a), b: toPaper(b) }),
-        (pt, text, sizeMm, anchor) => texts.push({ at: toPaper(pt), text, sizeMm, anchor }),
+        (pt, text, sizeMm, anchor, style) => {
+          const st = typeof style === 'boolean' ? { bold: style } : style
+          texts.push({ at: toPaper(pt), text, sizeMm, anchor, ...(st?.bold ? { bold: true } : {}), ...(st?.italic ? { italic: true } : {}), ...(st?.fontFamily ? { fontFamily: st.fontFamily } : {}), ...(st?.rotationDeg ? { rotationDeg: st.rotationDeg } : {}) })
+        },
         null,
         view.view.props?.detailLevel ?? 'medium',
         {
@@ -167,7 +170,18 @@ export function PlaceOnDrawingLayer({ model, view, spec, paperOf, submit, hint, 
             <line key={`pl-${i}`} x1={l.a.x} y1={l.a.y} x2={l.b.x} y2={l.b.y} stroke={PRIMARY} strokeWidth={0.4} strokeLinecap="round" />
           ))}
           {outline.texts.map((t, i) => (
-            <text key={`pt-${i}`} x={t.at.x} y={t.at.y} fontSize={t.sizeMm} textAnchor={t.anchor ?? 'middle'} fill={PRIMARY} fontFamily="sans-serif">
+            <text
+              key={`pt-${i}`}
+              x={t.at.x}
+              y={t.at.y}
+              fontSize={t.sizeMm}
+              textAnchor={t.anchor ?? 'middle'}
+              fill={PRIMARY}
+              fontFamily={t.fontFamily ?? 'sans-serif'}
+              fontWeight={t.bold ? 'bold' : undefined}
+              fontStyle={t.italic ? 'italic' : undefined}
+              transform={t.rotationDeg ? `rotate(${(-t.rotationDeg).toFixed(2)} ${t.at.x.toFixed(2)} ${t.at.y.toFixed(2)})` : undefined}
+            >
               {t.text}
             </text>
           ))}

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { MM, kernelToScene } from "./coords";
 import { buildMoodEnvironment, disposeEnvironmentTexture } from "./procedural-textures";
+import { buildIesSpotTexture } from "./ies-cookie";
 
 /**
  * Trade-agnostic 3D atmosphere, time-of-day sky/sun presets, and physical
@@ -65,6 +66,8 @@ export interface SceneLightEmitter {
   readonly blackoutScale?: number;
   /** Relative intensity scale `[0..1]` at 90-minute end-of-discharge (`night_blackout_90min`). */
   readonly blackout90MinScale?: number;
+  /** Optional normalized vertical IES candela curve samples from 0° nadir to 90° for spotlight projection. */
+  readonly candelaCurve?: readonly number[];
 }
 
 export interface ScenePresetConfig {
@@ -303,8 +306,10 @@ interface PrecomputedSpotCandidate {
   readonly colorHex: number;
   readonly intensity: number;
   readonly distanceM: number;
+  readonly beamAngleDeg: number;
   readonly halfAngleRad: number;
   readonly penumbra: number;
+  readonly candelaCurve?: readonly number[];
   readonly pos: readonly [number, number, number];
   readonly target: readonly [number, number, number];
   /** Bounding sphere center (midway down light cone) & radius for accurate camera frustum culling. */
@@ -517,8 +522,10 @@ function prepareActiveEmitters(
       colorHex: em.colorHex,
       intensity,
       distanceM,
+      beamAngleDeg: em.beamAngleDeg,
       halfAngleRad,
       penumbra,
+      ...(em.candelaCurve ? { candelaCurve: em.candelaCurve } : {}),
       pos: [px, py, pz],
       target: [tx, ty, tz],
       boundCenter: [bx, by, bz],
@@ -597,7 +604,33 @@ function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterIt
   }
 }
 
-function applyCandidateToSpot(spot: THREE.SpotLight, cand: PrecomputedSpotCandidate): void {
+const IES_COOKIE_CACHE = new Map<string, THREE.DataTexture>();
+
+function iesCookieFor(cand: PrecomputedSpotCandidate): THREE.DataTexture {
+  const beamBucket = Math.round(cand.beamAngleDeg / 10) * 10;
+  const penBucket = Math.round(cand.penumbra * 10);
+  const curveSig = cand.candelaCurve ? cand.candelaCurve.map((v) => Math.round(v * 100)).join(",") : "";
+  const key = `${beamBucket}:${penBucket}:${curveSig}`;
+  let tex = IES_COOKIE_CACHE.get(key);
+  if (!tex) {
+    tex = buildIesSpotTexture(beamBucket, penBucket / 10, cand.candelaCurve);
+    IES_COOKIE_CACHE.set(key, tex);
+    if (IES_COOKIE_CACHE.size > 32) {
+      const oldest = IES_COOKIE_CACHE.keys().next();
+      if (!oldest.done) {
+        IES_COOKIE_CACHE.get(oldest.value)?.dispose();
+        IES_COOKIE_CACHE.delete(oldest.value);
+      }
+    }
+  }
+  return tex;
+}
+
+function applyCandidateToSpot(
+  spot: THREE.SpotLight,
+  cand: PrecomputedSpotCandidate,
+  iesProjection = false,
+): void {
   spot.color.setHex(cand.colorHex);
   spot.intensity = cand.intensity;
   spot.distance = cand.distanceM;
@@ -606,6 +639,7 @@ function applyCandidateToSpot(spot: THREE.SpotLight, cand: PrecomputedSpotCandid
   spot.position.set(cand.pos[0], cand.pos[1], cand.pos[2]);
   spot.target.position.set(cand.target[0], cand.target[1], cand.target[2]);
   spot.target.updateMatrixWorld();
+  spot.map = iesProjection ? iesCookieFor(cand) : null;
 }
 
 const BOUNCE_HALF_ANGLE_RAD = (74 * Math.PI) / 180;
@@ -700,9 +734,41 @@ export function buildSceneLightEmitterGroup(
  * Caches PMREM environments per mood (`day` | `evening` | `night`) so toggling
  * Morning -> Evening -> Night -> Blackout is instantaneous with zero shader stalls.
  */
+/**
+ * Reserve fragment texture image units for base PBR maps + PMREM envMap +
+ * directional sun shadow + transmission/clearcoat so spotlight shadow maps and
+ * IES projection maps can NEVER exceed WebGL's `MAX_TEXTURE_IMAGE_UNITS` (16 on
+ * Apple Silicon / Chrome ANGLE).
+ */
+export const RESERVED_BASE_FRAGMENT_TEXTURES = 10;
+
+export function computeSpotTextureBudget(opts: {
+  readonly maxTextures?: number;
+  readonly directionalShadowCount?: number;
+  readonly requestedSpotShadows?: number;
+  readonly iesProjection?: boolean;
+  readonly requestedIesMaps?: number;
+}): { readonly maxSpotShadows: number; readonly maxIesSpotMaps: number } {
+  const maxTex = Math.max(8, Math.floor(opts.maxTextures ?? 16));
+  // RESERVED_BASE_FRAGMENT_TEXTURES already includes 1 directional sun shadow map; extra CSM cascades consume 1 sampler each.
+  const extraDirShadows = Math.max(0, Math.round(opts.directionalShadowCount ?? 1) - 1);
+  const available = Math.max(0, maxTex - RESERVED_BASE_FRAGMENT_TEXTURES - extraDirShadows);
+  const wantShadows = Math.max(0, Math.min(4, Math.round(opts.requestedSpotShadows ?? 0)));
+  const wantIes = opts.iesProjection ? Math.max(0, Math.min(3, Math.round(opts.requestedIesMaps ?? 2))) : 0;
+
+  // Split available sampler budget conservatively: prioritize shadows first, then closest hero IES cookies.
+  const maxSpotShadows = Math.min(wantShadows, Math.max(0, available - Math.min(wantIes, 1)));
+  const remaining = Math.max(0, available - maxSpotShadows);
+  const maxIesSpotMaps = Math.min(wantIes, remaining);
+  return { maxSpotShadows, maxIesSpotMaps };
+}
+
 export class SceneLightingController {
   private preset: SceneLightingPreset = "noon";
   private emitters: readonly SceneLightEmitter[] = [];
+  private maxSpotShadows = 0;
+  private maxIesSpotMaps = 0;
+  private iesProjection = false;
   private readonly envCache = new Map<"day" | "evening" | "night", THREE.Texture | null>();
   /** Fixed-size pre-allocated SpotLight pool reassigned in-place by camera frustum + focus proximity (zero shader recompiles on orbit/zoom). */
   private spotPool: THREE.SpotLight[] = [];
@@ -819,6 +885,44 @@ export class SceneLightingController {
     return cfg;
   }
 
+  /** Enable/disable realistic-mode interior spotlight shadows and IES photometric projection cookies within WebGL's texture unit budget. */
+  setRealisticOptions(opts: {
+    readonly maxSpotShadows?: number;
+    readonly iesProjection?: boolean;
+    readonly maxIesSpotMaps?: number;
+    readonly maxTextures?: number;
+    readonly directionalShadowCount?: number;
+  }): void {
+    const budget = computeSpotTextureBudget({
+      maxTextures: opts.maxTextures,
+      directionalShadowCount: opts.directionalShadowCount,
+      requestedSpotShadows: opts.maxSpotShadows,
+      iesProjection: opts.iesProjection,
+      requestedIesMaps: opts.maxIesSpotMaps,
+    });
+    const nextShadows = budget.maxSpotShadows;
+    const nextIesMaps = budget.maxIesSpotMaps;
+    const nextIes = nextIesMaps > 0;
+    if (nextShadows === this.maxSpotShadows && nextIesMaps === this.maxIesSpotMaps && nextIes === this.iesProjection) return;
+    this.maxSpotShadows = nextShadows;
+    this.maxIesSpotMaps = nextIesMaps;
+    this.iesProjection = nextIes;
+    for (let i = 0; i < this.spotPool.length; i++) {
+      const spot = this.spotPool[i]!;
+      const enableShadow = i < this.maxSpotShadows;
+      spot.castShadow = enableShadow;
+      if (enableShadow) {
+        spot.shadow.mapSize.set(512, 512);
+        spot.shadow.bias = -0.0005;
+        spot.shadow.normalBias = 0.03;
+        spot.shadow.camera.near = 0.25;
+      }
+      const cand = this.spotCandidates[this.scoredIndices[i]?.idx ?? i];
+      if (cand) applyCandidateToSpot(spot, cand, i < this.maxIesSpotMaps);
+      else spot.map = null;
+    }
+  }
+
   rebuildEmitters(is3d: boolean, renderQuality: "draft" | "standard" | "high"): void {
     clearEmitterGroup(this.emitterRoot);
     this.spotPool = [];
@@ -852,9 +956,16 @@ export class SceneLightingController {
     for (let i = 0; i < poolSize; i++) {
       const cand = byId.get(initial[i]?.emitter.id ?? "") ?? spotCandidates[i]!;
       const spot = new THREE.SpotLight(cand.colorHex, cand.intensity, cand.distanceM, cand.halfAngleRad, cand.penumbra, 1.4);
-      spot.castShadow = false;
+      const enableShadow = i < this.maxSpotShadows && renderQuality !== "draft";
+      spot.castShadow = enableShadow;
+      if (enableShadow) {
+        spot.shadow.mapSize.set(512, 512);
+        spot.shadow.bias = -0.0005;
+        spot.shadow.normalBias = 0.03;
+        spot.shadow.camera.near = 0.25;
+      }
       spot.name = "direct-emitter";
-      applyCandidateToSpot(spot, cand);
+      applyCandidateToSpot(spot, cand, i < this.maxIesSpotMaps);
       group.add(spot);
       group.add(spot.target);
       this.spotPool.push(spot);
@@ -950,7 +1061,7 @@ export class SceneLightingController {
     const activeSpots = Math.min(poolLen, candLen);
     for (let i = 0; i < activeSpots; i++) {
       const cand = this.spotCandidates[this.scoredIndices[i]!.idx]!;
-      applyCandidateToSpot(this.spotPool[i]!, cand);
+      applyCandidateToSpot(this.spotPool[i]!, cand, i < this.maxIesSpotMaps);
     }
 
     if (bounceLen > 0) {

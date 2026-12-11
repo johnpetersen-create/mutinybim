@@ -48,20 +48,21 @@ function mountAxis(mount: PartMount | undefined, axis: "x" | "y" | "z"): "x" | "
 export function mountedGeometry(prims: readonly ResolvedPrimitive[], mount: PartMount | undefined): ResolvedPrimitive[] {
   if (!mount) return [...prims];
   return prims.map((p): ResolvedPrimitive => {
+    const mat = p.material !== undefined ? { material: p.material } : {};
     switch (p.kind) {
       case "box":
-        return { kind: "box", center: mountPoint(mount, p.center), size: mountExtent(mount, p.size) };
+        return { kind: "box", center: mountPoint(mount, p.center), size: mountExtent(mount, p.size), ...mat };
       case "cylinder":
-        return { kind: "cylinder", center: mountPoint(mount, p.center), radius: p.radius, height: p.height, axis: mountAxis(mount, p.axis) };
+        return { kind: "cylinder", center: mountPoint(mount, p.center), radius: p.radius, height: p.height, axis: mountAxis(mount, p.axis), ...mat };
       case "extrusion": {
-        if (mount === "turned_over") return { kind: "extrusion", profile: p.profile.map((q) => ({ x: q.x, y: -q.y })), z: -(p.z + p.height), height: p.height };
+        if (mount === "turned_over") return { kind: "extrusion", profile: p.profile.map((q) => ({ x: q.x, y: -q.y })), z: -(p.z + p.height), height: p.height, ...mat };
         // An extrusion stood on its side is no longer upright: its bounding box stands in for it.
         const xs = p.profile.map((q) => q.x);
         const ys = p.profile.map((q) => q.y);
         const min: Vec3 = [Math.min(...xs), Math.min(...ys), p.z];
         const max: Vec3 = [Math.max(...xs), Math.max(...ys), p.z + p.height];
         const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
-        return { kind: "box", center: mountPoint(mount, center), size: mountExtent(mount, [max[0] - min[0], max[1] - min[1], max[2] - min[2]]) };
+        return { kind: "box", center: mountPoint(mount, center), size: mountExtent(mount, [max[0] - min[0], max[1] - min[1], max[2] - min[2]]), ...mat };
       }
     }
   });

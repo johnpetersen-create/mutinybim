@@ -7,7 +7,6 @@ import {
   elementsOfKind,
   extractModelAnalyticalBoundaries,
   fittingBody,
-  isSource,
   registeredPressureTargets,
   resolveConnectors,
   spaceLabel,
@@ -363,9 +362,8 @@ function collectSpaceTerminalAirflows(model: ModelState): ReadonlyMap<ElementId,
   const elements = model.elements
 
   for (const part of elementsOfKind(elements, 'part')) {
-    if (isSource(elements, part)) continue
     const pt = elements[part.typeId]
-    if (pt?.kind !== 'part_type') continue
+    if (pt?.kind !== 'part_type' || pt.definition.category !== 'air_terminal') continue
 
     let connectors: ReturnType<typeof resolveConnectors>
     try {

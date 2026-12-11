@@ -25,6 +25,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { categoryLook } from "@permitzip/bim-kernel/categories";
 import { DEFAULT_TYP_LABEL_TEMPLATE, typLabelFrom, typLabelTemplateOf } from "../catalog/drafting-standard";
+import { electricalConnectorOf } from "../connections/systems";
 import { readControlProtocol, readSwitchLeg } from "../controls/values";
 import {
   HASH_MARK_LOCATIONS,
@@ -115,6 +116,19 @@ export function resolveCircuitGraphics(view: ViewElement): ResolvedCircuitGraphi
   };
 }
 
+function linkHotConductors(elements: ModelState["elements"], link: ServiceLink): number {
+  if (link.source.positions.length > 0) return link.source.positions.length;
+  let maxPoles = 0;
+  for (const m of link.members) {
+    const member = elements[m.elementId];
+    if (member?.kind === "part") {
+      const p = electricalConnectorOf(elements, member, m.connector)?.poles ?? 1;
+      if (p > maxPoles) maxPoles = p;
+    }
+  }
+  return Math.max(1, maxPoles);
+}
+
 /** The conductors a circuit's home run marks, in order: one per hot, the neutral on a single-pole or a circuit that states one, then the ground. */
 export function circuitConductorMarks(model: Pick<ModelState, "elements">, linkId: string | null, style: CircuitHashMarkStyle): ReadonlyArray<"hot" | "neutral" | "ground"> {
   if (style === "off" || !linkId) return [];
@@ -123,7 +137,7 @@ export function circuitConductorMarks(model: Pick<ModelState, "elements">, linkI
   const rawSrc = model.elements[raw.source.elementId];
   const upstream = rawSrc?.kind === "part" && isLocalDisconnectPart(model, rawSrc) ? upstreamLinkOfPart(model, rawSrc.id) : null;
   const link = upstream ?? raw;
-  const hots = Math.max(1, link.source.positions.length);
+  const hots = linkHotConductors(model.elements, link);
   const neutral = hots === 1 || link.electrical?.conductors?.neutralSize !== undefined;
   return [...Array.from({ length: hots }, () => "hot" as const), ...(neutral ? ["neutral" as const] : []), ...(style === "hots_neutral_ground" ? ["ground" as const] : [])];
 }
@@ -1497,7 +1511,7 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
       const linksInGroup = indices.map((idx) => ({ idx, g: out[idx]!, link: model.elements[out[idx]!.linkId!] as ServiceLink }));
       linksInGroup.sort((a, b) => (a.link.source.positions[0] ?? 0) - (b.link.source.positions[0] ?? 0));
       const slots = linksInGroup.flatMap((x) => x.link.source.positions).sort((a, b) => a - b);
-      const totalHots = linksInGroup.reduce((s, x) => s + Math.max(1, x.link.source.positions.length), 0);
+      const totalHots = linksInGroup.reduce((s, x) => s + linkHotConductors(model.elements, x.link), 0);
       const leader = linksInGroup[0]!;
       const combinedLabel = serviceLinkName(model.elements, {
         ...leader.link,

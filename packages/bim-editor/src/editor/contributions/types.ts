@@ -165,6 +165,10 @@ export interface RailSectionProps {
   readonly onClose: () => void
   /** The host project, so a section reads the project's own library rows over the firm's. */
   readonly projectId?: string | null
+  /** Optional edit permission & undoable command dispatcher for editable rail sections. */
+  readonly canEdit?: boolean
+  readonly blockedReason?: string | null
+  readonly onCommand?: (command: Command, label: string) => string | null
 }
 
 /** What a section of a space's Properties › Loads is given (`space-loads-section`): the space; a section shows nothing (null) for a space it has nothing to say about. */

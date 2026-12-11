@@ -36,6 +36,7 @@
     "@permitzip/bim-library": "*",
     "@permitzip/bim-lint": "*",
     "@permitzip/bim-mcp": "*",
+    "@permitzip/bim-object-store": "*",
     "@permitzip/bim-pack-electrical": "*",
     "@permitzip/bim-pack-mechanical": "*",
     "@permitzip/bim-pack-plumbing": "*",

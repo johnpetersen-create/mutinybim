@@ -1,5 +1,6 @@
 import {
   activeClassRegistry,
+  beamDimensions,
   classSolidsOf,
   columnVerticalSpan,
   flatSlabTopOffsetMm,
@@ -613,8 +614,8 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
           return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(pieces.flatMap((c) => c.points)), pieces: () => pieces };
         }
       }
-      const depth = 400;
-      const halfW = 100;
+      const { widthMm, depthMm: depth } = beamDimensions(elements, el);
+      const halfW = widthMm / 2;
       const vAlign = p?.vertical ?? "top";
       const zShift = vAlign === "bottom" ? depth : vAlign === "center" ? depth / 2 : 0;
       const zTopStart = floor + (p?.startOffsetMm ?? 0) + zShift;

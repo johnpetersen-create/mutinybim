@@ -5,14 +5,11 @@ import { Camera, ChevronDown, Footprints, Home, LayoutTemplate, Scan } from 'luc
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import {
   isElevationSide,
-  orientationFor,
   PROJECTIONS,
-  SIDE_LABEL,
   squareOnSide,
   type ElevationSide,
   type Projection,
   type Side,
-  type ViewVector,
 } from '@permitzip/bim-viewer-3d/light'
 import { Button } from '../../ui/button'
 import { cn } from '../../ui/cn'
@@ -33,21 +30,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
 import { PROJECTION_SHORTCUT } from '../building-model-ribbon'
 import { OrientationBall } from './OrientationBall'
 
-/** The flat list of views in the Orientation options menu: the six sides, then the three-quarter views. */
-const SIDE_VIEWS: readonly Side[] = ['top', 'south', 'north', 'east', 'west', 'bottom']
-export const THREE_QUARTER_VIEWS: ReadonlyArray<{ readonly label: string; readonly view: ViewVector }> = [
-  { label: 'Above, from the south-east', view: { x: 1, y: -1, z: 1 } },
-  { label: 'Above, from the south-west', view: { x: -1, y: -1, z: 1 } },
-  { label: 'Above, from the north-east', view: { x: 1, y: 1, z: 1 } },
-  { label: 'Above, from the north-west', view: { x: -1, y: 1, z: 1 } },
-]
-
 const RAD_TO_DEG = 180 / Math.PI
 /** Keys that adjust a slider thumb; stop them from bubbling to the menu's roving focus or the window's geometry nudge, while leaving Escape and Tab alone. */
 const SLIDER_ADJUST_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 interface Props {
-  readonly viewer: Pick<ModelViewer3D, 'orientation' | 'onCameraChange' | 'orientTo' | 'orbitBy' | 'frame' | 'camera3dState' | 'setFovDeg' | 'walking' | 'setWalk' | 'onWalkChange' | 'walkSpeed' | 'setWalkSpeed' | 'onWalkSpeedChange'>
+  readonly viewer: Pick<ModelViewer3D, 'orientation' | 'onCameraChange' | 'orientTo' | 'orbitBy' | 'frame' | 'camera3dState' | 'setFovDeg' | 'walking' | 'setWalk' | 'onWalkChange' | 'walkSpeed' | 'setWalkSpeed' | 'onWalkSpeedChange'> &
+    Partial<Pick<ModelViewer3D, 'gameWalking' | 'setGameWalk' | 'onGameWalkChange'>>
   /** Space to leave on the right (the properties panel), px. */
   readonly rightInset: number
   readonly canCreateViews: boolean
@@ -60,6 +49,12 @@ interface Props {
   readonly onProjectionChange: (projection: Projection) => void
   readonly onCameraTools?: () => void
   readonly cameraToolsOpen?: boolean
+  /** Saved 3D & walkthrough views for one-click jump right from the 3D orientation menu. */
+  readonly saved3dViews?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly realistic?: boolean }>
+  readonly onOpen3dView?: (viewId: string) => void
+  /** Smart Walk toggle (drops you onto a floor/room when zoomed out, or starts Game Walk immediately at eye level). */
+  readonly walkDropActive?: boolean
+  readonly onWalkToggle?: () => void
 }
 
 export const PROJECTION_LABEL: Record<Projection, string> = { perspective: 'Perspective', orthographic: 'Orthographic' }
@@ -68,11 +63,10 @@ export const otherProjection = (p: Projection): Projection => (p === 'orthograph
 /**
  * Orientation controls for the 3D view, top right: the orientation ball, then a
  * flat toolbar with Home, the Walk switch, the projection switch, a compass
- * dial whose N is true north, and a menu that lists every preset view. When the
- * camera sits square on the top or a side, it offers to save that as a plan or
- * elevation.
+ * dial whose N is true north, and a concise options menu (saved 3D walkthroughs,
+ * projection, FOV, and plan/elevation creation).
  */
-export function OrientationControls({ viewer, rightInset, canCreateViews, blockedReason, onCreatePlan, onCreateElevation, trueNorthDeg, projection, onProjectionChange, onCameraTools, cameraToolsOpen }: Props) {
+export function OrientationControls({ viewer, rightInset, canCreateViews, blockedReason, onCreatePlan, onCreateElevation, trueNorthDeg, projection, onProjectionChange, onCameraTools, cameraToolsOpen, saved3dViews, onOpen3dView, walkDropActive = false, onWalkToggle }: Props) {
   const dialRef = useRef<HTMLSpanElement | null>(null)
   const [squareOn, setSquareOn] = useState<Side | null>(null)
   const [available, setAvailable] = useState(true)
@@ -80,11 +74,14 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
   const [fovDeg, setFovDeg] = useState(() => viewer.camera3dState()?.fovDeg ?? 45)
   /** Whether the walk holds: pressed while W A S D walk the camera (it also starts from the keyboard, so the viewer is the one to ask). */
   const [walking, setWalking] = useState(() => viewer.walking())
+  const [gameWalking, setGameWalking] = useState(() => viewer.gameWalking?.() ?? false)
   /** The walk's pace, as the slider shows it (the wheel turns it too, so the viewer is the one to ask). */
   const [speed, setSpeed] = useState(() => viewer.walkSpeed())
 
   useEffect(() => viewer.onWalkChange(setWalking), [viewer])
+  useEffect(() => viewer.onGameWalkChange?.(setGameWalking) ?? undefined, [viewer])
   useEffect(() => viewer.onWalkSpeedChange(setSpeed), [viewer])
+  const anyWalking = walking || gameWalking
 
   const follow = useCallback(() => {
     const o = viewer.orientation()
@@ -112,13 +109,6 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
     }
   }, [viewer, follow])
 
-  const turnTo = useCallback(
-    (view: Side | ViewVector) => {
-      void viewer.orientTo(orientationFor(view)).catch((err: unknown) => console.error('[OrientationControls] turning the camera failed', { view, err }))
-    },
-    [viewer],
-  )
-
   if (!available) return null
 
   const onTop = squareOn === 'top'
@@ -133,7 +123,7 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
       data-testid="orientation-controls"
       data-square-on={squareOn ?? ''}
       data-projection={projection}
-      data-walking={walking ? 'true' : 'false'}
+      data-walking={anyWalking ? 'true' : 'false'}
     >
       <OrientationBall viewer={viewer} />
       <div className="flex items-center gap-1 rounded-md border bg-background/95 p-0.5 shadow-sm" role="toolbar" aria-label="View orientation">
@@ -155,28 +145,39 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
           <TooltipTrigger asChild>
             <span>
               <Button
-                variant={walking ? 'secondary' : 'ghost'}
-                size="icon-sm"
-                disabled={projection === 'orthographic'}
+                variant={anyWalking || walkDropActive ? 'secondary' : 'ghost'}
+                size="sm"
+                className="h-7 gap-1 px-2 text-[11px] font-medium"
+                disabled={!onWalkToggle && projection === 'orthographic'}
                 aria-label="Walk the model"
-                aria-pressed={walking}
+                aria-pressed={anyWalking || walkDropActive}
                 data-testid="orientation-walk"
                 onClick={(e) => {
-                  viewer.setWalk(!walking)
+                  if (onWalkToggle) {
+                    onWalkToggle()
+                  } else if (viewer.setGameWalk) {
+                    if (walking) viewer.setWalk(false)
+                    viewer.setGameWalk(!gameWalking)
+                  } else {
+                    viewer.setWalk(!walking)
+                  }
                   // The keyboard belongs to the walk now: Space must not press this button again.
                   e.currentTarget.blur()
                 }}
               >
-                <Footprints />
+                <Footprints className="size-3.5" />
+                <span>{walkDropActive ? 'Drop…' : anyWalking ? 'Exit' : 'Walk'}</span>
               </Button>
             </span>
           </TooltipTrigger>
           <TooltipContent>
-            {projection === 'orthographic'
+            {!onWalkToggle && projection === 'orthographic'
               ? `Walk mode needs perspective projection. Switch to perspective (${PROJECTION_SHORTCUT}) to walk.`
-              : walking
-                ? 'Walking: drag to look around. Right-button + scroll sets the speed. Esc stops.'
-                : 'Walk: W A S D move, E and Q go up and down, drag to look around (W)'}
+              : walkDropActive
+                ? 'Click any floor or room to drop in at eye level (Esc cancels)'
+                : anyWalking
+                  ? 'First-person Walk active: WASD move, click viewport to look around, Shift sprint, Esc stops.'
+                  : 'Walk in first person: drops you onto any floor or room at eye level with WASD + mouse look, stairs & wall collision'}
           </TooltipContent>
         </Tooltip>
         <Tooltip>
@@ -224,25 +225,20 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
               <ChevronDown />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-64">
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{squareOn ? `Looking from: ${SIDE_LABEL[squareOn]}` : 'Turn to'}</DropdownMenuLabel>
-            <DropdownMenuGroup>
-              {SIDE_VIEWS.map((s) => (
-                <DropdownMenuItem key={s} onSelect={() => turnTo(s)}>
-                  {SIDE_LABEL[s]}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Three-quarter views</DropdownMenuLabel>
-            <DropdownMenuGroup>
-              {THREE_QUARTER_VIEWS.map(({ label, view }) => (
-                <DropdownMenuItem key={label} onSelect={() => turnTo(view)}>
-                  {label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator />
+          <DropdownMenuContent align="end" className="w-72 max-h-[75vh] overflow-y-auto">
+            {saved3dViews && saved3dViews.length > 0 && onOpen3dView && (
+              <>
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">3D walkthroughs &amp; views</DropdownMenuLabel>
+                <DropdownMenuGroup>
+                  {saved3dViews.map((v) => (
+                    <DropdownMenuItem key={v.id} onSelect={() => onOpen3dView(v.id)} data-testid={`orientation-3d-view-${v.id}`}>
+                      <span className="truncate">{v.name}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+              </>
+            )}
             <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Projection</DropdownMenuLabel>
             <DropdownMenuRadioGroup
               value={projection}
@@ -310,7 +306,7 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
         </DropdownMenu>
       </div>
       {/* Only while walking: the pace, as a multiple of the distance-led speed. The slider works in log terms, so its middle is 100% and every step feels the same. */}
-      {walking && (
+      {anyWalking && (
         <div
           className="w-44 rounded-md border bg-background/95 p-1.5 shadow-sm"
           data-testid="orientation-walk-speed"

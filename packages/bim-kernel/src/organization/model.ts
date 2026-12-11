@@ -3,6 +3,7 @@ import { elementReader, slotReaderOf } from "../store";
 import type { BimElement, ElementId, ModelState, Partition, Vec2, ViewElement } from "../types";
 import type { DisciplineDef } from "../disciplines/types";
 import type { PackDigest, PackTier } from "../packs/pin";
+import type { OperatingSchedule, PerformanceCurve } from "../performance";
 
 /**
  * Groups and phases: how a model is organised beyond levels and disciplines.
@@ -281,7 +282,35 @@ export interface ProjectParameterEntry {
   readonly def?: { readonly label: string; readonly valueType: "text" | "date" | "choice"; readonly choices?: readonly string[] };
 }
 
-export type OrganizationEntry = GroupEntry | PhaseEntry | PhaseFilterEntry | OrganizationSettingsEntry | TagStyleEntry | TextStyleEntry | AddonSetupEntry | DisciplineSetupEntry | ProjectParameterEntry;
+/** Peers that store project-embedded operating schedules and shared performance curves (`organization:performance_data_1`). */
+export const MODEL_PERFORMANCE_DATA_FEATURE = "organization:performance_data_1";
+
+/** Project-embedded operating schedule stored in the organization partition (O(1) lookup by key). */
+export interface OperatingScheduleEntry {
+  readonly type: "operating_schedule";
+  readonly schedule: OperatingSchedule;
+}
+
+/** Project-embedded shared performance curve stored in the organization partition (O(1) lookup by key). */
+export interface PerformanceCurveEntry {
+  readonly type: "performance_curve";
+  readonly key: string;
+  readonly name?: string;
+  readonly curve: PerformanceCurve;
+}
+
+export type OrganizationEntry =
+  | GroupEntry
+  | PhaseEntry
+  | PhaseFilterEntry
+  | OrganizationSettingsEntry
+  | TagStyleEntry
+  | TextStyleEntry
+  | AddonSetupEntry
+  | DisciplineSetupEntry
+  | ProjectParameterEntry
+  | OperatingScheduleEntry
+  | PerformanceCurveEntry;
 
 /** Model-wide: every area loads these, like levels and part types. */
 export const ORGANIZATION_ZONE = "organization";
@@ -408,6 +437,12 @@ export interface Organization {
   readonly pinnedDisciplines: readonly Resolved<DisciplineSetupEntry>[];
   /** Project parameter values stored on this model (`project-parameters.ts` reads them with their definitions). */
   readonly projectParameters: readonly Resolved<ProjectParameterEntry>[];
+  /** Project-embedded operating schedules, indexed O(1) by `schedule.key`. */
+  readonly operatingSchedules: readonly Resolved<OperatingScheduleEntry>[];
+  readonly operatingScheduleByKey: ReadonlyMap<string, Resolved<OperatingScheduleEntry>>;
+  /** Project-embedded shared performance curves, indexed O(1) by `entry.key`. */
+  readonly performanceCurves: readonly Resolved<PerformanceCurveEntry>[];
+  readonly performanceCurveByKey: ReadonlyMap<string, Resolved<PerformanceCurveEntry>>;
   /** Every stored organization element, by id, deleted ones included (commands edit these). */
   readonly stored: ReadonlyMap<string, OrganizationElementRecord>;
 }
@@ -490,6 +525,16 @@ export function organizationOf(model: Pick<ModelState, "elements" | "connections
     addons: merge<AddonSetupEntry>([], stored, "addon"),
     pinnedDisciplines: merge<DisciplineSetupEntry>([], stored, "discipline"),
     projectParameters: merge<ProjectParameterEntry>([], stored, "project_parameter"),
+    ...(() => {
+      const operatingSchedules = merge<OperatingScheduleEntry>([], stored, "operating_schedule");
+      const performanceCurves = merge<PerformanceCurveEntry>([], stored, "performance_curve");
+      return {
+        operatingSchedules,
+        operatingScheduleByKey: new Map(operatingSchedules.map((s) => [s.entry.schedule.id, s])),
+        performanceCurves,
+        performanceCurveByKey: new Map(performanceCurves.map((c) => [c.entry.key, c])),
+      };
+    })(),
     stored,
   };
   cache.set(model.elements, org);

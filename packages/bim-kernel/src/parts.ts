@@ -26,6 +26,8 @@ import { BUILTIN_CONNECTOR_IDS, BUILTIN_SYSTEM_KIND_IDS } from "./services/built
 import { isRegistryIdShape, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "./ids";
 import { GEOMETRY_PART_MECHANISM_1_FEATURE, partModelSchemaVersion } from "./part-model/schema-3";
 import { PARTS_POSITION_VALUES_FEATURE } from "./part-model/clearance";
+import { PARTS_SECTIONS_FEATURE, partSectionCurveRefSchema, partSectionIssues, partSectionLinkSchema, partSectionLinksIssues, partSectionSchema } from "./part-model/sections";
+import { PARTS_SCHEMATIC_FEATURE, partSchematicIssues, partSchematicSchema } from "./part-model/schematic";
 
 export { dimSchema, type Dim };
 
@@ -221,14 +223,38 @@ export function paramStorageConversion(p: ParamDef): { readonly kind: Kind; read
 
 const dim3Schema = z.tuple([dimSchema, dimSchema, dimSchema]);
 const dim2Schema = z.tuple([dimSchema, dimSchema]);
+const primitiveMaterialSchema = z.string().trim().min(1).max(120).optional();
 
 export const primitiveSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("box"), center: dim3Schema, size: dim3Schema }),
-  z.object({ kind: z.literal("cylinder"), center: dim3Schema, radius: dimSchema, height: dimSchema, axis: z.enum(["x", "y", "z"]) }),
+  z.object({ kind: z.literal("box"), center: dim3Schema, size: dim3Schema, material: primitiveMaterialSchema }),
+  z.object({ kind: z.literal("cylinder"), center: dim3Schema, radius: dimSchema, height: dimSchema, axis: z.enum(["x", "y", "z"]), material: primitiveMaterialSchema }),
   /** A plan profile pushed up from `z` by `height`. */
-  z.object({ kind: z.literal("extrusion"), profile: z.array(dim2Schema).min(3).max(64), z: dimSchema, height: dimSchema }),
+  z.object({ kind: z.literal("extrusion"), profile: z.array(dim2Schema).min(3).max(64), z: dimSchema, height: dimSchema, material: primitiveMaterialSchema }),
 ]);
 export type PartPrimitive = z.infer<typeof primitiveSchema>;
+
+const SAFE_VISUAL_ASSET_URI_RE = /^(?:https:\/\/[^\s]+|\/[^\s]+|data:model\/(?:gltf-binary|gltf\+json);base64,[A-Za-z0-9+/=]+)$/;
+const ASSET_DIGEST_RE = /^(?:sha384|sha512|sha256):[0-9a-f]{64,128}$/;
+
+/**
+ * Optional high-fidelity visual mesh representation (glTF 2.0 / binary GLB with full
+ * PBR materials, UVs, and textures) attached beside the part's parametric/clash body.
+ * Kept strictly visual: clash checks, schedules, 2D plans, and clearances always read
+ * the parametric geometry and connectors.
+ */
+export const partVisualAssetSchema = z.object({
+  format: z.enum(["glb", "gltf"]),
+  uri: z.string().min(1).max(2_000_000).regex(SAFE_VISUAL_ASSET_URI_RE, "visualAsset.uri must be https://, relative /..., or base64 data:model/gltf-binary|gltf+json"),
+  /** Optional content digest (`sha384:<hex>` / `sha512:<hex>`, or legacy `sha256:<hex>`). */
+  digest: z.string().regex(ASSET_DIGEST_RE, "visualAsset.digest must be sha384:<hex>, sha512:<hex>, or sha256:<hex>").optional(),
+  /** Uniform scale multiplier applied after converting glTF metres to model millimetres (default 1). */
+  scale: z.number().finite().positive().max(1000).optional(),
+  /** Local offset in model millimetres `[x, y, z]` in the part's own frame. */
+  offsetMm: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+  /** Local Euler rotation in degrees `[rx, ry, rz]` applied in the part's frame. */
+  rotationDeg: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+});
+export type PartVisualAsset = z.infer<typeof partVisualAssetSchema>;
 
 const symbolUnitsSchema = z.enum(["model", "paper"]);
 const symbolPenSchema = z.enum(["thin", "medium", "wide", "heavy"]);
@@ -283,6 +309,8 @@ export const symbolSchema = z.discriminatedUnion("kind", [
     uprightOffset: z.tuple([z.number().finite(), z.number().finite()]).optional(),
     /** Opaque paper-white background mask behind the glyph so crossing linework stays readable. */
     mask: z.boolean().optional(),
+    /** Glyph rotation mode: `"upright"` (default, screen-horizontal) or `"with_part"` (turns with the element). */
+    orientation: z.enum(["upright", "with_part"]).optional(),
     ...symbolCommonShape,
   }),
 ]);
@@ -329,6 +357,20 @@ export const connectorValuesSchema = z
   .record(z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a parameter key (plumb.bowl_length)"), paramValueSchema)
   .refine((v) => Object.keys(v).length <= 40, { message: "at most 40 connector values" });
 
+/** Whether a port acts as a network source, a consuming load, or an inline pass-through. */
+export const CONNECTOR_ROLES = ["source", "load", "passthrough"] as const;
+export type ConnectorRole = (typeof CONNECTOR_ROLES)[number];
+
+/** Why a placed port is intentionally left unconnected. */
+export const CONNECTOR_DISPOSITION_STATUSES = ["open_as_designed", "capped", "future"] as const;
+export type ConnectorDispositionStatus = (typeof CONNECTOR_DISPOSITION_STATUSES)[number];
+
+export const connectorDispositionSchema = z.object({
+  status: z.enum(CONNECTOR_DISPOSITION_STATUSES),
+  reason: z.string().trim().max(240).optional(),
+});
+export type ConnectorDisposition = z.infer<typeof connectorDispositionSchema>;
+
 export const connectorSchema = z.object({
   id: z.string().min(1).max(40),
   label: z.string().min(1).max(80),
@@ -354,6 +396,10 @@ export const connectorSchema = z.object({
   motorHp: dimSchema.optional(),
   /** Which way the system flows through it, seen from the part. */
   flowDirection: z.enum(["in", "out", "bidirectional"]).optional(),
+  /** Network role of this port: source (roots a system), load (draws from a system), or passthrough (inline). */
+  role: z.enum(CONNECTOR_ROLES).optional(),
+  /** True when this type's port is intentionally left unconnected by default (atmospheric relief, open discharge). */
+  openAsDesigned: z.boolean().optional(),
   /** Rectangular connectors: the local direction of the width (square to `direction`), completing the connector frame. */
   widthAxis: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
   /** Duct openings to outdoors: the weather hood, louver or screen this type ships with (part-model/intake-hood.ts). A placed part can change it. */
@@ -425,10 +471,22 @@ export const partTypeDefinitionSchema = z.object({
   source: partSourceSchema,
   /** A modeled part: the part editor's reference planes, sketches, features and types table (part-model/schema.ts). */
   model: anyPartModelSchema.optional(),
+  /** Optional high-fidelity visual glTF/GLB asset rendered in 3D beside the parametric/clash body. */
+  visualAsset: partVisualAssetSchema.optional(),
   /** Space the part needs kept clear (service, combustibles, economizer, NEC 110.26 working space); never solid (part-model/clearance.ts). */
   clearances: clearanceZonesSchema.optional(),
   /** Named positions of a part that moves (open, closed, travel) and the space each takes; read like clearances (part-model/clearance.ts). */
   positions: partPositionsSchema.optional(),
+  /** Ordered internal sections / sub-components along a flow or assembly path (`parts:sections_1`). */
+  sections: z.array(partSectionSchema).max(64).optional(),
+  /** Directed internal links between external connectors and internal section ports (`parts:schematic_1`). */
+  sectionLinks: z.array(partSectionLinkSchema).max(128).optional(),
+  /** Schematic representation (auto-composed cutaway, custom primitives, or hybrid) and external port anchors (`parts:schematic_1`). */
+  schematic: partSchematicSchema.optional(),
+  /** Named performance curves (inline `PerformanceCurve` or library key) owned by this part type. */
+  curves: z.record(z.string().trim().min(1).max(64), partSectionCurveRefSchema).optional(),
+  /** Optional operating schedule key referencing a library or model schedule. */
+  scheduleKey: z.string().trim().min(1).max(120).optional(),
 });
 export type PartTypeDefinition = z.infer<typeof partTypeDefinitionSchema>;
 
@@ -595,6 +653,9 @@ export function partTypeIssues(def: PartTypeDefinition, units?: UnitSystem): Par
     if (c.shape === "round" && c.diameter === undefined) issues.push({ field: c.id, message: `${c.label} is round but has no diameter` });
     if (c.intake && c.domain !== "duct") issues.push({ field: c.id, message: `${c.label} isn't a duct opening, so it can't have a ${c.intake}` });
   }
+  issues.push(...partSectionIssues(def.sections, connectorIds, def.curves));
+  issues.push(...partSectionLinksIssues(def.sections, def.sectionLinks, connectorIds));
+  issues.push(...partSchematicIssues(def.schematic, connectorIds));
   return issues;
 }
 
@@ -1163,9 +1224,9 @@ export function resolveDim(def: PartTypeDefinition, values: Readonly<Record<stri
 export type Vec3 = readonly [number, number, number];
 
 export type ResolvedPrimitive =
-  | { readonly kind: "box"; readonly center: Vec3; readonly size: Vec3 }
-  | { readonly kind: "cylinder"; readonly center: Vec3; readonly radius: number; readonly height: number; readonly axis: "x" | "y" | "z" }
-  | { readonly kind: "extrusion"; readonly profile: readonly Vec2[]; readonly z: number; readonly height: number };
+  | { readonly kind: "box"; readonly center: Vec3; readonly size: Vec3; readonly material?: string }
+  | { readonly kind: "cylinder"; readonly center: Vec3; readonly radius: number; readonly height: number; readonly axis: "x" | "y" | "z"; readonly material?: string }
+  | { readonly kind: "extrusion"; readonly profile: readonly Vec2[]; readonly z: number; readonly height: number; readonly material?: string };
 
 export type SymbolUnits = "model" | "paper";
 export type SymbolPen = "thin" | "medium" | "wide" | "heavy";
@@ -1185,7 +1246,7 @@ export type ResolvedSymbol =
   | ({ readonly kind: "arc"; readonly center: Vec2; readonly radius: number; readonly startDeg: number; readonly sweepDeg: number } & ResolvedSymbolCommon)
   | ({ readonly kind: "line"; readonly from: Vec2; readonly to: Vec2 } & ResolvedSymbolCommon)
   | ({ readonly kind: "polyline"; readonly points: readonly Vec2[]; readonly closed: boolean; readonly fill?: SymbolFill } & ResolvedSymbolCommon)
-  | ({ readonly kind: "text"; readonly at: Vec2; readonly text: string; readonly heightMm: number; readonly anchor?: "start" | "middle" | "end"; readonly uprightOffset?: readonly [number, number]; readonly mask?: boolean } & ResolvedSymbolCommon);
+  | ({ readonly kind: "text"; readonly at: Vec2; readonly text: string; readonly heightMm: number; readonly anchor?: "start" | "middle" | "end"; readonly uprightOffset?: readonly [number, number]; readonly mask?: boolean; readonly orientation?: "upright" | "with_part" } & ResolvedSymbolCommon);
 
 export interface ResolvedConnector {
   readonly id: string;
@@ -1204,6 +1265,8 @@ export interface ResolvedConnector {
   readonly loadClass?: string;
   readonly continuous?: boolean;
   readonly motorHp?: number;
+  readonly role?: ConnectorRole;
+  readonly openAsDesigned?: boolean;
   readonly intake?: IntakeKind;
   /** The connector's stored `values`, as typed (not resolved through parameters). */
   readonly values?: Readonly<Record<string, ParamValue>>;
@@ -1228,9 +1291,10 @@ export function resolveGeometry(def: PartTypeDefinition, values: Readonly<Record
   const r = (d: Dim) => resolveDim(def, values, d);
   const v3 = (t: readonly [Dim, Dim, Dim]): Vec3 => [r(t[0]), r(t[1]), r(t[2])];
   return def.geometry.map((p): ResolvedPrimitive => {
-    if (p.kind === "box") return { kind: "box", center: v3(p.center), size: v3(p.size) };
-    if (p.kind === "cylinder") return { kind: "cylinder", center: v3(p.center), radius: r(p.radius), height: r(p.height), axis: p.axis };
-    return { kind: "extrusion", profile: p.profile.map(([x, y]) => ({ x: r(x), y: r(y) })), z: r(p.z), height: r(p.height) };
+    const mat = p.material !== undefined ? { material: p.material } : {};
+    if (p.kind === "box") return { kind: "box", center: v3(p.center), size: v3(p.size), ...mat };
+    if (p.kind === "cylinder") return { kind: "cylinder", center: v3(p.center), radius: r(p.radius), height: r(p.height), axis: p.axis, ...mat };
+    return { kind: "extrusion", profile: p.profile.map(([x, y]) => ({ x: r(x), y: r(y) })), z: r(p.z), height: r(p.height), ...mat };
   });
 }
 
@@ -1289,6 +1353,7 @@ export function resolveSymbol(def: PartTypeDefinition, values: Readonly<Record<s
           ...(s.anchor !== undefined ? { anchor: s.anchor } : {}),
           ...(s.uprightOffset !== undefined ? { uprightOffset: s.uprightOffset } : {}),
           ...(s.mask ? { mask: true } : {}),
+          ...(s.orientation !== undefined ? { orientation: s.orientation } : {}),
           ...common,
         });
         break;
@@ -1316,6 +1381,8 @@ export function resolveConnectors(def: PartTypeDefinition, values: Readonly<Reco
     ...(c.loadClass !== undefined ? { loadClass: c.loadClass } : {}),
     ...(c.continuous !== undefined ? { continuous: c.continuous } : {}),
     ...(c.motorHp !== undefined ? { motorHp: r(c.motorHp) } : {}),
+    ...(c.role !== undefined ? { role: c.role } : {}),
+    ...(c.openAsDesigned !== undefined ? { openAsDesigned: c.openAsDesigned } : {}),
     ...(c.intake !== undefined ? { intake: c.intake } : {}),
     ...(c.values !== undefined ? { values: c.values } : {}),
     ...(c.endType !== undefined ? { endType: c.endType } : {}),
@@ -1502,5 +1569,15 @@ export function partTypeProtocolFeatures(def: PartTypeDefinition): string[] {
   if (storedFormulas(def).some(usesInverseTrig)) out.push(PARTS_FORMULA_INVERSE_TRIG_FEATURE);
   if (def.model && partModelSchemaVersion(def.model) === 3) out.push(GEOMETRY_PART_MECHANISM_1_FEATURE);
   if (def.positions?.some((p) => p.values !== undefined || p.sweep !== undefined)) out.push(PARTS_POSITION_VALUES_FEATURE);
+  if ((def.sections && def.sections.length > 0) || (def.curves && Object.keys(def.curves).length > 0) || def.scheduleKey) {
+    out.push(PARTS_SECTIONS_FEATURE);
+  }
+  if (
+    (def.sectionLinks && def.sectionLinks.length > 0) ||
+    def.schematic !== undefined ||
+    def.sections?.some((s) => s.schematic !== undefined || (s.ports && s.ports.length > 0))
+  ) {
+    out.push(PARTS_SCHEMATIC_FEATURE);
+  }
   return out;
 }

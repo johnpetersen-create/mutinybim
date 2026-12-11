@@ -390,6 +390,7 @@ export const serverCommandSchemas = strictCommands([
     type: z.literal("merge_branch_part"),
     branchModelId: z.string().min(1).max(300),
     discipline: z.string().min(1).max(100),
+    disciplines: z.array(z.string().min(1).max(100)).min(1).max(64).optional(),
     label: z.string().trim().min(1).max(160),
   }),
   /** Publish approved wording for an internal determination note, on the host's exact reviewed revision. */
@@ -619,7 +620,7 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
   if (command.type === "merge_branch_part") {
     const landing = context.mergeLanding;
     if (!landing) return { ok: false, error: { code: "forbidden", message: SERVER_ONLY_COMMAND_REFUSAL, elementIds: [] } };
-    return guard(() => landMergePart(model, landing.writes, { add: landing.add, remove: landing.remove }));
+    return guard(() => landMergePart(model, landing.writes, { add: landing.add, remove: landing.remove }, landing.settings));
   }
   if (command.type === "publish_private_note") {
     const approved = context.privateNotePublication;

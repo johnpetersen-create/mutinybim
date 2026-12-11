@@ -37,12 +37,8 @@ export interface PricedDelta {
   readonly coverage: PricingCoverage;
 }
 
-function parseCodeGroup(group: string): { readonly system: string; readonly code: string } | null {
-  if (!group.startsWith("code:")) return null;
-  const rest = group.slice("code:".length);
-  const at = rest.lastIndexOf(":");
-  if (at <= 0 || at === rest.length - 1) return null;
-  return { system: rest.slice(0, at), code: rest.slice(at + 1) };
+function rateLabel(r: CostRate): string {
+  return r.classification?.code ?? r.groupKey ?? r.classId ?? r.typeId ?? r.measure;
 }
 
 function asUnit(code: string): UnitCode | null {
@@ -54,16 +50,23 @@ export function priceQuantityDeltas(deltas: readonly QuantityDelta[], set: PackS
   const source = costSourceFor(set, sourceId, reader, extra);
   const general = new Map<string, CostRate>();
   for (const r of source.rates()) {
-    if (r.stageId !== undefined || r.typeId !== undefined) continue;
-    if (r.unitRate.currency !== source.currency) throw new Error(`Price list ${source.id} is in ${source.currency} but a rate for ${r.classification.code} is in ${r.unitRate.currency}. Fix the rate in the list.`);
-    general.set(`${r.classification.system}\u0000${r.classification.code}\u0000${r.measure}`, r);
+    if (r.unitRate.currency !== source.currency) {
+      throw new Error(`Price list ${source.id} is in ${source.currency} but a rate for ${rateLabel(r)} is in ${r.unitRate.currency}. Fix the rate in the list.`);
+    }
+    if (r.stageId !== undefined || r.typeId !== undefined || r.sizeGroup !== undefined || r.systemId !== undefined || r.systemKind !== undefined) continue;
+    if (r.classification) {
+      general.set(`code:${r.classification.system}:${r.classification.code}\u0000${r.measure}`, r);
+    } else if (r.groupKey) {
+      general.set(`${r.groupKey}\u0000${r.measure}`, r);
+    } else if (r.classId) {
+      general.set(`class:${r.classId}\u0000${r.measure}`, r);
+    }
   }
   const lines: PricedDeltaLine[] = [];
   const noRate: { group: string; label: string }[] = [];
   let total = zeroMoney(source.currency);
   for (const d of deltas) {
-    const code = parseCodeGroup(d.group);
-    const rate = code ? general.get(`${code.system}\u0000${code.code}\u0000${d.measure}`) : undefined;
+    const rate = general.get(`${d.group}\u0000${d.measure}`);
     const from = asUnit(d.unit);
     const per = rate ? asUnit(rate.per) : null;
     if (!rate || !from || !per) {

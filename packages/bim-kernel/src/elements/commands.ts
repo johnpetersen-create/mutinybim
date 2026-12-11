@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type ExecuteResult } from "../command-core";
 import { fineLengthText, lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
@@ -15,7 +16,7 @@ import "./discipline-gate";
 import "./class-refresh";
 import "../routing/pipe/materials";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
-import { TrackedReader } from "../model";
+import { TrackedReader, requireKind } from "../model";
 import type { GeometricPlacement } from "../placement/geometric";
 import { areaOf, lineCentreline, pathEnd } from "../placement/geometric-math";
 import { areaHolesProblem } from "../placement/area-holes";
@@ -23,7 +24,7 @@ import { tiedHeightMm, topTieOf, topTieRow, withTiedHeight } from "../placement/
 import { surfaceBindingWords, surfaceBoundPlacement } from "../placement/surface-bind";
 import "../placement/surface-follow";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
-import { WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { executeLineEndCommand, isLineEndCommand, lineEndCommandSchemas } from "../joins/end-commands";
 import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements } from "../store";
@@ -148,6 +149,13 @@ export const elementCommandSchemas = strictCommands([
     heightMm: z.number().positive().max(100_000).optional(),
   }),
   z.object({
+    type: z.literal("set_wall_end_attachment"),
+    wallId: idSchema,
+    end: z.enum(["start", "end"]),
+    /** The intended counterpart. Null clears only this end. Neither wall moves. */
+    target: z.object({ wallId: idSchema, part: z.enum(["start", "end", "face"]) }).strict().nullable(),
+  }),
+  z.object({
     type: z.literal("set_element_thickness"),
     /** Floors (slabs) and walls. A floor's top stays on its level and its underside moves; what runs to that underside follows. */
     elementIds: z.array(idSchema).min(1).max(MAX_IDS),
@@ -204,7 +212,7 @@ export const elementCommandSchemas = strictCommands([
 
 export type ElementCommand = z.infer<(typeof elementCommandSchemas)[number]>;
 
-const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_values", "set_element_placement", "set_element_thickness", "lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
+const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_values", "set_element_placement", "set_element_thickness", "set_wall_end_attachment", "lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
 
 export function isElementCommand(command: { readonly type: string }): command is ElementCommand {
   return TYPES.has(command.type);
@@ -476,7 +484,19 @@ function applyElementType(
       return { next: { ...typed, thickness: t }, resized: t !== typed.thickness };
     }
     case "beam": {
-      return { next: label === null ? typed : { ...typed, sectionName: label }, resized: false };
+      const named = label === null ? typed : { ...typed, sectionName: label };
+      if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined)) return { next: named, resized: false };
+      const widthMm = size.widthMm !== undefined ? roundDim(size.widthMm) : named.widthMm;
+      const depthMm = size.depthMm !== undefined ? roundDim(size.depthMm) : named.depthMm;
+      const resized = widthMm !== named.widthMm || depthMm !== named.depthMm;
+      return {
+        next: {
+          ...named,
+          ...(widthMm !== undefined ? { widthMm } : {}),
+          ...(depthMm !== undefined ? { depthMm } : {}),
+        },
+        resized,
+      };
     }
     case "component": {
       const named = label === null ? typed : { ...typed, typeName: label };
@@ -667,6 +687,27 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
     if (command.type === "create_element_type") return createElementType(reader, working, command);
     if (isCreateCommand(command)) return executeCreateCommand(reader, working, command);
     if (isLineEndCommand(command)) return executeLineEndCommand(reader, working, command);
+    if (command.type === "set_wall_end_attachment") {
+      const wall = requireKind(reader.get(asElementId(command.wallId)), "wall");
+      writable(wall);
+      if (!peerReads(WALLS_END_ATTACHMENT_FEATURE)) refuse("invalid_value", "This model server does not support wall-end attachments yet.", [wall.id]);
+      const { endAttachments: saved, ...base } = current(wall);
+      const attachments = { ...saved };
+      if (command.target) {
+        const target = requireKind(reader.get(asElementId(command.target.wallId)), "wall");
+        if (wall.id === target.id) refuse("invalid_value", "Choose another wall as the end attachment.", [wall.id]);
+        if (wall.placement?.kind === "path" || target.placement?.kind === "path") refuse("unsupported_geometry", "End attachments currently support straight walls only.", [wall.id, target.id]);
+        attachments[command.end] = { wallId: target.id, part: command.target.part };
+      } else {
+        delete attachments[command.end];
+      }
+      write(wall, Object.keys(attachments).length ? { ...base, endAttachments: attachments } : base);
+      const summary = command.target
+        ? `Set the intended ${command.end} join of wall ${wall.id} to the ${command.target.part} of wall ${command.target.wallId}`
+        : `Cleared the intended ${command.end} join of wall ${wall.id}`;
+      const edit = { elementId: wall.id, field: `endAttachments.${command.end}`, value: canonicalJson(attachments[command.end] ?? null) };
+      return finish(reader, working, touched, [edit], () => [{ kind: "field_equals", ...edit }], { summary: [summary] });
+    }
     if (command.type === "set_element_linked_copy") {
       if (!peerReads(ELEMENTS_LINKED_COPY_FEATURE)) refuse("invalid_value", "Copies of the linked model's elements can't be kept in step yet: the model server this model is open on is an older version. Try again once it is updated");
       for (const { elementId, stamp } of command.stamps) {

@@ -14,7 +14,16 @@
  * (merge messages weren't even client messages), the client couldn't ask,
  * and no command could land a part on Main.
  */
-import { canonicalJson, partitionOf, type BimElement, type MergeApprovalRecord, type ModelState, type Responsibility } from "@permitzip/bim-kernel";
+import {
+  MODEL_SETTINGS_DISCIPLINE,
+  MODEL_SETTINGS_MERGE_ID,
+  canonicalJson,
+  partitionOf,
+  type BimElement,
+  type MergeApprovalRecord,
+  type ModelState,
+  type Responsibility,
+} from "@permitzip/bim-kernel";
 import { agentActor, InMemoryBranchHost, MERGE_NEEDS_PERSON, PROTOCOL_FEATURES, type ApprovalSnapshot, type MergeApprovalSource, type MergeServerMessage, type ProposalSnapshot } from "../src";
 import { attach, expectAnswer, jordan, avery, settle } from "./support/b8-branch-host";
 import { airflowOf } from "@permitzip/bim-pack-mechanical";
@@ -37,9 +46,9 @@ function twoDisciplines(): ModelState {
 }
 
 /** The host's records as the merge reads them: who is responsible, the proposal, and its approvals so far. */
-function hostRecords() {
+function hostRecords(leads: readonly { readonly ref: string; readonly label: string }[] = []) {
   const approvals: MergeApprovalRecord[] = [];
-  const base = (): ApprovalSnapshot => ({ responsibilities: [rao, example, doe], approvals: [...approvals], leads: [], rules: {} });
+  const base = (): ApprovalSnapshot => ({ responsibilities: [rao, example, doe], approvals: [...approvals], leads, rules: {} });
   const source: MergeApprovalSource = {
     responsibilitiesFor: async () => base(),
     proposalFor: async ({ proposalId }): Promise<ProposalSnapshot | null> =>
@@ -47,7 +56,9 @@ function hostRecords() {
   };
   const approve = (r: Responsibility, digest: string, seen: number) =>
     approvals.push({ responsibilityId: r.id, approverRef: r.party.ref, approverLabel: r.party.label, decision: "approved", seenBranchHead: seen, decidedAt: "2026-11-01T06:00:00Z", deltaDigest: digest });
-  return { source, approve };
+  const approveAsLead = (lead: { readonly ref: string; readonly label: string }, digest: string, seen: number) =>
+    approvals.push({ responsibilityId: null, approverRef: lead.ref, approverLabel: lead.label, decision: "approved", seenBranchHead: seen, decidedAt: "2026-11-01T06:05:00Z", deltaDigest: digest });
+  return { source, approve, approveAsLead };
 }
 
 const branchIdRef = { value: "" };
@@ -227,5 +238,150 @@ describe("m8b-merge-end-to-end", () => {
     expect(person.client.mergeAvailable()).toBe(false);
     const answer = await person.client.mergeRequest({ type: "merge_preview" });
     expect(answer.type).toBe("merge_refused");
+  });
+
+  it("#848 lands a mutually dependent cross-discipline SCC atomically in a single Main revision once both disciplines approve", async () => {
+    const records = hostRecords();
+    const host = await InMemoryBranchHost.start(twoDisciplines(), {}, records.source);
+    const onMain = attach(host.main.hub, avery, "main-avery", { modelId: "site-1" });
+    await settle();
+    const mainBefore = await host.main.store.head();
+
+    const created = expectAnswer(await onMain.client.request({ type: "branch_create", name: "Mutual SCC" }), "branch_saved");
+    branchIdRef.value = created.branch.branchId;
+    const served = await host.open(created.branch.modelId);
+    if (!served) throw new Error("branch not served");
+    const person = attach(served.hub, avery, "branch-avery", { modelId: created.branch.modelId });
+    await settle();
+
+    // Edit connected terminals in mechanical (sd-1) and plumbing (sd-2); upstream mechanical ducts connect directly to sd-2,
+    // creating a 2-discipline SCC (mechanical <-> plumbing).
+    person.client.submit({ type: "set_terminal_cfm", terminalId: "sd-1", cfm: 425 });
+    await settle();
+    person.client.submit({ type: "set_terminal_cfm", terminalId: "sd-2", cfm: 375 });
+    await settle();
+
+    const preview = result(await person.client.mergeRequest({ type: "merge_preview" }), "merge_preview_result").preview;
+    const mech = preview.parts.find((p) => p.discipline === "mechanical");
+    const plumb = preview.parts.find((p) => p.discipline === "plumbing");
+    expect(mech).toBeDefined();
+    expect(plumb).toBeDefined();
+
+    // With only mechanical approved, both wait.
+    records.approve(rao, mech?.deltaDigest ?? "", preview.branchHead);
+    const partial = result(await person.client.mergeRequest({ type: "merge_apply", proposalId: PROPOSAL }), "merge_apply_result");
+    expect(partial.landed).toEqual([]);
+    expect(partial.allLanded).toBe(false);
+    expect((await host.main.store.head()).revision).toBe(mainBefore.revision);
+
+    // Once plumbing ALSO approves, both land atomically in ONE Main revision with `disciplines` populated.
+    records.approve(example, plumb?.deltaDigest ?? "", preview.branchHead);
+    const landed = result(await person.client.mergeRequest({ type: "merge_apply", proposalId: PROPOSAL }), "merge_apply_result");
+    expect(landed.allLanded).toBe(true);
+    expect(landed.waiting).toEqual([]);
+    expect(landed.landed).toHaveLength(2);
+    const sharedRev = mainBefore.revision + 1;
+    expect(landed.landed.map((l) => l.revision)).toEqual([sharedRev, sharedRev]);
+    expect(new Set(landed.landed.map((l) => l.discipline))).toEqual(new Set(["mechanical", "plumbing"]));
+
+    const mainAfter = await host.main.store.head();
+    expect(mainAfter.revision).toBe(sharedRev);
+    expect(airflowOf(mainAfter.elements["sd-1"] as BimElement)).toBe(425);
+    expect(airflowOf(mainAfter.elements["sd-2"] as BimElement)).toBe(375);
+
+    const mainChanges = await host.main.store.changesSince(mainBefore.revision);
+    expect(mainChanges).toHaveLength(1);
+    const cmd = mainChanges[0]?.command;
+    expect(cmd?.type).toBe("merge_branch_part");
+    if (cmd?.type === "merge_branch_part") {
+      expect(new Set(cmd.disciplines)).toEqual(new Set(["mechanical", "plumbing"]));
+    }
+  });
+
+  it("#828 gates model_settings merge on Project Lead approval, rejects stale digests, keeps allLanded false while waiting, and lands on Main", async () => {
+    const lead = { ref: "user-lead", label: "P. Lead" };
+    const records = hostRecords([lead]);
+    const host = await InMemoryBranchHost.start(twoDisciplines(), {}, records.source);
+    const onMain = attach(host.main.hub, avery, "main-avery", { modelId: "site-1" });
+    await settle();
+
+    const created = expectAnswer(await onMain.client.request({ type: "branch_create", name: "Units + Supply" }), "branch_saved");
+    branchIdRef.value = created.branch.branchId;
+    const served = await host.open(created.branch.modelId);
+    if (!served) throw new Error("branch not served");
+    const person = attach(served.hub, avery, "branch-avery", { modelId: created.branch.modelId });
+    await settle();
+
+    person.client.submit({ type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" });
+    await settle();
+    person.client.submit({ type: "set_terminal_cfm", terminalId: "sd-1", cfm: 430 });
+    await settle();
+
+    const preview = result(await person.client.mergeRequest({ type: "merge_preview" }), "merge_preview_result").preview;
+    const settingsPart = preview.parts.find((p) => p.discipline === MODEL_SETTINGS_DISCIPLINE);
+    const mechPart = preview.parts.find((p) => p.discipline === "mechanical");
+    expect(settingsPart).toBeDefined();
+    expect(settingsPart?.elementIds).toEqual([MODEL_SETTINGS_MERGE_ID]);
+    expect(settingsPart?.suggestedScope).toBeUndefined();
+    expect(preview.settingsChange?.changedKeys).toEqual(["unitSystem"]);
+    expect(mechPart).toBeDefined();
+
+    // Approve mechanical only -> mechanical lands, model_settings waits, allLanded is false, Main stays imperial.
+    records.approve(rao, mechPart?.deltaDigest ?? "", preview.branchHead);
+    const first = result(await person.client.mergeRequest({ type: "merge_apply", proposalId: PROPOSAL }), "merge_apply_result");
+    expect(first.landed.map((l) => l.discipline)).toEqual(["mechanical"]);
+    expect(first.waiting.map((w) => w.discipline)).toEqual([MODEL_SETTINGS_DISCIPLINE]);
+    expect(first.allLanded).toBe(false);
+    expect((await host.main.store.head()).settings.unitSystem ?? "imperial").toBe("imperial");
+    expect(airflowOf((await host.main.store.head()).elements["sd-1"] as BimElement)).toBe(430);
+
+    // Stale digest from Project Lead does not land settings.
+    records.approveAsLead(lead, "0".repeat(64), preview.branchHead);
+    const staleAttempt = result(await person.client.mergeRequest({ type: "merge_apply", proposalId: PROPOSAL }), "merge_apply_result");
+    expect(staleAttempt.landed).toEqual([]);
+    expect(staleAttempt.allLanded).toBe(false);
+    expect((await host.main.store.head()).settings.unitSystem ?? "imperial").toBe("imperial");
+
+    // Fresh digest from Project Lead lands model_settings onto Main with allLanded: true.
+    records.approveAsLead(lead, settingsPart?.deltaDigest ?? "", preview.branchHead);
+    const second = result(await person.client.mergeRequest({ type: "merge_apply", proposalId: PROPOSAL }), "merge_apply_result");
+    expect(second.landed.map((l) => l.discipline)).toEqual([MODEL_SETTINGS_DISCIPLINE]);
+    expect(second.waiting).toEqual([]);
+    expect(second.allLanded).toBe(true);
+    expect((await host.main.store.head()).settings.unitSystem).toBe("metric");
+  });
+
+  it("#828 handles a settings-only branch merge end-to-end", async () => {
+    const lead = { ref: "user-lead", label: "P. Lead" };
+    const records = hostRecords([lead]);
+    const host = await InMemoryBranchHost.start(twoDisciplines(), {}, records.source);
+    const onMain = attach(host.main.hub, avery, "main-avery", { modelId: "site-1" });
+    await settle();
+
+    const created = expectAnswer(await onMain.client.request({ type: "branch_create", name: "Provenance only" }), "branch_saved");
+    branchIdRef.value = created.branch.branchId;
+    const served = await host.open(created.branch.modelId);
+    if (!served) throw new Error("branch not served");
+    const person = attach(served.hub, avery, "branch-avery", { modelId: created.branch.modelId });
+    await settle();
+
+    person.client.submit({ type: "set_strict_provenance", enabled: true });
+    await settle();
+
+    const preview = result(await person.client.mergeRequest({ type: "merge_preview" }), "merge_preview_result").preview;
+    expect(preview.parts.map((p) => p.discipline)).toEqual([MODEL_SETTINGS_DISCIPLINE]);
+    expect(preview.settingsChange?.changedKeys).toEqual(["strictProvenance"]);
+
+    // Without lead approval, nothing lands and allLanded is false.
+    const held = result(await person.client.mergeRequest({ type: "merge_apply", proposalId: PROPOSAL }), "merge_apply_result");
+    expect(held.landed).toEqual([]);
+    expect(held.allLanded).toBe(false);
+
+    // With lead approval, strictProvenance lands onto Main.
+    records.approveAsLead(lead, preview.parts[0]?.deltaDigest ?? "", preview.branchHead);
+    const applied = result(await person.client.mergeRequest({ type: "merge_apply", proposalId: PROPOSAL }), "merge_apply_result");
+    expect(applied.landed.map((l) => l.discipline)).toEqual([MODEL_SETTINGS_DISCIPLINE]);
+    expect(applied.allLanded).toBe(true);
+    expect((await host.main.store.head()).settings.strictProvenance).toBe(true);
   });
 });

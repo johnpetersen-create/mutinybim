@@ -12,15 +12,22 @@ import { liveDisplayOf, liveViewRangeExcludes, type CategoryView } from "./live-
 import { livePlanSymbols, symbolPositions, type LivePlanText } from "./live-plan-graphics";
 import { buildVectorUnderlayBatches, mountVectorUnderlays } from "./vector-underlays";
 import { buildScalarHeatmapGroup, type ScalarHeatmapOverlay } from "./scalar-heatmap";
-import { SceneLightingController, type SceneLightEmitter, type SceneLightingPreset } from "./scene-lighting";
+import { SceneLightingController, SCENE_LIGHTING_PRESETS, type SceneLightEmitter, type SceneLightingPreset } from "./scene-lighting";
+import { buildPbrMaterial } from "./pbr-textures";
+import { GameWalkController } from "./game-walk";
+import { renderBackendFactory, type RenderBackend, type RenderBackendProgress } from "./render-backend";
+import type { RenderStyleDef } from "./render-style-point";
+import type { VisualAssetManager } from "./visual-assets";
+import type { PhysicalSkyController, SunCsmController } from "./realistic-pipeline";
 import { updateDeviceGpuProfile, type DeviceResourceBudgets } from "./device-profile";
 import { PlanFootprintGrid } from "./plan-near-miss";
 import { ifcPlacementToScene, kernelToScene, MM, sceneToKernel, toColumnMajor, type Mat4Rows, type Vec3Tuple } from "./coords";
 import { robustCore } from "./framing";
+import { solidsTopMm } from "./live-view";
 import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, routeJoinSolids, type ElevationRules, type RenderGroup, type Solid } from "./native-geometry";
 import { batchMeshSolids, batchOwnerAt, type MeshBatch } from "./mesh-batches";
-import { applyCeilingGridUVs, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals, proceduralMaterialMaps } from "./procedural-textures";
-import { materialOf, parseHexColor, type MaterialPattern } from "@permitzip/bim-kernel";
+import { applyCeilingGridUVs, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals } from "./procedural-textures";
+import { materialOf, parseHexColor } from "@permitzip/bim-kernel";
 import { readReferenceItem, type ReferenceItemProperties } from "./item-properties";
 import { nearestTurn, type Orientation, type PlanRectMm } from "./orientation";
 import { screenBoxes, type ScreenRect } from "./box-select";
@@ -231,7 +238,7 @@ interface NativeInstanceSlot {
 }
 
 /** A drawing view's visual style, as the live model shows it. */
-export type ViewerVisualStyle = "wireframe" | "hidden_line" | "shaded" | "shaded_edges";
+export type ViewerVisualStyle = "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
 
 /** A plan camera as the viewer holds it: the point it looks at (scene metres), the view's half-height and its zoom. */
 export interface PlanCameraState {
@@ -316,6 +323,28 @@ export class ModelViewer3D {
   private renderQuality: "draft" | "standard" | "high" = "standard";
   private readonly deviceBudgets: DeviceResourceBudgets;
   private studioEnv: THREE.Texture | null = null;
+  /** Lazily loaded physical sky + post-process / progressive studio render backends (`realistic` style). */
+  private realisticStyle: RenderStyleDef | null = null;
+  private customRenderBackendId: string | null = null;
+  private progressiveStudioOn = false;
+  private activeBackend: RenderBackend | null = null;
+  private activeBackendId: string | null = null;
+  private physicalSky: PhysicalSkyController | null = null;
+  private sunCsm: SunCsmController | null = null;
+  private readonly csmSunDirScratch = new THREE.Vector3();
+  private realisticModulePromise: Promise<typeof import("./realistic-pipeline")> | null = null;
+  private visualAssetManager: VisualAssetManager | null = null;
+  private visualAssetModulePromise: Promise<typeof import("./visual-assets")> | null = null;
+  private readonly visualAssetRoot = new THREE.Group();
+  private readonly visualFallbackMeshes = new Map<ElementId, THREE.Object3D[]>();
+  private readonly lastRenderedCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
+  private readonly lastRenderedCamQuat = new THREE.Quaternion();
+  private renderDirty = true;
+  /** Grounded first-person walkthrough controller (gravity, stair-stepping, wall collision, pointer lock). */
+  private readonly gameWalk = new GameWalkController();
+  private gameWalkOn = false;
+  private releaseGameWalkMode: (() => void) | null = null;
+  private readonly gameWalkListeners = new Set<(active: boolean) => void>();
   private paused = false;
   private contextLost = false;
   private readonly onContextLostHandler: (e: Event) => void;
@@ -371,6 +400,7 @@ export class ModelViewer3D {
   /** Hover pre-highlight and group selection, over the model; never picked. */
   private readonly highlightRoot = new THREE.Group();
   private groundShadowPlane: THREE.Mesh | null = null;
+  private walkDropMarker: THREE.Group | null = null;
   /** While routing: the face the route would join (an open end, a tap location). Over the model; never picked. */
   private readonly joinRoot = new THREE.Group();
   private readonly groupRoot = new THREE.Group();
@@ -600,7 +630,8 @@ export class ModelViewer3D {
     groundShadow.name = "architectural-ground-shadow";
     this.groundShadowPlane = groundShadow;
     this.scene.add(groundShadow);
-    this.scene.add(this.referenceRoot, this.nativeRoot, this.markerRoot, this.ghostRoot, this.positionPreviewRoot, this.travelGhostRoot, this.redlineBeforeRoot, this.redlineAfterRoot, this.groupRoot, this.highlightRoot, this.joinRoot, this.planSymbolRoot, this.cadUnderlayRoot, this.scalarHeatmapRoot, this.lightEmitterRoot, this.selectedRoot, this.originAxes, this.origin);
+    this.visualAssetRoot.name = "visual-asset-root";
+    this.scene.add(this.referenceRoot, this.nativeRoot, this.visualAssetRoot, this.markerRoot, this.ghostRoot, this.positionPreviewRoot, this.travelGhostRoot, this.redlineBeforeRoot, this.redlineAfterRoot, this.groupRoot, this.highlightRoot, this.joinRoot, this.planSymbolRoot, this.cadUnderlayRoot, this.scalarHeatmapRoot, this.lightEmitterRoot, this.selectedRoot, this.originAxes, this.origin);
 
     const { width, height } = this.size();
     this.perspective = new THREE.PerspectiveCamera(45, width / height, 0.15, 3000);
@@ -688,6 +719,8 @@ export class ModelViewer3D {
     this.orthoView.left = -viewHalf * (width / height);
     this.orthoView.right = viewHalf * (width / height);
     this.orthoView.updateProjectionMatrix();
+    this.activeBackend?.resize(width, height, this.renderer.getPixelRatio());
+    this.renderDirty = true;
     void this.fragments.update(true);
   }
 
@@ -726,29 +759,66 @@ export class ModelViewer3D {
   private tick() {
     if (this.disposed || this.paused || this.contextLost) return;
     const delta = this.nextFrameDelta();
-    this.stepWalk(delta);
-    this.controls.update(delta);
+    if (this.gameWalkOn) {
+      if (this.gameWalk.step(delta)) this.renderDirty = true;
+    } else {
+      this.stepWalk(delta);
+      this.controls.update(delta);
+    }
     this.renderer.info.reset();
-    const hPx = this.size().height;
-    if (this.origin.visible) this.origin.scale.setScalar(ARROW_PX * metresPerPixel(this.camera(), this.origin.position, hPx));
+    const cam = this.camera();
+    const { width, height: hPx } = this.size();
+    if (this.origin.visible) this.origin.scale.setScalar(ARROW_PX * metresPerPixel(cam, this.origin.position, hPx));
     const show3dAxes = this.origin.visible && this.mode === "3d";
     this.originAxes.visible = show3dAxes;
     if (show3dAxes) {
       this.originAxes.position.copy(this.origin.position);
-      updateDepthAwareAxisLines(this.originAxes, this.camera(), this.origin.position, hPx);
+      updateDepthAwareAxisLines(this.originAxes, cam, this.origin.position, hPx);
     }
     if (this.mode === "3d" && this.lightingController) {
-      this.controls.getTarget(this.lightFocusScratch);
-      this.lightingController.updateCameraFocus(this.camera(), this.lightFocusScratch);
+      if (this.gameWalkOn) {
+        cam.getWorldDirection(this.lightFocusScratch).multiplyScalar(4).add(cam.position);
+      } else {
+        this.controls.getTarget(this.lightFocusScratch);
+      }
+      this.lightingController.updateCameraFocus(cam, this.lightFocusScratch);
     }
     this.toneNewReferenceMaterials();
-    this.renderer.render(this.scene, this.camera());
+    const camMoved =
+      cam.position.distanceToSquared(this.lastRenderedCamPos) > 1e-8 ||
+      Math.abs(cam.quaternion.dot(this.lastRenderedCamQuat)) < 0.9999995;
+    if (camMoved) {
+      this.lastRenderedCamPos.copy(cam.position);
+      this.lastRenderedCamQuat.copy(cam.quaternion);
+    }
+    const frameDirty = this.renderDirty || camMoved;
+    this.renderDirty = false;
+    let handled = false;
+    if (this.mode === "3d" && this.visualStyle === "realistic" && this.activeBackend && this.realisticStyle) {
+      if (this.sunCsm?.isActive()) {
+        this.sunCsm.update();
+      }
+      handled = this.activeBackend.render({
+        renderer: this.renderer,
+        scene: this.scene,
+        camera: cam,
+        width,
+        height: hPx,
+        pixelRatio: this.renderer.getPixelRatio(),
+        style: this.realisticStyle,
+        quality: this.renderQuality,
+        dirty: frameDirty,
+      });
+    }
+    if (!handled) {
+      this.renderer.render(this.scene, cam);
+    }
     if (this.cropOutline.object.visible) {
       // The outline sits exactly on the clipping planes; draw it in its own pass with clipping off.
       const planes = this.renderer.clippingPlanes;
       this.renderer.clippingPlanes = [];
       this.renderer.autoClear = false;
-      this.renderer.render(this.overlayScene, this.camera());
+      this.renderer.render(this.overlayScene, cam);
       this.renderer.autoClear = true;
       this.renderer.clippingPlanes = planes;
     }
@@ -1011,6 +1081,14 @@ export class ModelViewer3D {
       this.nativeRoot.remove(entry.object);
       disposeObject(entry.object);
     }
+    if (this.visualAssetRoot) {
+      for (const child of [...this.visualAssetRoot.children]) {
+        this.visualAssetRoot.remove(child);
+      }
+    }
+    this.visualFallbackMeshes?.clear();
+    this.gameWalk?.invalidateColliders();
+    this.renderDirty = true;
     this.nativeEntries = [];
     this.nativeEntriesByElement.clear();
     this.instanceLookup.clear();
@@ -1070,7 +1148,22 @@ export class ModelViewer3D {
     if (preview && view.elements[preview.part.id] === preview.part && view.elements[preview.part.typeId] === previousView?.elements[preview.part.typeId]) {
       this.setPositionPreview(preview.part.id, preview.pose);
     }
-    this.keepInPlanCut(this.authoredBox());
+    // Only the work that changed since the last draw lifts the cut. The whole model's box did, so any
+    // edit (or a redraw for a selection) lifted the Top-down plan's cut above the roof, and the roof
+    // covered the plan. The first draw changes nothing: the plan sets its own cut as it opens.
+    if (this.mode === "plan" && this.cutPlane && previousView) {
+      const changedSolids = solids.filter(({ elementId }) => {
+        const element = view.elements[elementId];
+        if (previousView.elements[elementId] !== element) return true;
+        // A shared part_type or element_type can change an instance's body while retaining its instance record.
+        if (element && "typeId" in element && typeof element.typeId === "string") {
+          return previousView.elements[element.typeId] !== view.elements[element.typeId];
+        }
+        return false;
+      });
+      const topMm = solidsTopMm(changedSolids);
+      if (topMm !== null) this.keepInPlanCut(topMm * MM);
+    }
     this.drawPlanSymbols();
     this.drawCadUnderlays();
     this.invalidateShadows();
@@ -1184,7 +1277,8 @@ export class ModelViewer3D {
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), this.palette.edge));
       this.ghostRoot.add(mesh);
     }
-    this.keepInPlanCut(new THREE.Box3().setFromObject(this.ghostRoot));
+    const ghost = new THREE.Box3().setFromObject(this.ghostRoot);
+    if (!ghost.isEmpty()) this.keepInPlanCut(ghost.max.y);
   }
 
   /** Show every declared travel as its complete kernel-proven envelope. */
@@ -1566,10 +1660,10 @@ export class ModelViewer3D {
     return boxes.get(elementId) ?? null;
   }
 
-  /** In plan, the cut never hides new work: raise it above what was just drawn. */
-  private keepInPlanCut(box: THREE.Box3) {
-    if (this.mode !== "plan" || !this.cutPlane || box.isEmpty()) return;
-    const top = box.max.y + 0.3;
+  /** In plan, the cut never hides new work: raise it above what was just drawn (its top, scene metres). */
+  private keepInPlanCut(workTopM: number) {
+    if (this.mode !== "plan" || !this.cutPlane) return;
+    const top = workTopM + 0.3;
     if (top <= this.cutPlane.constant) return;
     this.cutPlane.constant = top;
     this.applyClipping();
@@ -1585,9 +1679,10 @@ export class ModelViewer3D {
     }
   }
 
-  /** One material per group, system colour, and registered material id (so instancing & wall batching still share materials). */
+  /** One material per group, system colour, physical mode, and registered material id (so instancing & wall batching still share materials). */
   private material(group: RenderGroup, tint?: number, materialId?: string): THREE.MeshStandardMaterial {
-    const key = `${group}:${tint ?? ""}:${materialId ?? ""}`;
+    const physical = this.visualStyle === "realistic";
+    const key = `${group}:${tint ?? ""}:${materialId ?? ""}:${physical ? "p" : "s"}`;
     let entry = this.materials.get(key);
     if (!entry) {
       const style = GROUP_STYLE[group];
@@ -1597,25 +1692,25 @@ export class ModelViewer3D {
       const roughness = matDef?.roughness ?? style.roughness;
       const metalness = matDef?.metalness ?? style.metalness;
       const opacity = matDef?.opacity ?? style.opacity;
-      const seeThrough = opacity !== undefined && opacity < 1 ? { transparent: true, opacity, depthWrite: false } : {};
-      const defaultPattern: MaterialPattern | undefined =
-        group === "wall" ? "gypsum" : group === "slab" ? "concrete" : group === "filler" ? "wood" : undefined;
-      const pattern = matDef?.pattern ?? defaultPattern;
-      const colorHex = `#${color.toString(16).padStart(6, "0")}`;
-      const maps = pattern && opacity === undefined ? proceduralMaterialMaps(pattern, colorHex, materialId) : null;
-      const mat = new THREE.MeshStandardMaterial({
-        color: maps ? 0xffffff : color,
+      const mat = buildPbrMaterial({
+        group,
+        color,
         roughness,
         metalness,
-        ...(group === "duct" || group === "duct_fitting" || group === "pipe" || group === "insulation" ? { side: THREE.DoubleSide } : {}),
-        ...(maps ? { map: maps.map, bumpMap: maps.bumpMap, bumpScale: maps.bumpScale } : {}),
+        ...(opacity !== undefined ? { opacity } : {}),
+        ...(matDef ? { matDef } : {}),
+        ...(materialId ? { materialId } : {}),
+        physical,
+        doubleSide: group === "duct" || group === "duct_fitting" || group === "pipe" || group === "insulation",
         // Push coplanar slab edges and roof/column faces subtly behind exterior wall cladding so flush wall-to-slab/parapet joints never z-fight.
         ...(group === "slab"
-          ? { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }
+          ? { polygonOffset: { factor: 2, units: 2 } }
           : group === "structure"
-            ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }
+            ? { polygonOffset: { factor: 1, units: 1 } }
             : {}),
-        ...seeThrough,
+        onTextureLoaded: () => {
+          this.renderDirty = true;
+        },
       });
       entry = { group, material: mat, ...(tint !== undefined ? { tint } : matDef ? { tint: color } : {}) };
       this.styleMaterial(entry);
@@ -1664,11 +1759,201 @@ export class ModelViewer3D {
 
   setVisualStyle(style: ViewerVisualStyle) {
     if (style === this.visualStyle) return;
+    const wasRealistic = this.visualStyle === "realistic";
     this.visualStyle = style;
+    const nowRealistic = style === "realistic";
     for (const entry of this.materials.values()) this.styleMaterial(entry);
     for (const entry of this.toneMaterials.values()) this.styleToneMaterial(entry);
     this.palette.edge.visible = style === "hidden_line" || style === "shaded_edges";
     this.styleReferences(this.referenceRoot);
+    const showVisualAssets = style !== "wireframe" && style !== "hidden_line";
+    this.visualAssetRoot.visible = showVisualAssets;
+    for (const fallbacks of this.visualFallbackMeshes.values()) {
+      for (const obj of fallbacks) obj.visible = !showVisualAssets;
+    }
+    this.renderDirty = true;
+    if (wasRealistic !== nowRealistic && this.lastAuthored) {
+      this.setAuthored(this.lastAuthored.accepted, this.lastAuthored.view);
+    }
+    this.syncRealisticPipeline();
+  }
+
+  getVisualStyle(): ViewerVisualStyle {
+    return this.visualStyle;
+  }
+
+  /** Apply a custom `RenderStyleDef` (from `viewer.render_style` or host) for realistic mode; `null` reverts to built-in `DEFAULT_REALISTIC_RENDER_STYLE`. */
+  setRenderStyle(style: RenderStyleDef | null): void {
+    this.realisticStyle = style;
+    this.renderDirty = true;
+    if (style?.progressiveStudio !== undefined) {
+      this.progressiveStudioOn = Boolean(style.progressiveStudio);
+    }
+    this.syncRealisticPipeline();
+  }
+
+  getRenderStyle(): RenderStyleDef | null {
+    return this.realisticStyle;
+  }
+
+  /** Select a pluggable `RenderBackend` registered via `registerRenderBackend(id, factory)`, or `null` for built-in realistic/studio backends. */
+  setRenderBackend(backendId: string | null): void {
+    if (this.customRenderBackendId === backendId) return;
+    this.customRenderBackendId = backendId;
+    this.renderDirty = true;
+    this.syncRealisticPipeline();
+  }
+
+  /** Toggle progressive Halton-jittered multi-sample studio refinement while the camera rests in `"realistic"` style. */
+  setProgressiveStudio(enabled: boolean): void {
+    if (this.progressiveStudioOn === enabled) return;
+    this.progressiveStudioOn = enabled;
+    this.renderDirty = true;
+    this.syncRealisticPipeline();
+  }
+
+  progressiveStudio(): boolean {
+    return this.progressiveStudioOn;
+  }
+
+  /** Current progressive accumulation status (`samples`, `targetSamples`, `converged`). */
+  renderProgress(): RenderBackendProgress {
+    return this.activeBackend?.progress() ?? { samples: 0, targetSamples: 0, converged: true };
+  }
+
+  /** Export the live 3D model (native geometry + mounted visual GLB assets) to a clean binary `.glb` for Blender / Unreal Engine / USD pipelines. */
+  async exportGlb(): Promise<Uint8Array> {
+    const mod = await this.loadRealisticModule();
+    return mod.exportThreeSceneToGlb(this.scene);
+  }
+
+  private loadRealisticModule(): Promise<typeof import("./realistic-pipeline")> {
+    if (!this.realisticModulePromise) {
+      this.realisticModulePromise = import("./realistic-pipeline");
+    }
+    return this.realisticModulePromise;
+  }
+
+  private loadVisualAssetModule(): Promise<typeof import("./visual-assets")> {
+    if (!this.visualAssetModulePromise) {
+      this.visualAssetModulePromise = import("./visual-assets");
+    }
+    return this.visualAssetModulePromise;
+  }
+
+  private patchSceneMaterialsForCsm(): void {
+    const csm = this.sunCsm;
+    if (!csm || !csm.isActive()) return;
+    for (const entry of this.materials.values()) csm.setupMaterial(entry.material);
+    this.visualAssetRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) csm.setupMaterial(m);
+    });
+  }
+
+  private syncRealisticPipeline(): void {
+    const active = this.mode === "3d" && this.visualStyle === "realistic" && !this.disposed;
+    if (!active) {
+      const hadCsm = this.sunCsm?.isActive() ?? false;
+      if (this.sunCsm) {
+        this.sunCsm.dispose();
+        this.sunCsm = null;
+      }
+      if (this.physicalSky || hadCsm) {
+        this.physicalSky?.setVisible(false);
+        this.lightingController?.apply(this.lightingController.getPreset(), {
+          is3d: this.mode === "3d",
+          shadowsEnabled: this.shadowsEnabled,
+          renderQuality: this.renderQuality,
+        });
+      }
+      this.lightingController?.setRealisticOptions({ maxSpotShadows: 0, iesProjection: false, directionalShadowCount: 1 });
+      this.activeBackend?.resetAccumulation();
+      return;
+    }
+    void this.loadRealisticModule().then((mod) => {
+      if (this.disposed || this.mode !== "3d" || this.visualStyle !== "realistic") return;
+      if (!this.realisticStyle) {
+        this.realisticStyle = mod.DEFAULT_REALISTIC_RENDER_STYLE;
+      }
+      const style = this.realisticStyle;
+      const desiredId = this.customRenderBackendId ?? (this.progressiveStudioOn || style.progressiveStudio ? "viewer.studio" : "viewer.realistic");
+      if (this.activeBackendId !== desiredId || !this.activeBackend) {
+        this.activeBackend?.dispose();
+        const factory = renderBackendFactory(desiredId);
+        this.activeBackend = factory
+          ? factory(this.renderer, this.scene)
+          : desiredId === "viewer.studio"
+            ? new mod.StudioAccumulationBackend(this.renderer, this.scene)
+            : new mod.RealisticPostProcessBackend(this.renderer, this.scene);
+        this.activeBackendId = desiredId;
+        const { width, height } = this.size();
+        this.activeBackend.resize(width, height, this.renderer.getPixelRatio());
+      }
+      if (!this.physicalSky) {
+        this.physicalSky = new mod.PhysicalSkyController();
+      }
+      const preset = this.lightingController?.getPreset() ?? "noon";
+      const cfg = SCENE_LIGHTING_PRESETS[preset];
+      this.physicalSky.sync(this.renderer, this.scene, cfg, style);
+
+      const maxTextures = this.renderer.capabilities?.maxTextures ?? 16;
+      const csmCfg = mod.resolveCsmConfig({
+        enabled: style.shadows?.csm !== false && this.shadowsEnabled && cfg.sunShadows && cfg.sunIntensity > 0.05,
+        cascades: style.shadows?.csmCascades,
+        maxFarM: style.shadows?.csmMaxFarM,
+        quality: this.renderQuality,
+        isPerspective: this.projection === "perspective",
+        maxTextures,
+      });
+
+      let csmActive = false;
+      if (csmCfg.active) {
+        if (!this.sunCsm) this.sunCsm = new mod.SunCsmController();
+        const az = (cfg.sunAzimuthDeg * Math.PI) / 180;
+        const el = (Math.max(4, Math.min(85, cfg.sunElevationDeg)) * Math.PI) / 180;
+        const horiz = Math.cos(el);
+        this.csmSunDirScratch.set(Math.cos(az) * horiz, Math.sin(el), Math.sin(az) * horiz).normalize();
+        csmActive = this.sunCsm.sync({
+          scene: this.scene,
+          camera: this.perspective,
+          sunDirection: this.csmSunDirScratch,
+          sunColorHex: cfg.sunColorHex,
+          sunIntensity: cfg.sunIntensity,
+          cascades: csmCfg.cascades,
+          maxFarM: csmCfg.maxFarM,
+          shadowMapSize: csmCfg.shadowMapSize,
+          enabled: true,
+        });
+        if (csmActive) {
+          if (this.sunLight) {
+            this.sunLight.castShadow = false;
+            this.sunLight.intensity = 0;
+          }
+          this.patchSceneMaterialsForCsm();
+        }
+      } else if (this.sunCsm) {
+        this.sunCsm.dispose();
+        this.sunCsm = null;
+        if (this.sunLight) {
+          this.sunLight.intensity = cfg.sunIntensity;
+          this.sunLight.castShadow = this.shadowsEnabled && cfg.sunShadows && this.renderQuality !== "draft";
+        }
+      }
+
+      this.lightingController?.setRealisticOptions({
+        maxTextures,
+        directionalShadowCount: csmActive ? (this.sunCsm?.cascadeCount() ?? csmCfg.cascades) : 1,
+        maxSpotShadows: this.renderQuality === "draft" ? 0 : (style.shadows?.maxSpotShadows ?? (this.renderQuality === "high" ? 3 : 2)),
+        iesProjection: style.shadows?.iesProjection ?? true,
+        maxIesSpotMaps: this.renderQuality === "draft" ? 0 : 2,
+      });
+      this.activeBackend.resetAccumulation();
+      this.renderDirty = true;
+    }).catch((err: unknown) => {
+      console.error("[ModelViewer3D] failed to initialize realistic pipeline", err);
+    });
   }
 
   private styleMaterial(entry: { group: RenderGroup; tint?: number; material: THREE.MeshStandardMaterial }) {
@@ -1720,6 +2005,47 @@ export class ModelViewer3D {
     const entry = { object: mesh, elementId: s.elementId };
     this.nativeEntries.push(entry);
     this.indexNativeEntry(s.elementId, entry);
+
+    if (s.visualAsset && s.visualAnchor) {
+      const asset = s.visualAsset;
+      const anchor = s.visualAnchor;
+      const fallbacks = this.visualFallbackMeshes.get(s.elementId) ?? [];
+      fallbacks.push(mesh);
+      this.visualFallbackMeshes.set(s.elementId, fallbacks);
+      void this.loadVisualAssetModule().then((mod) => {
+        if (this.disposed || mesh.parent !== this.nativeRoot) return;
+        if (!this.visualAssetManager) {
+          this.visualAssetManager = new mod.VisualAssetManager();
+          this.visualAssetManager.configureDecoders(this.renderer);
+        }
+        this.visualAssetManager.mount(
+          this.visualAssetRoot,
+          s.elementId,
+          asset,
+          { position: anchor.position, yawRad: anchor.yaw },
+          () => {
+            if (this.disposed || mesh.parent !== this.nativeRoot) return;
+            const showAsset = this.visualStyle !== "wireframe" && this.visualStyle !== "hidden_line";
+            this.visualAssetRoot.visible = showAsset;
+            if (showAsset) {
+              const allEntries = this.nativeEntriesByElement.get(s.elementId);
+              if (allEntries) {
+                const tracked = this.visualFallbackMeshes.get(s.elementId) ?? [];
+                for (const ne of allEntries) {
+                  ne.object.visible = false;
+                  if (!tracked.includes(ne.object)) tracked.push(ne.object);
+                }
+                this.visualFallbackMeshes.set(s.elementId, tracked);
+              }
+              this.patchSceneMaterialsForCsm();
+            }
+            this.renderDirty = true;
+          },
+        );
+      }).catch((err: unknown) => {
+        console.error("[ModelViewer3D] failed to load visual asset", asset.uri, err);
+      });
+    }
   }
 
   private indexNativeEntry(elementId: ElementId, entry: NativeEntry): void {
@@ -2056,6 +2382,7 @@ export class ModelViewer3D {
     this.controls.update(0);
     for (const { model } of this.references.values()) model.useCamera(to);
     void this.fragments.update(true);
+    this.syncRealisticPipeline();
     for (const listener of this.cameraListeners) listener();
   }
 
@@ -2145,6 +2472,7 @@ export class ModelViewer3D {
     const active = this.mode === "3d" && enabled && this.renderQuality !== "draft";
     if (this.sunLight) this.sunLight.castShadow = active;
     if (this.groundShadowPlane) this.groundShadowPlane.visible = active;
+    this.syncRealisticPipeline();
     this.invalidateShadows();
   }
 
@@ -2200,6 +2528,7 @@ export class ModelViewer3D {
         renderQuality: quality,
       });
     }
+    this.syncRealisticPipeline();
     this.invalidateShadows();
   }
 
@@ -2217,6 +2546,7 @@ export class ModelViewer3D {
     });
     this.shadowsEnabled = cfg.sunShadows;
     if (this.groundShadowPlane) this.groundShadowPlane.visible = this.mode === "3d" && cfg.sunShadows;
+    this.syncRealisticPipeline();
     this.invalidateShadows();
   }
 
@@ -2440,6 +2770,7 @@ export class ModelViewer3D {
     const next = THREE.MathUtils.clamp(scale, WALK_SPEED_SCALE_MIN, WALK_SPEED_SCALE_MAX);
     if (next === this.walk.speedScale) return;
     this.walk.speedScale = next;
+    this.gameWalk?.setSpeedScale(next);
     for (const listener of this.walkSpeedListeners) listener(next);
   }
 
@@ -2452,6 +2783,245 @@ export class ModelViewer3D {
   onWalkSpeedChange(listener: (scale: number) => void): () => void {
     this.walkSpeedListeners.add(listener);
     return () => this.walkSpeedListeners.delete(listener);
+  }
+
+  private finishGameWalk(): void {
+    if (!this.gameWalkOn) return;
+    this.gameWalkOn = false;
+    this.releaseGameWalkMode = null;
+    this.gameWalk.stop();
+    // Sync orbit controls smoothly to wherever the eye ended up so exiting never snaps back.
+    const eye = this.perspective.position;
+    const forward = new THREE.Vector3();
+    this.perspective.getWorldDirection(forward);
+    const target = eye.clone().addScaledVector(forward, 3.0);
+    this.controls.enabled = true;
+    void this.controls.setLookAt(eye.x, eye.y, eye.z, target.x, target.y, target.z, false);
+    for (const listener of this.gameWalkListeners) listener(false);
+  }
+
+  /**
+   * Toggle grounded first-person architectural walkthrough mode (gravity,
+   * floor & stair stepping, wall collision slide, pointer-lock mouse look,
+   * WASD/Arrows movement, Shift sprint, C crouch, Esc to release).
+   */
+  setGameWalk(on: boolean): void {
+    const next = on && this.mode === "3d" && !this.paused && !this.disposed;
+    if (next === this.gameWalkOn) return;
+    if (next) {
+      if (this.projection !== "perspective") this.setProjection("perspective");
+      this.releaseCameraMode();
+      this.releaseGameWalkMode = this.claimCameraMode("game-walk", () => this.finishGameWalk());
+      this.gameWalkOn = true;
+      this.controls.enabled = false;
+      this.gameWalk.setSpeedScale(this.walk.speedScale);
+      this.gameWalk.start(
+        this.perspective,
+        this.renderer.domElement,
+        () => [this.nativeRoot, this.referenceRoot],
+        () => {
+          const rel = this.releaseGameWalkMode;
+          this.finishGameWalk();
+          rel?.();
+        },
+        (direction) => this.setWalkSpeed(Math.pow(10, Math.log10(this.walk.speedScale) + direction * WALK_SPEED_WHEEL_LOG_STEP)),
+      );
+      this.renderDirty = true;
+      for (const listener of this.gameWalkListeners) listener(true);
+      return;
+    }
+    const rel = this.releaseGameWalkMode;
+    this.finishGameWalk();
+    rel?.();
+  }
+
+  gameWalking(): boolean {
+    return this.gameWalkOn;
+  }
+
+  onGameWalkChange(listener: (active: boolean) => void): () => void {
+    this.gameWalkListeners.add(listener);
+    return () => this.gameWalkListeners.delete(listener);
+  }
+
+  /**
+   * Drop the 3D perspective camera directly to an interior/exterior vantage point
+   * in kernel millimetres (e.g. a room eye-level walkthrough spawn).
+   */
+  teleportCamera(
+    xMm: number,
+    yMm: number,
+    zMm: number,
+    yawDeg = 0,
+    pitchDeg = 0,
+  ): void {
+    if (this.mode !== "3d") return;
+    const [sx, sy, sz] = kernelToScene(xMm, yMm, zMm);
+    const yawRad = (yawDeg * Math.PI) / 180;
+    const pitchRad = THREE.MathUtils.clamp((pitchDeg * Math.PI) / 180, -1.4, 1.4);
+    const dx = -Math.sin(yawRad) * Math.cos(pitchRad);
+    const dy = Math.sin(pitchRad);
+    const dz = -Math.cos(yawRad) * Math.cos(pitchRad);
+    if (this.gameWalkOn) {
+      this.perspective.position.set(sx, sy, sz);
+      this.perspective.lookAt(sx + dx, sy + dy, sz + dz);
+      this.gameWalk.stop();
+      this.gameWalk.setSpeedScale(this.walk.speedScale);
+      this.gameWalk.start(
+        this.perspective,
+        this.renderer.domElement,
+        () => [this.nativeRoot, this.referenceRoot],
+        () => {
+          const rel = this.releaseGameWalkMode;
+          this.finishGameWalk();
+          rel?.();
+        },
+        (direction) => this.setWalkSpeed(Math.pow(10, Math.log10(this.walk.speedScale) + direction * WALK_SPEED_WHEEL_LOG_STEP)),
+      );
+    } else {
+      void this.controls.setLookAt(sx, sy, sz, sx + dx * 4, sy + dy * 4, sz + dz * 4, true);
+    }
+    this.renderDirty = true;
+  }
+
+  /**
+   * True when the active 3D camera is high above the ground floor (aerial / bird's-eye)
+   * or in orthographic mode, so clicking Walk should invite the user to drop in on a
+   * floor/room rather than leaving them floating in the sky.
+   */
+  isCameraAerial(): boolean {
+    if (this.mode !== "3d") return true;
+    if (this.projection === "orthographic") return true;
+    const box = this.authoredBox();
+    const minY = box && !box.isEmpty() ? box.min.y : 0;
+    const cam = this.perspective.position;
+    if (cam.y - minY > 4.2) return true;
+    if (box && !box.isEmpty()) {
+      const margin = 6;
+      if (
+        cam.x < box.min.x - margin ||
+        cam.x > box.max.x + margin ||
+        cam.z < box.min.z - margin ||
+        cam.z > box.max.z + margin
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Raycast a client pointer position onto walkable geometry (floors, slabs, stairs,
+   * ground) to pick a Street-View style drop-in point in scene metres.
+   */
+  pickWalkDropPoint(clientX: number, clientY: number): { readonly x: number; readonly y: number; readonly z: number } | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera());
+    const hits = rc.intersectObjects([this.nativeRoot, this.referenceRoot], true);
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i]!;
+      if (!h.object.visible || h.object.userData?.nonPickable) continue;
+      // Prefer upward-facing walkable surfaces; fall back to first solid hit if clicking a side wall.
+      if (h.face) {
+        const normal = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+        if (normal.y < 0.35 && i + 1 < hits.length) continue;
+      }
+      return { x: h.point.x, y: h.point.y, z: h.point.z };
+    }
+    if (hits.length > 0 && hits[0]) {
+      const p = hits[0].point;
+      return { x: p.x, y: p.y, z: p.z };
+    }
+    return null;
+  }
+
+  /** Show or hide a 3D Street-View target ring + standing-height beacon on the floor under the cursor. */
+  setWalkDropPreview(point: { readonly x: number; readonly y: number; readonly z: number } | null): void {
+    if (!point) {
+      if (this.walkDropMarker) {
+        this.walkDropMarker.visible = false;
+        this.renderDirty = true;
+      }
+      return;
+    }
+    if (!this.walkDropMarker) {
+      const group = new THREE.Group();
+      group.name = "walk-drop-marker";
+      group.userData.nonPickable = true;
+      const ringGeo = new THREE.RingGeometry(0.28, 0.44, 32);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.92,
+        depthTest: false,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.renderOrder = 25;
+      ring.userData.nonPickable = true;
+      const stemGeo = new THREE.CylinderGeometry(0.035, 0.035, 1.65, 12);
+      stemGeo.translate(0, 0.825, 0);
+      const stemMat = new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.72,
+        depthTest: false,
+      });
+      const stem = new THREE.Mesh(stemGeo, stemMat);
+      stem.renderOrder = 25;
+      stem.userData.nonPickable = true;
+      const headGeo = new THREE.SphereGeometry(0.14, 16, 12);
+      headGeo.translate(0, 1.68, 0);
+      const head = new THREE.Mesh(headGeo, ringMat);
+      head.renderOrder = 25;
+      head.userData.nonPickable = true;
+      group.add(ring, stem, head);
+      this.scene.add(group);
+      this.walkDropMarker = group;
+    }
+    this.walkDropMarker.position.set(point.x, point.y + 0.03, point.z);
+    this.walkDropMarker.visible = true;
+    this.renderDirty = true;
+  }
+
+  /**
+   * Drop the user straight into first-person Game Walk at `point` (scene metres,
+   * floor elevation), looking horizontally toward `lookTarget` or the building center.
+   */
+  dropIntoGameWalk(
+    point: { readonly x: number; readonly y: number; readonly z: number },
+    lookTarget?: { readonly x: number; readonly y: number; readonly z: number },
+  ): void {
+    this.setWalkDropPreview(null);
+    if (this.mode !== "3d") return;
+    if (this.projection !== "perspective") this.setProjection("perspective");
+    const eyeY = point.y + 1.68;
+    let tx = lookTarget?.x;
+    let tz = lookTarget?.z;
+    if (tx === undefined || tz === undefined) {
+      const box = this.authoredBox();
+      if (box && !box.isEmpty()) {
+        const c = box.getCenter(new THREE.Vector3());
+        if (Math.hypot(c.x - point.x, c.z - point.z) > 1.0) {
+          tx = c.x;
+          tz = c.z;
+        }
+      }
+    }
+    if (tx === undefined || tz === undefined) {
+      tx = point.x;
+      tz = point.z - 4.0;
+    }
+    this.perspective.position.set(point.x, eyeY, point.z);
+    this.perspective.lookAt(tx, eyeY, tz);
+    this.perspective.updateMatrixWorld();
+    void this.controls.setLookAt(point.x, eyeY, point.z, tx, eyeY, tz, false);
+    this.setGameWalk(true);
   }
 
   /** One frame of a walk, before the controls update: how far the held keys carry the eye and the orbit point together. */
@@ -3231,7 +3801,10 @@ export class ModelViewer3D {
   private nativeSurfaceAlong(ray: THREE.Ray, accept?: (elementId: string) => boolean): SceneSurfaceHit | null {
     this.anchorRaycaster.ray.copy(ray);
     const planes = this.renderer.clippingPlanes;
-    for (const h of this.anchorRaycaster.intersectObjects(this.nativeRoot.children, true)) {
+    const targets = this.visualAssetRoot.visible && this.visualAssetRoot.children.length > 0
+      ? [...this.nativeRoot.children, ...this.visualAssetRoot.children]
+      : this.nativeRoot.children;
+    for (const h of this.anchorRaycaster.intersectObjects(targets, true)) {
       if (!(h.object instanceof THREE.Mesh || h.object instanceof THREE.InstancedMesh)) continue;
       if (!shownInScene(h.object) || !keptByPlanes(planes, h.point)) continue;
       const id = this.hitElementId(h);
@@ -3450,6 +4023,16 @@ export class ModelViewer3D {
         m.dispose();
       }
     }
+    this.gameWalk.dispose();
+    this.activeBackend?.dispose();
+    this.activeBackend = null;
+    this.sunCsm?.dispose();
+    this.sunCsm = null;
+    this.physicalSky?.dispose();
+    this.physicalSky = null;
+    this.visualAssetManager?.dispose();
+    this.visualAssetManager = null;
+    this.visualFallbackMeshes.clear();
     for (const entry of this.materials.values()) entry.material.dispose();
     this.materials.clear();
     for (const entry of this.toneMaterials.values()) entry.material.dispose();

@@ -3,8 +3,9 @@ import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { RUNNER_CONTRACT, type ScriptRunner } from "@permitzip/bim-script";
 import { autoApproval, elicitationApproval, type ApprovalGate } from "../approvals";
 import { createActiveBranchStore, sessionBranchActions, type BranchActions } from "../branches";
-import type { BimToolHost, ScriptRunnerAvailability, ScriptRunnerHost } from "../host";
+import type { BimToolHost, ScriptAnalysisRunner, ScriptRunnerAvailability, ScriptRunnerHost } from "../host";
 import { MemoryScriptLibrary } from "./library";
+import { createDefaultThermalAnalysisRunner, resolveThermalWorkerEnv, type EnergyPlusAnalysisHandlerConfig } from "../scripts/analysis-runner";
 import { MemoryScriptPreviewStore } from "../scripts/previews";
 import { renderScriptRequests } from "../scripts/render-images";
 import { localScriptFileExporter } from "./export-files";
@@ -47,6 +48,10 @@ export interface LocalHostOptions {
   readonly exportsDir?: string;
   /** Optional hosted branch actions override (default: `sessionBranchActions` backed by an in-memory per-session branch bookmark map). */
   readonly branches?: BranchActions;
+  /** Optional custom `ctx.analyze` runner override (defaults to `createDefaultThermalAnalysisRunner` reading `MUTINYBIM_THERMAL_WORKER_URL` / `MUTINYBIM_THERMAL_WORKER_API_KEY`). */
+  readonly runAnalyses?: ScriptAnalysisRunner;
+  /** Optional thermal worker configuration override for the default `"energyplus_native"` analysis handler. */
+  readonly thermalWorker?: EnergyPlusAnalysisHandlerConfig;
 }
 
 export const LOCAL_RUNS_WHERE = "in a fresh local process (1 GB, 30 s, 2 MB; this computer only, not network-sealed)";
@@ -100,6 +105,12 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     previews: () => kept,
     renderImages: (_extra, _args, model, requests) => renderScriptRequests(model, requests),
     exportFiles: localScriptFileExporter(options.exportsDir),
+    runAnalyses:
+      options.runAnalyses ??
+      createDefaultThermalAnalysisRunner({
+        resolveWorker: () => resolveThermalWorkerEnv(),
+        ...(options.thermalWorker ?? {}),
+      }),
     branches: options.branches ?? sessionBranchActions(activeBranches),
     dispose: () => ownedRunner?.dispose(),
     ...(allowPrivateNotes

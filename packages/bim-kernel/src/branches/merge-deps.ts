@@ -13,7 +13,7 @@
 import { networkOf } from "../network";
 import type { BimElement, Connection, ElementId, ModelState } from "../types";
 import { asElementId } from "../types";
-import type { LandingPlan, MergeConflict, MergePart, PartVerdict, PartWait } from "./merge-types";
+import { MODEL_SETTINGS_DISCIPLINE, type LandingGroup, type LandingPlan, type MergeConflict, type MergePart, type PartVerdict, type PartWait } from "./merge-types";
 
 export interface DependencyContext {
   /** Connections of an element on the branch head (the topology index). */
@@ -66,6 +66,11 @@ export function recordRefs(el: BimElement): ElementId[] {
   const at: unknown = "at" in el ? Reflect.get(el, "at") : undefined;
   const anchor = idAt(at, "elementId");
   if (anchor) out.push(anchor);
+  for (const key of ["targetId", "parentId", "viewId", "sheetId", "servedBy"]) {
+    const id = idAt(el, key);
+    if (id) out.push(id);
+  }
+  out.push(...idsAt(el, "feeds"), ...idsAt(el, "served"));
   return out.filter((id) => id !== el.id);
 }
 
@@ -86,6 +91,11 @@ export function mergeDependencies(records: ReadonlyMap<ElementId, BimElement | n
   for (const [id, record] of records) {
     if (record) {
       for (const ref of recordRefs(record)) add(id, ref);
+      // Newly created type/level/system records in the same merge must land before (or atomically with) their dependents.
+      for (const key of ["typeId", "levelId", "systemId"]) {
+        const ref = idAt(record, key);
+        if (ref) add(id, ref);
+      }
       for (const ref of ctx.extraRefsOf?.(record) ?? []) add(id, ref);
     }
     for (const c of ctx.connectionsOf(id)) {
@@ -95,6 +105,129 @@ export function mergeDependencies(records: ReadonlyMap<ElementId, BimElement | n
     }
   }
   return deps;
+}
+
+/**
+ * Partition landing parts into atomic `LandingGroup`s via Tarjan's strongly
+ * connected components algorithm, emitted in deterministic dependency-first
+ * topological order.
+ *
+ * Edge `i -> j` (`i !== j`) means part `i` depends on part `j` (`j` must land
+ * before `i`). Tarjan's natural finish order emits every dependency SCC before
+ * every SCC that depends on it. Within each SCC, member parts stay sorted in
+ * their original `parts` order. Standalone `model_settings` groups with no
+ * outgoing dependencies are placed first so updated tolerances/packs take
+ * effect before element validation runs.
+ */
+export function groupLandingParts(
+  parts: readonly MergePart[],
+  deps: ReadonlyMap<ElementId, readonly ElementId[]>,
+): LandingGroup[] {
+  const n = parts.length;
+  if (n === 0) return [];
+
+  const partOf = new Map<ElementId, number>();
+  parts.forEach((p, i) => p.elementIds.forEach((id) => partOf.set(id, i)));
+
+  const adj: number[][] = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i++) {
+    const targets = new Set<number>();
+    for (const id of parts[i]!.elementIds) {
+      for (const on of deps.get(id) ?? []) {
+        const j = partOf.get(on);
+        if (j !== undefined && j !== i) targets.add(j);
+      }
+    }
+    adj[i] = [...targets].sort((a, b) => a - b);
+  }
+
+  let nextIndex = 0;
+  const index = new Int32Array(n).fill(-1);
+  const lowlink = new Int32Array(n).fill(0);
+  const onStack = new Uint8Array(n);
+  const stack: number[] = [];
+  const sccs: number[][] = [];
+
+  // Iterative Tarjan SCC so deep dependency chains never overflow the call stack.
+  for (let start = 0; start < n; start++) {
+    if (index[start] !== -1) continue;
+    const frames: { v: number; edge: number }[] = [{ v: start, edge: 0 }];
+    index[start] = nextIndex;
+    lowlink[start] = nextIndex;
+    nextIndex += 1;
+    stack.push(start);
+    onStack[start] = 1;
+
+    while (frames.length > 0) {
+      const frame = frames[frames.length - 1]!;
+      const neighbors = adj[frame.v]!;
+      if (frame.edge < neighbors.length) {
+        const w = neighbors[frame.edge]!;
+        frame.edge += 1;
+        if (index[w] === -1) {
+          index[w] = nextIndex;
+          lowlink[w] = nextIndex;
+          nextIndex += 1;
+          stack.push(w);
+          onStack[w] = 1;
+          frames.push({ v: w, edge: 0 });
+        } else if (onStack[w] === 1) {
+          if (index[w]! < lowlink[frame.v]!) lowlink[frame.v] = index[w]!;
+        }
+      } else {
+        frames.pop();
+        if (frames.length > 0) {
+          const parent = frames[frames.length - 1]!.v;
+          if (lowlink[frame.v]! < lowlink[parent]!) lowlink[parent] = lowlink[frame.v]!;
+        }
+        if (lowlink[frame.v] === index[frame.v]) {
+          const comp: number[] = [];
+          while (true) {
+            const w = stack.pop()!;
+            onStack[w] = 0;
+            comp.push(w);
+            if (w === frame.v) break;
+          }
+          comp.sort((a, b) => a - b);
+          sccs.push(comp);
+        }
+      }
+    }
+  }
+
+  const isStandaloneSettings = (comp: readonly number[]): boolean => {
+    if (comp.length !== 1) return false;
+    const idx = comp[0]!;
+    return parts[idx]?.discipline === MODEL_SETTINGS_DISCIPLINE && (adj[idx]?.length ?? 0) === 0;
+  };
+
+  const settingsFirst: number[][] = [];
+  const rest: number[][] = [];
+  for (const comp of sccs) {
+    if (isStandaloneSettings(comp)) settingsFirst.push(comp);
+    else rest.push(comp);
+  }
+
+  return [...settingsFirst, ...rest].map((comp): LandingGroup => {
+    const groupParts = comp.map((idx) => parts[idx]!);
+    const seenIds = new Set<ElementId>();
+    const elementIds: ElementId[] = [];
+    const seenDisc = new Set<string>();
+    const disciplines: string[] = [];
+    for (const p of groupParts) {
+      if (!seenDisc.has(p.discipline)) {
+        seenDisc.add(p.discipline);
+        disciplines.push(p.discipline);
+      }
+      for (const id of p.elementIds) {
+        if (!seenIds.has(id)) {
+          seenIds.add(id);
+          elementIds.push(id);
+        }
+      }
+    }
+    return { parts: groupParts, elementIds, disciplines };
+  });
 }
 
 /** The waits a part has before dependencies: conflicts and approvals (from `partApprovalWaits`). */
@@ -162,5 +295,10 @@ export function planLanding(
     const w = waits[i] ?? [];
     return { part, lands: w.length === 0, waits: w, words: waitWords(part, w, words.label, words.name) };
   });
-  return { verdicts, landingElementIds: verdicts.filter((v) => v.lands).flatMap((v) => v.part.elementIds) };
+  const landingParts = verdicts.filter((v) => v.lands).map((v) => v.part);
+  return {
+    verdicts,
+    landingElementIds: landingParts.flatMap((p) => p.elementIds),
+    landingGroups: groupLandingParts(landingParts, deps),
+  };
 }

@@ -27,6 +27,7 @@
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-library": "*",
     "@permitzip/bim-lint": "*",
+    "@permitzip/bim-pack-thermal": "*",
     "@permitzip/bim-units": "*",
     "zod": "^4.0.0"
   }

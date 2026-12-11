@@ -3,7 +3,7 @@ import { guard, type ExecuteResult } from "../command-core";
 import { executeSteps } from "../commands/batch";
 import { executePartCommand, type PartCommand } from "../part-commands";
 import { paramValueSchema, partTypeDefinitionSchema } from "../parts";
-import type { ModelState } from "../types";
+import { MARK_MAX_LENGTH, type ModelState } from "../types";
 
 /**
  * Accepting a proposal: the devices the engineer kept, placed as one edit
@@ -39,7 +39,7 @@ export const proposeCommandSchemas = [
               rotationDeg: z.number().finite().min(-3600).max(3600).optional(),
               offsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
               zone: z.string().min(1).max(40).optional(),
-              mark: z.string().max(40).optional(),
+              mark: z.string().max(MARK_MAX_LENGTH).optional(),
               values: z.record(z.string().regex(PARAM_NAME), paramValueSchema).optional(),
             })
             .strict(),

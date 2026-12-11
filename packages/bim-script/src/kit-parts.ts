@@ -18,6 +18,8 @@ import {
   partTypeIssues,
   previewPartReloadImpact,
   type PartReloadImpact,
+  type ConnectorDisposition,
+  type ConnectorRole,
   planeFrame,
   rawServiceLabel,
   refreshBuiltinPartTypes,
@@ -321,12 +323,22 @@ export interface ConnectorOnFace {
   readonly offset?: readonly [Length, Length];
   readonly flow?: number | Dim;
   readonly flowDirection?: "in" | "out" | "bidirectional";
+  /** Explicit network role on this port (`"source"`, `"load"`, or `"passthrough"`). */
+  readonly role?: ConnectorRole;
+  /** True when this connector is intentionally open to atmosphere / space by design. */
+  readonly openAsDesigned?: boolean;
   /** How the opening joins the next piece: an end type an add-on declares (`<pack>.<name>`). */
   readonly endType?: string;
   /** Electrical: voltage and poles of the supply or circuit. */
   readonly voltage?: number;
   readonly poles?: 1 | 2 | 3;
 }
+
+/** Connector placement spec at an exact local point on the part. */
+export type ConnectorAtSpec = Omit<ConnectorOnFace, "offset"> & {
+  readonly at: readonly [Length, Length, Length];
+  readonly facing: Face;
+};
 
 /** Common options of every body operation. */
 export interface BodyOptions {
@@ -971,7 +983,8 @@ export class PartBuilder {
   /**
    * A connector on a face, pointing out of it. `of: "envelope"` (default):
    * the first box, cylinder or transition; `of: "body"`: the box around
-   * everything built so far.
+   * everything built so far. Accepts `role` (`"source" | "load" | "passthrough"`)
+   * and `openAsDesigned` (`true` for ports intentionally open to atmosphere/space).
    */
   connector(face: Face, c: ConnectorOnFace, of: "envelope" | "body" = "envelope"): this {
     const env = of === "body" ? this.bodyBox() : this.envelope;
@@ -990,8 +1003,12 @@ export class PartBuilder {
     return this;
   }
 
-  /** A connector at an exact point of the part (its local frame: x to the front, y to the left, z up), facing out of `facing`. */
-  connectorAt(c: Omit<ConnectorOnFace, "offset"> & { readonly at: readonly [Length, Length, Length]; readonly facing: Face }): this {
+  /**
+   * A connector at an exact point of the part (its local frame: x to the front,
+   * y to the left, z up), facing out of `facing`. Accepts `role`
+   * (`"source" | "load" | "passthrough"`) and `openAsDesigned`.
+   */
+  connectorAt(c: ConnectorAtSpec): this {
     this.addConnector(c, [mm(c.at[0], `${c.label} x`), mm(c.at[1], `${c.label} y`), mm(c.at[2], `${c.label} z`)], NORMALS[c.facing], WIDTH_AXIS[c.facing]);
     return this;
   }
@@ -1016,6 +1033,8 @@ export class PartBuilder {
       ...(c.voltage !== undefined ? { voltage: c.voltage } : {}),
       ...(c.poles !== undefined ? { poles: c.poles } : {}),
       ...(c.flowDirection ? { flowDirection: c.flowDirection } : {}),
+      ...(c.role ? { role: c.role } : {}),
+      ...(c.openAsDesigned !== undefined ? { openAsDesigned: c.openAsDesigned } : {}),
       ...(c.shape === "rect" ? { widthAxis: [...widthAxis] } : {}),
       ...(c.endType ? { endType: c.endType } : {}),
     });
@@ -1323,6 +1342,23 @@ export const parts = {
       types: [{ typeId: resolved.typeId, definition: resolved.definition }],
     });
     return { typeId: resolved.typeId };
+  },
+  /**
+   * Mark one connector on a placed part as intentionally open (`"open_as_designed"`, `"capped"`, `"future"`),
+   * or pass `null` to clear an instance disposition so open-end checks inspect it again.
+   */
+  setConnectorDisposition(
+    ctx: ScriptContext,
+    partId: string,
+    connectorId: string,
+    disposition: ConnectorDisposition | null,
+  ): void {
+    ctx.edit({
+      type: "set_parameters",
+      id: partId,
+      scope: "instance",
+      connectorDispositions: { [connectorId]: disposition },
+    });
   },
   /** Start one size of a part: `parts.part("Plenum", { type: "24x12", category: "duct_accessory" })`. */
   part: (name: string, start: PartStart): PartBuilder => new PartBuilder(name, start),

@@ -112,3 +112,9 @@ export const PARTS_CONNECTOR_VALUES_FEATURE = "parts:connector_values";
 
 /** Peers that store an end type on a part connector (round 9 J9). A writer adds or changes one only when the peers advertise it. */
 export const CONNECTOR_END_TYPES_FEATURE = "parts:connector_end_types";
+
+/** Peers that store explicit per-connector network roles (`source` / `load` / `passthrough`) on part connectors. */
+export const CONNECTOR_ROLE_FEATURE = "parts:connector_role";
+
+/** Peers that store per-connector open dispositions (`connectorDispositions` / `openAsDesigned`) on parts and part types. */
+export const PARTS_CONNECTOR_DISPOSITIONS_FEATURE = "parts:connector_dispositions";

@@ -1,4 +1,5 @@
 import type { ViewCategory } from "../documents";
+import { beamDimensions } from "../elements/read";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { kindRowOf } from "../kinds/rows";
 import type { KindSolidShape } from "../registry/kind-row-faces";
@@ -295,8 +296,8 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       if (len < 1e-6) return null;
       const u = { x: d.x / len, y: d.y / len };
       const n = perp(u);
-      const halfW = 100;
-      const depth = 400;
+      const { widthMm, depthMm: depth } = beamDimensions(model.elements, el);
+      const halfW = widthMm / 2;
       const p = el.placement?.kind === "line" ? el.placement : null;
       const startOff = p?.startOffsetMm ?? 0;
       const endOff = p?.endOffsetMm ?? 0;

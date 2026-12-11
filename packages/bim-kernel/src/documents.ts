@@ -109,9 +109,10 @@ export type DetailLevel = "coarse" | "medium" | "fine";
  * How a view draws model geometry. Wireframe: every edge, nothing hides
  * anything. Hidden line: edges behind nearer elements are removed (or dashed,
  * with hidden lines shown). Shaded: surfaces filled grey, nearer over farther,
- * no edges. Shaded with edges: both.
+ * no edges. Shaded with edges: both. Realistic: physically based materials,
+ * ambient occlusion, sky lighting, and shadows in 3D (filled surfaces in 2D).
  */
-export const VISUAL_STYLES = ["wireframe", "hidden_line", "shaded", "shaded_edges"] as const;
+export const VISUAL_STYLES = ["wireframe", "hidden_line", "shaded", "shaded_edges", "realistic"] as const;
 export type VisualStyle = (typeof VISUAL_STYLES)[number];
 
 /** How a cut duct or pipe is filled in a section: an X across the shape, solid, or 45° hatch. */

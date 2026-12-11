@@ -7,7 +7,8 @@ it("keeps a bounded sample of each outcome for the proposal lander, not on ordin
   file.storey("Level 1", 0);
   for (let i = 0; i < 65; i++) {
     file.wall("Level 1", `Wall ${i}`, [0, i * 2000], 6000, 200, 3000);
-    file.product("Level 1", "IFCBEAM", `Beam ${i}`, [0, i * 2000, 3000], file.body([file.extrude(file.rect(300, 500), 6000, file.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]))]), ".BEAM.");
+    // A sloped beam stays linked (provides 65 deterministic linked rows alongside 65 converted walls and 65 unreadable curtain walls).
+    file.product("Level 1", "IFCBEAM", `Beam ${i}`, [0, i * 2000, 3000], file.body([file.extrude(file.rect(300, 500), 6000, file.axis3([0, 0, 0], [0.8, 0, 0.6], [0, 1, 0]))]), ".BEAM.");
     file.product("Level 1", "IFCCURTAINWALL", `Storefront ${i}`, [0, i * 2000, 0], null, ".NOTDEFINED.");
   }
   const text = file.text();

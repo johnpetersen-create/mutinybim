@@ -1,12 +1,11 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { Compass, Crosshair, RotateCcw, Ruler } from 'lucide-react'
+import { Compass, RotateCcw, Ruler } from 'lucide-react'
 import {
   describeWorkingAngle,
   formatSharedFt,
   modelToShared,
-  normalizeAngleDeg,
   normalizeWorkingAngleDeg,
   originPointPosition,
   siteWorkingAngleDeg,
@@ -21,6 +20,7 @@ import { Input } from '../../ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
 import { MM_PER_FT } from '../placement'
 import { moveOriginCommand, moveOriginLabel, type OriginMoveMode } from '../coordinates'
+import { buildSiteOrientationCommand, SiteOrientationControl } from '../site/SiteOrientationControl'
 import { CoordinatesDiagram } from './CoordinatesDiagram'
 import { tabForPoint, type CoordinatesTab } from './coordinates-tab'
 import { MoveModeChoice } from './MoveModeChoice'
@@ -112,6 +112,7 @@ export function CoordinatesDialog({ site, initialTab, initialMode, editBlocked, 
   const [origin, setOrigin] = useState<PointValues>(startOrigin)
   const [sitePoint, setSitePoint] = useState<PointValues>(startSite)
   const [north, setNorth] = useState(String(site.trueNorthDeg))
+  const [planNorthLabel, setPlanNorthLabel] = useState(site.planNorthLabel ?? '')
   const modelAngle = siteWorkingAngleDeg(site)
   const [angle, setAngle] = useState(String(modelAngle))
   const [error, setError] = useState<string | null>(null)
@@ -128,7 +129,8 @@ export function CoordinatesDialog({ site, initialTab, initialMode, editBlocked, 
   const originChanged = changedPoint(origin, startOrigin)
   const siteChanged = changedPoint(sitePoint, startSite)
   const northDeg = parseDeg(north)
-  const northChanged = northDeg !== null && normalizeAngleDeg(northDeg) !== site.trueNorthDeg
+  const northCmd = northDeg !== null ? buildSiteOrientationCommand(site, northDeg, planNorthLabel) : null
+  const northChanged = northCmd !== null
   const angleDeg = parseDeg(angle)
   const angleChanged = angleDeg !== null && normalizeWorkingAngleDeg(angleDeg) !== modelAngle
   const changed = originChanged || siteChanged || northChanged || angleChanged
@@ -163,7 +165,7 @@ export function CoordinatesDialog({ site, initialTab, initialMode, editBlocked, 
       }
       if (made) commands.push(made)
     }
-    if (northChanged && northDeg !== null) commands.push({ command: { type: 'set_true_north', angleDeg: northDeg }, label: 'set true north' })
+    if (northCmd) commands.push({ command: northCmd, label: 'set true north' })
     if (angleChanged && angleDeg !== null) commands.push({ command: { type: 'set_working_angle', angleDeg }, label: 'set the working angle' })
     for (const { command, label } of commands) {
       const refusal = onSubmit(command, label)
@@ -252,17 +254,25 @@ export function CoordinatesDialog({ site, initialTab, initialMode, editBlocked, 
             </TabsContent>
 
             <TabsContent value="north" className="flex flex-col gap-3 pt-2" data-testid="coord-panel-north">
-              <FieldDescription>True north is real-world north. Plan north is straight up on a plan. One angle for the whole model: true-north plans, the compass in 3D and sheet north arrows follow it.</FieldDescription>
-              <div className="flex items-end gap-2">
-                <Field className="w-72">
-                  <FieldLabel htmlFor="bm-coord-north">True north (degrees clockwise from plan north)</FieldLabel>
-                  <Input id="bm-coord-north" inputMode="decimal" value={north} onChange={(e) => setNorth(e.target.value)} data-testid="coord-north" />
-                </Field>
-                <Button type="button" variant="outline" disabled={editBlocked !== null} onClick={onPickTrueNorth} data-testid="coord-pick-north">
-                  <Crosshair data-icon="inline-start" />
-                  Pick two points in the view
-                </Button>
-              </div>
+              <FieldDescription>True north is real-world north. Plan north is straight up on a plan. One angle for the whole model: true-north plans, the compass in 3D, solar orientation, and sheet north arrows follow it.</FieldDescription>
+              <SiteOrientationControl
+                site={site}
+                canEdit={editBlocked === null}
+                blockedReason={editBlocked}
+                angleValue={north}
+                onAngleChange={(v) => {
+                  setNorth(v)
+                  setError(null)
+                }}
+                labelValue={planNorthLabel}
+                onLabelChange={(v) => {
+                  setPlanNorthLabel(v)
+                  setError(null)
+                }}
+                onPickTrueNorth={onPickTrueNorth}
+                hideSaveButton
+                angleTestId="coord-north"
+              />
             </TabsContent>
 
             <TabsContent value="working_angle" className="flex flex-col gap-3 pt-2" data-testid="coord-panel-working_angle">

@@ -1,4 +1,4 @@
-import { connectionTypeOf, paramValue, resolveConnectors, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSource, isSourceNode, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, endHasLoadPoint, loadPointLoads, loadPointLabel, loadPointQuantities, partConnectionTypeLoad, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
+import { connectionTypeOf, connectorRoleOf, paramValue, resolveConnectors, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSourceNode, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, endHasLoadPoint, loadPointLoads, loadPointLabel, loadPointQuantities, partConnectionTypeLoad, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
 import type { BimElement, ElementId, ModelState, PartInstance, MepSystem, RunFitting, RunSegment, RunSize } from "@permitzip/bim-kernel";
 import { ipcTables } from "@permitzip/bim-calc";
 import { isHeaterInlet } from "../../load-points/water-heater";
@@ -384,7 +384,7 @@ export type PipeSystemReport = WaterReport | DrainageReport | GasReport | NotCal
 type Service = "water" | "drainage" | "gas";
 
 function fixtureLoad(elements: Elements, part: PartInstance, connectorId: string, service: Service, kind: MepSystem["systemKind"], design: PipeDesign): { value: number; found: boolean } {
-  if (isSource(elements, part)) return { value: 0, found: true };
+  if (connectorRoleOf(elements, part, connectorId) !== "load") return { value: 0, found: true };
   const type = elements[part.typeId];
   if (type?.kind !== "part_type") return { value: 0, found: false };
   const c = resolveConnectors(type.definition, part.values).find((x) => x.id === connectorId);
@@ -668,8 +668,9 @@ function isWaterBackflowOrServicePart(elements: Elements, part: PartInstance): b
  * valves, strainers, arrestors, cleanouts, regulators, sediment traps) that
  * never draw fixture units and should not emit missing-WSFU/DFU/gas-input warnings.
  */
-export function isNonConsumingPlumbingAccessory(elements: Elements, part: PartInstance): boolean {
-  if (isSource(elements, part) || isWaterMeterPart(elements, part) || isWaterBackflowOrServicePart(elements, part)) return true;
+export function isNonConsumingPlumbingAccessory(elements: Elements, part: PartInstance, connectorId?: string): boolean {
+  if (connectorId !== undefined && connectorRoleOf(elements, part, connectorId) !== "load") return true;
+  if (isWaterMeterPart(elements, part) || isWaterBackflowOrServicePart(elements, part)) return true;
   const type = elements[part.typeId];
   if (type?.kind !== "part_type") return false;
   const def = type.definition;
@@ -726,8 +727,9 @@ function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], sys
       if (p?.kind !== "part") return false;
       const type = elements[p.typeId];
       if (type?.kind !== "part_type") return false;
-      const c = type.definition.connectors.find((x) => x.id === n.slice(hash + 1));
-      return c?.systemKind === "domestic_hot_water_return" && (isSource(elements, p) || isHeaterInlet(elements, p, "cw"));
+      const portId = n.slice(hash + 1);
+      const c = type.definition.connectors.find((x) => x.id === portId);
+      return c?.systemKind === "domestic_hot_water_return" && (connectorRoleOf(elements, p, portId) === "source" || isHeaterInlet(elements, p, "cw") || type.definition.category === "mechanical_equipment");
     });
     if (hwrPort) return hwrPort;
   }
@@ -838,9 +840,10 @@ export function pipeLoadWalk(elements: Elements, system: MepSystem, anchor: Elem
       if (dhwrGpm !== null) own.set(n, (own.get(n) ?? 0) + dhwrGpm);
       continue;
     }
-    const gasIn = service === "gas" ? gasInputOf(elements, p, n.slice(n.indexOf("#") + 1), design) : null;
-    const l = gasIn ? { value: gasIn.mbh, found: gasIn.found } : fixtureLoad(elements, p, n.slice(n.indexOf("#") + 1), service, system.systemKind, design);
-    if (!l.found && !isNonConsumingPlumbingAccessory(elements, p)) {
+    const connectorId = n.slice(n.indexOf("#") + 1);
+    const gasIn = service === "gas" ? gasInputOf(elements, p, connectorId, design) : null;
+    const l = gasIn ? { value: gasIn.mbh, found: gasIn.found } : fixtureLoad(elements, p, connectorId, service, system.systemKind, design);
+    if (!l.found && !isNonConsumingPlumbingAccessory(elements, p, connectorId)) {
       warnings.push({ elementId: p.id, message: `${partLabelOf(elements, p)} has no ${service === "water" ? "water supply fixture units" : service === "drainage" ? "drainage fixture units" : "gas input"}; add it to the fixture table or the part type` });
     }
     own.set(n, (own.get(n) ?? 0) + l.value);

@@ -46,6 +46,7 @@ import { CalcModelKey } from "./calc-model-key";
 import type { ScriptDefinition } from "./define";
 import { deterministicId, seededRandom, type RunSeed } from "./determinism";
 import {
+  MAX_SCRIPT_ANALYSES,
   MAX_SCRIPT_EXPORTS,
   MAX_SCRIPT_RENDERS,
   MAX_SCRIPT_REPORT_BYTES,
@@ -54,6 +55,7 @@ import {
   jsonBytes,
   stepRefusal,
   type EditStep,
+  type ScriptAnalysisRequest,
   type ScriptBranchAction,
   type ScriptDecisionImpact,
   type ScriptDetailImpact,
@@ -242,6 +244,14 @@ export interface ScriptContext {
    * for a high-level helper that resolves level names and part marks.
    */
   export(request: ScriptExportRequest): void;
+  /**
+   * Queues a host-executed external simulation / analysis run (e.g. `engine: "energyplus_native"`).
+   * Pure declarative request inside the sealed script — the host executes the external solver after
+   * the script finishes (and after any edits in the same script are saved or previewed) and optionally
+   * writes verified results back to the model (up to 4 analyses per run). Use `thermal.runEnergyPlus`
+   * for high-level thermal simulation ergonomics.
+   */
+  analyze(request: ScriptAnalysisRequest): void;
   /** The engineering calculations a script can run (code calcs, duct and pipe reports, service size). */
   calcs(): readonly ScriptCalcInfo[];
   /**
@@ -454,6 +464,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const reports: ScriptReport[] = [];
   const renders: ScriptRenderRequest[] = [];
   const exportsList: ScriptExportRequest[] = [];
+  const analysesList: ScriptAnalysisRequest[] = [];
   let reviewActions = false;
   let reportBytes = 2;
   let reportsCut = false;
@@ -723,6 +734,22 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.mode !== undefined ? { mode: request.mode } : {}),
       });
     },
+    analyze(request) {
+      if (analysesList.length >= MAX_SCRIPT_ANALYSES) {
+        throw new ScriptRunError(`A script can request at most ${MAX_SCRIPT_ANALYSES} external analysis runs per execution.`);
+      }
+      if (!request || typeof request.engine !== "string" || !request.engine.trim()) {
+        throw new ScriptRunError('ctx.analyze requires { engine: "energyplus_native" | ..., options?, writeback? }.');
+      }
+      const engine = request.engine.trim().slice(0, 80);
+      const cleanLabel = request.label?.trim().slice(0, 160);
+      analysesList.push({
+        engine,
+        ...(cleanLabel ? { label: cleanLabel } : {}),
+        ...(request.options ? { options: { ...request.options } } : {}),
+        ...(request.writeback !== undefined ? { writeback: Boolean(request.writeback) } : {}),
+      });
+    },
     calcs() {
       return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({ id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel }));
     },
@@ -916,6 +943,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const report = reports.length > 0 ? { report: reports } : {};
   const renderPart = renders.length > 0 ? { renders } : {};
   const exportPart = exportsList.length > 0 ? { exports: exportsList } : {};
+  const analysesPart = analysesList.length > 0 ? { analyses: analysesList } : {};
   const actionPart = reviewActions ? { reviewActions: true as const } : {};
   const publicNotePart = publicNote ? { publicNote } : {};
   const pendingBranch = branchAction as ScriptBranchAction | null;
@@ -946,17 +974,19 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   }
   if (kind === "part") {
     if (types.length === 0) throw withReports(new ScriptRunError("The part script defined no part types."), reports);
-    return { kind: "part_types", types, ...report, ...renderPart, ...exportPart, ...publicNotePart };
+    return { kind: "part_types", types, ...report, ...renderPart, ...exportPart, ...analysesPart, ...publicNotePart };
   }
   if (steps.length === 0) {
-    if (reports.length === 0 && renders.length === 0 && exportsList.length === 0) throw new ScriptRunError("The script made no edits. To see values, images, or exports without editing, call ctx.report, markups.renderSheet, or documents.exportModel.");
+    if (reports.length === 0 && renders.length === 0 && exportsList.length === 0 && analysesList.length === 0) throw new ScriptRunError("The script made no edits. To see values, images, exports, or simulations without editing, call ctx.report, markups.renderSheet, documents.exportModel, or ctx.analyze.");
     const defaultLabel =
-      exportsList.length > 0
-        ? `Requested ${exportsList.length} file export${exportsList.length === 1 ? "" : "s"}`
-        : renders.length > 0
-          ? "Rendered sheet/view images"
-          : "Nothing changed: reports only";
-    return { kind: "edits", label: label || defaultLabel, steps: 0, batches: [], ...report, ...renderPart, ...exportPart, ...publicNotePart, ...actionPart };
+      analysesList.length > 0
+        ? `Requested ${analysesList.length} external analysis run${analysesList.length === 1 ? "" : "s"}`
+        : exportsList.length > 0
+          ? `Requested ${exportsList.length} file export${exportsList.length === 1 ? "" : "s"}`
+          : renders.length > 0
+            ? "Rendered sheet/view images"
+            : "Nothing changed: reports only";
+    return { kind: "edits", label: label || defaultLabel, steps: 0, batches: [], ...report, ...renderPart, ...exportPart, ...analysesPart, ...publicNotePart, ...actionPart };
   }
   const updatedStorybook = Boolean(publicNote) || recordedInRun.size > 0 || supersededInRun.size > 0;
   if (initialModel.settings.strictProvenance === true && hasSubstantiveModelEdit && !updatedStorybook) {
@@ -1036,6 +1066,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     ...report,
     ...renderPart,
     ...exportPart,
+    ...analysesPart,
     ...actionPart,
     ...decisionImpactsPart,
     ...detailImpactsPart,

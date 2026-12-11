@@ -1,0 +1,787 @@
+/**
+ * @jest-environment node
+ *
+ * Comprehensive unit tests for the script-first `rendering` kit (`kit-rendering.ts`):
+ * PBR material listing/filtering/lookup, validated single- and multi-face material assignment,
+ * glTF/GLB `visualAsset` attachment preserving parametric fallback geometry & connectors,
+ * realistic 3D perspective & room/space walkthrough preset views, and GLB mesh export summary.
+ */
+import {
+  DEFAULT_SETTINGS,
+  ELEMENTS_CORE_FEATURE,
+  ELEMENTS_CREATE_FEATURE,
+  GEOMETRY_SOLID_PROGRAM_2_FEATURE,
+  MATERIAL_BOTTOM_ID_KEY,
+  MATERIAL_EXTERIOR_ID_KEY,
+  MATERIAL_ID_KEY,
+  MATERIAL_INTERIOR_ID_KEY,
+  MATERIAL_POINT,
+  MATERIAL_TOP_ID_KEY,
+  WALLS_TOP_CONSTRAINT_FEATURE,
+  asRevision,
+  executeCommand,
+  resolveElementFaceMaterials,
+  withUpgradePolicy,
+  type ModelState,
+  type PartTypeElement,
+  type Revision,
+  type Slab,
+  type ViewElement,
+  type Wall,
+} from "@permitzip/bim-kernel";
+import {
+  PackSet,
+  contribute,
+  definePack,
+  installedFirstPartyPacks,
+  type Pack,
+} from "@permitzip/bim-kernel/packs";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import {
+  ScriptRunError,
+  building,
+  defineScript,
+  parts,
+  runScript,
+  sliceModel,
+  units,
+  type ScriptOutput,
+} from "../src";
+import {
+  MATERIAL_EXTERIOR_SIDE_KEY,
+  rendering,
+  type GlbExportSummary,
+  type GlbExportSummaryWithoutBase64,
+  type RenderingMaterialInfo,
+} from "../src/kit-rendering";
+
+const FEATURES = [
+  ELEMENTS_CORE_FEATURE,
+  ELEMENTS_CREATE_FEATURE,
+  GEOMETRY_SOLID_PROGRAM_2_FEATURE,
+  WALLS_TOP_CONSTRAINT_FEATURE,
+] as const;
+
+function emptyModel(modelId = "rendering-kit-test"): ModelState {
+  return {
+    modelId,
+    revision: asRevision(0),
+    elements: {},
+    connections: [],
+    settings: DEFAULT_SETTINGS,
+  };
+}
+
+function applyOutput(initial: ModelState, output: ScriptOutput): ModelState {
+  if (output.kind !== "edits") {
+    throw new Error(`Expected edits output, got ${output.kind}`);
+  }
+  let model = initial;
+  withUpgradePolicy(
+    () => true,
+    () => {
+      for (const batch of output.batches) {
+        for (const cmd of batch.commands) {
+          const res = executeCommand(model, cmd);
+          if (!res.ok) {
+            throw new Error(`Command ${cmd.type} failed: ${res.error.message}`);
+          }
+          model = { ...res.model, revision: (model.revision + 1) as Revision };
+        }
+      }
+    },
+  );
+  return model;
+}
+
+describe("bim-script rendering kit", () => {
+  beforeAll(() => {
+    installFirstPartyAddOns();
+  });
+
+  describe("materials() and material()", () => {
+    it("lists registered PBR materials, filters by pattern and query, and exposes full PBR + texture fields", async () => {
+      const customPack: Pack = definePack(
+        {
+          id: "testpbr",
+          version: "1.0.0",
+          name: "Test PBR Pack",
+          kernel: "*",
+        },
+        [
+          contribute(MATERIAL_POINT, [
+            {
+              id: "testpbr.velvet_drape",
+              name: "Acoustic Velvet Drape",
+              category: "textile",
+              color: "#523249",
+              roughness: 0.92,
+              metalness: 0,
+              pattern: "fabric",
+              sheen: 0.85,
+              sheenColor: "#d9b3cc",
+              emissive: "#120810",
+              emissiveIntensity: 0.15,
+              clearcoat: 0.05,
+              clearcoatRoughness: 0.4,
+              ior: 1.48,
+              transmission: 0.02,
+              textures: {
+                albedo: "https://cdn.example.com/textures/velvet_albedo.png",
+                normal: "https://cdn.example.com/textures/velvet_normal.png",
+                roughness: "https://cdn.example.com/textures/velvet_rough.png",
+                tileWidthMm: 600,
+                tileHeightMm: 600,
+                normalScale: 1.2,
+              },
+            },
+          ]),
+        ],
+      );
+      const packs = PackSet.create([...installedFirstPartyPacks(), customPack]);
+
+      const script = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          const r = rendering(ctx);
+          ctx.report("allCount", r.materials().length);
+          ctx.report("glass", r.materials({ pattern: "glass" }));
+          ctx.report("oakQuery", r.materials({ pattern: "wood", query: "oak" }));
+          ctx.report("velvet", r.material("testpbr.velvet_drape"));
+          ctx.report("clearGlazing", r.material("architecture.clear_glazing"));
+          ctx.report("missing", r.material("nonexistent.material_xyz"));
+        },
+      });
+
+      const out = await runScript(script, {
+        slice: sliceModel(emptyModel(), script.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:rendering-materials",
+        packs,
+      });
+
+      expect(out.kind).toBe("edits");
+      const reports = new Map((out.report ?? []).map((entry) => [entry.label, entry.value]));
+
+      expect(Number(reports.get("allCount"))).toBeGreaterThan(10);
+
+      const glassList = reports.get("glass") as RenderingMaterialInfo[];
+      expect(glassList.length).toBeGreaterThanOrEqual(1);
+      expect(glassList.every((m) => m.pattern === "glass")).toBe(true);
+
+      const oakList = reports.get("oakQuery") as RenderingMaterialInfo[];
+      expect(oakList.some((m) => m.id === "architecture.wood_oak" && m.clearcoat === 0.22 && m.clearcoatRoughness === 0.32)).toBe(true);
+
+      const glazing = reports.get("clearGlazing") as RenderingMaterialInfo;
+      expect(glazing).toMatchObject({
+        id: "architecture.clear_glazing",
+        ior: 1.52,
+        transmission: 0.78,
+        opacity: 0.32,
+        pattern: "glass",
+      });
+
+      const velvet = reports.get("velvet") as RenderingMaterialInfo;
+      expect(velvet).toMatchObject({
+        id: "testpbr.velvet_drape",
+        pattern: "fabric",
+        sheen: 0.85,
+        sheenColor: "#d9b3cc",
+        emissive: "#120810",
+        emissiveIntensity: 0.15,
+        clearcoat: 0.05,
+        clearcoatRoughness: 0.4,
+        ior: 1.48,
+        transmission: 0.02,
+        textures: {
+          albedo: "https://cdn.example.com/textures/velvet_albedo.png",
+          normal: "https://cdn.example.com/textures/velvet_normal.png",
+          roughness: "https://cdn.example.com/textures/velvet_rough.png",
+          tileWidthMm: 600,
+          tileHeightMm: 600,
+          normalScale: 1.2,
+        },
+      });
+
+      expect(reports.get("missing")).toBeNull();
+    });
+  });
+
+  describe("setMaterial() and setFaceMaterials()", () => {
+    it("assigns primary and per-face materials cleanly and resolves via resolveElementFaceMaterials", async () => {
+      const script = defineScript({
+        kind: "layout",
+        reads: { levels: true, kinds: ["wall", "slab"] },
+        parameters: {},
+        run(ctx) {
+          const r = rendering(ctx);
+          const l1 = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.m(0) });
+          const walls = building.walls(ctx, {
+            id: "w",
+            level: l1,
+            points: [
+              { x: units.m(0), y: units.m(0) },
+              { x: units.m(6), y: units.m(0) },
+              { x: units.m(6), y: units.m(4) },
+              { x: units.m(0), y: units.m(4) },
+            ],
+            closed: true,
+            thickness: units.mm(200),
+            height: units.m(3),
+          });
+          const slabId = building.floor(ctx, {
+            id: "slab-1",
+            level: l1,
+            points: [
+              { x: units.m(0), y: units.m(0) },
+              { x: units.m(6), y: units.m(0) },
+              { x: units.m(6), y: units.m(4) },
+              { x: units.m(0), y: units.m(4) },
+            ],
+            thickness: units.mm(150),
+          });
+
+          r.setMaterial([walls.element(2), walls.element(3)], "architecture.cmu_concrete");
+          r.setFaceMaterials(walls.element(1), {
+            primary: "architecture.cmu_concrete",
+            exterior: "architecture.brick_red",
+            interior: "architecture.gypsum_partition",
+            exteriorSide: "right",
+          });
+          r.setFaceMaterials(slabId, {
+            primary: "architecture.concrete_slab",
+            top: "architecture.wood_oak",
+            bottom: "architecture.gypsum_partition",
+          });
+        },
+      });
+
+      const base = emptyModel("materials-assign");
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:rendering-set-materials",
+      });
+      const model = applyOutput(base, out);
+
+      const wall1 = model.elements["w-1"] as Wall;
+      const wall2 = model.elements["w-2"] as Wall;
+      const wall3 = model.elements["w-3"] as Wall;
+      const slab1 = model.elements["slab-1"] as Slab;
+
+      expect(wall2.values?.[MATERIAL_ID_KEY]).toBe("architecture.cmu_concrete");
+      expect(wall3.values?.[MATERIAL_ID_KEY]).toBe("architecture.cmu_concrete");
+
+      expect(wall1.values).toMatchObject({
+        [MATERIAL_ID_KEY]: "architecture.cmu_concrete",
+        [MATERIAL_EXTERIOR_ID_KEY]: "architecture.brick_red",
+        [MATERIAL_INTERIOR_ID_KEY]: "architecture.gypsum_partition",
+        [MATERIAL_EXTERIOR_SIDE_KEY]: "right",
+      });
+
+      expect(slab1.values).toMatchObject({
+        [MATERIAL_ID_KEY]: "architecture.concrete_slab",
+        [MATERIAL_TOP_ID_KEY]: "architecture.wood_oak",
+        [MATERIAL_BOTTOM_ID_KEY]: "architecture.gypsum_partition",
+      });
+
+      const wallFaces = resolveElementFaceMaterials(model, wall1);
+      expect(wallFaces.primary?.id).toBe("architecture.cmu_concrete");
+      expect(wallFaces.exterior?.id).toBe("architecture.brick_red");
+      expect(wallFaces.interior?.id).toBe("architecture.gypsum_partition");
+
+      const slabFaces = resolveElementFaceMaterials(model, slab1);
+      expect(slabFaces.top?.id).toBe("architecture.wood_oak");
+      expect(slabFaces.bottom?.id).toBe("architecture.gypsum_partition");
+    });
+
+    it("refuses unknown material ids with ScriptRunError and helpful suggestions", async () => {
+      const badSingle = defineScript({
+        kind: "layout",
+        reads: { levels: true, kinds: ["wall"] },
+        parameters: {},
+        run(ctx) {
+          const l1 = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.m(0) });
+          const w = building.wall(ctx, {
+            id: "w-1",
+            level: l1,
+            from: { x: units.m(0), y: units.m(0) },
+            to: { x: units.m(4), y: units.m(0) },
+            thickness: units.mm(200),
+            height: units.m(3),
+          });
+          rendering(ctx).setMaterial(w, "architecture.brick_nonexistent");
+        },
+      });
+
+      await expect(
+        runScript(badSingle, {
+          slice: sliceModel(emptyModel(), badSingle.manifest.reads, [], [...FEATURES]),
+          values: {},
+          scriptHash: "sha256:bad-single-material",
+        }),
+      ).rejects.toThrow(ScriptRunError);
+
+      await expect(
+        runScript(badSingle, {
+          slice: sliceModel(emptyModel(), badSingle.manifest.reads, [], [...FEATURES]),
+          values: {},
+          scriptHash: "sha256:bad-single-material",
+        }),
+      ).rejects.toThrow(/architecture\.brick_red/);
+
+      const badFace = defineScript({
+        kind: "layout",
+        reads: { levels: true, kinds: ["wall"] },
+        parameters: {},
+        run(ctx) {
+          const l1 = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.m(0) });
+          const w = building.wall(ctx, {
+            id: "w-1",
+            level: l1,
+            from: { x: units.m(0), y: units.m(0) },
+            to: { x: units.m(4), y: units.m(0) },
+            thickness: units.mm(200),
+            height: units.m(3),
+          });
+          rendering(ctx).setFaceMaterials(w, {
+            exterior: "architecture.brick_red",
+            interior: "architecture.totally_fake_gypsum",
+          });
+        },
+      });
+
+      await expect(
+        runScript(badFace, {
+          slice: sliceModel(emptyModel(), badFace.manifest.reads, [], [...FEATURES]),
+          values: {},
+          scriptHash: "sha256:bad-face-material",
+        }),
+      ).rejects.toThrow(/Unknown material "architecture\.totally_fake_gypsum"/);
+    });
+  });
+
+  describe("attachVisualAsset()", () => {
+    it("validates and attaches a glTF/GLB visualAsset while keeping connectors, params, and fallback geometry intact", async () => {
+      const partTypeId = "custom.pendant_lamp";
+      const script = defineScript({
+        kind: "layout",
+        reads: { kinds: ["part_type"] },
+        parameters: {},
+        run(ctx) {
+          const builder = parts.part("Pendant Lamp", { type: "48in Linear", category: "lighting_fixture" });
+          builder.param("wattage", { label: "Wattage", value: 36 });
+          builder.instanceParam("dimming_pct", { label: "Dimming Level", kind: "number", default: 100 });
+          builder.box({ length: units.mm(1200), width: units.mm(100), height: units.mm(80) });
+          builder.connector("top", {
+            id: "power_in",
+            label: "Power In",
+            domain: "electrical",
+            systemKind: "power",
+            shape: "none",
+            voltage: 120,
+            poles: 1,
+          });
+          const def = builder.build();
+          ctx.edit({
+            type: "save_part_types",
+            types: [{ typeId: partTypeId, definition: def }],
+          });
+
+          rendering(ctx).attachVisualAsset(partTypeId, {
+            uri: "https://assets.mutinybim.com/fixtures/pendant-48.glb",
+            scale: 1.0,
+            offsetMm: [0, 0, -40],
+            rotationDeg: [0, 0, 90],
+            castShadow: true,
+            receiveShadow: false,
+          });
+        },
+      });
+
+      const base = emptyModel("visual-asset-roundtrip");
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:attach-visual-asset",
+      });
+      const model = applyOutput(base, out);
+
+      const saved = model.elements[partTypeId] as PartTypeElement | undefined;
+      expect(saved?.kind).toBe("part_type");
+      expect(saved?.definition.visualAsset).toEqual({
+        format: "glb",
+        uri: "https://assets.mutinybim.com/fixtures/pendant-48.glb",
+        scale: 1,
+        offsetMm: [0, 0, -40],
+        rotationDeg: [0, 0, 90],
+      });
+      // Parametric fallback geometry/model, params, and connectors stay intact.
+      expect(saved?.definition.model).toBeDefined();
+      expect(saved?.definition.connectors.map((c) => c.id)).toEqual(["power_in"]);
+      expect(saved?.definition.typeValues.wattage).toBe(36);
+      expect(saved?.definition.instanceParams.map((p) => p.name)).toEqual(["dimming_pct"]);
+    });
+
+    it("infers gltf format for .gltf / data:model/gltf+json URIs and refuses invalid URIs or missing part types", async () => {
+      const partTypeId = "custom.stool";
+      const gltfScript = defineScript({
+        kind: "layout",
+        reads: { kinds: ["part_type"] },
+        parameters: {},
+        run(ctx) {
+          const b = parts.part("Bar Stool", { type: "Oak", category: "generic" });
+          b.box({ length: units.mm(400), width: units.mm(400), height: units.mm(750) });
+          ctx.edit({ type: "save_part_types", types: [{ typeId: partTypeId, definition: b.build() }] });
+          rendering(ctx).attachVisualAsset(partTypeId, {
+            uri: "https://assets.mutinybim.com/furniture/stool.gltf?v=2",
+          });
+        },
+      });
+
+      const base = emptyModel("gltf-infer");
+      const gltfOut = await runScript(gltfScript, {
+        slice: sliceModel(base, gltfScript.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:attach-gltf-infer",
+      });
+      const gltfModel = applyOutput(base, gltfOut);
+      expect((gltfModel.elements[partTypeId] as PartTypeElement).definition.visualAsset?.format).toBe("gltf");
+
+      const insecureUriScript = defineScript({
+        kind: "layout",
+        reads: { kinds: ["part_type"] },
+        parameters: {},
+        run(ctx) {
+          const b = parts.part("Bad Asset Part", { type: "Std", category: "generic" });
+          b.box({ length: units.mm(300), width: units.mm(300), height: units.mm(300) });
+          ctx.edit({ type: "save_part_types", types: [{ typeId: "custom.bad", definition: b.build() }] });
+          rendering(ctx).attachVisualAsset("custom.bad", {
+            uri: "http://insecure.example.com/model.glb",
+          });
+        },
+      });
+
+      await expect(
+        runScript(insecureUriScript, {
+          slice: sliceModel(emptyModel(), insecureUriScript.manifest.reads, [], [...FEATURES]),
+          values: {},
+          scriptHash: "sha256:attach-bad-uri",
+        }),
+      ).rejects.toThrow(/Invalid visualAsset/);
+
+      const missingPartScript = defineScript({
+        kind: "layout",
+        reads: { kinds: ["part_type"] },
+        parameters: {},
+        run(ctx) {
+          rendering(ctx).attachVisualAsset("does.not.exist", {
+            uri: "https://assets.mutinybim.com/ok.glb",
+          });
+        },
+      });
+
+      await expect(
+        runScript(missingPartScript, {
+          slice: sliceModel(emptyModel(), missingPartScript.manifest.reads, [], [...FEATURES]),
+          values: {},
+          scriptHash: "sha256:attach-missing-part",
+        }),
+      ).rejects.toThrow(/was not found/);
+    });
+  });
+
+  describe("realisticView() and walkthroughPreset()", () => {
+    it("creates a saved realistic perspective 3D view and computes room/space eye-level walkthrough presets", async () => {
+      const script = defineScript({
+        kind: "layout",
+        reads: { levels: true, kinds: ["wall", "room", "space", "view"] },
+        parameters: {},
+        run(ctx) {
+          const r = rendering(ctx);
+          const l1 = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.m(0) });
+          const l2 = building.level(ctx, { id: "L2", name: "Level 2", elevation: units.m(4) });
+
+          const roomId = building.room(ctx, {
+            id: "rm-lobby",
+            level: l1,
+            number: "101",
+            name: "Lobby",
+            outline: [
+              { x: units.m(0), y: units.m(0) },
+              { x: units.m(10), y: units.m(0) },
+              { x: units.m(10), y: units.m(6) },
+              { x: units.m(0), y: units.m(6) },
+            ],
+          });
+
+          const spaceId = building.space(ctx, {
+            id: "sp-studio",
+            level: l2,
+            number: "201",
+            name: "Design Studio",
+            outline: [
+              { x: units.m(2), y: units.m(2) },
+              { x: units.m(8), y: units.m(2) },
+              { x: units.m(8), y: units.m(8) },
+              { x: units.m(2), y: units.m(8) },
+            ],
+          });
+
+          const heroId = r.realisticView({
+            id: "v-hero",
+            name: "Hero Perspective",
+            eye: [units.m(-4), units.m(-5), units.m(3)],
+            target: [units.m(5), units.m(3), units.m(1.5)],
+            fovDeg: 52,
+            lightingPreset: "afternoon",
+            level: l1,
+            discipline: "architecture",
+          });
+
+          const lobbyWalkId = r.walkthroughPreset({
+            id: "v-walk-lobby",
+            roomName: "Lobby",
+            lookDirectionDeg: 0,
+            lightingPreset: "morning",
+          });
+
+          const studioWalkId = r.walkthroughPreset({
+            id: "v-walk-studio",
+            roomId: spaceId,
+            name: "Studio North Look",
+            eyeHeight: units.m(1.75),
+            lookDirectionDeg: 90,
+          });
+
+          ctx.report("ids", { roomId, spaceId, heroId, lobbyWalkId, studioWalkId });
+        },
+      });
+
+      const base = emptyModel("realistic-views");
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:realistic-views",
+      });
+      const model = applyOutput(base, out);
+
+      const hero = model.elements["v-hero"] as ViewElement;
+      expect(hero.kind).toBe("view");
+      expect(hero.viewType).toBe("three_d");
+      expect(hero.name).toBe("Hero Perspective");
+      expect(hero.props?.visualStyle).toBe("realistic");
+      expect(hero.props?.projection).toBe("perspective");
+      expect(hero.props?.level).toBe("Level 1");
+      expect(hero.props?.discipline).toBe("architecture");
+      expect(hero.props?.camera3d?.eye).toEqual({ x: -4000, y: -5000, z: 3000 });
+      expect(hero.props?.camera3d?.target).toEqual({ x: 5000, y: 3000, z: 1500 });
+      expect(hero.props?.camera3d?.fovDeg).toBe(52);
+
+      const lobbyWalk = model.elements["v-walk-lobby"] as ViewElement;
+      expect(lobbyWalk.viewType).toBe("three_d");
+      expect(lobbyWalk.name).toBe("Walkthrough - 101 Lobby");
+      expect(lobbyWalk.props?.visualStyle).toBe("realistic");
+      expect(lobbyWalk.props?.projection).toBe("perspective");
+      // Centered in [0..10m] x [0..6m] => (5000, 3000), default eye height 1.68 m => z = 1680 mm.
+      expect(lobbyWalk.props?.camera3d?.eye).toEqual({ x: 5000, y: 3000, z: 1680 });
+      expect(lobbyWalk.props?.camera3d?.target.x).toBeGreaterThan(5000);
+      expect(lobbyWalk.props?.camera3d?.target.y).toBeCloseTo(3000, 3);
+      expect(lobbyWalk.props?.camera3d?.target.z).toBe(1680);
+
+      const studioWalk = model.elements["v-walk-studio"] as ViewElement;
+      expect(studioWalk.name).toBe("Studio North Look");
+      expect(studioWalk.props?.visualStyle).toBe("realistic");
+      expect(studioWalk.props?.level).toBe("Level 2");
+      // Centered in [2..8m] x [2..8m] => (5000, 5000) on Level 2 (4000 mm) + 1.75 m => z = 5750 mm.
+      expect(studioWalk.props?.camera3d?.eye).toEqual({ x: 5000, y: 5000, z: 5750 });
+      // Looking 90 deg (+Y North)
+      expect(studioWalk.props?.camera3d?.target.x).toBeCloseTo(5000, 3);
+      expect(studioWalk.props?.camera3d?.target.y).toBeGreaterThan(5000);
+      expect(studioWalk.props?.camera3d?.target.z).toBe(5750);
+    });
+
+    it("refuses degenerate realisticView cameras and missing walkthrough rooms", async () => {
+      const samePoint = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          rendering(ctx).realisticView({
+            name: "Bad Camera",
+            eye: [units.m(1), units.m(1), units.m(1.7)],
+            target: [units.m(1), units.m(1), units.m(1.7)],
+          });
+        },
+      });
+
+      await expect(
+        runScript(samePoint, {
+          slice: sliceModel(emptyModel(), samePoint.manifest.reads, [], [...FEATURES]),
+          values: {},
+          scriptHash: "sha256:bad-cam",
+        }),
+      ).rejects.toThrow(ScriptRunError);
+
+      const missingRoom = defineScript({
+        kind: "layout",
+        reads: { kinds: ["room", "space"] },
+        parameters: {},
+        run(ctx) {
+          rendering(ctx).walkthroughPreset({ roomName: "Nonexistent Room" });
+        },
+      });
+
+      await expect(
+        runScript(missingRoom, {
+          slice: sliceModel(emptyModel(), missingRoom.manifest.reads, [], [...FEATURES]),
+          values: {},
+          scriptHash: "sha256:missing-room",
+        }),
+      ).rejects.toThrow(/No room or space named "Nonexistent Room"/);
+    });
+  });
+
+  describe("exportGlbSummary()", () => {
+    it("builds ExportMeshScene and writes valid binary GLB with glTF magic header and base64 cap controls", async () => {
+      const script = defineScript({
+        kind: "layout",
+        reads: { levels: true, kinds: ["wall", "slab"] },
+        parameters: {},
+        run(ctx) {
+          const r = rendering(ctx);
+          const l1 = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.m(0) });
+          const walls = building.walls(ctx, {
+            id: "w",
+            level: l1,
+            points: [
+              { x: units.m(0), y: units.m(0) },
+              { x: units.m(5), y: units.m(0) },
+              { x: units.m(5), y: units.m(4) },
+              { x: units.m(0), y: units.m(4) },
+            ],
+            closed: true,
+            thickness: units.mm(200),
+            height: units.m(3),
+          });
+          const slabId = building.floor(ctx, {
+            id: "slab-1",
+            level: l1,
+            points: [
+              { x: units.m(0), y: units.m(0) },
+              { x: units.m(5), y: units.m(0) },
+              { x: units.m(5), y: units.m(4) },
+              { x: units.m(0), y: units.m(4) },
+            ],
+            thickness: units.mm(150),
+          });
+
+          r.setMaterial([walls.element(1), walls.element(2), walls.element(3), walls.element(4)], "architecture.brick_red");
+          r.setMaterial(slabId, "architecture.concrete_slab");
+
+          const full = r.exportGlbSummary({ detail: "coarse" });
+          const capped = r.exportGlbSummary({ detail: "coarse", maxBase64Chars: 64 });
+          const noB64 = r.exportGlbSummary({ detail: "coarse", includeBase64: false });
+
+          ctx.report("full", full);
+          ctx.report("capped", capped);
+          ctx.report("noB64", noB64);
+        },
+      });
+
+      const out = await runScript(script, {
+        slice: sliceModel(emptyModel("glb-export"), script.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:rendering-export-glb",
+      });
+
+      expect(out.kind).toBe("edits");
+      const reports = new Map((out.report ?? []).map((entry) => [entry.label, entry.value]));
+
+      const full = reports.get("full") as GlbExportSummary;
+      expect(full.bytes).toBeGreaterThan(200);
+      expect(full.nodeCount).toBe(5); // 4 walls + 1 floor slab
+      expect(full.materialCount).toBeGreaterThanOrEqual(2);
+      expect(full.triangleCount).toBeGreaterThan(0);
+      expect(full.vertexCount).toBeGreaterThan(0);
+      expect(full.truncated).toBe(false);
+      expect(typeof full.glbBase64).toBe("string");
+
+      const decoded = Buffer.from(full.glbBase64, "base64");
+      expect(decoded.byteLength).toBe(full.bytes);
+      // Verify GLB binary header: magic = "glTF" (0x46546c67), version = 2, length = bytes.
+      expect(decoded.subarray(0, 4).toString("ascii")).toBe("glTF");
+      expect(decoded.readUInt32LE(0)).toBe(0x46546c67);
+      expect(decoded.readUInt32LE(4)).toBe(2);
+      expect(decoded.readUInt32LE(8)).toBe(full.bytes);
+
+      const capped = reports.get("capped") as GlbExportSummary;
+      expect(capped.bytes).toBe(full.bytes);
+      expect(capped.truncated).toBe(true);
+      expect(capped.glbBase64.length).toBe(64);
+      expect(Buffer.from(capped.glbBase64.slice(0, 8), "base64").subarray(0, 4).toString("ascii")).toBe("glTF");
+
+      const noB64 = reports.get("noB64") as GlbExportSummaryWithoutBase64;
+      expect(noB64.bytes).toBe(full.bytes);
+      expect(noB64.nodeCount).toBe(full.nodeCount);
+      expect(noB64.materialCount).toBe(full.materialCount);
+      expect(noB64.truncated).toBe(false);
+      expect("glbBase64" in noB64).toBe(false);
+    });
+  });
+
+  describe("layerSets and setLayerSet", () => {
+    it("lists registered kernel.material_layer_set assemblies and assigns material.layer_set driving face resolution", async () => {
+      const script = defineScript({
+        kind: "layout",
+        reads: { levels: true, kinds: ["wall"] },
+        parameters: {},
+        run(ctx) {
+          const all = rendering.layerSets(ctx);
+          const cedar = rendering.layerSets(ctx, { query: "cedar" });
+          ctx.report("counts", { all: all.length, cedar: cedar.length, firstId: cedar[0]?.id, r: cedar[0]?.rImperial });
+
+          const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.m(0) });
+          const wallId = building.wall(ctx, {
+            id: "w-ls-1",
+            level: lv,
+            from: { x: units.m(0), y: units.m(0) },
+            to: { x: units.m(6), y: units.m(0) },
+            height: units.m(3),
+            thickness: units.mm(254),
+          });
+          rendering.setLayerSet(ctx, wallId, "architecture.ext_wall_cedar_rainscreen");
+          ctx.report("wallId", wallId);
+        },
+      });
+
+      const base = emptyModel("layer-sets-assign");
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:rendering-layer-sets",
+      });
+      const counts = (out.report ?? []).find((r) => r.label === "counts")?.value as {
+        all: number;
+        cedar: number;
+        firstId: string;
+        r: number;
+      };
+      const wallId = (out.report ?? []).find((r) => r.label === "wallId")?.value as string;
+      expect(counts.all).toBeGreaterThanOrEqual(8);
+      expect(counts.cedar).toBeGreaterThanOrEqual(1);
+      expect(counts.firstId).toBe("architecture.ext_wall_cedar_rainscreen");
+      expect(counts.r).toBeGreaterThan(10);
+
+      const model = applyOutput(base, out);
+      const wall = model.elements[wallId] as Wall;
+      expect(wall).toBeDefined();
+      expect(wall.values?.["material.layer_set"]).toBe("architecture.ext_wall_cedar_rainscreen");
+      const faces = resolveElementFaceMaterials(model, wall);
+      expect(faces.exterior?.id).toBe("architecture.cedar_siding");
+      expect(faces.interior?.id).toBe("architecture.plaster_warm");
+    });
+  });
+});

@@ -20,6 +20,10 @@ export interface MechanicalRibbon {
   readonly sizeDucts: MechanicalAction
   /** Diagrams › Air schematic: the live air schematic view, drawn from the model's ducts. */
   readonly airSchematic: MechanicalAction
+  /** Diagrams › Hydronic schematic: live closed-loop hydronic piping schematic (`hydronic_schematic`). */
+  readonly hydronicSchematic?: MechanicalAction
+  /** Diagrams › HVAC system schematic: live coupled air + hydronic + controls cutaway schematic (`hvac_system_schematic`). */
+  readonly hvacSystemSchematic?: MechanicalAction
   /** Optional 3D HVAC space & duct color overlays (cooling/heating density, pressurization, velocity, critical path). */
   readonly hvacOverlay3d?: {
     readonly mode: HvacHeatmapMode
@@ -91,7 +95,33 @@ export function mechanicalTab(m: MechanicalRibbon, select: RibbonGroup): RibbonT
       {
         id: 'mechanical-diagrams',
         label: 'Diagrams',
-        commands: [cmd('air-schematic', 'Air schematic', Network, 'Each air system from its unit through the mains and branches to every diffuser, with sizes and airflow, drawn live from the model; click a symbol to select it in the model', m.airSchematic, ['schematic', 'air', 'duct diagram', 'riser', 'cfm', 'diagram'])],
+        commands: [
+          cmd('air-schematic', 'Air schematic', Network, 'Each air system from its unit through the mains and branches to every diffuser, with sizes and airflow, drawn live from the model; click a symbol to select it in the model', m.airSchematic, ['schematic', 'air', 'duct diagram', 'riser', 'cfm', 'diagram']),
+          ...(m.hydronicSchematic
+            ? [
+                cmd(
+                  'hydronic-schematic',
+                  'Hydronic schematic',
+                  Network,
+                  'Live closed-loop hydronic piping schematic (CHW, HW, condenser, refrigerant) with plant equipment, pumps, coils, and control interlocks',
+                  m.hydronicSchematic,
+                  ['hydronic', 'chilled water', 'heating water', 'piping schematic', 'chiller', 'boiler', 'pump', 'diagram'],
+                ),
+              ]
+            : []),
+          ...(m.hvacSystemSchematic
+            ? [
+                cmd(
+                  'hvac-system-schematic',
+                  'HVAC system schematic',
+                  Network,
+                  'Live coupled HVAC system schematic unifying air-handler cutaway sections, zone terminals, hydronic central plant, and DDC/VFD controls',
+                  m.hvacSystemSchematic,
+                  ['hvac', 'system schematic', 'ahu', 'rtu', 'cutaway', 'controls', 'coupled', 'diagram'],
+                ),
+              ]
+            : []),
+        ],
       },
     ],
   })

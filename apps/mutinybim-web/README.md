@@ -442,6 +442,13 @@ Operator commands run as the app's user:
 - The editor screens that need hosted storage (firm part libraries, stored
   drawings, linked models (IFC or Revit), code studies, file storage) say in words that
   they are not available here; the rest of the editor works.
+- The editor's Export IFC, Print set and Issue set show disabled, with the
+  reason as their tooltip, because this app doesn't serve them to the editor.
+  A connected assistant prints and issues sets and exports IFC with a script
+  (`documents.exportModel`, format `"ifc"`); the files land on the model's
+  Files page.
+- Saving a code of record (Manage › Codes) saves it in the model. This app
+  keeps no sign-off log, so there is nobody to tell and no error is shown.
 - Local sign-up leaves the address unconfirmed. When SMTP is enabled, the account holder can request a confirmation link in Settings; otherwise the operator confirms it with `npm run web:confirm-email`.
 - A tool call that was waiting for the person when the server restarted
   ends; the request stays on the approvals page and lands if approved.

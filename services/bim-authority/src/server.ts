@@ -467,6 +467,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
                 branchHeadModel,
                 mainHistory,
                 branchHistory: ownHistory,
+                upgradePolicy: sequencer.upgradePolicy(),
                 ...(resolutions && resolutions.length > 0 ? { resolutions } : {}),
                 actor: {
                   id: who.actorId,
@@ -568,6 +569,20 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
     ...(host?.lineageActs
       ? {
           acts: host.lineageActs((caller) => (caller.connectionId ? (conns.get(caller.connectionId)?.token ?? null) : null)),
+          upgradePolicy: async (targetLineageId: string) => {
+            const rows = await pgLineages.rows(baseModelId);
+            const target = rows.find((r) => r.lineage.id === targetLineageId);
+            if (!target) throw new LineageError(`"${targetLineageId}" isn't a copy of this model.`);
+            let opened;
+            try {
+              opened = await runtimeFor(lineageModelId(baseModelId, target.lineage));
+            } catch (err) {
+              if (err instanceof LeaseHeldError) throw new LineageError("The copy these records go back to is open on another model server right now, so nothing landed. Try again in a moment.");
+              console.error("[bim-authority] opening a copy to check its upgrade policy failed", { baseModelId, targetLineageId, err });
+              throw new LineageError(STORAGE_UNAVAILABLE);
+            }
+            return opened.runtime.sequencer.upgradePolicy();
+          },
           lander: async (targetLineageId: string, actor: Actor, fromLineageId: string) => {
             const rows = await pgLineages.rows(baseModelId);
             const target = rows.find((r) => r.lineage.id === targetLineageId);

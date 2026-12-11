@@ -321,14 +321,18 @@ export class LintEngine {
       }
     }
 
-    // Rules that read other kinds (`reads`): when the edit changed one of those kinds, re-run them on every element they lint, wherever it is.
-    const readers = scope.all ? [] : elementRules.filter((r) => (r.reads?.length ?? 0) > 0);
+        // Recheck readers outside the edit scope: all subjects for a changed kind, or just those referencing a changed id.
+    const readers = scope.all ? [] : elementRules.filter((r) => r.readersOf || (r.reads?.length ?? 0) > 0);
     if (readers.length > 0 && scope.changed.length > 0) {
       const changedKinds = scope.changedKinds ?? kindsChangedIn(scope.changed, model, opts.previous);
       const ran = new Set(ids);
       for (const r of readers) {
-        if (changedKinds !== null && !(r.reads ?? []).some((k) => changedKinds.has(k))) continue;
-        const targets = r.kinds ? recordsOfKinds(model.elements, r.kinds) : elementValues(model.elements);
+        let targets: Iterable<BimElement>;
+        if (r.reads?.some(k => changedKinds === null || changedKinds.has(k))) {
+          targets = r.kinds ? recordsOfKinds(model.elements, r.kinds) : elementValues(model.elements);
+        } else if (r.readersOf) {
+          targets = r.readersOf(state, scope.changed);
+        } else continue;
         for (const el of targets) {
           if (ran.has(el.id) || !rulesHere(el.id, el.kind).includes(r)) continue;
           r.run(ctx, el);

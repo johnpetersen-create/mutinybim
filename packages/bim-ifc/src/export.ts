@@ -83,7 +83,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
-import { elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
+import { beamDimensions, elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
@@ -360,8 +360,11 @@ function byId<T extends { readonly id: string }>(a: T, b: T): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+/** IfcLabel and IfcIdentifier (a Tag) hold up to 255 characters; the model's MARK_MAX_LENGTH is the same, so a mark is written whole. */
+const IFC_LABEL_MAX = 255;
+
 function str255(s: string): StepValue {
-  return s === "" ? $ : str(s.length > 255 ? s.slice(0, 255) : s);
+  return s === "" ? $ : str(s.length > IFC_LABEL_MAX ? s.slice(0, IFC_LABEL_MAX) : s);
 }
 
 /** Where the schema keeps a person's own words when the enumeration has no member for them. */
@@ -1055,7 +1058,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       if (typeof v === "number") return v > 0 ? real(v) : $;
       return v ?? $;
     });
-    const ref = g.add(cls.entity.toUpperCase(), [str(guid), $, opt(name), $, opt(cls.objectType), placement ?? $, body ?? $, opt(tag), ...tail]);
+    const ref = g.add(cls.entity.toUpperCase(), [str(guid), $, opt(name), $, opt(cls.objectType), placement ?? $, body ?? $, tag === null ? $ : str255(tag), ...tail]);
     tally(cls.entity);
     counts.elements++;
     let missingClass: string | null = null;
@@ -1357,8 +1360,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const dy = el.end.y - el.start.y;
       const len = Math.hypot(dx, dy);
       const p = el.placement?.kind === "line" ? el.placement : null;
-      let depth = 400;
-      let width = 180;
+      const dim = beamDimensions(els, el);
+      let depth = dim.depthMm;
+      let width = dim.widthMm;
       const classParts = classSolidsOf(el, { elements: els, floorMm: 0 }, activeClassRegistry());
       if (classParts && classParts.length > 0 && len > 1e-3) {
         const nx = -dy / len;

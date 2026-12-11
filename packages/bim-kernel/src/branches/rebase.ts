@@ -19,6 +19,7 @@
 import { noteContentFingerprint } from "../annotation/text-note-commands";
 import { executeCommand, type Command } from "../commands";
 import { compareModels, type ModelDiffSummary } from "../graph/model-diff";
+import { withUpgradePolicy, type UpgradePolicy } from "../schema-version/registry";
 import type { BimElement, ElementId, ModelState } from "../types";
 import { threeWayMerge } from "./merge";
 import type { MergeFieldConflict } from "./merge-types";
@@ -42,6 +43,8 @@ export interface RebaseCommandsOptions {
   readonly overrideDeterminationIds?: readonly string[];
   /** When true (default), auto-refresh `edit_text_note.expectedContent` for targeted patch edits. */
   readonly autoRefreshTargetedNotes?: boolean;
+  /** Optional peer-read policy for gated schema features during replay (preserves ambient policy when omitted). */
+  readonly upgradePolicy?: UpgradePolicy;
 }
 
 export interface RebaseCommandsResult {
@@ -126,6 +129,16 @@ export function rebaseCommands(
   headModel: ModelState,
   commands: readonly Command[],
   options: RebaseCommandsOptions = {},
+): RebaseCommandsResult {
+  const run = (): RebaseCommandsResult => rebaseCommandsInner(baseModel, headModel, commands, options);
+  return options.upgradePolicy ? withUpgradePolicy(options.upgradePolicy, run) : run();
+}
+
+function rebaseCommandsInner(
+  baseModel: ModelState,
+  headModel: ModelState,
+  commands: readonly Command[],
+  options: RebaseCommandsOptions,
 ): RebaseCommandsResult {
   const autoRefreshTargetedNotes = options.autoRefreshTargetedNotes ?? true;
   const overrideIds = options.overrideDeterminationIds ?? [];

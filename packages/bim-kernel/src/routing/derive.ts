@@ -1,4 +1,5 @@
-import { paramValue, resolveConnectors } from "../parts";
+import { paramValue, resolveConnectors, type ConnectorRole, type PartConnector } from "../parts";
+import { sectionFlowConnectedConnectors } from "../part-model/sections";
 import type { BimElement, ElementId, PartInstance } from "../types";
 import { partConnectionTypeLoad } from "../load-points/model";
 import { runEndOf } from "../requirements/anchor";
@@ -7,28 +8,187 @@ import { loadPointLoad } from "../load-points/model";
 import { captureTree, flowForestOf, forestWith, setFlowForest, withOwn, type FlowTree } from "./flow-trees";
 import { hostedPoints, linksOf, samePoint } from "./geometry";
 import type { RunFitting, RunPoint } from "./types";
+import { drainSystemKinds, serviceById } from "../services/registry";
 
 type Elements = Record<string, BimElement>;
 
-/** Parts that feed a system (units, panels) rather than load it. */
+export interface ConnectorLoad {
+  readonly value: number;
+  /** False when a "load" connector has no declared flow, connection-type load, or fallback parameter. */
+  readonly known: boolean;
+  readonly role: ConnectorRole;
+}
+
+const SUPPLY_DELIVERY_SYSTEMS: ReadonlySet<string> = new Set([
+  "supply_air",
+  "domestic_cold_water",
+  "domestic_hot_water",
+  "hydronic_supply",
+  "chilled_water_supply",
+  "heating_water_supply",
+  "compressed_air",
+  "process_water",
+]);
+
+const RETURN_HYDRONIC_SYSTEMS: ReadonlySet<string> = new Set([
+  "hydronic_return",
+  "chilled_water_return",
+  "heating_water_return",
+]);
+
+const EXTRA_DRAIN_SYSTEMS: ReadonlySet<string> = new Set([
+  "condensate",
+  "indirect_waste",
+  "storm",
+]);
+
+const AIR_SUCTION_SYSTEMS: ReadonlySet<string> = new Set([
+  "return_air",
+  "exhaust_air",
+]);
+
+const INPUT_PORT_RE = /^(primary|input|line|supply|normal|emergency|alternate|in|inlet)$/i;
+const FALLBACK_LOAD_PARAMS: readonly string[] = ["fixture_units", "flow", "gpm"];
+const INPUT_LOAD_PARAM_RE = /^(input_|demand_|load_)/i;
+
+const EQUIP_CAT_M = "mechanical_equipment";
+const EQUIP_CAT_E = "electrical_equipment";
+
+function isDrainKind(systemKind: string): boolean {
+  if (EXTRA_DRAIN_SYSTEMS.has(systemKind) || drainSystemKinds().has(systemKind)) return true;
+  const row = serviceById(systemKind);
+  return row !== null && row.regime === "gravity" && row.medium === "liquid";
+}
+
+function isSupplyDeliveryKind(systemKind: string): boolean {
+  if (SUPPLY_DELIVERY_SYSTEMS.has(systemKind)) return true;
+  const row = serviceById(systemKind);
+  return row !== null && row.regime === "pressure" && row.medium !== "air" && row.medium !== "liquid";
+}
+
+function isEquipmentInputPort(c: PartConnector): boolean {
+  if (c.flowDirection === "in") return true;
+  if (c.flowDirection === "out") return false;
+  return INPUT_PORT_RE.test(c.id) || c.id.toLowerCase().endsWith("_in") || c.id.toLowerCase() === "feed" + "er";
+}
+
+/**
+ * Network role of one connector on a part: `"source"` roots a system,
+ * `"load"` draws from a system, `"passthrough"` continues one system inline.
+ */
+export function connectorRoleOf(elements: Readonly<Elements>, part: PartInstance, connectorId: string): ConnectorRole {
+  const type = elements[part.typeId];
+  if (!type || type.kind !== "part_type") return "load";
+  const def = type.definition;
+  const c = def.connectors.find((x) => x.id === connectorId);
+  if (!c) return "load";
+  // 1. Explicit declaration always wins.
+  if (c.role !== undefined) return c.role;
+  // 2. Network coupling: outlet roots its served side; non-outlet ports are loads.
+  if (isCouplingOutlet(elements, part, connectorId)) return "source";
+  if (isCouplerPart(elements, part)) return "load";
+  // 3. Inline pass-through accessories and explicitly paired inline parts.
+  if (inlineThrough(elements, part, connectorId).length > 0) return "passthrough";
+  // 4. Category-based inference for legacy and unannotated part definitions.
+  const cat = def.category;
+  if (cat === EQUIP_CAT_M) {
+    const kind = c.systemKind;
+    const dir = c.flowDirection;
+    if (isDrainKind(kind)) return "load";
+    if (isSupplyDeliveryKind(kind)) {
+      if (dir === "in") return "load";
+      if (dir === "out") return "source";
+      if (dir === undefined && c.domain === "pipe") {
+        const hasDeclaredLoad =
+          c.flow !== undefined ||
+          partConnectionTypeLoad(elements, part, c.id) !== null ||
+          FALLBACK_LOAD_PARAMS.some((k) => {
+            const v = paramValue(def, part.values, k);
+            return typeof v === "number" && Number.isFinite(v) && v > 0;
+          }) ||
+          [...def.typeParams, ...def.instanceParams].some((p) => {
+            if (!INPUT_LOAD_PARAM_RE.test(p.name)) return false;
+            const v = paramValue(def, part.values, p.name);
+            return typeof v === "number" && Number.isFinite(v) && v > 0;
+          });
+        const looksLikeInput =
+          INPUT_PORT_RE.test(c.id) ||
+          c.id.toLowerCase().endsWith("_in") ||
+          (c.id === "inlet" && def.connectors.some((x) => x.id === "outlet" && x.systemKind === kind));
+        return hasDeclaredLoad || looksLikeInput ? "load" : "source";
+      }
+    }
+    if (RETURN_HYDRONIC_SYSTEMS.has(kind)) {
+      if (dir === "out") return "load";
+      if (dir === "in") return "source";
+    }
+    if (kind === "outside_air") {
+      const hasOut = def.connectors.some((x) => x.systemKind === "outside_air" && x.flowDirection === "out");
+      if (dir === "in" && !hasOut) return "load";
+      if (dir === "out") return "source";
+      if (dir === "in" && hasOut) return "passthrough";
+    }
+    if (AIR_SUCTION_SYSTEMS.has(kind)) {
+      if (dir === "in") return "source";
+      if (dir === "out") return "source";
+    }
+    // Legacy unannotated air ports: inlet paired with an outlet on the same kind is a load (e.g. VAV primary inlet).
+    if (dir === undefined && (kind === "supply_air" || AIR_SUCTION_SYSTEMS.has(kind))) {
+      if (c.id === "inlet" && def.connectors.some((x) => x.id === "outlet" && x.systemKind === kind)) return "load";
+      return "source";
+    }
+    // Legacy unannotated pipe connector on equipment: load unless marked outward supply.
+    if (c.domain === "pipe") return dir === "out" ? "source" : "load";
+    // Non-pipe/air equipment port (e.g. power): load on input.
+    if (kind !== "supply_air" && !AIR_SUCTION_SYSTEMS.has(kind) && kind !== "outside_air") return "load";
+    return "source";
+  }
+  if (cat === EQUIP_CAT_E) {
+    return isEquipmentInputPort(c) ? "load" : "source";
+  }
+  return "load";
+}
+
+/** True iff this specific connector roots a connected system. */
+export function isSourceConnector(elements: Readonly<Elements>, part: PartInstance, connectorId: string): boolean {
+  return connectorRoleOf(elements, part, connectorId) === "source";
+}
+
+/**
+ * Parts that can feed a system (units, boards) rather than only load it.
+ * @deprecated Prefer `connectorRoleOf`, `isSourceConnector`, or `isSourceNode`.
+ */
 export function isSource(elements: Readonly<Elements>, part: PartInstance): boolean {
   const type = elements[part.typeId];
   if (!type || type.kind !== "part_type") return false;
+  const conns = type.definition.connectors;
+  if (conns.length > 0) return conns.some((c) => connectorRoleOf(elements, part, c.id) === "source");
   const c = type.definition.category;
-  return c === "mechanical_equipment" || c === "electrical_equipment";
+  return c === EQUIP_CAT_M || c === EQUIP_CAT_E;
 }
 
-/** What one linked connector of a part adds to the system: its design flow, else the type's fixture units. */
-export function loadOf(elements: Readonly<Elements>, part: PartInstance, connectorId: string): number {
-  if (isSource(elements, part)) return 0;
+/** What one linked connector of a part adds to the system, plus its resolved role and whether a load value was known. */
+export function connectorLoadOf(elements: Readonly<Elements>, part: PartInstance, connectorId: string): ConnectorLoad {
+  const role = connectorRoleOf(elements, part, connectorId);
+  if (role !== "load") return { value: 0, known: true, role };
   const type = elements[part.typeId];
-  if (!type || type.kind !== "part_type") return 0;
+  if (!type || type.kind !== "part_type") return { value: 0, known: false, role };
   const c = resolveConnectors(type.definition, part.values).find((x) => x.id === connectorId);
-  if (c?.flow !== undefined) return c.flow;
+  if (c?.flow !== undefined) return { value: c.flow, known: true, role };
   const fromType = partConnectionTypeLoad(elements, part, c?.systemKind ?? null);
-  if (fromType !== null) return fromType;
-  const fu = paramValue(type.definition, part.values, "fixture_units");
-  return typeof fu === "number" ? fu : 0;
+  if (fromType !== null) return { value: fromType, known: true, role };
+  const primary = c ? serviceById(c.systemKind)?.quantities[0]?.replace(/^load\./, "") : undefined;
+  const keys = primary ? [primary, ...FALLBACK_LOAD_PARAMS] : FALLBACK_LOAD_PARAMS;
+  for (const k of keys) {
+    const v = paramValue(type.definition, part.values, k);
+    if (typeof v === "number") return { value: v, known: true, role };
+  }
+  return { value: 0, known: false, role };
+}
+
+/** What one linked connector of a part adds to the system: its design flow, else its fallback load parameter. */
+export function loadOf(elements: Readonly<Elements>, part: PartInstance, connectorId: string): number {
+  return connectorLoadOf(elements, part, connectorId).value;
 }
 
 function samePt(a: RunPoint, b: RunPoint): boolean {
@@ -49,18 +209,37 @@ export function rederiveHosted(elements: Readonly<Elements>, f: RunFitting): Run
 }
 
 /**
- * An inline accessory part (meter, backflow preventer, regulator, interceptor):
- * its inlet and outlet on the same system are one path, so the pipe on either
- * side stays one system. Parts still never join two systems.
+ * Flow-through connectors on a part:
+ * 1. Any part declaring `sectionLinks` passes flow to same-`systemKind` external
+ *    connectors reachable through internal flow/return/bypass links (regardless
+ *    of category).
+ * 2. Legacy inline accessories (`pipe_accessory`) without `sectionLinks` pair
+ *    opposite `flowDirection` connectors on the same `systemKind`.
+ * Parts still never join two distinct systems together.
  */
 function inlineThrough(elements: Readonly<Elements>, part: PartInstance, connectorId: string): string[] {
   const type = elements[part.typeId];
-  if (type?.kind !== "part_type" || type.definition.category !== "pipe_accessory") return [];
-  // Which way flow goes through a connector doesn't depend on parameters: read the definition.
+  if (type?.kind !== "part_type") return [];
   const connectors = type.definition.connectors;
   const me = connectors.find((c) => c.id === connectorId);
-  if (!me?.flowDirection || me.flowDirection === "bidirectional") return [];
-  return connectors.filter((c) => c.id !== me.id && c.systemKind === me.systemKind && c.flowDirection !== undefined && c.flowDirection !== me.flowDirection).map((c) => c.id);
+  if (!me) return [];
+  if (type.definition.sectionLinks && type.definition.sectionLinks.length > 0) {
+    const reachable = new Set(sectionFlowConnectedConnectors(type.definition.sectionLinks, connectorId));
+    if (reachable.size > 0) {
+      return connectors
+        .filter((c) => c.id !== me.id && reachable.has(c.id) && c.systemKind === me.systemKind)
+        .map((c) => c.id);
+    }
+  }
+  // Which way flow goes through a connector doesn't depend on parameters: read the definition.
+  if (!me.flowDirection || me.flowDirection === "bidirectional") return [];
+  const cat = type.definition.category;
+  const isInlineAccessory = cat === "pipe_accessory" || cat.endsWith("_accessory");
+  const explicitPass = me.role === "passthrough";
+  if (!isInlineAccessory && !explicitPass) return [];
+  return connectors
+    .filter((c) => c.id !== me.id && c.systemKind === me.systemKind && c.flowDirection !== undefined && c.flowDirection !== me.flowDirection && (isInlineAccessory || c.role === "passthrough"))
+    .map((c) => c.id);
 }
 
 /** Graph node: a run element, or one connector of a part (parts never join two systems together). */
@@ -246,12 +425,12 @@ function isRunEnd(elements: Readonly<Elements>, node: Node): boolean {
   return false;
 }
 
-/** A unit, panel or coupler outlet (a water heater's hot side): where a system is fed from. */
+/** A source connector on a part (a unit, board or coupler outlet): where a system is fed from. */
 export function isSourceNode(elements: Readonly<Elements>, node: Node): boolean {
   const hash = node.indexOf("#");
   if (hash < 0) return false;
   const part = elements[node.slice(0, hash)];
-  return part?.kind === "part" && (isSource(elements, part) || isCouplingOutlet(elements, part, node.slice(hash + 1)));
+  return part?.kind === "part" && isSourceConnector(elements, part, node.slice(hash + 1));
 }
 
 /** One connected system: walk it, pick the root, sum loads below each node, write segment flows. */
@@ -303,7 +482,7 @@ function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capt
     let own = points.own.get(n) ?? 0;
     if (hash >= 0) {
       const part = elements[n.slice(0, hash)];
-      if (part?.kind === "part" && !points.attachedParts.has(part.id)) own += loadOf(elements, part, n.slice(hash + 1));
+      if (n !== root && part?.kind === "part" && !points.attachedParts.has(part.id) && !points.own.has(n)) own += loadOf(elements, part, n.slice(hash + 1));
       if (capture && part?.kind === "part" && isCouplerPart(elements, part)) coupled = true;
     }
     if (ownOf) ownOf.set(n, own);

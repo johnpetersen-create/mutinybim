@@ -41,6 +41,8 @@ export function quantityHandoff(model: ModelState, options: {
       size: row.sizeGroup,
       stageId: row.stageId,
       typeId: row.typeId,
+      ...(row.systemId ? { systemId: row.systemId } : {}),
+      ...(row.systemKind ? { systemKind: row.systemKind } : {}),
       measure: row.measure.key,
       kind: row.measure.kind,
       unit: row.measure.unit,

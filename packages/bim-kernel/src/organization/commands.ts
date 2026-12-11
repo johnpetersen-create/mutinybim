@@ -6,9 +6,12 @@ import { TrackedReader } from "../model";
 import { draftElements, elementOrder, elementValues, isFrozenElements } from "../store";
 import { organizationMembersOf } from "./members";
 import { phaseName, phaseOrderProblem } from "./phase-order";
+import { isLockableCategory, LOCKABLE_CATEGORIES, nearestLockableCategory } from "../categories/locks";
+import { operatingScheduleIssues, operatingScheduleSchema, performanceCurveIssues, performanceCurveSchema } from "../performance";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import {
   ANNOTATION_TEXT_STYLES_FEATURE,
+  MODEL_PERFORMANCE_DATA_FEATURE,
   DEFAULT_GROUP_ID,
   DEFAULT_GROUPS,
   DEFAULT_PHASE_FILTERS,
@@ -304,6 +307,28 @@ export const organizationCommandSchemas = [
       )
       .max(40)
       .optional(),
+  }),
+  /** Save or update a project-embedded operating schedule (`organization:performance_data_1`). */
+  z.object({
+    type: z.literal("upsert_operating_schedule"),
+    schedule: operatingScheduleSchema,
+  }),
+  /** Remove a project-embedded operating schedule by its key. */
+  z.object({
+    type: z.literal("delete_operating_schedule"),
+    key: z.string().trim().min(1).max(120),
+  }),
+  /** Save or update a project-embedded shared performance curve (`organization:performance_data_1`). */
+  z.object({
+    type: z.literal("upsert_performance_curve"),
+    key: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1).max(120).optional(),
+    curve: performanceCurveSchema,
+  }),
+  /** Remove a project-embedded shared performance curve by its key. */
+  z.object({
+    type: z.literal("delete_performance_curve"),
+    key: z.string().trim().min(1).max(120),
   }),
 ] as const;
 
@@ -620,6 +645,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         if (!peerReads(ORGANIZATION_ELEMENT_LOCKS_FEATURE)) refuse("invalid_value", "Category locking can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         const next = new Set(org.lockedCategories);
         const had = next.has(command.category);
+        if (!isLockableCategory(command.category) && !(command.locked === false && had)) {
+          const suggestion = nearestLockableCategory(command.category);
+          const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+          refuse("invalid_value", `Unknown category "${command.category}".${hint} Valid categories: ${LOCKABLE_CATEGORIES.join(", ")}.`, []);
+        }
         if (command.locked === had) return edit.done([`Category "${command.category}" is already ${command.locked ? "locked" : "unlocked"}`]);
         if (command.locked) next.add(command.category);
         else next.delete(command.category);
@@ -847,8 +877,61 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         return unpinFirmDiscipline(edit, command);
       case "set_project_parameters":
         return setProjectParameters(edit, command);
+      case "upsert_operating_schedule":
+        return upsertOperatingSchedule(edit, command);
+      case "delete_operating_schedule":
+        return deleteOperatingSchedule(edit, command);
+      case "upsert_performance_curve":
+        return upsertPerformanceCurve(edit, command);
+      case "delete_performance_curve":
+        return deletePerformanceCurve(edit, command);
     }
   });
+}
+
+function performanceRecordId(prefix: "org-sched" | "org-curve", key: string): string {
+  return `${prefix}-${key.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "_")}`;
+}
+
+function upsertOperatingSchedule(edit: Edit, command: Extract<OrganizationCommand, { type: "upsert_operating_schedule" }>): ExecuteResult {
+  if (!peerReads(MODEL_PERFORMANCE_DATA_FEATURE)) {
+    refuse("invalid_value", "Project operating schedules can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+  const issues = operatingScheduleIssues(command.schedule);
+  if (issues.length > 0) refuse("invalid_value", `Invalid operating schedule "${command.schedule.id}": ${issues[0]}`, []);
+  const recordId = performanceRecordId("org-sched", command.schedule.id);
+  edit.putEntry(recordId, { type: "operating_schedule", schedule: command.schedule });
+  return edit.done([`Operating schedule "${command.schedule.id}" saved`]);
+}
+
+function deleteOperatingSchedule(edit: Edit, command: Extract<OrganizationCommand, { type: "delete_operating_schedule" }>): ExecuteResult {
+  const existing = edit.org.operatingScheduleByKey.get(command.key);
+  if (!existing) refuse("element_not_found", `There is no operating schedule "${command.key}"`, []);
+  edit.putEntry(existing.id, existing.entry, true);
+  return edit.done([`Operating schedule "${command.key}" deleted`]);
+}
+
+function upsertPerformanceCurve(edit: Edit, command: Extract<OrganizationCommand, { type: "upsert_performance_curve" }>): ExecuteResult {
+  if (!peerReads(MODEL_PERFORMANCE_DATA_FEATURE)) {
+    refuse("invalid_value", "Project performance curves can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+  const issues = performanceCurveIssues(command.curve);
+  if (issues.length > 0) refuse("invalid_value", `Invalid performance curve "${command.key}": ${issues[0]}`, []);
+  const recordId = performanceRecordId("org-curve", command.key);
+  edit.putEntry(recordId, {
+    type: "performance_curve",
+    key: command.key,
+    ...(command.name ? { name: command.name } : {}),
+    curve: command.curve,
+  });
+  return edit.done([`Performance curve "${command.key}" saved`]);
+}
+
+function deletePerformanceCurve(edit: Edit, command: Extract<OrganizationCommand, { type: "delete_performance_curve" }>): ExecuteResult {
+  const existing = edit.org.performanceCurveByKey.get(command.key);
+  if (!existing) refuse("element_not_found", `There is no performance curve "${command.key}"`, []);
+  edit.putEntry(existing.id, existing.entry, true);
+  return edit.done([`Performance curve "${command.key}" deleted`]);
 }
 
 function setProjectParameters(edit: Edit, command: Extract<OrganizationCommand, { type: "set_project_parameters" }>): ExecuteResult {

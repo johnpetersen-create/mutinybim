@@ -1286,6 +1286,31 @@ export function evaluateNormalPhotometrics(
     // 1. Direct illuminance (electric + optional CIE sky/solar daylight) at every walkable/unoccupied grid point
     const activePts = grid.points.filter((pt) => !occlusion.isPointInsideSolid(pt.xMm, pt.yMm, evalZMm, rayOpts));
     const evalPts = activePts.length > 0 ? activePts : grid.points;
+
+    // Exact lossless convex visibility cull: drop luminaires completely separated from the room's grid AABB by a solid full-height opaque wall.
+    let directCandidates = candidates;
+    if (candidates.length > 0 && evalPts.length > 0) {
+      let ptsMinX = Infinity;
+      let ptsMaxX = -Infinity;
+      let ptsMinY = Infinity;
+      let ptsMaxY = -Infinity;
+      for (let i = 0; i < evalPts.length; i++) {
+        const pt = evalPts[i]!;
+        if (pt.xMm < ptsMinX) ptsMinX = pt.xMm;
+        if (pt.xMm > ptsMaxX) ptsMaxX = pt.xMm;
+        if (pt.yMm < ptsMinY) ptsMinY = pt.yMm;
+        if (pt.yMm > ptsMaxY) ptsMaxY = pt.yMm;
+      }
+      const visible: PlacedLuminaire[] = [];
+      for (let li = 0; li < candidates.length; li++) {
+        const lum = candidates[li]!;
+        if (!occlusion.isBoxOccludedFromPoint(ptsMinX, ptsMaxX, ptsMinY, ptsMaxY, evalZMm, evalZMm, lum.xMm, lum.yMm, lum.zMm)) {
+          visible.push(lum);
+        }
+      }
+      directCandidates = visible;
+    }
+
     const directElectricValues = new Float64Array(evalPts.length);
     const directDaylightValues = skyDome ? new Float64Array(evalPts.length) : null;
     let directSum = 0;
@@ -1293,8 +1318,8 @@ export function evaluateNormalPhotometrics(
     for (let i = 0; i < evalPts.length; i++) {
       const pt = evalPts[i]!;
       let elecFc = 0;
-      for (let li = 0; li < candidates.length; li++) {
-        elecFc += directIlluminanceFromLuminaire(candidates[li]!, pt.xMm, pt.yMm, evalZMm, 1, occlusion, rayOpts);
+      for (let li = 0; li < directCandidates.length; li++) {
+        elecFc += directIlluminanceFromLuminaire(directCandidates[li]!, pt.xMm, pt.yMm, evalZMm, 1, occlusion, rayOpts);
       }
       directElectricValues[i] = elecFc;
       let dlFc = 0;
@@ -1878,6 +1903,29 @@ export function evaluateEgressPhotometrics(
     const activePts = grid.points.filter((pt) => !occlusion.isPointInsideSolid(pt.xMm, pt.yMm, evalZMm, rayOpts));
     const evalPts = activePts.length > 0 ? activePts : grid.points;
 
+    let visibleCandidates = candidates;
+    if (candidates.length > 0 && evalPts.length > 0) {
+      let ptsMinX = Infinity;
+      let ptsMaxX = -Infinity;
+      let ptsMinY = Infinity;
+      let ptsMaxY = -Infinity;
+      for (let i = 0; i < evalPts.length; i++) {
+        const pt = evalPts[i]!;
+        if (pt.xMm < ptsMinX) ptsMinX = pt.xMm;
+        if (pt.xMm > ptsMaxX) ptsMaxX = pt.xMm;
+        if (pt.yMm < ptsMinY) ptsMinY = pt.yMm;
+        if (pt.yMm > ptsMaxY) ptsMaxY = pt.yMm;
+      }
+      const visible: PlacedLuminaire[] = [];
+      for (let li = 0; li < candidates.length; li++) {
+        const lum = candidates[li]!;
+        if (!occlusion.isBoxOccludedFromPoint(ptsMinX, ptsMaxX, ptsMinY, ptsMaxY, evalZMm, evalZMm, lum.xMm, lum.yMm, lum.zMm)) {
+          visible.push(lum);
+        }
+      }
+      visibleCandidates = visible;
+    }
+
     const directInit = new Float64Array(evalPts.length);
     const direct90 = new Float64Array(evalPts.length);
     let sumDirectInit = 0;
@@ -1887,8 +1935,8 @@ export function evaluateEgressPhotometrics(
       const pt = evalPts[i]!;
       let fcInit = 0;
       let fc90 = 0;
-      for (let li = 0; li < candidates.length; li++) {
-        const lum = candidates[li]!;
+      for (let li = 0; li < visibleCandidates.length; li++) {
+        const lum = visibleCandidates[li]!;
         const eInit = directIlluminanceFromLuminaire(lum, pt.xMm, pt.yMm, evalZMm, lum.photo.emergencyScale, occlusion, rayOpts);
         if (eInit > 0) {
           fcInit += eInit;

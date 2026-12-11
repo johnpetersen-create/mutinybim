@@ -148,6 +148,19 @@ describe("createShowcaseDemoModel", () => {
     expect(svg).toContain("TYPE SWAP: PARTITION TO 8&quot; CMU");
   });
 
+  it("preserves the specified southwest corner of Print / Plotter 105 on sheet A-101", () => {
+    const sheet = buildSheetSceneFor(model, "sheet-a101", { projectName: "Showcase" });
+    expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("at the southwest corner");
+    expect(model.elements["w-l1-print-w"]).toMatchObject({
+      kind: "wall", endAttachments: { start: { wallId: "w-l1-print-s", part: "start" } },
+    });
+    const rules = activeLintRules().filter(rule => rule.id === "wall-end-junction");
+    expect(rules).toHaveLength(1);
+    const engine = new LintEngine(rules);
+    engine.build(model);
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([]);
+  });
+
   it("brings the Level 2 wall heads to the west shed roof shown on sheet A-201", () => {
     const sheet = buildSheetSceneFor(model, "sheet-a201", { projectName: "Showcase" });
     expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("underside of the shed roof");
@@ -197,6 +210,39 @@ describe("createShowcaseDemoModel", () => {
     ]);
   });
 
+  it("shows the core wall meeting the Level 2 slab on A-201 and flags a shortened wall", () => {
+    const sheet = buildSheetSceneFor(model, "sheet-a201", { projectName: "Showcase" });
+    expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("At grid 2, its head meets the underside of the Level 2 slab.");
+
+    const wall = model.elements["w-l1-core"];
+    const slab = model.elements["slab-l2-main"];
+    const level = model.elements["L2"];
+    if (wall?.kind !== "wall" || wall.placement?.kind !== "line" || slab?.kind !== "slab" || level?.kind !== "level") {
+      throw new Error("Missing Showcase core wall or Level 2 slab");
+    }
+    expect(wall.placement.topSurface).toEqual({ to: "structure", elementId: slab.id });
+    expect(wall.height).toBe(level.elevationMm - slab.thickness);
+
+    const rule = "wall-top-slab-clearance";
+    const engine = new LintEngine(activeLintRules().filter(r => r.id === rule));
+    engine.build(model);
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([]);
+
+    const shortWall = { ...wall, height: wall.height - 50 };
+    engine.build({
+      ...model,
+      elements: { ...model.elements, [wall.id]: shortWall },
+      settings: { ...model.settings, unitSystem: "metric" },
+    });
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([
+      expect.objectContaining({
+        rule, elementIds: [slab.id, wall.id],
+        message: expect.stringContaining("50 mm below the slab underside"),
+        at: expect.objectContaining({ z_ft: expect.closeTo(shortWall.height / 304.8, 4) }),
+      }),
+    ]);
+  });
+
   it("passes model validation cleanly with coordinated architecture and MEP elements", () => {
     expect(model.modelId).toBe("showcase-test");
     expect(validateModel(model)).toEqual([]);
@@ -213,13 +259,13 @@ describe("createShowcaseDemoModel", () => {
     expect(count("run_segment")).toBeGreaterThanOrEqual(45);
     expect(count("service_link")).toBeGreaterThanOrEqual(12);
 
-    // Cut-sheet commercial equipment, fixtures & millwork resolve smooth non-ribbed PBR materials (solid or metallic sheet metal)
+    // Cut-sheet commercial equipment, fixtures & millwork resolve smooth non-ribbed PBR materials (solid, stone, or metallic sheet metal)
     for (const id of ["rtu-1", "ef-1", "gv-1", "wh-1", "wc-101", "lav-101", "ks-101", "sd-1", "lt-4", "wp-1", "vanity-l1", "cafe-island-l1"]) {
       const el = model.elements[id];
       expect(el).toBeDefined();
       const mat = el ? resolveElementMaterial(model, el) : null;
       expect(mat?.id).toBeTruthy();
-      expect(["solid", "metal"]).toContain(mat?.pattern);
+      expect(["solid", "stone", "metal"]).toContain(mat?.pattern);
     }
 
     // Real-scale 2'×4' ACT ceiling tile grid on Studio 104 cloud: troffers (2'×4') & diffusers (2'×2') seat squarely inside tiles
@@ -444,6 +490,7 @@ describe("createShowcaseDemoModel", () => {
       "M-101",
       "M-152",
       "M-201",
+      "M-202",
       "M-301",
       "M-302",
       "M-303",

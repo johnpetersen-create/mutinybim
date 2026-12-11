@@ -1,4 +1,16 @@
 import { BUILTIN_LIBRARY_VERSION, type ParamDef, type PartTypeDefinition, type SymbolPrimitive } from "@permitzip/bim-kernel";
+import {
+  SHOWCASE_CAFE_ISLAND_VISUAL,
+  SHOWCASE_COFFEE_TABLE,
+  SHOWCASE_CONF_TABLE_VISUAL,
+  SHOWCASE_HERO_FURNITURE_TYPES,
+  SHOWCASE_LOUNGE_ARMCHAIR,
+  SHOWCASE_LOUNGE_SOFA,
+  SHOWCASE_OLIVE_TREE,
+  SHOWCASE_WORKTABLE_VISUAL,
+} from "./showcase-visual-assets";
+
+export { SHOWCASE_LOUNGE_SOFA, SHOWCASE_LOUNGE_ARMCHAIR, SHOWCASE_COFFEE_TABLE, SHOWCASE_OLIVE_TREE, SHOWCASE_HERO_FURNITURE_TYPES };
 
 /**
  * Cut-sheet-accurate commercial MEP equipment, fixtures, luminaires, and millwork
@@ -117,6 +129,7 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
         label: "Supply discharge",
         domain: "duct",
         systemKind: "supply_air",
+        role: "source",
         position: [-420, -240, 0],
         direction: [0, 0, -1],
         shape: "rect",
@@ -131,6 +144,7 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
         label: "Return intake",
         domain: "duct",
         systemKind: "return_air",
+        role: "source",
         position: [-420, 260, 0],
         direction: [0, 0, -1],
         shape: "rect",
@@ -145,6 +159,7 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
         label: "Natural gas inlet",
         domain: "pipe",
         systemKind: "natural_gas",
+        role: "load",
         position: [-550, -627, 560],
         direction: [0, -1, 0],
         shape: "round",
@@ -157,6 +172,7 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
         label: "Power",
         domain: "electrical",
         systemKind: "power",
+        role: "load",
         position: [945, -300, 500],
         direction: [1, 0, 0],
         shape: "none",
@@ -262,6 +278,7 @@ export const SHOWCASE_EXHAUST_FAN: { readonly id: string; readonly definition: P
         label: "Exhaust intake",
         domain: "duct",
         systemKind: "exhaust_air",
+        role: "source",
         position: [0, 0, 0],
         direction: [0, 0, -1],
         shape: "round",
@@ -275,6 +292,7 @@ export const SHOWCASE_EXHAUST_FAN: { readonly id: string; readonly definition: P
         label: "Power",
         domain: "electrical",
         systemKind: "power",
+        role: "load",
         position: [228.5, 0, 200],
         direction: [1, 0, 0],
         shape: "none",
@@ -350,6 +368,7 @@ export const SHOWCASE_INLINE_FAN: { readonly id: string; readonly definition: Pa
         label: "Exhaust inlet",
         domain: "duct",
         systemKind: "exhaust_air",
+        role: "source",
         position: [0, 0, -215],
         direction: [0, 0, -1],
         shape: "round",
@@ -363,6 +382,7 @@ export const SHOWCASE_INLINE_FAN: { readonly id: string; readonly definition: Pa
         label: "Exhaust discharge",
         domain: "duct",
         systemKind: "exhaust_air",
+        role: "source",
         position: [0, 0, 215],
         direction: [0, 0, 1],
         shape: "round",
@@ -376,6 +396,7 @@ export const SHOWCASE_INLINE_FAN: { readonly id: string; readonly definition: Pa
         label: "Power",
         domain: "electrical",
         systemKind: "power",
+        role: "load",
         position: [296, 0, 0],
         direction: [1, 0, 0],
         shape: "none",
@@ -578,6 +599,7 @@ export const SHOWCASE_WATER_HEATER: { readonly id: string; readonly definition: 
         label: "Cold water inlet",
         domain: "pipe",
         systemKind: "domestic_cold_water",
+        role: "load",
         position: [-102, 0, 1535],
         direction: [0, 0, 1],
         shape: "round",
@@ -590,6 +612,7 @@ export const SHOWCASE_WATER_HEATER: { readonly id: string; readonly definition: 
         label: "Hot water outlet",
         domain: "pipe",
         systemKind: "domestic_hot_water",
+        role: "source",
         position: [102, 0, 1535],
         direction: [0, 0, 1],
         shape: "round",
@@ -602,6 +625,7 @@ export const SHOWCASE_WATER_HEATER: { readonly id: string; readonly definition: 
         label: "Hot water return inlet",
         domain: "pipe",
         systemKind: "domestic_hot_water_return",
+        role: "source",
         position: [0, -311, 560],
         direction: [0, -1, 0],
         shape: "round",
@@ -614,6 +638,7 @@ export const SHOWCASE_WATER_HEATER: { readonly id: string; readonly definition: 
         label: "Power",
         domain: "electrical",
         systemKind: "power",
+        role: "load",
         position: [0, -155, 1546],
         direction: [0, 0, 1],
         shape: "none",
@@ -1090,17 +1115,17 @@ export const SHOWCASE_VANITY_DUAL: { readonly id: string; readonly definition: P
       // Vanity span: x ∈ [-1016, +1016] (2032 mm = 6'-8"), y ∈ [0, 610] (610 mm), deck z = 824..864 mm
       // Cutout 1: x ∈ [-803, -295], y ∈ [110, 520] (center x = -549)
       // Cutout 2: x ∈ [+295, +803], y ∈ [110, 520] (center x = +549)
-      { kind: "box", center: [0, 55, 844], size: [2032, 110, 40] }, // continuous rear deck behind cutouts
-      { kind: "box", center: [0, 565, 844], size: [2032, 90, 40] }, // continuous front rail in front of cutouts
-      { kind: "box", center: [-909.5, 315, 844], size: [213, 410, 40] }, // left quartz wing
-      { kind: "box", center: [0, 315, 844], size: [590, 410, 40] }, // center bridge between basins
-      { kind: "box", center: [909.5, 315, 844], size: [213, 410, 40] }, // right quartz wing
-      // 4" (102 mm) rear quartz backsplash (z = 864..966 mm)
-      { kind: "box", center: [0, 12, 915], size: [2032, 24, 102] },
-      // Front ADA concealed-trap apron skirt (z = 690..824 mm, keeps knee space open below 27"!)
-      { kind: "box", center: [0, 592, 757], size: [2032, 36, 134] },
-      { kind: "box", center: [-998, 305, 757], size: [36, 610, 134] },
-      { kind: "box", center: [998, 305, 757], size: [36, 610, 134] },
+      { kind: "box", center: [0, 55, 844], size: [2032, 110, 40], material: "architecture.marble_carrara" }, // continuous rear deck behind cutouts
+      { kind: "box", center: [0, 565, 844], size: [2032, 90, 40], material: "architecture.marble_carrara" }, // continuous front rail in front of cutouts
+      { kind: "box", center: [-909.5, 315, 844], size: [213, 410, 40], material: "architecture.marble_carrara" }, // left marble wing
+      { kind: "box", center: [0, 315, 844], size: [590, 410, 40], material: "architecture.marble_carrara" }, // center bridge between basins
+      { kind: "box", center: [909.5, 315, 844], size: [213, 410, 40], material: "architecture.marble_carrara" }, // right marble wing
+      // 4" (102 mm) rear marble backsplash (z = 864..966 mm)
+      { kind: "box", center: [0, 12, 915], size: [2032, 24, 102], material: "architecture.marble_carrara" },
+      // Front ADA concealed-trap walnut apron skirt (z = 690..824 mm, keeps knee space open below 27"!)
+      { kind: "box", center: [0, 592, 757], size: [2032, 36, 134], material: "architecture.walnut_wood" },
+      { kind: "box", center: [-998, 305, 757], size: [36, 610, 134], material: "architecture.walnut_wood" },
+      { kind: "box", center: [998, 305, 757], size: [36, 610, 134], material: "architecture.walnut_wood" },
     ],
     symbol: [
       { kind: "rect", center: [0, 305], size: [2032, 610], pen: "thin" },
@@ -1117,28 +1142,28 @@ export const SHOWCASE_KITCHENETTE_COUNTER: { readonly id: string; readonly defin
     familyName: "Casework, kitchenette counter",
     typeName: "8'-6\" × 2'-1\" Oak Kitchenette Base & Counter",
     category: "generic",
-    description: "Break room oak kitchenette cabinet run with open sink cutout for Elkay LR2522.",
+    description: "Break room walnut & Carrara marble kitchenette cabinet run with open sink cutout for Elkay LR2522.",
     typeParams: [txt("material_id", "Material")],
-    typeValues: { "material_id": "architecture.wood_oak" },
+    typeValues: { "material_id": "architecture.walnut_wood" },
     instanceParams: [txt("room", "Room")],
     connectors: [],
     geometry: [
       // Overall run: x ∈ [-1295, +1295] (2590 mm), y ∈ [0, 635] (635 mm), counter top z = 914 mm (36")
       // Open cutout for Elkay LR2522 basin: x ∈ [-275, +275] (550 mm), y ∈ [140, 558] (418 mm)
       // Left & right full-height base cabinet bays (z = 100..874 mm, recessed 75 mm toe-kick below)
-      { kind: "box", center: [-785, 310, 487], size: [1020, 600, 774] },
-      { kind: "box", center: [785, 310, 487], size: [1020, 600, 774] },
+      { kind: "box", center: [-785, 310, 487], size: [1020, 600, 774], material: "architecture.walnut_wood" },
+      { kind: "box", center: [785, 310, 487], size: [1020, 600, 774], material: "architecture.walnut_wood" },
       // Center sink-base cabinet stopping cleanly BELOW the 8"-deep stainless basin (z = 100..692 mm)
-      { kind: "box", center: [0, 310, 396], size: [550, 600, 592] },
-      // Recessed toe-kick plinth across full run (z = 0..100 mm)
-      { kind: "box", center: [0, 265, 50], size: [2590, 530, 100] },
-      // Countertop slab around the open sink cutout (z = 874..914 mm)
-      { kind: "box", center: [-785, 317.5, 894], size: [1020, 635, 40] }, // left counter
-      { kind: "box", center: [785, 317.5, 894], size: [1020, 635, 40] }, // right counter
-      { kind: "box", center: [0, 70, 894], size: [550, 140, 40] }, // rear strip behind sink
-      { kind: "box", center: [0, 596.5, 894], size: [550, 77, 40] }, // front rail in front of sink
-      // 4" rear backsplash
-      { kind: "box", center: [0, 12, 965], size: [2590, 24, 102] },
+      { kind: "box", center: [0, 310, 396], size: [550, 600, 592], material: "architecture.walnut_wood" },
+      // Recessed brushed-brass toe-kick plinth across full run (z = 0..100 mm)
+      { kind: "box", center: [0, 265, 50], size: [2590, 530, 100], material: "architecture.brass_brushed" },
+      // Honed Carrara marble countertop slab around the open sink cutout (z = 874..914 mm)
+      { kind: "box", center: [-785, 317.5, 894], size: [1020, 635, 40], material: "architecture.marble_carrara" }, // left counter
+      { kind: "box", center: [785, 317.5, 894], size: [1020, 635, 40], material: "architecture.marble_carrara" }, // right counter
+      { kind: "box", center: [0, 70, 894], size: [550, 140, 40], material: "architecture.marble_carrara" }, // rear strip behind sink
+      { kind: "box", center: [0, 596.5, 894], size: [550, 77, 40], material: "architecture.marble_carrara" }, // front rail in front of sink
+      // 4" rear Carrara marble backsplash
+      { kind: "box", center: [0, 12, 965], size: [2590, 24, 102], material: "architecture.marble_carrara" },
     ],
     symbol: [
       { kind: "rect", center: [0, 317.5], size: [2590, 635], pen: "thin" },
@@ -1148,30 +1173,31 @@ export const SHOWCASE_KITCHENETTE_COUNTER: { readonly id: string; readonly defin
   },
 };
 
-/** 8'-0"×3'-0" Architectural Studio Worktable (real oak slab tabletop + 4 corner legs + apron rails). */
+/** 8'-0"×3'-0" Architectural Studio Worktable (real oak slab tabletop + 4 dark steel legs + sculpted GLB asset). */
 export const SHOWCASE_WORKTABLE: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:worktable-studio@1",
   definition: {
     familyName: "Furniture, studio worktable",
     typeName: "8'-0\" × 3'-0\" Oak Studio Worktable",
     category: "generic",
-    description: "Architectural studio drafting and team worktable with 30\" height oak tabletop.",
+    description: "Architectural studio drafting and team worktable with 30\" height beveled oak tabletop and matte steel frame.",
     typeParams: [txt("material_id", "Material")],
     typeValues: { "material_id": "architecture.wood_oak" },
     instanceParams: [txt("room", "Room")],
     connectors: [],
     geometry: [
       // Oak tabletop (2438 × 914 × 42 mm at z = 718..760 mm)
-      { kind: "box", center: [0, 0, 739], size: [2438, 914, 42] },
-      // 4 crisp corner legs (z = 0..718 mm)
-      { kind: "box", center: [-1120, -370, 359], size: [56, 56, 718] },
-      { kind: "box", center: [1120, -370, 359], size: [56, 56, 718] },
-      { kind: "box", center: [-1120, 370, 359], size: [56, 56, 718] },
-      { kind: "box", center: [1120, 370, 359], size: [56, 56, 718] },
+      { kind: "box", center: [0, 0, 739], size: [2438, 914, 42], material: "architecture.wood_oak" },
+      // 4 crisp charcoal steel corner legs (z = 0..718 mm)
+      { kind: "box", center: [-1120, -370, 359], size: [56, 56, 718], material: "architecture.charcoal_metal" },
+      { kind: "box", center: [1120, -370, 359], size: [56, 56, 718], material: "architecture.charcoal_metal" },
+      { kind: "box", center: [-1120, 370, 359], size: [56, 56, 718], material: "architecture.charcoal_metal" },
+      { kind: "box", center: [1120, 370, 359], size: [56, 56, 718], material: "architecture.charcoal_metal" },
       // Longitudinal under-frame apron rails
-      { kind: "box", center: [0, -370, 688], size: [2184, 34, 60] },
-      { kind: "box", center: [0, 370, 688], size: [2184, 34, 60] },
+      { kind: "box", center: [0, -370, 688], size: [2184, 34, 60], material: "architecture.charcoal_metal" },
+      { kind: "box", center: [0, 370, 688], size: [2184, 34, 60], material: "architecture.charcoal_metal" },
     ],
+    visualAsset: SHOWCASE_WORKTABLE_VISUAL(),
     symbol: [
       { kind: "rect", center: [0, 0], size: [2438, 914], pen: "thin" },
     ],
@@ -1180,53 +1206,55 @@ export const SHOWCASE_WORKTABLE: { readonly id: string; readonly definition: Par
   },
 };
 
-/** 6'-6"×2'-6" Architectural Quartz Café Break Island (counter overhang + recessed base cabinet + toe-kick). */
+/** 6'-6"×2'-6" Architectural Carrara Marble & Fluted Walnut Café Break Island (sculpted GLB + multi-material fallback). */
 export const SHOWCASE_CAFE_ISLAND: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:cafe-island-quartz@1",
   definition: {
     familyName: "Casework, café island",
-    typeName: "6'-6\" × 2'-6\" Quartz Break Island",
+    typeName: "6'-6\" × 2'-6\" Marble & Walnut Break Island",
     category: "generic",
-    description: "Reception break room quartz island with cantilevered seating overhang and recessed toe-kick.",
+    description: "Reception break room waterfall Carrara marble island with fluted walnut cabinet, brushed brass plinth, and sculpted stools.",
     typeParams: [txt("material_id", "Material")],
-    typeValues: { "material_id": "architecture.quartz_counter" },
+    typeValues: { "material_id": "architecture.marble_carrara" },
     instanceParams: [txt("room", "Room")],
     connectors: [],
     geometry: [
-      // Honed quartz top slab with seating overhang (1981 × 762 × 44 mm at z = 870..914 mm)
-      { kind: "box", center: [0, 0, 892], size: [1981, 762, 44] },
-      // Recessed cabinet body (z = 100..870 mm)
-      { kind: "box", center: [0, -70, 485], size: [1880, 560, 770] },
-      // Recessed toe-kick plinth (z = 0..100 mm)
-      { kind: "box", center: [0, -70, 50], size: [1780, 480, 100] },
+      // Honed Carrara marble top slab with seating overhang (1981 × 762 × 44 mm at z = 870..914 mm)
+      { kind: "box", center: [0, 0, 892], size: [1981, 762, 44], material: "architecture.marble_carrara" },
+      // Fluted walnut recessed cabinet body (z = 100..870 mm)
+      { kind: "box", center: [0, -70, 485], size: [1880, 560, 770], material: "architecture.walnut_wood" },
+      // Brushed brass recessed toe-kick plinth (z = 0..100 mm)
+      { kind: "box", center: [0, -70, 50], size: [1780, 480, 100], material: "architecture.brass_brushed" },
     ],
+    visualAsset: SHOWCASE_CAFE_ISLAND_VISUAL(),
     symbol: [{ kind: "rect", center: [0, 0], size: [1981, 762], pen: "thin" }],
     tagFields: [],
     source: src(),
   },
 };
 
-/** 10'-0"×4'-0" Architectural Oak Conference Table (thick chamfered tabletop + twin architectural slab pedestals). */
+/** 10'-0"×4'-0" Architectural Walnut & Brushed Brass Conference Table (boat-shaped sculpted GLB + multi-material fallback). */
 export const SHOWCASE_CONF_TABLE: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:conference-table-oak@1",
   definition: {
     familyName: "Furniture, conference table",
-    typeName: "10'-0\" × 4'-0\" White Oak Conference Table",
+    typeName: "10'-0\" × 4'-0\" Walnut & Brass Conference Table",
     category: "generic",
-    description: "Commercial 10-seat architectural oak conference table with twin pedestal legs.",
+    description: "Commercial 10-seat boat-shaped chamfered walnut conference table with twin brushed-brass pedestals and inlaid power grommet.",
     typeParams: [txt("material_id", "Material")],
-    typeValues: { "material_id": "architecture.wood_oak" },
+    typeValues: { "material_id": "architecture.walnut_wood" },
     instanceParams: [txt("room", "Room")],
     connectors: [],
     geometry: [
-      // Tabletop slab (3048 × 1219 × 48 mm at z = 712..760 mm)
-      { kind: "box", center: [0, 0, 736], size: [3048, 1219, 48] },
-      // Twin architectural slab pedestal legs (z = 0..712 mm)
-      { kind: "box", center: [-960, 0, 356], size: [110, 840, 712] },
-      { kind: "box", center: [960, 0, 356], size: [110, 840, 712] },
+      // Walnut tabletop slab (3048 × 1219 × 48 mm at z = 712..760 mm)
+      { kind: "box", center: [0, 0, 736], size: [3048, 1219, 48], material: "architecture.walnut_wood" },
+      // Twin architectural brushed-brass slab pedestal legs (z = 0..712 mm)
+      { kind: "box", center: [-960, 0, 356], size: [110, 840, 712], material: "architecture.brass_brushed" },
+      { kind: "box", center: [960, 0, 356], size: [110, 840, 712], material: "architecture.brass_brushed" },
       // Center structural beam stretcher
-      { kind: "box", center: [0, 0, 668], size: [1920, 120, 80] },
+      { kind: "box", center: [0, 0, 668], size: [1920, 120, 80], material: "architecture.charcoal_metal" },
     ],
+    visualAsset: SHOWCASE_CONF_TABLE_VISUAL(),
     symbol: [{ kind: "rect", center: [0, 0], size: [3048, 1219], pen: "thin" }],
     tagFields: [],
     source: src(),
@@ -1299,5 +1327,6 @@ export const SHOWCASE_PART_TYPES = [
   SHOWCASE_WORKTABLE,
   SHOWCASE_CAFE_ISLAND,
   SHOWCASE_CONF_TABLE,
+  ...SHOWCASE_HERO_FURNITURE_TYPES,
   SHOWCASE_GAS_SERVICE_REGULATOR,
 ] as const;

@@ -13,3 +13,36 @@ export {
   type LocalShellHostOptions,
 } from './host/local'
 export type * from '@permitzip/bim-editor-host'
+export {
+  SpaceBoundaryProperties,
+  SPACE_ROLE_LABELS,
+  BOUNDARY_OVERRIDE_LABELS,
+  buildSpaceRoleCommand,
+  buildEdgeBoundaryOverrideCommand,
+  type SpaceBoundaryPropertiesProps,
+} from './editor/spaces/SpaceBoundaryProperties'
+export {
+  SiteOrientationControl,
+  buildSiteOrientationCommand,
+  type SiteOrientationControlProps,
+} from './editor/site/SiteOrientationControl'
+export {
+  PerformanceLibraryPanel,
+  createDefaultScheduleGrid,
+  createDefaultCurveGrid,
+  buildUpsertScheduleCommand,
+  buildDeleteScheduleCommand,
+  buildUpsertCurveCommand,
+  buildDeleteCurveCommand,
+  sampleCurvePreviewSeries,
+  type PerformanceLibraryPanelProps,
+  type CurvePreviewSeries,
+} from './editor/performance/PerformanceLibraryPanel'
+export {
+  ScenarioComparePanel,
+  SCENARIO_PRESETS,
+  buildPresetScenarioOverlay,
+  type ScenarioComparePanelProps,
+  type ScenarioPresetId,
+  type ScenarioPresetMeta,
+} from './editor/analysis/ScenarioComparePanel'

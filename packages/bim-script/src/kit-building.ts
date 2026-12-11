@@ -1,8 +1,11 @@
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
+  ELEMENT_BOUNDARY_CONDITION_KEY,
   ELEMENT_TYPES_FEATURE,
+  LOCKABLE_CATEGORIES,
   MATERIAL_ID_KEY,
+  MATERIAL_LAYER_SET_KEY,
   OPENING_SILL_KEY,
   PARTS_PACK_VALUES_FEATURE,
   SPACES_PARAMETER_RATES_FEATURE,
@@ -22,12 +25,17 @@ import {
   extractSpaceAnalyticalBoundaries,
   floorRoomCoverage,
   isCoreElement,
+  isLockableCategory,
   lengthText,
   loadPointQuantities,
   loadTemplates as readLoadTemplates,
   loadValueOf,
+  materialOf,
   modelSpaceLocator,
+  nearestLockableCategory,
   nearestWallFace,
+  organizationOf,
+  parseThermalTextValue,
   planLevelSync,
   previewGroupAssignment,
   previewWallGapRepair,
@@ -54,7 +62,9 @@ import {
   type LoadAnchor,
   type LoadService,
   type LoadTemplateItem,
+  type LockableCategory,
   type MaterialLayer,
+  type ParsedThermalValue,
   type PartHost,
   type PinnedSpaceUse,
   type QuantityBag,
@@ -68,6 +78,7 @@ import {
   type SpaceAnalyticalBoundaries,
   type SurfacesAtResult,
   type SyncStorey,
+  type VerticalVoidLink,
   type Wall,
   type WallGapRepairPreview,
 } from "@permitzip/bim-kernel";
@@ -744,6 +755,15 @@ const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
 });
 
 export const building = {
+  /** Sets the model's display unit system (`"imperial"` or `"metric"`). No-op when the model already uses `unitSystem`; otherwise emits `set_model_unit_system`. */
+  setUnitSystem(ctx: ScriptContext, unitSystem: "imperial" | "metric"): void {
+    if (unitSystem !== "imperial" && unitSystem !== "metric") {
+      throw new ScriptRunError(`Unknown unitSystem "${String(unitSystem)}". Expected "imperial" or "metric".`);
+    }
+    const current = onWorkingIfAny(ctx, (model) => unitSystemOf(model)) ?? "imperial";
+    if (current === unitSystem) return;
+    ctx.edit({ type: "set_model_unit_system", expected: current, unitSystem });
+  },
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
     if (spec === null) {
@@ -1172,13 +1192,15 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
-  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. */
+  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth` or AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. */
   beam(
     ctx: ScriptContext,
     spec: {
       readonly level: string;
       readonly from: PlanPoint;
       readonly to: PlanPoint;
+      readonly width?: Measure;
+      readonly depth?: Measure;
       readonly section?: string;
       readonly grade?: string;
       readonly elasticModulus?: Measure;
@@ -1204,6 +1226,13 @@ export const building = {
             ...(spec.mark ? { mark: spec.mark } : {}),
           }
         : undefined;
+    const size =
+      spec.width !== undefined || spec.depth !== undefined
+        ? {
+            ...(spec.width !== undefined ? { widthMm: mm(spec.width, "Beam width") } : {}),
+            ...(spec.depth !== undefined ? { depthMm: mm(spec.depth, "Beam depth") } : {}),
+          }
+        : undefined;
     const command: CreateElement = {
       type: "create_element",
       elementId: spec.id ?? ctx.id("beam"),
@@ -1214,6 +1243,7 @@ export const building = {
       ...(spec.typeId ? { typeId: spec.typeId } : {}),
       ...(spec.section ? { label: spec.section } : {}),
       ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Beam offset") } : {}),
+      ...(size ? { size } : {}),
       ...(mergedValues ? { values: mergedValues } : {}),
     };
     ctx.edit(command);
@@ -1296,11 +1326,21 @@ export const building = {
   moveOpening(ctx: ScriptContext, openingId: string, delta: PlanPoint): void {
     ctx.edit({ type: "move_elements", ids: [openingId], delta: planMm(delta, "Opening delta") });
   },
+  /**
+   * Record the intended counterpart of a wall end. Pass null to clear that end's attachment.
+   * The attachment stays with the named end: set it again after placing a wall with its start and end swapped.
+   */
+  setWallEndAttachment(
+    ctx: ScriptContext, wallId: string, end: "start" | "end",
+    target: { readonly wallId: string; readonly part: "start" | "end" | "face" } | null,
+  ): void {
+    ctx.edit({ type: "set_wall_end_attachment", wallId, end, target });
+  },
   /** Stretch or move one end of a wall (or any joinable line) to `to`, carrying joined ends unless `disjoin: true`. */
   moveWallEnd(ctx: ScriptContext, wallId: string, end: "start" | "end", to: PlanPoint, opts?: { readonly disjoin?: boolean }): void {
     ctx.edit({ type: "move_line_end", elementId: wallId, end, to: planMm(to, "Wall end"), ...(opts?.disjoin ? { disjoin: true } : {}) });
   },
-  /** Every material registered in the active add-ons (`kernel.material`), including visual and building-envelope thermal properties. */
+  /** Every material registered in the active add-ons (`kernel.material`), including visual and building-envelope thermal-mass properties. */
   materials(): readonly {
     readonly id: string;
     readonly name: string;
@@ -1309,6 +1349,7 @@ export const building = {
     readonly pattern?: string;
     readonly thermalConductivityWPerMK?: number;
     readonly densityKgPerM3?: number;
+    readonly specificHeatJPerKgK?: number;
     readonly shgc?: number;
   }[] {
     return allMaterials().map((m) => ({
@@ -1319,6 +1360,7 @@ export const building = {
       ...(m.pattern ? { pattern: m.pattern } : {}),
       ...(m.thermalConductivityWPerMK !== undefined ? { thermalConductivityWPerMK: m.thermalConductivityWPerMK } : {}),
       ...(m.densityKgPerM3 !== undefined ? { densityKgPerM3: m.densityKgPerM3 } : {}),
+      ...(m.specificHeatJPerKgK !== undefined ? { specificHeatJPerKgK: m.specificHeatJPerKgK } : {}),
       ...(m.shgc !== undefined ? { shgc: m.shgc } : {}),
     }));
   },
@@ -1326,6 +1368,122 @@ export const building = {
   assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary {
     const parsed: MaterialLayer[] = layers.map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
     return assemblyThermalSummary({ id: "script-assembly", layers: parsed }, opts);
+  },
+  /**
+   * Inspects the resolved envelope assembly & thermal metadata of a wall, slab,
+   * roof, ceiling, opening, or `element_type` in the working model: authored
+   * U-factor / R-value / SHGC (element overriding type), assigned material
+   * thermal-mass properties (conductivity, density, specific heat), layer-set
+   * reference, explicit boundary-condition override (`boundary.condition`), and
+   * any incomplete or legacy-text fields that need authoring before EnergyPlus.
+   */
+  inspectAssembly(ctx: ScriptContext, elementOrTypeId: string): AssemblyThermalInspection {
+    return onWorking(ctx, "building.inspectAssembly", (model) => {
+      const el = model.elements[elementOrTypeId];
+      if (!el || ("deleted" in el && el.deleted)) {
+        throw new ScriptRunError(
+          `Element or type "${elementOrTypeId}" not found in the script slice. Include its kind (and "element_type") in reads.kinds.`,
+        );
+      }
+      const elVals = "values" in el && el.values ? (el.values as Readonly<Record<string, unknown>>) : undefined;
+      const typeId = "typeId" in el && typeof el.typeId === "string" ? el.typeId : undefined;
+      const typeEl = typeId ? model.elements[typeId] : undefined;
+      const typeVals = typeEl && "values" in typeEl && typeEl.values ? (typeEl.values as Readonly<Record<string, unknown>>) : undefined;
+
+      const pickVal = (...keys: readonly string[]): { readonly value: unknown; readonly from: "element" | "type" | "none" } => {
+        for (const k of keys) {
+          if (elVals && elVals[k] !== undefined && elVals[k] !== null && elVals[k] !== "") {
+            return { value: elVals[k], from: "element" };
+          }
+        }
+        for (const k of keys) {
+          if (typeVals && typeVals[k] !== undefined && typeVals[k] !== null && typeVals[k] !== "") {
+            return { value: typeVals[k], from: "type" };
+          }
+        }
+        return { value: undefined, from: "none" };
+      };
+
+      const rawU = pickVal("architecture.thermal_transmittance", "thermal.u_value", "u_value");
+      const rawR = pickVal("architecture.r_value", "thermal.r_value", "r_value");
+      const rawShgc = pickVal("architecture.shgc", "thermal.shgc", "shgc");
+      const uValue = parseThermalTextValue(rawU.value, "u_value");
+      const rValue = parseThermalTextValue(rawR.value, "r_value");
+      const shgc = parseThermalTextValue(rawShgc.value, "shgc");
+
+      const matPick = pickVal(MATERIAL_ID_KEY);
+      const materialId = typeof matPick.value === "string" ? matPick.value : undefined;
+      const matDef = materialId ? materialOf(materialId) : undefined;
+      const layerSetPick = pickVal(MATERIAL_LAYER_SET_KEY);
+      const materialLayerSetId = typeof layerSetPick.value === "string" ? layerSetPick.value : undefined;
+      const boundaryPick = pickVal(ELEMENT_BOUNDARY_CONDITION_KEY);
+      const boundaryCondition = typeof boundaryPick.value === "string" ? boundaryPick.value : undefined;
+
+      const thicknessCandidate =
+        ("thickness" in el && typeof el.thickness === "number" ? el.thickness : undefined) ??
+        ("thicknessMm" in el && typeof el.thicknessMm === "number" ? el.thicknessMm : undefined) ??
+        (typeof pickVal("thicknessMm", "thickness_mm", "architecture.thickness_mm", "wall.thickness", "slab.thickness", "roof.thickness").value === "number"
+          ? (pickVal("thicknessMm", "thickness_mm", "architecture.thickness_mm", "wall.thickness", "slab.thickness", "roof.thickness").value as number)
+          : undefined);
+
+      const isGlazedOpening = el.kind === "opening" && el.openingType !== "door";
+      const incompleteFields: string[] = [];
+      if (uValue.needsUpgrade) incompleteFields.push("uValue (legacy text — upgrade to numeric SI)");
+      if (rValue.needsUpgrade) incompleteFields.push("rValue (legacy text — upgrade to numeric SI)");
+      if (shgc.needsUpgrade) incompleteFields.push("shgc (legacy text — upgrade to numeric)");
+      if (isGlazedOpening) {
+        if (uValue.parsedNumericSi === undefined) incompleteFields.push("uValue (using ASHRAE default)");
+        if (shgc.parsedNumericSi === undefined) incompleteFields.push("shgc (using ASHRAE default)");
+      } else if (
+        uValue.parsedNumericSi === undefined &&
+        rValue.parsedNumericSi === undefined &&
+        !materialLayerSetId &&
+        !(matDef?.thermalConductivityWPerMK && thicknessCandidate && thicknessCandidate > 0)
+      ) {
+        incompleteFields.push("uValue/rValue or thermal material + thickness (using ASHRAE default)");
+      }
+      if (matDef && (matDef.densityKgPerM3 === undefined || matDef.specificHeatJPerKgK === undefined)) {
+        incompleteFields.push("material thermal mass (densityKgPerM3 / specificHeatJPerKgK missing — compiles as Material:NoMass)");
+      }
+
+      const name =
+        ("name" in el && typeof el.name === "string" && el.name.trim()) ||
+        ("label" in el && typeof el.label === "string" && el.label.trim()) ||
+        el.id;
+      const typeName =
+        typeEl && "name" in typeEl && typeof typeEl.name === "string" && typeEl.name.trim()
+          ? typeEl.name.trim()
+          : undefined;
+
+      return {
+        elementId: el.id,
+        kind: el.kind,
+        name,
+        ...(typeId ? { typeId } : {}),
+        ...(typeName ? { typeName } : {}),
+        ...(thicknessCandidate !== undefined ? { thicknessMm: thicknessCandidate } : {}),
+        ...(materialId ? { materialId } : {}),
+        ...(matDef
+          ? {
+              material: {
+                id: matDef.id,
+                name: matDef.name,
+                ...(matDef.category ? { category: matDef.category } : {}),
+                ...(matDef.thermalConductivityWPerMK !== undefined ? { thermalConductivityWPerMK: matDef.thermalConductivityWPerMK } : {}),
+                ...(matDef.densityKgPerM3 !== undefined ? { densityKgPerM3: matDef.densityKgPerM3 } : {}),
+                ...(matDef.specificHeatJPerKgK !== undefined ? { specificHeatJPerKgK: matDef.specificHeatJPerKgK } : {}),
+                ...(matDef.shgc !== undefined ? { shgc: matDef.shgc } : {}),
+              },
+            }
+          : {}),
+        ...(materialLayerSetId ? { materialLayerSetId } : {}),
+        ...(boundaryCondition ? { boundaryCondition } : {}),
+        uValue,
+        rValue,
+        shgc,
+        incompleteFields,
+      };
+    });
   },
   /** Assign a registered material id (`building.materials()`) to one or more elements. */
   setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void {
@@ -1359,9 +1517,24 @@ export const building = {
     if (coreIds.length > 0) ctx.edit({ type: "unlock_elements", elementIds: coreIds });
     if (otherIds.length > 0) ctx.edit({ type: "set_element_locks", ids: otherIds, locked: false });
   },
-  /** Lock or unlock an entire view category across the model (e.g. "lighting_fixtures", "equipment"). */
+  /** Canonical lockable view categories accepted by `building.lockCategory` and the `lock_category` command. */
+  lockableCategories(): readonly LockableCategory[] {
+    return [...LOCKABLE_CATEGORIES] as readonly LockableCategory[];
+  },
+  /** Lock or unlock an entire view category across the model (validated against `building.lockableCategories()`). */
   lockCategory(ctx: ScriptContext, category: string, locked = true): void {
-    ctx.edit({ type: "lock_category", category, locked });
+    const normalized = category.trim();
+    const legacyUnlockAllowed =
+      locked === false &&
+      onWorkingIfAny(ctx, (model) => organizationOf(model).lockedCategories.has(normalized)) === true;
+    if (!isLockableCategory(normalized) && !legacyUnlockAllowed) {
+      const suggestion = nearestLockableCategory(normalized);
+      const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+      throw new ScriptRunError(
+        `Unknown category "${category}".${hint} Valid categories: ${LOCKABLE_CATEGORIES.join(", ")}.`,
+      );
+    }
+    ctx.edit({ type: "lock_category", category: normalized, locked });
   },
   /** Any kind the registry draws on a line (a beam, a grid line, a pack's own kind), by its id. */
   elements(ctx: ScriptContext, kind: string, spec: ChainSpec): ChainHandle {
@@ -1538,6 +1711,8 @@ export const building = {
       const site = siteOf(model);
       return {
         trueNorthDeg: site.trueNorthDeg,
+        planNorthLabel: site.planNorthLabel?.trim() || "Plan North",
+        isRotatedFromTrueNorth: Math.abs(site.trueNorthDeg) > 0.05,
         elevationMm: siteElevationMm(site),
         barometricPressurePa: Math.round(siteBarometricPressurePa(site) * 100) / 100,
         ...(site.location ? { location: site.location } : {}),
@@ -1651,6 +1826,7 @@ export const building = {
       return {
         spaces: all.spaces,
         shadingSurfaces: all.shadingSurfaces,
+        verticalVoidLinks: all.verticalVoidLinks,
         totals: all.totals,
       };
     });
@@ -2006,12 +2182,40 @@ export interface PlaceTemplateLoadsResult {
   readonly rolledUp: QuantityBag;
 }
 
+export interface AssemblyThermalInspection {
+  readonly elementId: string;
+  readonly kind: string;
+  readonly name: string;
+  readonly typeId?: string;
+  readonly typeName?: string;
+  readonly thicknessMm?: number;
+  readonly materialId?: string;
+  readonly material?: {
+    readonly id: string;
+    readonly name: string;
+    readonly category?: string;
+    readonly thermalConductivityWPerMK?: number;
+    readonly densityKgPerM3?: number;
+    readonly specificHeatJPerKgK?: number;
+    readonly shgc?: number;
+  };
+  readonly materialLayerSetId?: string;
+  readonly boundaryCondition?: string;
+  readonly uValue: ParsedThermalValue;
+  readonly rValue: ParsedThermalValue;
+  readonly shgc: ParsedThermalValue;
+  readonly incompleteFields: readonly string[];
+}
+
 export interface BuildingSpaceBoundariesReport {
   readonly spaces: readonly SpaceAnalyticalBoundaries[];
   readonly shadingSurfaces: readonly AnalyticalSurface[];
+  readonly verticalVoidLinks: readonly VerticalVoidLink[];
   readonly totals: {
     readonly spaceCount: number;
     readonly floorAreaM2: number;
+    readonly occupiedFloorAreaM2: number;
+    readonly excludedVoidAreaM2: number;
     readonly volumeM3: number;
     readonly exteriorWallGrossAreaM2: number;
     readonly exteriorWallNetAreaM2: number;
@@ -2099,6 +2303,8 @@ export interface SetSiteLocationSpec {
 
 export interface SiteLocationReport {
   readonly trueNorthDeg: number;
+  readonly planNorthLabel: string;
+  readonly isRotatedFromTrueNorth: boolean;
   readonly elevationMm: number;
   readonly barometricPressurePa: number;
   readonly location?: SiteLocation;

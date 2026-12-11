@@ -31,6 +31,8 @@ export interface HistoryCommitSummary {
   readonly mergedFromBranchId?: string;
   /** Discipline landed by a partial or full branch merge commit, when recorded. */
   readonly mergedDiscipline?: string;
+  /** All disciplines landed atomically when a merge commit combined a strongly-connected group. */
+  readonly mergedDisciplines?: readonly string[];
 }
 
 export interface HistoryLane {
@@ -126,12 +128,17 @@ export function summarizeChangeset(cs: Changeset, lineageId: string): HistoryCom
   const summary = formatCommandSummary(cmdType, cmd, cs);
   let mergedFromBranchId: string | undefined;
   let mergedDiscipline: string | undefined;
+  let mergedDisciplines: readonly string[] | undefined;
   if (cmdType === "merge_branch_part") {
     if (typeof cmd.branchModelId === "string") {
       mergedFromBranchId = parseBranchModelId(cmd.branchModelId)?.branchId;
     }
     if (typeof cmd.discipline === "string" && cmd.discipline.trim().length > 0) {
       mergedDiscipline = cmd.discipline.trim();
+    }
+    if (Array.isArray(cmd.disciplines)) {
+      const cleaned = cmd.disciplines.filter((d): d is string => typeof d === "string" && d.trim().length > 0).map((d) => d.trim());
+      if (cleaned.length > 1) mergedDisciplines = cleaned;
     }
   }
 
@@ -148,6 +155,7 @@ export function summarizeChangeset(cs: Changeset, lineageId: string): HistoryCom
     rebased: cs.rebased,
     ...(mergedFromBranchId ? { mergedFromBranchId } : {}),
     ...(mergedDiscipline ? { mergedDiscipline } : {}),
+    ...(mergedDisciplines ? { mergedDisciplines } : {}),
   };
 }
 

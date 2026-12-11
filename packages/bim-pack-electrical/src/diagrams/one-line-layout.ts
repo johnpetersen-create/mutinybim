@@ -546,6 +546,10 @@ function turnItems(items: readonly OneLineItem[]): OneLineItem[] {
         return { ...item, points: item.points.map(turn) };
       case "oval":
         return { ...item, center: turn(item.center) };
+      case "circle":
+        return { ...item, center: turn(item.center) };
+      case "arc":
+        return { ...item, center: turn(item.center), startDeg: item.startDeg + 90 };
       case "text": {
         if (item.ref === undefined) return { ...item, at: turn(item.at) };
         // Along the flow from where the label started; beside the line on the side it was on.

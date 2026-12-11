@@ -6,6 +6,8 @@ import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit, type Finding } from "../src"
 
 const FLOOR = "wall-floor-junction-clearance";
 const ROOF = "wall-junction-clearance";
+const TOP_SLAB = "wall-top-slab-clearance";
+const TOP_TARGET = "wall-junction-target";
 const SLAB_ID = asElementId("slab");
 const LINE = { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } as const;
 const rectangle = (startX = -500, startY = -500): Vec2[] => [
@@ -13,19 +15,19 @@ const rectangle = (startX = -500, startY = -500): Vec2[] => [
 ];
 
 function fixture({ outline = rectangle(), baseSurface = { to: "floor", elementId: SLAB_ID }, topSurface }: {
-  outline?: Vec2[]; baseSurface?: SurfaceBinding; topSurface?: SurfaceBinding;
+  outline?: Vec2[]; baseSurface?: SurfaceBinding | null; topSurface?: SurfaceBinding;
 } = {}) {
   const m = twoLevels();
   m.ok({ type: "update_level", levelId: "L1", elevationMm: 3500 });
   m.ok({ type: "create_element", kind: "slab", elementId: "slab", levelId: "L2",
     placement: { kind: "area", outline }, size: { thicknessMm: 200 } });
-  if (topSurface) {
+  if (topSurface?.to === "roof") {
     m.ok({ type: "create_level", levelId: "L3", name: "Level 3", elevationMm: 7500 });
     m.ok({ type: "create_element", kind: "architecture.roof", elementId: "roof", levelId: "L3",
       placement: { kind: "area", outline: rectangle() } });
   }
   m.ok({ type: "create_element", kind: "wall", elementId: "wall", levelId: "L1", placement: LINE,
-    size: { thicknessMm: 200 }, baseSurface, topSurface });
+    size: { thicknessMm: 200 }, baseSurface: baseSurface ?? undefined, topSurface });
   m.head = { ...m.head, settings: { ...m.head.settings, unitSystem: "metric" } };
   return m;
 }
@@ -69,7 +71,7 @@ describe("wall base clearance to an explicitly named slab", () => {
       const [hit, ...others] = floor(check({ ...model, settings: { ...model.settings, unitSystem: units } }));
       expect(others).toEqual([]);
       expect(hit).toMatchObject({ rule: FLOOR, severity: "warning", elementIds: ["slab", "wall"],
-        message: `Wall base is ${lengthText(50, units)} above the slab top at station ${lengthText(0, units)} (planned ${lengthText(0, units)}).` });
+        message: `Wall base is ${lengthText(50, units)} above the slab top at station ${lengthText(0, units)} (${lengthText(50, units)} too high, planned ${lengthText(0, units)}).` });
       expect(hit?.fix).toBeUndefined();
       marker(hit!, 0, 0, 4050);
     }
@@ -89,7 +91,7 @@ describe("wall base clearance to an explicitly named slab", () => {
     const m = fixture({ outline: rectangle(2000, 75) });
     const model = withStoredBase(m.head, [[0, 1200], [2000, 500], [4500, 450], [6000, 500]]);
     const [hit] = floor(check(model));
-    expect(hit?.message).toBe(`Wall base is 50 mm below the slab top at its edge, station ${lengthText(4500, "metric")} (planned 0 mm).`);
+    expect(hit?.message).toBe(`Wall base is 50 mm below the slab top at its edge, station ${lengthText(4500, "metric")} (50 mm too low, planned 0 mm).`);
     marker(hit!, 4500, 75, 3950);
 
     const uncovered = fixture({ outline: rectangle(-500, 101) });
@@ -100,7 +102,7 @@ describe("wall base clearance to an explicitly named slab", () => {
     // The base is 120 mm low at station 0 and 140 mm high at station 6000.
     const [both, ...rest] = floor(check(withStoredBase(fixture().head, [[0, 380], [6000, 640]])));
     expect(rest).toEqual([]);
-    expect(both?.message).toBe(`Wall base is 140 mm above the slab top at station ${lengthText(6000, "metric")} and 120 mm below the slab top at station 0 mm (planned 0 mm).`);
+    expect(both?.message).toBe(`Wall base is 140 mm above the slab top at station ${lengthText(6000, "metric")} (140 mm too high, planned 0 mm). Also 120 mm below the slab top at station 0 mm.`);
     marker(both!, 6000, 0, 4140);
 
     // At a slab edge, against the underside and in imperial lengths, both positions would run past the end of the message.
@@ -108,10 +110,12 @@ describe("wall base clearance to an explicitly named slab", () => {
     const imperial = (mm: number) => lengthText(mm, "imperial");
     const low = withStoredBase(edge.head, [[0, 100], [6000, 400]]);
     const high = withStoredBase(edge.head, [[0, 440], [6000, 120]]);
-    for (const [stored, deviation, other, baseMm] of [[low, `${imperial(200)} below`, "high", 3600], [high, `${imperial(140)} above`, "low", 3940]] as const) {
+    for (const [stored, deviation, error, other, baseMm] of [
+      [low, `${imperial(200)} below`, `${imperial(160)} too low`, "high", 3600], [high, `${imperial(140)} above`, `${imperial(180)} too high`, "low", 3940],
+    ] as const) {
       const [hit, ...others] = floor(check({ ...stored, settings: { ...stored.settings, unitSystem: "imperial" } }));
       expect(others).toEqual([]);
-      expect(hit?.message).toBe(`Wall base is ${deviation} the slab underside at its edge, station ${imperial(0)}; also too ${other} elsewhere (planned ${imperial(40)} below).`);
+      expect(hit?.message).toBe(`Wall base is ${deviation} the slab underside at its edge, station ${imperial(0)} (${error}, planned ${imperial(40)} below). Also too ${other} elsewhere.`);
       expect(hit!.message.length).toBeLessThanOrEqual(160);
       marker(hit!, 0, 75, baseMm);
     }
@@ -122,7 +126,7 @@ describe("wall base clearance to an explicitly named slab", () => {
     const model = withStoredBase(m.head, [[0, 600.4], [6000, 600.4]]);
     const [hit, ...others] = floor(check(model, 0));
     expect(others).toEqual([]);
-    expect(hit?.message).toBe("Wall base is 100.4 mm above the slab top at station 0 mm (planned 100 mm above).");
+    expect(hit?.message).toBe("Wall base is 100.4 mm above the slab top at station 0 mm (0.4 mm too high, planned 100 mm above).");
     expect(floor(check(model))).toEqual([]);
   });
 
@@ -185,5 +189,76 @@ describe("wall base clearance to an explicitly named slab", () => {
     const restored = { ...before, revision: asRevision(after.revision + 1) };
     engine.advance(restored, ["slab"]);
     expect(floor(engine.run(scope, { config: DEFAULT_LINT_CONFIG, previous: after }))).toEqual(floor(check(before)));
+  });
+});
+
+describe("wall top clearance to an explicitly named overhead slab", () => {
+  const topSurface = { to: "structure", elementId: SLAB_ID, offsetMm: -20 } as const;
+  const topHits = (findings: readonly Finding[]) => findings.filter(f => f.rule === TOP_SLAB);
+
+  it("reports the observed clearance, planned offset and error at the stored wall top", () => {
+    const m = fixture({ baseSurface: null, topSurface });
+    expect(topHits(check(m.head, 0))).toEqual([]);
+    // The slab underside is at 3800 mm. The stored top is at 3730 mm, 50 mm below the intended 3780 mm.
+    const model = withStoredBase(m.head, [[0, 0], [6000, 0]], 230);
+    for (const units of ["metric", "imperial"] as const) {
+      const findings = check({ ...model, settings: { ...model.settings, unitSystem: units } });
+      const [hit, ...others] = topHits(findings);
+      const length = (mm: number) => lengthText(mm, units);
+      expect(others).toEqual([]);
+      expect(hit).toMatchObject({ severity: "warning", elementIds: ["slab", "wall"],
+        message: `Wall top is ${length(70)} below the slab underside at station ${length(0)} (${length(50)} too low, planned ${length(20)} below).` });
+      expect(hit?.fix).toBeUndefined();
+      marker(hit!, 0, 0, 3730);
+      expect(findings.filter(f => f.rule === ROOF || f.rule === FLOOR)).toEqual([]);
+    }
+    expect(topHits(check(model, 50 / 25.4))).toEqual([]);
+  });
+
+  it("respects an explicit top face and positive offset, and marks the edge where it was measured", () => {
+    const m = fixture({ baseSurface: null, topSurface: { ...topSurface, face: "top", offsetMm: 10 }, outline: rectangle(2000, 75) });
+    const model = withStoredBase(m.head, [[0, 0], [6000, 0]], 560);
+    const [hit] = topHits(check(model));
+    expect(hit?.message).toBe(`Wall top is 60 mm above the slab top at its edge, station ${lengthText(2000, "metric")} (50 mm too high, planned 10 mm above).`);
+    marker(hit!, 2000, 75, 4060);
+  });
+
+  it("does not infer an attachment, and reports a deleted structure as a missing target, not as a slab", () => {
+    const m = fixture({ baseSurface: null, topSurface });
+    const stale = withStoredBase(m.head, [[0, 0], [6000, 0]], 230);
+    const wall = element(stale, "wall");
+    if (wall.kind !== "wall" || wall.placement?.kind !== "line") throw new Error("Expected a line-placed wall");
+    const placement = wall.placement;
+    const topFindings = (binding: SurfaceBinding | undefined) => {
+      const model = { ...stale, elements: { ...stale.elements, wall: { ...wall, placement: { ...placement, topSurface: binding } } } };
+      return check(model).filter(f => f.rule === TOP_SLAB || f.rule === TOP_TARGET);
+    };
+    expect(topFindings(undefined)).toEqual([]);
+    expect(topFindings({ to: "structure" })).toEqual([]);
+    expect(topFindings({ to: "structure", elementId: asElementId("deleted") })).toEqual([expect.objectContaining({
+      rule: TOP_TARGET, elementIds: ["deleted", "wall"],
+      message: "The element this wall top was attached to is missing. Choose a new target.",
+    })]);
+  });
+
+  it("resolves and restores the finding on slab-only edits in a narrow incremental scope", () => {
+    const m = fixture({ baseSurface: null, topSurface });
+    const stale = withStoredBase(m.head, [[0, 0], [6000, 0]], 230);
+    const engine = new LintEngine();
+    engine.build(stale);
+    const [hit] = topHits(engine.check({ config: DEFAULT_LINT_CONFIG }));
+    expect(hit).toBeDefined();
+
+    m.ok({ type: "delete_elements", ids: [SLAB_ID], policy: "disconnect" });
+    const deleted = { ...m.head, elements: { ...m.head.elements, wall: element(stale, "wall") } };
+    const result = lintEdit(engine, { before: stale, after: deleted, changedIds: [SLAB_ID], options: { config: DEFAULT_LINT_CONFIG }, budgetMs: Infinity });
+    expect(result.resolved).toContain(hit!.id);
+    expect(result.new.filter(f => f.rule === TOP_TARGET).map(f => f.msg))
+      .toEqual(["The element this wall top was attached to is missing. Choose a new target."]);
+    const restored = { ...stale, revision: asRevision(deleted.revision + 1) };
+    const restoredResult = lintEdit(engine, { before: deleted, after: restored, changedIds: [SLAB_ID], options: { config: DEFAULT_LINT_CONFIG }, budgetMs: Infinity });
+    expect(restoredResult.new.filter(f => f.rule === TOP_SLAB)).toEqual([
+      { rule: TOP_SLAB, ids: hit!.elementIds, sev: "warning", msg: hit!.message },
+    ]);
   });
 });

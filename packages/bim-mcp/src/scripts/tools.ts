@@ -2,7 +2,7 @@ import { stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { DEFAULT_SETTINGS, assistantSelectionContextSchema, branchAcceptsEdits, modelSetupHostPacks, canonicalJson, checkAssistantSelection, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, hostedIds, isDeterminationRecord, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchRef, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, modelSetupHostPacks, canonicalJson, checkAssistantSelection, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, hostedIds, isDeterminationRecord, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import {
@@ -12,7 +12,6 @@ import {
   RUNNER_CONTRACT,
   SLICE_FORMAT,
   ScriptOutputError,
-  KIT_ENTRIES,
   KIT_EXAMPLES,
   RECIPE_PACKS,
   RECIPE_STAGES,
@@ -37,6 +36,7 @@ import {
   queryKitNamespace,
   readsWarnings,
   recipesForStage,
+  referenceTopic as kitReferenceTopic,
   runFailureWords,
   scriptAddOnReadTopic,
   scriptAddOnReads,
@@ -48,6 +48,7 @@ import {
   type OutputCheck,
   type RawClashReportOptions,
   type RecipeStage,
+  type ScriptAnalysisRequest,
   type ScriptBranchAction,
   type ScriptImpactReport,
   type ScriptExportRequest,
@@ -69,7 +70,7 @@ import {
   withBranchRouting,
 } from "../branches";
 import { libraryPartTypesFor } from "./library-parts";
-import type { LibrarySaveResult, ModelArgs, ScriptExportedFile, ScriptLibrary, ScriptRenderedImage, ScriptToolHost, ToolResult } from "../host";
+import type { LibrarySaveResult, ModelAccess, ModelArgs, ScriptAnalysisResult, ScriptExportedFile, ScriptLibrary, ScriptRenderedImage, ScriptToolHost, ToolResult } from "../host";
 import { confirmedExportModel, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, scriptExportManifest, writeScriptExports } from "./deferred-export";
 import { actionReceipt, reviewInput, withActionResult } from "./action-receipt";
 import { BRANCH_ARG, PROJECT_SCHEMAS, type CoreSchemas } from "../schemas";
@@ -451,34 +452,54 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
   const read = new Map<string, readonly BimElement[] | null>();
   return async (model, subjects, options) => {
     const needed = new Set<string>();
-    for (const element of subjects) {
+    const collect = (element: BimElement) => {
+      if (element.kind === "wall" && element.endAttachments) {
+        for (const attachment of [element.endAttachments.start, element.endAttachments.end]) {
+          if (!attachment) continue;
+          const id = attachment.wallId;
+          if (model.elements[id]?.kind === "wall" || (!model.elements[id] && !base.elements[id])) needed.add(id);
+        }
+      }
       // The slab can be the sole edited element when a bound wall keeps its saved body.
       if (options?.includeSlabSubjects && cutKinds.length > 0 && element.kind === "slab" && base.elements[element.id]?.kind === "slab") {
         needed.add(element.id);
       }
       const bound = surfaceBoundPlacement(element);
-      if (!bound) continue;
-      for (const id of [bound.topSurface?.elementId, bound.baseSurface?.elementId]) {
+      if (!bound) return;
+      for (const [binding, slabRole] of [[bound.topSurface, "structure"], [bound.baseSurface, "floor"]] as const) {
         // Keep deletions made by a preview, even while the stored revision still contains the surface.
-        if (id === undefined) continue;
+        if (binding?.elementId === undefined) continue;
+        const id = binding.elementId;
         const target = model.elements[id];
         if (!target && !base.elements[id]) needed.add(id);
         // A slab within the area may still have a cut hosted outside it.
-        if (cutKinds.length > 0 && target?.kind === "slab" && base.elements[id] &&
-            bound.baseSurface?.to === "floor" && bound.baseSurface.elementId === id) needed.add(id);
+        if (cutKinds.length > 0 && target?.kind === "slab" && base.elements[id] && binding.to === slabRole) needed.add(id);
       }
-    }
+    };
+    for (const element of subjects) collect(element);
     if (needed.size === 0) return model;
-    const unread = [...needed].filter((id) => !read.has(id));
-    if (unread.length > 0) {
+    // A chain of attachments may cross the area boundary in either direction.
+    // Always use the preview's version of a wall that is already here.
+    for (const id of needed) {
+      const target = model.elements[id] ?? read.get(id)?.[0];
+      if (target?.kind === "wall") collect(target);
+    }
+    if ([...needed].some(id => model.elements[id]?.kind !== "wall" && !read.has(id))) {
       await helpers.withModel(extra, { project_id: args.project_id, model_id: args.model_id }, async (session) => {
         const full = session.model();
         if (full.modelId !== base.modelId || full.revision !== base.revision) {
           throw new ScriptToolRefusal("The model changed while checking a bound surface outside this area. Run the check again.");
         }
-        for (const id of unread) {
+        for (const id of needed) {
+          const known = model.elements[id] ?? read.get(id)?.[0];
+          if (known?.kind === "wall") {
+            collect(known);
+            continue;
+          }
+          if (read.has(id)) continue;
           const target = full.elements[id];
           if (!target) { read.set(id, null); continue; }
+          if (target.kind === "wall") collect(target);
           const related = [target];
           const level = elementLevel(full.elements, target);
           if (level) related.push(level);
@@ -1069,13 +1090,10 @@ const SENDING_SCRIPTS = {
 
 const SENDING_WORDS = ["script id", "script_id", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id", "inspect script", "read script", "script lines", "script grep"];
 
-/** One kit function, recipe or tool topic by its exact name (any case), whole; null when there is none. */
+/** One kit function, recipe or tool topic by its exact name or topic tag (any case), whole; null when there is none. */
 function kitTopic(key: string) {
   if (key === SENDING_SCRIPTS.name.toLowerCase()) return SENDING_SCRIPTS;
-  const recipe = allKitRecipes().find((r) => r.name.toLowerCase() === key || r.task.toLowerCase() === key);
-  if (recipe) return { kind: "recipe", name: recipe.name, task: recipe.task, summary: recipe.summary, steps: recipe.steps, uses: recipe.uses, example: recipe.example };
-  const entry = KIT_ENTRIES.find((e) => e.name.toLowerCase() === key);
-  return entry ? { kind: "function", name: entry.name, summary: entry.summary, signature: entry.signature, example: entry.example } : null;
+  return kitReferenceTopic(key);
 }
 
 /**
@@ -1293,6 +1311,252 @@ async function gate(helpers: ScriptToolHost, server: McpServer, extra: unknown, 
     : helpers.approvals;
   const decision = await approvals.decide(extra, proposal, approvalIo(server));
   return decision.approved ? null : json({ status: decision.reviewFeedback ? "revision_requested" : "not_approved", message: decision.message, nothing_changed: true, ...(decision.reviewFeedback ? { review_feedback: decision.reviewFeedback } : {}), ...deniedBody });
+}
+
+const NO_ANALYSIS_RUNNER_WORDS = "This host does not configure external simulation workers (`runAnalyses` is unavailable).";
+
+function formatAnalysisResult(r: ScriptAnalysisResult): Record<string, unknown> {
+  return {
+    engine: r.engine,
+    ...(r.label ? { label: r.label } : {}),
+    status: r.status,
+    ...(r.summary ? { summary: r.summary } : {}),
+    ...(r.writebackCommands && r.writebackCommands.length > 0 ? { writeback_command_count: r.writebackCommands.length } : {}),
+    ...(r.writtenBackCount !== undefined ? { written_back_count: r.writtenBackCount } : {}),
+    ...(r.writtenBackRevision !== undefined ? { written_back_revision: r.writtenBackRevision } : {}),
+    ...(r.warnings && r.warnings.length > 0 ? { warnings: capped(r.warnings, MAX_FINDINGS).shown } : {}),
+    ...(r.error ? { error: clip(r.error) } : {}),
+  };
+}
+
+function skippedAnalysisResults(requests: readonly ScriptAnalysisRequest[], reason: string): readonly ScriptAnalysisResult[] {
+  return requests.map((req) => ({
+    engine: req.engine,
+    ...(req.label ? { label: req.label } : {}),
+    status: "skipped",
+    error: reason,
+  }));
+}
+
+function parseSavedEditResult(result: ToolResult): { readonly saved: true; readonly revision?: number } | { readonly saved: false; readonly reason: string } {
+  const first = result.content[0];
+  const rawText = first?.type === "text" ? first.text : "";
+  if (result.isError) {
+    return { saved: false, reason: rawText || "Writeback edit returned an error." };
+  }
+  try {
+    const parsed = JSON.parse(rawText) as Record<string, unknown>;
+    if (parsed.status === "saved") {
+      return {
+        saved: true,
+        ...(typeof parsed.revision === "number" ? { revision: parsed.revision } : {}),
+      };
+    }
+    const msg = typeof parsed.message === "string" ? parsed.message : `Writeback edit returned status "${String(parsed.status ?? "unknown")}".`;
+    return { saved: false, reason: msg };
+  } catch {
+    return { saved: false, reason: rawText || "Writeback edit returned a non-JSON response." };
+  }
+}
+
+function extractDeclinedMessage(declined: ToolResult): string | undefined {
+  const first = declined.content[0];
+  if (!first || first.type !== "text") return undefined;
+  try {
+    const parsed = JSON.parse(first.text) as Record<string, unknown>;
+    return typeof parsed.message === "string" ? parsed.message : undefined;
+  } catch {
+    return first.text;
+  }
+}
+
+async function applyAnalysisWritebacks(args: {
+  readonly helpers: ScriptToolHost;
+  readonly server: McpServer;
+  readonly extra: unknown;
+  readonly modelArgs: ModelArgs;
+  readonly model: ModelState;
+  readonly requests: readonly ScriptAnalysisRequest[];
+  readonly results: readonly ScriptAnalysisResult[];
+  readonly requireGate: boolean;
+}): Promise<{ readonly results: readonly ScriptAnalysisResult[]; readonly anyWritebackSaved: boolean }> {
+  const { helpers, server, extra, modelArgs, model, requests, results, requireGate } = args;
+  let currentRevision = model.revision;
+  let anyWritebackSaved = false;
+  const out: ScriptAnalysisResult[] = [];
+
+  for (let i = 0; i < results.length; i += 1) {
+    const res = results[i]!;
+    const req = requests[i];
+    const commands = res.writebackCommands;
+    if (
+      res.status !== "completed" ||
+      req?.writeback !== true ||
+      !commands ||
+      commands.length === 0 ||
+      res.writtenBackRevision !== undefined
+    ) {
+      out.push(res);
+      continue;
+    }
+
+    const batchCandidate = {
+      type: "batch_edits",
+      label: `Analysis writeback (${res.engine})`.slice(0, 160),
+      commands: commands.slice(0, MAX_EDIT_BATCH_STEPS) as Command[],
+    };
+    const parsedBatch = withModelStatePacks(model, () => commandSchema.safeParse(batchCandidate));
+    if (!parsedBatch.success) {
+      out.push({
+        ...res,
+        warnings: [...(res.warnings ?? []), `Writeback commands failed kernel schema validation and were not applied.`],
+      });
+      continue;
+    }
+
+    if (requireGate) {
+      const proposal: ApprovalProposal = {
+        tool: SCRIPT_APPLY_TOOL,
+        projectId: modelArgs.project_id,
+        modelId: modelArgs.model_id,
+        summary: `write back ${commands.length} simulation load command${commands.length === 1 ? "" : "s"} from "${res.engine}" to model ${modelArgs.model_id}`,
+        tier: "ask_every_time",
+        reasons: [`External simulation writeback from "${res.engine}" modifies model load points and requires approval.`],
+        outputEvidence: {
+          baseRevision: currentRevision,
+          previewHash: hashApprovalPreview({
+            kind: "analysis-writeback",
+            engine: res.engine,
+            modelId: modelArgs.model_id,
+            baseRevision: currentRevision,
+            commands,
+          }),
+          outputHash: `sha256:${createHash("sha256").update(canonicalJson(commands)).digest("hex")}`,
+        },
+      };
+      const declined = await gate(helpers, server, extra, proposal);
+      if (declined) {
+        const why = extractDeclinedMessage(declined);
+        out.push({
+          ...res,
+          warnings: [
+            ...(res.warnings ?? []),
+            why
+              ? `Writeback was not applied: ${why}`
+              : "Simulation completed, but model writeback was not approved. Nothing in the model changed.",
+          ],
+        });
+        continue;
+      }
+    }
+
+    const expectedRev = currentRevision;
+    const editTarget: ModelArgs = {
+      project_id: modelArgs.project_id,
+      model_id: modelArgs.model_id,
+      ...(modelArgs.branch !== undefined ? { branch: modelArgs.branch } : {}),
+      base_revision: expectedRev,
+    };
+    const editResult = await helpers.edit(
+      SCRIPT_APPLY_TOOL,
+      extra,
+      editTarget,
+      { analysis_writeback: res.engine, index: i, base_revision: expectedRev },
+      (live) =>
+        live.revision === expectedRev && live.modelId === model.modelId
+          ? { ok: true, command: parsedBatch.data }
+          : { ok: false, message: `The target model or revision changed after Rev ${expectedRev} while the analysis ran. Re-run the analysis to write back results.` },
+    );
+    const outcome = parseSavedEditResult(editResult);
+    if (outcome.saved) {
+      anyWritebackSaved = true;
+      currentRevision = ((outcome.revision ?? Number(expectedRev) + 1) as unknown) as typeof currentRevision;
+      out.push({
+        ...res,
+        writtenBackCount: commands.length,
+        ...(outcome.revision !== undefined ? { writtenBackRevision: outcome.revision } : {}),
+      });
+    } else {
+      out.push({
+        ...res,
+        warnings: [...(res.warnings ?? []), `Writeback edit did not save: ${outcome.reason}`],
+      });
+    }
+  }
+
+  return { results: out, anyWritebackSaved };
+}
+
+function analysesAfterSave(
+  helpers: ScriptToolHost,
+  server: McpServer,
+  extra: unknown,
+  args: ModelArgs,
+  basis: Pick<ModelState, "modelId" | "revision">,
+  requests: readonly ScriptAnalysisRequest[],
+): Parameters<ModelAccess["edit"]>[5] {
+  if (requests.length === 0) return undefined;
+  return async (saved) => {
+    if (!helpers.runAnalyses) {
+      return { analyses: skippedAnalysisResults(requests, NO_ANALYSIS_RUNNER_WORDS).map(formatAnalysisResult) };
+    }
+    if (saved.rebased || saved.revision !== basis.revision + 1) {
+      return {
+        analyses: skippedAnalysisResults(
+          requests,
+          "The edit was saved on a different revision. Run a read-only analysis script on the saved model.",
+        ).map(formatAnalysisResult),
+      };
+    }
+    try {
+      const savedModel = await confirmedExportModel(helpers, extra, args, { modelId: basis.modelId, revision: saved.revision });
+      const rawResults = await helpers.runAnalyses({
+        extra,
+        projectId: args.project_id,
+        modelId: args.model_id,
+        model: savedModel,
+        requests,
+        dryRun: false,
+      });
+      const { results } = await applyAnalysisWritebacks({
+        helpers,
+        server,
+        extra,
+        modelArgs: args,
+        model: savedModel,
+        requests,
+        results: rawResults,
+        requireGate: false,
+      });
+      return { analyses: results.map(formatAnalysisResult) };
+    } catch (err) {
+      return {
+        analyses: requests.map((req) =>
+          formatAnalysisResult({
+            engine: req.engine,
+            ...(req.label ? { label: req.label } : {}),
+            status: "failed",
+            error: `Post-commit analysis failed: ${err instanceof Error ? err.message : String(err)}`,
+          }),
+        ),
+      };
+    }
+  };
+}
+
+function composeAfterSave(
+  ...callbacks: readonly (Parameters<ModelAccess["edit"]>[5] | undefined)[]
+): Parameters<ModelAccess["edit"]>[5] {
+  const active = callbacks.filter((cb): cb is NonNullable<Parameters<ModelAccess["edit"]>[5]> => cb !== undefined);
+  if (active.length === 0) return undefined;
+  if (active.length === 1) return active[0];
+  return async (saved) => {
+    const merged: Record<string, unknown> = {};
+    for (const cb of active) {
+      Object.assign(merged, await cb(saved));
+    }
+    return merged;
+  };
 }
 
 /** Where a hosted product runs scripts, as bim_run_script says it. */
@@ -1570,6 +1834,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const renderRequests = got.output.kind === "branch_action" ? [] : (got.output.renders ?? []);
         const action = got.output.kind === "edits" && got.output.reviewActions === true;
         const exportRequests = action || got.output.kind === "branch_action" ? [] : (got.output.exports ?? []);
+        const analysisRequests = action || got.output.kind === "branch_action" ? [] : (got.output.analyses ?? []);
         const readOnly = got.output.kind === "edits" && got.output.steps === 0;
         const branchMeta = run.branchesAvailable
           ? {
@@ -1581,10 +1846,27 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const exportDestinationIssue = exportRequests.length ? helpers.exportDestinationIssue?.(args) : undefined;
         const plannedExports = !readOnly && exportRequests.length > 0 && got.output.kind !== "branch_action"
           ? scriptExportManifest(args, got.output.kind, run.slice.revision, exportRequests) : undefined;
+        const plannedAnalyses = !readOnly && analysisRequests.length > 0
+          ? {
+              dry_run: true,
+              requests: analysisRequests.map((req) => ({
+                engine: req.engine,
+                ...(req.label ? { label: req.label } : {}),
+                writeback: req.writeback === true,
+                ...(req.options ? { options: req.options } : {}),
+              })),
+            }
+          : undefined;
         let renderedImages: readonly ScriptRenderedImage[] = [];
         let renderNote: string | undefined;
         let exportedFiles: readonly ScriptExportedFile[] = [];
         let exportNote: string | undefined;
+        let analysisResults: readonly ScriptAnalysisResult[] = [];
+        let anyAnalysisWritebackSaved = false;
+        let analysisNote: string | undefined;
+        if (plannedAnalyses && !helpers.runAnalyses) {
+          analysisNote = "This host does not configure external simulation workers; queued analyses will be skipped after apply.";
+        }
         let cachedPreviewModel: ModelState | undefined;
         const previewModel = (): ModelState => {
           if (cachedPreviewModel) return cachedPreviewModel;
@@ -1636,6 +1918,55 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             exportNote = `File export failed: ${err instanceof Error ? err.message : String(err)}`;
           }
         }
+        if (readOnly && analysisRequests.length > 0) {
+          if (!helpers.runAnalyses) {
+            analysisResults = skippedAnalysisResults(analysisRequests, NO_ANALYSIS_RUNNER_WORDS);
+            analysisNote = NO_ANALYSIS_RUNNER_WORDS;
+          } else if (!effectiveModelId) {
+            analysisResults = analysisRequests.map((req) => ({
+              engine: req.engine,
+              ...(req.label ? { label: req.label } : {}),
+              status: "failed",
+              error: "Give model_id to run external analyses against a saved model.",
+            }));
+          } else {
+            try {
+              const rawResults = await helpers.runAnalyses({
+                extra,
+                projectId: args.project_id,
+                modelId: effectiveModelId,
+                model: run.head,
+                requests: analysisRequests,
+                dryRun: false,
+              });
+              const applied = await applyAnalysisWritebacks({
+                helpers,
+                server,
+                extra,
+                modelArgs: {
+                  project_id: args.project_id,
+                  model_id: effectiveModelId,
+                  ...(effectiveBranch !== undefined ? { branch: effectiveBranch } : {}),
+                },
+                model: run.head,
+                requests: analysisRequests,
+                results: rawResults,
+                requireGate: true,
+              });
+              analysisResults = applied.results;
+              anyAnalysisWritebackSaved = applied.anyWritebackSaved;
+            } catch (err) {
+              const message = `External analysis execution failed: ${err instanceof Error ? err.message : String(err)}`;
+              analysisNote = message;
+              analysisResults = analysisRequests.map((req) => ({
+                engine: req.engine,
+                ...(req.label ? { label: req.label } : {}),
+                status: "failed",
+                error: message,
+              }));
+            }
+          }
+        }
         const withImages = (payload: Record<string, unknown>): ToolResult => {
           const extraMeta: Record<string, unknown> = {
             ...(renderedImages.length > 0
@@ -1662,6 +1993,17 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               export_note: "No file was created during preview.",
             } : {}),
             ...(exportNote ? { export_note: exportNote } : {}),
+            ...(analysisResults.length > 0 ? { analyses: analysisResults.map(formatAnalysisResult) } : {}),
+            ...(plannedAnalyses ? {
+              analyses: plannedAnalyses.requests.map((r) => ({
+                engine: r.engine,
+                ...(r.label ? { label: r.label } : {}),
+                status: "queued",
+                writeback: r.writeback,
+              })),
+              analysis_manifest: { ...plannedAnalyses, status: payload.apply_with ? "pending_approval" : "not_ready" },
+            } : {}),
+            ...(analysisNote ? { analysis_note: analysisNote } : {}),
           };
           const full = { ...payload, ...extraMeta };
           if (renderedImages.length === 0) return json(full);
@@ -1687,17 +2029,24 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           if (renderedImages.length > 0) {
             parts.push(`Rendered ${renderedImages.length} image${renderedImages.length === 1 ? "" : "s"} (attached below).`);
           }
+          if (analysisResults.length > 0) {
+            const completed = analysisResults.filter((r) => r.status === "completed").length;
+            parts.push(
+              `Processed ${analysisResults.length} external analysis request${analysisResults.length === 1 ? "" : "s"} (${completed} completed)${anyAnalysisWritebackSaved ? " and wrote back verified results to the model" : ""}.`,
+            );
+          }
           const msg = action && got.output.exports?.length ? "The reviewed action has no model edits and excludes the requested file writes."
             :
             parts.length > 0
-              ? `${parts.join(" ")} The script made no edits, so there is nothing to apply.`
+              ? `${parts.join(" ")}${anyAnalysisWritebackSaved ? "" : " The script made no edits, so there is nothing to apply."}`
               : "The script made no edits, so there is nothing to apply. Its reports are in report.";
           const receipt = action ? actionReceipt(reviewInput(args, resolved.script.seed, values, run.slice, run.branch),
             got.output, got.hash, { ...got.change.summary, changedIds: got.change.changedIds }, "unattempted") : undefined;
-          return withImages({ status: "reported", kind: "edits", ...branchMeta, ...report, ...selectionEvidence, message: msg, ...idPart(sid, false), nothing_changed: true, ...(receipt ? { action_receipt: receipt } : {}), ms: run.result.ok ? run.result.ms : 0 });
+          return withImages({ status: "reported", kind: "edits", ...branchMeta, ...report, ...selectionEvidence, message: msg, ...idPart(sid, false), nothing_changed: !anyAnalysisWritebackSaved, ...(receipt ? { action_receipt: receipt } : {}), ms: run.result.ok ? run.result.ms : 0 });
         }
         const tier = got.change.tier;
-        const approval = plannedExports ? "ask_every_time" : tier.tier;
+        const hasAnalysisWriteback = analysisRequests.some((r) => r.writeback === true);
+        const approval = plannedExports || hasAnalysisWriteback ? "ask_every_time" : tier.tier;
         const effectiveSelection = pin?.element_ids ?? args.selection;
         const boundHash = pinnedOutputHash(got.hash, pin);
         const ran: KeptPreview = { projectId: args.project_id, modelId: effectiveModelId ?? null, ...(effectiveBranch !== undefined ? { branch: effectiveBranch } : {}), level: args.level ?? null, zone: args.zone ?? null, values, selection: effectiveSelection ?? null, ...(pin ? { selectionContext: pin } : {}), outputHash: boundHash, at: nowMs(helpers) };
@@ -1781,6 +2130,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(approval === "ask_every_time" ? { approval_reasons: [
               ...(tier.tier === "ask_every_time" ? tier.reasons : []),
               ...(plannedExports ? ["Saving the requested files requires approval of this exact output."] : []),
+              ...(hasAnalysisWriteback ? ["Running external simulation writeback requires approval of this exact output."] : []),
             ] } : {}),
             ...(!one ? { message: `It makes ${got.output.steps} steps; one result lands as one undo step of at most 500. Split the work into smaller runs.` } : {}),
             ...(exportDestinationIssue ? { message: exportDestinationIssue } : {}),
@@ -1873,7 +2223,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (args.output && args.action_receipt_id) return json({
           status: "refused", message: "Use the action receipt with the kept script preview, not outside output.", nothing_changed: true, ...unattempted,
         });
-        if (args.output) return await applyOutsideOutput(helpers, extra, validateBranchModelArgs(args), (proposal) => gate(helpers, server, extra, proposal));
+        if (args.output) return await applyOutsideOutput(helpers, server, extra, validateBranchModelArgs(args), (proposal) => gate(helpers, server, extra, proposal));
         if (!args.script) return json({ status: "refused", message: "Give script (bim_run_script's apply_with.args) or, from an outside client, output with provenance.", nothing_changed: true });
         const blocked = await machineWords(helpers, extra);
         if (blocked) return json({ status: "refused", message: blocked, nothing_changed: true });
@@ -2046,6 +2396,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           }
         }
         const exports = action ? [] : (got.output.exports ?? []);
+        const analyses = action ? [] : (got.output.analyses ?? []);
         const exportDestinationIssue = exports.length ? helpers.exportDestinationIssue?.(normArgs) : undefined;
         if (exportDestinationIssue) return json({ status: "refused", message: exportDestinationIssue, nothing_changed: true, ...unattempted });
         const previewHash = hashApprovalPreview({
@@ -2055,7 +2406,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const planReview = "after" in got.change ? helpers.reviewScriptPlan?.(run.head, got.change.after, got.change.changedIds) : undefined;
         const baseProposal = editsProposal(normArgs, got.output.label, got.change, {
           baseRevision: revision, previewHash, outputHash: args.output_hash,
-        }, exports, planReview, pin, args.output_hash);
+        }, exports, planReview, pin, args.output_hash, analyses);
         const declined = await gate(helpers, server, extra, receipt ? {
           ...baseProposal, reviewedActionReceipt: receipt.id, reasons: [
             ...(baseProposal.reasons ?? []), `Reviewed input receipt: ${receipt.id}.`,
@@ -2083,7 +2434,10 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           return model.revision === revision && model.modelId === run.head.modelId
             ? { ok: true, command }
             : { ok: false, ...(receipt ? { code: "stale_base" } : {}), message: `The target model or revision changed after the run read Rev ${revision}. Preview it again.` };
-        }, exportsAfterSave(helpers, extra, normArgs, run.head, exports, () => drawingEngine(helpers)));
+        }, composeAfterSave(
+          exportsAfterSave(helpers, extra, normArgs, run.head, exports, () => drawingEngine(helpers)),
+          analysesAfterSave(helpers, server, extra, normArgs, run.head, analyses),
+        ));
         return receipt ? withActionResult(result, receipt) : withRebasedField(result, rebasedFrom);
       } catch (err) {
         if (!sendingReviewedAction && (err instanceof ScriptToolRefusal || err instanceof ScriptOutputError)) {
@@ -2308,7 +2662,7 @@ type ApplyArgs = ModelArgs & { base_revision: number; output?: Record<string, un
  * hash, label, step and change counts must match the call (what the card
  * showed), it always asks the person, and it lands as one undo step.
  */
-async function applyOutsideOutput(helpers: ScriptToolHelpers, extra: unknown, args: ApplyArgs, ask: (proposal: ApprovalProposal) => Promise<ToolResult | null>): Promise<ToolResult> {
+async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer, extra: unknown, args: ApplyArgs, ask: (proposal: ApprovalProposal) => Promise<ToolResult | null>): Promise<ToolResult> {
   if (!args.provenance) return json({ status: "refused", message: "An output from an outside client needs provenance (script_hash, kit_version, client).", nothing_changed: true });
   if (args.approval !== "ask_every_time") return json({ status: "refused", message: "An outside client's output asks the person every time; call again with approval: ask_every_time.", nothing_changed: true });
   const output = parseScriptOutput(args.output);
@@ -2346,15 +2700,19 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, extra: unknown, ar
   const rebasedFrom = revision > args.base_revision ? args.base_revision : undefined;
   const previewHash = hashApprovalPreview({ kind: "outside-output", provenance: args.provenance, level: args.level ?? null, zone: args.zone ?? null });
   const exports = output.exports ?? [];
+  const analyses = output.analyses ?? [];
   const exportDestinationIssue = exports.length ? helpers.exportDestinationIssue?.(args) : undefined;
   if (exportDestinationIssue) return json({ status: "refused", message: exportDestinationIssue, nothing_changed: true });
   const plan = helpers.reviewScriptPlan?.(verdict.head, verdict.change.after, verdict.change.changedIds);
-  const declined = await ask({ ...editsProposal(args, output.label, verdict.change, { baseRevision: revision, previewHash, outputHash: args.output_hash }, exports, plan), tier: "ask_every_time" });
+  const declined = await ask({ ...editsProposal(args, output.label, verdict.change, { baseRevision: revision, previewHash, outputHash: args.output_hash }, exports, plan, undefined, undefined, analyses), tier: "ask_every_time" });
   if (declined) return declined;
   const editArgs = { ...args, base_revision: revision };
   const saved = await helpers.edit(SCRIPT_APPLY_TOOL, extra, editArgs, editArgs,
     (model) => (model.revision === revision && model.modelId === verdict.head.modelId ? { ok: true, command: batch } : { ok: false, message: `The target model or revision changed after the output was checked at Rev ${revision}.` }),
-    exportsAfterSave(helpers, extra, args, verdict.head, exports, () => drawingEngine(helpers)));
+    composeAfterSave(
+      exportsAfterSave(helpers, extra, args, verdict.head, exports, () => drawingEngine(helpers)),
+      analysesAfterSave(helpers, server, extra, args, verdict.head, analyses),
+    ));
   return withRebasedField(saved, rebasedFrom);
 }
 
@@ -2381,18 +2739,24 @@ function editsProposal(
   planReview: ApprovalProposal["planReview"],
   pin?: AssistantSelectionContext,
   boundHash?: string,
+  analyses: readonly ScriptAnalysisRequest[] = [],
 ): ApprovalProposal {
   const s = change.summary;
+  const hasAnalysisWriteback = analyses.some((a) => a.writeback === true);
   const reasons = [
     ...(pin ? [`Selection attached at Rev ${pin.revision} on ${pin.branch_id ?? "Main"} (${pin.element_ids.length} selected). This is the preview, not a saved change.`] : []),
     ...(change.tier.tier === "ask_every_time" ? change.tier.reasons : []),
+    ...(hasAnalysisWriteback ? [`Post-commit external analysis writeback (${analyses.filter((a) => a.writeback).map((a) => a.engine).join(", ")}) requires approval.`] : []),
   ];
+  const postSteps: string[] = [];
+  if (exports.length) postSteps.push(`export ${exports.length} file(s)`);
+  if (analyses.length) postSteps.push(`run ${analyses.length} external analysis${analyses.length === 1 ? "" : "es"}${hasAnalysisWriteback ? " with writeback" : ""}`);
   return {
     tool: SCRIPT_APPLY_TOOL,
     projectId: args.project_id,
     modelId: args.model_id,
-    summary: `land "${label}" in model ${args.model_id} as one undo step: ${s.creates} new, ${s.edits} changed, ${s.deletes} deleted${exports.length ? `, then export ${exports.length} file(s)` : ""}`,
-    tier: exports.length > 0 ? "ask_every_time" : change.tier.tier,
+    summary: `land "${label}" in model ${args.model_id} as one undo step: ${s.creates} new, ${s.edits} changed, ${s.deletes} deleted${postSteps.length ? `, then ${postSteps.join(" and ")}` : ""}`,
+    tier: exports.length > 0 || hasAnalysisWriteback ? "ask_every_time" : change.tier.tier,
     outputEvidence,
     ...(planReview ? { planReview } : {}),
     ...(exports.length > 0 ? { exportDetails: describeScriptExports(exports) } : {}),
@@ -2479,6 +2843,7 @@ function mismatch(args: { output_hash: string; label: string; steps: number; cha
     return { status: "refused", message: `${differs.join("; ")}; send apply_with.args unchanged${orLabel}.`, next: SEND_UNCHANGED };
   }
   if (args.approval === "session_allowed" && !got.output.reviewActions && (got.output.exports?.length ?? 0) > 0) return { status: "refused", message: "Saving the requested files requires approval of this exact output every time.", next: SEND_UNCHANGED };
+  if (args.approval === "session_allowed" && !got.output.reviewActions && (got.output.analyses?.some((a) => a.writeback === true) ?? false)) return { status: "refused", message: "Running external simulation writeback requires approval of this exact output every time.", next: SEND_UNCHANGED };
   if (args.approval === "session_allowed" && got.change.tier.tier !== "session_allowed") return { status: "refused", message: `approval differs from the preview's "ask_every_time": this result needs the person's approval each time (${got.change.tier.tier === "ask_every_time" ? got.change.tier.reasons.join(" ") : ""}); call again with approval: ask_every_time.`, next: SEND_UNCHANGED };
   return null;
 }

@@ -135,6 +135,8 @@ export const siteCommandSchemas = [
     /** Or pick two plan points: true north runs from `from` toward `to`. */
     from: vec2.optional(),
     to: vec2.optional(),
+    /** Optional human-readable Plan North label for sheets and orientation reports (pass null to clear). */
+    planNorthLabel: z.string().trim().max(80).nullable().optional(),
   }),
   z.object({
     type: z.literal("set_working_angle"),
@@ -253,18 +255,31 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
       case "set_true_north": {
         const picked = command.from || command.to;
         if (picked && command.angleDeg !== undefined) refuse("invalid_value", "Give an angle or two points, not both");
-        let deg: number;
+        let deg = before.trueNorthDeg;
         if (picked) {
           if (!command.from || !command.to) refuse("invalid_value", "Pick two points: where true north starts and the direction it points");
           const b = bearingDeg(command.from, command.to);
           if (b === null) refuse("invalid_value", "The two points are the same; pick a second point in the direction of true north");
           deg = b;
-        } else {
-          if (command.angleDeg === undefined) refuse("invalid_value", "Give the angle from plan north to true north, or pick two points");
+        } else if (command.angleDeg !== undefined) {
           deg = command.angleDeg;
+        } else if (command.planNorthLabel === undefined) {
+          refuse("invalid_value", "Give the angle from plan north to true north, pick two points, or set planNorthLabel");
         }
+        const nextLabel =
+          command.planNorthLabel === undefined
+            ? before.planNorthLabel
+            : command.planNorthLabel === null || command.planNorthLabel.trim() === ""
+              ? undefined
+              : command.planNorthLabel.trim();
         const turned = { basePoint: before.basePoint, basePointShared: before.basePointShared, trueNorthDeg: normalizeAngleDeg(deg) };
-        next = { ...before, ...turned, surveyPoint: surveyFollowsSite(before, turned) };
+        const { planNorthLabel: _oldLabel, ...restBefore } = before;
+        next = {
+          ...restBefore,
+          ...turned,
+          surveyPoint: surveyFollowsSite(before, turned),
+          ...(nextLabel !== undefined ? { planNorthLabel: nextLabel } : {}),
+        };
         break;
       }
       case "set_working_angle": {
@@ -421,6 +436,7 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
           basePointShared: before.basePointShared,
           trueNorthDeg: before.trueNorthDeg,
           surveyPoint: before.surveyPoint,
+          ...(before.planNorthLabel !== undefined ? { planNorthLabel: before.planNorthLabel } : {}),
           ...(before.workingAngleDeg !== undefined ? { workingAngleDeg: before.workingAngleDeg } : {}),
           ...(before.crs !== undefined ? { crs: before.crs } : {}),
           ...(nextLocation !== undefined ? { location: nextLocation } : {}),
@@ -435,6 +451,7 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
     if (!samePoint(next.basePoint, before.basePoint)) authored.push({ elementId: id, field: "basePoint", value: next.basePoint });
     if (!sameShared(next.basePointShared, before.basePointShared)) authored.push({ elementId: id, field: "basePointShared", value: next.basePointShared });
     if (next.trueNorthDeg !== before.trueNorthDeg) authored.push({ elementId: id, field: "trueNorthDeg", value: next.trueNorthDeg });
+    if ((next.planNorthLabel ?? null) !== (before.planNorthLabel ?? null)) authored.push({ elementId: id, field: "planNorthLabel", value: next.planNorthLabel ?? "" });
     if (!samePoint(next.surveyPoint, before.surveyPoint)) authored.push({ elementId: id, field: "surveyPoint", value: next.surveyPoint });
     if ((next.workingAngleDeg ?? 0) !== (before.workingAngleDeg ?? 0)) authored.push({ elementId: id, field: "workingAngleDeg", value: next.workingAngleDeg ?? 0 });
     const nextCrsJson = canonicalJson(next.crs ?? null);
@@ -464,9 +481,10 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
       existing?.kind === "site"
         ? { ...existing, basePoint: next.basePoint, basePointShared: next.basePointShared, trueNorthDeg: next.trueNorthDeg, surveyPoint: next.surveyPoint }
         : { ...DEFAULT_SITE, basePoint: next.basePoint, basePointShared: next.basePointShared, trueNorthDeg: next.trueNorthDeg, surveyPoint: next.surveyPoint, id, version: 0, authoredRev: {}, partition: GLOBAL_PARTITION };
-    const { workingAngleDeg: _w, crs: _crs, location: _l, climate: _c, designConditions: _d, ...restSite } = siteBase;
+    const { planNorthLabel: _pnl, workingAngleDeg: _w, crs: _crs, location: _l, climate: _c, designConditions: _d, ...restSite } = siteBase;
     const site: SiteElement = {
       ...restSite,
+      ...(next.planNorthLabel !== undefined ? { planNorthLabel: next.planNorthLabel } : {}),
       ...(next.workingAngleDeg !== undefined ? { workingAngleDeg: next.workingAngleDeg } : {}),
       ...(next.crs !== undefined ? { crs: next.crs } : {}),
       ...(next.location !== undefined ? { location: next.location } : {}),

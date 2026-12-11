@@ -5,10 +5,12 @@ import { draftElements } from "../store";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import { finish, guard, refuse, type ExecuteResult, type IntentPredicate } from "../command-core";
+import { peerReads } from "../elements/feature";
+import { LINKS_DESIGN_FEATURE } from "../services/types";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
 import type { MemberCandidate, TradeAdapter } from "./adapter";
 import { linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf } from "./model";
-import { CONDUCTOR_MATERIALS, type ElectricalLinkDesign, type ServiceEnd, type ServiceLink, type ServiceRole } from "./types";
+import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceTrade, type ElectricalLinkDesign, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
 
 /**
  * How a source's numbered positions are chosen (v1), per link trade: the free
@@ -90,6 +92,14 @@ export const serviceLinkCommandSchemas = [
     members: z.array(memberSchema).max(200),
     description: z.string().trim().max(120).optional(),
     electrical: electricalSchema.optional(),
+    /** Optional custom service adapter id gated by `links:design`. */
+    adapter: z.string().trim().min(1).max(40).optional(),
+    /** Optional explicit link role (`branch`, `trunk`, or open adapter role such as `control_signal` / `loop_feed`). */
+    role: z.string().trim().min(1).max(40).optional(),
+    /** Optional explicit output connector/port id on the source part. */
+    sourcePort: z.string().trim().min(1).max(40).optional(),
+    /** Optional adapter-keyed logical/control design payload (`design[adapter]`), gated by `links:design`. */
+    design: z.record(z.string().trim().min(1).max(40), z.record(z.string().max(64), z.unknown())).optional(),
   }),
   z.object({
     type: z.literal("edit_service_link"),
@@ -99,6 +109,8 @@ export const serviceLinkCommandSchemas = [
     positions: positionsSchema.optional(),
     description: z.string().trim().max(120).optional(),
     electrical: electricalEditSchema.optional(),
+    sourcePort: z.string().trim().min(1).max(40).optional(),
+    design: z.record(z.string().trim().min(1).max(40), z.record(z.string().max(64), z.unknown())).optional(),
   }),
   z.object({
     type: z.literal("add_link_members"),
@@ -305,14 +317,57 @@ function linkIntent(link: ServiceLink): () => IntentPredicate[] {
 
 type CreateLinkCommand = Extract<ServiceLinkCommand, { type: "create_service_link" }>;
 
+function newLogicalLink(
+  reader: TrackedReader,
+  command: CreateLinkCommand,
+): { readonly link: ServiceLink; readonly sourcePart: PartInstance; readonly members: readonly MemberCandidate[] } {
+  if (!peerReads(LINKS_DESIGN_FEATURE)) {
+    refuse("invalid_value", "Logical service links with custom adapter/design can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+  const linkId = asElementId(command.linkId);
+  if (reader.find(linkId)) refuse("already_exists", `${command.linkId} already exists; choose a new id`, [linkId]);
+  const sourcePart = requirePart(reader, command.sourceId, "What a link is fed from");
+  const adapterId = command.adapter!;
+  const trade: ServiceTrade = isKnownServiceTrade(adapterId) ? adapterId : SERVICE_TRADES[2];
+  const role = (command.role ?? "branch") as ServiceRole;
+  const sourcePort = command.sourcePort ?? "out";
+  const members: MemberCandidate[] = command.members.map((m) => {
+    const part = requirePart(reader, m.elementId, "A link member");
+    const connector = m.connector ?? "in";
+    return { part, connector };
+  });
+  const link: ServiceLink = {
+    id: linkId,
+    kind: "service_link",
+    version: 0,
+    authoredRev: {},
+    partition: GLOBAL_PARTITION,
+    trade,
+    adapter: adapterId,
+    role,
+    source: { elementId: sourcePart.id, port: sourcePort, positions: command.positions ? [...command.positions] : [] },
+    members: members.map((m): ServiceEnd => ({ elementId: m.part.id, connector: m.connector })),
+    description: command.description ?? "",
+    ...(command.design ? { design: command.design } : {}),
+  };
+  return { link, sourcePart, members };
+}
+
 /** The link `create_service_link` makes, checked as the command checks it, with what it is fed from and what it serves. Refuses as the command does. */
-function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly link: ServiceLink; readonly ctx: SourceContext; readonly members: readonly MemberCandidate[] } {
+function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly link: ServiceLink; readonly ctx?: SourceContext; readonly sourcePart: PartInstance; readonly members: readonly MemberCandidate[] } {
+  if (command.adapter) {
+    const part = requirePart(reader, command.sourceId, "What a link is fed from");
+    const found = sourceTradeOf(reader.model.elements, part);
+    if (!found || found.adapter.trade !== command.adapter) {
+      return newLogicalLink(reader, command);
+    }
+  }
   const model = reader.model;
   const linkId = asElementId(command.linkId);
   if (reader.find(linkId)) refuse("already_exists", `${command.linkId} already exists; choose a new id`, [linkId]);
   const ctx = sourceContext(reader, command.sourceId);
   const members = resolveMembers(reader, ctx.adapter, command.members, command.linkId);
-  const role = roleOf(model.elements, ctx.adapter, members, "branch");
+  const role = (command.role ?? roleOf(model.elements, ctx.adapter, members, "branch")) as ServiceRole;
   const positions = choosePositions(reader, ctx, command.positions, members, role, command.linkId);
   checkMembers(reader, ctx, positions, members, role);
   const defaults = ctx.adapter.defaultDesign?.(model.elements, members, role, positions) ?? {};
@@ -324,13 +379,15 @@ function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly 
     authoredRev: {},
     partition: GLOBAL_PARTITION,
     trade: ctx.adapter.trade,
+    ...(command.adapter ? { adapter: command.adapter } : {}),
     role,
-    source: { elementId: ctx.part.id, port: ctx.info.port, positions },
+    source: { elementId: ctx.part.id, port: command.sourcePort ?? ctx.info.port, positions },
     members: members.map((m): ServiceEnd => ({ elementId: m.part.id, connector: m.connector })),
     description: command.description ?? "",
     ...(electrical ? { electrical } : {}),
+    ...(command.design ? { design: command.design } : {}),
   };
-  return { link, ctx, members };
+  return { link, ctx, sourcePart: ctx.part, members };
 }
 
 /**
@@ -351,24 +408,66 @@ export function plannedServiceLink(elements: Readonly<Record<string, BimElement>
 
 function createLink(model: ModelState, command: CreateLinkCommand): ExecuteResult {
   const reader = new TrackedReader(model);
-  const { link, ctx, members } = newLink(reader, command);
+  const { link, sourcePart, members } = newLink(reader, command);
   const linkId = link.id;
   const working = draftElements(model.elements);
   working[linkId] = link;
-  working[ctx.part.id] = withFeeds(ctx.part, linkId, true);
+  working[sourcePart.id] = withFeeds(sourcePart, linkId, true);
   for (const m of members) {
     const current = working[m.part.id];
     if (current?.kind === "part") working[m.part.id] = withServed(current, m.connector, linkId);
   }
-  return finish(reader, working, [linkId, ctx.part.id, ...members.map((m) => m.part.id)], [{ elementId: linkId, field: "service", value: serviceFingerprint(link) }], linkIntent(link));
+  return finish(reader, working, [linkId, sourcePart.id, ...members.map((m) => m.part.id)], [{ elementId: linkId, field: "service", value: serviceFingerprint(link) }], linkIntent(link));
 }
 
 function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type: "edit_service_link" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const link = requireLink(reader, command.linkId);
   const moving = command.sourceId !== undefined && command.sourceId !== link.source.elementId;
-  if (command.sourceId === undefined && command.positions === undefined && command.description === undefined && command.electrical === undefined) {
+  if (
+    command.sourceId === undefined &&
+    command.positions === undefined &&
+    command.description === undefined &&
+    command.electrical === undefined &&
+    command.sourcePort === undefined &&
+    command.design === undefined
+  ) {
     refuse("invalid_value", "Nothing to change: give a new source, positions, description or design value");
+  }
+  const linkAdapter = link.adapter ?? link.trade;
+  if (link.adapter !== undefined) {
+    const existingSource = requirePart(reader, link.source.elementId, "What a link is fed from");
+    const found = sourceTradeOf(reader.model.elements, existingSource);
+    if (!found || found.adapter.trade !== linkAdapter) {
+      if (!peerReads(LINKS_DESIGN_FEATURE)) {
+        refuse("invalid_value", "Logical service links can't be updated yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+      }
+      const nextSource = requirePart(reader, command.sourceId ?? link.source.elementId, "What a link is fed from");
+      const nextDesign = command.design ? { ...(link.design ?? {}), ...command.design } : link.design;
+      const next: ServiceLink = {
+        ...link,
+        source: {
+          elementId: nextSource.id,
+          port: command.sourcePort ?? link.source.port,
+          positions: command.positions ? [...command.positions] : [...link.source.positions],
+        },
+        ...(command.description !== undefined ? { description: command.description } : {}),
+        ...(nextDesign ? { design: nextDesign } : {}),
+      };
+      const working = draftElements(model.elements);
+      working[link.id] = next;
+      const touched: ElementId[] = [link.id];
+      if (moving) {
+        const old = reader.get(link.source.elementId);
+        if (old.kind === "part") {
+          working[old.id] = withFeeds(old, link.id, false);
+          touched.push(old.id);
+        }
+        working[nextSource.id] = withFeeds(nextSource, link.id, true);
+        touched.push(nextSource.id);
+      }
+      return finish(reader, working, touched, [{ elementId: link.id, field: "service", value: serviceFingerprint(next) }], linkIntent(next));
+    }
   }
   const ctx = sourceContext(reader, command.sourceId ?? link.source.elementId);
   if (ctx.adapter.trade !== link.trade) refuse("invalid_value", `${ctx.info.name} is ${ctx.adapter.trade}; this link is ${link.trade}`, [ctx.part.id]);
@@ -381,12 +480,14 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
   const positions = repositions ? choosePositions(reader, ctx, command.positions, members, link.role, link.id) : [...link.source.positions];
   if (repositions) checkMembers(reader, ctx, positions, members, link.role);
   const electrical = command.electrical ? mergeElectrical(link.electrical, command.electrical) : link.electrical;
+  const nextDesign = command.design ? { ...(link.design ?? {}), ...command.design } : link.design;
   const { electrical: _old, ...rest } = link;
   const next: ServiceLink = {
     ...rest,
-    source: { elementId: ctx.part.id, port: ctx.info.port, positions },
+    source: { elementId: ctx.part.id, port: command.sourcePort ?? ctx.info.port, positions },
     ...(command.description !== undefined ? { description: command.description } : {}),
     ...(electrical ? { electrical } : {}),
+    ...(nextDesign ? { design: nextDesign } : {}),
   };
   const working = draftElements(model.elements);
   working[link.id] = next;

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { GitMerge, Hand, RefreshCw } from 'lucide-react'
-import { disciplineLabel } from '@permitzip/bim-kernel'
+import { MODEL_SETTINGS_DISCIPLINE, disciplineLabel } from '@permitzip/bim-kernel'
 import type { LandedPart, MergePreview, WaitingPart } from '@permitzip/bim-sync'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
@@ -213,14 +213,20 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
             <ul className="divide-y" aria-label="Parts">
               {load.preview.parts.map((p) => {
                 const view = proposal?.parts.find((v) => v.discipline === p.discipline && v.elementCount === p.elementIds.length)
+                const isSettings = p.discipline === MODEL_SETTINGS_DISCIPLINE
+                const changedSettingKeys = isSettings ? (load.preview.settingsChange?.changedKeys ?? []) : []
                 return (
                   <li key={`${p.discipline}-${p.responsibilityIds.join(',')}`} className="flex flex-wrap items-center gap-2 py-1.5" data-testid="propose-merge-part">
                     <span className="text-sm font-medium">{labelOf(p.discipline)}</span>
                     <span className="text-xs text-muted-foreground">
-                      {p.elementIds.length} {p.elementIds.length === 1 ? 'change' : 'changes'}
+                      {isSettings
+                        ? changedSettingKeys.length > 0
+                          ? `${changedSettingKeys.length} ${changedSettingKeys.length === 1 ? 'setting' : 'settings'} (${changedSettingKeys.join(', ')})`
+                          : 'Model settings'
+                        : `${p.elementIds.length} ${p.elementIds.length === 1 ? 'change' : 'changes'}`}
                     </span>
                     {view ? <Badge variant={view.waiting === null ? 'secondary' : 'outline'}>{view.waiting === null ? 'Approved' : view.waiting}</Badge> : null}
-                    {p.approvers.length === 0 ? (
+                    {p.approvers.length === 0 && !isSettings ? (
                       sentTo[p.discipline] ? (
                         <span className="text-xs" data-testid="propose-merge-take-sent">
                           Request sent to {sentTo[p.discipline]}
@@ -249,7 +255,7 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
                 <AlertDescription>
                   <ul className="list-disc pl-4">
                     {result.landed.map((l) => (
-                      <li key={`${l.discipline}-${l.revision}`}>
+                      <li key={`${l.discipline}-${l.deltaDigest}-${l.revision}`}>
                         {labelOf(l.discipline)} landed as version {l.revision}.
                       </li>
                     ))}

@@ -24,3 +24,8 @@ export * from "./scalar-heatmap";
 export * from "./scene-lighting";
 export * from "./vector-underlays";
 export * from "./device-profile";
+export * from "./pbr-textures";
+export * from "./visual-assets";
+export * from "./ies-cookie";
+export * from "./render-backend";
+export * from "./game-walk";

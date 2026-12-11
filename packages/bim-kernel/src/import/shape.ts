@@ -78,13 +78,14 @@ export interface StraightSweep {
 export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
   const [only, ...rest] = geometry.extrusions;
   if (!only || rest.length > 0 || geometry.unread) return null;
-  const centre = only.circle?.centre ?? centroid3(only.base);
-  const end = { x: centre.x + only.along.x, y: centre.y + only.along.y, z: centre.z + only.along.z };
   if (len(only.along) < 1) return null;
-  if (only.circle) return { start: centre, end, section: { shape: "round", diameter: only.circle.radius * 2 }, upright: true };
-  if (!only.rectangle) return null;
+  const sweep = (centre: ImportPoint) => ({ start: centre, end: { x: centre.x + only.along.x, y: centre.y + only.along.y, z: centre.z + only.along.z } });
+  if (only.circle) return { ...sweep(only.circle.centre), section: { shape: "round", diameter: only.circle.radius * 2 }, upright: true };
+  // A rectangle profile, or an outline that is one (a closed polyline, or the section of a brep read as a prism).
+  const corners = only.rectangle ? only.base : rectangleCorners(only.base);
+  if (!corners) return null;
   // Width across in plan, height up: the profile side closer to vertical is the height.
-  const [a, b, c] = only.base;
+  const [a, b, c] = corners;
   if (!a || !b || !c) return null;
   const side1 = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
   const side1Up = Math.abs(side1.z) / Math.max(len(side1), 1e-9);
@@ -93,7 +94,36 @@ export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
   const [width, height] = side1Up > 0.5 ? [l2, l1] : [l1, l2];
   // Within about half a degree of up (or of level, for the side across).
   const upright = side1Up > 0.99996 || side1Up < 0.009;
-  return { start: centre, end, section: { shape: "rect", width, height }, upright };
+  return { ...sweep(centroid3(corners)), section: { shape: "rect", width, height }, upright };
+}
+
+/**
+ * An outline's four corners when it is a rectangle, else null: repeated points (a closed polyline's last) and points
+ * on a straight edge dropped (within 0.5 mm), then four corners, square at the second, the fourth where the other
+ * three put it (within 0.5 mm), so opposite sides are equal and the four lie in one plane.
+ */
+function rectangleCorners(outline: readonly ImportPoint[]): readonly ImportPoint[] | null {
+  const pts = [...outline];
+  const sub = (p: ImportPoint, q: ImportPoint): ImportPoint => ({ x: p.x - q.x, y: p.y - q.y, z: p.z - q.z });
+  for (let i = 0; pts.length > 4 && i < pts.length; ) {
+    const p = pts[i] as ImportPoint;
+    const prev = pts[(i + pts.length - 1) % pts.length] as ImportPoint;
+    const next = pts[(i + 1) % pts.length] as ImportPoint;
+    const edge = sub(next, prev);
+    const l = len(edge);
+    const t = l < 1e-9 ? 0 : Math.max(0, Math.min(1, (sub(p, prev).x * edge.x + sub(p, prev).y * edge.y + sub(p, prev).z * edge.z) / (l * l)));
+    const off = len(sub(p, { x: prev.x + edge.x * t, y: prev.y + edge.y * t, z: prev.z + edge.z * t }));
+    if (len(sub(p, prev)) <= SAME_LENGTH_MM || off <= SAME_LENGTH_MM) {
+      pts.splice(i, 1);
+      i = 0;
+    } else i += 1;
+  }
+  const [a, b, c, d] = pts;
+  if (pts.length !== 4 || !a || !b || !c || !d) return null;
+  const ab = sub(a, b);
+  const cb = sub(c, b);
+  if (len(ab) < 1 || len(cb) < 1 || Math.abs(ab.x * cb.x + ab.y * cb.y + ab.z * cb.z) / (len(ab) * len(cb)) > SQUARE_COS) return null;
+  return len(sub(d, { x: a.x + cb.x, y: a.y + cb.y, z: a.z + cb.z })) <= SAME_LENGTH_MM ? pts : null;
 }
 
 export interface PlanAxis {
@@ -287,4 +317,72 @@ function dedupe(points: readonly Vec2[]): Vec2[] {
 /** Round a plan point to 0.1 mm, as kernel commands do (never `-0`). */
 export function roundPlan(p: Vec2): Vec2 {
   return { x: Math.round(p.x * 10) / 10 + 0, y: Math.round(p.y * 10) / 10 + 0 };
+}
+/** Pieces of a wall count as on one line, of one thickness and of one height, to this, mm. */
+const PIECE_RUN_MM = 0.5;
+
+export interface PieceRun {
+  /** The line through the pieces' middle, from the first piece's outer end to the last's. */
+  readonly start: Vec2;
+  readonly end: Vec2;
+  readonly thickness: number;
+  /** Bottom and top heights, mm. */
+  readonly bottom: number;
+  readonly top: number;
+  /** The gaps between the pieces, each as its two ends' distances from `start`, mm, in order. */
+  readonly gaps: readonly (readonly [number, number])[];
+}
+
+/**
+ * The solid as two or more upright rectangular pieces on one line, of one thickness and one height, with a gap
+ * between each piece and the next, or null. Some exporters write a wall with doors this way: a piece on each side
+ * of each door and a full-height gap where the door goes. The line is the longest piece's (a short stub beside a
+ * door can be shorter than it is thick); every piece's sides must lie on the longest one's.
+ */
+export function pieceRun(geometry: ImportGeometry): PieceRun | null {
+  if (geometry.unread || geometry.extrusions.length < 2) return null;
+  const pieces: { prism: VerticalPrism; corners: Vec2[]; axis: PlanAxis }[] = [];
+  for (const e of geometry.extrusions) {
+    const prism = prismOf(e);
+    const corners = prism ? withoutPointsOnEdges(prism.outline) : null;
+    const axis = corners ? rectangleAxis(corners) : null;
+    if (!prism || !corners || !axis) return null;
+    pieces.push({ prism, corners, axis });
+  }
+  const length = (a: PlanAxis): number => Math.hypot(a.end.x - a.start.x, a.end.y - a.start.y);
+  const longest = pieces.reduce((a, b) => (length(b.axis) > length(a.axis) ? b : a));
+  const l = length(longest.axis);
+  if (!(l > 0)) return null;
+  const ux = (longest.axis.end.x - longest.axis.start.x) / l;
+  const uy = (longest.axis.end.y - longest.axis.start.y) / l;
+  const o = longest.axis.start;
+  const along = (q: Vec2): number => (q.x - o.x) * ux + (q.y - o.y) * uy;
+  const across = (q: Vec2): number => -(q.x - o.x) * uy + (q.y - o.y) * ux;
+  const half = longest.axis.thickness / 2;
+  const spans: [number, number][] = [];
+  for (const { prism, corners } of pieces) {
+    if (Math.abs(prism.bottom - longest.prism.bottom) > PIECE_RUN_MM || Math.abs(prism.top - longest.prism.top) > PIECE_RUN_MM) return null;
+    const side = corners.map(across);
+    if (Math.abs(Math.min(...side) + half) > PIECE_RUN_MM || Math.abs(Math.max(...side) - half) > PIECE_RUN_MM) return null;
+    const ts = corners.map(along);
+    spans.push([Math.min(...ts), Math.max(...ts)]);
+  }
+  spans.sort((p, q) => p[0] - q[0]);
+  const t0 = (spans[0] as [number, number])[0];
+  const gaps: [number, number][] = [];
+  for (let i = 1; i < spans.length; i++) {
+    const g0 = (spans[i - 1] as [number, number])[1];
+    const g1 = (spans[i] as [number, number])[0];
+    if (g1 - g0 < PIECE_RUN_MM) return null;
+    gaps.push([g0 - t0, g1 - t0]);
+  }
+  const t1 = (spans[spans.length - 1] as [number, number])[1];
+  return {
+    start: { x: o.x + ux * t0, y: o.y + uy * t0 },
+    end: { x: o.x + ux * t1, y: o.y + uy * t1 },
+    thickness: longest.axis.thickness,
+    bottom: longest.prism.bottom,
+    top: longest.prism.top,
+    gaps,
+  };
 }

@@ -5,6 +5,7 @@ import {
   insulationLabel,
   len3,
   lengthText,
+  MARK_MAX_LENGTH,
   runInsulationSchema,
   runNeighbours,
   sameInsulation,
@@ -13,6 +14,7 @@ import {
   sub3,
   unitSystemOf,
   type Command,
+  type DiagramHints,
   type DuctMaterial,
   type LinerSurface,
   type MepSystem,
@@ -557,6 +559,7 @@ export interface BuildingEnvelopeScheduleResult {
   readonly totalUaBtuhPerF: number;
   readonly assemblies: readonly Record<string, unknown>[];
   readonly byOrientation: readonly Record<string, unknown>[];
+  readonly surfaces?: readonly Record<string, unknown>[];
   readonly spaceAssumptions: readonly Record<string, unknown>[];
   readonly simulationBasis: Record<string, unknown> | null;
   readonly totals: Record<string, unknown> | null;
@@ -584,6 +587,77 @@ export interface SpaceThermalLoadsSpec {
 export interface SpaceThermalLoadsResult {
   readonly spaceIds: readonly string[];
   readonly updated: Readonly<Record<string, number | null>>;
+}
+
+export type MechanicalLinkMemberRef =
+  | string
+  | PlacedPart
+  | { readonly elementId: string; readonly connector?: string }
+  | { readonly part: PlacedPart; readonly connector?: string };
+
+export interface MechanicalLinkDesignSpec {
+  readonly kind?: "flow" | "return" | "bypass" | "control" | "signal";
+  readonly service?: string;
+  readonly label?: string;
+  readonly pipeSize?: string;
+  readonly ductSize?: string;
+  readonly flowGpm?: number;
+  readonly gpm?: number;
+  readonly flowCfm?: number;
+  readonly cfm?: number;
+  readonly dashed?: boolean;
+  readonly [key: string]: unknown;
+}
+
+export interface LinkMechanicalSystemsSpec {
+  /** Upstream source equipment id or `PlacedPart` (e.g. DOAS, Chiller, Boiler, BMS Controller). */
+  readonly sourceId: string | PlacedPart;
+  /** Optional output connector/port id on the source equipment (e.g. `"supply"`, `"chw_out"`, `"control_out"`). */
+  readonly sourcePort?: string;
+  /** Downstream equipment members (ids, `PlacedPart` handles, or `{ elementId/part, connector? }`). */
+  readonly members: readonly MechanicalLinkMemberRef[];
+  /** Optional explicit link role (defaults to `"branch"`; `"feeder"` is valid for single-member feeds). */
+  readonly role?: string;
+  /** Optional human-readable link description (max 120 chars). */
+  readonly description?: string;
+  /** Optional mechanical logical/control design payload (flat fields stored under `design.mechanical`, or adapter-keyed record). */
+  readonly design?: MechanicalLinkDesignSpec | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  /** Optional deterministic link id (defaults to `ctx.id("mlink")`). */
+  readonly id?: string;
+}
+
+export interface LinkMechanicalSystemsResult {
+  readonly linkId: string;
+  readonly adapter: "mechanical";
+  readonly sourceId: string;
+  readonly sourcePort?: string;
+  readonly role?: string;
+  readonly members: readonly { readonly elementId: string; readonly connector?: string }[];
+}
+
+export type MechanicalSchematicViewKind = "hydronic_schematic" | "hvac_system_schematic";
+
+export interface CreateMechanicalSchematicViewSpec {
+  /** Live mechanical diagram kind (`"hydronic_schematic"` or `"hvac_system_schematic"`). */
+  readonly kind: MechanicalSchematicViewKind;
+  /** Optional human-readable view name (defaults to `"Hydronic Schematic"` or `"HVAC System Schematic"`). */
+  readonly name?: string;
+  /** Optional deterministic view id (defaults to `ctx.id("mview")`). */
+  readonly id?: string;
+  /** Draw composable internal part sections cutaway inside equipment blocks (default `true`). */
+  readonly showInternalSections?: boolean;
+  /** Draw logical control and signal interlock links alongside flow paths (default `true`). */
+  readonly showControls?: boolean;
+  /** Optional subsystem scope filter (e.g. system id, equipment mark, or subsystem tag; max 40 chars). */
+  readonly systemScope?: string;
+  /** Optional additional diagram hints (`compact`, `maxWidthMm`, `phaseScope`, etc.). */
+  readonly hints?: Partial<DiagramHints>;
+}
+
+export interface CreateMechanicalSchematicViewResult {
+  readonly viewId: string;
+  readonly name: string;
+  readonly kind: MechanicalSchematicViewKind;
 }
 
 export const mechanical = {
@@ -1511,7 +1585,7 @@ export const mechanical = {
             service: "heat_gain",
             basis: "calc",
             source,
-            mark: `TH-${num}`.slice(0, 40),
+            mark: `TH-${num}`.slice(0, MARK_MAX_LENGTH),
             note,
             values,
           });
@@ -1567,6 +1641,7 @@ export const mechanical = {
         totalUaBtuhPerF: 0,
         assemblies: [],
         byOrientation: [],
+        surfaces: [],
         spaceAssumptions: [],
         simulationBasis: null,
         totals: null,
@@ -1589,6 +1664,7 @@ export const mechanical = {
       totalUaBtuhPerF: val("total_ua_btuh_per_f"),
       assemblies: Array.isArray(detailRec?.assemblies) ? (detailRec.assemblies as Record<string, unknown>[]) : [],
       byOrientation: Array.isArray(detailRec?.byOrientation) ? (detailRec.byOrientation as Record<string, unknown>[]) : [],
+      surfaces: Array.isArray(detailRec?.surfaces) ? (detailRec.surfaces as Record<string, unknown>[]) : [],
       spaceAssumptions: Array.isArray(detailRec?.spaceAssumptions) ? (detailRec.spaceAssumptions as Record<string, unknown>[]) : [],
       simulationBasis: asRecord(detailRec?.simulationBasis),
       totals: asRecord(detailRec?.totals),
@@ -1671,5 +1747,135 @@ export const mechanical = {
     });
 
     return { spaceIds: ids, updated: values };
+  },
+
+  /**
+   * Queues a logical or control mechanical `create_service_link` (`adapter: "mechanical"`)
+   * connecting upstream source equipment (DOAS, Chiller, Boiler, BMS Controller) to
+   * downstream equipment (AHU coils, VAV reheat, terminal units) in one line.
+   */
+  linkSystems(ctx: ScriptContext, spec: LinkMechanicalSystemsSpec): LinkMechanicalSystemsResult {
+    const rawSourceId = typeof spec.sourceId === "string" ? spec.sourceId : spec.sourceId.id;
+    const sourceId = rawSourceId.trim();
+    if (!sourceId) {
+      throw new ScriptRunError("mechanical.linkSystems requires a non-empty `sourceId`.");
+    }
+    if (!Array.isArray(spec.members) || spec.members.length === 0) {
+      throw new ScriptRunError("mechanical.linkSystems requires at least one downstream member in `members`.");
+    }
+
+    const members = spec.members.map((entry, idx): { readonly elementId: string; readonly connector?: string } => {
+      if (typeof entry === "string") {
+        const id = entry.trim();
+        if (!id) throw new ScriptRunError(`mechanical.linkSystems: members[${idx}] must be a non-empty element id.`);
+        return { elementId: id };
+      }
+      if ("connector" in entry && typeof entry.connector === "function") {
+        return { elementId: entry.id };
+      }
+      if ("part" in entry) {
+        const connector = entry.connector?.trim();
+        return {
+          elementId: entry.part.id,
+          ...(connector ? { connector } : {}),
+        };
+      }
+      const elementId = entry.elementId.trim();
+      if (!elementId) throw new ScriptRunError(`mechanical.linkSystems: members[${idx}].elementId must be non-empty.`);
+      const connector = entry.connector?.trim();
+      return {
+        elementId,
+        ...(connector ? { connector } : {}),
+      };
+    });
+
+    const sourcePort = spec.sourcePort?.trim() || undefined;
+    const role = spec.role?.trim() || undefined;
+    const description = spec.description?.trim().slice(0, 120) || undefined;
+    const linkId = spec.id?.trim() || ctx.id("mlink");
+
+    let design: Record<string, Record<string, unknown>> | undefined;
+    if (spec.design) {
+      const raw = spec.design as Record<string, unknown>;
+      const mechSub = asRecord(raw.mechanical);
+      if (mechSub !== null) {
+        const out: Record<string, Record<string, unknown>> = {};
+        for (const [k, v] of Object.entries(raw)) {
+          const rec = asRecord(v);
+          if (rec !== null) out[k] = { ...rec };
+        }
+        if (Object.keys(out).length > 0) design = out;
+      } else if (Object.keys(raw).length > 0) {
+        design = { mechanical: { ...raw } };
+      }
+    }
+
+    ctx.edit({
+      type: "create_service_link",
+      linkId,
+      adapter: "mechanical",
+      sourceId,
+      ...(sourcePort ? { sourcePort } : {}),
+      members,
+      ...(role ? { role } : {}),
+      ...(description ? { description } : {}),
+      ...(design ? { design } : {}),
+    });
+
+    return {
+      linkId,
+      adapter: "mechanical",
+      sourceId,
+      ...(sourcePort ? { sourcePort } : {}),
+      ...(role ? { role } : {}),
+      members,
+    };
+  },
+
+  /**
+   * Creates a live composable mechanical schematic view (`"hydronic_schematic"` or
+   * `"hvac_system_schematic"`) via `create_view` with optional `showInternalSections`,
+   * `showControls`, and `systemScope` diagram hints.
+   */
+  createSchematicView(ctx: ScriptContext, spec: CreateMechanicalSchematicViewSpec): CreateMechanicalSchematicViewResult {
+    if (spec.kind !== "hydronic_schematic" && spec.kind !== "hvac_system_schematic") {
+      throw new ScriptRunError(
+        `mechanical.createSchematicView: kind must be "hydronic_schematic" or "hvac_system_schematic" (got "${String(spec.kind)}").`,
+      );
+    }
+    const defaultName = spec.kind === "hydronic_schematic" ? "Hydronic Schematic" : "HVAC System Schematic";
+    const name = spec.name?.trim() || defaultName;
+    const viewId = spec.id?.trim() || ctx.id("mview");
+    const systemScope = spec.systemScope?.trim();
+    if (systemScope !== undefined && systemScope.length > 40) {
+      throw new ScriptRunError(`mechanical.createSchematicView: systemScope must be at most 40 characters (got ${systemScope.length}).`);
+    }
+
+    const hints: DiagramHints = {
+      ...(spec.hints ?? {}),
+      ...(spec.showInternalSections !== undefined ? { showInternalSections: spec.showInternalSections } : {}),
+      ...(spec.showControls !== undefined ? { showControls: spec.showControls } : {}),
+      ...(systemScope ? { systemScope } : {}),
+    };
+
+    ctx.edit({
+      type: "create_view",
+      viewId,
+      name,
+      viewType: "detail",
+      props: {
+        discipline: "mechanical",
+        diagram: {
+          kind: spec.kind,
+          ...(Object.keys(hints).length > 0 ? { hints } : {}),
+        },
+      },
+    });
+
+    return {
+      viewId,
+      name,
+      kind: spec.kind,
+    };
   },
 };

@@ -27,6 +27,7 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
+import { runReachability, type ReachableFromOptions, type RunReachability } from "./kit-reachability";
 import { onWorking } from "./working";
 
 /**
@@ -229,6 +230,17 @@ const ROUTE_OPTIONS = knownOptionKeys<RouteSpec>({
 });
 
 export const routes = {
+  /**
+   * Every part, segment and fitting reachable from `seeds`, and the segments
+   * and fittings (of `system`, when given) none of them reaches. The walk
+   * follows `part.links`, `run_fitting.ports[].link`, `run_fitting.host` and
+   * `run_segment.links` / `branches` both ways, so equipment joined to a run
+   * through a fitting port counts as connected. Reads: `part`, `run_segment`,
+   * `run_fitting` (and `mep_system` to name a system).
+   */
+  reachableFrom(ctx: ScriptContext, options: ReachableFromOptions): RunReachability {
+    return onWorking(ctx, "routes.reachableFrom", (model) => runReachability(model, options));
+  },
   /** Review the selected native graph without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
     return onWorking(ctx, "routes.reviewSelection", (model) => reviewRouteSelection(model, input, (id) => { ctx.model.get(id); }));

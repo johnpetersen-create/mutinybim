@@ -73,6 +73,7 @@ const VISUAL_STYLE_LABEL: Record<VisualStyle, { label: string; hint: string }> =
   hidden_line: { label: 'Hidden line', hint: 'Edges behind nearer elements are hidden.' },
   shaded: { label: 'Shaded', hint: 'Surfaces filled grey, no edges.' },
   shaded_edges: { label: 'Shaded with edges', hint: 'Surfaces filled grey with their edges.' },
+  realistic: { label: 'Realistic', hint: 'Physically based materials, procedural/external PBR textures, physical sky, ambient occlusion, and bloom.' },
 }
 
 const DETAIL_HINT: Record<DetailLevel, string> = {

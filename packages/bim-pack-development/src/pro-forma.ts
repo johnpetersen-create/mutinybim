@@ -69,7 +69,7 @@ function valuesOf(el: BimElement): Raw {
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 function rateFor(rates: readonly CostRate[], assumption: string): CostRate | undefined {
-  return rates.find((r) => r.classification.system === DEAL_COST_SYSTEM && r.classification.code === assumption && r.measure === DEVELOPMENT_VALUE.area && r.stageId === undefined && r.typeId === undefined);
+  return rates.find((r) => r.classification?.system === DEAL_COST_SYSTEM && r.classification.code === assumption && r.measure === DEVELOPMENT_VALUE.area && r.stageId === undefined && r.typeId === undefined);
 }
 
 export function proForma(model: ModelState, options: ProFormaOptions = {}): ProFormaResult {

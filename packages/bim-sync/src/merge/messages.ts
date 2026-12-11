@@ -53,6 +53,11 @@ export interface MergePreview {
   readonly conflicts: readonly MergeConflict[];
   /** Branch changes Main already has the same way (nothing to do). */
   readonly alreadyOnMain: number;
+  /** Summary of changed `ModelSettings` keys on the branch (present when the branch changes model settings). */
+  readonly settingsChange?: {
+    readonly changedKeys: readonly string[];
+    readonly autoMergedKeys?: readonly string[];
+  };
 }
 
 export interface LandedPart {

@@ -334,7 +334,10 @@ describe("analytical-boundaries (permitzip/mutinybim#304)", () => {
 
     it("preserves the complete #335 output for one profiled host and its opening", () => {
       const before = extract(room(), profiledHost, door(profiledHost, 3000));
-      const checksum = createHash("sha256").update(JSON.stringify(before)).digest("hex");
+      const { spaceRole, excludedVoidAreaM2, ...legacy } = before;
+      expect(spaceRole).toBe("occupied");
+      expect(excludedVoidAreaM2).toBe(0);
+      const checksum = createHash("sha256").update(JSON.stringify(legacy)).digest("hex");
       expect(checksum).toBe("98e2c32b60c034985760b5221e5f6bb4da2403c0c0ead9d338e2ce70ac88e8ef");
     });
 

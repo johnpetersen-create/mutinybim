@@ -66,6 +66,7 @@ Contract version: **1.14.0**
 | `kernel.linked_reference` | 1 | Linked model elements as reference geometry |
 | `kernel.load_section` | 1 | Load sections |
 | `kernel.material` | 1 | Materials |
+| `kernel.material_layer_set` | 1 | Material layer sets |
 | `kernel.measure_rule` | 1 | Measure rules |
 | `kernel.network_adapter` | 1 | Network adapters |
 | `kernel.network_coupling` | 1 | Network couplings |
@@ -83,6 +84,7 @@ Contract version: **1.14.0**
 | `kernel.rating_kind` | 1 | Assembly rating kinds |
 | `kernel.requirements_source` | 1 | Requirements sources |
 | `kernel.route_constraint` | 1 | Route constraints |
+| `kernel.schematic_role_glyph` | 1 | Schematic role glyphs |
 | `kernel.serves_rule` | 1 | Serves relationships |
 | `kernel.service` | 1 | Services |
 | `kernel.service_line_code` | 1 | Service inline codes |
@@ -123,6 +125,7 @@ Contract version: **1.14.0**
 - `agentToolPackSetProblems`
 - `type AgentToolTarget`
 - `type AggregationDirection`
+- `allMaterialLayerSets`
 - `allMaterials`
 - `ancestorsOf`
 - `type AnswerMadeStale`
@@ -340,6 +343,7 @@ Contract version: **1.14.0**
 - `dualScaleLabel`
 - `ELECTRICAL_MANIFEST`
 - `ELEMENT_KIND_POINT`
+- `type ElementFaceMaterials`
 - `type ElementKindIssue`
 - `type ElementKindItem`
 - `type ElementKindShapeFace`
@@ -543,17 +547,25 @@ Contract version: **1.14.0**
 - `lookupTable2D`
 - `lookupTableProblems`
 - `lookupTableSchema`
+- `MATERIAL_BOTTOM_ID_KEY`
 - `MATERIAL_CUT_HATCHES`
+- `MATERIAL_EXTERIOR_ID_KEY`
 - `MATERIAL_ID_KEY`
+- `MATERIAL_INTERIOR_ID_KEY`
+- `MATERIAL_LAYER_SET_POINT`
 - `MATERIAL_PATTERNS`
 - `MATERIAL_POINT`
 - `MATERIAL_SURFACE_HATCHES`
+- `MATERIAL_TOP_ID_KEY`
 - `materialCutGrey`
 - `type MaterialCutHatch`
 - `type MaterialDef`
+- `materialLayerSetCatalogue`
+- `materialLayerSetOf`
 - `materialOf`
 - `type MaterialPattern`
 - `type MaterialSurfaceHatch`
+- `type MaterialTextureMaps`
 - `MECHANICAL_MANIFEST`
 - `type MemberCandidate`
 - `modelIdsOf`
@@ -688,6 +700,7 @@ Contract version: **1.14.0**
 - `reservedToolInputProblem`
 - `type ResolvedDesignLimit`
 - `type ResolvedField`
+- `resolveElementFaceMaterials`
 - `resolveElementMaterial`
 - `resolvePackPins`
 - `resolveServiceHandoffs`

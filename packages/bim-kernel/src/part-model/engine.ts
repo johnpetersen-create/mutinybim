@@ -77,6 +77,82 @@ export function partMesh(def: PartTypeDefinition, values: Readonly<Record<string
   return remember(posedMeshes, key, joinedMesh(partBodyMeshes(def, values, detail).map((b) => b.mesh)));
 }
 
+/** One material bucket of a modeled part's triangles in its local frame (millimetres). */
+export interface PartMaterialMesh {
+  readonly material?: string;
+  readonly mesh: TriangleMesh;
+}
+
+/**
+ * The modeled part's triangles split by feature material so multi-material
+ * modeled parts (e.g. wood frame + stone top + metal hardware) keep distinct
+ * PBR materials per feature in 3D viewers and glTF exports.
+ *
+ * When every solid feature shares zero or one material (or the model uses
+ * schema 3 moving bodies), returns a single entry using the cached `partMesh`.
+ */
+export function partMaterialMeshes(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartMaterialMesh[] {
+  const model = def.model;
+  if (!model) throw new PartModelError(`${def.typeName} has no model`, "model");
+  if (!provider) throw new PartGeometryUnavailableError();
+
+  const featureMatById = new Map<string, string | undefined>();
+  const distinctMats = new Set<string | undefined>();
+  if ("features" in model && Array.isArray(model.features)) {
+    for (const f of model.features) {
+      if (!f || typeof f !== "object" || !("id" in f) || typeof f.id !== "string") continue;
+      const mat = "material" in f && typeof f.material === "string" && f.material.trim().length > 0 ? f.material.trim() : undefined;
+      featureMatById.set(f.id, mat);
+      if (!("operation" in f) || f.operation === "join") distinctMats.add(mat);
+    }
+  }
+  const namedMats = [...distinctMats].filter((m): m is string => m !== undefined);
+  if (isPartModel3(model) || namedMats.length <= 1) {
+    const singleMat = namedMats[0];
+    return [{ ...(singleMat ? { material: singleMat } : {}), mesh: partMesh(def, values, detail) }];
+  }
+
+  const fullProgram = programOf(def, model, values, detail);
+  // Group join steps by feature material; any cut/intersect step applies to all prior material buckets.
+  const buckets = new Map<string, SolidProgram["steps"][number][]>();
+  const bucketOrder: string[] = [];
+  const UNSET = "";
+  const baseKey = partMeshKey(def, values, detail);
+
+  for (const step of fullProgram.steps) {
+    // Step ids can be "<featureId>" or "<featureId>#<copy>" for patterned steps.
+    const rawFeatureId = step.id.split("#")[0] ?? step.id;
+    const matKey = featureMatById.get(rawFeatureId) ?? UNSET;
+    if (step.operation === "join") {
+      let list = buckets.get(matKey);
+      if (!list) {
+        list = [];
+        buckets.set(matKey, list);
+        bucketOrder.push(matKey);
+      }
+      list.push(step);
+    } else {
+      for (const list of buckets.values()) list.push(step);
+    }
+  }
+
+  if (bucketOrder.length <= 1) {
+    const onlyKey = bucketOrder[0] || undefined;
+    return [{ ...(onlyKey ? { material: onlyKey } : {}), mesh: partMesh(def, values, detail) }];
+  }
+
+  const out: PartMaterialMesh[] = [];
+  for (const matKey of bucketOrder) {
+    const steps = buckets.get(matKey);
+    if (!steps || steps.length === 0) continue;
+    const mesh = provider.get(`${baseKey}|mat:${matKey}`, () => ({ steps, circularSegments: fullProgram.circularSegments }));
+    if (mesh.triangleCount > 0) {
+      out.push({ ...(matKey ? { material: matKey } : {}), mesh });
+    }
+  }
+  return out.length > 0 ? out : [{ mesh: partMesh(def, values, detail) }];
+}
+
 /** One rigid piece of a part, as triangles where the part's joints now put it (the part's local frame, millimetres). */
 export interface PartBodyMesh {
   /** The body's id; `ground` for the part's fixed piece, and for the whole of a part that doesn't move. */

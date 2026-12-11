@@ -1,6 +1,7 @@
 import { defineExtensionPoint } from "../packs/contract";
 import type { ObjectClass } from "../registry/types";
 import type { BimElement, ElementId, Level, ParamValue, Partition } from "../types";
+import type { HostFromShape } from "./host-from-shape";
 import { KERNEL_IMPORT_RULES } from "./rules";
 import type { ImportGroup, ImportJoin, ImportPort, ImportProduct, ImportRuleResult } from "./types";
 
@@ -66,6 +67,16 @@ export interface ImportRuleContext {
   provenance(product: ImportProduct): { readonly ifcGlobalId: string; readonly source: string };
   /** A note for the report, once per text. */
   note(text: string): void;
+  /**
+   * The one wall a door or window the file doesn't link to a wall sits inside, found from where it is
+   * (`host-from-shape.ts`), or why there is none. Absent: hosts are only read from the file.
+   */
+  hostFromShape?(product: ImportProduct): HostFromShape;
+  /**
+   * The doors and windows in a wall: those the file links to it, and those the file links to no wall that sit inside
+   * it. Absent: none are known.
+   */
+  openingsIn?(wall: ImportProduct): readonly ImportProduct[];
 }
 
 /** What a rule that converts a group is given: the class the group resolved to, and the plan so far. */

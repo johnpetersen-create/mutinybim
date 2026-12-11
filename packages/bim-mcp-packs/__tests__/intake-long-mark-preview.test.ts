@@ -2,7 +2,8 @@
 import type { IntakeProposal } from "@permitzip/bim-kernel/intake";
 import { previewRows } from "../src/models/intake";
 
-const prefix = "A".repeat(40);
+// The model keeps a mark of up to 255 characters (MARK_MAX_LENGTH, IFC's Tag length); it was 40.
+const prefix = "A".repeat(255);
 
 function previewMark(mark: string) {
   const proposal: IntakeProposal = {
@@ -17,14 +18,15 @@ function previewMark(mark: string) {
   return previewRows(proposal).rows[0];
 }
 
-it("keeps a high-confidence 40-character mark selected without warning", () => {
-  expect(previewMark(prefix)).toMatchObject({ mark: prefix, ticked: true, check_this: [] });
+it.each([40, 41, 255])("keeps a high-confidence %i-character mark whole and selected without warning", (n) => {
+  const mark = prefix.slice(0, n - 5) + "-EAST";
+  expect(previewMark(mark)).toMatchObject({ mark, ticked: true, check_this: [] });
 });
 
 it.each(["-EAST", "-WEST"])("asks for review before a long mark loses its %s suffix", (suffix) => {
   const original = prefix + suffix;
   const row = previewMark(original);
   expect(row?.page).toBe(1);
-  expect({ ticked: row?.ticked, showsOriginal: row?.check_this.some((message) => message.includes(original)) })
-    .toEqual({ ticked: false, showsOriginal: true });
+  expect({ ticked: row?.ticked, kept: row?.mark, showsOriginal: row?.check_this.some((message) => message.includes(original) && message.includes("255 characters")) })
+    .toEqual({ ticked: false, kept: prefix, showsOriginal: true });
 });

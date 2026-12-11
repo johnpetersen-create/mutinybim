@@ -1,12 +1,12 @@
 import {
+  connectorLoadOf,
   dot3,
   elbowFrame,
   fittingBody,
   frictionFactor,
-  isSource,
+  isSourceNode,
   len3,
   lengthText,
-  loadOf,
   loadPointLoad,
   partLabelOf,
   resolveCoefficient,
@@ -256,6 +256,7 @@ interface Walk {
   readonly children: ReadonlyMap<RunGraphNode, readonly RunGraphNode[]>;
   readonly order: readonly RunGraphNode[];
   readonly load: ReadonlyMap<RunGraphNode, number>;
+  readonly unknownLoadWarnings: readonly string[];
 }
 
 function walkSystem(elements: Elements, start: RunGraphNode): Walk {
@@ -273,12 +274,7 @@ function walkSystem(elements: Elements, start: RunGraphNode): Walk {
     }
   }
   nodes.sort();
-  const sourceNode = nodes.find((n) => {
-    const hash = n.indexOf("#");
-    if (hash < 0) return false;
-    const part = elements[n.slice(0, hash)];
-    return part?.kind === "part" && isSource(elements, part);
-  });
+  const sourceNode = nodes.find((n) => isSourceNode(elements, n));
   const root = sourceNode ?? nodes.find((n) => !n.includes("#")) ?? start;
   const parent = new Map<RunGraphNode, RunGraphNode | null>([[root, null]]);
   const children = new Map<RunGraphNode, RunGraphNode[]>();
@@ -298,6 +294,7 @@ function walkSystem(elements: Elements, start: RunGraphNode): Walk {
     children.set(n, kids);
   }
   const load = new Map<RunGraphNode, number>();
+  const unknownLoadWarnings: string[] = [];
   for (let i = order.length - 1; i >= 0; i--) {
     const n = order[i];
     if (n === undefined) continue;
@@ -305,7 +302,14 @@ function walkSystem(elements: Elements, start: RunGraphNode): Walk {
     const hash = n.indexOf("#");
     if (hash >= 0 && n !== root) {
       const part = elements[n.slice(0, hash)];
-      if (part?.kind === "part") own = loadOf(elements, part, n.slice(hash + 1));
+      if (part?.kind === "part") {
+        const connectorId = n.slice(hash + 1);
+        const cl = connectorLoadOf(elements, part, connectorId);
+        own = cl.value;
+        if (cl.role === "load" && !cl.known) {
+          unknownLoadWarnings.push(`${partLabelOf(elements, part)}'s ${connectorId} has no design airflow`);
+        }
+      }
     }
     // A tap with a load point and no air device yet: its airflow.
     const point = elements[n];
@@ -314,7 +318,7 @@ function walkSystem(elements: Elements, start: RunGraphNode): Walk {
     for (const c of children.get(n) ?? []) sum += load.get(c) ?? 0;
     load.set(n, sum);
   }
-  return { nodes, root, parent, children, order, load };
+  return { nodes, root, parent, children, order, load, unknownLoadWarnings };
 }
 
 const elementOfNode = (elements: Elements, n: RunGraphNode): BimElement | undefined => elements[n.includes("#") ? n.slice(0, n.indexOf("#")) : n];
@@ -427,7 +431,7 @@ function computeReport(elements: Elements, system: MepSystem, anchor: ElementId 
   const walk = walkSystem(elements, anchor);
   const memberIds = walk.nodes.filter((n) => !n.includes("#")).map((n) => n as ElementId);
   const towardFan = TOWARD_FAN.has(system.systemKind);
-  const warnings: string[] = [];
+  const warnings: string[] = [...walk.unknownLoadWarnings];
   const rootEl = elementOfNode(elements, walk.root);
   const hasFan = walk.root.includes("#");
   const rootLabel = rootEl?.kind === "part" ? partLabelOf(elements, rootEl) : rootEl?.kind === "run_segment" || rootEl?.kind === "run_fitting" ? runLabel(elements, rootEl) : walk.root;

@@ -2,11 +2,13 @@ import {
   asElementId,
   changedBetween,
   changedMainVsBranch,
+  settingsAt,
   stateAt,
   type BimElement,
   type BranchRef,
   type Changeset,
   type ElementId,
+  type ModelSettings,
   type ModelState,
 } from "@permitzip/bim-kernel";
 import { lineageHistory } from "../lineages/history";
@@ -22,6 +24,8 @@ export interface HistoryReader {
   elementsAt(revision: number, ids: readonly string[]): Promise<Record<string, BimElement | null>>;
   /** Changesets with revision in (from, to]. */
   changesBetween(from: number, to: number): Promise<readonly Changeset[]>;
+  /** Optional historical model settings reader at `revision`. */
+  settingsAt?(revision: number): Promise<ModelSettings>;
 }
 
 /** What a history reader needs from a commit store (InMemoryCommitStore, PostgresCommitStore). */
@@ -43,6 +47,11 @@ export function storeHistory(store: HistorySource): HistoryReader {
     async changesBetween(from, to) {
       if (to <= from) return [];
       return (await store.changesSince(from)).filter((cs) => cs.revision <= to);
+    },
+    async settingsAt(revision) {
+      const head = await store.head();
+      const after = revision < head.revision ? await store.changesSince(revision) : [];
+      return settingsAt(head, revision, after);
     },
   };
 }
@@ -67,6 +76,11 @@ export function branchHistory(branch: Pick<BranchRef, "baseRevision"> | (() => n
     headRevision: () => delegate().headRevision(),
     elementsAt: (revision, ids) => delegate().elementsAt(revision, ids),
     changesBetween: (from, to) => delegate().changesBetween(from, to),
+    settingsAt: async (revision) => {
+      const fn = delegate().settingsAt;
+      if (fn) return fn(revision);
+      return (await own.head()).settings;
+    },
   };
 }
 

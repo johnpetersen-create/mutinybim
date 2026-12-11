@@ -6,6 +6,7 @@ import { activePackSet } from "../packs/scope";
 import { RATING_KIND_POINT, ratingOf } from "../registry/rating-kind-point";
 import type { BimElement, ElementId, ModelState, Vec2 } from "../types";
 import { ancestorsOf } from "./nesting";
+import { parseEdgeBoundaryOverrides, resolveEdgeBoundaryOverride, resolveWallEdgeBoundary, type BoundaryConditionOverride } from "./boundary-semantics";
 import { spaceAt } from "./space-index";
 import type { Space } from "./types";
 
@@ -19,7 +20,12 @@ import type { Space } from "./types";
 export const SPACES_BOUNDED_FEATURE = "spaces:bounded";
 
 /** What is on the other side of one edge. */
-export type BoundarySide = { readonly kind: "space"; readonly spaceId: ElementId } | { readonly kind: "outside" } | { readonly kind: "unknown" };
+export type BoundarySide =
+  | { readonly kind: "space"; readonly spaceId: ElementId }
+  | { readonly kind: "outside" }
+  | { readonly kind: "adiabatic" }
+  | { readonly kind: "air_boundary" }
+  | { readonly kind: "unknown" };
 
 /** An opening hosted in a bounding element along one edge (a door, a window, a cased opening). */
 export interface BoundaryOpening {
@@ -47,6 +53,8 @@ export interface BoundaryFact {
   readonly openings: readonly BoundaryOpening[];
   /** A separation line: bounds, never built, carries no wall area. */
   readonly virtual: boolean;
+  /** Explicit authored boundary semantic override when present (`adiabatic`, `air_boundary`, `interior_virtual`, `exterior`). */
+  readonly boundaryOverride?: BoundaryConditionOverride;
   /** The bounding element's ratings by rating kind id (`fire_resistance` → 1). */
   readonly ratings: Readonly<Record<string, number>>;
 }
@@ -129,11 +137,28 @@ function ratingsOf(elements: Elements, el: BimElement): Record<string, number> {
 export function boundaryFactsIn(elements: Elements, space: Space): BoundaryFact[] {
   if (space.bounds.kind !== "bounded") return [];
   const { levelId, boundary } = space.bounds;
-  return boundary.flatMap((ref) => {
+  const parsedOverrides = parseEdgeBoundaryOverrides(space);
+  return boundary.flatMap((ref, edgeIdx) => {
     const el = elements[ref.elementId];
     if (!el) return [];
     const typeId = typeIdOf(el);
-    const virtual = el.kind === "space_separator";
+    const isSeparator = el.kind === "space_separator";
+    const inferredSide = otherSideOf(elements, space, levelId, ref.start, ref.end);
+    const override = resolveEdgeBoundaryOverride(space, edgeIdx, { segmentId: ref.elementId, host: el, parsedOverrides });
+    let otherSide: BoundarySide = inferredSide;
+    let virtual = isSeparator;
+    if (override) {
+      const inferredAdj =
+        inferredSide.kind === "space"
+          ? ({ kind: "surface", adjacentSpaceId: inferredSide.spaceId } as const)
+          : ({ kind: "outside" } as const);
+      const resolved = resolveWallEdgeBoundary(inferredAdj, isSeparator, override);
+      virtual = resolved.virtual;
+      if (resolved.adjacency.kind === "adiabatic") otherSide = { kind: "adiabatic" };
+      else if (resolved.adjacency.kind === "air_boundary") otherSide = { kind: "air_boundary" };
+      else if (resolved.adjacency.kind === "surface") otherSide = { kind: "space", spaceId: resolved.adjacency.adjacentSpaceId };
+      else otherSide = { kind: "outside" };
+    }
     return [
       {
         elementId: el.id,
@@ -141,9 +166,10 @@ export function boundaryFactsIn(elements: Elements, space: Space): BoundaryFact[
         ...(typeId ? { typeId } : {}),
         lengthMm: Math.hypot(ref.end.x - ref.start.x, ref.end.y - ref.start.y),
         heightMm: space.ceilingHeightMm ?? numberField(el, "height") ?? 0,
-        otherSide: otherSideOf(elements, space, levelId, ref.start, ref.end),
+        otherSide,
         openings: virtual ? [] : openingsAlong(elements, el, ref.start, ref.end),
         virtual,
+        ...(override ? { boundaryOverride: override } : {}),
         ratings: virtual ? {} : ratingsOf(elements, el),
       },
     ];
