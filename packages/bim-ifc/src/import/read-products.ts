@@ -1013,6 +1013,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const readOpts = {
       meshPrisms: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall") || /^IfcSlab(StandardCase|ElementedCase)?$/.test(entity) || general.includes("IfcSlab"),
       meshPrismsAlong: entity === "IfcBeam" || entity === "IfcBeamStandardCase" || general.includes("IfcBeam"),
+      footprints: entity === "IfcSpace",
     };
     const shape = geo.readShape(e.args[6], frame, readOpts);
     if (shape.extrusions.length === 0 && shape.points.length === 0 && type) {
