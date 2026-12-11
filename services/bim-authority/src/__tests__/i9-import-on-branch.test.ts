@@ -54,14 +54,14 @@ describe("i9-import-on-branch", () => {
     const before = await host.main.store.head();
     const result = await landImportOnBranch(depsFor(host), { main: before, source: source(), referenceId: "ref-arch", sourceKey: "v1", branchName: "Proposal: Main St shell", actor: rao, chunkSize: 3 });
     if (result.status !== "done") throw new Error(`expected done, got ${result.status}`);
-    // Round 14 A14: the roof and the stair import as records too (two more). The 300 × 500 steel beam's
-    // section isn't in the library, so it stays in the linked model (#282): 9 land in 3 chunks of 3.
-    expect(result.revisions).toBe(3);
-    expect(result.landed).toBe(9);
+    // Round 14 A14 + plain rectangular beam widthMm/depthMm: the 300 × 500 beam converts natively
+    // alongside the roof and stair, so 10 records land in 4 chunks of 3 (3+3+3+1).
+    expect(result.revisions).toBe(4);
+    expect(result.landed).toBe(10);
     const branch = await host.open(result.branch.modelId);
     const head = await branch?.store.head();
     const imported = Object.values(head?.elements ?? {}).filter((e) => e.id.startsWith("imp."));
-    expect(imported.map((e) => e.kind).sort()).toEqual(["architecture.roof", "architecture.stair", "column", "level", "opening", "room", "slab", "wall", "wall"]);
+    expect(imported.map((e) => e.kind).sort()).toEqual(["architecture.roof", "architecture.stair", "beam", "column", "level", "opening", "room", "slab", "wall", "wall"]);
     const receipt = result.report.objectEvidence;
     expect(receipt?.total).toBe(10);
     expect(receipt?.landing).toEqual({ modelId: result.branch.modelId, revision: head?.revision });
@@ -72,10 +72,10 @@ describe("i9-import-on-branch", () => {
     const sourceWall = archSource.products.find((product) => product.name === "Wall A");
     expect(wall).toMatchObject({ outcome: "converted", sourceId: sourceWall?.sourceId, entity: "IfcWall", classLabel: "Walls" });
     expect(wall?.outcome === "converted" && head?.elements[wall.elementId]).toMatchObject({ kind: "wall", provenance: { ifcGlobalId: sourceWall?.sourceId } });
-    expect(byName.get("B1")).toMatchObject({ outcome: "linked", entity: "IfcBeam", reason: expect.stringMatching(/section/) });
+    expect(byName.get("B1")).toMatchObject({ outcome: "converted", entity: "IfcBeam" });
     expect(byName.get("Storefront")).toMatchObject({ outcome: "unreadable", entity: "IfcCurtainWall", sourceId: expect.stringMatching(/^[0-9A-Za-z_$]{22}$/), reason: expect.stringMatching(/no shape of its own/) });
     const changes = await branch?.store.changesSince(result.branch.baseRevision);
-    expect(changes?.map((c) => [c.command.type, c.actor.name])).toEqual([["import_elements", "J. Rao"], ["import_elements", "J. Rao"], ["import_elements", "J. Rao"]]);
+    expect(changes?.map((c) => [c.command.type, c.actor.name])).toEqual([["import_elements", "J. Rao"], ["import_elements", "J. Rao"], ["import_elements", "J. Rao"], ["import_elements", "J. Rao"]]);
     // Main: same revision, none of the imported records.
     const after = await host.main.store.head();
     expect(after.revision).toBe(before.revision);
@@ -130,9 +130,14 @@ describe("i9-import-on-branch", () => {
     const host = await InMemoryBranchHost.start(main());
     const before = await host.main.store.head();
     const archSource = source();
+    const slopedBeam = archSource.products
+      .filter((product) => product.name === "B1")
+      .map((product) => product.shape.kind === "sweep"
+        ? { ...product, shape: { ...product.shape, direction: [0.8, 0, 0.6] as [number, number, number] } }
+        : product);
     const answer = await landImportOnBranch(depsFor(host), {
       main: before,
-      source: { ...archSource, products: archSource.products.filter((product) => product.name === "B1") },
+      source: { ...archSource, products: slopedBeam },
       referenceId: "ref-arch",
       sourceKey: "v1",
       branchName: "Proposal with no conversion",
@@ -379,7 +384,7 @@ describe("i9 import service", () => {
     releaseNow();
     for (let i = 0; i < 20 && (await service.progress(runId, { userId: rao.id }))?.status !== "done"; i++) await settle();
     const done = await service.progress(runId, { userId: rao.id });
-    expect(done).toMatchObject({ status: "done", landed: 9, report: { converted: 8 } });
+    expect(done).toMatchObject({ status: "done", landed: 10, report: { converted: 9 } });
     expect(done?.report?.objectEvidence?.rows.length).toBe(10);
     expect(await service.progress(runId, { userId: "user-other" })).toBeNull();
     expect(done?.branch?.modelId).toMatch(/^site-1~/);
