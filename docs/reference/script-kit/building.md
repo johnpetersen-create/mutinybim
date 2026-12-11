@@ -21,6 +21,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.moveWall`](#buildingmovewall): Move a wall by a plan delta, carrying joined walls and collinear slab/ceiling/roof edges unless `disjoin: true`.
 - [`building.compareWallAlternatives`](#buildingcomparewallalternatives): Read-only comparison of selected wall centreline lengths after two proposed native edits (move_line_end, move_wall, create_elements or delete_elements).
 - [`building.moveOpening`](#buildingmoveopening): Slide a hosted door or window along its host wall by a plan delta (without moving the host wall).
+- [`building.setWallEndAttachment`](#buildingsetwallendattachment): Record the end or side face of another straight wall that this straight wall end should meet.
 - [`building.moveWallEnd`](#buildingmovewallend): Stretch or move one end of a wall (`"start" | "end"`) to a plan point, carrying joined corners unless `disjoin: true`.
 - [`building.materials`](#buildingmaterials): List every material registered in the active add-ons (`kernel.material`), with visual and building-envelope thermal properties.
 - [`building.assemblyThermal`](#buildingassemblythermal): Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered `kernel.material` conductivities.
@@ -466,6 +467,33 @@ export default defineScript({
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     const d = building.door(ctx, { wall: walls.element(1), along: units.ft(8), width: units.in(36) });
     building.moveOpening(ctx, d, { x: units.ft(2), y: units.ft(0) });
+  },
+});
+```
+
+</details>
+
+## building.setWallEndAttachment
+
+Record the end or side face of another straight wall that this straight wall end should meet. This leaves both walls in place. Pass null to clear the attachment. Use the junctions check to find broken attachments; each finding says how far apart the two are or what else is in the way. The attachment stays with the named end, so set it again after placing a wall with its start and end swapped.
+
+```ts
+setWallEndAttachment(ctx: ScriptContext, wallId: string, end: "start" | "end", target: { readonly wallId: string; readonly part: "start" | "end" | "face" } | null): void
+```
+
+Topics: wall end, attachment, join, junctions, corner, tee
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    building.setWallEndAttachment(ctx, walls.element(1), "end", { wallId: walls.element(2), part: "start" });
   },
 });
 ```

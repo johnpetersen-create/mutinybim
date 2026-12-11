@@ -1144,6 +1144,13 @@ export default defineScript({
     topics: ["door", "window", "opening", "move", "slide", "architecture"],
   },
   {
+    name: "building.setWallEndAttachment",
+    summary: "Record the end or side face of another straight wall that this straight wall end should meet. This leaves both walls in place. Pass null to clear the attachment. Use the junctions check to find broken attachments; each finding says how far apart the two are or what else is in the way. The attachment stays with the named end, so set it again after placing a wall with its start and end swapped.",
+    signature: 'setWallEndAttachment(ctx: ScriptContext, wallId: string, end: "start" | "end", target: { readonly wallId: string; readonly part: "start" | "end" | "face" } | null): void',
+    example: layout(`${WALLS}\n    building.setWallEndAttachment(ctx, walls.element(1), "end", { wallId: walls.element(2), part: "start" });`),
+    topics: ["wall end", "attachment", "join", "junctions", "corner", "tee"],
+  },
+  {
     name: "building.moveWallEnd",
     summary: "Stretch or move one end of a wall (`\"start\" | \"end\"`) to a plan point, carrying joined corners unless `disjoin: true`.",
     signature: "moveWallEnd(ctx: ScriptContext, wallId: string, end: \"start\" | \"end\", to: PlanPoint, opts?: { readonly disjoin?: boolean }): void",
@@ -2181,6 +2188,13 @@ export default defineScript({
     topics: ["title block", "signature fields", "assignment", "review", "stamped PDF"],
   },
   {
+    name: "documents.proofSheet",
+    summary: "Print Proof: check one sheet against the model that printed it. Reports labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, and lengths a metric model prints in feet and inches. Read-only; needs reads: { all: true }.",
+    signature: "proofSheet(ctx: ScriptContext, sheet: string, spec?: { projectName?: string; labelsOnly?: boolean; maxFindings?: number }): ProofSheetReport",
+    example: KIT_EXAMPLE_SOURCES["print-proof"]!,
+    topics: ["sheets", "print proof", "labels", "collisions", "units", "checks"],
+  },
+  {
     name: "documents.sealProjectTemplate",
     summary: "Make an exact pinned reference of reusable phase IDs, folders, deliverable slots and review policy. The template schema refuses live values, private notes and undeclared extra data.",
     signature: "sealProjectTemplate(input: unknown): { readonly schema: 'project-reference-template/v1'; readonly template: unknown; readonly sha256: string }",
@@ -2371,7 +2385,7 @@ export default defineScript({
   },
   {
     name: "checks.clashes",
-    summary: "Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings. The junctions filter reports missing named roofs, missing wall-base targets, uncovered wall-top spans in roof plan, and differences between the modelled wall edge and its intended height at a named roof or slab. The height checks use the saved offset and the named element's authored footprint. Slab checks cover native horizontal slabs at their standard level placement, account for authored holes, and treat slabs hosting a registered slab-cutting kind as unmeasurable.",
+    summary: "Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings. The junctions filter reports wall ends that no longer meet their named wall end or face, missing named roofs, missing wall-base targets, uncovered wall-top spans in roof plan, and differences between the modelled wall edge and its intended height at a named roof or slab. The height checks use the saved offset and the named element's authored footprint. Slab checks cover native horizontal slabs at their standard level placement, account for authored holes, and treat slabs hosting a registered slab-cutting kind as unmeasurable.",
     signature:
       'clashes(ctx: ScriptContext, spec?: { ruleset?: "default" | "coordination" | "documents" | "issue"; types?: readonly ClashType[]; minSeverity?: "error" | "warning" | "info"; scope?: "touched" | "level" | "all"; level?: string; ids?: readonly string[]; tolerance?: Measure; softClearance?: Measure; structureClearance?: Measure; maxFindings?: number; skipRules?: readonly string[] }): readonly Finding[]',
     example: route(`${DUCTS}\n    const found = checks.clashes(ctx, { types: ["hard", "clearance", "dedicated_space"], minSeverity: "error" });\n    ctx.label(found.length > 0 ? \`Ducts routed; \${found.length} hard clash to resolve: \${found[0]?.message ?? ""}\` : "Ducts routed, no clashes");`),
@@ -2379,7 +2393,7 @@ export default defineScript({
   },
   {
     name: "checks.clashReport",
-    summary: "Structured clash and clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full'). Use types: ['junctions'] and detail: 'full' for wall-to-roof and wall-to-slab findings with marker coordinates. Same options are also available directly on bim_run_script(..., { clashes: ... }).",
+    summary: "Structured clash and clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full'). Use types: ['junctions'] and detail: 'full' for wall-to-wall, wall-to-roof and wall-to-slab findings with marker coordinates. Same options are also available directly on bim_run_script(..., { clashes: ... }).",
     signature:
       'clashReport(ctx: ScriptContext, spec?: ClashCheckSpec & { detail?: "summary" | "compact" | "full" }): ClashReport',
     example: route(`${DUCTS}\n    const report = checks.clashReport(ctx, { types: ["hard", "self", "clearance"], detail: "compact", maxFindings: 15 });\n    ctx.report("clashes", report);`),
@@ -2622,8 +2636,8 @@ export default defineScript({
   },
   {
     name: "documents.autoTag",
-    summary: "Tag every untagged element of `categories` (`duct`, `pipe`, `air_terminal`, `equipment`, `fixture`, `part`, `room`, `space`, `opening`) in a view as movable `DrawingItem` tags placed clear of linework and other tags.",
-    signature: "autoTag(ctx: ScriptContext, spec: { view: string; categories: readonly AutoTagCategory[]; leaders?: \"always\" | \"never\" | \"when_away\"; includeTagged?: boolean; only?: readonly string[]; textHeight?: Measure; styleId?: string }): { tagged: number; skipped: readonly { elementId: string; reason: string }[] }",
+    summary: "Tag every untagged element of `categories` (`duct`, `pipe`, `air_terminal`, `equipment`, `fixture`, `part`, `room`, `space`, `opening`) in a view as movable `DrawingItem` tags placed clear of linework, section cuts and other tags. The new tags make room for each other: one left without a spot may push one or two of them to another clear spot. `skipped` says why each was left out and what crowds it; `crossing` lists any tag that had to sit across a grid line or section cut, with their ids.",
+    signature: "autoTag(ctx: ScriptContext, spec: { view: string; categories: readonly AutoTagCategory[]; leaders?: \"always\" | \"never\" | \"when_away\"; includeTagged?: boolean; only?: readonly string[]; textHeight?: Measure; styleId?: string }): { tagged: number; skipped: readonly { elementId: string; reason: string }[]; crossing: readonly { elementId: string; crosses: readonly string[] }[] }",
     example: route(`${DUCTS}\n    const done = documents.autoTag(ctx, { view: plan, categories: ["duct"] });\n    ctx.label(\`\${done.tagged} duct tags\`);`),
     topics: ["auto tag", "tag all", "tag every duct", "tags", "annotate"],
   },

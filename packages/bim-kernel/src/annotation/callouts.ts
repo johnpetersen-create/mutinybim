@@ -1,7 +1,7 @@
 import { categoryOverridesWritable } from "../categories/feature";
 import { BUILDING_VIEW_DISCIPLINE } from "../categories/registry";
 import { documentIndex, type ViewCommand } from "../commands/views";
-import { viewportTitleShows, type CalloutSpec, type DrawingItem, type ViewProps, type ViewportTitle } from "../documents";
+import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, viewportTitleShows, type CalloutSpec, type DrawingItem, type ViewProps, type ViewportTitle } from "../documents";
 import { cleanPolygon, isAxisAlignedRectPolygon, polygonBounds } from "../drawing/polygon-clip";
 import type { Primitive } from "../drawing/sheet";
 import { normalizeLevelName, viewLevelNames } from "../levels";
@@ -366,6 +366,17 @@ export interface ModelClipBounds {
   readonly max: Vec2;
 }
 
+/** Section cut marks may extend past the model crop only when the annotation crop is active. */
+export function planReferenceClip(view: ViewElement, window: ModelClipBounds, scale: number): { bounds: ModelClipBounds | undefined; annotationPad: number } {
+  const annotationPad = view.props?.annotationCrop
+    ? (view.props.annotationCropOffsetMm ?? DEFAULT_ANNOTATION_CROP_OFFSET_MM) * scale
+    : 0;
+  const bounds = view.props?.cropView !== false
+    ? { min: { x: window.min.x - annotationPad, y: window.min.y - annotationPad }, max: { x: window.max.x + annotationPad, y: window.max.y + annotationPad } }
+    : undefined;
+  return { bounds, annotationPad };
+}
+
 function pointInRect(p: Vec2, r: ModelClipBounds, eps = 1e-3): boolean {
   return p.x >= r.min.x - eps && p.x <= r.max.x + eps && p.y >= r.min.y - eps && p.y <= r.max.y + eps;
 }
@@ -421,6 +432,59 @@ export function sectionMarkEndpoints(cut: NonNullable<ViewElement["props"]>["sec
   };
 }
 
+interface SectionLinework {
+  readonly drawStart: Vec2;
+  readonly p0: Vec2;
+  readonly p1: Vec2;
+  readonly ax: Vec2;
+  readonly showHead: boolean;
+  readonly showTail: boolean;
+  readonly segments: ReadonlyArray<{ readonly a: Vec2; readonly b: Vec2; readonly dashed: boolean }>;
+}
+
+const SECTION_TAIL_WIDTH_MM = 1.1;
+const SECTION_TAIL_LENGTH_MM = 5.5;
+const SECTION_TAIL_LEAD_IN_MM = 2.5;
+
+/** The visible cut strokes, shared by drawing and automatic tag placement. */
+export function sectionMarkLinework(cut: NonNullable<ViewElement["props"]>["section"], toPaper: (p: Vec2) => Vec2, clipBounds?: ModelClipBounds): SectionLinework | null {
+  const endpoints = sectionMarkEndpoints(cut);
+  if (!cut || !endpoints) return null;
+  let drawStart = endpoints.start;
+  let drawEnd = endpoints.end;
+  let showHead = true;
+  let showTail = true;
+  if (clipBounds) {
+    const clipped = clipSegmentToRect(endpoints.start, endpoints.end, clipBounds);
+    if (!clipped) return null;
+    drawStart = clipped.a;
+    drawEnd = clipped.b;
+    showHead = clipped.startInside;
+    showTail = clipped.endInside;
+  }
+  const p0 = toPaper(drawStart);
+  const p1 = toPaper(drawEnd);
+  const dx = p1.x - p0.x;
+  const dy = p1.y - p0.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-3) return null;
+  const ax = { x: dx / len, y: dy / len };
+  const leadIn = SECTION_TAIL_LEAD_IN_MM;
+  const joinTail = showTail && len > leadIn + SECTION_TAIL_WIDTH_MM;
+  const cutEnd = joinTail ? { x: p1.x - ax.x * leadIn, y: p1.y - ax.y * leadIn } : p1;
+  const segments: Array<SectionLinework["segments"][number]> = [];
+  if (cut.splitGap && showHead && showTail && len > 28) {
+    // Broken section line: end stubs only, with the centre of the plan left clear.
+    const stub = Math.min(14, len * 0.22);
+    segments.push({ a: p0, b: { x: p0.x + ax.x * stub, y: p0.y + ax.y * stub }, dashed: true });
+    segments.push({ a: { x: cutEnd.x - ax.x * stub, y: cutEnd.y - ax.y * stub }, b: cutEnd, dashed: true });
+  } else {
+    segments.push({ a: p0, b: cutEnd, dashed: true });
+  }
+  if (joinTail) segments.push({ a: cutEnd, b: p1, dashed: false });
+  return { drawStart, p0, p1, ax, showHead, showTail, segments };
+}
+
 /**
  * Draw a live Revit/NCS section cut mark on a plan: dashed cut line (or split
  * head/tail stubs when `splitGap` is set), solid black 45° tangent pointer head
@@ -436,27 +500,9 @@ export function drawSectionMark(
   clipBounds?: ModelClipBounds,
 ): boolean {
   const cut = view.props?.section;
-  const endpoints = sectionMarkEndpoints(cut);
-  if (!cut || !endpoints) return false;
-  let drawStart = endpoints.start;
-  let drawEnd = endpoints.end;
-  let showHead = true;
-  let showTail = true;
-  if (clipBounds) {
-    const clipped = clipSegmentToRect(endpoints.start, endpoints.end, clipBounds);
-    if (!clipped) return false;
-    drawStart = clipped.a;
-    drawEnd = clipped.b;
-    showHead = clipped.startInside;
-    showTail = clipped.endInside;
-  }
-  const p0 = toPaper(drawStart);
-  const p1 = toPaper(drawEnd);
-  const dx = p1.x - p0.x;
-  const dy = p1.y - p0.y;
-  const len = Math.hypot(dx, dy);
-  if (len < 1e-3) return false;
-  const ax = { x: dx / len, y: dy / len };
+  const linework = sectionMarkLinework(cut, toPaper, clipBounds);
+  if (!cut || !linework) return false;
+  const { drawStart, p0, p1, ax, showHead, showTail, segments } = linework;
   const modelDx = cut.end.x - cut.start.x;
   const modelDy = cut.end.y - cut.start.y;
   const modelLen = Math.hypot(modelDx, modelDy) || 1;
@@ -467,22 +513,7 @@ export function drawSectionMark(
   const lLen = Math.hypot(lx, ly) || 1;
   const look = { x: lx / lLen, y: ly / lLen };
 
-  // Cut line stops cleanly at the inner face of the tail so no dash pokes past or under it.
-  const tailWidth = 1.1;
-  const tailLen = 5.5;
-  const leadIn = 2.5;
-  const cutEnd = showTail && len > leadIn + tailWidth ? { x: p1.x - ax.x * leadIn, y: p1.y - ax.y * leadIn } : p1;
-  if (cut.splitGap && showHead && showTail && len > 28) {
-    // Revit split/broken section line: crisp head & tail stubs leaving the middle of the plan uncluttered.
-    const stub = Math.min(14, len * 0.22);
-    prims.push({ kind: "line", a: p0, b: { x: p0.x + ax.x * stub, y: p0.y + ax.y * stub }, pen: "medium", dash: SECTION_LINE_DASH });
-    prims.push({ kind: "line", a: { x: cutEnd.x - ax.x * stub, y: cutEnd.y - ax.y * stub }, b: cutEnd, pen: "medium", dash: SECTION_LINE_DASH });
-  } else {
-    prims.push({ kind: "line", a: p0, b: cutEnd, pen: "medium", dash: SECTION_LINE_DASH });
-  }
-  if (showTail && len > leadIn + tailWidth) {
-    prims.push({ kind: "line", a: cutEnd, b: p1, pen: "medium" });
-  }
+  for (const { a, b, dashed } of segments) prims.push({ kind: "line", a, b, pen: "medium", ...(dashed ? { dash: SECTION_LINE_DASH } : {}) });
 
   // Head bubble sits tangent to p0 along -axis with solid black pointer wedge on the look side.
   if (showHead) {
@@ -496,6 +527,8 @@ export function drawSectionMark(
   // Sleek modern Revit/NCS section tail: solid black vertical bar flush with the bottom of the 0.35 mm cut line.
   if (showTail) {
     const halfStroke = 0.175;
+    const tailWidth = SECTION_TAIL_WIDTH_MM;
+    const tailLen = SECTION_TAIL_LENGTH_MM;
     prims.push({
       kind: "fill",
       points: [

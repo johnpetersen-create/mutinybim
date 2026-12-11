@@ -174,6 +174,42 @@ export class LintEngine {
     return [...out];
   }
 
+  /**
+   * Pair-speaking elements (kinds targeted by any `pairsOnly` rule) whose
+   * indexed bodies lie within `padMm` of any box in `boxes`. Used when an
+   * obstacle (beam, column, wall, slab, or its `element_type`) moves or
+   * resizes so `lintEdit` reports clashes against nearby runs/parts as new
+   * or resolved without scanning the whole model.
+   */
+  nearbyPairSpeakers(boxes: readonly Aabb[], padMm: number): readonly string[] {
+    const state = this.state;
+    if (!state || boxes.length === 0) return [];
+    const speakerKinds = new Set<string>();
+    for (const r of this.rules) {
+      if (!r.pairsOnly || !r.kinds) continue;
+      for (const k of r.kinds) speakerKinds.add(k);
+    }
+    if (speakerKinds.size === 0) return [];
+    const out = new Set<string>();
+    for (const box of boxes) {
+      const queryBox = padMm > 0 ? growAabb(box, padMm) : box;
+      for (const slot of state.grid.query(queryBox)) {
+        const id = state.elementIdAt(slot);
+        const kind = state.elementKindAt(slot);
+        if (id && kind && speakerKinds.has(kind)) out.add(id);
+      }
+    }
+    return [...out];
+  }
+
+  /** True when any registered `pairsOnly` rule targets `kind` directly. */
+  isPairSpeakerKind(kind: string): boolean {
+    for (const r of this.rules) {
+      if (r.pairsOnly && r.kinds?.some((k) => k === kind)) return true;
+    }
+    return false;
+  }
+
   /** Boxes `ids` have in `model` (before the engine reads it): the scope of an edit on both sides. */
   boxesIn(model: ModelState, ids: readonly string[], obstacles?: Aabb[]): Aabb[] {
     const out: Aabb[] = [];
@@ -285,14 +321,18 @@ export class LintEngine {
       }
     }
 
-    // Rules that read other kinds (`reads`): when the edit changed one of those kinds, re-run them on every element they lint, wherever it is.
-    const readers = scope.all ? [] : elementRules.filter((r) => (r.reads?.length ?? 0) > 0);
+        // Recheck readers outside the edit scope: all subjects for a changed kind, or just those referencing a changed id.
+    const readers = scope.all ? [] : elementRules.filter((r) => r.readersOf || (r.reads?.length ?? 0) > 0);
     if (readers.length > 0 && scope.changed.length > 0) {
       const changedKinds = scope.changedKinds ?? kindsChangedIn(scope.changed, model, opts.previous);
       const ran = new Set(ids);
       for (const r of readers) {
-        if (changedKinds !== null && !(r.reads ?? []).some((k) => changedKinds.has(k))) continue;
-        const targets = r.kinds ? recordsOfKinds(model.elements, r.kinds) : elementValues(model.elements);
+        let targets: Iterable<BimElement>;
+        if (r.reads?.some(k => changedKinds === null || changedKinds.has(k))) {
+          targets = r.kinds ? recordsOfKinds(model.elements, r.kinds) : elementValues(model.elements);
+        } else if (r.readersOf) {
+          targets = r.readersOf(state, scope.changed);
+        } else continue;
         for (const el of targets) {
           if (ran.has(el.id) || !rulesHere(el.id, el.kind).includes(r)) continue;
           r.run(ctx, el);

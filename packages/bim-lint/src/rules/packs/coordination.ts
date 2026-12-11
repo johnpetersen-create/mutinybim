@@ -104,9 +104,9 @@ function otherName(ctx: RuleContext, b: BodyRecord): string {
   return b.elementId ? ctx.name(b.elementId) : b.key;
 }
 
-/** Ours-against-ours findings are worded from the side the edit changed; the other side's run reports it. */
+/** Ours-against-ours findings are worded from the side the edit changed; only another initiator's run can report it. */
 function otherSideSpeaks(ctx: RuleContext, el: BimElement, p: PairResult): boolean {
-  return p.other.elementId !== null && ctx.changed.has(p.other.elementId) && !ctx.changed.has(el.id);
+  return p.other.elementId !== null && INITIATORS.has(p.other.kind) && ctx.changed.has(p.other.elementId) && !ctx.changed.has(el.id);
 }
 
 function emitPair(ctx: RuleContext, rule: string, severity: "error" | "warning", el: BimElement, p: PairResult, message: string, fixHint: string, fixTool: string): void {

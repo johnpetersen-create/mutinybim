@@ -182,6 +182,8 @@ import {
 } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
+import { sheetProof as kernelSheetProof, type SheetProofFinding, type SheetProofResult } from "@permitzip/bim-kernel";
+export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { ScriptExportRequest, ScriptRenderRequest } from "./output";
@@ -191,7 +193,7 @@ import {
   type FormatStandardNoteOptions,
 } from "./standard-notes";
 import { drafting, type DetailViewSpec } from "./kit-drafting";
-import { onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
 import { sliceAsModel } from "./slice";
@@ -751,6 +753,21 @@ type PatchCategoryOverride = NonNullable<ViewProps["categoryOverrides"]>[string]
 export interface CategoryOverrideSpec extends Omit<PatchCategoryOverride, "singleLineBelowMm"> {
   /** Runs narrower than this nominal width draw single-line; runs at or above draw double-line (e.g. `units.in(4)`). */
   readonly singleLineBelow?: Measure;
+}
+
+export interface ProofSheetSpec {
+  /** The project name the title block prints (default ""). */
+  readonly projectName?: string;
+  /** Only the label checks (collisions and tight pairs). */
+  readonly labelsOnly?: boolean;
+  /** Findings to return, 1 to 500 (default 50); `counts` always covers all of them. */
+  readonly maxFindings?: number;
+}
+
+/** `sheetProof`'s result with the findings capped at `maxFindings`; `totalFindings` is the full count. */
+export interface ProofSheetReport extends Omit<SheetProofResult, "findings"> {
+  readonly findings: readonly SheetProofFinding[];
+  readonly totalFindings: number;
 }
 
 export interface PlanViewSpec {
@@ -1610,6 +1627,21 @@ export const documents = {
   /** Read-only checks on supplied observations. This cannot attest an original PDF or verify a signature. */
   reviewTitleBlock(profile: ReviewedTitleProfile, discipline: string, observations: readonly TitleFieldObservation[]) {
     return { ...reviewTitleBlockFields(profile, discipline, observations), evidenceOrigin: "supplied_observations_only" as const };
+  },
+  /**
+   * Print Proof: check one sheet against the model that printed it. Labels that collide (estimated text boxes),
+   * space labels printed outside their outline, printed values that disagree with the model and lengths a metric
+   * model still prints in feet and inches. Read-only; needs `reads: { all: true }`. `sheet` is a sheet id, number or title.
+   */
+  proofSheet(ctx: ScriptContext, sheet: string, spec: ProofSheetSpec = {}): ProofSheetReport {
+    return onCompleteWorking(ctx, "documents.proofSheet", (model) => {
+      const r = kernelSheetProof(model, sheetIdIn(model, sheet), {
+        ...(spec.projectName !== undefined ? { projectName: spec.projectName } : {}),
+        ...(spec.labelsOnly !== undefined ? { labelsOnly: spec.labelsOnly } : {}),
+      });
+      const max = Math.max(1, Math.min(500, Math.round(spec.maxFindings ?? 50)));
+      return { ...r, findings: r.findings.slice(0, max), totalFindings: r.findings.length };
+    });
   },
 
   ...projectTemplates,
@@ -2737,9 +2769,10 @@ export const documents = {
   /**
    * Tags every element of these categories in a view, each head placed clear
    * of the others and of notes and dimensions, as one edit. Returns how many
-   * it tagged and what it skipped, with why.
+   * it tagged, what it skipped (with why), and any tag that had to sit across
+   * a grid line or section cut (with their ids).
    */
-  autoTag(ctx: ScriptContext, spec: AutoTagSpec): { readonly tagged: number; readonly skipped: readonly { readonly elementId: string; readonly reason: string }[] } {
+  autoTag(ctx: ScriptContext, spec: AutoTagSpec): { readonly tagged: number; readonly skipped: readonly { readonly elementId: string; readonly reason: string }[]; readonly crossing: readonly { readonly elementId: string; readonly crosses: readonly string[] }[] } {
     const { view, plan } = onWorking(ctx, "documents.autoTag", (model) => {
       const v = viewIn(model, spec.view, "view");
       return {
@@ -2757,7 +2790,7 @@ export const documents = {
     });
     const items = plan.items.slice(0, 500);
     for (const it of items) ctx.edit({ type: "add_drawing_item", itemId: it.itemId, ownerId: view.id, shape: "tag", points: [it.at], tag: it.tag });
-    return { tagged: items.length, skipped: plan.skipped };
+    return { tagged: items.length, skipped: plan.skipped, crossing: items.flatMap((it) => (it.crosses ? [{ elementId: it.elementId, crosses: it.crosses }] : [])) };
   },
   /** Dimensions runs, walls or grid lines in a plan or section as one edit; every dimension follows its elements. */
   autoDimension(ctx: ScriptContext, spec: AutoDimensionSpec): void {

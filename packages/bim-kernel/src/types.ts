@@ -232,6 +232,12 @@ export type ComponentCategory = (typeof KNOWN_COMPONENT_CATEGORIES)[number] | (s
 export const KNOWN_COLUMN_MATERIALS = ["concrete", "steel"] as const;
 export type ColumnMaterial = (typeof KNOWN_COLUMN_MATERIALS)[number] | (string & {});
 
+/** The other wall and the part that one end of this wall is intended to meet in plan. */
+export interface WallEndAttachment {
+  readonly wallId: ElementId;
+  readonly part: "start" | "end" | "face" | (string & {});
+}
+
 export interface Wall extends ModelElementBase, ElementCore {
   readonly kind: "wall";
   /** Authored. */
@@ -241,6 +247,8 @@ export interface Wall extends ModelElementBase, ElementCore {
   readonly thickness: number;
   readonly height: number;
   readonly wallType: string;
+  /** Opt-in, one-sided intent. The current join is derived independently from geometry. */
+  readonly endAttachments?: Readonly<Partial<Record<"start" | "end", WallEndAttachment>>>;
   /**
    * Derived, when a surface its top or base is bound to isn't level along it
    * (a sloped roof over it, two slabs of different depth): its base and top

@@ -1394,13 +1394,15 @@ function cachedElementSolids(
   ) {
     const floor = fastFloorOf(el, rules, model, levelElevByKey, hasLevels);
     const matId = fastMaterialId(model, el);
+    const typeEl = "typeId" in el && typeof el.typeId === "string" ? model.elements[el.typeId] : undefined;
     const hit = elementSolidsMemo.get(el);
     if (
       hit &&
       hit.rules === rules &&
       hit.floor === floor &&
       hit.matId === matId &&
-      hit.classRegistry === classRegistry
+      hit.classRegistry === classRegistry &&
+      hit.dep1 === typeEl
     ) {
       return hit.solids;
     }
@@ -1414,7 +1416,7 @@ function cachedElementSolids(
         floor,
         matId,
         classRegistry,
-        dep1: undefined,
+        dep1: typeEl,
         dep2: undefined,
         dep3: undefined,
         solids,

@@ -17,6 +17,7 @@ import { updateDeviceGpuProfile, type DeviceResourceBudgets } from "./device-pro
 import { PlanFootprintGrid } from "./plan-near-miss";
 import { ifcPlacementToScene, kernelToScene, MM, sceneToKernel, toColumnMajor, type Mat4Rows, type Vec3Tuple } from "./coords";
 import { robustCore } from "./framing";
+import { solidsTopMm } from "./live-view";
 import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, routeJoinSolids, type ElevationRules, type RenderGroup, type Solid } from "./native-geometry";
 import { batchMeshSolids, batchOwnerAt, type MeshBatch } from "./mesh-batches";
 import { applyCeilingGridUVs, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals, proceduralMaterialMaps } from "./procedural-textures";
@@ -1070,7 +1071,22 @@ export class ModelViewer3D {
     if (preview && view.elements[preview.part.id] === preview.part && view.elements[preview.part.typeId] === previousView?.elements[preview.part.typeId]) {
       this.setPositionPreview(preview.part.id, preview.pose);
     }
-    this.keepInPlanCut(this.authoredBox());
+    // Only the work that changed since the last draw lifts the cut. The whole model's box did, so any
+    // edit (or a redraw for a selection) lifted the Top-down plan's cut above the roof, and the roof
+    // covered the plan. The first draw changes nothing: the plan sets its own cut as it opens.
+    if (this.mode === "plan" && this.cutPlane && previousView) {
+      const changedSolids = solids.filter(({ elementId }) => {
+        const element = view.elements[elementId];
+        if (previousView.elements[elementId] !== element) return true;
+        // A shared part_type or element_type can change an instance's body while retaining its instance record.
+        if (element && "typeId" in element && typeof element.typeId === "string") {
+          return previousView.elements[element.typeId] !== view.elements[element.typeId];
+        }
+        return false;
+      });
+      const topMm = solidsTopMm(changedSolids);
+      if (topMm !== null) this.keepInPlanCut(topMm * MM);
+    }
     this.drawPlanSymbols();
     this.drawCadUnderlays();
     this.invalidateShadows();
@@ -1184,7 +1200,8 @@ export class ModelViewer3D {
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), this.palette.edge));
       this.ghostRoot.add(mesh);
     }
-    this.keepInPlanCut(new THREE.Box3().setFromObject(this.ghostRoot));
+    const ghost = new THREE.Box3().setFromObject(this.ghostRoot);
+    if (!ghost.isEmpty()) this.keepInPlanCut(ghost.max.y);
   }
 
   /** Show every declared travel as its complete kernel-proven envelope. */
@@ -1566,10 +1583,10 @@ export class ModelViewer3D {
     return boxes.get(elementId) ?? null;
   }
 
-  /** In plan, the cut never hides new work: raise it above what was just drawn. */
-  private keepInPlanCut(box: THREE.Box3) {
-    if (this.mode !== "plan" || !this.cutPlane || box.isEmpty()) return;
-    const top = box.max.y + 0.3;
+  /** In plan, the cut never hides new work: raise it above what was just drawn (its top, scene metres). */
+  private keepInPlanCut(workTopM: number) {
+    if (this.mode !== "plan" || !this.cutPlane) return;
+    const top = workTopM + 0.3;
     if (top <= this.cutPlane.constant) return;
     this.cutPlane.constant = top;
     this.applyClipping();

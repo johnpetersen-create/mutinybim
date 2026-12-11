@@ -1,7 +1,7 @@
 import type { BimElement, ElementKind, ModelState } from "@permitzip/bim-kernel";
 import type { Aabb, PairMeasure } from "../geometry/convex";
 import { isKnownRulePack, type Finding, type LintConfig, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
-import type { BodyRecord, Surface } from "../index-state";
+import type { BodyRecord, IndexState, Surface } from "../index-state";
 
 /**
  * Rules are data plus a small pure function. A new rule is one file (or a
@@ -84,6 +84,8 @@ export interface RuleDef {
    * column. Element-scope rules only.
    */
   readonly reads?: readonly LintElementKind[];
+  /** Specific owners to recheck when their named targets change, including deleted target ids. */
+  readersOf?(index: Pick<IndexState, "wallsAttachedTo">, changedIds: readonly string[]): Iterable<BimElement>;
   /**
    * The rule only reports clash pairs measured from the element (see
    * RuleContext.pairsFrom), so when `pairsFrom` is set it has nothing to say

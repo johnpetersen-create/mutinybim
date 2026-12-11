@@ -37,8 +37,15 @@ export function solidsTopMm(solids: readonly Solid[]): number | null {
     if (s.shape === "mesh" && s.mesh) {
       half = 0;
       for (let i = 1; i < s.mesh.positions.length; i += 3) half = Math.max(half, s.mesh.positions[i] ?? 0);
-    } else if (s.shape === "cylinder") half = (s.vertical ? s.size[0] : s.size[1]) / 2;
-    else half = s.size[1] / 2;
+    } else if (s.shape === "cylinder" && s.vertical) {
+      half = s.size[0] / 2;
+    } else if (s.pitch) {
+      // Matches solidRotation: yaw leaves height unchanged; pitch tilts both the
+      // longitudinal axis and cross section of a box or horizontal cylinder.
+      half = (s.size[0] * Math.abs(Math.sin(s.pitch)) + s.size[1] * Math.abs(Math.cos(s.pitch))) / 2;
+    } else {
+      half = s.size[1] / 2;
+    }
     top = Math.max(top, s.center[1] + half);
   }
   return Number.isFinite(top) ? top / MM : null;

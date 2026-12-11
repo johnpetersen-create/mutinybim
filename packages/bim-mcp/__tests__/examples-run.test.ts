@@ -152,6 +152,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report?.map(({ label, value }) => label === "Wall top under the gable" ? "profile" : (value as ClashReport).total)).toEqual([1, 0, "profile", 0]);
   }, 120_000);
 
+  it("wall-end-attachments reports a broken tee until its saved attachment is cleared", async () => {
+    const { model, report } = await run("wall-end-attachments");
+    expect(report).toEqual([
+      { label: "Joined tee", value: expect.objectContaining({ total: 0 }) },
+      { label: "After thinning the main wall", value: expect.objectContaining({ total: 1, by_rule: { "wall-end-junction": 1 } }) },
+      { label: "After accepting the gap", value: expect.objectContaining({ total: 0 }) },
+    ]);
+    const finding = (report?.[1]?.value as ClashReport).findings?.[0];
+    expect(finding).toMatchObject({ elementIds: expect.arrayContaining(["tee-main-1", "tee-partition-1"]) });
+    expect(model.elements["tee-partition-1"]).toMatchObject({ start: { x: 2000, y: 100 } });
+  }, 120_000);
+
   it("wall-floor-junctions reports a stale wall base and saves the restored 40 mm slab offset", async () => {
     const { model, report } = await run("wall-floor-junctions");
     expect(report).toEqual([
