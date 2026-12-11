@@ -10,7 +10,7 @@
  * Fails before this change: every such wall stayed linked as "it isn't one straight, upright piece".
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { landImport } from "@permitzip/bim-kernel";
+import { landImport, lengthText } from "@permitzip/bim-kernel";
 import { importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -90,14 +90,18 @@ describe("a wall written as one solid per layer", () => {
       ...strips(0, 908, 11, [190, 5]).map((pts) => f2.extrude(f2.polygon(pts), 890)),
     ]), ".STANDARD.");
     // A piece 68 long whose two layers are 140 and 11 thick: read from its footprint alone it is a wall 151 long and
-    // 68 thick, across its layers.
+    // 68 thick, across its layers. Read along them, it is too short for a wall, and says so.
     const f3 = IfcText.start();
     f3.storey("Level 1", 0);
     layered(f3, "Stub", strips(0, 68, 0, [140, 11]), 179);
-    for (const text of [f.text(), f2.text(), f3.text()]) {
+    for (const [text, why] of [
+      [f.text(), "it isn't one straight, upright piece"],
+      [f2.text(), "it isn't one straight, upright piece"],
+      [f3.text(), `it is ${lengthText(68)} long, shorter than the ${lengthText(100, undefined, { round: "up" })} shortest wall the model takes`],
+    ] as const) {
       const plan = importIfc(text, opts);
       expect(plan.records).toEqual([]);
-      expect(linkedReasons(plan)).toEqual(["it isn't one straight, upright piece"]);
+      expect(linkedReasons(plan)).toEqual([why]);
     }
   });
 });

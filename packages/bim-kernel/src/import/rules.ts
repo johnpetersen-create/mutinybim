@@ -5,6 +5,7 @@ import { withPackParameters } from "../fields/pack-parameters";
 import { MATERIAL_ID_KEY } from "../materials/contract";
 import { materialOf } from "../materials/registry";
 import { lengthText } from "../display-units";
+import { MIN_WALL_MM } from "../validate";
 import { GLOBAL_PARTITION } from "../partition";
 import type { Beam, BimElement, Column, Component, ElementId, Level, MepSystem, Opening, ParamValue, PartInstance, PartTypeElement, Room, RunDomain, RunFitting, RunSegment, RunSize, Slab, Vec2, Wall } from "../types";
 import { checkCeilingHole, checkCeilingOutline, type HoleFault } from "../ceilings/outline";
@@ -33,7 +34,7 @@ import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
-import { holedPrism, type HoledPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, layerStack } from "./shape";
+import { holedPrism, type HoledPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, layerStack } from "./shape";
 import { OUTLINE_WITH_HOLES, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
 /**
@@ -134,6 +135,14 @@ export const PIECES_GAP_NOT_FILLED = "it is in pieces, and a gap between them is
 
 const NOT_ONE_PIECE = "it isn't one straight, upright piece";
 
+/**
+ * Why a corner stub stays linked when it is also too short for the model's walls (`MIN_WALL_MM` long at least). A wall
+ * that otherwise converts isn't checked here: landing sets it aside with its own reason.
+ */
+function tooShort(length: number): string {
+  return `it is ${lengthText(length)} long, shorter than the ${lengthText(MIN_WALL_MM, undefined, { round: "up" })} shortest wall the model takes`;
+}
+
 const wall: ImportRuleDef = {
   id: "kernel.wall",
   label: "Straight walls",
@@ -146,19 +155,28 @@ const wall: ImportRuleDef = {
     const prism = layers ?? verticalPrism(p.geometry);
     if (!prism) {
       const run = pieceRun(p.geometry);
-      if (!run) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : NOT_ONE_PIECE);
+      if (!run) {
+        if (p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
+        // A wall written with only its axis line (or another representation that isn't a body) gives nothing to build.
+        return fail(p.geometry.extrusions.length === 0 ? "the file gives it no body to build it from, only other representations (such as its axis line)" : NOT_ONE_PIECE);
+      }
       if (!gapsAreOpenings(run, ctx.openingsIn?.(p) ?? [])) return fail(PIECES_GAP_NOT_FILLED);
-      rememberWall(ctx.joinedTo, p.sourceId, { level });
+      rememberWall(ctx.joinedTo, p.sourceId, { level, ...(run.angledFootprint ? { angled: { label: nameOf(p), footprint: run.angledFootprint } } : {}) });
       return { ok: true, records: [straightWall(ctx, p, level, run.start, run.end, run.thickness, run.bottom, run.top)] };
     }
     // A rectangle; or, read from its corners, a rectangle or a piece whose ends are cut at an angle (a mitred corner).
     // An angled end isn't kept on the wall: the model draws it again where the wall meets its neighbour, and the plan
     // says so when that doesn't come out as the file has it.
     const piece = straightPieceAxis(prism.outline);
-    if (!piece) return fail(layers ? NOT_ONE_PIECE : "its footprint isn't one straight piece of one thickness (it is curved, tapered or stepped, or an end is cut sharper than 30 degrees)");
-    const { axis } = piece;
     // Layers run along the wall: a piece shorter than its layers are thick would read across them.
-    if (layers && !alongLayers(axis, layers.along)) return fail(NOT_ONE_PIECE);
+    if (!piece || (layers && !alongLayers(piece.axis, layers.along))) {
+      // One straight piece but for being shorter than it is thick: when it is also too short for a wall, say that.
+      const stub = shortPiece(prism.outline, layers?.along);
+      const stubLength = stub ? Math.hypot(stub.end.x - stub.start.x, stub.end.y - stub.start.y) : Infinity;
+      if (stubLength < MIN_WALL_MM) return fail(tooShort(stubLength));
+      return fail(layers && !stub ? NOT_ONE_PIECE : "its footprint isn't one straight piece of one thickness (it is curved, tapered or stepped, an end is cut sharper than 30 degrees, or it is shorter than it is thick)");
+    }
+    const { axis } = piece;
     rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline } } : {}) });
     return { ok: true, records: [straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, prism.bottom, prism.top)] };
   },
