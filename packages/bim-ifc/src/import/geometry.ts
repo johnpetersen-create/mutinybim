@@ -268,7 +268,9 @@ export class GeometryReader {
       const members = curve.args[0]?.kind === "list" ? curve.args[0].items : [];
       curve = members.length === 1 ? this.entity(members[0]) : null;
     }
-    const pts = this.curvePoints(curve);
+    const read = this.curvePoints(curve);
+    // An indexed curve's explicit segments that end where they start close it; `curvePoints` leaves that last point off.
+    const pts = read && read.length > 0 && segmentsClose(curve) ? [...read, read[0] as { x: number; y: number }] : read;
     const first = pts?.[0];
     const last = pts?.[pts.length - 1];
     if (!pts || !first || !last || Math.hypot(first.x - last.x, first.y - last.y) > MESH_PRISM_MM || pts.length < 4) return null;
@@ -809,6 +811,16 @@ export class GeometryReader {
 
 function hasArcs(segments: readonly StepToken[] | null): boolean {
   return segments?.some((s) => s.kind === "typed" && s.type === "IFCARCINDEX") ?? false;
+}
+
+/** An IfcIndexedPolyCurve whose explicit segments end at the point the first one starts from. */
+function segmentsClose(curve: ReadEntity | null): boolean {
+  if (curve?.type !== "IFCINDEXEDPOLYCURVE" || curve.args[1]?.kind !== "list") return false;
+  const segments = curve.args[1].items;
+  const indices = (t: StepToken | undefined) => (t?.kind === "typed" && t.value.kind === "list" ? t.value.items : []);
+  const start = indices(segments[0])[0];
+  const end = indices(segments[segments.length - 1]).at(-1);
+  return start?.kind === "number" && end?.kind === "number" && start.value === end.value;
 }
 
 /**

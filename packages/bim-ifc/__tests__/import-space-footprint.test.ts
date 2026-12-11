@@ -26,6 +26,13 @@ function polyline(f: IfcText, points: readonly P2[], closed = true): number {
   return f.add("IFCPOLYLINE", `(${[...ids, ...(closed ? [ids[0]] : [])].map((id) => `#${id}`).join(",")})`);
 }
 
+/** The same outline as an IfcIndexedPolyCurve with one explicit line segment through every point, back to the first when closed. */
+function indexedCurve(f: IfcText, points: readonly P2[], closed = true): number {
+  const list = f.add("IFCCARTESIANPOINTLIST2D", `(${points.map(([x, y]) => `(${x}.,${y}.)`).join(",")})`);
+  const run = [...points.keys(), ...(closed ? [0] : [])].map((i) => i + 1).join(",");
+  return f.add("IFCINDEXEDPOLYCURVE", `#${list},(IFCLINEINDEX((${run}))),.F.`);
+}
+
 /** A space whose shape is a Box and a FootPrint representation, no Body. */
 function boxAndFootprint(f: IfcText, name: string, at: readonly [number, number, number], footprint: number | null, box: Box = BOX): number {
   const [cx, cy, cz] = box.corner;
@@ -84,6 +91,26 @@ describe("a space drawn as a box and a footprint", () => {
   it("a box with no footprint stays linked as a box: no outline is made up", () => {
     const f = start();
     boxAndFootprint(f, "box", [0, 0, 0], null);
+    const plan = importIfc(f.text(), opts);
+    expect(rooms(plan)).toEqual([]);
+    expect(linkedReasons(plan)).toEqual(["its outline is a box only"]);
+  });
+
+  it("a closed indexed poly curve with explicit segments converts with the same outline as the polyline", () => {
+    const line = start();
+    boxAndFootprint(line, "3.08", [8845, 18941, 0], polyline(line, L));
+    const f = start();
+    boxAndFootprint(f, "3.08", [8845, 18941, 0], indexedCurve(f, L));
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    const got = rooms(plan);
+    expect(got).toHaveLength(1);
+    expect(got).toEqual(rooms(importIfc(line.text(), opts)));
+  });
+
+  it("an open indexed poly curve is not an outline: the space stays linked as a box", () => {
+    const f = start();
+    boxAndFootprint(f, "open", [0, 0, 0], indexedCurve(f, L, false));
     const plan = importIfc(f.text(), opts);
     expect(rooms(plan)).toEqual([]);
     expect(linkedReasons(plan)).toEqual(["its outline is a box only"]);
