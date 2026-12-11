@@ -130,14 +130,12 @@ describe("i9-import-on-branch", () => {
     const host = await InMemoryBranchHost.start(main());
     const before = await host.main.store.head();
     const archSource = source();
-    const slopedBeam = archSource.products
+    const curvedBeam = archSource.products
       .filter((product) => product.name === "B1")
-      .map((product) => product.shape.kind === "sweep"
-        ? { ...product, shape: { ...product.shape, direction: [0.8, 0, 0.6] as [number, number, number] } }
-        : product);
+      .map((product) => ({ ...product, geometry: { ...product.geometry, extrusions: [], unread: "a curved surface" } }));
     const answer = await landImportOnBranch(depsFor(host), {
       main: before,
-      source: { ...archSource, products: slopedBeam },
+      source: { ...archSource, products: curvedBeam },
       referenceId: "ref-arch",
       sourceKey: "v1",
       branchName: "Proposal with no conversion",
