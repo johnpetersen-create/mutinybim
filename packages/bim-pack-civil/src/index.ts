@@ -15,6 +15,7 @@ export * from "./landxml";
 export * from "./tin-volume";
 export * from "./grading-command";
 export * from "./feature-lines";
+export * from "./terrain-wall-intent";
 export * from "./tin-builder";
 export * from "./grading-annotations";
 export * from "./grading-checks";

@@ -90,4 +90,14 @@ describe("a flat slab drawn as a brep with shallow notches", () => {
     expect(plan.records.filter((r) => r.kind === "slab")).toEqual([]);
     expect(linkedReasons(plan)).toEqual(["its shape is a mesh"]);
   });
+
+  it("a thin slab with a notch deeper than 20% of its thickness stays linked as a mesh", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    // 3000 wide, 40 thick screed with an 8 mm wide, 15 mm deep rebate (37.5% of thickness, < 3% of volume).
+    brepSlab(f, "Thin screed", sectionFaces([[0, 0], [3000, 0], [3000, 25], [2992, 25], [2992, 40], [0, 40]], 6000));
+    const plan = importIfc(f.text(), opts);
+    expect(plan.records.filter((r) => r.kind === "slab")).toEqual([]);
+    expect(linkedReasons(plan)).toEqual(["its shape is a mesh"]);
+  });
 });

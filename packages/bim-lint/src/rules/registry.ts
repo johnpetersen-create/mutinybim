@@ -1,4 +1,5 @@
 import type { BimElement, Component, ElementKind, ModelState, Vec2 } from "@permitzip/bim-kernel";
+import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import type { Aabb, PairMeasure } from "../geometry/convex";
 import { isKnownRulePack, type Finding, type LintConfig, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
 import type { BodyRecord, IndexState, Surface } from "../index-state";
@@ -76,6 +77,8 @@ export interface RuleDef {
   readonly id: string;
   readonly version: number;
   readonly pack: RulePack;
+  /** Include this add-on rule in coordination checks and their named category. */
+  readonly coordinationGroup?: "junctions";
   readonly severity: Severity;
   /** Plain words: what it flags. */
   readonly title: string;
@@ -88,6 +91,10 @@ export interface RuleDef {
    * column. Element-scope rules only.
    */
   readonly reads?: readonly LintElementKind[];
+  /** The records this subject uses, including missing named targets. Used to load scoped previews and match indirect edits without changing a finding's identity. */
+  dependencyIds?(model: ModelState, subject: BimElement): readonly string[];
+  /** Check a partial script slice against a subject's named dependencies, when bringing every record of a kind is unnecessary. */
+  partialReadIssue?(model: ModelState, subject: BimElement, scope: PackReadScope): string | null;
   /** Specific owners to recheck when their named targets change, including deleted target ids. */
   readersOf?(index: Pick<IndexState, "wallsAttachedTo">, changedIds: readonly string[]): Iterable<BimElement>;
   /**
@@ -117,6 +124,11 @@ export const RULESET_PACKS: Readonly<Record<Ruleset, readonly RulePack[]>> = {
 
 /** Rulesets that also run every add-on pack's rules (a pack's `pack` is its namespace, never a built-in pack). */
 const RULESETS_WITH_PACK_RULES: ReadonlySet<Ruleset> = new Set<Ruleset>(["default", "issue"]);
+
+function includedInRuleset(rule: RuleDef, packs: ReadonlySet<string>, withPackRules: boolean): boolean {
+  return packs.has(rule.pack) || (withPackRules && !isKnownRulePack(rule.pack)) ||
+    (rule.coordinationGroup !== undefined && packs.has("coordination"));
+}
 
 /** Scalar or string-list parameter value passed as a rule override from project or firm settings. */
 export type RuleParamValue = number | string | boolean | readonly string[];
@@ -201,7 +213,7 @@ export function resolveRuleConfig(
   const packs = new Set<string>(RULESET_PACKS[config.ruleset]);
   const withPackRules = RULESETS_WITH_PACK_RULES.has(config.ruleset);
   const off = new Set(config.disabled_rules);
-  const inRuleset = packs.has(rule.pack) || (withPackRules && !isKnownRulePack(rule.pack));
+  const inRuleset = includedInRuleset(rule, packs, withPackRules);
   const override = config.rule_overrides?.[rule.id];
   const enabled =
     override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(rule.id);
@@ -245,7 +257,7 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
   const out: RuleDef[] = [];
   for (const r of rules) {
     const override = overrides?.[r.id];
-    const inRuleset = packs.has(r.pack) || (withPackRules && !isKnownRulePack(r.pack));
+    const inRuleset = includedInRuleset(r, packs, withPackRules);
     const enabled = override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(r.id);
     if (!enabled) continue;
     const severityOverride = override?.severity;

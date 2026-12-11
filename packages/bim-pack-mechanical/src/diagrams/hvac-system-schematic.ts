@@ -1301,6 +1301,15 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
 
 export const HVAC_SYSTEM_SCHEMATIC_GRAPH_ROW: DiagramGraphDef = {
   kind: HVAC_SYSTEM_SCHEMATIC_KIND,
+  ui: {
+    schematicHints: true,
+    scopePresets: [
+      { id: "all", label: "Coupled air + hydronic plant", scope: undefined },
+      { id: "air", label: "Air-side only", scope: "air" },
+      { id: "hydronic", label: "Hydronic plant only", scope: "hydronic" },
+    ],
+    emptyMessage: "nothing to draw yet. Place HVAC equipment and route ducts or hydronic piping from the Mechanical tab.",
+  },
   build: (elements, hints) => hvacSystemSchematicGraph(elements, hints),
 };
 

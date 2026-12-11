@@ -6,6 +6,7 @@ import {
   extractLinkedOpenings,
   extractLinkedSpaces,
   extractLinkedWalls,
+  HOST_VOID_POINT,
   hostedIds,
   relianceOfRecord,
   slabCutKinds,
@@ -27,7 +28,7 @@ import {
   type PartTypeDefinition,
   type Revision,
 } from "@permitzip/bim-kernel";
-import { installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
+import { activePackSet, installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
 
 /**
@@ -371,7 +372,16 @@ export function sliceModel(
   // Even a missing target's plan marker is located on the line's level (#434).
   let slabCuts: readonly string[] | undefined;
   const subjects = Object.values(elements);
+  let wallVoidKinds: ReadonlySet<string> | undefined;
   for (const el of subjects) {
+    // A window can take its sill from its type. Bring only the types used by the wall openings in this slice.
+    if ("hostId" in el && "typeId" in el && typeof el.typeId === "string" && !elements[el.typeId]) {
+      wallVoidKinds ??= withModelStatePacks(model, () => new Set(
+        activePackSet().items(HOST_VOID_POINT).filter(row => row.hostKinds.includes("wall")).map(row => row.kind),
+      ));
+      const type = model.elements[el.typeId];
+      if (type?.kind === "element_type" && wallVoidKinds.has(el.kind)) elements[type.id] = type;
+    }
     if (el.kind === "wall" && el.endAttachments) {
       const level = elementLevel(model.elements, el);
       if (level) elements[level.id] = level;

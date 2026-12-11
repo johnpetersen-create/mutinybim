@@ -15,6 +15,7 @@
 import { buildSheetSceneFor, projectIssueVariant, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { decodeFeatureLineRecord } from "@permitzip/bim-pack-civil";
 import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
@@ -27,6 +28,36 @@ import { SHOWCASE_TECHNICAL_ROOM_FIT } from "../src/seed/showcase-technical-room
 describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
+
+  it("checks ground contact and the specified finish grade on the south face of the north lawn wall on C-101", () => {
+    const sheet = buildSheetSceneFor(model, "sheet-c101", { projectName: "Showcase" });
+    expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("along the middle 8 ft of its south face");
+
+    const wall = model.elements["w-north-lawn"];
+    const design = model.elements["fl-north-curb"];
+    if (wall?.kind !== "wall" || wall.placement?.kind !== "line" || !design) throw new Error("Missing north lawn wall or grade");
+    const decoded = decodeFeatureLineRecord(design);
+    if (!decoded.ok) throw new Error(decoded.reason);
+    const contact = "civil.terrain_wall_contact";
+    const grade = "civil.terrain_wall_grade";
+    const rules = activeLintRules().filter(rule => rule.id === contact || rule.id === grade);
+    expect(rules).toHaveLength(2);
+    const engine = new LintEngine(rules);
+    engine.build(model);
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([]);
+
+    // Raising the wall leaves air between the ground and the wall body.
+    const raisedWall = { ...wall, placement: { ...wall.placement, startOffsetMm: 0, endOffsetMm: 0 } };
+    engine.build({ ...model, elements: { ...model.elements, [wall.id]: raisedWall } });
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG }).map(finding => finding.rule)).toEqual([contact]);
+
+    // The original wall still touches the ground when only the design elevation changes.
+    const raisedGrade = { ...design, vertices: decoded.featureLine.vertices.map(vertex => ({
+      ...vertex, elevationMm: vertex.elevationMm! + 150,
+    })) };
+    engine.build({ ...model, elements: { ...model.elements, [design.id]: raisedGrade } });
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG }).map(finding => finding.rule)).toEqual([grade]);
+  });
 
   it("preflights the two synthetic Showcase drawing variants from the same model", () => {
     const [owner, submission] = showcaseIssueVariantSelections().map((selection) => projectIssueVariant(model, selection).plan);

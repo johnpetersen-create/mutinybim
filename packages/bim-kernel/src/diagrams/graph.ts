@@ -139,6 +139,25 @@ export function diagramNodes(graph: Pick<DiagramGraph, "roots">): DiagramNode[] 
   return out;
 }
 
+/** One built-in `systemScope` preset declared by a diagram add-on. */
+export interface DiagramScopePreset {
+  readonly id: string;
+  readonly label: string;
+  readonly scope: string | undefined;
+}
+
+/** Optional UI metadata declared by the add-on that owns a diagram kind. */
+export interface DiagramGraphUi {
+  /** True when the diagram draws a source-to-load tree supporting load visibility and sibling reordering. */
+  readonly treeOrdering?: boolean;
+  /** True when the diagram supports composable schematic hints (`showInternalSections`, `showControls`, `systemScope`). */
+  readonly schematicHints?: boolean;
+  /** Built-in `systemScope` filter presets for this diagram kind. */
+  readonly scopePresets?: readonly DiagramScopePreset[];
+  /** Empty-state guidance shown when the diagram has no equipment yet. */
+  readonly emptyMessage?: string;
+}
+
 /**
  * What builds one diagram kind's graph from the model (v1), from the pack
  * that owns the kind. `roots` decorates the graph's roots before layout (a
@@ -147,6 +166,8 @@ export function diagramNodes(graph: Pick<DiagramGraph, "roots">): DiagramNode[] 
 export interface DiagramGraphDef {
   /** The stored diagram kind (`DiagramDefinition.kind`). */
   readonly kind: string;
+  /** Optional editor UI capabilities contributed by the owning add-on. */
+  readonly ui?: DiagramGraphUi;
   build(elements: Readonly<Record<string, BimElement>>, hints: DiagramHints): DiagramGraph;
   roots?(elements: Readonly<Record<string, BimElement>>, graph: DiagramGraph, hints: DiagramHints): readonly DiagramNode[];
 }

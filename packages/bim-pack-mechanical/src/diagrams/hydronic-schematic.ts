@@ -1032,6 +1032,17 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
 
 export const HYDRONIC_SCHEMATIC_GRAPH_ROW: DiagramGraphDef = {
   kind: HYDRONIC_SCHEMATIC_KIND,
+  ui: {
+    schematicHints: true,
+    scopePresets: [
+      { id: "all", label: "All hydronic loops", scope: undefined },
+      { id: "chilled_water", label: "Chilled water (CWS / CWR)", scope: "chilled_water" },
+      { id: "heating_water", label: "Heating water (HWS / HWR)", scope: "heating_water" },
+      { id: "condenser_water", label: "Condenser / general hydronic", scope: "condenser_water" },
+      { id: "refrigerant", label: "Refrigerant / DX / VRF", scope: "refrigerant" },
+    ],
+    emptyMessage: "nothing to draw yet. Place HVAC equipment and route ducts or hydronic piping from the Mechanical tab.",
+  },
   build: (elements, hints) => hydronicSchematicGraph(elements, hints),
 };
 

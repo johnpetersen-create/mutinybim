@@ -4,7 +4,7 @@ import { activePackSet } from "../packs/scope";
 import { firstPartyStoredOwner } from "../packs/first-party/manifests";
 import { packNotLoadedMessage } from "../packs/set";
 import { DIAGRAM_KIND_LABELS, DIAGRAM_OPEN_KINDS_FEATURE, isRound5DiagramKind, type StoredDiagramKind } from "./definition";
-import { DIAGRAM_GRAPH_POINT } from "./graph";
+import { DIAGRAM_GRAPH_POINT, type DiagramGraphDef } from "./graph";
 
 /**
  * Stored diagram kinds are open (contract 1.12.0): besides the four every peer
@@ -18,6 +18,12 @@ import { DIAGRAM_GRAPH_POINT } from "./graph";
 /** What a diagram kind is called: its layout row's label in force, the built-in label, or the stored kind itself. */
 export function diagramKindLabel(kind: StoredDiagramKind): string {
   return diagramLayoutRow(kind)?.label ?? DIAGRAM_KIND_LABELS[kind] ?? kind;
+}
+
+/** The active diagram graph builder and UI metadata for a stored diagram kind, or null. */
+export function diagramGraphDef(kind: StoredDiagramKind): DiagramGraphDef | null {
+  const set = activePackSet();
+  return set.memo("kernel.diagram_graph#table", () => new Map(set.items(DIAGRAM_GRAPH_POINT).map((d) => [d.kind, d] as const))).get(kind) ?? null;
 }
 
 /** Every live diagram kind available in the active pack set (graph + label). */
