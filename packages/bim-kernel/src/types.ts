@@ -223,6 +223,14 @@ export interface ElementCore extends ClassifiedCore {
   readonly constructionStageId?: string;
 }
 
+/**
+ * The longest mark (an opening's, a part's, a load point's) the model keeps: IFC's
+ * `Tag` is an IfcIdentifier of up to 255 characters, so a mark round-trips whole.
+ * Every writer, import and intake path checks this one limit. It was 40 before; a
+ * model saved then is still valid (a longer limit accepts every older mark).
+ */
+export const MARK_MAX_LENGTH = 255;
+
 export const KNOWN_OPENING_TYPES = ["door", "window"] as const;
 export type OpeningType = (typeof KNOWN_OPENING_TYPES)[number] | (string & {});
 
@@ -231,6 +239,12 @@ export type ComponentCategory = (typeof KNOWN_COMPONENT_CATEGORIES)[number] | (s
 
 export const KNOWN_COLUMN_MATERIALS = ["concrete", "steel"] as const;
 export type ColumnMaterial = (typeof KNOWN_COLUMN_MATERIALS)[number] | (string & {});
+
+/** The other wall and the part that one end of this wall is intended to meet in plan. */
+export interface WallEndAttachment {
+  readonly wallId: ElementId;
+  readonly part: "start" | "end" | "face" | (string & {});
+}
 
 export interface Wall extends ModelElementBase, ElementCore {
   readonly kind: "wall";
@@ -241,6 +255,8 @@ export interface Wall extends ModelElementBase, ElementCore {
   readonly thickness: number;
   readonly height: number;
   readonly wallType: string;
+  /** Opt-in, one-sided intent. The current join is derived independently from geometry. */
+  readonly endAttachments?: Readonly<Partial<Record<"start" | "end", WallEndAttachment>>>;
   /**
    * Derived, when a surface its top or base is bound to isn't level along it
    * (a sloped roof over it, two slabs of different depth): its base and top

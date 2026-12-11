@@ -16,7 +16,7 @@ import { BUILTIN_LOAD_SERVICE_IDS } from "../services/builtin";
 // Load and system writes are checked against the service registry in every command's finish (registers the edit hook).
 import "../services/write-gate";
 import { draftElements } from "../store";
-import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
+import { MARK_MAX_LENGTH, asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import { loadPointFingerprint } from "./fingerprint";
 import { hostPorts, loadPointAt, loadPointId, loadPointLabel, loadPointQuantities, loadPointsOfPart, loadPointTotals } from "./model";
 import { loadPointSystemFit } from "./system-fit";
@@ -40,7 +40,7 @@ import type { LoadPointElement } from "./types";
  */
 
 const id = z.string().trim().min(1).max(200);
-const mark = z.string().trim().max(40);
+const mark = z.string().trim().max(MARK_MAX_LENGTH);
 const designator = z.string().trim().max(20);
 const port = z.string().trim().min(1).max(40);
 

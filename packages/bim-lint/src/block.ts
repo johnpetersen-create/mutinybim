@@ -97,6 +97,22 @@ export function lintEdit(engine: LintEngine, input: LintEditInput): LintBlock {
   const obstacleEditBoxes: Aabb[] = [];
   const beforeBoxes = engine.boxesIn(before, moved, obstacleEditBoxes);
   const afterBoxes = engine.boxesIn(after, moved, obstacleEditBoxes);
+  // When an obstacle that doesn't emit pair clashes itself (e.g. a beam, column, wall, slab, or its
+  // element_type) moves or resizes, include nearby pair-speaking elements (runs, parts) in `pairsFrom`
+  // so newly introduced and resolved clashes against that obstacle appear in `lintEdit`.
+  const nonSpeakerIds = moved.filter((id) => {
+    const k = before.elements[id]?.kind ?? after.elements[id]?.kind;
+    return k !== undefined && !engine.isPairSpeakerKind(k);
+  });
+  const pairPadMm = Math.max(config.soft_clearance_in, config.structure_clearance_in, config.tolerance_in, 1) * 25.4;
+  const nonSpeakerBoxes = nonSpeakerIds.length === moved.length
+    ? [...beforeBoxes, ...afterBoxes]
+    : nonSpeakerIds.length > 0
+      ? [...engine.boxesIn(before, nonSpeakerIds), ...engine.boxesIn(after, nonSpeakerIds)]
+      : [];
+  const pairsFrom = nonSpeakerBoxes.length > 0
+    ? [...new Set([...moved, ...engine.nearbyPairSpeakers(nonSpeakerBoxes, pairPadMm)])]
+    : moved;
   const docKinds = new Set(["view", "sheet", "viewport", "drawing_item"]);
   const base = engine.scopeFor(moved, beforeBoxes, afterBoxes, radius);
   const documents: string[] = [];
@@ -109,7 +125,7 @@ export function lintEdit(engine: LintEngine, input: LintEditInput): LintBlock {
     if ((was !== undefined && docKinds.has(was)) || (now !== undefined && docKinds.has(now))) documents.push(id);
   }
   // Both comparisons must schedule the same readers, even if a changed record exists on only one side.
-  const scope = { ...base, documents, pairsFrom: moved, changedKinds, obstacleEditBoxes };
+  const scope = { ...base, documents, pairsFrom, changedKinds, obstacleEditBoxes };
   const deferred = (reason: string): LintBlock => ({
     status: "deferred",
     ruleset: config.ruleset,

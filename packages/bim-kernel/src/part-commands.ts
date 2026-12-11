@@ -25,6 +25,7 @@ import { kindRowOf, storedField, writeKindValue } from "./kinds";
 import { isEmptyStarterLevel } from "./commands/levels";
 import { applyTextReplaces, textReplaceOpsSchema } from "./annotation/text-patch";
 import {
+  MARK_MAX_LENGTH,
   asElementId,
   readModelSettings,
   type BimElement,
@@ -83,7 +84,7 @@ export const partCommandSchemas = [
     position: vec2Schema,
     offsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
     rotationDeg: z.number().finite().min(-3600).max(3600).optional(),
-    mark: z.string().max(40).optional(),
+    mark: z.string().max(MARK_MAX_LENGTH).optional(),
     values: z.record(z.string().regex(PARAM_NAME), paramValueSchema).optional(),
     /** The slab or roof it stands on (spatial.ts); its height is still offsetMm. */
     host: partHostSchema.optional(),
@@ -140,7 +141,7 @@ export const partCommandSchemas = [
     values: z.record(z.union([z.string().regex(PARAM_NAME), z.string().regex(PACK_PARAMETER_KEY)]), z.union([paramValueSchema, z.null()])).optional(),
     /** Targeted find-and-replace on existing string parameters (schedule cells, notes, serves, sequences) without resending the whole string. */
     textReplace: z.record(z.union([z.string().regex(PARAM_NAME), z.string().regex(PACK_PARAMETER_KEY)]), textReplaceOpsSchema).optional(),
-    mark: z.string().max(40).optional(),
+    mark: z.string().max(MARK_MAX_LENGTH).optional(),
     /** Instance scope: turn the part over or onto its side ("as_drawn" puts it back). Disconnect its runs first. */
     mount: z.enum(["as_drawn", ...PART_MOUNTS]).optional(),
     /** Instance scope: hood, louver or screen per duct opening ("none" takes the type's off, null goes back to the type's). */
@@ -162,7 +163,7 @@ export const partCommandSchemas = [
     typeId: idSchema,
     /** The type's definition, when the model does not have this type yet (it is pinned into the model). */
     partType: partTypeDefinitionSchema.optional(),
-    mark: z.string().max(40).optional(),
+    mark: z.string().max(MARK_MAX_LENGTH).optional(),
     values: z.record(z.string().regex(PARAM_NAME), paramValueSchema).optional(),
     /** The area of the level it belongs to, for area loading (default Z1). */
     zone: z.string().min(1).max(40).optional(),

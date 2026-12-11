@@ -50,6 +50,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["issue variants", "preflight", "owner", "submission", "drawing set", "review", "scope"],
   },
   {
+    name: "print-proof",
+    title: "Proof a printed sheet against the model",
+    builds: "A small plan placed on a sheet, then checked with Print Proof: two rooms whose name and number print on the same spot are reported as two collisions, with where they land on the paper.",
+    topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
+  },
+  {
     name: "reviewed-title-block",
     title: "Bind reviewed project and contract identifiers",
     builds: "A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.",
@@ -230,10 +236,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "roof", "gable", "ridge", "junctions", "surface binding", "coordination", "lint", "coverage", "clearance"],
   },
   {
+    name: "wall-end-attachments",
+    title: "Check an intended wall-to-wall junction",
+    builds: "Binds a partition end to a wall face, checks the gap that opens when the wall becomes thinner, and clears the attachment to record a deliberate gap.",
+    topics: ["wall", "tee", "wall end", "attachment", "junctions", "coordination"],
+  },
+  {
     name: "wall-floor-junctions",
     title: "Wall-to-slab junction",
     builds: "Checks a 150 mm difference from the intended wall-base height when a raised slab cannot be followed, then verifies the repair with the 40 mm planned offset preserved.",
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
+  },
+  {
+    name: "wall-top-slab-clearance",
+    title: "Wall head below a named slab",
+    builds: "Lowers a slab until the wall top cannot follow, checks the 120 mm difference from its intended height, then restores the slab with the designed 20 mm clearance.",
+    topics: ["wall", "wall top", "structure above", "slab underside", "junctions", "clearance", "offset"],
   },
   {
     name: "drawing-evidence",

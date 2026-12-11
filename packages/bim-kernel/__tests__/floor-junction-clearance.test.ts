@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { asElementId, HOST_VOID_POINT, measureFloorJunctionClearance, type BimElement, type Vec2, type Wall } from "../src";
+import { asElementId, HOST_VOID_POINT, measureFloorJunctionClearance, measureWallTopSlabClearance, type BimElement, type Vec2, type Wall } from "../src";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } from "../src/packs";
 import { element, twoLevels } from "./a13a-fixtures";
 
@@ -12,8 +12,8 @@ function storedBase(...stations: [number, number][]) {
   return stations.map(([atMm, baseMm]) => ({ atMm, baseMm, topMm: 2500 }));
 }
 
-function fixture({ outline = rectangle(-500, -500, 6500, 1000), holes, face, offsetMm = 0 }: {
-  outline?: Vec2[]; holes?: Vec2[][]; face?: "top" | "underside"; offsetMm?: number;
+function fixture({ outline = rectangle(-500, -500, 6500, 1000), holes, face, offsetMm = 0, end = "base" }: {
+  outline?: Vec2[]; holes?: Vec2[][]; face?: "top" | "underside"; offsetMm?: number; end?: "base" | "top";
 } = {}) {
   const m = twoLevels();
   m.ok({ type: "update_level", levelId: "L1", elevationMm: 3500 });
@@ -21,11 +21,14 @@ function fixture({ outline = rectangle(-500, -500, 6500, 1000), holes, face, off
     placement: { kind: "area", outline, holes }, size: { thicknessMm: 200 } });
   m.ok({ type: "create_element", kind: "wall", elementId: "wall", levelId: "L1",
     placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
-    size: { thicknessMm: 200 }, baseSurface: { to: "floor", elementId: "slab", face, offsetMm } });
+    size: { thicknessMm: 200 },
+    ...(end === "base" ? { baseSurface: { to: "floor", elementId: "slab", face, offsetMm } }
+                       : { topSurface: { to: "structure", elementId: "slab", face, offsetMm } }) });
   const wall = element(m.head, "wall"), slab = element(m.head, "slab");
   if (wall.kind !== "wall" || wall.placement?.kind !== "line" || slab.kind !== "slab") throw new Error("Expected a wall and slab");
   return { wall, slab, placement: wall.placement, elements: m.head.elements,
-    measure: (saved: Partial<Wall> = {}) => measureFloorJunctionClearance(m.head.elements, { ...wall, ...saved }, slab) };
+    measure: (saved: Partial<Wall> = {}) => measureFloorJunctionClearance(m.head.elements, { ...wall, ...saved }, slab),
+    measureTop: (saved: Partial<Wall> = {}) => measureWallTopSlabClearance(m.head.elements, { ...wall, ...saved }, slab) };
 }
 
 describe("wall base to explicitly bound floor", () => {
@@ -129,5 +132,46 @@ describe("wall base to explicitly bound floor", () => {
     expect(measure({ placement: { ...placement, baseSurface: undefined, topSurface: placement.baseSurface } })).toEqual({ low: null, high: null });
     const other = { ...slab, id: asElementId("other-slab") };
     expect(measureFloorJunctionClearance({ ...elements, [other.id]: other }, wall, other)).toEqual({ low: null, high: null });
+  });
+});
+
+describe("wall top to explicitly bound slab", () => {
+  it.each([
+    { face: undefined, offsetMm: -20, expectedZ: 3780 },
+    { face: "top" as const, offsetMm: 50, expectedZ: 4050 },
+  ])("measures the face and offset actually used by the binder ($expectedZ mm)", ({ face, offsetMm, expectedZ }) => {
+    const { measureTop, wall } = fixture({ end: "top", face, offsetMm });
+    expect(wall.height).toBe(expectedZ - 3500);
+    const witness = { stationMm: 0, point: { x: 0, y: 0 }, wallTopMm: expectedZ, deltaMm: 0 };
+    expect(measureTop()).toMatchObject({ low: witness, high: witness });
+    expect(measureTop({ height: wall.height - 50 }).high).toMatchObject({ wallTopMm: expectedZ - 50, deltaMm: 50 });
+  });
+
+  it("measures the stored wall head only where the slab has material, including off-axis contact", () => {
+    const opening = rectangle(1500, -150, 3500, 150).reverse();
+    const { measureTop } = fixture({ end: "top", holes: [opening], offsetMm: -20 });
+    const stations = [
+      [0, 280], [1500, 280], [2400, 850], [3500, 280], [4500, 230], [5500, 360], [6000, 280],
+    ] as const;
+    const bodyProfile = stations.map(([atMm, topMm]) => ({ atMm, baseMm: 0, topMm }));
+    expect(measureTop({ bodyProfile })).toMatchObject({
+      low: { stationMm: 5500, wallTopMm: 3860, deltaMm: -80 },
+      high: { stationMm: 4500, wallTopMm: 3730, deltaMm: 50 },
+    });
+    const partial = fixture({ end: "top", outline: rectangle(3000, 75, 6500, 1000) });
+    expect(partial.measureTop({ height: 250 }).high).toMatchObject({
+      stationMm: 3000, point: { x: 3000, y: 75 }, offAxis: true, deltaMm: 50,
+    });
+    expect(fixture({ end: "top", outline: rectangle(0, 101, 6000, 1000) }).measureTop({ height: 250 }))
+      .toEqual({ low: null, high: null });
+  });
+
+  it("requires a structure binding on the top that names this slab", () => {
+    const { measureTop, placement } = fixture({ end: "top" });
+    const noMeasurement = { low: null, high: null };
+    expect(fixture().measureTop()).toEqual(noMeasurement);
+    expect(measureTop({ placement: { ...placement, topSurface: { to: "structure" } } })).toEqual(noMeasurement);
+    expect(measureTop({ placement: { ...placement, topSurface: { to: "roof", elementId: asElementId("slab") } } })).toEqual(noMeasurement);
+    expect(measureTop({ placement: { ...placement, topSurface: { to: "structure", elementId: asElementId("other-slab") } } })).toEqual(noMeasurement);
   });
 });

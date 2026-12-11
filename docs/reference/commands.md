@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 229 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 230 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -210,6 +210,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_viewport_north_arrow`](#set_viewport_north_arrow) | kernel |
 | [`set_viewport_scale`](#set_viewport_scale) | kernel |
 | [`set_viewport_title`](#set_viewport_title) | kernel |
+| [`set_wall_end_attachment`](#set_wall_end_attachment) | kernel |
 | [`set_working_angle`](#set_working_angle) | kernel |
 | [`slide_branch`](#slide_branch) | kernel |
 | [`split_load`](#split_load) | kernel |
@@ -1778,6 +1779,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - titleOffsetMm?: { x: number; y: number }
 - titleRuleMm?: number | null
 - title?: "with_line"|"no_scale"|"no_line"|"number_only"|"none"
+
+## set_wall_end_attachment
+
+- wallId: string
+- end: "start"|"end"
+- target: { wallId: string; part: "start"|"end"|"face" } | null
 
 ## set_working_angle
 

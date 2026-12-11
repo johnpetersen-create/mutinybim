@@ -31,8 +31,8 @@ const script = defineScript({
 const addLevel = { type: "create_level", levelId: "L3", name: "Level 3", elevationMm: 7000 } as const;
 const changeRoof = { type: "set_element_values", elementIds: ["roof"], values: { "test.description": "Changed" } } as const;
 
-async function open({ sameLevel = false, deleted = false, loweredTop = false, lookupFailure, edit }: {
-  sameLevel?: boolean; deleted?: boolean; loweredTop?: boolean; lookupFailure?: "denied" | "changed"; edit?: "level" | "level-reading-walls" | "roof";
+async function open({ wallEnd = false, sameLevel = false, deleted = false, loweredTop = false, lookupFailure, edit }: {
+  wallEnd?: boolean; sameLevel?: boolean; deleted?: boolean; loweredTop?: boolean; lookupFailure?: "denied" | "changed"; edit?: "level" | "level-reading-walls" | "roof";
 } = {}) {
   const command = edit === "roof" ? changeRoof : addLevel;
   const reads = edit === "level" ? {} : { kinds: ["wall"] };
@@ -63,6 +63,7 @@ export default defineScript({
     type: "create_element", kind: "wall", elementId: "other-wall", levelId: "L2",
     placement: { kind: "line", start: { x: 10500, y: 0 }, end: { x: 16500, y: 0 } },
   });
+  if (wallEnd) fixture.ok({ type: "set_wall_end_attachment", wallId: "wall", end: "start", target: { wallId: "other-wall", part: "end" } });
   if (deleted) fixture.ok({ type: "delete_elements", ids: ["roof"], policy: "disconnect" });
 
   const models = startInMemoryModelServer();
@@ -126,6 +127,20 @@ function finding(rule: string, message: RegExp) {
 }
 
 describe("scoped MCP script reads for a wall's named roof", () => {
+  it("distinguishes an off-storey wall-end target from a deleted wall", async () => {
+    const env = await open({ wallEnd: true });
+    try {
+      const scoped = await env.call("bim_run_script");
+      expect(scoped.report).toEqual([{ label: "Roof junctions", value: expect.objectContaining({
+        findings: expect.arrayContaining([expect.objectContaining({ rule: "wall-end-junction", message: expect.stringMatching(/does not join/i) })]),
+      }) }]);
+      const ids = Object.keys(env.run.mock.calls[0]![0].slice.elements);
+      expect(ids).toContain("other-wall");
+      const whole = await env.call("bim_run_script", { level: undefined });
+      expect(scoped.report).toEqual(whole.report);
+    } finally { await env.close(); }
+  });
+
   it("includes the bound Level 2 roof in the checked and executed Level 1 slice", async () => {
     const env = await open();
     try {

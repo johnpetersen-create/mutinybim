@@ -5,7 +5,7 @@ import { roundVec } from "../geometry";
 import { TrackedReader, openingPosition, requireKind } from "../model";
 import { draftElements } from "../store";
 import { strictCommands } from "../strict-commands";
-import { asElementId, type Component, type ElementId, type ModelState, type Opening, type Partition, type Room, type Wall } from "../types";
+import { MARK_MAX_LENGTH, asElementId, type Component, type ElementId, type ModelState, type Opening, type Partition, type Room, type Wall } from "../types";
 
 /**
  * Rooms traced from the architect's plan: walls, doors and windows on them,
@@ -51,7 +51,7 @@ export const architectureCommandSchemas = strictCommands([
             offsetMm: z.number().min(0).max(1_000_000),
             widthMm: z.number().positive().max(20_000),
             heightMm: z.number().positive().max(10_000).optional(),
-            mark: z.string().max(40).optional(),
+            mark: z.string().max(MARK_MAX_LENGTH).optional(),
           })
           .strict(),
       )

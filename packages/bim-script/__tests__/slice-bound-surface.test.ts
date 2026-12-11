@@ -70,6 +70,20 @@ describe("slice-bound-surface: a wall's named roof comes with the wall", () => {
     expect(boundBody(sliced)).toEqual(boundBody(m.head));
   });
 
+  it("brings both named slabs and their levels when a wall runs from one slab to the next", () => {
+    const m = twoLevels();
+    for (const [id, levelId] of [["lower", "L1"], ["upper", "L2"], ["unrelated", "L2"]]) {
+      m.ok({ type: "create_element", kind: "slab", elementId: id, levelId,
+        placement: { kind: "area", outline: OUTLINE }, size: { thicknessMm: 200 } });
+    }
+    m.ok({ type: "create_element", kind: "wall", elementId: "wall", levelId: "L1", placement: LINE,
+      topSurface: { to: "structure", elementId: "upper" }, baseSurface: { to: "floor", elementId: "lower" } });
+    const sliced = sliceAsModel(sliceModel(m.head, { ids: ["wall"] }));
+    expect(Object.keys(sliced.elements).sort()).toEqual(["L1", "L2", "lower", "upper", "wall"]);
+    expect(boundBody(sliced)).toEqual(boundBody(m.head));
+    expect(boundBody(sliced)).toMatchObject({ ok: true, heightMm: 3800, sourceIds: ["lower", "upper"] });
+  });
+
   it("reports a missing named base through the junctions kit filter on a wall-only slice", () => {
     const m = twoLevels();
     m.ok({ type: "create_element", kind: "slab", elementId: "slab", levelId: "L1", placement: { kind: "area", outline: OUTLINE }, size: { thicknessMm: 200 } });
@@ -81,4 +95,19 @@ describe("slice-bound-surface: a wall's named roof comes with the wall", () => {
     expect(findings.map(f => f.rule)).toEqual(["wall-junction-base-target"]);
     expect(junctions(wallSlice())).toEqual(findings);
   });
+});
+
+it("reading one wall follows reciprocal named end attachments without including unrelated walls", () => {
+  const m = twoLevels();
+  const end = { x: 6000, y: 0 };
+  m.ok({ type: "create_element", kind: "wall", elementId: "first", levelId: "L1", placement: LINE });
+  m.ok({ type: "create_element", kind: "wall", elementId: "next", levelId: "L1",
+    placement: { kind: "line", start: end, end: { x: 6000, y: 3000 } } });
+  m.ok({ type: "create_element", kind: "wall", elementId: "unrelated", levelId: "L2", placement: LINE });
+  m.ok({ type: "set_wall_end_attachment", wallId: "first", end: "end", target: { wallId: "next", part: "start" } });
+  m.ok({ type: "set_wall_end_attachment", wallId: "next", end: "start", target: { wallId: "first", part: "end" } });
+
+  const slice = sliceModel(m.head, { ids: ["first"] });
+  expect(Object.keys(slice.elements).sort()).toEqual(["L1", "first", "next"]);
+  expect(junctions(sliceAsModel(slice))).toEqual([]);
 });

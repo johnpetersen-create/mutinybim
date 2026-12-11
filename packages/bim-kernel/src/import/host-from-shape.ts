@@ -47,10 +47,12 @@ export function hostFinder(
       const b = product.geometry.bounds;
       if (!b) continue;
       const entry = { product, level: level(product) };
-      const x0 = Math.floor(b.min.x / CELL_MM);
-      const x1 = Math.floor(b.max.x / CELL_MM);
-      const y0 = Math.floor(b.min.y / CELL_MM);
-      const y1 = Math.floor(b.max.y / CELL_MM);
+      // A frame can stand proud of the wall, even in the next cell.
+      const pad = ACROSS_TOLERANCE_MM;
+      const x0 = Math.floor((b.min.x - pad) / CELL_MM);
+      const x1 = Math.floor((b.max.x + pad) / CELL_MM);
+      const y0 = Math.floor((b.min.y - pad) / CELL_MM);
+      const y1 = Math.floor((b.max.y + pad) / CELL_MM);
       if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS) {
         wide.push(entry);
         continue;

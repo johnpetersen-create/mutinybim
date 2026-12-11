@@ -386,6 +386,45 @@ export default defineScript({
 });
 ```
 
+## Proof a printed sheet against the model
+
+A small plan placed on a sheet, then checked with Print Proof: two rooms whose name and number print on the same spot are reported as two collisions, with where they land on the paper.
+
+Run it: `npm run example -- print-proof`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/print-proof.ts`](../../packages/bim-script/examples/print-proof.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Print Proof: put a plan on a sheet, then check the printed sheet against the model.
+ * A storage room drawn in the middle of an office prints its name and number on top of the
+ * office's, so the proof reports two collisions. Nothing is changed to fix it: the report says where.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const square = (x: number, y: number, w: number) => [
+  { x: units.ft(x), y: units.ft(y) }, { x: units.ft(x + w), y: units.ft(y) },
+  { x: units.ft(x + w), y: units.ft(y + w) }, { x: units.ft(x), y: units.ft(y + w) },
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Print a plan on a sheet and proof it against the model");
+    ctx.note({ publicNote: "Two rooms' labels print on the same spot; Print Proof names them and where they land on the paper." });
+    const level = building.level(ctx, { name: "Proof Level", elevation: units.ft(0) });
+    building.space(ctx, { level, number: "101", name: "Office", outline: square(2, 2, 12) });
+    building.space(ctx, { level, number: "102", name: "Storage", outline: square(6, 6, 4) });
+    const plan = documents.planView(ctx, { level, name: "Proof Level - Plan", scale: 48 });
+    const sheet = documents.sheet(ctx, { number: "A-901", name: "PRINT PROOF SAMPLE", discipline: "architecture" });
+    documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(250) });
+    const proof = documents.proofSheet(ctx, sheet, { labelsOnly: true });
+    ctx.report(`Sheet ${proof.sheetNumber}: ${proof.counts.collision} label collision(s)`, proof);
+  },
+});
+```
+
 ## Bind reviewed project and contract identifiers
 
 A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.
@@ -3543,6 +3582,49 @@ export default defineScript({
 });
 ```
 
+## Check an intended wall-to-wall junction
+
+Binds a partition end to a wall face, checks the gap that opens when the wall becomes thinner, and clears the attachment to record a deliberate gap.
+
+Run it: `npm run example -- wall-end-attachments`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-end-attachments.ts`](../../packages/bim-script/examples/wall-end-attachments.ts).
+
+```ts
+/** Run locally with `npm run example -- wall-end-attachments`. */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { id: "tee-level", name: "Wall junction example", elevation: mm(0) });
+    const mainWall = building.wall(ctx, { id: "tee-main", level, thickness: mm(200),
+      from: { x: mm(0), y: mm(0) }, to: { x: mm(4000), y: mm(0) } });
+    const partition = building.wall(ctx, { id: "tee-partition", level, thickness: mm(200),
+      from: { x: mm(2000), y: mm(100) }, to: { x: mm(2000), y: mm(3000) } });
+    const junctions = { ids: [partition], types: ["junctions"], detail: "full" } as const;
+
+    building.setWallEndAttachment(ctx, partition, "start", { wallId: mainWall, part: "face" });
+    ctx.report("Joined tee", checks.clashReport(ctx, junctions));
+
+    // The main wall's face retreats 30 mm. Its centreline and the partition stay where they were.
+    ctx.edit({ type: "set_element_thickness", elementIds: [mainWall], thicknessMm: 140 });
+    ctx.report("After thinning the main wall", checks.clashReport(ctx, junctions));
+
+    // The design now calls for the gap. Clear the saved expectation at this end.
+    building.setWallEndAttachment(ctx, partition, "start", null);
+    ctx.report("After accepting the gap", checks.clashReport(ctx, junctions));
+
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Reviewed the partition end after thinning its receiving wall and accepted a 30 mm gap." });
+    }
+    ctx.label("Review an intended wall-to-wall junction");
+  },
+});
+```
+
 ## Wall-to-slab junction
 
 Checks a 150 mm difference from the intended wall-base height when a raised slab cannot be followed, then verifies the repair with the 40 mm planned offset preserved.
@@ -3599,6 +3681,60 @@ export default defineScript({
       ctx.note({ publicNote: "Demonstrated the wall-base clearance check on a raised slab and corrected the wall head while preserving the designed offset." });
     }
     ctx.label("Check and correct a wall-to-slab junction");
+  },
+});
+```
+
+## Wall head below a named slab
+
+Lowers a slab until the wall top cannot follow, checks the 120 mm difference from its intended height, then restores the slab with the designed 20 mm clearance.
+
+Run it: `npm run example -- wall-top-slab-clearance`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-top-slab-clearance.ts`](../../packages/bim-script/examples/wall-top-slab-clearance.ts).
+
+```ts
+/**
+ * A low wall stops 20 mm below its named slab. Lower the slab until the wall
+ * cannot follow, inspect the clearance finding, then restore the design.
+ *
+ * Run locally with `npm run example -- wall-top-slab-clearance`.
+ */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "slab"] },
+  parameters: {},
+  run(ctx) {
+    const wallLevel = building.level(ctx, { id: "slab-head-wall-level", name: "Low wall base", elevation: mm(3680) });
+    const slabLevel = building.level(ctx, { id: "slab-head-slab-level", name: "Overhead slab", elevation: mm(4000) });
+    const slabId = building.floor(ctx, {
+      id: "slab-head-slab", level: slabLevel, thickness: mm(200),
+      points: [
+        { x: mm(102500), y: mm(-500) }, { x: mm(109500), y: mm(-500) },
+        { x: mm(109500), y: mm(500) }, { x: mm(102500), y: mm(500) },
+      ],
+    });
+    const wallId = building.wall(ctx, {
+      id: "slab-head-wall", level: wallLevel, thickness: mm(200),
+      from: { x: mm(103000), y: mm(0) }, to: { x: mm(109000), y: mm(0) },
+      top: { to: "structure above", elementId: slabId, offset: mm(-20) },
+    });
+    const report = () => checks.clashReport(ctx, { ids: [wallId], types: ["junctions"], detail: "full" });
+    ctx.report("Before lowering the slab", report());
+
+    // The new underside is at 3680 mm. The target would be below the wall base, so the head stays at 3780 mm.
+    ctx.edit({ type: "update_level", levelId: slabLevel, elevationMm: 3880 });
+    ctx.report("After lowering the slab", report());
+
+    ctx.edit({ type: "update_level", levelId: slabLevel, elevationMm: 4000 });
+    ctx.report("After restoring the slab", report());
+
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Checked the low wall against the lowered slab and restored its designed 20 mm clearance." });
+    }
+    ctx.label("Check the wall head below its slab");
   },
 });
 ```

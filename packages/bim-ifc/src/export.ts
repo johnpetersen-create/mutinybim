@@ -360,8 +360,11 @@ function byId<T extends { readonly id: string }>(a: T, b: T): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+/** IfcLabel and IfcIdentifier (a Tag) hold up to 255 characters; the model's MARK_MAX_LENGTH is the same, so a mark is written whole. */
+const IFC_LABEL_MAX = 255;
+
 function str255(s: string): StepValue {
-  return s === "" ? $ : str(s.length > 255 ? s.slice(0, 255) : s);
+  return s === "" ? $ : str(s.length > IFC_LABEL_MAX ? s.slice(0, IFC_LABEL_MAX) : s);
 }
 
 /** Where the schema keeps a person's own words when the enumeration has no member for them. */
@@ -1055,7 +1058,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       if (typeof v === "number") return v > 0 ? real(v) : $;
       return v ?? $;
     });
-    const ref = g.add(cls.entity.toUpperCase(), [str(guid), $, opt(name), $, opt(cls.objectType), placement ?? $, body ?? $, opt(tag), ...tail]);
+    const ref = g.add(cls.entity.toUpperCase(), [str(guid), $, opt(name), $, opt(cls.objectType), placement ?? $, body ?? $, tag === null ? $ : str255(tag), ...tail]);
     tally(cls.entity);
     counts.elements++;
     let missingClass: string | null = null;

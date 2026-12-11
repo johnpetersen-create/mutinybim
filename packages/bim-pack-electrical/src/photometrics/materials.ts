@@ -1,18 +1,18 @@
 import {
+  spatialSurfaceIndexOf,
   elementsOfKind,
   findLevelByName,
-  parseHexColor,
+  hexColorToLrv,
+  isGlazingMaterial,
+  materialDiffuseReflectance,
+  materialVisibleTransmittance,
+  pointInPolygon2D,
   resolveElementMaterial,
-  type BimElement,
-  type Ceiling,
   type Level,
-  type MaterialDef,
   type ModelState,
   type PartInstance,
   type PartTypeElement,
-  type Slab,
   type Vec2,
-  type Wall,
 } from "@permitzip/bim-kernel";
 import type { RoomReflectances } from "./standards";
 import { DEFAULT_ROOM_REFLECTANCES } from "./standards";
@@ -22,81 +22,20 @@ import { DEFAULT_ROOM_REFLECTANCES } from "./standards";
  * furniture/casework occlusion bounds, and horizontal task-surface extraction
  * (kitchen counters, islands, worktables, conference tables, vanities) for
  * physically realistic photometric analysis.
+ *
+ * Core optical material helpers (`hexColorToLrv`, `isGlazingMaterial`,
+ * `materialVisibleTransmittance`, `materialDiffuseReflectance`) and the
+ * Thin electrical-photometrics adapter over `@permitzip/bim-kernel`'s
+ * revision-carried `spatialSurfaceIndexOf`.
  */
 
 const FT_MM = 304.8;
 const IN_MM = 25.4;
 const SQMM_PER_SQFT = FT_MM * FT_MM;
 
-function srgbChannelToLinear(c8: number): number {
-  const c = Math.max(0, Math.min(1, c8 / 255));
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-}
-
-/**
- * Convert a `#rrggbb` sRGB hex color to physical Light Reflectance Value (LRV)
- * in linear luminance space (`0.2126 R + 0.7152 G + 0.0722 B`), clamped to
- * realistic architectural reflectance bounds `[0.04, 0.92]`.
- */
-export function hexColorToLrv(hex: string | undefined | null, fallback = 0.5): number {
-  if (!hex || typeof hex !== "string") return fallback;
-  const rgb = parseHexColor(hex);
-  if (rgb === null) return fallback;
-  const r = srgbChannelToLinear((rgb >> 16) & 0xff);
-  const g = srgbChannelToLinear((rgb >> 8) & 0xff);
-  const b = srgbChannelToLinear(rgb & 0xff);
-  const lrv = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return Math.max(0.04, Math.min(0.92, Number(lrv.toFixed(4))));
-}
-
-/** True when a MaterialDef represents transparent or translucent glazing. */
-export function isGlazingMaterial(mat: MaterialDef | null | undefined): boolean {
-  if (!mat) return false;
-  if (mat.category === "glazing" || mat.pattern === "glass") return true;
-  if (typeof mat.opacity === "number" && mat.opacity < 0.88) return true;
-  return /\b(glass|glazing|storefront|curtain)\b/i.test(`${mat.id} ${mat.name}`);
-}
-
-/**
- * Visible light transmittance `T_vis` in `[0, 1]` for a material.
- * Prefers explicit `kernel.material` `visibleTransmittance`, falling back to
- * glazing category/opacity heuristics (`0` for opaque materials).
- */
-export function materialTransmittance(mat: MaterialDef | null | undefined): number {
-  if (!mat) return 0;
-  if (typeof mat.visibleTransmittance === "number" && Number.isFinite(mat.visibleTransmittance)) {
-    return Math.max(0, Math.min(1, Number(mat.visibleTransmittance.toFixed(3))));
-  }
-  if (!isGlazingMaterial(mat)) return 0;
-  const idLower = `${mat.id} ${mat.name}`.toLowerCase();
-  if (/low[-_\s]?e|curtain/.test(idLower)) return 0.68;
-  if (/frost|translucent|etched|spandrel/.test(idLower)) return 0.42;
-  if (/clear/.test(idLower)) return 0.82;
-  if (typeof mat.opacity === "number" && Number.isFinite(mat.opacity)) {
-    return Math.max(0.25, Math.min(0.85, Number((1 - mat.opacity * 0.72).toFixed(3))));
-  }
-  return 0.72;
-}
-
-/**
- * Diffuse interior surface reflectance (`0.04 .. 0.92`) derived from a material's
- * explicit `kernel.material` `reflectance` (LRV) when authored, otherwise from its
- * library color, roughness, metalness, and glazing transmittance.
- *
- * At night/interior lighting conditions, transparent glazing has low interior
- * diffuse reflectance (~0.08-0.10) because light transmits outward rather than bouncing back.
- */
-export function materialReflectance(mat: MaterialDef | null | undefined, fallback: number): number {
-  if (!mat) return fallback;
-  if (typeof mat.reflectance === "number" && Number.isFinite(mat.reflectance)) {
-    return Math.max(0.04, Math.min(0.92, Number(mat.reflectance.toFixed(3))));
-  }
-  if (isGlazingMaterial(mat)) return 0.1;
-  const base = hexColorToLrv(mat.color, fallback);
-  // High-metalness bare metals reflect specularly rather than diffusely in a cavity model
-  const metalFactor = typeof mat.metalness === "number" ? 1 - 0.25 * Math.max(0, Math.min(1, mat.metalness)) : 1;
-  return Math.max(0.04, Math.min(0.92, Number((base * metalFactor).toFixed(3))));
-}
+export { hexColorToLrv, isGlazingMaterial };
+export const materialTransmittance = materialVisibleTransmittance;
+export const materialReflectance = materialDiffuseReflectance;
 
 export interface DerivedRoomReflectances extends RoomReflectances {
   readonly source: "explicit" | "materials" | "default";
@@ -105,31 +44,15 @@ export interface DerivedRoomReflectances extends RoomReflectances {
   readonly floorMaterial?: string;
 }
 
-function pointInPolygon2D(px: number, py: number, poly: readonly Vec2[]): boolean {
-  const n = poly.length;
-  if (n < 3) return false;
-  let inside = false;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const xi = poly[i]!.x;
-    const yi = poly[i]!.y;
-    const xj = poly[j]!.x;
-    const yj = poly[j]!.y;
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
 function polygonCentroid(poly: readonly Vec2[]): Vec2 {
-  if (poly.length === 0) return { x: 0, y: 0 };
   let sx = 0;
   let sy = 0;
   for (const p of poly) {
     sx += p.x;
     sy += p.y;
   }
-  return { x: sx / poly.length, y: sy / poly.length };
+  const n = Math.max(1, poly.length);
+  return { x: sx / n, y: sy / n };
 }
 
 function distPointToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -141,23 +64,10 @@ function distPointToSegment(px: number, py: number, ax: number, ay: number, bx: 
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
-function resolveLevelZ(el: BimElement, levels: ReadonlyMap<string, number>, sortedLevels: readonly Level[]): number {
-  if ("placement" in el && el.placement && "levelId" in el.placement) {
-    const base = levels.get(el.placement.levelId) ?? 0;
-    const off = "startOffsetMm" in el.placement ? el.placement.startOffsetMm : "offsetMm" in el.placement ? el.placement.offsetMm : 0;
-    return base + off;
-  }
-  const levelName = el.partition?.level;
-  if (levelName) {
-    const lvl = findLevelByName(sortedLevels, levelName);
-    if (lvl) return lvl.elevationMm;
-  }
-  return 0;
-}
-
 /**
  * Derive physical ceiling/wall/floor reflectances for a room polygon from the
- * actual Materials Library assignments on its bounding walls, ceiling, and slab.
+ * actual Materials Library assignments on its bounding walls, ceiling, and slab,
+ * backed by `@permitzip/bim-kernel`'s revision-carried `spatialSurfaceIndexOf`.
  */
 export function deriveSpaceReflectances(
   model: ModelState,
@@ -167,20 +77,15 @@ export function deriveSpaceReflectances(
   ceilingHeightMm: number,
   fallback: RoomReflectances = DEFAULT_ROOM_REFLECTANCES,
 ): DerivedRoomReflectances {
-  const levels = new Map<string, number>();
-  const sortedLevels: Level[] = [];
-  for (const l of elementsOfKind(model.elements, "level")) {
-    levels.set(l.id, l.elevationMm);
-    sortedLevels.push(l);
-  }
-  sortedLevels.sort((a, b) => a.elevationMm - b.elevationMm);
+  const surfaces = spatialSurfaceIndexOf(model);
 
   const centroid = polygonCentroid(outline);
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
   let maxY = -Infinity;
-  for (const p of outline) {
+  for (let i = 0; i < outline.length; i++) {
+    const p = outline[i]!;
     if (p.x < minX) minX = p.x;
     if (p.x > maxX) maxX = p.x;
     if (p.y < minY) minY = p.y;
@@ -192,76 +97,63 @@ export function deriveSpaceReflectances(
   // 1. Floor reflectance from slab covering centroid at this level elevation
   let rhoFloor = fallback.floor;
   let floorMaterial: string | undefined;
-  for (const slab of elementsOfKind(model.elements, "slab") as Iterable<Slab>) {
-    if (slab.partition?.discipline === "civil") continue;
-    if (slab.id.startsWith("site-slab-") || (typeof slab.typeId === "string" && slab.typeId.startsWith("type-slab-civil"))) continue;
-    const zTop = resolveLevelZ(slab, levels, sortedLevels);
-    if (Math.abs(zTop - levelElevationMm) > 450) continue;
-    if (slab.outline.length < 3 || !pointInPolygon2D(centroid.x, centroid.y, slab.outline)) continue;
-    const mat = resolveElementMaterial(model, slab);
-    if (mat) {
-      rhoFloor = materialReflectance(mat, fallback.floor);
-      floorMaterial = mat.name;
-      matchedAny = true;
-      break;
-    }
+  for (let i = 0; i < surfaces.slabs.length; i++) {
+    const slab = surfaces.slabs[i]!;
+    if (!slab.material) continue;
+    if (Math.abs(slab.zTop - levelElevationMm) > 450) continue;
+    if (centroid.x < slab.minX || centroid.x > slab.maxX || centroid.y < slab.minY || centroid.y > slab.maxY) continue;
+    if (!pointInPolygon2D(centroid.x, centroid.y, slab.outline)) continue;
+    rhoFloor = materialReflectance(slab.material, fallback.floor);
+    floorMaterial = slab.material.name;
+    matchedAny = true;
+    break;
   }
 
   // 2. Ceiling reflectance from overlapping ceiling element (or slab above)
   let rhoCeiling = fallback.ceiling;
   let ceilingMaterial: string | undefined;
-  for (const clg of elementsOfKind(model.elements, "ceiling") as Iterable<Ceiling>) {
-    const sameLevel = clg.placement?.levelId === levelId;
-    const z = resolveLevelZ(clg, levels, sortedLevels);
-    if (!sameLevel && Math.abs(z - levelElevationMm) > 450) continue;
-    if (clg.outline.length < 3 || !pointInPolygon2D(centroid.x, centroid.y, clg.outline)) continue;
-    const mat = resolveElementMaterial(model, clg);
-    if (mat) {
-      rhoCeiling = materialReflectance(mat, fallback.ceiling);
-      ceilingMaterial = mat.name;
+  for (let i = 0; i < surfaces.ceilings.length; i++) {
+    const clg = surfaces.ceilings[i]!;
+    if (!clg.material) continue;
+    const sameLevel = clg.levelId === levelId;
+    if (!sameLevel && Math.abs(clg.z - levelElevationMm) > 450) continue;
+    if (centroid.x < clg.minX || centroid.x > clg.maxX || centroid.y < clg.minY || centroid.y > clg.maxY) continue;
+    if (!pointInPolygon2D(centroid.x, centroid.y, clg.outline)) continue;
+    rhoCeiling = materialReflectance(clg.material, fallback.ceiling);
+    ceilingMaterial = clg.material.name;
+    matchedAny = true;
+    break;
+  }
+  if (!ceilingMaterial) {
+    const ceilingZ = levelElevationMm + ceilingHeightMm;
+    for (let i = 0; i < surfaces.slabs.length; i++) {
+      const slab = surfaces.slabs[i]!;
+      if (!slab.material) continue;
+      if (Math.abs(slab.zTop - ceilingZ) > 900) continue;
+      if (centroid.x < slab.minX || centroid.x > slab.maxX || centroid.y < slab.minY || centroid.y > slab.maxY) continue;
+      if (!pointInPolygon2D(centroid.x, centroid.y, slab.outline)) continue;
+      rhoCeiling = materialReflectance(slab.material, fallback.ceiling);
+      ceilingMaterial = slab.material.name;
       matchedAny = true;
       break;
     }
   }
-  if (!ceilingMaterial) {
-    // Check slab directly overhead (exposed concrete/oak underside)
-    const ceilingZ = levelElevationMm + ceilingHeightMm;
-    for (const slab of elementsOfKind(model.elements, "slab") as Iterable<Slab>) {
-      if (slab.partition?.discipline === "civil") continue;
-      if (slab.id.startsWith("site-slab-") || (typeof slab.typeId === "string" && slab.typeId.startsWith("type-slab-civil"))) continue;
-      const zTop = resolveLevelZ(slab, levels, sortedLevels);
-      if (Math.abs(zTop - ceilingZ) > 900) continue;
-      if (slab.outline.length < 3 || !pointInPolygon2D(centroid.x, centroid.y, slab.outline)) continue;
-      const mat = resolveElementMaterial(model, slab);
-      if (mat) {
-        rhoCeiling = materialReflectance(mat, fallback.ceiling);
-        ceilingMaterial = mat.name;
-        matchedAny = true;
-        break;
-      }
-    }
-  }
 
-  // 3. Wall reflectance: length-weighted average over walls bounding or bordering this room
+  // 3. Wall reflectance: length-weighted average over local walls bordering this room (O(local cells))
   let wallWeightSum = 0;
   let wallReflSum = 0;
   const wallNames = new Set<string>();
   const margin = 450; // mm tolerance from room polygon boundary
-  for (const wall of elementsOfKind(model.elements, "wall") as Iterable<Wall>) {
-    const zMin = resolveLevelZ(wall, levels, sortedLevels);
-    const zMax = zMin + Math.max(100, wall.height);
-    if (zMax < levelElevationMm + 300 || zMin > levelElevationMm + ceilingHeightMm) continue;
-    const wMinX = Math.min(wall.start.x, wall.end.x);
-    const wMaxX = Math.max(wall.start.x, wall.end.x);
-    const wMinY = Math.min(wall.start.y, wall.end.y);
-    const wMaxY = Math.max(wall.start.y, wall.end.y);
-    if (wMaxX < minX - margin || wMinX > maxX + margin || wMaxY < minY - margin || wMinY > maxY + margin) continue;
+  const nearbyWalls = surfaces.queryWallsInBox(minX - margin, maxX + margin, minY - margin, maxY + margin);
+  for (let wi = 0; wi < nearbyWalls.length; wi++) {
+    const wall = nearbyWalls[wi]!;
+    if (wall.zMax < levelElevationMm + 300 || wall.zMin > levelElevationMm + ceilingHeightMm) continue;
 
-    // Sample 3 points along the wall to measure overlap with the room perimeter
     let touching = 0;
-    for (const t of [0.2, 0.5, 0.8]) {
-      const wx = wall.start.x + (wall.end.x - wall.start.x) * t;
-      const wy = wall.start.y + (wall.end.y - wall.start.y) * t;
+    for (let s = 0; s < 3; s++) {
+      const t = s === 0 ? 0.2 : s === 1 ? 0.5 : 0.8;
+      const wx = wall.x0 + (wall.x1 - wall.x0) * t;
+      const wy = wall.y0 + (wall.y1 - wall.y0) * t;
       let nearEdge = false;
       for (let i = 0; i < outline.length; i++) {
         const a = outline[i]!;
@@ -275,17 +167,15 @@ export function deriveSpaceReflectances(
     }
     if (touching === 0) continue;
 
-    const segLen = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y) * (touching / 3);
-    const mat = resolveElementMaterial(model, wall);
-    const isGlazed =
-      isGlazingMaterial(mat) || /\b(glass|glazed|curtain|storefront|window\s*wall)\b/i.test(wall.wallType);
-    const r = isGlazed ? 0.1 : mat ? materialReflectance(mat, fallback.wall) : fallback.wall;
+    const segLen = wall.lengthMm * (touching / 3);
+    const mat = wall.material;
+    const r = wall.isGlazed ? 0.1 : mat ? materialReflectance(mat, fallback.wall) : fallback.wall;
     wallReflSum += r * segLen;
     wallWeightSum += segLen;
     if (mat) {
       wallNames.add(mat.name);
       matchedAny = true;
-    } else if (isGlazed) {
+    } else if (wall.isGlazed) {
       wallNames.add("Glazing");
       matchedAny = true;
     }

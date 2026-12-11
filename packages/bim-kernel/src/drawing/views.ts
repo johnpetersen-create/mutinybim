@@ -100,7 +100,7 @@ import { columnVerticalSpan } from "../placement/top-tie";
 import { cameraProjector, projectSolidInBox } from "./view3d-drawing";
 import { boxAabb, boxKeepPlanes, boxOverRect, elementFloorMm, viewCropBox3d } from "../view3d";
 import { drawViewGraphics } from "../layout/view-graphics-point";
-import { drawCallout, drawElevationMark, drawSectionMark, drawViewTitleBubble, gridBubbleEndpoints, planReferenceViews, referencingSheet, viewportTitleLayout } from "../annotation/callouts";
+import { drawCallout, drawElevationMark, drawSectionMark, drawViewTitleBubble, gridBubbleEndpoints, planReferenceClip, planReferenceViews, referencingSheet, viewportTitleLayout } from "../annotation/callouts";
 import { clipPolygonToPieces, clipSegmentToPolygon, decomposePolygonConvex, pointInPolygon, type ConvexClipPiece } from "./polygon-clip";
 import { typicalCopiesOf } from "../organization/typicals";
 import { fieldBlockTextBlock, type FrozenBlocks } from "../blocks/sheet-block";
@@ -1980,6 +1980,25 @@ function ftInPlan(mm: number): string {
  * Spaces sit in the global partition and name their level by id, so they are
  * read by level, not with the level's elements.
  */
+/** Printed lines and model-space anchor points for a space's default label; shared by drawing and Print Proof. */
+export function spaceLabelLines(
+  model: ModelState,
+  space: { readonly name: string; readonly number: string },
+  center: Vec2,
+  scale: number,
+): ReadonlyArray<{ readonly text: string; readonly at: Vec2; readonly sizeMm: number }> {
+  const rs = resolveTextStyle(model, "space_label");
+  const sz = rs?.textSizeMm ?? 2.5;
+  const fmt = (s: string) => (rs ? (rs.uppercase ? s.toUpperCase() : s) : s.toUpperCase());
+  const lines = [space.name.trim(), space.number.trim()].filter((x) => x !== "").map(fmt);
+  const stepWorld = (sz + 1.2) * scale;
+  return lines.map((text, i) => ({
+    text,
+    at: { x: center.x, y: center.y + ((lines.length - 1) / 2 - i) * stepWorld },
+    sizeMm: sz,
+  }));
+}
+
 function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shownAs: DisplayResolver, taggedHere: ReadonlySet<string>): void {
   const level = viewModelLevel(model, view.props?.level, view.props?.levelElevationMm);
   if (!level || !categoryLook(view, "rooms").visible || !spaceLabelsShown(view)) return;
@@ -2000,20 +2019,15 @@ function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shown
     }
     if (!outline || outline.length < 3) continue;
     const rs = resolveTextStyle(model, "space_label");
-    const sz = rs?.textSizeMm ?? 2.5;
-    const fmt = (s: string) => (rs ? (rs.uppercase ? s.toUpperCase() : s) : s.toUpperCase());
-    const lines = [space.name.trim(), space.number.trim()].filter((x) => x !== "").map(fmt);
-    if (lines.length === 0) continue;
+    const positioned = spaceLabelLines(model, space, centroidOf(outline), p.scale);
+    if (positioned.length === 0) continue;
     const spaceTone = shown.halftone ? "halftone" : lookTone(look, disciplineTone(view, space));
     const styleObj = rs
       ? { bold: rs.bold, italic: rs.italic, fontFamily: rs.fontFamily, mask: rs.mask ?? true, color: rs.color }
       : { mask: true };
-    const center = centroidOf(outline);
-    const stepWorld = (sz + 1.2) * p.scale;
-    lines.forEach((line, i) => {
-      const dy = ((lines.length - 1) / 2 - i) * stepWorld;
-      textIn(p, { x: center.x, y: center.y + dy }, line, sz, "middle", spaceTone, styleObj);
-    });
+    for (const line of positioned) {
+      textIn(p, line.at, line.text, line.sizeMm, "middle", spaceTone, styleObj);
+    }
   }
 }
 
@@ -2878,20 +2892,13 @@ function drawViewBody(
       const firstPartIdx = drawPlan(model, view, p, frame, display, shownParts, takenPartBoxes, planJunctions);
       drawPlanConnections(model, view, p, display, shownParts, takenPartBoxes, firstPartIdx);
       modelBodyEnd = body.length;
-      // Annotation extent: section heads & tails extend into the annotation crop margin when annotationCrop is active.
-      const annotPad = view.props?.annotationCrop
-        ? (view.props.annotationCropOffsetMm ?? DEFAULT_ANNOTATION_CROP_OFFSET_MM) * frame.scale
-        : 0;
-      const clipBounds =
-        view.props?.cropView !== false
-          ? { min: { x: p.min.x - annotPad, y: p.min.y - annotPad }, max: { x: p.max.x + annotPad, y: p.max.y + annotPad } }
-          : undefined;
+      const { bounds: clipBounds, annotationPad } = planReferenceClip(view, p, frame.scale);
       const marksStart = p.prims.length;
       for (const refView of planReferenceViews(model, view)) {
         if (refView.viewType === "elevation") drawElevationMark(model, refView, p.toPaper, p.prims, clipBounds);
         else drawSectionMark(model, refView, p.toPaper, p.prims, clipBounds);
       }
-      if (annotPad > 0 || view.props?.annotationCrop === false) {
+      if (annotationPad > 0 || view.props?.annotationCrop === false) {
         markAnnotationUnclipped(p, marksStart);
       }
       break;

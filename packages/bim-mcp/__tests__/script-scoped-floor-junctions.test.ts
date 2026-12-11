@@ -36,7 +36,7 @@ export default defineScript({ kind: "layout", reads: { kinds: ["slab"] }, parame
 } });`;
 const slabEditScript = defineScript({ kind: "layout", reads: { kinds: ["slab"] }, parameters: {}, run(ctx) { ctx.edit(slabEdit); } });
 
-async function open(edit?: "level" | "slab", withCut = false) {
+function baseFixture(withCut: boolean) {
   const fixture = twoLevels("scoped-floor-junctions");
   fixture.ok({ type: "create_level", levelId: "head", name: "Wall head", elevationMm: withCut ? 420 : 4160 });
   fixture.ok({ type: "create_element", kind: "slab", elementId: "slab", levelId: withCut ? "L1" : "L2",
@@ -51,6 +51,23 @@ async function open(edit?: "level" | "slab", withCut = false) {
   if (withCut) fixture.ok({ type: "set_element_thickness", elementIds: ["slab"], thicknessMm: 50 });
   else fixture.ok({ type: "update_level", levelId: "L2", elevationMm: 4150 });
   expect(fixture.head.elements.wall).toMatchObject({ height: 120, placement: { startOffsetMm: withCut ? 300 : 4040 } });
+  return fixture;
+}
+
+function topFixture(slabOnWallLevel: boolean) {
+  const fixture = twoLevels("scoped-top-slab-junction");
+  fixture.ok({ type: "create_element", kind: "slab", elementId: "slab", levelId: slabOnWallLevel ? "L1" : "L2",
+    placement: { kind: "area", outline: OUTLINE }, size: { thicknessMm: 20 } });
+  fixture.ok({ type: "create_element", kind: "wall", elementId: "wall", levelId: "L1",
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+    baseOffsetMm: slabOnWallLevel ? -40 : 3960, topSurface: { to: "structure", elementId: "slab" } });
+  // The thicker slab now reaches below the wall base, so the wall keeps its last valid top.
+  fixture.ok({ type: "set_element_thickness", elementIds: ["slab"], thicknessMm: 50 });
+  expect(fixture.head.elements.wall).toMatchObject({ height: 20 });
+  return fixture;
+}
+
+async function open(edit?: "level" | "slab", withCut = false, fixture = baseFixture(withCut)) {
   const models = startInMemoryModelServer();
   const packs = withCut ? PackSet.create([cutPack]) : undefined;
   if (packs) bindModelPacks(fixture.head.modelId, packs);
@@ -105,8 +122,22 @@ it("keeps an off-area named slab and its datum in script reads and reports the s
   } finally { await env.close(); }
 });
 
-it("keeps an off-area hosted cut when the slab itself is already in scope", async () => {
-  const env = await open(undefined, true);
+it("reports the same wall top on a wall-only read with the named overhead slab on another storey", async () => {
+  const env = await open(undefined, false, topFixture(false));
+  try {
+    const scoped = await env.call("bim_run_script");
+    expect(scoped).toMatchObject({ status: "reported", report: [{ label: "Slab junction", value: {
+      total: 1, by_rule: { "wall-top-slab-clearance": 1 }, findings: [{ elementIds: ["slab", "wall"] }],
+    } }] });
+    expect(Object.keys(env.run.mock.calls[0]![0].slice.elements).sort()).toEqual(["L1", "L2", "slab", "wall"]);
+    expect((await env.call("bim_run_script", { level: undefined })).report).toEqual(scoped.report);
+  } finally { await env.close(); }
+});
+
+const boundEnds = [["base", baseFixture], ["top", topFixture]] as const;
+
+it.each(boundEnds)("keeps an off-area hosted cut on an in-area slab bound at the wall %s", async (_end, makeFixture) => {
+  const env = await open(undefined, true, makeFixture(true));
   try {
     expect(await env.call("bim_run_script")).toMatchObject({
       status: "reported", report: [{ label: "Slab junction", value: { total: 0 } }],
@@ -127,8 +158,20 @@ it("reads the off-area slab for host preview clashes while sending no records to
   } finally { await env.close(); }
 });
 
-it("keeps a cut in touched-scope preview clashes when the edit changes just the slab", async () => {
-  const env = await open("slab", true);
+it("reports the top clearance in touched-scope preview clashes when only the named slab changes", async () => {
+  const env = await open("slab", false, topFixture(true));
+  try {
+    const options = { clashes: { scope: "touched", types: ["junctions"], detail: "full" } };
+    const scoped = await env.call("bim_run_script", options);
+    expect(scoped).toMatchObject({ status: "previewed", clashes: { total: 1, findings: [{
+      rule: "wall-top-slab-clearance", elementIds: ["slab", "wall"], message: expect.stringContaining("40 mm too high"),
+    }] } });
+    expect((await env.call("bim_run_script", { ...options, level: undefined })).clashes).toEqual(scoped.clashes);
+  } finally { await env.close(); }
+});
+
+it.each(boundEnds)("keeps a cut in touched-scope preview clashes when only the slab bound at the wall %s changes", async (_end, makeFixture) => {
+  const env = await open("slab", true, makeFixture(true));
   try {
     expect(await env.call("bim_check_output")).toMatchObject({ status: "ok", reads: { elements: 1, kinds: { slab: 1 } } });
     expect(env.access.mock.calls.map(([, args]) => args.level)).toEqual([LEVEL]);
