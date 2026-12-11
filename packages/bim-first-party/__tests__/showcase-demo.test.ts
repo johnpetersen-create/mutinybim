@@ -12,14 +12,14 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { buildSheetSceneFor, projectIssueVariant, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, projectIssueVariant, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementValues, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
-import { createShowcaseDemoModel } from "../src/seed";
+import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-variants";
 import { technicalRoomFitSchedule } from "@permitzip/bim-kernel";
 import { SHOWCASE_TECHNICAL_ROOM_FIT } from "../src/seed/showcase-technical-room";
@@ -822,6 +822,13 @@ describe("createShowcaseDemoModel", () => {
     expect(sanitaryRoots.length).toBeGreaterThan(0);
     for (const w of waterRoots) expect(hasService(w, "vent")).toBe(false);
     expect(sanitaryRoots.some((r) => hasService(r, "vent"))).toBe(true);
+  });
+  it("opens as a metric model for the #659 demo (BIM_DEV_UNITS=metric) with every element unchanged", () => {
+    expect(unitSystemOf(model)).toBe("imperial");
+    const metric = showcaseInUnits(model, "metric");
+    expect(unitSystemOf(metric)).toBe("metric");
+    expect(metric.elements).toEqual(model.elements);
+    expect(showcaseInUnits(metric, "metric")).toBe(metric);
   });
   it("keeps legacy createDemoModel('f-a-demo') intact for existing fixtures and E2E specs", () => {
     const legacy = createDemoModel("f-a-demo");

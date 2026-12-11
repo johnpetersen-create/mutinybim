@@ -1,0 +1,377 @@
+{
+  "schema": "door-detailer-tlc-results/v1",
+  "opening": "MAG-1",
+  "tool": "2.19 of 08 August 2024 (rev: 5a47802)",
+  "jarSha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "jarUrl": "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar",
+  "workers": 1,
+  "seed": 1,
+  "tickSeconds": 0.5,
+  "java": "openjdk version \"21.0.13.1\" 2026-11-17",
+  "node": "v22.23.4",
+  "command": "TLA2TOOLS=/abs/path/tla2tools.jar node scripts/check.mjs",
+  "moduleSha256": {
+    "CLS1Opening.tla": "6a54ea43d2bb1addf72e10bc6cc2085dcfa2d273c7b8e6e56dad8d073bfbb197",
+    "ElectrifiedMortise.tla": "ce158ae68a861de828d7fdfc8fb9b76da8a1c3e44089071c15728ab9d673b7df",
+    "FireAlarmRelay.tla": "1af54cbbb981fb5808b2ebb22c775159021e01e710e4dc06afab1c229062faf9",
+    "MAG1Opening.tla": "93be19ad6cc47ce16256695a7b76dff7eb47d1c6f2c1b64955ae2d949251482b",
+    "MOR1Opening.tla": "2f69c02a6dec0cb72d3c2db9b7d964f58c19151d7667dcf1e99e35ad2c88619b",
+    "MagLock.tla": "c0e2a71515f8851b2f4df01918ae578411a60b1fc00fa730ff1d42dc65ddd847",
+    "Panel.tla": "39d5b41b4606456152b8d049472fa03f0b571b0c01a9b13c788cecafb78706a6",
+    "PowerTransfer.tla": "fbe51e30fa7ce8aac330fe07c364a98cab2d2886fba7c58a0e0ade7cac2ce2b9",
+    "RexSensor.tla": "62e46b76eef567dcb6619f435d09071d92bdb89ada90d5c277e51158f87b86bc",
+    "STA1Opening.tla": "e3b67f8688a31efc60556bb000fc770ae67d1cf4a59f73a17766cb199b5736c9",
+    "STR1Opening.tla": "0788fa2cf8a59fe8e18e38a29b296d62cd21baf2c786a3ae42f7c60d70330a6e",
+    "Strike.tla": "fe33aa950a5ed85040d316b3cd9d04b24c4b74ab30028341f5598a8e852b9f6e",
+    "Supply.tla": "9d3769c92f58432014452f1285075b4cb658b64f2e735343856c59778c54cff5",
+    "TimedExitButton.tla": "eb3a532f1e719b0fcbbec92470c6c484a45021cd8459e7678399775fb71a4a78"
+  },
+  "casesSha256": "4ada0e775a55bda3a310969f5ceed24cf75e481a055e15c6d7efc80175cb03be",
+  "allExpectedResultsMatched": true,
+  "allGraphsAgree": true,
+  "cases": [
+    {
+      "id": "design",
+      "config": "design.cfg",
+      "configSha256": "47de21a0b0d690247217c74a6c21e565fb5fbd9724c4a679280254fcbc4ad2df",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 375179,
+      "distinct": 35184,
+      "depth": 67,
+      "traceStates": 0,
+      "trace": []
+    },
+    {
+      "id": "rex-wrong-input",
+      "config": "rex-wrong-input.cfg",
+      "configSha256": "f2d1eace0423c3c87cdb8a7b32764f2fc5a696b7fe1d463bfa3b90e29a69f595",
+      "expected": {
+        "kind": "invariant",
+        "name": "PIRRelease",
+        "witnessStates": 2
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "PIRRelease"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 4,
+      "distinct": 3,
+      "depth": 2,
+      "traceStates": 2,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "buttonDown": false,
+            "cause": "none",
+            "exitReq": "none",
+            "doorClosed": true,
+            "strikeLeft": 0,
+            "sensorFeed": true,
+            "fireLatch": false,
+            "buttonLeft": 0,
+            "fire": false,
+            "entryLeft": 0,
+            "mainPower": true,
+            "rexLeft": 0,
+            "batteryPower": true
+          }
+        },
+        {
+          "action": "Motion",
+          "state": {
+            "buttonDown": false,
+            "cause": "none",
+            "exitReq": "none",
+            "doorClosed": true,
+            "strikeLeft": 0,
+            "sensorFeed": true,
+            "fireLatch": false,
+            "buttonLeft": 0,
+            "fire": false,
+            "entryLeft": 0,
+            "mainPower": true,
+            "rexLeft": 2,
+            "batteryPower": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "button-bypassed",
+      "config": "button-bypassed.cfg",
+      "configSha256": "33f5e1a3ae44d15e131e0d52105a3937c88a4407d6585a4ed6b0018fbd64773d",
+      "expected": {
+        "kind": "invariant",
+        "name": "FreeEgress",
+        "witnessStates": 1
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "FreeEgress"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": null,
+      "distinct": null,
+      "depth": null,
+      "traceStates": 1,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "buttonDown": false,
+            "cause": "none",
+            "exitReq": "none",
+            "doorClosed": true,
+            "strikeLeft": 0,
+            "sensorFeed": true,
+            "fireLatch": false,
+            "buttonLeft": 0,
+            "fire": false,
+            "entryLeft": 0,
+            "mainPower": true,
+            "rexLeft": 0,
+            "batteryPower": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fire-wrong-side",
+      "config": "fire-wrong-side.cfg",
+      "configSha256": "35b7631e38413dd8787905ff80d7fb13d7032a6211b5a5705155c057c397f5c7",
+      "expected": {
+        "kind": "invariant",
+        "name": "FireRelease",
+        "witnessStates": 2
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "FireRelease"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 11,
+      "distinct": 9,
+      "depth": 2,
+      "traceStates": 2,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "buttonDown": false,
+            "cause": "none",
+            "exitReq": "none",
+            "doorClosed": true,
+            "strikeLeft": 0,
+            "sensorFeed": true,
+            "fireLatch": false,
+            "buttonLeft": 0,
+            "fire": false,
+            "entryLeft": 0,
+            "mainPower": true,
+            "rexLeft": 0,
+            "batteryPower": true
+          }
+        },
+        {
+          "action": "FireOn",
+          "state": {
+            "buttonDown": false,
+            "cause": "none",
+            "exitReq": "none",
+            "doorClosed": true,
+            "strikeLeft": 0,
+            "sensorFeed": true,
+            "fireLatch": true,
+            "buttonLeft": 0,
+            "fire": true,
+            "entryLeft": 0,
+            "mainPower": true,
+            "rexLeft": 0,
+            "batteryPower": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sensor-fail-secure",
+      "config": "sensor-fail-secure.cfg",
+      "configSha256": "44cbe9e9601322cde2d2b23984202128f6cf305ed991080cd84734749641d488",
+      "expected": {
+        "kind": "invariant",
+        "name": "SensorLossRelease",
+        "witnessStates": 2
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "SensorLossRelease"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 10,
+      "distinct": 8,
+      "depth": 2,
+      "traceStates": 2,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "buttonDown": false,
+            "cause": "none",
+            "exitReq": "none",
+            "doorClosed": true,
+            "strikeLeft": 0,
+            "sensorFeed": true,
+            "fireLatch": false,
+            "buttonLeft": 0,
+            "fire": false,
+            "entryLeft": 0,
+            "mainPower": true,
+            "rexLeft": 0,
+            "batteryPower": true
+          }
+        },
+        {
+          "action": "SensorLoss",
+          "state": {
+            "buttonDown": false,
+            "cause": "none",
+            "exitReq": "none",
+            "doorClosed": true,
+            "strikeLeft": 0,
+            "sensorFeed": false,
+            "fireLatch": false,
+            "buttonLeft": 0,
+            "fire": false,
+            "entryLeft": 0,
+            "mainPower": true,
+            "rexLeft": 0,
+            "batteryPower": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "unequal-timers",
+      "config": "unequal-timers.cfg",
+      "configSha256": "3cb66926f102156b17aea173dd13a61081707b95450763afe4714ad74f1c12ec",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 81539,
+      "distinct": 7608,
+      "depth": 13,
+      "traceStates": 0,
+      "trace": []
+    }
+  ],
+  "graphs": [
+    {
+      "id": "design",
+      "file": null,
+      "bytes": 6614172,
+      "sha256": "efcbcfd1179c61b3e582985b56e514a08db78eee781aa20470c6e4d4d0f34593",
+      "graphConfigSha256": "370e541c313311ba8a4ffe22aadb5491b9dddf490721fcf8eaa0ccfa27f648aa",
+      "generated": 375179,
+      "states": 35184,
+      "edges": 354682,
+      "occurrences": 375178,
+      "repeatedEdges": 20496,
+      "repeatedSha256": "8dfa457779f1055fa8c0ca50c7285da65d7752c191ddca4a73f89e49e81d021a",
+      "depth": 67,
+      "agreesWithCases": true
+    },
+    {
+      "id": "rex-wrong-input",
+      "file": null,
+      "bytes": 6613902,
+      "sha256": "2eb0ea509b2289ba187bc6fe3f3b6c71b21f30d6c7e5ebd6e34a3aa02f8b548c",
+      "graphConfigSha256": "8806ef3d970cbce02329c7089e6a3175a6b98015bd2ff79e1bac0ad178f8a90e",
+      "generated": 375161,
+      "states": 35184,
+      "edges": 354664,
+      "occurrences": 375160,
+      "repeatedEdges": 20496,
+      "repeatedSha256": "efbce01d4b6b2130d8d1fb300dfcbf81101519c31bc16ee02289e79f9297f8e6",
+      "depth": 67,
+      "agreesWithCases": true
+    },
+    {
+      "id": "button-bypassed",
+      "file": null,
+      "bytes": 6590793,
+      "sha256": "a37ebe27bd42dabbf747a8cbeb4caa190b42259a6f74bd7bd191d57c51a32e2d",
+      "graphConfigSha256": "c64027e23759c92c6182c86f55744009948891e0fae05921cc8ce06d652a26fb",
+      "generated": 373721,
+      "states": 35184,
+      "edges": 353224,
+      "occurrences": 373720,
+      "repeatedEdges": 20496,
+      "repeatedSha256": "39769549a80ebcb6f7ba78938f51798f1961c0bbc6da28868b5bf48b8a00acdd",
+      "depth": 67,
+      "agreesWithCases": true
+    },
+    {
+      "id": "fire-wrong-side",
+      "file": null,
+      "bytes": 6614036,
+      "sha256": "dbc06a3405091786e77566b56a877efd407fbe0b943c4d30d70c8d469d0f67a0",
+      "graphConfigSha256": "e7251f1ded059485ad5d58e543358e8013d56fd862f8a125f877f0454dadda79",
+      "generated": 375171,
+      "states": 35184,
+      "edges": 354674,
+      "occurrences": 375170,
+      "repeatedEdges": 20496,
+      "repeatedSha256": "5129b66b3fd6051782b9bf97945183afc0ed18858b6eaf864569adae386acdf0",
+      "depth": 67,
+      "agreesWithCases": true
+    },
+    {
+      "id": "sensor-fail-secure",
+      "file": null,
+      "bytes": 6614082,
+      "sha256": "c7d8fd3820ecede670e18015ea8ca93a8477468616bee41e64c6fa22392445de",
+      "graphConfigSha256": "d39fc7fcad9e290f871d3e92f762eca06bc5709e795c49fbdf71b78c81e70254",
+      "generated": 375173,
+      "states": 35184,
+      "edges": 354676,
+      "occurrences": 375172,
+      "repeatedEdges": 20496,
+      "repeatedSha256": "daa9739753e6a0edebe3bfef86859b3df936f8086788e6255c3b079ec60b39ef",
+      "depth": 67,
+      "agreesWithCases": true
+    },
+    {
+      "id": "unequal-timers",
+      "file": null,
+      "bytes": 1304064,
+      "sha256": "e3c8534a30677b0cc16474765b3e462bf724c27ea9319e5ab0249332f1069475",
+      "graphConfigSha256": "68dc36e23fae806f3cf61da6000b0c6d1c3e1a94fe9109e216ff08de05ed2a4b",
+      "generated": 81539,
+      "states": 7608,
+      "edges": 77002,
+      "occurrences": 81538,
+      "repeatedEdges": 4536,
+      "repeatedSha256": "a54c07c11edbff64c7fb131427a2be5323b44ef37534835814d502c90364383a",
+      "depth": 13,
+      "agreesWithCases": true
+    }
+  ],
+  "note": "A reproduced counterexample is a successful regression check, never a safe-design verdict. Design intent only."
+}

@@ -1,0 +1,10 @@
+{
+  "name": "bim-pack-door-detailer",
+  "version": "0.3.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "An unofficial add-on for MutinyBIM: wires Openings hardware sets into modelled electrified openings and checks every reachable state against TLC-checked TLA+ models, on made-up openings only.",
+  "exports": { ".": "./src/index.ts" },
+  "peerDependencies": { "@permitzip/bim-kernel": "*", "@permitzip/bim-pack": "*", "bim-pack-openings": ">=0.8.0 <1.0.0", "zod": "^4.0.0" }
+}

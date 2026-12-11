@@ -1,0 +1,321 @@
+{
+  "schema": "door-detailer-tlc-results/v1",
+  "opening": "STR-1",
+  "tool": "2.19 of 08 August 2024 (rev: 5a47802)",
+  "jarSha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "jarUrl": "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar",
+  "workers": 1,
+  "seed": 1,
+  "tickSeconds": 0.5,
+  "java": "openjdk version \"21.0.12.1\" 2026-08-18",
+  "node": "v22.23.5",
+  "command": "TLA2TOOLS=/abs/path/tla2tools.jar node scripts/check.mjs",
+  "moduleSha256": {
+    "Panel.tla": "39d5b41b4606456152b8d049472fa03f0b571b0c01a9b13c788cecafb78706a6",
+    "STR1Opening.tla": "0788fa2cf8a59fe8e18e38a29b296d62cd21baf2c786a3ae42f7c60d70330a6e",
+    "Strike.tla": "fe33aa950a5ed85040d316b3cd9d04b24c4b74ab30028341f5598a8e852b9f6e",
+    "Supply.tla": "9d3769c92f58432014452f1285075b4cb658b64f2e735343856c59778c54cff5"
+  },
+  "casesSha256": "bb3b42aefc4ac259cc5978731a2b3967388bdd34a5dfa9e5a5984241a60bdeaa",
+  "allExpectedResultsMatched": true,
+  "allGraphsAgree": true,
+  "cases": [
+    {
+      "id": "design",
+      "config": "design.cfg",
+      "configSha256": "900cee657d8ef671412c703de4053571253ff56007da21be62e6a14184b9b75f",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 969,
+      "distinct": 188,
+      "depth": 11,
+      "traceStates": 0,
+      "trace": []
+    },
+    {
+      "id": "wrong-rex-input",
+      "config": "wrong-rex-input.cfg",
+      "configSha256": "67aba5f5d9663eeaa9b0c9edd355ab255ca960c560b0a14257b0f838a06544e4",
+      "expected": {
+        "kind": "invariant",
+        "name": "NoFalseForcedDoorAlarm",
+        "witnessStates": 2
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "NoFalseForcedDoorAlarm"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 3,
+      "distinct": 3,
+      "depth": 2,
+      "traceStates": 2,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "forcedAlarm": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0,
+            "openedFrom": "none"
+          }
+        },
+        {
+          "action": "InsideOpen",
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "strikeLeft": 0,
+            "doorOpen": true,
+            "forcedAlarm": true,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0,
+            "openedFrom": "inside"
+          }
+        }
+      ]
+    },
+    {
+      "id": "outside-to-rex",
+      "config": "outside-to-rex.cfg",
+      "configSha256": "d1230e2667795aa0d0b830e52ddfa383bc58a97ab0b334f0b53680a0a8e40dc5",
+      "expected": {
+        "kind": "invariant",
+        "name": "AuthorizedRelease",
+        "witnessStates": 3
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "AuthorizedRelease"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 24,
+      "distinct": 18,
+      "depth": 3,
+      "traceStates": 3,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "forcedAlarm": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0,
+            "openedFrom": "none"
+          }
+        },
+        {
+          "action": "OutsidePress",
+          "state": {
+            "cause": "none",
+            "exitReq": "outside",
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "forcedAlarm": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0,
+            "openedFrom": "none"
+          }
+        },
+        {
+          "action": "HonourExit",
+          "state": {
+            "cause": "outside",
+            "exitReq": "none",
+            "strikeLeft": 4,
+            "doorOpen": false,
+            "forcedAlarm": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0,
+            "openedFrom": "none"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wrong-strike-mode",
+      "config": "wrong-strike-mode.cfg",
+      "configSha256": "3691cabbf80767dfe5400db90eb25131e94f6424f733bf71e12c2fc089c6a603",
+      "expected": {
+        "kind": "invariant",
+        "name": "SecureAtRest",
+        "witnessStates": 1
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "SecureAtRest"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": null,
+      "distinct": null,
+      "depth": null,
+      "traceStates": 1,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "forcedAlarm": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0,
+            "openedFrom": "none"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wrong-inside-lock",
+      "config": "wrong-inside-lock.cfg",
+      "configSha256": "c568277540eeb6d5b41ebb14583139159d5084fd6d418032a22c92208df58d77",
+      "expected": {
+        "kind": "invariant",
+        "name": "FreeEgress",
+        "witnessStates": 1
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "FreeEgress"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": null,
+      "distinct": null,
+      "depth": null,
+      "traceStates": 1,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "forcedAlarm": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0,
+            "openedFrom": "none"
+          }
+        }
+      ]
+    },
+    {
+      "id": "unequal-timers",
+      "config": "unequal-timers.cfg",
+      "configSha256": "2b794c3373c1617249cd14eab9bfc5886de5207244d657ac9ab928d7ea04e712",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 1353,
+      "distinct": 260,
+      "depth": 13,
+      "traceStates": 0,
+      "trace": []
+    }
+  ],
+  "graphs": [
+    {
+      "id": "design",
+      "file": "graph/design.graph.json",
+      "sha256": "2ce26810bc926800b1be521cce302dfeb311da50c197e0ea4a24a1054448d5f9",
+      "graphConfigSha256": "8e399120d1a4f9d622cde640a8808fd39c02bdc028b3f36e8f224a088cf36193",
+      "generated": 969,
+      "states": 188,
+      "edges": 968,
+      "occurrences": 968,
+      "depth": 11,
+      "agreesWithCases": true
+    },
+    {
+      "id": "wrong-rex-input",
+      "file": "graph/wrong-rex-input.graph.json",
+      "sha256": "afa0b25faa27f2aaf4c896890d01a45247503428e85cbb1e667a65ca15c1da71",
+      "graphConfigSha256": "28e2b12f8e91d61f3e775b9101e99f9c2c23c31c56210b2be872d607b317939c",
+      "generated": 295,
+      "states": 60,
+      "edges": 294,
+      "occurrences": 294,
+      "depth": 7,
+      "agreesWithCases": true
+    },
+    {
+      "id": "outside-to-rex",
+      "file": "graph/outside-to-rex.graph.json",
+      "sha256": "9e6d95d7206d0025dea880e7e255a04a785f9deb4fffd528910c94c376db3600",
+      "graphConfigSha256": "325c121922dc0d360b1fca5f8a51ec00b47881b12dc2bc83361d67a419bf2a51",
+      "generated": 2751,
+      "states": 444,
+      "edges": 2750,
+      "occurrences": 2750,
+      "depth": 11,
+      "agreesWithCases": true
+    },
+    {
+      "id": "wrong-strike-mode",
+      "file": "graph/wrong-strike-mode.graph.json",
+      "sha256": "cda37923201b4fa144a9304b19eb812bb4f5cd2ff0f35b8ec087bfb10da4036c",
+      "graphConfigSha256": "d5613839f0225516541d4600504c39193aaf7cd29f8ef7396b258609ca26bb0b",
+      "generated": 917,
+      "states": 182,
+      "edges": 916,
+      "occurrences": 916,
+      "depth": 10,
+      "agreesWithCases": true
+    },
+    {
+      "id": "wrong-inside-lock",
+      "file": "graph/wrong-inside-lock.graph.json",
+      "sha256": "2ec82f38d952982ea1935bb312acc636fbabf6a1f40e2ca6c66c4d7f7c01c6e2",
+      "graphConfigSha256": "9bde16ba6cc50dd9d7f18b7e03fa8b99e533951d9a0f3a03ac53875bf091c256",
+      "generated": 819,
+      "states": 160,
+      "edges": 818,
+      "occurrences": 818,
+      "depth": 12,
+      "agreesWithCases": true
+    },
+    {
+      "id": "unequal-timers",
+      "file": "graph/unequal-timers.graph.json",
+      "sha256": "b1c24ff2d9d4c7a25b91c5784fa5ffecf240d78e9d3eabf4e7ac2e5c477f6921",
+      "graphConfigSha256": "3c569205e9b27efb0d44d26d9af5196e890e62c26d6ef083843649ebe07f5819",
+      "generated": 1353,
+      "states": 260,
+      "edges": 1352,
+      "occurrences": 1352,
+      "depth": 13,
+      "agreesWithCases": true
+    }
+  ],
+  "note": "A reproduced counterexample is a successful regression check, never a safe-design verdict. Design intent only."
+}
