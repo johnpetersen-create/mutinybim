@@ -17,6 +17,11 @@ export interface ReadShapeOptions {
    * a brep beam or a lying member is upright too, and reading it as a vertical prism would turn it on its end.
    */
   readonly meshPrisms?: boolean;
+  /**
+   * With `meshPrisms`, also read a tube (a prism with a hole straight through it) by its outside edge, the way an
+   * extruded hollow section is read. For columns only: a wall with a shaft through it would be read as solid.
+   */
+  readonly hollowMeshPrisms?: boolean;
 }
 
 /** Corners at the same height, or on the same upright face, to this, mm. */
@@ -303,7 +308,7 @@ export class GeometryReader {
       }
       case "IFCFACETEDBREP": {
         // ArchiCAD writes many walls as a brep (its "elements with junctions" export): one that is a straight upright prism reads as one.
-        const prism = opts.meshPrisms ? this.meshPrism(e.args[0], frame) : null;
+        const prism = opts.meshPrisms ? this.meshPrism(e.args[0], frame, opts.hollowMeshPrisms) : null;
         if (prism && typeof prism !== "string") {
           out.extrusions.push(prism);
           for (const p of prism.base) out.points.push(p, add(p, prism.along));
@@ -353,32 +358,38 @@ export class GeometryReader {
    * A closed shell that is one footprint pushed straight up, as that extrusion: every corner at its bottom or its top
    * (within 0.5 mm), every face either flat at one of those heights or upright with the same width at its foot as at
    * its head, and the upright faces' feet closing round one outline, with every corner of the flat faces on it. Else,
-   * in words, why not (for reports and research only: the shape stays "a mesh").
+   * in words, why not (for reports and research only: the shape stays "a mesh"). With `hollow`, the upright faces may
+   * close round more outlines inside the first (a tube): it reads as that first outline, marked `outerBound`.
    */
-  meshPrism(shellRef: StepToken | undefined, frame: Frame): ImportExtrusion | string {
+  meshPrism(shellRef: StepToken | undefined, frame: Frame, hollow = false): ImportExtrusion | string {
     const shell = this.entity(shellRef);
     const faceRefs = shell?.args[0]?.kind === "list" ? shell.args[0].items : [];
     if (faceRefs.length < 5) return "fewer than five faces";
     if (faceRefs.length > MESH_PRISM_MAX_FACES) return "too many faces";
+    // Each face's corners, every loop's together; `holed`: the face has more than one loop.
     const faces: ImportPoint[][] = [];
+    const holed: boolean[] = [];
     let zMin = Infinity;
     let zMax = -Infinity;
     for (const f of faceRefs) {
       const bounds = this.entity(f)?.args[0];
-      if (bounds?.kind !== "list" || bounds.items.length !== 1) return "a face with a hole in it";
-      const loop = this.entity(this.entity(bounds.items[0])?.args[0]);
-      const refs = loop?.type === "IFCPOLYLOOP" && loop.args[0]?.kind === "list" ? loop.args[0].items : [];
+      if (bounds?.kind !== "list" || bounds.items.length === 0 || (bounds.items.length > 1 && !hollow)) return "a face with a hole in it";
       const pts: ImportPoint[] = [];
-      for (const r of refs) {
-        const q = this.point(r);
-        if (!q) return "a face that couldn't be read";
-        const p = apply(frame, q);
-        pts.push(p);
-        zMin = Math.min(zMin, p.z);
-        zMax = Math.max(zMax, p.z);
+      for (const bound of bounds.items) {
+        const loop = this.entity(this.entity(bound)?.args[0]);
+        const refs = loop?.type === "IFCPOLYLOOP" && loop.args[0]?.kind === "list" ? loop.args[0].items : [];
+        if (refs.length < 3) return "a face that couldn't be read";
+        for (const r of refs) {
+          const q = this.point(r);
+          if (!q) return "a face that couldn't be read";
+          const p = apply(frame, q);
+          pts.push(p);
+          zMin = Math.min(zMin, p.z);
+          zMax = Math.max(zMax, p.z);
+        }
       }
-      if (pts.length < 3) return "a face that couldn't be read";
       faces.push(pts);
+      holed.push(bounds.items.length > 1);
     }
     if (!(zMax - zMin > 1)) return "flat";
     const atTop = (z: number): boolean | null => (Math.abs(z - zMin) <= MESH_PRISM_MM ? false : Math.abs(z - zMax) <= MESH_PRISM_MM ? true : null);
@@ -386,7 +397,7 @@ export class GeometryReader {
     const capPoints: ImportPoint[] = [];
     let bottoms = 0;
     let tops = 0;
-    for (const pts of faces) {
+    for (const [k, pts] of faces.entries()) {
       const up = pts.map((p) => atTop(p.z));
       if (up.includes(null)) return "corners between its bottom and its top";
       if (up.every((t) => t === up[0])) {
@@ -395,6 +406,7 @@ export class GeometryReader {
         capPoints.push(...pts);
         continue;
       }
+      if (holed[k]) return "a face with a hole in it";
       // An upright face: its corners on one line in plan, as wide at its head as at its foot.
       const far = (from: ImportPoint): ImportPoint => pts.reduce((best, p) => (Math.hypot(p.x - from.x, p.y - from.y) > Math.hypot(best.x - from.x, best.y - from.y) ? p : best), from);
       const b = far(pts[0] as ImportPoint);
@@ -419,32 +431,47 @@ export class GeometryReader {
       sides.push([at(foot[0]), at(foot[1])]);
     }
     if (bottoms === 0 || tops === 0) return "no flat bottom or top";
-    // The feet of the upright faces, end to end round one outline.
+    // The feet of the upright faces, end to end round one outline (or, `hollow`, several).
     const same = (p: ImportPoint, q: ImportPoint): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= MESH_PRISM_MM;
-    const first = sides.pop();
-    if (!first) return "no upright sides";
-    const outline: ImportPoint[] = [first[0]];
-    let cur = first[1];
-    while (!same(cur, first[0])) {
-      const i = sides.findIndex(([p, q]) => same(p, cur) || same(q, cur));
-      const next = sides[i];
-      if (!next) return "upright sides that don't close round one outline";
-      sides.splice(i, 1);
-      outline.push(cur);
-      cur = same(next[0], cur) ? next[1] : next[0];
+    const outlines: ImportPoint[][] = [];
+    for (let first = sides.pop(); first; first = sides.pop()) {
+      const outline: ImportPoint[] = [first[0]];
+      let cur = first[1];
+      while (!same(cur, first[0])) {
+        const i = sides.findIndex(([p, q]) => same(p, cur) || same(q, cur));
+        const next = sides[i];
+        if (!next) return "upright sides that don't close round one outline";
+        sides.splice(i, 1);
+        outline.push(cur);
+        cur = same(next[0], cur) ? next[1] : next[0];
+      }
+      if (outline.length < 3) return "upright sides that don't close round one outline";
+      outlines.push(outline);
     }
-    if (sides.length > 0) return "more than one outline (a hole through it)";
-    if (outline.length < 3) return "upright sides that don't close round one outline";
-    // Every corner of the bottom and top on that outline: nothing inside it, so it is the whole footprint.
-    const onOutline = (p: ImportPoint): boolean => outline.some((s, i) => {
+    if (outlines.length === 0) return "no upright sides";
+    if (outlines.length > 1 && !hollow) return "more than one outline (a hole through it)";
+    // The largest is the outside edge; every other one lies inside it.
+    const area = (o: readonly ImportPoint[]): number => Math.abs(o.reduce((sum, p, i) => {
+      const q = o[(i + 1) % o.length] as ImportPoint;
+      return sum + p.x * q.y - q.x * p.y;
+    }, 0)) / 2;
+    outlines.sort((a, b) => area(b) - area(a));
+    const outline = outlines[0] as ImportPoint[];
+    const inside = (p: ImportPoint): boolean => outline.reduce((odd, s, i) => {
       const e = outline[(i + 1) % outline.length] as ImportPoint;
+      return (s.y > p.y) !== (e.y > p.y) && p.x < s.x + ((p.y - s.y) * (e.x - s.x)) / (e.y - s.y) ? !odd : odd;
+    }, false);
+    if (!outlines.slice(1).every((hole) => hole.every(inside))) return "upright sides that don't close round one outline";
+    // Every corner of the bottom and top on those outlines: nothing else inside, so it is the whole footprint.
+    const onOutline = (p: ImportPoint): boolean => outlines.some((o) => o.some((s, i) => {
+      const e = o[(i + 1) % o.length] as ImportPoint;
       const l = Math.hypot(e.x - s.x, e.y - s.y);
       if (l < 1e-9) return same(p, s);
       const t = Math.max(0, Math.min(l, ((p.x - s.x) * (e.x - s.x) + (p.y - s.y) * (e.y - s.y)) / l));
       return Math.hypot(s.x + ((e.x - s.x) * t) / l - p.x, s.y + ((e.y - s.y) * t) / l - p.y) <= MESH_PRISM_MM;
-    });
+    }));
     if (!capPoints.every(onOutline)) return "a bottom or top with a corner inside its outline";
-    return { base: outline, along: { x: 0, y: 0, z: zMax - zMin } };
+    return { base: outline, along: { x: 0, y: 0, z: zMax - zMin }, ...(outlines.length > 1 ? { outerBound: true as const } : {}) };
   }
 
   private brepPoints(shellRef: StepToken | undefined, frame: Frame, out: ShapeReading): void {
