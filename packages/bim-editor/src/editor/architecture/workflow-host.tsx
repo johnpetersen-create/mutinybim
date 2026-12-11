@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { elementsOfKind, OPENING_SILL_KEY, WALLS_SURFACE_BINDING_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, type ElementId, type ModelState, type Vec2 } from '@permitzip/bim-kernel'
+import { elementsOfKind, OPENING_SILL_KEY, WALLS_SURFACE_BINDING_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, unitSystemOf, type ElementId, type ModelState, type UnitSystem, type Vec2 } from '@permitzip/bim-kernel'
 import { usePublishWorkflow } from '../contributions/host-slots'
 import type { WorkflowHostProps } from '../contributions/types'
 import { feetInches } from '../placement'
@@ -40,10 +40,10 @@ export function levelOf(model: ModelState, levelId: string): { readonly name: st
  * to the level above (U unties them), untied ones say their height (U ties
  * them back). No level above: always a typed height, and U says why.
  */
-export function wallTopWords(level: { readonly wallHeightMm: number; readonly upTo: string | null }, tied: boolean, typedMm: number | null = null): string {
-  if (typedMm !== null) return `walls ${feetInches(typedMm)} tall (typed) · H: change it${level.upTo ? ` · U: up to ${level.upTo}` : ''}`
-  if (!level.upTo) return `walls ${feetInches(level.wallHeightMm)} tall (no level above to run up to) · H: type a height`
-  return tied ? `walls up to ${level.upTo} (${feetInches(level.wallHeightMm)}), following it if it moves · U: a set height instead · H: type a height` : `walls ${feetInches(level.wallHeightMm)} tall, not tied to a level · U: up to ${level.upTo} · H: type a height`
+export function wallTopWords(level: { readonly wallHeightMm: number; readonly upTo: string | null }, tied: boolean, typedMm: number | null = null, units: UnitSystem = 'imperial'): string {
+  if (typedMm !== null) return `walls ${feetInches(typedMm, units)} tall (typed) · H: change it${level.upTo ? ` · U: up to ${level.upTo}` : ''}`
+  if (!level.upTo) return `walls ${feetInches(level.wallHeightMm, units)} tall (no level above to run up to) · H: type a height`
+  return tied ? `walls up to ${level.upTo} (${feetInches(level.wallHeightMm, units)}), following it if it moves · U: a set height instead · H: type a height` : `walls ${feetInches(level.wallHeightMm, units)} tall, not tied to a level · U: up to ${level.upTo} · H: type a height`
 }
 
 /**
@@ -295,8 +295,8 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
     properties: <ArchitectureProperties model={model} selectedIds={services.selectedIds} submit={submit} editBlocked={editBlocked} notify={notify} tiesStored={tiesStored} surfacesStored={surfacesStored} />,
   })
 
-  const sillWords = model && draft && (draft.tool.kind === 'window' || draft.tool.kind === 'door') ? `sill ${feetInches(openingToolSillMm(model, toolType?.typeId ?? null, draft.tool.kind))} (change it in Properties after placing)` : null
-  const where = drawLevel ? `${drawLevel.name}${toolType ? ` · ${toolType.name}` : ''}${draft?.tool.mode === 'chain' || draft?.tool.mode === 'rectangle' ? ` · ${wallTopWords(drawLevel, wallsTied, typedHeightMm)}` : ''}${sillWords ? ` · ${sillWords}` : ''}` : null
+  const sillWords = model && draft && (draft.tool.kind === 'window' || draft.tool.kind === 'door') ? `sill ${feetInches(openingToolSillMm(model, toolType?.typeId ?? null, draft.tool.kind), unitSystemOf(model))} (change it in Properties after placing)` : null
+  const where = drawLevel ? `${drawLevel.name}${toolType ? ` · ${toolType.name}` : ''}${draft?.tool.mode === 'chain' || draft?.tool.mode === 'rectangle' ? ` · ${wallTopWords(drawLevel, wallsTied, typedHeightMm, unitSystemOf(model))}` : ''}${sillWords ? ` · ${sillWords}` : ''}` : null
   const refused = (draft?.aim && !draft.aim.ok) || (draft?.tool.mode === 'room' && draft.face && !draft.face.ok)
   const linkedWords = linkedReferenceWords(linkedReference)
   const hintText = draft ? [where, draftHint(draft), draft.tool.mode === 'chain' || draft.tool.mode === 'rectangle' ? linkedWords : null].filter((t): t is string => Boolean(t)).join(' · ') : ''
@@ -311,6 +311,7 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
       {heightEntryOpen && drawHeight && (draft?.tool.mode === 'chain' || draft?.tool.mode === 'rectangle') ? (
         <WallHeightEntry
           currentMm={drawHeight.heightMm}
+          units={unitSystemOf(model)}
           onSet={(mm) => {
             setTypedHeight(mm)
             setHeightEntryOpen(false)

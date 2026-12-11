@@ -13,6 +13,7 @@ import {
   buildSheetSceneFor,
   buildViewScene,
   canonicalJson,
+  commandIssueMessage,
   commandSchema,
   documentIndex,
   draftContentFingerprint,
@@ -135,6 +136,31 @@ describe("text note commands", () => {
       expect(r.message).toMatch(/drafting\.editNote/);
     }
     expect(noteText(note(m, "n-1").note?.paragraphs ?? [])).toBe("DRAFT");
+  });
+
+  test("a note's whole text sent as expectedContent is refused with what to send instead, not a bare length error", () => {
+    let m = withSheet();
+    const words = "CLEANOUT COVER: HEAVY-DUTY RECESSED COVER (GCO-1), FLUSH WITH FINISHED PAVING. SEE P-501.";
+    m = commit(m, { type: "create_text_note", itemId: "n-1", ownerId: "s-m101", at: { x: 40, y: 50 }, width: 80, paragraphs: [p(words)] });
+    expect(words.length).toBeGreaterThan(64);
+    const raw = { type: "edit_text_note", itemId: "n-1", expectedContent: words, paragraphs: [p("NEW WORDS")] };
+    const parsed = commandSchema.safeParse(raw);
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+    const message = commandIssueMessage(parsed.error, raw);
+    expect(message).toMatch(/^expectedContent: /);
+    expect(message).toMatch(/fingerprint/);
+    expect(message).toMatch(/not (its|the note's) text/);
+    expect(message).toMatch(/16 hex/);
+    expect(message).toMatch(/noteContentFingerprint/);
+    expect(message).toMatch(/drafting\.editNote/);
+    expect(message).not.toMatch(/at most 64/);
+    // The same steer inside a batch, which is how a script's edits are checked.
+    const batch = { type: "batch_edits", commands: [raw] };
+    const inBatch = commandSchema.safeParse(batch);
+    expect(inBatch.success).toBe(false);
+    if (!inBatch.success) expect(commandIssueMessage(inBatch.error, batch)).toMatch(/^commands\.0\.expectedContent: .*drafting\.editNote/);
+    expect(noteText(note(m, "n-1").note?.paragraphs ?? [])).toBe(words);
   });
 
   test("your own back-to-back edits chain (each names what the last wrote), and someone else's resize meanwhile merges", () => {

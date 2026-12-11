@@ -1,0 +1,60 @@
+[
+  {
+    "id": "CLS-1/design",
+    "module": "CLS1Opening",
+    "config": "design.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 495, "states": 88, "edges": 494 },
+    "description": "Inside lockdown cancels grant; lever RX shunts only; state retained over power cycle; FireDoesNotUnlock action property."
+  },
+  {
+    "id": "CLS-1/rex-unlocks",
+    "module": "CLS1Opening",
+    "config": "rex-unlocks.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "LockdownBlocksElectricalEntry",
+      "witnessStates": 4
+    },
+    "completeGraph": { "generated": 2069, "states": 358, "edges": 2068 },
+    "description": "Inside lever RX incorrectly uses request-to-unlock during lockdown."
+  },
+  {
+    "id": "CLS-1/card-bypasses-lockdown",
+    "module": "CLS1Opening",
+    "config": "card-bypasses-lockdown.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "LockdownBlocksElectricalEntry",
+      "witnessStates": 3
+    },
+    "completeGraph": { "generated": 709, "states": 120, "edges": 708 },
+    "description": "Ordinary credential priority wrongly overrides active lockdown."
+  },
+  {
+    "id": "CLS-1/restart-clears-lockdown",
+    "module": "CLS1Opening",
+    "config": "restart-clears-lockdown.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "LockCommandRetained",
+      "witnessStates": 4
+    },
+    "completeGraph": { "generated": 849, "states": 148, "edges": 848 },
+    "description": "Controller reboot forgets the outstanding lockdown command."
+  },
+  {
+    "id": "CLS-1/both-levers-controlled",
+    "module": "CLS1Opening",
+    "config": "both-levers-controlled.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "FreeEgress",
+      "witnessStates": 1
+    },
+    "completeGraph": { "generated": 305, "states": 56, "edges": 304 },
+    "description": "Wrong function locks the inside lever together with the classroom side."
+  }
+]

@@ -9,7 +9,7 @@
  * be edited too, and a save made by someone else between the run and the
  * apply is still caught.
  */
-import { DEFAULT_SETTINGS, executeCommand, noteText, withUpgradePolicy, type Command, type DrawingItem, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, executeCommand, noteContentFingerprint, noteText, withUpgradePolicy, type Command, type DrawingItem, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { defineScript, drafting, kitDeclarations, runScript, searchReference, sliceModel, units, type ScriptDefinition, type ScriptOutput } from "../src";
 
@@ -34,6 +34,8 @@ function apply(model: ModelState, output: ScriptOutput): ModelState {
   for (const batch of output.batches) for (const command of batch.commands) m = run(m, command);
   return m;
 }
+
+const noteContentFingerprintOf = (m: ModelState, id: string) => noteContentFingerprint(m.elements[id] as DrawingItem);
 
 const words = (m: ModelState, id: string) => noteText((m.elements[id] as DrawingItem).note?.paragraphs ?? []);
 
@@ -104,6 +106,25 @@ describe("drafting.editNote", () => {
     const fingerprint = (out.kind === "edits" ? out.batches[0]?.commands[0] : undefined) as { expectedContent: string } | undefined;
     const theirs = run(model, { type: "edit_text_note", itemId: "n-1", expectedContent: fingerprint?.expectedContent ?? "", paragraphs: [{ runs: [{ text: "SOMEONE ELSE" }] }] } as Command);
     expect(() => apply(theirs, out)).toThrow(/while you were editing it/);
+  });
+
+  it("a raw edit_text_note that sends the note's whole text as expectedContent is told to send the fingerprint, or use drafting.editNote", async () => {
+    const words = "SEAL ALL SUPPLY JOINTS TO SMACNA CLASS A AND TEST TO 2 IN. WG BEFORE INSULATING";
+    let model = withNote();
+    model = run(model, { type: "edit_text_note", itemId: "n-1", expectedContent: noteContentFingerprintOf(model, "n-1"), paragraphs: [{ runs: [{ text: words }] }] } as Command);
+    expect(words.length).toBeGreaterThan(64);
+    const script = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: READS,
+      run(ctx) {
+        ctx.edit({ type: "edit_text_note", itemId: "n-1", expectedContent: words, paragraphs: [{ runs: [{ text: "NEW WORDS" }] }] } as Command);
+      },
+    });
+    const refused = exec(model, script);
+    await expect(refused).rejects.toThrow(/expectedContent: .*fingerprint.*not (its|the note's) text/);
+    await expect(exec(model, script)).rejects.toThrow(/drafting\.editNote/);
+    await expect(exec(model, script)).rejects.not.toThrow(/at most 64/);
   });
 
   it("is declared in the kit and found by the reference", () => {

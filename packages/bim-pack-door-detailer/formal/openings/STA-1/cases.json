@@ -1,0 +1,70 @@
+[
+  {
+    "id": "STA-1/design",
+    "module": "STA1Opening",
+    "config": "design.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 1065, "states": 204, "edges": 1064 },
+    "description": "EL stair-side release on fire and total DC loss; inside lever remains free."
+  },
+  {
+    "id": "STA-1/fire-wrong-side",
+    "module": "STA1Opening",
+    "config": "fire-wrong-side.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "FireReentry",
+      "witnessStates": 2
+    },
+    "completeGraph": { "generated": 1059, "states": 204, "edges": 1058 },
+    "description": "Fire relay interrupts upstream control, leaving final lock DC live."
+  },
+  {
+    "id": "STA-1/wrong-eu-mode",
+    "module": "STA1Opening",
+    "config": "wrong-eu-mode.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "FireReentry",
+      "witnessStates": 2
+    },
+    "completeGraph": { "generated": 869, "states": 176, "edges": 868 },
+    "description": "EU selected where EL required: fire removes power and locks stair-side lever."
+  },
+  {
+    "id": "STA-1/ept-open",
+    "module": "STA1Opening",
+    "config": "ept-open.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "SecureAtRest",
+      "witnessStates": 2
+    },
+    "completeGraph": { "generated": 2543, "states": 408, "edges": 2542 },
+    "description": "Open EPT power conductor unlocks stair side during ordinary secure operation."
+  },
+  {
+    "id": "STA-1/both-levers-controlled",
+    "module": "STA1Opening",
+    "config": "both-levers-controlled.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "FreeEgress",
+      "witnessStates": 1
+    },
+    "completeGraph": { "generated": 1059, "states": 204, "edges": 1058 },
+    "description": "Wrong lock function also locks the egress-side lever at rest."
+  },
+  {
+    "id": "STA-1/unequal-timers",
+    "module": "STA1Opening",
+    "config": "unequal-timers.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 1449, "states": 276, "edges": 1448 },
+    "description": "Design wiring with unequal timers (strike 8, entry window 3, exit unlock 6 ticks): exit honoured while a longer strike timer runs keeps the longer one."
+  }
+]

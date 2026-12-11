@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import {
+  areaText,
   BOUNDARY_CONDITION_OVERRIDES,
   BOUNDARY_QUANTITY_KEYS,
   SPACE_EDGE_BOUNDARIES_KEY,
@@ -85,17 +86,19 @@ export function buildEdgeBoundaryOverrideCommand(
   }
 }
 
-const areaText = (m2: number, units: UnitSystem) =>
-  units === 'metric' ? `${(Math.round(m2 * 10) / 10).toLocaleString('en-US')} m²` : `${Math.round(m2 * FT2_PER_M2).toLocaleString('en-US')} sq ft`
+/** A length given in m, in the model's units: feet and inches, or millimetres in a metric model. */
+export const boundaryLengthText = (m: number, units: UnitSystem = 'imperial'): string => lengthText(m * 1000, units)
+/** An area given in m²: whole square feet, or m² in a metric model. */
+export const boundaryAreaText = (m2: number, units: UnitSystem = 'imperial'): string => (units === 'metric' ? areaText(m2 * 1e6, units) : `${Math.round(m2 * FT2_PER_M2).toLocaleString('en-US')} sq ft`)
 
 /** The boundary quantities in the order a person reads them, with their units. */
 const QUANTITIES: ReadonlyArray<{ readonly key: string; readonly label: string; readonly show: (v: number, units: UnitSystem) => string }> = [
-  { key: BOUNDARY_QUANTITY_KEYS.exteriorLength, label: 'Exterior wall length', show: (v, u) => lengthText(v * 1000, u) },
-  { key: BOUNDARY_QUANTITY_KEYS.exteriorWallArea, label: 'Exterior wall area (less doors and windows)', show: areaText },
-  { key: BOUNDARY_QUANTITY_KEYS.interiorWallArea, label: 'Interior wall area (less doors)', show: areaText },
-  { key: BOUNDARY_QUANTITY_KEYS.windowArea, label: 'Window area', show: areaText },
+  { key: BOUNDARY_QUANTITY_KEYS.exteriorLength, label: 'Exterior wall length', show: boundaryLengthText },
+  { key: BOUNDARY_QUANTITY_KEYS.exteriorWallArea, label: 'Exterior wall area (less doors and windows)', show: boundaryAreaText },
+  { key: BOUNDARY_QUANTITY_KEYS.interiorWallArea, label: 'Interior wall area (less doors)', show: boundaryAreaText },
+  { key: BOUNDARY_QUANTITY_KEYS.windowArea, label: 'Window area', show: boundaryAreaText },
   { key: BOUNDARY_QUANTITY_KEYS.doorCount, label: 'Doors', show: (v) => String(Math.round(v)) },
-  { key: BOUNDARY_QUANTITY_KEYS.ratedLength, label: 'Rated wall length', show: (v, u) => lengthText(v * 1000, u) },
+  { key: BOUNDARY_QUANTITY_KEYS.ratedLength, label: 'Rated wall length', show: boundaryLengthText },
 ]
 
 function beyondWords(model: ModelState, f: BoundaryFact): string {

@@ -2,17 +2,15 @@
 
 import { useState } from 'react'
 import { Maximize, Move, Trash2 } from 'lucide-react'
-import type { FittingChoice, RunSize, ScopeSummary } from '@permitzip/bim-kernel'
+import type { FittingChoice, RunSize, ScopeSummary, UnitSystem } from '@permitzip/bim-kernel'
 import { Button } from '../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../ui/field'
 import { Input } from '../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { Separator } from '../ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'
-import { MM_PER_IN } from './placement'
-import { parseFeet } from './RunMoveForm'
-
-const MM_PER_FT = 304.8
+import { MM_PER_IN, feetText } from './placement'
+import { parseLengthMm } from './parse-feet'
 
 export interface GroupTotals {
   readonly summary: ScopeSummary
@@ -69,10 +67,18 @@ interface Props {
   readonly onMove: (deltaMm: { x: number; y: number }, upMm: number) => string | null
   readonly onResize: (size: RunSize, transition: FittingChoice | undefined) => string | null
   readonly onDelete: () => void
+  /** The model's units: the length and the move distances read in them. Absent: feet. */
+  readonly units?: UnitSystem
 }
 
 /** Properties of a run, branch, system or box selection: its totals, and Move / Resize / Delete for all of it at once. */
-export function GroupProperties({ scope, count, totals, canEdit, onMove, onResize, onDelete }: Props) {
+export function GroupProperties(props: Props) {
+  // Move inputs hold bare numbers in the model's current units; re-keying resets drafts on a unit switch.
+  return <GroupPropertiesFields key={props.units ?? 'imperial'} {...props} />
+}
+
+function GroupPropertiesFields({ scope, count, totals, canEdit, onMove, onResize, onDelete, units = 'imperial' }: Props) {
+  const moveUnit = units === 'metric' ? 'mm' : 'ft'
   const [dx, setDx] = useState('0')
   const [dy, setDy] = useState('0')
   const [dz, setDz] = useState('0')
@@ -121,7 +127,7 @@ export function GroupProperties({ scope, count, totals, canEdit, onMove, onResiz
           <dt className="text-muted-foreground">Parts</dt>
           <dd>{s.parts}</dd>
           <dt className="text-muted-foreground">Length</dt>
-          <dd>{(s.lengthMm / MM_PER_FT).toFixed(1)} ft</dd>
+          <dd>{feetText(s.lengthMm, units)}</dd>
           <dt className="text-muted-foreground">{flowWord}</dt>
           <dd data-testid="group-flow">{s.flowEntering === null ? 'None yet' : `${Math.round(s.flowEntering)}${isPipe ? '' : ' CFM'}`}</dd>
           {(totals?.pressure ?? []).map((p) => (
@@ -139,15 +145,15 @@ export function GroupProperties({ scope, count, totals, canEdit, onMove, onResiz
         <FieldLegend variant="label">Move all of it</FieldLegend>
         <div className="grid grid-cols-3 gap-2">
           <Field>
-            <FieldLabel htmlFor="bm-group-dx">East (ft)</FieldLabel>
+            <FieldLabel htmlFor="bm-group-dx">East ({moveUnit})</FieldLabel>
             <Input id="bm-group-dx" inputMode="decimal" value={dx} onChange={(e) => setDx(e.target.value)} />
           </Field>
           <Field>
-            <FieldLabel htmlFor="bm-group-dy">North (ft)</FieldLabel>
+            <FieldLabel htmlFor="bm-group-dy">North ({moveUnit})</FieldLabel>
             <Input id="bm-group-dy" inputMode="decimal" value={dy} onChange={(e) => setDy(e.target.value)} />
           </Field>
           <Field>
-            <FieldLabel htmlFor="bm-group-dz">Up (ft)</FieldLabel>
+            <FieldLabel htmlFor="bm-group-dz">Up ({moveUnit})</FieldLabel>
             <Input id="bm-group-dz" inputMode="decimal" value={dz} onChange={(e) => setDz(e.target.value)} />
           </Field>
         </div>
@@ -156,11 +162,11 @@ export function GroupProperties({ scope, count, totals, canEdit, onMove, onResiz
           variant="outline"
           data-testid="group-move"
           onClick={() => {
-            const read = (text: string) => (text.trim() === '' ? 0 : parseFeet(text))
+            const read = (text: string) => (text.trim() === '' ? 0 : parseLengthMm(text, units))
             const [x, y, z] = [read(dx), read(dy), read(dz)]
-            if (x === null || y === null || z === null) return run("Enter feet, like 2, -1.5 or 2'6\". East, north and up are positive; west, south and down negative.", '')
+            if (x === null || y === null || z === null) return run(`${units === 'metric' ? 'Enter millimetres, like 600, -450 or 1.2 m' : `Enter feet, like 2, -1.5 or 2'6"`}. East, north and up are positive; west, south and down negative.`, '')
             if (x === 0 && y === 0 && z === 0) return run('Give a distance east, north or up (negative goes west, south or down).', '')
-            run(onMove({ x: x * MM_PER_FT, y: y * MM_PER_FT }, z * MM_PER_FT), 'Moved. Ctrl+Z undoes it.')
+            run(onMove({ x, y }, z), 'Moved. Ctrl+Z undoes it.')
           }}
         >
           <Move data-icon="inline-start" />
