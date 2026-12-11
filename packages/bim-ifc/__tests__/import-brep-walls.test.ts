@@ -80,7 +80,7 @@ describe("a wall drawn as a faceted brep", () => {
     expect(plan.records.find((r) => r.kind === "wall")).toMatchObject({ start: { x: 100, y: 100 }, end: { x: 7900, y: 100 }, thickness: 200, height: 3000 });
   });
 
-  it("a stepped section, a sloped top or a recess in a face stays linked as a mesh", () => {
+  it("a stepped section or a recess in a face stays linked", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     // Stepped: an L-shaped section (a 1 m high upstand on the inner half) pushed 4 m along x.
@@ -90,22 +90,13 @@ describe("a wall drawn as a faceted brep", () => {
       return [[0, y, z], [4000, y, z], [4000, ny, nz], [0, ny, nz]];
     });
     brepWall(f, "Stepped", [0, 0, 0], brep(f, [section.map(([y, z]): P3 => [0, y, z]), section.map(([y, z]): P3 => [4000, y, z]).reverse(), ...along]));
-    // Sloped: a top that runs from 3000 to 3500 along its length.
-    const s: P3[][] = [
-      [[0, -100, 0], [0, 100, 0], [4000, 100, 0], [4000, -100, 0]],
-      [[0, -100, 3000], [4000, -100, 3500], [4000, 100, 3500], [0, 100, 3000]],
-      [[0, -100, 0], [4000, -100, 0], [4000, -100, 3500], [0, -100, 3000]],
-      [[0, 100, 0], [0, 100, 3000], [4000, 100, 3500], [4000, 100, 0]],
-      [[0, -100, 0], [0, -100, 3000], [0, 100, 3000], [0, 100, 0]],
-      [[4000, -100, 0], [4000, 100, 0], [4000, 100, 3500], [4000, -100, 3500]],
-    ];
-    brepWall(f, "Sloped", [0, 2000, 0], brep(f, s));
+    // A top that slopes along its length converts with that top: see import-wall-tops.test.ts.
     // A recess: the outer face has a hole in it (the recess's own faces left out: the hole alone rules it out).
     const box = prismFaces([[0, -100], [4000, -100], [4000, 100], [0, 100]], 0, 3000);
     brepWall(f, "Recess", [0, 4000, 0], brep(f, box, new Map([[2, [[1000, -100, 2200], [1100, -100, 2200], [1100, -100, 2203], [1000, -100, 2203]]]])));
     const plan = importIfc(f.text(), opts);
     expect(plan.records.filter((r) => r.kind === "wall")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(["its shape is a mesh", "its shape is a mesh", "its shape is a mesh"]);
+    expect(linkedReasons(plan)).toEqual(["its top isn't the same across its thickness (sloped across it, or cut over part of it)", "its shape is a mesh"]);
   });
 
   it("several breps, each a prism, stay linked as not one piece", () => {

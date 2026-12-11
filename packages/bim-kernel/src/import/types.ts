@@ -34,7 +34,30 @@ export interface ImportExtrusion {
    * a member read by its size; a rule whose kind is its plan outline should not take `base` for that outline.
    */
   readonly outerBound?: true;
+  /** Planes cutting the top off, set with `TOP_CUTS` (see `ImportTopCut`). Set only when every cut was read. */
+  readonly topCuts?: readonly ImportTopCut[];
 }
+
+/**
+ * A plane that cuts the top off an upright extrusion: what lies above it, over the plan polygon `within` (or the
+ * whole footprint when absent), isn't part of the solid. A half-space clipping a wall (Revit), or one top face of a
+ * brep wall (ArchiCAD) over the part of the footprint it covers.
+ */
+export interface ImportTopCut {
+  /** A point on the plane, world space. */
+  readonly point: ImportPoint;
+  /** The plane's unit normal, pointing up into the part that is cut off (its z above zero). */
+  readonly normal: ImportPoint;
+  /** The plan polygon the cut is bounded to, world space. */
+  readonly within?: readonly Vec2[];
+}
+
+/**
+ * `ImportGeometry.unread` for a shape that was read exactly except that planes cut its top off. A reader gives this
+ * reason only when those cuts are the one thing unread, and then puts them on the extrusion (`topCuts`), so a rule
+ * that can keep a top that isn't level (a wall's body profile) may take them; every other rule refuses the shape.
+ */
+export const TOP_CUTS = "cut along its top";
 
 /**
  * `ImportGeometry.unread` for a shape that was read exactly except that its outline has holes. A reader gives this

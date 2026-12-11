@@ -34,7 +34,8 @@ import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
 import { holedPrism, type HoledPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun } from "./shape";
-import { OUTLINE_WITH_HOLES, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
+import { cutTop, withoutTopCuts } from "./wall-top";
+import { OUTLINE_WITH_HOLES, TOP_CUTS, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
 /**
  * The kernel's import rules: one per generic kind, reading only geometry and
@@ -139,10 +140,14 @@ const wall: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    const prism = verticalPrism(p.geometry);
+    // Planes cutting its top off: read as the solid without them, its top then taken from them.
+    const uncut = p.geometry.unread === TOP_CUTS ? withoutTopCuts(p.geometry) : null;
+    const cuts = uncut?.cuts ?? null;
+    const geometry = uncut?.geometry ?? p.geometry;
+    const prism = verticalPrism(geometry);
     if (!prism) {
-      const run = pieceRun(p.geometry);
-      if (!run) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
+      const run = cuts ? null : pieceRun(geometry);
+      if (!run) return fail(geometry.unread ? `its shape is ${geometry.unread}` : "it isn't one straight, upright piece");
       if (!gapsAreOpenings(run, ctx.openingsIn?.(p) ?? [])) return fail(PIECES_GAP_NOT_FILLED);
       rememberWall(ctx.joinedTo, p.sourceId, { level });
       return { ok: true, records: [straightWall(ctx, p, level, run.start, run.end, run.thickness, run.bottom, run.top)] };
@@ -153,18 +158,24 @@ const wall: ImportRuleDef = {
     const piece = straightPieceAxis(prism.outline);
     if (!piece) return fail("its footprint isn't one straight piece of one thickness (it is curved, tapered or stepped, or an end is cut sharper than 30 degrees)");
     const { axis } = piece;
+    const top = cuts ? cutTop(axis, prism.bottom, prism.top, cuts) : null;
+    if (typeof top === "string") return fail(top);
     rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline } } : {}) });
-    return { ok: true, records: [straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, prism.bottom, prism.top)] };
+    return { ok: true, records: [straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, prism.bottom, top?.top ?? prism.top, top?.stations ?? undefined)] };
   },
 };
 
-/** A straight wall record from its line, thickness and bottom and top heights in the file. */
-function straightWall(ctx: ImportRuleContext, p: ImportProduct, level: Level, from: Vec2, to: Vec2, thickness: number, bottom: number, top: number): Wall {
+/**
+ * A straight wall record from its line, thickness and bottom and top heights in the file; `stations`, its top along
+ * its line where that isn't level (absolute heights), kept as its body profile.
+ */
+function straightWall(ctx: ImportRuleContext, p: ImportProduct, level: Level, from: Vec2, to: Vec2, thickness: number, bottom: number, top: number, stations?: readonly { readonly atMm: number; readonly z: number }[]): Wall {
   const start = roundPlan(from);
   const end = roundPlan(to);
   // Where its bottom is when that isn't on its level, kept as a native wall keeps it: its line placement's two end
   // offsets. A wall standing on its level is written with no placement.
   const offsetMm = steady(bottom - level.elevationMm);
+  const baseMm = Math.abs(offsetMm) >= ON_DATUM_MM ? offsetMm : 0;
   return {
     ...base(ctx, p, level),
     kind: "wall",
@@ -173,6 +184,8 @@ function straightWall(ctx: ImportRuleContext, p: ImportProduct, level: Level, fr
     thickness: round(thickness),
     height: round(top - bottom),
     wallType: typeNameOf(p, "Imported wall"),
+    // Whole millimetres, as a bound wall's derived profile is kept.
+    ...(stations ? { bodyProfile: stations.map((s) => ({ atMm: Math.round(s.atMm), baseMm: Math.round(baseMm), topMm: Math.round(s.z - level.elevationMm) })) } : {}),
     ...(Math.abs(offsetMm) >= ON_DATUM_MM
       ? { placement: { kind: "line" as const, levelId: level.id, start, end, startOffsetMm: offsetMm, endOffsetMm: offsetMm, lateral: "center" as const, vertical: "bottom" as const } }
       : {}),

@@ -1,5 +1,6 @@
 import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
+import { cappedPrism, clipTopCut, withTopCut } from "./top-cuts";
 
 /**
  * Placements and the solids the importer reads exactly (round 9 I9): local
@@ -23,6 +24,11 @@ export interface ReadShapeOptions {
    * `meshPrismAlong`). For beams: a beam's length is its longest edge, whichever way it lies.
    */
   readonly meshPrismsAlong?: boolean;
+  /**
+   * Read planes cutting an upright solid's top (a half-space clipping it, or a brep's top faces) as its top cuts
+   * (`ImportTopCut`, see `top-cuts.ts`). For walls: a wall's body profile keeps a top that isn't level.
+   */
+  readonly topCuts?: boolean;
 }
 
 /** Corners at the same height, or on the same upright face, to this, mm. */
@@ -75,6 +81,8 @@ export interface ShapeReading {
   unread: string | null;
   /** An outline with holes was read, holes and all. Only that: `unread` says anything else that wasn't read. */
   holed?: boolean;
+  /** Planes cutting a solid's top were read as its top cuts. Only that: `unread` says anything else that wasn't read. */
+  topCut?: boolean;
 }
 
 function numberList(token: StepToken | undefined, dimensions: 2 | 3): token is { readonly kind: "list"; readonly items: readonly Extract<StepToken, { kind: "number" }>[] } {
@@ -269,12 +277,16 @@ export class GeometryReader {
       case "IFCBOOLEANRESULT": {
         const first: ShapeReading = { extrusions: [], points: [], unread: null };
         this.item(e.args[1] ?? { kind: "null" }, frame, first, depth + 1, opts);
-        out.extrusions.push(...first.extrusions);
+        // Revit often writes a cut whose plane lies on the wall's face: it removes nothing, so the wall reads as uncut.
+        const cuts = !this.removesNothing(e, frame, first);
+        // A plane cutting the top off one upright extrusion: kept on it, for a wall to take as its top.
+        const top = cuts && opts.topCuts && !first.unread && !first.holed && first.extrusions.length === 1 && !first.extrusions[0]?.circle ? clipTopCut(this, e, frame) : null;
+        out.extrusions.push(...(top ? [withTopCut(first.extrusions[0] as ImportExtrusion, top)] : first.extrusions));
         out.points.push(...first.points);
         if (first.holed) out.holed = true;
+        if (first.topCut || top) out.topCut = true;
         if (first.unread) out.unread ??= first.unread;
-        // Revit often writes a cut whose plane lies on the wall's face: it removes nothing, so the wall reads as uncut.
-        if (!this.removesNothing(e, frame, first)) out.unread ??= "cut by another shape";
+        if (cuts && !top) out.unread ??= "cut by another shape";
         return;
       }
       case "IFCMAPPEDITEM": {
@@ -309,10 +321,12 @@ export class GeometryReader {
       }
       case "IFCFACETEDBREP": {
         // ArchiCAD writes many walls as a brep (its "elements with junctions" export): one that is a straight upright prism reads as one.
-        const prism = opts.meshPrisms ? this.meshPrism(e.args[0], frame) : opts.meshPrismsAlong ? this.meshPrismAlong(e.args[0], frame) : null;
+        let prism = opts.meshPrisms ? this.meshPrism(e.args[0], frame) : opts.meshPrismsAlong ? this.meshPrismAlong(e.args[0], frame) : null;
+        if (typeof prism === "string" && opts.topCuts) prism = cappedPrism(this, e.args[0], frame, MESH_PRISM_MAX_FACES) ?? prism;
         if (prism && typeof prism !== "string") {
           out.extrusions.push(prism);
           if (prism.holes) out.holed = true;
+          if (prism.topCuts) out.topCut = true;
           for (const p of prism.base) out.points.push(p, add(p, prism.along));
           return;
         }

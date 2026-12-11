@@ -55,8 +55,10 @@ describe("a wall cut by a half-space", () => {
     expect(walls(cutWall({ planeX: 6500 }, "F"))).toMatchObject({ converted: 1, linked: [] });
   });
 
-  it("stays linked when the cut takes the top of the wall away", () => {
-    expect(walls(cutWall({ planeZ: 2500 }, "F"))).toMatchObject({ converted: 0, linked: [{ reason: "its shape is cut by another shape", count: 1 }] });
+  it("converts as a lower wall when a level cut takes the top of the wall away (see import-wall-tops.test.ts)", () => {
+    const text = cutWall({ planeZ: 2500 }, "F");
+    expect(walls(text)).toMatchObject({ converted: 1, linked: [] });
+    expect(importIfc(text, opts).records.find((r) => r.kind === "wall")).toMatchObject({ height: 2500 });
   });
 
   it("stays linked when the cut trims an end", () => {
@@ -71,8 +73,11 @@ describe("a wall cut by a half-space", () => {
 
   it("keeps the 1 mm tolerance inside a scaled mapped item", () => {
     // Scale 0.5: 3 item units under the top is 1.5 mm into the wall, a real cut; 1 unit is 0.5 mm, which removes nothing.
-    expect(walls(cutWall({ planeZ: 5997 }, "F", true, { scale: 0.5 }))).toMatchObject({ converted: 0, linked: [{ reason: "its shape is cut by another shape", count: 1 }] });
-    expect(walls(cutWall({ planeZ: 5999 }, "F", true, { scale: 0.5 }))).toMatchObject({ converted: 1, linked: [] });
+    // A real cut now converts too, its top kept (the scaled boundary reaches 5000 mm along it, so the top steps there).
+    const wall = (planeZ: number) => importIfc(cutWall({ planeZ }, "F", true, { scale: 0.5 }), opts).records.find((r) => r.kind === "wall");
+    expect(wall(5997)).toMatchObject({ height: 3000, bodyProfile: [{ atMm: 0, topMm: 2999 }, { atMm: 5000, topMm: 2999 }, { atMm: 5000, topMm: 3000 }, { atMm: 6000, topMm: 3000 }] });
+    expect(wall(5999)).toMatchObject({ height: 3000 });
+    expect(wall(5999)).not.toHaveProperty("bodyProfile");
   });
 
   it("reads the agreement flag: the same plane with the material below it removes the whole wall, so it stays linked", () => {
