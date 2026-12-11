@@ -484,7 +484,19 @@ function applyElementType(
       return { next: { ...typed, thickness: t }, resized: t !== typed.thickness };
     }
     case "beam": {
-      return { next: label === null ? typed : { ...typed, sectionName: label }, resized: false };
+      const named = label === null ? typed : { ...typed, sectionName: label };
+      if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined)) return { next: named, resized: false };
+      const widthMm = size.widthMm !== undefined ? roundDim(size.widthMm) : named.widthMm;
+      const depthMm = size.depthMm !== undefined ? roundDim(size.depthMm) : named.depthMm;
+      const resized = widthMm !== named.widthMm || depthMm !== named.depthMm;
+      return {
+        next: {
+          ...named,
+          ...(widthMm !== undefined ? { widthMm } : {}),
+          ...(depthMm !== undefined ? { depthMm } : {}),
+        },
+        resized,
+      };
     }
     case "component": {
       const named = label === null ? typed : { ...typed, typeName: label };

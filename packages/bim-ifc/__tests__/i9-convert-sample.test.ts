@@ -51,9 +51,9 @@ describe("i9-convert-sample", () => {
     expect(ofKind(r, "room")).toHaveLength(1);
     expect(ofKind(r, "slab")).toHaveLength(1);
     expect(ofKind(r, "column")).toHaveLength(1);
-    // A plain 300 x 500 mm rectangle with no section a steel beam here has: it stays linked rather than land 400 mm deep.
-    expect(ofKind(r, "beam")).toHaveLength(0);
-    expect(plan.report.classes.find((c) => c.classId === "struct.beam_steel")?.linked).toEqual([{ reason: `its section isn't one this model's library knows, so it would come in 1'-3 3/4" deep instead of 1'-7 11/16"`, count: 1 }]);
+    // A plain 300 x 500 mm rectangular beam converts with its own widthMm and depthMm.
+    expect(ofKind(r, "beam")).toHaveLength(1);
+    expect(ofKind(r, "beam")[0]).toMatchObject({ widthMm: 300, depthMm: 500 });
     const [a, b] = ofKind(r, "wall").sort((x, y) => x.start.x - y.start.x || x.start.y - y.start.y) as [Wall, Wall];
     expect(a.start.x).toBeCloseTo(0, 0);
     expect(a.end.x).toBeCloseTo(6000, 0);

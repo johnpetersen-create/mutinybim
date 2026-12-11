@@ -427,7 +427,17 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
         break;
       }
       case "beam": {
-        const beam: Beam = { ...base, ...core, kind: "beam", sectionName: type?.name ?? input.label ?? "Beam", start, end, placement: p };
+        const beam: Beam = {
+          ...base,
+          ...core,
+          kind: "beam",
+          sectionName: type?.name ?? input.label ?? "Beam",
+          start,
+          end,
+          ...(size.widthMm !== undefined ? { widthMm: size.widthMm } : {}),
+          ...(size.depthMm !== undefined ? { depthMm: size.depthMm } : {}),
+          placement: p,
+        };
         el = finished(beam, level);
         break;
       }

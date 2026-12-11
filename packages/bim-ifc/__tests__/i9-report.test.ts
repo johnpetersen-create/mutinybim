@@ -36,10 +36,10 @@ describe("i9-report", () => {
     const plan = importIfc(architectureAndStructure().text, opts("Main St shell", ["architecture", "structure"]));
     // Round 14: the Architecture add-on's import rules bring the roof and the stair in (a14-ifc-import-roof-stair).
     // The beam is a plain 300 x 500 mm rectangle with no section a steel beam here has: it stays linked rather than land 400 mm deep.
-    // The column (IfcColumn COLUMN) and the floor (IfcSlab FLOOR) are counted as the column and slab they land as: the
-    // file names no class on them and carries no value a steel column or a deck has, so their IFC type alone doesn't make them one.
-    expect(plan.report.summary).toBe("Converted 2 walls, 1 column, 1 door, 1 floor or slab, 1 roof, 1 room and 1 stair. Left 1 curtain wall and 1 steel beam as the linked model.");
-    expect(plan.report).toMatchObject({ converted: 8, stayLinked: 2, levelsAdded: ["Level 2"], source: { label: "Main St shell", disciplines: ["architecture", "structure"] } });
+    // The column (IfcColumn COLUMN), floor (IfcSlab FLOOR) and plain rectangular beam (IfcBeam BEAM) land as the
+    // column, slab and beam they are: their IFC types alone don't make them steel/deck subclasses.
+    expect(plan.report.summary).toBe("Converted 2 walls, 1 beam, 1 column, 1 door, 1 floor or slab, 1 roof, 1 room and 1 stair. Left 1 curtain wall as the linked model.");
+    expect(plan.report).toMatchObject({ converted: 9, stayLinked: 1, levelsAdded: ["Level 2"], source: { label: "Main St shell", disciplines: ["architecture", "structure"] } });
     expect(plan.report.notes).toEqual(["Stair: the file doesn't say which end is its foot; check its UP arrow"]);
   });
 
@@ -62,12 +62,11 @@ describe("i9-unconverted-stay-linked", () => {
     const lines = Object.fromEntries(plan.report.classes.filter((c) => c.linked.length > 0).map((c) => [c.label, c.linked]));
     expect(lines).toEqual({
       "Curtain walls": [{ reason: "it has no shape of its own (its parts may come in on their own)", count: 1 }],
-      "Steel beams": [{ reason: `its section isn't one this model's library knows, so it would come in 1'-3 3/4" deep instead of 1'-7 11/16"`, count: 1 }],
     });
     // Round 14: roofs and stairs convert through the Architecture add-on's import rules (round 13 left both linked).
     for (const classId of ["arch.roof", "arch.stair"]) expect(plan.report.classes.find((c) => c.classId === classId)).toMatchObject({ converted: 1, linked: [] });
     const imported = plan.records.filter((r) => typeof Reflect.get(r, "provenance") === "object");
-    expect(imported).toHaveLength(8);
+    expect(imported).toHaveLength(9);
   });
 
   it("a wall that isn't one straight upright piece stays linked with the shape named, and its door with it", () => {

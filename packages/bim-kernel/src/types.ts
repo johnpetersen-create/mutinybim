@@ -311,11 +311,20 @@ export interface Column extends ModelElementBase, ElementCore {
   readonly height?: number;
 }
 
+/** Default cross-section width for a plain rectangular beam when neither the beam nor its type specifies one, mm. */
+export const DEFAULT_BEAM_WIDTH_MM = 200;
+/** Default cross-section depth for a plain rectangular beam when neither the beam nor its type specifies one, mm. */
+export const DEFAULT_BEAM_DEPTH_MM = 400;
+
 export interface Beam extends ModelElementBase, ElementCore {
   readonly kind: "beam";
   readonly sectionName: string;
   readonly start: Vec2;
   readonly end: Vec2;
+  /** Rectangular cross-section width across the beam's line, mm. Absent on older records (falls back to type size or 200 mm). */
+  readonly widthMm?: number;
+  /** Cross-section depth, mm. Absent on older records (falls back to type size or 400 mm). */
+  readonly depthMm?: number;
 }
 
 /** One level's piece of a vertical riser. All pieces sharing `riserId` are one riser through the building. */

@@ -1172,13 +1172,15 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
-  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. */
+  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth` or AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. */
   beam(
     ctx: ScriptContext,
     spec: {
       readonly level: string;
       readonly from: PlanPoint;
       readonly to: PlanPoint;
+      readonly width?: Measure;
+      readonly depth?: Measure;
       readonly section?: string;
       readonly grade?: string;
       readonly elasticModulus?: Measure;
@@ -1204,6 +1206,13 @@ export const building = {
             ...(spec.mark ? { mark: spec.mark } : {}),
           }
         : undefined;
+    const size =
+      spec.width !== undefined || spec.depth !== undefined
+        ? {
+            ...(spec.width !== undefined ? { widthMm: mm(spec.width, "Beam width") } : {}),
+            ...(spec.depth !== undefined ? { depthMm: mm(spec.depth, "Beam depth") } : {}),
+          }
+        : undefined;
     const command: CreateElement = {
       type: "create_element",
       elementId: spec.id ?? ctx.id("beam"),
@@ -1214,6 +1223,7 @@ export const building = {
       ...(spec.typeId ? { typeId: spec.typeId } : {}),
       ...(spec.section ? { label: spec.section } : {}),
       ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Beam offset") } : {}),
+      ...(size ? { size } : {}),
       ...(mergedValues ? { values: mergedValues } : {}),
     };
     ctx.edit(command);

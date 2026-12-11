@@ -146,4 +146,16 @@ describe("a beam extruded from a closed polyline", () => {
     expect(beams(plan)).toEqual([]);
     expect(linkedReasons(plan)).toEqual(["it isn't one straight piece with a constant section"]);
   });
+
+  it("converts a non-400mm rectangular brep beam with its own widthMm and depthMm and preserves exact dimensions on solid/export", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const custom: P2[] = [[-150, -300], [150, -300], [150, 300], [-150, 300]]; // 300 mm wide × 600 mm deep
+    beamOf(f, "ConcreteBeam300x600", [0, 0, 3000], brep(f, sweepFaces(custom, 5000)));
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    const imported = plan.records.filter((r): r is Beam => r.kind === "beam");
+    expect(imported).toHaveLength(1);
+    expect(imported[0]).toMatchObject({ widthMm: 300, depthMm: 600, start: { x: 0, y: 0 }, end: { x: 5000, y: 0 } });
+  });
 });

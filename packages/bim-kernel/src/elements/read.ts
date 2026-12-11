@@ -5,7 +5,7 @@ import { geometricPlacementKind, type GeometricPlacement, type LinePlacement } f
 import { pathEnd } from "../placement/geometric-math";
 import { faceOf } from "../placement/line-face";
 import { elementsOfKind } from "../store";
-import { asElementId, KNOWN_COLUMN_MATERIALS, KNOWN_COMPONENT_CATEGORIES, KNOWN_LOCK_STATES, KNOWN_OPENING_TYPES, type BimElement, type ElementCore, type ElementId, type LockState, type ParamValue, type Vec2 } from "../types";
+import { asElementId, DEFAULT_BEAM_DEPTH_MM, DEFAULT_BEAM_WIDTH_MM, KNOWN_COLUMN_MATERIALS, KNOWN_COMPONENT_CATEGORIES, KNOWN_LOCK_STATES, KNOWN_OPENING_TYPES, type Beam, type BimElement, type ElementCore, type ElementId, type LockState, type ParamValue, type Vec2 } from "../types";
 import { CLASSIFIED_KINDS, ELEMENT_CORE_KINDS, isClassifiedElement, isCoreElement, type ClassifiedElement, type ClassifiedKind, type CoreElement, type ElementCoreKind } from "./feature";
 
 /**
@@ -71,7 +71,7 @@ const SCHEMAS: Readonly<Record<ElementCoreKind, z.ZodType>> = {
   room: z.looseObject({ ...base, ...core, kind: z.literal("room"), number: z.string(), name: z.string(), outline: z.array(vec2), areaSqM: z.number() }),
   grid: z.looseObject({ ...base, ...core, kind: z.literal("grid"), label: z.string(), start: vec2, end: vec2 }),
   column: z.looseObject({ ...base, ...core, kind: z.literal("column"), material: z.string().min(1), position: vec2, size: vec2 }),
-  beam: z.looseObject({ ...base, ...core, kind: z.literal("beam"), sectionName: z.string(), start: vec2, end: vec2 }),
+  beam: z.looseObject({ ...base, ...core, kind: z.literal("beam"), sectionName: z.string(), start: vec2, end: vec2, widthMm: z.number().positive().optional(), depthMm: z.number().positive().optional() }),
   component: z.looseObject({ ...base, ...core, kind: z.literal("component"), category: z.string().min(1), typeName: z.string(), position: vec2, size: vec2, rotationDeg: z.number() }),
 };
 
@@ -293,4 +293,23 @@ export function elementPlacementOf(elements: Elements, el: BimElement): Placemen
       return view({ kind: "point", levelId, position, offsetMm: stored?.kind === "point" ? stored.offsetMm : 0, rotationDeg }, false);
     }
   }
+}
+
+/**
+ * Resolved rectangular cross-section dimensions for a plain beam, mm:
+ * the beam's own `widthMm`/`depthMm`, else its `element_type.size`, else
+ * `DEFAULT_BEAM_WIDTH_MM` (200) × `DEFAULT_BEAM_DEPTH_MM` (400).
+ */
+export function beamDimensions(
+  elements: Readonly<Record<string, BimElement>>,
+  beam: Beam,
+): { readonly widthMm: number; readonly depthMm: number } {
+  const type = beam.typeId !== undefined ? elements[beam.typeId] : undefined;
+  const typeSize = type?.kind === "element_type" ? type.size : undefined;
+  const widthMm = beam.widthMm ?? typeSize?.widthMm ?? DEFAULT_BEAM_WIDTH_MM;
+  const depthMm = beam.depthMm ?? typeSize?.depthMm ?? DEFAULT_BEAM_DEPTH_MM;
+  return {
+    widthMm: Number.isFinite(widthMm) && widthMm > 0 ? widthMm : DEFAULT_BEAM_WIDTH_MM,
+    depthMm: Number.isFinite(depthMm) && depthMm > 0 ? depthMm : DEFAULT_BEAM_DEPTH_MM,
+  };
 }

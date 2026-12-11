@@ -83,7 +83,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
-import { elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
+import { beamDimensions, elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
@@ -1357,8 +1357,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const dy = el.end.y - el.start.y;
       const len = Math.hypot(dx, dy);
       const p = el.placement?.kind === "line" ? el.placement : null;
-      let depth = 400;
-      let width = 180;
+      const dim = beamDimensions(els, el);
+      let depth = dim.depthMm;
+      let width = dim.widthMm;
       const classParts = classSolidsOf(el, { elements: els, floorMm: 0 }, activeClassRegistry());
       if (classParts && classParts.length > 0 && len > 1e-3) {
         const nx = -dy / len;

@@ -7,6 +7,7 @@
  * its floor), and a floor only for a model with no level records.
  */
 import {
+  beamDimensions,
   colourNumber,
   columnVerticalSpan,
   flatSlabTopOffsetMm,
@@ -701,17 +702,17 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const dy = el.end.y - el.start.y;
       const planLen = Math.hypot(dx, dy);
       if (planLen === 0) return [];
-      const depth = 400;
-      const width = 200;
+      const { widthMm: width, depthMm: depth } = beamDimensions(model?.elements ?? {}, el);
       const p = el.placement?.kind === "line" ? el.placement : null;
       const dz = p ? p.endOffsetMm - p.startOffsetMm : 0;
       const len3D = Math.hypot(planLen, dz);
       const pitch = Math.abs(dz) > 1e-6 ? Math.atan2(dz, planLen) : 0;
+      const hasExplicitSize = el.widthMm !== undefined || el.depthMm !== undefined;
+      const h = p || hasExplicitSize ? depth : 600;
+      const w = p || hasExplicitSize ? width : 300;
       const centerZ = p
-        ? floor + (p.startOffsetMm + p.endOffsetMm) / 2 + (p.vertical === "bottom" ? depth / 2 : p.vertical === "center" ? 0 : -depth / 2)
-        : floor + rules.floorToFloorMm - 300;
-      const h = p ? depth : 600;
-      const w = p ? width : 300;
+        ? floor + (p.startOffsetMm + p.endOffsetMm) / 2 + (p.vertical === "bottom" ? h / 2 : p.vertical === "center" ? 0 : -h / 2)
+        : floor + rules.floorToFloorMm - h / 2;
       return [
         {
           ...base,
