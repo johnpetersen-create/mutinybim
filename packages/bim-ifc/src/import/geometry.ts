@@ -332,6 +332,14 @@ export class GeometryReader {
       case "IFCFACEBASEDSURFACEMODEL":
       case "IFCSHELLBASEDSURFACEMODEL": {
         const sets = e.args[0]?.kind === "list" ? e.args[0].items : [];
+        // One closed set of faces is a solid like a brep's shell (Revit writes "Compound Ceiling" coverings so): a prism reads as one.
+        const prism = opts.meshPrisms && sets.length === 1 && this.closedFaces(sets[0]) ? this.meshPrism(sets[0], frame) : null;
+        if (prism && typeof prism !== "string") {
+          out.extrusions.push(prism);
+          if (prism.holes) out.holed = true;
+          for (const p of prism.base) out.points.push(p, add(p, prism.along));
+          return;
+        }
         for (const set of sets) this.brepPoints(set, frame, out);
         out.unread ??= "a mesh";
         return;
@@ -362,6 +370,39 @@ export class GeometryReader {
     const length = Math.hypot(local.z.x, local.z.y, local.z.z);
     if (!(length > 0)) return false;
     return first.points.every((p) => (removedSide * dot(local.z, add(p, mul(local.o, -1)))) / length <= 1);
+  }
+
+  /**
+   * Whether a set of faces closes round a solid: every edge of every loop shared by exactly two faces (corners matched
+   * to 0.01 mm). A surface model needn't be closed, and an open one says nothing about a solid.
+   */
+  private closedFaces(setRef: StepToken | undefined): boolean {
+    const faceRefs = this.entity(setRef)?.args[0];
+    if (faceRefs?.kind !== "list" || faceRefs.items.length === 0) return false;
+    const key = (p: ImportPoint): string => `${Math.round(p.x * 100)},${Math.round(p.y * 100)},${Math.round(p.z * 100)}`;
+    const edges = new Map<string, number>();
+    for (const f of faceRefs.items) {
+      const bounds = this.entity(f)?.args[0];
+      if (bounds?.kind !== "list") return false;
+      for (const bound of bounds.items) {
+        const loop = this.entity(this.entity(bound)?.args[0]);
+        const refs = loop?.type === "IFCPOLYLOOP" && loop.args[0]?.kind === "list" ? loop.args[0].items : [];
+        if (refs.length < 3) return false;
+        const keys: string[] = [];
+        for (const r of refs) {
+          const q = this.point(r);
+          if (!q) return false;
+          keys.push(key(q));
+        }
+        keys.forEach((k, i) => {
+          const next = keys[(i + 1) % keys.length] as string;
+          if (k === next) return;
+          const edge = k < next ? `${k}|${next}` : `${next}|${k}`;
+          edges.set(edge, (edges.get(edge) ?? 0) + 1);
+        });
+      }
+    }
+    return [...edges.values()].every((n) => n === 2);
   }
 
   /**
