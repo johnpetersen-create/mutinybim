@@ -2896,7 +2896,7 @@ export default defineScript({
   {
     name: "drafting.editNote",
     summary:
-      "Changes or patches a text note (`edit_text_note`) on a view or sheet: either full `text`/`paragraphs`, OR targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note). Reads the content fingerprint automatically; refuses on concurrent conflict.",
+      "Changes or patches a text note (`edit_text_note`) on a view or sheet: either full `text`/`paragraphs`, OR targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note). Reads the content fingerprint automatically; refuses on concurrent conflict. A raw edit_text_note command takes the fingerprint, never the note's text.",
     signature: "editNote(ctx: ScriptContext, spec: DraftEditNoteSpec): void",
     example: layout(`    const detail = drafting.view(ctx, { name: "Edit Note Example", scale: 16 });\n    const n = drafting.note(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, text: "SEAL JOINTS\\nTEST TO 1 IN. WG" });\n    drafting.editNote(ctx, { note: n, replace: [{ old: "1 IN. WG", new: "2 IN. WG" }], append: "VERIFY WITH TAB REPORT" });`),
     topics: ["edit note", "patch note", "replace text", "edit note text", "change note", "reword note", "text note", "fingerprint", "expectedContent", "edit_text_note", "annotation"],

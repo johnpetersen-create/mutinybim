@@ -43,6 +43,12 @@ const vec2 = z.object({ x: z.number().finite(), y: z.number().finite() });
 const width = z.number().finite().min(NOTE_LIMITS.minWidthMm).max(NOTE_LIMITS.maxWidthMm);
 const height = z.number().finite().min(NOTE_LIMITS.minHeightMm).max(NOTE_LIMITS.maxHeightMm).nullable();
 const rotation = z.number().finite().min(-360).max(360);
+/**
+ * Said when expectedContent is far too long to be a fingerprint: almost always
+ * the note's own text sent as the guard. The limit stays; the words say what to send.
+ */
+const EXPECTED_CONTENT_IS_A_FINGERPRINT =
+  "this is the note's content fingerprint (16 hex digits), not its text, so nothing was saved. Send noteContentFingerprint of the note as you read it (bim_list_views_and_sheets lists it as expected_content); from a script, edit the note with drafting.editNote, which reads it for you.";
 const size = z.number().finite().min(NOTE_LIMITS.minSizeMm).max(NOTE_LIMITS.maxSizeMm);
 
 export const textNoteCommandSchemas = [
@@ -73,7 +79,7 @@ export const textNoteCommandSchemas = [
     type: z.literal("edit_text_note"),
     itemId: id,
     /** `noteContentFingerprint` of the note when editing started; refused if its words changed since. */
-    expectedContent: z.string().min(1).max(64),
+    expectedContent: z.string().min(1).max(64, EXPECTED_CONTENT_IS_A_FINGERPRINT),
     /** Full replacement paragraphs (mutually exclusive with patch fields). */
     paragraphs: noteParagraphsSchema.optional(),
     /** Targeted find-and-replace ops preserving run styles (bold, italic, size, list levels). */

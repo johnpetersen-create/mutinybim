@@ -820,7 +820,7 @@ export function registerBimViewTools(server: McpServer, caller: ResolveBimCaller
         ...target,
         ...baseRevision,
         note: z.string().min(1).max(200).describe("The note's id, from bim_list_views_and_sheets."),
-        expected_content: z.string().min(1).max(64).describe("The note's expected_content from bim_list_views_and_sheets."),
+        expected_content: z.string().min(1).max(64, "expected_content is the note's content fingerprint (16 hex digits), not its text. Send the expected_content bim_list_views_and_sheets lists for the note.").describe("The note's expected_content from bim_list_views_and_sheets."),
         ...noteContentInput,
       },
     },

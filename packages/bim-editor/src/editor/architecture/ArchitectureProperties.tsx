@@ -1,6 +1,6 @@
 'use client'
 
-import { boundsRooms, elementsOfKind, elementValueSource, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, type BimElement, type ElementTypeElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
+import { boundsRooms, elementsOfKind, elementValueSource, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, unitSystemOf, type BimElement, type ElementTypeElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
 import { formatRating, ratingKindRow, ratingOf, ratingSourceOf } from '@permitzip/bim-kernel/rated-routes'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Badge } from '../../ui/badge'
@@ -17,6 +17,7 @@ import { doorFlipCommand } from './tools/door-flips'
 import { typeDescription } from './tools/tool-types'
 import { WallBaseField, WallTopField } from './WallTopField'
 import { OpeningSillField } from './OpeningSillField'
+import { feetText } from '../placement'
 
 const TYPED_KINDS: ReadonlySet<string> = new Set(['wall', 'opening', 'slab', 'ceiling', 'column', 'beam'])
 const ARCH_ADDON_KINDS: ReadonlySet<string> = new Set(['architecture.roof', 'architecture.stair', 'architecture.railing'])
@@ -411,7 +412,7 @@ function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readon
         </Field>
         <Field orientation="horizontal">
           <FieldLabel>Total length</FieldLabel>
-          <Badge variant="outline">{(lenMm / 304.8).toFixed(1)} ft</Badge>
+          <Badge variant="outline">{feetText(lenMm, unitSystemOf(model))}</Badge>
         </Field>
         <Field orientation="horizontal">
           <FieldLabel>IBC 1015.3</FieldLabel>
@@ -502,12 +503,12 @@ function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readon
       ) : null}
       <Field orientation="horizontal">
         <FieldLabel>Flight span</FieldLabel>
-        <Badge variant="outline">{(runMm / 304.8).toFixed(1)} ft</Badge>
+        <Badge variant="outline">{feetText(runMm, unitSystemOf(model))}</Badge>
       </Field>
       {typeof s.widthMm === 'number' ? (
         <Field orientation="horizontal">
           <FieldLabel>Clear width</FieldLabel>
-          <Badge variant="outline">{(s.widthMm / 304.8).toFixed(1)} ft</Badge>
+          <Badge variant="outline">{feetText(s.widthMm, unitSystemOf(model))}</Badge>
         </Field>
       ) : null}
       <MaterialField key={`mat-${el.id}`} model={model} el={el} what="stair" submit={submit} editBlocked={editBlocked} notify={notify} />

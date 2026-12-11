@@ -1,0 +1,68 @@
+[
+  {
+    "id": "MOR-1/design",
+    "module": "MOR1Opening",
+    "config": "design.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 969, "states": 188, "edges": 968 },
+    "description": "EU outside lever with independent inside egress and lever RX; FireDoesNotUnlock action property."
+  },
+  {
+    "id": "MOR-1/ept-open",
+    "module": "MOR1Opening",
+    "config": "ept-open.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "EntryCommandDelivered",
+      "witnessStates": 3
+    },
+    "completeGraph": { "generated": 2269, "states": 376, "edges": 2268 },
+    "description": "Open lock-power conductor loses electrical entry while mechanical egress survives."
+  },
+  {
+    "id": "MOR-1/both-levers-controlled",
+    "module": "MOR1Opening",
+    "config": "both-levers-controlled.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "FreeEgress",
+      "witnessStates": 1
+    },
+    "completeGraph": { "generated": 819, "states": 160, "edges": 818 },
+    "description": "Wrong lock function controls inside lever electrically."
+  },
+  {
+    "id": "MOR-1/wrong-rex-input",
+    "module": "MOR1Opening",
+    "config": "wrong-rex-input.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "NoFalseForcedDoorAlarm",
+      "witnessStates": 2
+    },
+    "completeGraph": { "generated": 295, "states": 60, "edges": 294 },
+    "description": "Lever RX does not arrive at panel, so normal inside use is unannounced."
+  },
+  {
+    "id": "MOR-1/egress-with-ept-fault",
+    "module": "MOR1Opening",
+    "config": "egress-with-ept-fault.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 2269, "states": 376, "edges": 2268 },
+    "description": "Separate fault-survival check: free egress remains possible through open EPT and supply transitions."
+  },
+  {
+    "id": "MOR-1/unequal-timers",
+    "module": "MOR1Opening",
+    "config": "unequal-timers.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 1353, "states": 260, "edges": 1352 },
+    "description": "Design wiring with unequal timers (strike 8, entry window 3, exit unlock 6 ticks): exit honoured while a longer strike timer runs keeps the longer one."
+  }
+]

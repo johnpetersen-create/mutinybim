@@ -1,0 +1,390 @@
+{
+  "schema": "door-detailer-tlc-results/v1",
+  "opening": "CLS-1",
+  "tool": "2.19 of 08 August 2024 (rev: 5a47802)",
+  "jarSha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "jarUrl": "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar",
+  "workers": 1,
+  "seed": 1,
+  "tickSeconds": 0.5,
+  "java": "openjdk version \"21.0.13.1\" 2026-11-17",
+  "node": "v22.23.4",
+  "command": "TLA2TOOLS=/abs/path/tla2tools.jar node scripts/check.mjs",
+  "moduleSha256": {
+    "CLS1Opening.tla": "6a54ea43d2bb1addf72e10bc6cc2085dcfa2d273c7b8e6e56dad8d073bfbb197",
+    "ElectrifiedMortise.tla": "ce158ae68a861de828d7fdfc8fb9b76da8a1c3e44089071c15728ab9d673b7df",
+    "MOR1Opening.tla": "2f69c02a6dec0cb72d3c2db9b7d964f58c19151d7667dcf1e99e35ad2c88619b",
+    "Panel.tla": "39d5b41b4606456152b8d049472fa03f0b571b0c01a9b13c788cecafb78706a6",
+    "PowerTransfer.tla": "fbe51e30fa7ce8aac330fe07c364a98cab2d2886fba7c58a0e0ade7cac2ce2b9",
+    "STA1Opening.tla": "e3b67f8688a31efc60556bb000fc770ae67d1cf4a59f73a17766cb199b5736c9",
+    "STR1Opening.tla": "0788fa2cf8a59fe8e18e38a29b296d62cd21baf2c786a3ae42f7c60d70330a6e",
+    "Strike.tla": "fe33aa950a5ed85040d316b3cd9d04b24c4b74ab30028341f5598a8e852b9f6e",
+    "Supply.tla": "9d3769c92f58432014452f1285075b4cb658b64f2e735343856c59778c54cff5"
+  },
+  "casesSha256": "61947db83f2ee7e89cb5cfab88ba82663d4359c6b12e863e0c7c0532c7f5f9ed",
+  "allExpectedResultsMatched": true,
+  "allGraphsAgree": true,
+  "cases": [
+    {
+      "id": "design",
+      "config": "design.cfg",
+      "configSha256": "80345de8673600e3e80c6df5f433bb54fad0b7f34b9ddf4994d29e51072bbe8b",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 495,
+      "distinct": 88,
+      "depth": 9,
+      "traceStates": 0,
+      "trace": []
+    },
+    {
+      "id": "rex-unlocks",
+      "config": "rex-unlocks.cfg",
+      "configSha256": "223c15970f8768044647ad04dbcf82974c523b0e097c8a64a2be4cbc60579550",
+      "expected": {
+        "kind": "invariant",
+        "name": "LockdownBlocksElectricalEntry",
+        "witnessStates": 4
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "LockdownBlocksElectricalEntry"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 75,
+      "distinct": 42,
+      "depth": 4,
+      "traceStates": 4,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "commandOutstanding": false,
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "lockdown": false,
+            "exitObserved": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0
+          }
+        },
+        {
+          "action": "InsideLock",
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "commandOutstanding": true,
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "lockdown": true,
+            "exitObserved": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0
+          }
+        },
+        {
+          "action": "InsideOpen",
+          "state": {
+            "cause": "none",
+            "exitReq": "inside",
+            "lever": "inside",
+            "commandOutstanding": true,
+            "strikeLeft": 0,
+            "doorOpen": true,
+            "lockdown": true,
+            "exitObserved": true,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0
+          }
+        },
+        {
+          "action": "HonourExit",
+          "state": {
+            "cause": "inside",
+            "exitReq": "none",
+            "lever": "inside",
+            "commandOutstanding": true,
+            "strikeLeft": 4,
+            "doorOpen": true,
+            "lockdown": true,
+            "exitObserved": true,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "card-bypasses-lockdown",
+      "config": "card-bypasses-lockdown.cfg",
+      "configSha256": "b54ec3b2e065997ef1c1872582bc10faf2ac45657ce3e6e597c8a38e92698d35",
+      "expected": {
+        "kind": "invariant",
+        "name": "LockdownBlocksElectricalEntry",
+        "witnessStates": 3
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "LockdownBlocksElectricalEntry"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 15,
+      "distinct": 13,
+      "depth": 3,
+      "traceStates": 3,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "commandOutstanding": false,
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "lockdown": false,
+            "exitObserved": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0
+          }
+        },
+        {
+          "action": "InsideLock",
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "commandOutstanding": true,
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "lockdown": true,
+            "exitObserved": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0
+          }
+        },
+        {
+          "action": "Card",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "lever": "none",
+            "commandOutstanding": true,
+            "strikeLeft": 4,
+            "doorOpen": false,
+            "lockdown": true,
+            "exitObserved": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "restart-clears-lockdown",
+      "config": "restart-clears-lockdown.cfg",
+      "configSha256": "5f806d652e18b1236ce13fea72904ecb86a8ee3b022ff34f25f6b13a73b9cf28",
+      "expected": {
+        "kind": "invariant",
+        "name": "LockCommandRetained",
+        "witnessStates": 4
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "LockCommandRetained"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 80,
+      "distinct": 38,
+      "depth": 4,
+      "traceStates": 4,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "commandOutstanding": false,
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "lockdown": false,
+            "exitObserved": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0
+          }
+        },
+        {
+          "action": "InsideLock",
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "commandOutstanding": true,
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "lockdown": true,
+            "exitObserved": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0
+          }
+        },
+        {
+          "action": "PowerLoss",
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "commandOutstanding": true,
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "lockdown": true,
+            "exitObserved": false,
+            "power": false,
+            "fire": false,
+            "entryLeft": 0
+          }
+        },
+        {
+          "action": "PowerReturn",
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "commandOutstanding": true,
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "lockdown": false,
+            "exitObserved": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "both-levers-controlled",
+      "config": "both-levers-controlled.cfg",
+      "configSha256": "674e1fd01496291f0fdafff4fc98becaa7586a0a40ff8cb66d647e4aed8a0a32",
+      "expected": {
+        "kind": "invariant",
+        "name": "FreeEgress",
+        "witnessStates": 1
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "FreeEgress"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": null,
+      "distinct": null,
+      "depth": null,
+      "traceStates": 1,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "commandOutstanding": false,
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "lockdown": false,
+            "exitObserved": false,
+            "power": true,
+            "fire": false,
+            "entryLeft": 0
+          }
+        }
+      ]
+    }
+  ],
+  "graphs": [
+    {
+      "id": "design",
+      "file": "graph/design.graph.json",
+      "sha256": "f753d6b7294a77852a92cb261744b97d03713182b6da7df4f650fa412b282f75",
+      "graphConfigSha256": "f1b7c1f98b959ff769d355a3b32e292fc32733f8643e0118b989bbf7c15d0217",
+      "generated": 495,
+      "states": 88,
+      "edges": 494,
+      "occurrences": 494,
+      "depth": 9,
+      "agreesWithCases": true
+    },
+    {
+      "id": "rex-unlocks",
+      "file": "graph/rex-unlocks.graph.json",
+      "sha256": "99821a8e9e6c83991c82f0e2b8b3a223c478c7583c96b36268c118c2c026cf63",
+      "graphConfigSha256": "1e8b9cc9cffa77d51d70d192465f991fb0439d52f10f3772981f56dec5149b68",
+      "generated": 2069,
+      "states": 358,
+      "edges": 2068,
+      "occurrences": 2068,
+      "depth": 12,
+      "agreesWithCases": true
+    },
+    {
+      "id": "card-bypasses-lockdown",
+      "file": "graph/card-bypasses-lockdown.graph.json",
+      "sha256": "d69ce864e3d8534eb32747364fb250dd6119b7159ed9a43336199cdd185868b0",
+      "graphConfigSha256": "4e3e65a0b52dc89335b8b438ce2f442e1d967606eaef34a59df22c5062038ca2",
+      "generated": 709,
+      "states": 120,
+      "edges": 708,
+      "occurrences": 708,
+      "depth": 10,
+      "agreesWithCases": true
+    },
+    {
+      "id": "restart-clears-lockdown",
+      "file": "graph/restart-clears-lockdown.graph.json",
+      "sha256": "7349dd0a3fd6db7edcee85e89eb07e0e34b90bd84f5845fd92c37cb46dc43ddb",
+      "graphConfigSha256": "7fab964ccf94004764e5b4d4334361a2959f501f594f165d40f8f36f76dba089",
+      "generated": 849,
+      "states": 148,
+      "edges": 848,
+      "occurrences": 848,
+      "depth": 10,
+      "agreesWithCases": true
+    },
+    {
+      "id": "both-levers-controlled",
+      "file": "graph/both-levers-controlled.graph.json",
+      "sha256": "7857838fe71ea05283c239494146a3d8d35bf105973fe845b72cff3676bd2e09",
+      "graphConfigSha256": "3e278bac55e22c20f88cadfaba752271665af8ad721fd4669b18ce2207ed176d",
+      "generated": 305,
+      "states": 56,
+      "edges": 304,
+      "occurrences": 304,
+      "depth": 7,
+      "agreesWithCases": true
+    }
+  ],
+  "note": "A reproduced counterexample is a successful regression check, never a safe-design verdict. Design intent only."
+}

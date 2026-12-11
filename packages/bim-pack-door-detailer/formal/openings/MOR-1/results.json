@@ -1,0 +1,314 @@
+{
+  "schema": "door-detailer-tlc-results/v1",
+  "opening": "MOR-1",
+  "tool": "2.19 of 08 August 2024 (rev: 5a47802)",
+  "jarSha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "jarUrl": "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar",
+  "workers": 1,
+  "seed": 1,
+  "tickSeconds": 0.5,
+  "java": "openjdk version \"21.0.13.1\" 2026-11-17",
+  "node": "v22.23.4",
+  "command": "TLA2TOOLS=/abs/path/tla2tools.jar node scripts/check.mjs",
+  "moduleSha256": {
+    "CLS1Opening.tla": "6a54ea43d2bb1addf72e10bc6cc2085dcfa2d273c7b8e6e56dad8d073bfbb197",
+    "ElectrifiedMortise.tla": "ce158ae68a861de828d7fdfc8fb9b76da8a1c3e44089071c15728ab9d673b7df",
+    "MOR1Opening.tla": "2f69c02a6dec0cb72d3c2db9b7d964f58c19151d7667dcf1e99e35ad2c88619b",
+    "Panel.tla": "39d5b41b4606456152b8d049472fa03f0b571b0c01a9b13c788cecafb78706a6",
+    "PowerTransfer.tla": "fbe51e30fa7ce8aac330fe07c364a98cab2d2886fba7c58a0e0ade7cac2ce2b9",
+    "STA1Opening.tla": "e3b67f8688a31efc60556bb000fc770ae67d1cf4a59f73a17766cb199b5736c9",
+    "STR1Opening.tla": "0788fa2cf8a59fe8e18e38a29b296d62cd21baf2c786a3ae42f7c60d70330a6e",
+    "Strike.tla": "fe33aa950a5ed85040d316b3cd9d04b24c4b74ab30028341f5598a8e852b9f6e",
+    "Supply.tla": "9d3769c92f58432014452f1285075b4cb658b64f2e735343856c59778c54cff5"
+  },
+  "casesSha256": "f9a45b9dd78c325d6acf52d7c67416bbb0ac5022c672cccfdc3d36a783c983a6",
+  "allExpectedResultsMatched": true,
+  "allGraphsAgree": true,
+  "cases": [
+    {
+      "id": "design",
+      "config": "design.cfg",
+      "configSha256": "4fe58d89a2d063554316d0b787fd764dc8ff3d105a931c26488c736ea0ad4f10",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 969,
+      "distinct": 188,
+      "depth": 11,
+      "traceStates": 0,
+      "trace": []
+    },
+    {
+      "id": "ept-open",
+      "config": "ept-open.cfg",
+      "configSha256": "31680f3d153e636ba22247f19c56be16474f484482c33a2e4e2ce905f3928a90",
+      "expected": {
+        "kind": "invariant",
+        "name": "EntryCommandDelivered",
+        "witnessStates": 3
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "EntryCommandDelivered"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 12,
+      "distinct": 10,
+      "depth": 3,
+      "traceStates": 3,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "forcedAlarm": false,
+            "power": true,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0
+          }
+        },
+        {
+          "action": "Card",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "lever": "none",
+            "strikeLeft": 4,
+            "doorOpen": false,
+            "forcedAlarm": false,
+            "power": true,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 2
+          }
+        },
+        {
+          "action": "EPTBreak",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "lever": "none",
+            "strikeLeft": 4,
+            "doorOpen": false,
+            "forcedAlarm": false,
+            "power": true,
+            "broken": true,
+            "fire": false,
+            "entryLeft": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "both-levers-controlled",
+      "config": "both-levers-controlled.cfg",
+      "configSha256": "14df1179b78db19f8041988548650ec0a11991706618d532c8aa739331420a91",
+      "expected": {
+        "kind": "invariant",
+        "name": "FreeEgress",
+        "witnessStates": 1
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "FreeEgress"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": null,
+      "distinct": null,
+      "depth": null,
+      "traceStates": 1,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "forcedAlarm": false,
+            "power": true,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "wrong-rex-input",
+      "config": "wrong-rex-input.cfg",
+      "configSha256": "09264b70770e34f10cf4fc971d899c6682b86fc65f83bf482acbe36384fb13cd",
+      "expected": {
+        "kind": "invariant",
+        "name": "NoFalseForcedDoorAlarm",
+        "witnessStates": 2
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "NoFalseForcedDoorAlarm"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 3,
+      "distinct": 3,
+      "depth": 2,
+      "traceStates": 2,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "none",
+            "strikeLeft": 0,
+            "doorOpen": false,
+            "forcedAlarm": false,
+            "power": true,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0
+          }
+        },
+        {
+          "action": "InsideOpen",
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "lever": "inside",
+            "strikeLeft": 0,
+            "doorOpen": true,
+            "forcedAlarm": true,
+            "power": true,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "egress-with-ept-fault",
+      "config": "egress-with-ept-fault.cfg",
+      "configSha256": "2ca65d4a10a45b1705986b42a9e15397e134a465a0a2703b967ce20e0005c93b",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 2269,
+      "distinct": 376,
+      "depth": 12,
+      "traceStates": 0,
+      "trace": []
+    },
+    {
+      "id": "unequal-timers",
+      "config": "unequal-timers.cfg",
+      "configSha256": "6abac3cdb0fcfb3126d8ba8eeb610f824710a6934c2c8a1b48f00419f7e2caae",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 1353,
+      "distinct": 260,
+      "depth": 13,
+      "traceStates": 0,
+      "trace": []
+    }
+  ],
+  "graphs": [
+    {
+      "id": "design",
+      "file": "graph/design.graph.json",
+      "sha256": "fed0a4a02a8021717da47632c592c418f05cc8decdabdf04244efd5072ee48d4",
+      "graphConfigSha256": "9d7ca622879e49b747ab29e96ebe9e3b6eb2fb81e19b461063333aa20dd0d53e",
+      "generated": 969,
+      "states": 188,
+      "edges": 968,
+      "occurrences": 968,
+      "depth": 11,
+      "agreesWithCases": true
+    },
+    {
+      "id": "ept-open",
+      "file": "graph/ept-open.graph.json",
+      "sha256": "e96f71f5914c2d32f2faabc397414bc45a4e51533c4d1a79d3969664d5a6f4c2",
+      "graphConfigSha256": "afcf134f04d0fb1b19adc99e64f1dfd1e602074e4452b200e2e88e7bd315dfc7",
+      "generated": 2269,
+      "states": 376,
+      "edges": 2268,
+      "occurrences": 2268,
+      "depth": 12,
+      "agreesWithCases": true
+    },
+    {
+      "id": "both-levers-controlled",
+      "file": "graph/both-levers-controlled.graph.json",
+      "sha256": "23149ba2eccf3d917983effbccee283371c13679eacf985ad31e69f5a6f2c382",
+      "graphConfigSha256": "7a172883d5fb46a324b9a266af00dc7f06b2bf2bc05bbc7c5115b56da62f1ef4",
+      "generated": 819,
+      "states": 160,
+      "edges": 818,
+      "occurrences": 818,
+      "depth": 12,
+      "agreesWithCases": true
+    },
+    {
+      "id": "wrong-rex-input",
+      "file": "graph/wrong-rex-input.graph.json",
+      "sha256": "7eabf8b213cd1f12f2e2e7c2c4256dcefdf7e140db57ddcc71ce739c878a706f",
+      "graphConfigSha256": "d0bbeded2a74a7d5af1fd66a2c01d4c7b293af20ea6825a694cba8adcd994d4a",
+      "generated": 295,
+      "states": 60,
+      "edges": 294,
+      "occurrences": 294,
+      "depth": 7,
+      "agreesWithCases": true
+    },
+    {
+      "id": "egress-with-ept-fault",
+      "file": "graph/egress-with-ept-fault.graph.json",
+      "sha256": "e96f71f5914c2d32f2faabc397414bc45a4e51533c4d1a79d3969664d5a6f4c2",
+      "graphConfigSha256": "afcf134f04d0fb1b19adc99e64f1dfd1e602074e4452b200e2e88e7bd315dfc7",
+      "generated": 2269,
+      "states": 376,
+      "edges": 2268,
+      "occurrences": 2268,
+      "depth": 12,
+      "agreesWithCases": true
+    },
+    {
+      "id": "unequal-timers",
+      "file": "graph/unequal-timers.graph.json",
+      "sha256": "3c42ee6a4b291f63055dce3eeee538e4183e687f9ef20030a0fa5788ff078729",
+      "graphConfigSha256": "c8b47040d99a3e04e288ce93c2c695c1f167594d2d1eb879ba7deca25b2c0253",
+      "generated": 1353,
+      "states": 260,
+      "edges": 1352,
+      "occurrences": 1352,
+      "depth": 13,
+      "agreesWithCases": true
+    }
+  ],
+  "note": "A reproduced counterexample is a successful regression check, never a safe-design verdict. Design intent only."
+}

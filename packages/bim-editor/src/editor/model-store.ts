@@ -1,4 +1,4 @@
-import { elementsOfKind, partitionOf, type BimElement, type ElementId, type ModelState } from '@permitzip/bim-kernel'
+import { elementsOfKind, partitionOf, unitSystemOf, type BimElement, type ElementId, type ModelState, type UnitSystem } from '@permitzip/bim-kernel'
 
 /**
  * The open model as an external store, published beside the surface's
@@ -96,6 +96,9 @@ const EMPTY_ELEMENTS: readonly BimElement[] = []
 
 /** The whole model: a panel that shows live model data re-renders on every edit. */
 export const selectModel: ModelSelector<ModelState | null> = (s) => s.model
+
+/** The units the model is shown in (`settings.unitSystem`; feet and inches with no model). */
+export const selectUnitSystem: ModelSelector<UnitSystem> = (s) => unitSystemOf(s.model)
 
 export const selectNothing: ModelSelector<ModelState | null> = () => null
 

@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, Pencil, PencilRuler, RotateCw, Trash2 } from 'lucide-react'
 import { partGroupName, type Command, type FacetRegistry, type ModelState, type ParamDef, type ParamValue, type PartInstance, type PartTypeDefinition } from '@permitzip/bim-kernel'
-import type { DisplayProfile } from '@permitzip/bim-units'
+import { displayUnit, type DisplayProfile } from '@permitzip/bim-units'
+import type { UnitSystem } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../ui/collapsible'
@@ -15,6 +16,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Separator } from '../../ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
 import { MM_PER_FT } from '../placement'
+import { parseLengthMm } from '../parse-feet'
 import type { LinkedSupply } from '../electrical/linked-supply'
 import { builtinEquipmentParameters, declareOnType, type EquipmentParameter } from '../equipment-list/parameters'
 import { displayText, inspectorSections, planParameterEdit, storedValue, type InspectorParameter, type InspectorSection } from './parameter-model'
@@ -61,7 +63,7 @@ export interface PartInspectorProps {
   onCommand?: (command: Command) => string | null
   onPositionPreview?: (preview: PartPositionPreview | null) => string | null
   onShowTravel?: (enabled: boolean) => string | null
-  /** The unit profile values are shown in. Absent: each value in the unit the part stores it (lengths in feet). */
+  /** The unit profile values are shown in (`displayProfileOf(model)` in a metric model). Absent: each value in the unit the part stores it (lengths in feet). */
   profile?: DisplayProfile
   /** Facets the sections come from (built-in plus the firm's library rows). Absent: the built-in registry. */
   facets?: FacetRegistry
@@ -74,7 +76,7 @@ const MARK = '__mark'
 
 /** The unit after a label: the v1 wording for a part's own number ("CFM", "V"), else the display unit. */
 function unitLabel(p: InspectorParameter): string | null {
-  if (p.def?.kind === 'length') return 'ft'
+  if (p.def?.kind === 'length') return p.displayUnit ?? 'ft'
   if (p.def?.kind === 'number' && p.displayUnit === p.storedUnit) return p.def.unit && p.def.unit !== 'none' ? p.def.unit.toUpperCase() : null
   return p.displayUnit && p.displayUnit !== '1' ? p.displayUnit : null
 }
@@ -153,13 +155,19 @@ function LinkedSupplyField({ label, supply, canEdit, onClear }: { readonly label
   )
 }
 
-function feet(mm: number): string {
-  return String(Math.round((mm / MM_PER_FT) * 1000) / 1000)
+/** Metric when the profile shows lengths in metric units; feet otherwise (no profile included). */
+function unitsOfProfile(profile: DisplayProfile | undefined): UnitSystem {
+  return profile && ['mm', 'cm', 'm', 'km'].includes(displayUnit('length', profile)) ? 'metric' : 'imperial'
+}
+
+/** The height box's text: feet to 0.001, or millimetres to 0.1 in a metric model. */
+function heightText(mm: number, units: UnitSystem): string {
+  return units === 'metric' ? String(Math.round(mm * 10) / 10) : String(Math.round((mm / MM_PER_FT) * 1000) / 1000)
 }
 
 /** The texts the form starts from: every instance parameter and library field, the mark and the height. */
-function initialTexts(part: PartInstance, type: PartTypeDefinition | null, sections: readonly InspectorSection[]): Record<string, string> {
-  const out: Record<string, string> = { [MARK]: part.mark, [HEIGHT]: feet(part.offsetMm) }
+function initialTexts(part: PartInstance, type: PartTypeDefinition | null, sections: readonly InspectorSection[], units: UnitSystem): Record<string, string> {
+  const out: Record<string, string> = { [MARK]: part.mark, [HEIGHT]: heightText(part.offsetMm, units) }
   if (!type) return out
   for (const s of sections) for (const p of s.parameters) if (p.scope === 'instance') out[p.name] = displayText(p, storedValue(type, part, p))
   return out
@@ -176,7 +184,14 @@ const NOT_ON_TYPE = 'Not on this part’s type yet; it is added the first time y
  * its first value is saved. Type values stay read-only behind Edit type.
  */
 export function PartInspector(props: PartInspectorProps) {
+  // The form (including Edit type) holds bare text in the current display profile.
+  // A profile switch discards unsaved drafts instead of reinterpreting them.
+  return <PartInspectorFields key={props.profile?.id ?? ''} {...props} />
+}
+
+function PartInspectorFields(props: PartInspectorProps) {
   const { part, type, levelName, canEdit, saving, saveMessage, formatValue } = props
+  const units = unitsOfProfile(props.profile)
   const library = useMemo(() => props.library ?? builtinEquipmentParameters(), [props.library])
   const linked = props.linkedSupply?.param
   const sections = useMemo(
@@ -202,7 +217,7 @@ export function PartInspector(props: PartInspectorProps) {
     }))
     .filter((s) => s.parameters.length > 0)
   const typeSections = sections.map((s) => ({ ...s, parameters: s.parameters.filter((p) => p.scope === 'type') })).filter((s) => s.parameters.length > 0)
-  const [texts, setTexts] = useState<Record<string, string>>(() => initialTexts(part, type, sections))
+  const [texts, setTexts] = useState<Record<string, string>>(() => initialTexts(part, type, sections, units))
   const [error, setError] = useState<string | null>(null)
   const [typeOpen, setTypeOpen] = useState(false)
   const [sharedBy, setSharedBy] = useState(0)
@@ -216,7 +231,7 @@ export function PartInspector(props: PartInspectorProps) {
     setSharedBy(partsOfType())
     setTypeOpen(true)
   }, [editTypeRequest, partsOfType, canEditType])
-  const baseline = initialTexts(part, type, sections)
+  const baseline = initialTexts(part, type, sections, units)
   const dirty = Object.keys(texts).some((k) => texts[k] !== (baseline[k] ?? ''))
   const status: SaveLabel = dirty ? 'not_saved' : saving
   const allParams = instanceSections.flatMap((s) => s.parameters)
@@ -231,9 +246,9 @@ export function PartInspector(props: PartInspectorProps) {
     }
     const markText = texts[MARK] ?? ''
     const mark = markText !== part.mark ? markText : undefined
-    const heightFt = Number(texts[HEIGHT])
-    if (!Number.isFinite(heightFt)) {
-      setError('Height above the level must be a number of feet.')
+    const heightMm = units === 'metric' ? parseLengthMm(texts[HEIGHT] ?? '', units) : Number(texts[HEIGHT]) * MM_PER_FT
+    if (heightMm === null || !Number.isFinite(heightMm)) {
+      setError(units === 'metric' ? 'Height above the level must be a length in millimetres.' : 'Height above the level must be a number of feet.')
       return
     }
     if (plan.declare.length > 0) {
@@ -255,7 +270,7 @@ export function PartInspector(props: PartInspectorProps) {
       }
     }
     // The field shows the height rounded: untouched, it is no move (a rounding difference would move the part and take the undo).
-    const dz = texts[HEIGHT] === baseline[HEIGHT] ? 0 : Math.round((heightFt * MM_PER_FT - part.offsetMm) * 1000) / 1000
+    const dz = texts[HEIGHT] === baseline[HEIGHT] ? 0 : Math.round((heightMm - part.offsetMm) * 1000) / 1000
     const hasPackValues = Object.keys(plan.packValues).length > 0
     const err = hasPackValues
       ? props.onInstance(plan.values, mark, dz, plan.packValues)
@@ -309,7 +324,7 @@ export function PartInspector(props: PartInspectorProps) {
               <Input id="bm-part-mark" value={texts[MARK] ?? ''} onChange={(e) => setTexts({ ...texts, [MARK]: e.target.value })} disabled={!canEdit} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="bm-part-height">Height above level (ft)</FieldLabel>
+              <FieldLabel htmlFor="bm-part-height">Height above level ({units === 'metric' ? 'mm' : 'ft'})</FieldLabel>
               <Input id="bm-part-height" inputMode="decimal" value={texts[HEIGHT] ?? ''} onChange={(e) => setTexts({ ...texts, [HEIGHT]: e.target.value })} disabled={!canEdit} />
             </Field>
           </FieldGroup>

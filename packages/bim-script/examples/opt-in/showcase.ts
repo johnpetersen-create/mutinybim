@@ -2,6 +2,8 @@ import { defineScript } from "@permitzip/bim-script";
 
 // Run on a model that pins an add-on with a Showcase read. Adjust the level
 // and declared reads if the add-on needs other records to plan its sheet.
+// To add the Showcase and see what the checks find on it (an add-on's own
+// rules included), run the opt-in example "showcase-check".
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["service_catalog"] },
