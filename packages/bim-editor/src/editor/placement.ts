@@ -1,4 +1,4 @@
-import { MODEL_FRAME, elementsOfKind, fromWorkFrame, isWallFaceMountable, mountingPlaneUnder, nearestWallFace, paperToModelPoint, toWorkFrame, viewModelLevel, type BimElement, type Command, type Level, type ModelState, type PartCategory, type PartHost, type PartInstance, type PartTypeDefinition, type ReferenceSnapCandidates, type Vec2, type ViewOnPaper, type WorkFrame } from '@permitzip/bim-kernel'
+import { MODEL_FRAME, elementsOfKind, fromWorkFrame, isWallFaceMountable, mountingPlaneUnder, nearestWallFace, paperToModelPoint, toWorkFrame, viewModelLevel, type BimElement, type Command, type Level, type ModelState, type PartCategory, type PartHost, type PartInstance, type PartTypeDefinition, type ReferenceSnapCandidates, type Vec2, type ViewOnPaper, type WorkFrame, lengthText, type UnitSystem } from '@permitzip/bim-kernel'
 import { DEFAULT_SNAP_GRID_MM, snapGridLabel, snapToIncrement } from './snap-grid'
 
 /**
@@ -254,7 +254,13 @@ export function describeElement(model: ModelState, el: BimElement): string {
   }
 }
 
-export function feetInches(mm: number): string {
+/**
+ * A length as the editor's panels and hints print it: feet and inches to 1/4"
+ * (`6'-0"`), or the kernel's `lengthText` in a metric model (`1 829 mm`).
+ * Pass the model's units (`unitSystemOf(model)`); absent, feet and inches.
+ */
+export function feetInches(mm: number, units: UnitSystem = 'imperial'): string {
+  if (units === 'metric') return lengthText(mm, 'metric')
   const totalIn = Math.abs(mm) / MM_PER_IN
   let ft = Math.floor(totalIn / 12)
   let inches = Math.round((totalIn - ft * 12) * 4) / 4
@@ -263,6 +269,11 @@ export function feetInches(mm: number): string {
     inches = 0
   }
   return `${mm < 0 ? '-' : ''}${ft}'-${inches}"`
+}
+
+/** A length in tenths of a foot (`6.0 ft`) as summary rows print it, or `1 829 mm` in a metric model. */
+export function feetText(mm: number, units: UnitSystem = 'imperial'): string {
+  return units === 'metric' ? lengthText(mm, 'metric') : `${(mm / MM_PER_FT).toFixed(1)} ft`
 }
 
 /** A new element id for this browser (unique per click, stable across retries of the same request). */

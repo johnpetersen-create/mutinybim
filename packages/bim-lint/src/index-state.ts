@@ -1,4 +1,4 @@
-import { elementsOfKind, elementValues, modelLevels, normalizeLevelName, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { elementsOfKind, elementValues, modelLevels, normalizeLevelName, type BimElement, type Component, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { clearanceReach } from "./clearance-reach";
 import { aabbOfPoints, boxConvex, p3, prismConvex, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
 import { convexHull2, elementName, elementShape, levelElevation, placedFloor, type BodyRole } from "./shapes";
@@ -162,6 +162,8 @@ export function pointInPolygon(x: number, y: number, poly: ReadonlyArray<{ reado
 export class IndexState {
   readonly grid = new UniformGrid();
   readonly surfaceGrid = new UniformGrid(3048);
+  /** Lazy, plan-only: these records have no clash bodies and must not enter that grid. */
+  private componentPlan: { grid: UniformGrid; slots: Map<string, number>; ids: string[]; free: number[] } | null = null;
   /** Where each part's clearance zones reach in plan (clearance-reach.ts), apart from its body: owners an edit far away can touch. */
   private readonly reachGrid = new UniformGrid();
   private readonly reachSlotOf = new Map<string, number>();
@@ -336,6 +338,46 @@ export class IndexState {
     return slots;
   }
 
+  componentsNear(min: Vec2, max: Vec2): Component[] {
+    if (!this.componentPlan) {
+      const grid = new UniformGrid();
+      this.componentPlan = { grid, slots: new Map(), ids: [], free: [] };
+      grid.beginBulk();
+      for (const component of elementsOfKind(this.elements, "component")) this.updateComponent(component.id, component);
+      grid.endBulk();
+    }
+    const { grid, ids } = this.componentPlan;
+    const out: Component[] = [];
+    for (const slot of grid.query({ min: p3(min.x, min.y, 0), max: p3(max.x, max.y, 0) })) {
+      const c = this.elements[ids[slot]!];
+      if (c?.kind === "component") out.push(c);
+    }
+    return out;
+  }
+
+  private updateComponent(id: string, next: BimElement | undefined): void {
+    if (!this.componentPlan) return;
+    const { grid, slots, ids, free } = this.componentPlan;
+    let slot = slots.get(id);
+    if (next?.kind !== "component") {
+      if (slot !== undefined) {
+        grid.remove(slot);
+        slots.delete(id);
+        free.push(slot);
+      }
+      return;
+    }
+    if (slot === undefined) {
+      slot = free.pop() ?? ids.length;
+      slots.set(id, slot);
+      ids[slot] = id;
+    }
+    // Half the diagonal covers the outline under any rotation.
+    const r = Math.hypot(next.size.x, next.size.y) / 2;
+    const { x, y } = next.position;
+    grid.insert(slot, { min: p3(x - r, y - r, 0), max: p3(x + r, y + r, 0) });
+  }
+
   /** The narrow-phase solids of the body at a slot (cached). */
   piecesAt(slot: number): readonly Convex[] {
     const known = this.pieceCache.get(slot);
@@ -485,6 +527,7 @@ export class IndexState {
       const el = next[id];
       this.indexEndAttachments(prev[id], false);
       this.indexEndAttachments(el, true);
+      if (prev[id]?.kind === "component" || el?.kind === "component") this.updateComponent(id, el);
       if (el) this.put(el);
       else this.drop(id);
     }

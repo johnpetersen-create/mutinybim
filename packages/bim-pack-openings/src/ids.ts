@@ -6,7 +6,7 @@
 import { GATE_KEYS, type GateKey } from "./library/opening";
 
 export const PACK_ID = "openings";
-export const PACK_VERSION = "0.8.0";
+export const PACK_VERSION = "0.9.0";
 
 /** The door field holding the id of a hardware-set record (instance value only). */
 export const HARDWARE_SET_KEY = "openings.hardware_set";
@@ -104,6 +104,16 @@ export const RULE_IDS = {
   /** Batch 13 (P5 F4): a door's operation doesn't read, or doesn't say how many leaves it has, so leaf checks don't run. */
   operationNotChecked: "openings.door_operation_not_checked",
 } as const;
+
+/**
+ * Rules that read the plan around a door rather than the door's own data (Gauntlet m24). Listed apart from
+ * ALL_RULE_IDS, the door rules every made-up opening in the gate exercises.
+ */
+export const LAYOUT_RULE_IDS = {
+  swingPlanOverlap: "openings.door_swing_plan_overlap",
+} as const;
+export type LayoutRuleId = (typeof LAYOUT_RULE_IDS)[keyof typeof LAYOUT_RULE_IDS];
+export const ALL_LAYOUT_RULE_IDS: readonly LayoutRuleId[] = Object.values(LAYOUT_RULE_IDS);
 
 /** Batch 13: rule ids a release has retired. A model's acceptances of these no longer match any finding. */
 export const RETIRED_RULE_IDS: readonly string[] = ["openings.rated_door_closing_latching", "openings.hardware_operation_mismatch"];

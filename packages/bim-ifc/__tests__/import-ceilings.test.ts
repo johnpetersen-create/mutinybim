@@ -165,14 +165,15 @@ describe("importIfc: ceilings (#59)", () => {
     expect(ceilingsLine(plan.report)).toEqual({ classId: "arch.ceiling", label: "Ceilings", converted: 0, linked: [{ reason: "one of its holes couldn't be read (curved, or not a closed line)", count: 1 }] });
   });
 
-  it("still leaves a floor with a hole on the linked model: only a ceiling takes holes", () => {
+  it("brings a floor with a hole back as a slab with that hole (#867), as a ceiling with its own", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     t.product("Level 1", "IFCSLAB", "Floor", [0, 0, -250], t.body([t.extrude(holedProfile(t), 250)]), ".FLOOR.");
     t.product("Level 1", "IFCCOVERING", "Ceiling", [0, 0, 0], t.body([t.extrude(holedProfile(t), 20, t.axis3([0, 0, 2700]))]), ".CEILING.");
     const plan = from(t);
-    expect(ofKind(plan.records, "slab")).toEqual([]);
-    expect(plan.report.classes.flatMap((c) => c.linked.map((l) => l.reason))).toEqual(["its shape is an outline with holes"]);
+    expect(plan.report.classes.flatMap((c) => c.linked.map((l) => l.reason))).toEqual([]);
+    const [slab] = ofKind(plan.records, "slab");
+    expect(slab).toMatchObject({ thickness: 250, placement: { kind: "area", offsetMm: 0, vertical: "top", holes: [[{ x: 1000, y: 2000 }, { x: 2000, y: 2000 }, { x: 2000, y: 1000 }, { x: 1000, y: 1000 }]] } });
     const [ceiling] = ofKind(plan.records, "ceiling");
     expect(ceiling?.holes).toEqual([[{ x: 1000, y: 1000 }, { x: 2000, y: 1000 }, { x: 2000, y: 2000 }, { x: 1000, y: 2000 }]]);
   });

@@ -13,8 +13,8 @@ import { z } from "zod";
 import { doorOf } from "./door-facts";
 import { openings } from "./script-api";
 
-/** The five read ids, in the order the README lists them. */
-export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.showcase_commands"] as const;
+/** The read ids, in the order the README lists them. */
+export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.rule_tiers", "openings.sort_findings", "openings.showcase_commands"] as const;
 export type OpeningsReadId = (typeof OPENINGS_READ_IDS)[number];
 
 const refuse = (refused: string): PackRefusal => ({ refused });
@@ -31,6 +31,12 @@ const isRefusal = (v: unknown): v is PackRefusal => typeof v === "object" && v !
 const text = z.string();
 const id = z.string().trim().min(1, "a non-blank id");
 const REQUIREMENT = z.union([z.string(), z.boolean()]).optional();
+
+const RULE_TIERS_INPUT = z.strictObject({ rules: z.array(id).max(500).optional() });
+// A finding as checks.clashes gives it: other fields ride along unchanged.
+const SORT_INPUT = z.strictObject({
+  findings: z.array(z.looseObject({ id, rule: id, severity: z.enum(["error", "warning", "info"]) })).max(5000),
+});
 
 const CHECK_INPUT = z.strictObject({
   doorType: text.optional(),
@@ -104,6 +110,22 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
     run(_model, input) {
       const p = parsed(RECORDS_INPUT, input, "openings.records");
       return isRefusal(p) ? p : openings.records(p.code);
+    },
+  },
+  {
+    id: "openings.rule_tiers",
+    label: "Openings: each rule's tier (life safety first), its \"not checked\" list and citation slot",
+    run(_model, input) {
+      const p = parsed(RULE_TIERS_INPUT, input, "openings.rule_tiers");
+      return isRefusal(p) ? p : openings.ruleTiers(p.rules);
+    },
+  },
+  {
+    id: "openings.sort_findings",
+    label: "Openings: findings in the add-on's safety-first order, each with its tier",
+    run(_model, input) {
+      const p = parsed(SORT_INPUT, input, "openings.sort_findings");
+      return isRefusal(p) ? p : { findings: openings.sortFindings(p.findings) };
     },
   },
   {

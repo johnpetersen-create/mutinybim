@@ -24,10 +24,16 @@ describe("the Showcase sheet", () => {
     expect(el(m, "op-vp-door-hardware")).toMatchObject({ kind: "viewport", sheetId: "op-sheet", viewId: "op-view-door-hardware" });
   });
 
-  it("adds the three doors it names, in one wall", () => {
+  it("adds the doors it names: three in one wall, and the plan-overlap door in its own", () => {
     const doors = Object.values(m.elements).filter((e) => e.kind === "opening") as unknown as { mark: string; hostId: string }[];
     expect(doors.map((d) => d.mark).sort()).toStrictEqual(Object.keys(OPENINGS_SHOWCASE_DOORS));
-    expect(new Set(doors.map((d) => d.hostId))).toStrictEqual(new Set(["op-wall"]));
+    expect(Object.fromEntries(doors.map((d) => [d.mark, d.hostId]))).toStrictEqual({ "OP-1": "op-wall", "OP-2": "op-wall", "OP-3": "op-wall", "OP-4": "op-wall-swing" });
+  });
+
+  it("OP-4 shows the plan-overlap warning for the cabinet in its swing, and not for the one past its hinge", () => {
+    const overlap = runPackLint(m, set).filter((f) => f.rule === "openings.door_swing_plan_overlap");
+    expect(overlap.map((f) => [f.severity, [...f.elementIds].sort()])).toStrictEqual([["warning", ["op-casework-in-swing", "op-door-4"]]]);
+    expect(overlap[0]?.message).toContain("height not checked");
   });
 
   it("each door raises the findings the sheet is there to show", () => {

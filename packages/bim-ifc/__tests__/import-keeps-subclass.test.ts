@@ -154,8 +154,8 @@ describe("an imported element keeps the add-on class it came in as (#286)", () =
     }
     // Every subclass is in one model or the other.
     expect([...seen.keys()].sort()).toEqual([...SUBCLASSES].sort());
-    // Only the showcase's level 2 floor deck stays on the linked model: the importer doesn't read an outline with holes (its stairwell) yet.
-    expect(left).toEqual(["slab-l2-main"]);
+    // Every one comes back, the showcase's level 2 floor deck too, with its stairwell as a hole (#867).
+    expect(left).toEqual([]);
     expect(sized).toBe(seen.get("struct.column_steel"));
   }, 180_000);
 });

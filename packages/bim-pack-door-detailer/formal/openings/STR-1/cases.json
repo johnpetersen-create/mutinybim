@@ -1,0 +1,70 @@
+[
+  {
+    "id": "STR-1/design",
+    "module": "STR1Opening",
+    "config": "design.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 969, "states": 188, "edges": 968 },
+    "description": "Manual egress, fail-secure strike and REX across power/fire states; FireDoesNotUnlock action property."
+  },
+  {
+    "id": "STR-1/wrong-rex-input",
+    "module": "STR1Opening",
+    "config": "wrong-rex-input.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "NoFalseForcedDoorAlarm",
+      "witnessStates": 2
+    },
+    "completeGraph": { "generated": 295, "states": 60, "edges": 294 },
+    "description": "Inside lever opens leaf but REX misses its panel input: false forced-door alarm."
+  },
+  {
+    "id": "STR-1/outside-to-rex",
+    "module": "STR1Opening",
+    "config": "outside-to-rex.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "AuthorizedRelease",
+      "witnessStates": 3
+    },
+    "completeGraph": { "generated": 2751, "states": 444, "edges": 2750 },
+    "description": "Exterior plate wired to REX creates unauthorized strike release."
+  },
+  {
+    "id": "STR-1/wrong-strike-mode",
+    "module": "STR1Opening",
+    "config": "wrong-strike-mode.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "SecureAtRest",
+      "witnessStates": 1
+    },
+    "completeGraph": { "generated": 917, "states": 182, "edges": 916 },
+    "description": "Fail-safe replacement on fail-secure wiring is released at rest."
+  },
+  {
+    "id": "STR-1/wrong-inside-lock",
+    "module": "STR1Opening",
+    "config": "wrong-inside-lock.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "FreeEgress",
+      "witnessStates": 1
+    },
+    "completeGraph": { "generated": 819, "states": 160, "edges": 818 },
+    "description": "Wrong mechanically controlled inside function makes egress depend on strike release."
+  },
+  {
+    "id": "STR-1/unequal-timers",
+    "module": "STR1Opening",
+    "config": "unequal-timers.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 1353, "states": 260, "edges": 1352 },
+    "description": "Design wiring with unequal timers (strike 8, entry window 3, exit unlock 6 ticks): exit honoured while a longer strike timer runs keeps the longer one."
+  }
+]

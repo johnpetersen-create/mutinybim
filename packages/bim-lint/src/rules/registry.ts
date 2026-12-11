@@ -1,4 +1,4 @@
-import type { BimElement, ElementKind, ModelState } from "@permitzip/bim-kernel";
+import type { BimElement, Component, ElementKind, ModelState, Vec2 } from "@permitzip/bim-kernel";
 import type { Aabb, PairMeasure } from "../geometry/convex";
 import { isKnownRulePack, type Finding, type LintConfig, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
 import type { BodyRecord, IndexState, Surface } from "../index-state";
@@ -28,6 +28,8 @@ export interface RuleContext {
   readonly previous: ModelState | null;
   /** Elements the edit changed (empty in a full check): pair findings are worded from their side. */
   readonly changed: ReadonlySet<string>;
+  /** Kinds changed across both sides of a committed edit, when known. */
+  readonly changedKinds?: ReadonlySet<string>;
   /** When set, clash pairs are measured only from these elements (see LintScope.pairsFrom). */
   readonly pairsFrom: ReadonlySet<string> | null;
   /** True when an agent made the edit being linted. */
@@ -37,6 +39,8 @@ export interface RuleContext {
   body(id: string): BodyRecord | undefined;
   /** Bodies (ours and linked) whose boxes meet `box`. */
   bodiesNear(box: Aabb): BodyRecord[];
+  /** Native components whose conservative plan bounds meet this rectangle, regardless of height. */
+  componentsNear(min: Vec2, max: Vec2): Component[];
   /** Like bodiesNear, without linked bodies that are never clash obstacles (spaces, openings, ceilings, furniture). */
   obstaclesNear(box: Aabb): BodyRecord[];
   /** Surfaces (slabs, roofs, spaces, rooms) whose plan footprint contains the point. */

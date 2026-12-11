@@ -71,6 +71,9 @@ lost states held text that no gate read as a hold, so no rule's `version` moves.
   (batch 18; wording only).
 - The entry points are add-on reads, and the package exports `addOnPack` (batch 20).
 
+0.9.0 adds `openings.door_swing_plan_overlap`, version 1. The new rule reads furniture and casework, which no existing
+rule reads, so no existing rule's `version` moves.
+
 ## Loading it in a host (opt-in)
 
 The add-on stays a private, opt-in workspace package: no host installs it by default, and no host file names it. It
@@ -82,7 +85,9 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
 2. for a Showcase, pass the pack to the seed, `createShowcaseDemoModel(id, { optIn: [addOnPack] })`. The seed pins it
    and runs the add-on's `openings.showcase_commands` read on level L1. The commands add one 1-hour wall with three
    made-up doors (`OPENINGS_SHOWCASE_DOORS`: a stair exit, an electrified office door and an exterior door whose
-   weathering states are lost), their hardware sets, and sheet OP-101 with the door hardware schedule. Called
+   weathering states are lost), their hardware sets, and sheet OP-101 with the door hardware schedule. 0.9.0 adds
+   OP-4 on a short wall 14 m south of the first: a base cabinet in its leaf swing raises the plan-overlap warning,
+   and a second cabinet just past its hinge stays clear. Called
    directly, `openingsShowcaseCommands({ levelId, elements })` takes `origin` and `idPrefix` to keep them clear of
    the host's own content. Batch 18: the example rating and exit tables go in once per model, under fixed ids, and
    only for a table type the model has no table of at all. A second Showcase reuses the first one's tables, and a
@@ -97,6 +102,8 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
 | `openings.checkDoor(model, doorId)` | the same check on a door of the model, from its library fields; null otherwise |
 | `openings.readPart(text)` | a part number or model string, read segment by segment |
 | `openings.records(code)` | every library record with a code, in any table |
+| `openings.ruleTiers(rules?)` | each rule's tier (life safety first), its "not checked" list and citation slot |
+| `openings.sortFindings(findings)` | findings in the safety-first order, each with its tier |
 | `openings.showcaseCommands(options)` | the Showcase sheet's commands (step 2) |
 
 Each entry has a summary, a signature and a worked example; a test runs every example. All are read only.
@@ -115,6 +122,8 @@ detached values.
 | `openings.check_door` | `{ elementId }` | `{ elementId, check }`; `check` is null, with `why`, for an element that isn't a door or a door that fills no library field |
 | `openings.read_part` | `{ text }` | the part reading |
 | `openings.records` | `{ code }` | `[{ table, record }]` |
+| `openings.rule_tiers` | `{ rules? }` | `{ tiers, rules: [{ rule, tier, notCheckedFor, citation }] }` |
+| `openings.sort_findings` | `{ findings }` (as `checks.clashes` gives them) | `{ findings }`, sorted, each with `tier` |
 | `openings.showcase_commands` | `{ levelId, idPrefix?, origin?, tables? }` | `{ commands }`, for `ctx.editSteps` or `ctx.edit` |
 
 ```ts
@@ -311,6 +320,23 @@ kept: a restraint is only a label and how it opens.
   door names another set or the set is renamed: an acceptance of one set never covers another. An edit inside the
   same set that still needs more than one operation keeps the id (see "Accepting a finding").
 
+### A door swing that overlaps furniture in plan
+
+- `openings.door_swing_plan_overlap` (warning): flags a door whose leaf swing overlaps furniture or casework on its
+  level, in plan. Height is not checked, and the finding says so. The
+  swing checked is the one the plan draws: the leaf is hinged at the jamb on the side the door opens to, as wide as the
+  clear opening, and turns a quarter turn; both sides for a double-acting door, half leaves for a pair, the active
+  leaf of a swing-and-fixed door. A piece that only touches the leaf's open position isn't flagged. The finding names
+  the door and the piece.
+- Height not checked: a component keeps no height or base offset, so a wall-hung cabinet above the door head is
+  flagged just like a floor cabinet in the leaf's way (a test pins this). It stays a plan-overlap warning until the
+  model can say how high a piece sits.
+- Not assessed: doors that slide, fold, lift, roll or revolve; a pair whose leaves swing opposite ways (which leaf
+  goes which way isn't stored); and an operation that doesn't read or doesn't say how the door moves. Runs, parts and
+  walls in the swing are left to the clash rules.
+- It reads the plan around a door, not the door's data, so it is listed apart from the door rules
+  (`LAYOUT_RULE_IDS`).
+
 ### The opening library (batch 15)
 
 The opening library is drawn from the owner's Batch 41 hardware workbook, read only. It holds every record of the
@@ -340,7 +366,8 @@ dropped, letters in upper case.
 
 Each gate of the workbook's rules is one rule here, at one of three levels:
 - hold (error): a contradiction, a code the library doesn't have, or a record whose status holds it;
-- unknown (info): something the check needs isn't known, so it doesn't decide (a "not checked");
+- unknown (info): something the check needs isn't known, so it doesn't decide (a "not checked"). It stays info, so
+  pass and fail don't change, and it carries the tier of the checks it can't decide (see "Tiers");
 - review (warning): the library can't approve it; a person must, and can accept the finding.
 
 There is no pass. A rated or tested parent (the fire-rated door and frame evidence parents, the stainless acoustic
@@ -402,6 +429,23 @@ lock-function and finish columns, its model register and its product-coverage no
 explain is named as unread, never guessed: across the library that is 06, CON, LDW and NRP. Where two sheets
 disagree (the P suffix: left open by the coverage notes, a conventional cylinder by the F07 storeroom set), both are said. `setsByFunction` groups the
 library's hardware sets by ANSI/BHMA function.
+
+### Tiers (proposed, batch 22)
+
+Every rule also has a tier, kept in one table (`src/tiers.ts`): life safety, code, coordination or cosmetic. The tier
+says what goes wrong in the building if the finding is real and ignored. **The tiers are proposed until the add-on's
+practitioner confirms them;** a correction is an edit to that table, and to the test that freezes every tier.
+- A tier changes no severity, finding id, rule version, pass or fail. The engine and the editor still order and count
+  findings by severity.
+- A "not checked" rule (every info rule, plus `openings.door_rating_unreadable` and `openings.hardware_set_missing`)
+  keeps its severity and carries the worst tier of the checks it stands for: the rules that go silent where it fires.
+  A test keeps the two together.
+- Known hole: when the model holds no hardware-set records, `openings.hardware_set_missing` is unavailable, so no
+  life-safety "not checked" appears and the closing and egress-lock rules return without a finding.
+- `compareFindings` and `sortFindings` order findings worst tier first, then errors, then "not checked", then
+  warnings, so an undecided life-safety finding comes before every warning.
+- Each rule has a citation slot: code, edition and clause, empty until the practitioner adds them, and a note that
+  names only the kind of clause. The add-on ships no code text.
 
 These checks are a drafting aid. Each needs licensed review before permit, bid or construction use: a design
 professional decides what the project's rules are and saves the table that encodes them.

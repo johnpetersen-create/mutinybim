@@ -126,7 +126,7 @@ describe("a tool server that lists bim-pack-openings", () => {
   }
   const reference = async (args: Record<string, unknown>): Promise<Record<string, unknown>> => JSON.parse(((await client.callTool({ name: "bim_script_reference", arguments: args })) as Tool).content[0]?.text ?? "{}");
 
-  it("the reference names the add-on, and target_add_ons lists its five reads", async () => {
+  it("the reference names the add-on, and target_add_ons lists its reads", async () => {
     expect(String((await reference({})).opt_in_add_ons)).toContain("openings");
     const listed = JSON.stringify((await reference({ target_add_ons: ["openings"] })).addon_reads);
     for (const id of OPENINGS_READ_IDS) expect(listed).toContain(id);

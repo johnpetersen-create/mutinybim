@@ -250,7 +250,7 @@ export class LintEngine {
     const avail = { model, linked: this.linkedModels, hasNativeCeilings: state.hasNativeCeilings() };
     const rules = rulesFor(this.rules, opts.config).filter((r) => !r.available || r.available(avail) === null);
     const found = new Map<string, Finding>();
-    const ctx = this.context(model, state, opts, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null);
+    const ctx = this.context(model, state, opts, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
     const tick = () => {
       if (opts.deadline !== undefined && performance.now() > opts.deadline) throw new LintDeadline();
     };
@@ -548,7 +548,7 @@ export class LintEngine {
     return [...targets].sort();
   }
 
-  private context(model: ModelState, state: IndexState, opts: LintRunOptions, found: Map<string, Finding>, changed: ReadonlySet<string>, pairsFrom: ReadonlySet<string> | null): RuleContext {
+  private context(model: ModelState, state: IndexState, opts: LintRunOptions, found: Map<string, Finding>, changed: ReadonlySet<string>, pairsFrom: ReadonlySet<string> | null, changedKinds?: ReadonlySet<string>): RuleContext {
     const elements: Elements = model.elements;
     const neighbourCache = new Map<string, Set<string>>();
     const near = (id: string): Set<string> => {
@@ -582,6 +582,7 @@ export class LintEngine {
       linked: this.linkedModels,
       previous: opts.previous ?? null,
       changed,
+      ...(changedKinds ? { changedKinds } : {}),
       pairsFrom,
       editedByAgent: opts.editedByAgent ?? false,
       projectName: opts.projectName ?? null,
@@ -590,6 +591,7 @@ export class LintEngine {
         return slot === undefined ? undefined : recordAt(slot);
       },
       bodiesNear,
+      componentsNear: (min, max) => state.componentsNear(min, max),
       obstaclesNear: (box) => recordsAt(state.obstacleSlotsNear(box)),
       surfacesAt: (x, y) => this.surfacesAt(state, x, y),
       surfacesNear: (box) => {

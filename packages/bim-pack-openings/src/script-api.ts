@@ -15,8 +15,24 @@ import { readPart, type PartReading } from "./library/part-number";
 import * as data from "./library/data";
 import { openingInputOf, usesLibrary } from "./rules/library";
 import { openingsShowcaseCommands, type ShowcaseOptions } from "./showcase";
+import { RULE_BASIS, TIERS, sortFindings, tierOf, type Citation, type Tier } from "./tiers";
 
 /** A library record found by its code, with the table it came from. */
+/** A rule's tier, the rules its "not checked" stands for (null when it isn't one), and its citation slot. */
+export interface RuleTier {
+  readonly rule: string;
+  readonly tier: Tier;
+  readonly notCheckedFor: readonly string[] | null;
+  readonly citation: Citation;
+}
+
+/** A finding as a script has it (from `checks.clashes`): at least an id, a rule and a severity. */
+export interface FindingLike {
+  readonly id: string;
+  readonly rule: string;
+  readonly severity: "error" | "warning" | "info";
+}
+
 export interface LibraryHit {
   readonly table: string;
   readonly record: Readonly<Record<string, unknown>>;
@@ -51,6 +67,18 @@ export const openings = {
     if (key === "") return [];
     return TABLES.flatMap(([table, rows]) => rows.filter((r) => typeof r.code === "string" && libraryCode(r.code) === key).map((record) => ({ table, record: detached(record) })));
   },
+  /** The tier of each named rule (every Openings rule when none is named), worst tier first; a rule it doesn't own is left out. */
+  ruleTiers: (rules?: readonly string[]): { readonly tiers: readonly Tier[]; readonly rules: readonly RuleTier[] } => {
+    const ids = rules ?? Object.keys(RULE_BASIS);
+    const rows = ids.flatMap((rule): RuleTier[] => {
+      const b = (RULE_BASIS as Readonly<Record<string, (typeof RULE_BASIS)[keyof typeof RULE_BASIS]>>)[rule];
+      return b ? [{ rule, tier: b.tier, notCheckedFor: b.notChecked ? [...b.notChecked.standsFor] : null, citation: detached(b.citation) }] : [];
+    });
+    return { tiers: [...TIERS], rules: rows.sort((a, b) => TIERS.indexOf(a.tier) - TIERS.indexOf(b.tier)) };
+  },
+  /** Findings in the add-on's safety-first order (worst tier; then errors, "not checked", warnings; then id), each with its tier (null for another add-on's rule). */
+  sortFindings: <F extends FindingLike>(findings: readonly F[]): readonly (F & { readonly tier: Tier | null })[] =>
+    detached(sortFindings(findings as never) as unknown as F[]).map((f) => ({ ...f, tier: tierOf(f.rule) ?? null })),
   /** The commands that add the add-on's Showcase sheet on a level. */
   showcaseCommands: (options: ShowcaseOptions): readonly Record<string, unknown>[] => detached(openingsShowcaseCommands(options)),
 } as const;
@@ -95,6 +123,20 @@ export const OPENINGS_SCRIPT_ENTRIES: readonly OpeningsScriptEntry[] = [
     signature: "records(code: string): readonly { table: string; record: Record<string, unknown> }[]",
     example: 'return openings.records("WT-HM-EXT-NORMAL").map((h) => h.table + ": " + String(h.record.description));',
     topics: ["opening library", "weathering set", "hardware set", "door type"],
+  },
+  {
+    name: "openings.ruleTiers",
+    summary: "Each Openings rule's tier (life_safety, code, coordination or cosmetic: what goes wrong in the building if the finding is real and ignored), the rules a \"not checked\" stands for, and its citation slot. Name rules, or none for all. Tiers are proposed until the add-on's practitioner confirms them; a tier changes no severity.",
+    signature: "ruleTiers(rules?: readonly string[]): { tiers: Tier[]; rules: { rule: string; tier: Tier; notCheckedFor: string[] | null; citation: Citation }[] }",
+    example: 'return openings.ruleTiers(["openings.lib_model_conflict", "openings.door_rating_mismatch"]).rules.map((r) => r.rule + ": " + r.tier);',
+    topics: ["tier", "life safety", "triage", "finding order", "citation"],
+  },
+  {
+    name: "openings.sortFindings",
+    summary: "Findings (from checks.clashes) in the add-on's safety-first order: worst tier first; within a tier, errors, then \"not checked\", then warnings, then the rest; then by id. Each comes back with its tier, null for a rule of another add-on (it sorts with coordination).",
+    signature: "sortFindings(findings: readonly { id: string; rule: string; severity: \"error\" | \"warning\" | \"info\" }[]): readonly (typeof findings[number] & { tier: Tier | null })[]",
+    example: 'return openings.sortFindings([\n  { id: "a", rule: "openings.lib_model_conflict", severity: "error" },\n  { id: "b", rule: "openings.door_rating_mismatch", severity: "warning" },\n]).map((f) => f.id + " " + f.tier);',
+    topics: ["tier", "life safety", "triage", "finding order"],
   },
   {
     name: "openings.showcaseCommands",

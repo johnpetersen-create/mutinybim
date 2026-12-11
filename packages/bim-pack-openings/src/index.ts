@@ -20,6 +20,7 @@ export { EXIT_PARAMETER_SET, EXIT_TABLE_ROW, EXIT_TABLE_SCHEMA, EGRESS_DIRECTION
 export { EGRESS_RULES } from "./rules/egress";
 export { LOCK_STATES, isLocked, blockedStates, whenBlocked, mechanicalBlock, passiveOperations, type LockState, type PassiveOperations, type MechanicalBlock } from "./egress";
 export { LIBRARY_RULES, usesLibrary, openingInputOf } from "./rules/library";
+export * from "./tiers";
 export * from "./library";
 export { openingsShowcaseCommands, OPENINGS_SHOWCASE_SHEET, OPENINGS_SHOWCASE_DOORS, OPENINGS_SHOWCASE_TABLE_IDS, type ShowcaseOptions } from "./showcase";
 export { openings, OPENINGS_SCRIPT_ENTRIES, type OpeningsScriptEntry, type OpeningsScriptName, type LibraryHit } from "./script-api";

@@ -30,11 +30,11 @@ const refusal = (out: unknown): string => {
 const sliced = (keep: (el: BimElement) => boolean): ModelState => ({ ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([, el]) => keep(el))) });
 
 describe("the add-on reads", () => {
-  it("addOnPack is the pack, and it contributes the five reads", () => {
+  it("addOnPack is the pack, and it contributes its reads", () => {
     expect(addOnPack).toBe(OPENINGS_PACK);
     const ids = withPackSet(set, () => activePackSet().items(PACK_READ_POINT).map((r) => r.id)).filter((id) => id.startsWith("openings."));
     expect(ids.sort()).toEqual([...OPENINGS_READ_IDS].sort());
-    expect([...OPENINGS_READ_IDS].sort()).toEqual(["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.showcase_commands"]);
+    expect([...OPENINGS_READ_IDS].sort()).toEqual(["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.rule_tiers", "openings.showcase_commands", "openings.sort_findings"]);
   });
 
   it("a model whose pack set doesn't hold the add-on has none of them", () => {
@@ -148,5 +148,20 @@ describe("the add-on reads", () => {
     const a = read("openings.records", { code: "WT-HM-EXT-NORMAL" }) as { record: { description: string } }[];
     a[0]!.record.description = "SCRIBBLED";
     expect((read("openings.records", { code: "WT-HM-EXT-NORMAL" }) as { record: { description: string } }[])[0]!.record.description).not.toBe("SCRIBBLED");
+  });
+
+  it("the tier reads (#879 review): a sealed script orders findings safety first, other fields kept, another add-on's rule untiered", () => {
+    const tiers = read("openings.rule_tiers", { rules: ["openings.lib_model_conflict", "openings.door_rating_mismatch", "someone.else"] }) as { rules: { rule: string; tier: string }[] };
+    expect(tiers.rules.map((r) => [r.rule, r.tier])).toEqual([["openings.door_rating_mismatch", "life_safety"], ["openings.lib_model_conflict", "coordination"]]);
+    const out = read("openings.sort_findings", {
+      findings: [
+        { id: "f1", rule: "someone.else", severity: "error", message: "kept" },
+        { id: "f2", rule: "openings.lib_model_conflict", severity: "error" },
+        { id: "f3", rule: "openings.door_rating_mismatch", severity: "warning" },
+      ],
+    }) as { findings: { id: string; tier: string | null; message?: string }[] };
+    expect(out.findings.map((f) => [f.id, f.tier])).toEqual([["f3", "life_safety"], ["f1", null], ["f2", "coordination"]]);
+    expect(out.findings.find((f) => f.id === "f1")?.message).toBe("kept");
+    expect(read("openings.sort_findings", { findings: [{ id: "x", rule: "r", severity: "fatal" }] })).toMatchObject({ refused: expect.stringContaining("openings.sort_findings input") });
   });
 });

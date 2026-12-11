@@ -1,0 +1,70 @@
+[
+  {
+    "id": "MAG-1/design",
+    "module": "MAG1Opening",
+    "config": "design.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 375179, "states": 35184, "edges": 354682 },
+    "description": "Direct timed button and PIR break final DC; fire removes main and standby."
+  },
+  {
+    "id": "MAG-1/rex-wrong-input",
+    "module": "MAG1Opening",
+    "config": "rex-wrong-input.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "PIRRelease",
+      "witnessStates": 2
+    },
+    "completeGraph": { "generated": 375161, "states": 35184, "edges": 354664 },
+    "description": "PIR contact lands on an indication input, leaving lock power unbroken."
+  },
+  {
+    "id": "MAG-1/button-bypassed",
+    "module": "MAG1Opening",
+    "config": "button-bypassed.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "FreeEgress",
+      "witnessStates": 1
+    },
+    "completeGraph": { "generated": 373721, "states": 35184, "edges": 353224 },
+    "description": "Button wired only as software input instead of direct final power interruption."
+  },
+  {
+    "id": "MAG-1/fire-wrong-side",
+    "module": "MAG1Opening",
+    "config": "fire-wrong-side.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "FireRelease",
+      "witnessStates": 2
+    },
+    "completeGraph": { "generated": 375171, "states": 35184, "edges": 354674 },
+    "description": "Fire relay interrupts main path before the standby join."
+  },
+  {
+    "id": "MAG-1/sensor-fail-secure",
+    "module": "MAG1Opening",
+    "config": "sensor-fail-secure.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "SensorLossRelease",
+      "witnessStates": 2
+    },
+    "completeGraph": { "generated": 375173, "states": 35184, "edges": 354676 },
+    "description": "PIR relay set fail-secure instead of fail-safe on loss of sensor power."
+  },
+  {
+    "id": "MAG-1/unequal-timers",
+    "module": "MAG1Opening",
+    "config": "unequal-timers.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "completeGraph": { "generated": 81539, "states": 7608, "edges": 77002 },
+    "description": "Design wiring with card grant 4, sensor hold 3 and button hold 6 ticks, so no two timers share a value."
+  }
+]

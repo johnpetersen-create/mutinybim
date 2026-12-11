@@ -6,7 +6,9 @@
  * The sheet shows three made-up doors in one 1-hour wall: a stair exit, an electrified office door and an exterior
  * door, each wired to the opening library and to a door hardware set, with the door hardware schedule on the sheet.
  * Every table value is made up and is not compliance guidance. Batch 18: the example tables go into a model once, and
- * never beside a table the model already has (see `ShowcaseOptions.tables`).
+ * never beside a table the model already has (see `ShowcaseOptions.tables`). 0.9.0: a fourth door, on a short wall
+ * of its own 14 m south (clear of the Showcase site), shows the plan-overlap warning: a base cabinet in its leaf swing,
+ * and one just past its hinge that stays clear.
  */
 import { catalogRecords, type BimElement, type CatalogEntryType } from "@permitzip/bim-kernel";
 import { DOOR_SCHEDULE } from "./schedules";
@@ -42,6 +44,7 @@ export const OPENINGS_SHOWCASE_DOORS = {
   "OP-1": "a 60 min stair exit door from the opening library, with a panic set: its holds and reviews",
   "OP-2": "an electrified acoustic office door with a reader: the electrified and product reviews",
   "OP-3": "an exterior hollow-metal door whose weathering set's states are lost in the workbook: the not-checked finding",
+  "OP-4": "a door whose leaf swing overlaps a base cabinet in plan (height not checked); a cabinet just past its hinge stays clear",
 } as const;
 
 const EXAMPLE = { source: "Example values only; not compliance guidance" } as const;
@@ -61,16 +64,27 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
   const { x, y } = options.origin ?? { x: 0, y: 0 };
   const p = options.idPrefix ?? "op";
   const wall = `${p}-wall`;
+  const swingWall = `${p}-wall-swing`;
+  const cabinet = (id: string, cx: number, cy: number) => ({
+    type: "create_element",
+    elementId: `${p}-casework-${id}`,
+    kind: "component",
+    levelId,
+    category: "casework",
+    label: "base cabinet",
+    placement: { kind: "point", position: { x: cx, y: cy }, rotationDeg: 0 },
+    size: { widthMm: 600, depthMm: 600, heightMm: 900 },
+  });
   const own = p === "op" ? "" : ` [${p}]`;
   const set = (id: string) => `${p}-hw-${id}`;
   const lib = (v: Record<string, string>) => Object.fromEntries(Object.entries(v).map(([k, val]) => [LIBRARY_KEYS[k as keyof typeof LIBRARY_KEYS], val]));
-  const door = (n: number, s: number, values: Record<string, unknown>) => ({
+  const door = (n: number, s: number, values: Record<string, unknown>, hostId = wall) => ({
     type: "create_hosted",
     elementId: `${p}-door-${n}`,
     kind: "opening",
     openingType: "door",
     mark: `OP-${n}`,
-    hostId: wall,
+    hostId,
     s,
     side: 1,
     size: { widthMm: 900, heightMm: 2100 },
@@ -142,6 +156,12 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
       "openings.hardware_set": set("exterior"),
       ...lib({ ...NO, doorType: "DT-HM-AC-STC46-1.6MM", frameType: "FT-HM-AC-STC46-1.6MM", hardwareSet: "HW-OFC-MOR-STOR", securityType: "SEC-NONE", weatheringSet: "WT-HM-EXT-NORMAL", weathering: "YES" }),
     }),
+    // 0.9.0: the plan-overlap demo. OP-4 is right-hinged and opens north, so its leaf sweeps x 1095..1905 mm (from the
+    // wall start), up to 810 mm out. The first cabinet sits in that sweep; the second starts 55 mm past the hinge jamb.
+    { type: "create_element", elementId: swingWall, kind: "wall", levelId, size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x, y: y - 14000 }, end: { x: x + 3000, y: y - 14000 } } },
+    door(4, 1500, { "openings.hardware_set": set("exterior") }, swingWall),
+    cabinet("in-swing", x + 1300, y - 13500),
+    cabinet("clear", x + 2260, y - 13500),
     { type: "create_view", viewId: `${p}-view-door-hardware`, name: `Door Hardware Schedule (Openings)${own}`, viewType: "schedule", props: { discipline: "architecture", scheduleV2: structuredClone(DOOR_SCHEDULE.item.definition) } },
     { type: "create_sheet", sheetId: `${p}-sheet`, number: `${OPENINGS_SHOWCASE_SHEET.number}${own}`, name: `${OPENINGS_SHOWCASE_SHEET.name}${own}`, discipline: "architecture", group: "Openings (add-on)", sortOrder: 901 },
     { type: "place_viewport", viewportId: `${p}-vp-door-hardware`, sheetId: `${p}-sheet`, viewId: `${p}-view-door-hardware`, center: { x: 420, y: 300 } },

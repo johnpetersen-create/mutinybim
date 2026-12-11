@@ -63,22 +63,22 @@ describe("a column drawn as a faceted brep", () => {
     expect(plan.records.find((r) => r.kind === "column")).toMatchObject({ position: { x: 2000, y: 1000 }, size: { x: 300, y: 300 }, height: 3000 });
   });
 
-  it("a square tube stays linked as a mesh: a native column is solid, so the hole would be lost", () => {
+  it("a square tube stays linked: a native column is solid, so the hole would be lost", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     brepColumn(f, "K80/80/4", [3835, 4600, 500], tubeFaces(square(40), 3610, square(36)));
     const plan = importIfc(f.text(), opts);
     expect(plan.records.filter((r) => r.kind === "column")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(["its shape is a mesh"]);
+    expect(linkedReasons(plan)).toEqual(["its shape is an outline with holes"]);
   });
 
-  it("a round tube stays linked as a mesh", () => {
+  it("a round tube stays linked as an outline with holes", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     brepColumn(f, "K152,4/12,5", [0, 0, 0], tubeFaces(polygon(76.2, 18), 2682, polygon(63.7, 18)));
     const plan = importIfc(f.text(), opts);
     expect(plan.records.filter((r) => r.kind === "column")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(["its shape is a mesh"]);
+    expect(linkedReasons(plan)).toEqual(["its shape is an outline with holes"]);
   });
 
   it("a sloped top stays linked as a mesh", () => {
@@ -98,7 +98,7 @@ describe("a column drawn as a faceted brep", () => {
     expect(linkedReasons(plan)).toEqual(["its shape is a mesh"]);
   });
 
-  it("a wall with a shaft straight through it is not read as solid: it stays linked as a mesh", () => {
+  it("a wall with a shaft straight through it is not read as solid: it stays linked", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     const outline: P2[] = [[0, -200], [4000, -200], [4000, 200], [0, 200]];
@@ -106,6 +106,6 @@ describe("a column drawn as a faceted brep", () => {
     f.product("Level 1", "IFCWALL", "Shaft", [0, 0, 0], f.body([brep(f, tubeFaces(outline, 3000, shaft))], "Body", "Brep"), ".STANDARD.");
     const plan = importIfc(f.text(), opts);
     expect(plan.records.filter((r) => r.kind === "wall")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(["its shape is a mesh"]);
+    expect(linkedReasons(plan)).toEqual(["its shape is an outline with holes"]);
   });
 });

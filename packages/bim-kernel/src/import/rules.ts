@@ -27,12 +27,13 @@ import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { elementSolid } from "../drawing/solids";
 import { OPENING_SILL_KEY, OPENING_VOID_ROW } from "../hosting/rows";
 import { wallBaseAtMm } from "../placement/surface-bind";
+import { areaHolesProblem } from "../placement/area-holes";
 import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
-import { holedPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun } from "./shape";
+import { holedPrism, type HoledPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun } from "./shape";
 import { OUTLINE_WITH_HOLES, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
 /**
@@ -206,6 +207,51 @@ function gapsAreOpenings(run: PieceRun, openings: readonly ImportProduct[]): boo
   });
 }
 
+const SLAB_LAYERS = "it is made of several solids that aren't layers of one footprint stacked one on the next";
+
+/** The same loop of corners, from any corner and either way round, within 1 mm. */
+function sameLoop(a: readonly Vec2[], b: readonly Vec2[]): boolean {
+  const near = (p: Vec2, q: Vec2): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= 1;
+  const start = b.findIndex((q) => near(a[0] as Vec2, q));
+  if (a.length !== b.length || start < 0) return false;
+  const at = (i: number, step: number) => b[(((start + i * step) % b.length) + b.length) % b.length] as Vec2;
+  return [1, -1].some((step) => a.every((p, i) => near(p, at(i, step))));
+}
+
+/**
+ * A slab's solid as one footprint pushed straight up, less the holes cut right through it. Several solids are one
+ * slab when they are layers of that one footprint (holes and all) stacked one on the next, with no gap: ArchiCAD
+ * writes a layered floor so. Else, in words, why not.
+ */
+function slabPrism(geometry: ImportProduct["geometry"]): HoledPrism | string {
+  const { unread, extrusions } = geometry;
+  if (unread && unread !== OUTLINE_WITH_HOLES) return `its shape is ${unread}`;
+  const one = holedPrism(geometry);
+  if (one) return one;
+  const holesUnread = "one of its holes couldn't be read (curved, or not a closed line)";
+  if (extrusions.length < 2) return unread && verticalPrism({ ...geometry, unread: null }) ? holesUnread : NOT_FLAT;
+  const layers = extrusions.map((x) => holedPrism({ ...geometry, extrusions: [x], unread: x.holes ? OUTLINE_WITH_HOLES : null }));
+  if (layers.some((l) => !l)) return NOT_FLAT;
+  // A hole that couldn't be read leaves its layer without holes: the layers then differ, or none has any.
+  if (unread && layers.every((l) => l?.holes.length === 0)) return holesUnread;
+  const stack = (layers as HoledPrism[]).sort((a, b) => a.bottom - b.bottom);
+  const [first] = stack as [HoledPrism, ...HoledPrism[]];
+  const alike = (l: HoledPrism): boolean => sameLoop(l.outline, first.outline) && l.holes.length === first.holes.length
+    && l.holes.every((h) => first.holes.some((g) => sameLoop(h, g)));
+  const touching = stack.every((l, i) => i === 0 || Math.abs(l.bottom - (stack[i - 1] as HoledPrism).top) <= 1);
+  if (!touching || !stack.every(alike)) return SLAB_LAYERS;
+  return { ...first, top: (stack[stack.length - 1] as HoledPrism).top };
+}
+
+/** A loop turned clockwise, if it isn't. */
+function clockwise(loop: Vec2[]): Vec2[] {
+  const twice = loop.reduce((sum, p, i) => {
+    const q = loop[(i + 1) % loop.length] as Vec2;
+    return sum + p.x * q.y - q.x * p.y;
+  }, 0);
+  return twice > 0 ? [...loop].reverse() : loop;
+}
+
 const slab: ImportRuleDef = {
   id: "kernel.slab",
   label: "Flat slabs",
@@ -213,15 +259,19 @@ const slab: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    const prism = verticalPrism(p.geometry);
-    if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't flat (sloped or shaped)");
+    const prism = slabPrism(p.geometry);
+    if (typeof prism === "string") return fail(prism);
     const outline = prism.outline.map(roundPlan);
+    // Holes cut right through it (a stair or a shaft) are the area placement's holes, clockwise, as the slab commands keep them.
+    const holes = prism.holes.map((h) => clockwise(h.map(roundPlan)));
+    const problem = areaHolesProblem(outline, holes);
+    if (problem) return fail(`its holes can't be kept (${problem})`);
     // Native slabs are placed by their top face. The IFC extrusion may start on
     // either face, and containment alone does not place its solid at storey height.
     const offsetMm = steady(prism.top - level.elevationMm);
     const record: Slab = {
       ...base(ctx, p, level), kind: "slab", outline, thickness: round(prism.top - prism.bottom),
-      ...(offsetMm ? { placement: { kind: "area", levelId: level.id, outline, offsetMm, vertical: "top" } } : {}),
+      ...(offsetMm || holes.length > 0 ? { placement: { kind: "area", levelId: level.id, outline, ...(holes.length > 0 ? { holes } : {}), offsetMm, vertical: "top" } } : {}),
     };
     return { ok: true, records: [record] };
   },

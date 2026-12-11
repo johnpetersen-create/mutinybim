@@ -1,8 +1,8 @@
 'use client'
 
 import { useMemo, type ReactNode } from 'react'
-import type { Command, ModelState, PartTypeDefinition, RunSize } from '@permitzip/bim-kernel'
-import { selectElement, type ModelStore } from '../model-store'
+import { displayProfileOf, unitSystemOf, type Command, type ModelState, type PartTypeDefinition, type RunSize } from '@permitzip/bim-kernel'
+import { selectElement, selectUnitSystem, type ModelStore } from '../model-store'
 import { useModelSelector } from '../use-model-selector'
 import { AddonComponent } from '../contributions/AddonComponent'
 import { componentContributions } from '../contributions/registry'
@@ -31,9 +31,10 @@ export function ConnectedPartInspector({ store, partId, ...rest }: PartCallbacks
   const typeId = part?.kind === 'part' ? part.typeId : null
   const typeSelector = useMemo(() => selectElement(typeId), [typeId])
   const typeEl = useModelSelector(store, typeSelector)
+  const units = useModelSelector(store, selectUnitSystem)
   if (part?.kind !== 'part') return null
   const type: PartTypeDefinition | null = typeEl?.kind === 'part_type' ? typeEl.definition : null
-  return <PartInspector key={`${part.id}:${part.version}:${typeEl?.version ?? 0}`} {...rest} part={part} type={type} typeId={part.typeId} />
+  return <PartInspector key={`${part.id}:${part.version}:${typeEl?.version ?? 0}`} {...(units === 'metric' ? { profile: displayProfileOf(units) } : {})} {...rest} part={part} type={type} typeId={part.typeId} />
 }
 
 export interface ElementInspectorProps {
@@ -57,7 +58,7 @@ export function ElementInspector({ model, elementId, canEdit, onCommand, part, r
     const typeEl = model.elements[el.typeId]
     const type: PartTypeDefinition | null = typeEl?.kind === 'part_type' ? typeEl.definition : null
     return (
-      <PartInspector key={`${el.id}:${el.version}:${typeEl?.version ?? 0}`} {...part} part={el} type={type} typeId={el.typeId} elements={model.elements} canEdit={canEdit} onCommand={onCommand}>
+      <PartInspector key={`${el.id}:${el.version}:${typeEl?.version ?? 0}`} {...(unitSystemOf(model) === 'metric' ? { profile: displayProfileOf(model) } : {})} {...part} part={el} type={type} typeId={el.typeId} elements={model.elements} canEdit={canEdit} onCommand={onCommand}>
         {children}
       </PartInspector>
     )
