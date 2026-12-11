@@ -152,4 +152,23 @@ describe("a door or window the file doesn't link to a wall", () => {
     expect(linked).toEqual([]);
     for (let i = 0; i < 60; i++) expect(get(byName, `D${i}`)).toMatchObject({ hostId: get(byName, `W${i}`).id, offset: 1000 + (i % 4) * 1000 });
   });
+
+  it("does not resolve an ambiguous opening differently across a plan-grid boundary", () => {
+    const makeCase = (dy: number) => {
+      const f = IfcText.start();
+      f.storey("Level 1", 0);
+      // The door centre is 11 mm beyond A's face (inside the 25 mm fit tolerance),
+      // and is inside B. Only the +0 copy crosses the search cell boundary at y=2000.
+      wall(f, "Level 1", "A", [0, 1899 + dy], 6000, 200, 3000);
+      wall(f, "Level 1", "B", [0, 2050 + dy], 6000, 200, 3000);
+      loose(f, "Level 1", "door", "Door", [1500, 2010 + dy], 0, 900, 2100);
+      return plan(f.text());
+    };
+    const sameCell = makeCase(-20);
+    const crossesCell = makeCase(0);
+    expect(sameCell.linked).toEqual([{ label: "Doors", reason: expect.stringContaining("inside 2 walls"), count: 1 }]);
+    expect(sameCell.byName.has("Door")).toBe(false);
+    expect(crossesCell.linked).toEqual(sameCell.linked);
+    expect(crossesCell.byName.has("Door")).toBe(false);
+  });
 });
