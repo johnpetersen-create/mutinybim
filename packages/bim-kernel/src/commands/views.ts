@@ -87,7 +87,7 @@ import { executeView3dCommand, isView3dCommand, view3dCommandSchemas } from "./v
 import { formScheduleSchema } from "../schedules/forms/types";
 import { sheetTableGraphicsSchema } from "../drawing/table-graphics";
 import { UNIT_CODES, type UnitCode } from "../registry/units";
-import { diagramDefinitionSchema } from "../diagrams/definition";
+import { diagramDefinitionSchema, diagramHintsSchema } from "../diagrams/definition";
 import { SYSTEM_LINE_PATTERNS } from "../routing/system-graphics";
 import { categoryOverridesWritable } from "../categories/feature";
 import { VIEW_SCHEMATIC_DETAIL_FEATURE, VIEW_SYMBOL_SCALE_FEATURE } from "../categories/types";
@@ -419,6 +419,8 @@ const viewPropsPatchObject = z
     /** A v2 schedule: classes, typed columns (fields, formulas, aggregates, expand), groups, list or form. */
     scheduleV2: scheduleV2Schema,
     diagram: diagramDefinitionSchema,
+    /** Partial hints merged in place into an existing live diagram view's `diagram.hints`. */
+    diagramHints: diagramHintsSchema,
     /** Model element ids linked to this view for staleness alerts; null or [] clears them. */
     linkedElementIds: z.array(id).max(500).nullable(),
     /** System/service ids linked to this view for staleness alerts; null or [] clears them. */
@@ -995,10 +997,22 @@ function replacedScheduleKinds(current: ViewProps | undefined, patch: z.infer<ty
   return SCHEDULE_KINDS.filter((k) => k !== set[0] && current?.[k] !== undefined);
 }
 
-/** Patch fields replace; `discipline: null` clears the discipline (everything prints in ink). */
+/** Patch fields replace; `discipline: null` clears the discipline (everything prints in ink). `diagramHints` merges into `diagram.hints`. */
 function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPropsPatch>): ViewProps {
-  const { discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, categoryOverrides, cropPolygon, hiddenElementIds, linkedElementIds, linkedSystemIds, lastReviewedRevision, ...rest } = patch;
+  const { discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, categoryOverrides, cropPolygon, hiddenElementIds, linkedElementIds, linkedSystemIds, lastReviewedRevision, diagramHints, ...rest } = patch;
   let merged: ViewProps = { ...current, ...rest };
+  if (diagramHints !== undefined && merged.diagram) {
+    merged = {
+      ...merged,
+      diagram: {
+        ...merged.diagram,
+        hints: {
+          ...(merged.diagram.hints ?? {}),
+          ...diagramHints,
+        },
+      },
+    };
+  }
   if (lastReviewedRevision !== undefined) {
     const { lastReviewedRevision: _oldRev, ...withoutRev } = merged;
     merged = lastReviewedRevision === null ? withoutRev : { ...withoutRev, lastReviewedRevision };
@@ -1686,6 +1700,9 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         checkCategoryOverridesPatch(command.props, view.id);
         checkViewGraphicsPatch(view.viewType, command.props, view.id);
         checkDiagramKindPatch(command.props, view.id, view.props);
+        if (command.props.diagramHints !== undefined && !view.props?.diagram && !command.props.diagram) {
+          fail("Only live diagram views have diagram hints.", [view.id]);
+        }
         if (command.props.viewTemplateId) {
           const tpl = live(reader, command.props.viewTemplateId, "view_template", "The view template");
           if (tpl.viewTypes && tpl.viewTypes.length > 0 && !tpl.viewTypes.includes(view.viewType)) {
@@ -1717,7 +1734,11 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const cropped: ViewElement = { ...view, props, cropMin, cropMax, partition: documentPartition(level === PROJECT_DOCUMENT_LEVEL ? undefined : level, props.discipline) };
         const next = command.crop ? boxOnPlanCrop(cropped, authored) : cropped;
         write(next);
-        for (const key of [...Object.keys(command.props), ...replacedScheduleKinds(view.props, command.props)]) {
+        const writtenPropKeys = new Set([
+          ...Object.keys(command.props).map((k) => (k === "diagramHints" ? "diagram" : k)),
+          ...replacedScheduleKinds(view.props, command.props),
+        ]);
+        for (const key of writtenPropKeys) {
           authored.push({ elementId: view.id, field: F.prop(key), value: canonicalJson(propValue(props, key)) });
         }
         if (view.viewType === "profile" && command.props.profile && command.props.scale === undefined && props.scale !== view.props?.scale) {

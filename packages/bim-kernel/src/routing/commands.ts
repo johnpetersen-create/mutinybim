@@ -7,6 +7,7 @@ import { DISCIPLINES_REGISTRY_FEATURE } from "../disciplines/types";
 import { GLOBAL_PARTITION, PARTITION_DISCIPLINES_FEATURE, storedDiscipline } from "../partition";
 import { peerReads } from "../elements/feature";
 import { ROUTING_TAP_FACES_FEATURE, ROUTING_TAP_OFFSET_FEATURE } from "../connections/connector-faces";
+import { PUMPED_SEGMENT_KEY } from "../connections/regimes/from-model";
 import { activeServiceRegistry, serviceById } from "../services/registry";
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type Level, type ModelState, type Partition, type Vec2 } from "../types";
@@ -36,7 +37,7 @@ import { branchFitMessage, branchFitsTrunk, systemRules, connectorDomainOf, doma
 import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, runLabel } from "./validate";
 import { pitchNodes } from "./pipe/commands";
 import { inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT, minSlopeFor } from "./pipe/design";
-import { branchOrientation, isPitchedOrLevel, turnOrientation } from "./pipe/gravity";
+import { branchOrientation, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, turnOrientation } from "./pipe/gravity";
 import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
 import { withRouteHeight } from "./route-height";
@@ -103,6 +104,8 @@ export const routingCommandSchemas = [
     slopeInPerFt: z.number().finite().min(0).max(MAX_PITCH_IN_PER_FT).optional(),
     /** Gravity drains: which way the water runs. Absent: into the trunk for a branch, else from the first point to the last. */
     flow: z.enum(["with_points", "against_points"]).optional(),
+    /** Lifted / pressurized run on a gravity system: skips gravity pitching and stamps `flow.pumped: true` on generated segments. Absent: auto-detected when starting from a pumped discharge or continuing a lifted run. */
+    pumped: z.boolean().optional(),
     /** Duct: wrap or liner on every piece routed; null for bare duct. Absent: the system's default (a new system's choice becomes its default). */
     insulation: runInsulationSchema.nullable().optional(),
   }),
@@ -530,7 +533,12 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   }
   const minStraight = model.settings.minStraightMm;
   const pipe = cmd.domain === "pipe";
-  const gravity = pipe && isGravity(system.systemKind);
+  const autoPumped =
+    isGravity(system.systemKind) &&
+    ((cmd.from !== undefined && isPumpedEndpoint(b.working, cmd.from)) ||
+      (cmd.to !== undefined && cmd.to.kind === "part" && isPumpedEndpoint(b.working, cmd.to)));
+  const pumped = pipe ? (cmd.pumped ?? autoPumped) : false;
+  const gravity = pipe && isGravity(system.systemKind) && !pumped;
 
   // Gravity drains: level legs fall towards the downstream end. A fixed connection keeps its height; a branch on a stack finds its own.
   if (gravity && cmd.size.shape === "pipe") {
@@ -700,7 +708,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     if (b.reader.find(id)) refuse("already_exists", `${id} already exists; choose a new id prefix`, [id]);
     const tooThick = insulation ? insulationIssue(size, insulation) : null;
     if (tooThick) refuse("invalid_value", tooThick);
-    segments.push({ ...base, id, kind: "run_segment", start: round3(from), end: round3(to), size, links: {}, branches: [], flow: 0 });
+    segments.push({ ...base, id, kind: "run_segment", start: round3(from), end: round3(to), size, links: {}, branches: [], flow: 0, ...(pumped ? { values: { [PUMPED_SEGMENT_KEY]: true } } : {}) });
     legOf.push(leg);
   };
   const lastLegIndex = pts.length - 2;
@@ -746,9 +754,10 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const id = nextFittingId();
     if (b.reader.find(id)) refuse("already_exists", `${id} already exists; choose a new id prefix`, [id]);
     const host = f.host ? b.working[f.host.segmentId] : undefined;
-    // Drainage picks its turns and branches by which way the flow changes direction.
+    // Gravity lines pick turns and branches by flow direction change; lifted runs still pick a gravity branch when joining a gravity trunk.
     const [pa, pb] = f.ports;
-    const orientation = !gravity || !pa ? undefined : host?.kind === "run_segment" ? branchOrientation(segmentAxis(host), pa.direction) : pb ? turnOrientation(pa.direction, pb.direction) : undefined;
+    const hostGravity = host?.kind === "run_segment" && pipe && isGravity(system.systemKind) && !isPumpedSegment(host);
+    const orientation = !pa ? undefined : hostGravity ? branchOrientation(segmentAxis(host), pa.direction) : gravity && pb ? turnOrientation(pa.direction, pb.direction) : undefined;
     const choice = chooseFitting(fitSystem, f.fittingType, cmd.domain, f.ports.map((p) => p.size), f.angleDeg, host?.kind === "run_segment" ? host.size : undefined, orientation);
     const label = choice.branchLabel ? branchLabelOnFace(choice.fields.family, choice.branchLabel, f.host?.face) : null;
     const made: RunFitting = { ...base, id, kind: "run_fitting", ...f, ...choice.fields, ...(label ? { label } : {}) };

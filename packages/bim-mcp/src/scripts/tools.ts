@@ -235,8 +235,119 @@ function readsProblemWords(value: unknown, issues: readonly ReadsIssue[]): strin
 
 type DeclaredReads = { readonly reads: ScriptReads; readonly problem: null } | { readonly reads: null; readonly problem: string };
 
+function describeInputType(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Runtime guard for `args.script` across `bim_check_output`, `bim_run_script`,
+ * `bim_apply_output`, and `bim_save_part_type`. Refuses non-string fields
+ * (`script.source`, `script.id`, `script.replace[i].old`, `script.replace[i].new`,
+ * `script.key`, `script.version`) with a clear field-named message before any
+ * string method (such as `.replace(...)`) can throw `TypeError`.
+ */
+export function validateScriptArg(raw: unknown): { readonly ok: true; readonly script: ScriptArg } | { readonly ok: false; readonly message: string } {
+  if (!isPlainRecord(raw)) {
+    return {
+      ok: false,
+      message: `script must be an object ({ source, reads? }, { id, replace? }, or { key, version }); got ${describeInputType(raw)}.`,
+    };
+  }
+  if ("source" in raw && raw.source !== undefined) {
+    if (typeof raw.source !== "string" || raw.source.length === 0) {
+      return {
+        ok: false,
+        message: `script.source must be a non-empty string (got ${describeInputType(raw.source)}).`,
+      };
+    }
+    if (raw.reads !== undefined && !isPlainRecord(raw.reads)) {
+      return {
+        ok: false,
+        message: `script.reads must be an object when provided (got ${describeInputType(raw.reads)}).`,
+      };
+    }
+    return { ok: true, script: raw as ScriptArg };
+  }
+  if (("key" in raw && raw.key !== undefined) || ("version" in raw && raw.version !== undefined)) {
+    if (typeof raw.key !== "string" || raw.key.length === 0) {
+      return {
+        ok: false,
+        message: `script.key must be a non-empty string (got ${describeInputType(raw.key)}).`,
+      };
+    }
+    if (typeof raw.version !== "string" || raw.version.length === 0) {
+      return {
+        ok: false,
+        message: `script.version must be a non-empty string (got ${describeInputType(raw.version)}).`,
+      };
+    }
+    return { ok: true, script: raw as ScriptArg };
+  }
+  if ("id" in raw && raw.id !== undefined) {
+    if (typeof raw.id !== "string" || raw.id.length === 0) {
+      return {
+        ok: false,
+        message: `script.id must be a non-empty string (got ${describeInputType(raw.id)}).`,
+      };
+    }
+    if (raw.replace !== undefined) {
+      if (!Array.isArray(raw.replace) || raw.replace.length === 0) {
+        return {
+          ok: false,
+          message: `script.replace must be a non-empty array of { old, new } string replacements (got ${describeInputType(raw.replace)}).`,
+        };
+      }
+      for (let i = 0; i < raw.replace.length; i++) {
+        const entry: unknown = raw.replace[i];
+        if (!isPlainRecord(entry)) {
+          return {
+            ok: false,
+            message: `script.replace[${i}] must be an object with string "old" and "new" fields (got ${describeInputType(entry)}).`,
+          };
+        }
+        if (typeof entry.old !== "string" || entry.old.length === 0) {
+          return {
+            ok: false,
+            message: `script.replace[${i}].old must be a non-empty string (got ${describeInputType(entry.old)}).`,
+          };
+        }
+        if (typeof entry.new !== "string") {
+          return {
+            ok: false,
+            message: `script.replace[${i}].new must be a string (got ${describeInputType(entry.new)}).`,
+          };
+        }
+        if (entry.all !== undefined && typeof entry.all !== "boolean") {
+          return {
+            ok: false,
+            message: `script.replace[${i}].all must be a boolean when provided (got ${describeInputType(entry.all)}).`,
+          };
+        }
+      }
+    }
+    if (raw.reads !== undefined && !isPlainRecord(raw.reads)) {
+      return {
+        ok: false,
+        message: `script.reads must be an object when provided (got ${describeInputType(raw.reads)}).`,
+      };
+    }
+    return { ok: true, script: raw as ScriptArg };
+  }
+  return {
+    ok: false,
+    message: `script must specify a non-empty string "source", a kept script "id", or a saved "key" and "version".`,
+  };
+}
+
 /** The reads a script's text declares as plain values: valid, or what is wrong with them; null when they aren't plain values. */
 function readDeclaredReads(source: string): DeclaredReads | null {
+  if (typeof source !== "string") return null;
   const literal = /\breads\s*:\s*(\{[^{}]*\})/.exec(source)?.[1];
   if (!literal) return null;
   const asJson = literal
@@ -276,29 +387,35 @@ type ScriptText =
 
 /** The text and reads of a script sent inline or named by id (with its replacements made). */
 async function scriptText(store: ScriptPreviewStore | null, ownerId: string, arg: Exclude<ScriptArg, { key: string }>, now: number): Promise<ScriptText> {
-  if ("source" in arg) {
-    if (arg.reads === undefined) {
-      const declared = readDeclaredReads(arg.source);
-      if (declared) return { ok: true, source: arg.source, reads: declared.reads, readsProblem: declared.problem, base: null, changed: false };
-      return { ok: true, source: arg.source, reads: null, readsProblem: "Give reads beside source: this script's reads couldn't be read from its text (they are plain values when they can be: reads: { levels: true }).", base: null, changed: false };
+  const checked = validateScriptArg(arg);
+  if (!checked.ok) return { ok: false, message: checked.message };
+  if ("key" in checked.script) {
+    return { ok: false, message: `script must specify inline "source" or a kept script "id", not a saved "key".` };
+  }
+  const safeArg = checked.script;
+  if ("source" in safeArg) {
+    if (safeArg.reads === undefined) {
+      const declared = readDeclaredReads(safeArg.source);
+      if (declared) return { ok: true, source: safeArg.source, reads: declared.reads, readsProblem: declared.problem, base: null, changed: false };
+      return { ok: true, source: safeArg.source, reads: null, readsProblem: "Give reads beside source: this script's reads couldn't be read from its text (they are plain values when they can be: reads: { levels: true }).", base: null, changed: false };
     }
-    const reads = scriptReadsSchema.safeParse(arg.reads);
-    return { ok: true, source: arg.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(arg.reads, reads.error.issues), base: null, changed: false };
+    const reads = scriptReadsSchema.safeParse(safeArg.reads);
+    return { ok: true, source: safeArg.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(safeArg.reads, reads.error.issues), base: null, changed: false };
   }
   if (!store) return { ok: false, message: NO_KEPT_SCRIPTS };
-  const base = await readKeptScript(store, ownerId, arg.id, now);
+  const base = await readKeptScript(store, ownerId, safeArg.id, now);
   if (!base) return { ok: false, message: SCRIPT_EXPIRED_WORDS };
-  if (!arg.replace && arg.reads === undefined) return { ok: true, source: base.source, reads: base.reads, readsProblem: null, base, changed: false };
-  const replaced = arg.replace ? applyReplacements(base.source, arg.replace) : { ok: true as const, source: base.source };
+  if (!safeArg.replace && safeArg.reads === undefined) return { ok: true, source: base.source, reads: base.reads, readsProblem: null, base, changed: false };
+  const replaced = safeArg.replace ? applyReplacements(base.source, safeArg.replace) : { ok: true as const, source: base.source };
   if (!replaced.ok) {
     const excerpt = replaced.failedOld
       ? buildReplaceFailedExcerpt(replaced.sourceAfterPrior ?? base.source, replaced.failedOld, replaced.matchedLines)
       : undefined;
     return { ok: false, message: replaced.message, scriptId: base.id, ...(excerpt ? { excerpt } : {}) };
   }
-  if (arg.reads !== undefined) {
-    const reads = scriptReadsSchema.safeParse(arg.reads);
-    return { ok: true, source: replaced.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(arg.reads, reads.error.issues), base, changed: true };
+  if (safeArg.reads !== undefined) {
+    const reads = scriptReadsSchema.safeParse(safeArg.reads);
+    return { ok: true, source: replaced.source, reads: reads.success ? reads.data : null, readsProblem: reads.success ? null : readsProblemWords(safeArg.reads, reads.error.issues), base, changed: true };
   }
   // A replacement that changes the reads the script declares changes the reads it runs with, when the kept reads were the declared ones.
   const before = declaredReadsOf(base.source);
@@ -333,9 +450,12 @@ function authoredBy(item: ScriptItem, callerId: string): boolean {
 }
 
 async function resolveScript(helpers: ScriptToolHost, extra: unknown, lib: ScriptLibrary, arg: ScriptArg): Promise<Resolved> {
-  if ("key" in arg) {
-    const item = (await lib.scripts()).map((s) => s.body).find((s) => s.key === arg.key && s.version === arg.version);
-    if (!item) return { ok: false, message: `No script ${arg.key} ${arg.version} in a library you can read. bim_script_reference({ library: "list" }) lists them.` };
+  const checked = validateScriptArg(arg);
+  if (!checked.ok) return { ok: false, message: checked.message };
+  const safeArg = checked.script;
+  if ("key" in safeArg) {
+    const item = (await lib.scripts()).map((s) => s.body).find((s) => s.key === safeArg.key && s.version === safeArg.version);
+    if (!item) return { ok: false, message: `No script ${safeArg.key} ${safeArg.version} in a library you can read. bim_script_reference({ library: "list" }) lists them.` };
     const seed = item.contentHash ?? contentHashOf(makeItem("script", item));
     const allowed = await scriptRunAllowed(lib.approvals, { key: item.key, version: item.version, hash: seed, authoredByCaller: authoredBy(item, lib.callerId) });
     if (!allowed.ok) return { ok: false, message: allowed.message };
@@ -343,7 +463,7 @@ async function resolveScript(helpers: ScriptToolHost, extra: unknown, lib: Scrip
   }
   const store = helpers.previews?.(extra) ?? null;
   const now = nowMs(helpers);
-  const text = await scriptText(store, lib.callerId, arg, now);
+  const text = await scriptText(store, lib.callerId, safeArg, now);
   if (!text.ok) return text;
   if (!text.reads) return { ok: false, message: text.readsProblem ?? "Give the script's reads." };
   // Kept before it is checked, so a script that can't run yet is fixed by id, not sent again.
@@ -355,7 +475,7 @@ async function resolveScript(helpers: ScriptToolHost, extra: unknown, lib: Scrip
     const excerpt = errLine !== null ? buildLineExcerpt(text.source, errLine) : null;
     return { ok: false, message, ...(kept ? { scriptId: kept.id } : {}), ...(excerpt ? { excerpt } : {}) };
   }
-  return { ok: true, script: { source: text.source, reads: text.reads, seed: inlineSeed(text.source, text.reads), saved: null, kept, from: "source" in arg ? "inline" : text.changed ? "changed" : "kept" } };
+  return { ok: true, script: { source: text.source, reads: text.reads, seed: inlineSeed(text.source, text.reads), saved: null, kept, from: "source" in safeArg ? "inline" : text.changed ? "changed" : "kept" } };
 }
 
 /** What a failed resolve answers: the words, and the script's id when it was kept (so the fix is a replacement). */
@@ -1192,7 +1312,7 @@ function referenceDetail(args: { example?: string | undefined; command?: string 
     }
     return json({ example: x.name, title: x.title, builds: x.builds, run: "Send source as script.source to bim_run_script with the reads it declares; check, then apply.", source: x.source });
   }
-  if (args.command) {
+  if (typeof args.command === "string" && args.command) {
     const found = commandFields(commandNamed(args.command) ?? args.command);
     if (!found) {
       const query = args.command.replace(/_/g, " ");

@@ -24,6 +24,7 @@ import { isTakeoffSchedule, PriceWith } from './PriceWith'
 import { ShowMainBeside } from '../branches/ShowMainBeside'
 import type { BranchChannel } from '../branches/useBranches'
 import { FormScheduleViewer } from './FormScheduleViewer'
+import { createLocalScheduleConnection, wrapGridConnectionWithFallback } from './local-schedule-connection'
 import { QuantityHandoffButton } from './QuantityHandoff'
 
 const PRESENCE_COLORS = ['#2563eb', '#db2777', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#ca8a04', '#dc2626'] as const
@@ -116,8 +117,28 @@ interface Props {
 export function ModelSchedulePane({ projectId, session, connected, view, actor, model, onShowInModel, onUndo, onRedo, submit, editBlocked, branchChannel = null, onOpenSheet, onOpenFormEditor, onTogglePrintPreview, backSheet = null }: Props) {
   const client = connected ? session?.scheduleClient() ?? null : null
   const modelRef = useLatest(model)
+  const submitRef = useLatest(submit)
   const undoRef = useLatest({ onUndo, onRedo })
   const [connection, setConnection] = useState<SyncScheduleConnection | null>(null)
+
+  const localConnection = useMemo(() => {
+    const actorRef: ActorRef = { id: actor.id, name: actor.name, color: presenceColor(actor.id) }
+    const planner = new KernelCellPlanner({ model: () => modelRef.current })
+    return createLocalScheduleConnection({
+      actor: actorRef,
+      getModel: () => modelRef.current,
+      planner,
+      submit: (command, label) => submitRef.current(command, label),
+      onUndo: () => undoRef.current.onUndo(),
+      onRedo: () => undoRef.current.onRedo(),
+    })
+  }, [actor.id, actor.name, modelRef, submitRef, undoRef])
+
+  useEffect(() => () => localConnection.dispose(), [localConnection])
+
+  useEffect(() => {
+    if (model) localConnection.refresh()
+  }, [localConnection, model, view.id])
 
   useEffect(() => {
     if (!client) return
@@ -131,7 +152,11 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
     }
   }, [client, actor.id, actor.name, modelRef, undoRef])
 
-  const gridConnection = useMemo(() => (connection ? toGridConnection(connection) : null), [connection])
+  const hasModel = model !== null
+  const gridConnection = useMemo(() => {
+    if (connection) return wrapGridConnectionWithFallback(toGridConnection(connection), localConnection)
+    return hasModel ? localConnection : null
+  }, [connection, hasModel, localConnection])
   const target = useMemo<GridScheduleTarget>(() => ({ viewId: view.id }), [view.id])
   const data = useEditorHost().data
   const prefs = useSchedulePrefsFrom(data.schedulePrefs, projectId, view.id)
@@ -151,7 +176,7 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
   // render directly in the center pane from the live model with inline editing + print preview toggle, never forcing
   // users out to a sheet first.
   const formSchedule = view.props?.formSchedule
-  if (formSchedule && !view.props?.schedule && !view.props?.scheduleV2) {
+  if (formSchedule && !view.props?.schedule && (!view.props?.scheduleV2 || view.props.scheduleV2.presentation.kind === 'form')) {
     if (!model) {
       return (
         <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground" data-testid="model-schedule-connecting">

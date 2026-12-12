@@ -1792,7 +1792,7 @@ export interface TagStylePresetSummary {
 }
 export interface TagFieldCatalog { readonly common: readonly { readonly name: string; readonly label: string }[]; readonly available: readonly string[] }
 export interface TagStyleSummary {
-  readonly id: string; readonly name: string; readonly lines: readonly string[]; readonly textSizeMm: number; readonly leader: boolean;
+  readonly id: string; readonly name: string; readonly builtIn: boolean; readonly lines: readonly string[]; readonly columns?: readonly string[]; readonly textSizeMm: number; readonly leader: boolean;
   readonly box: CreateTagStyleFields["box"]; readonly orientation: CreateTagStyleFields["orientation"]; readonly units: CreateTagStyleFields["units"];
   readonly leaderEnd?: CreateTagStyleFields["leaderEnd"]; readonly prefix?: string; readonly suffix?: string; readonly appliesTo?: CreateTagStyleFields["appliesTo"];
   readonly defaultFor: NonNullable<CreateTagStyleFields["defaultFor"]>; readonly arrow?: CreateTagStyleFields["arrow"]; readonly mask?: boolean; readonly textStyleId?: string;
@@ -1809,9 +1809,10 @@ export interface ProposerAnswer { readonly ghosts: readonly GhostPlacement[]; re
 /** A schedule column beyond a plain field path: a formula, an aggregate over a relationship, a part parameter. */
 export interface ScheduleColumn { readonly id: string; readonly kind: "field" | "parameter" | "formula" | "aggregate"; readonly path?: string; readonly expression?: string; readonly fn?: string; readonly relationship?: string; readonly heading?: string; readonly total?: boolean }
 export interface ScheduleFilter { readonly path: string; readonly op: "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent"; readonly value?: string }
-/** One schedule row: cells by column id, quantities in SI (m², L/s, W…). */
-export interface ScheduleRow { readonly key: string; readonly element: string; readonly elements?: readonly string[]; readonly cells: Readonly<Record<string, number | string | boolean | null>> }
-export interface ScheduleRows { readonly name: string; readonly columns: readonly { readonly id: string; readonly heading: string; readonly valueType: string; readonly quantityKind?: string }[]; readonly rows: readonly ScheduleRow[]; readonly totals: Readonly<Record<string, number | null>>; readonly totalRows: number }
+/** One schedule row: cells by column id (SI by default, or display-unit numbers when units: "display"), and display formatted strings in the schedule's display units. */
+export interface ScheduleRow { readonly key: string; readonly element: string; readonly elements?: readonly string[]; readonly cells: Readonly<Record<string, number | string | boolean | null>>; readonly display: Readonly<Record<string, string>> }
+export interface ScheduleRowsOptions { readonly offset?: number; readonly limit?: number; readonly units?: "si" | "display" }
+export interface ScheduleRows { readonly name: string; readonly columns: readonly { readonly id: string; readonly heading: string; readonly valueType: string; readonly quantityKind?: string; readonly unit?: string }[]; readonly rows: readonly ScheduleRow[]; readonly totals: Readonly<Record<string, number | null>>; readonly displayTotals: Readonly<Record<string, string>>; readonly totalRows: number }
 export interface ScheduleCellEditSpec { readonly row: string; readonly column: string; readonly value: number | string | boolean | Measure | null }
 export interface ScheduleCellEditResult { readonly edited: number; readonly affectedElementIds: readonly string[]; readonly scopes: readonly ("instance" | "type")[] }
 export interface CalendarSource { readonly documentId: string; readonly revision: string; readonly locator: string }
@@ -2047,7 +2048,7 @@ export interface RouteSelectionReview {
 export interface RouteSpec {
   level: string; domain: Extract<EditCommand, { type: "route_run" }>["domain"]; size: RunSize; system: Extract<EditCommand, { type: "route_run" }>["system"];
   height?: Measure; points: { x: Measure; y: Measure; height?: Measure }[]; from?: RouteEnd; to?: RouteEnd;
-  riseStyle?: "vertical" | "45" | "60" | "22.5"; turnAtStart?: boolean; capEnd?: boolean; zone?: string; fittings?: Extract<EditCommand, { type: "route_run" }>["fittings"]; slope?: Slope; flow?: "with_points" | "against_points"; id?: string;
+  riseStyle?: "vertical" | "45" | "60" | "22.5"; turnAtStart?: boolean; capEnd?: boolean; zone?: string; fittings?: Extract<EditCommand, { type: "route_run" }>["fittings"]; slope?: Slope; flow?: "with_points" | "against_points"; pumped?: boolean; id?: string;
 }
 export interface RouteHandle { readonly prefix: string; segment(n: number): string }
 export type TopSurface = "structure above" | "ceiling" | "roof";
@@ -2159,6 +2160,31 @@ export interface ViewChanges {
   /** Replaces the view's category override map; pass {} to clear all overrides. */
   categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
   cropPolygon?: readonly PlanPoint[] | null;
+  diagramHints?: DiagramHints;
+}
+export interface SheetSummary {
+  readonly id: string;
+  readonly number: string;
+  readonly title: string;
+  readonly discipline: string | null;
+  readonly group: string | null;
+  readonly sortOrder: number | null;
+  readonly titleBlock: string | null;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly viewportCount: number;
+}
+export interface SetDiagramSpec {
+  readonly hints?: DiagramHints;
+  readonly name?: string;
+  readonly discipline?: string | null;
+  readonly browserGroup?: string | null;
+  readonly sortOrder?: number | null;
+}
+export interface SetDiagramResult {
+  readonly viewId: string;
+  readonly name: string;
+  readonly kind: string;
+  readonly hints: DiagramHints;
 }
 export type ViewTemplateLockKey = "view_range" | "category_overrides" | "detail_level" | "visual_style" | "discipline" | "annotations" | "pack_props";
 export interface ViewTemplateSpec {

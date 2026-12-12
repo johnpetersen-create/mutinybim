@@ -11,7 +11,7 @@ import { Chain } from "./connect-commands";
 import { FLEX_DOMAIN, FLEX_LENGTH_WARNING_MM } from "./flex";
 import { connectorSize, isVertical, partConnector, portInfo } from "./geometry";
 import { isGravity } from "./pipe/design";
-import { isPitchedOrLevel } from "./pipe/gravity";
+import { isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment } from "./pipe/gravity";
 import { connectorDomainOf } from "./rules";
 import { planDistanceToRun, runsNear } from "./run-index";
 import { gripRoutesDomain } from "./commands";
@@ -54,6 +54,8 @@ export const connectIntoCommandSchemas = [
     into: z.union([idSchema, z.literal("nearest")]),
     /** New ids start with this (a retried request builds the same elements). */
     idPrefix: z.string().min(1).max(80),
+    /** Lifted / pressurized connection on a gravity system: skips gravity pitching and stamps `flow.pumped: true` on generated segments. Absent: auto-detected from lifted endpoints. */
+    pumped: z.boolean().optional(),
   }),
 ] as const;
 
@@ -215,25 +217,37 @@ interface Attempt {
   readonly commands: (model: ModelState) => readonly Command[] | null;
 }
 
-function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefix: string): Attempt[] {
+function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefix: string, explicitPumped?: boolean): Attempt[] {
   const elements = model.elements;
   const system = elements[trunk.systemId];
   if (system?.kind !== "mep_system") return [];
   const size = end.size ?? end.connectorSizeFor?.(trunk.size) ?? trunk.size;
   const minStraight = model.settings.minStraightMm;
   const from = end.part ? ({ kind: "part", partId: end.part.partId, connectorId: end.part.connectorId } as const) : ({ kind: "run_end", elementId: end.source.elementId, port: end.source.port } as const);
-  const base = { type: "route_run" as const, idPrefix: prefix, levelId: trunk.levelId, domain: trunk.domain, size, system: { id: system.id, kind: system.systemKind }, from, to: { kind: "run_branch" as const, segmentId: trunk.id } };
+  const trunkGravity = trunk.domain === "pipe" && isGravity(system.systemKind);
+  const pumped = trunk.domain === "pipe" ? (explicitPumped ?? (trunkGravity && isPumpedEndpoint(elements, from))) : false;
+  const gravity = trunkGravity && !pumped;
+  const base = {
+    type: "route_run" as const,
+    idPrefix: prefix,
+    levelId: trunk.levelId,
+    domain: trunk.domain,
+    size,
+    system: { id: system.id, kind: system.systemKind },
+    from,
+    to: { kind: "run_branch" as const, segmentId: trunk.id },
+    ...(explicitPumped !== undefined ? { pumped: explicitPumped } : pumped ? { pumped: true } : {}),
+  };
   const route = (points: readonly PlanPoint[], elevationMm?: number): Attempt => ({ commands: () => [{ ...base, points: [...points], ...(elevationMm !== undefined ? { elevationMm: r3(elevationMm) } : {}) }] });
   const P = end.position;
   const d = end.direction;
   const upDown = isVertical(d);
-  const gravity = trunk.domain === "pipe" && isGravity(system.systemKind);
   const L = planLength(trunk);
 
   // An upright run (a stack): the branch leaves it level, towards the end.
   if (L < 1) {
     const H = { x: r3(trunk.start.x), y: r3(trunk.start.y) };
-    if (upDown) return d.z < 0 ? [1, 1.5, 2, 3].map((k) => route([H], P.z - k * FT)) : [];
+    if (upDown) return d.z < 0 ? [1, 1.5, 2, 3].map((k) => route([H], P.z - k * FT)) : [1, 1.5, 2, 3].map((k) => route([H], P.z + k * FT));
     const P1 = { x: r3(P.x + d.x * minStraight * 2), y: r3(P.y + d.y * minStraight * 2) };
     return [route([H]), route([P1, { x: H.x, y: P1.y }, H]), route([P1, { x: P1.x, y: H.y }, H])];
   }
@@ -254,7 +268,7 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
     if (dist < clear) {
       // Right over (or under) a level run or a sloped drain: into its top (or bottom).
       const sloped = Math.abs(trunk.end.z - trunk.start.z) > 1;
-      if (sloped && !(gravity && isPitchedOrLevel(trunk))) return [refused(`the ${runLabel(elements, trunk)} slopes, and an end drops only into the top of a level run or a sloped drain. Move ${end.label} off the run and connect it from the side`)];
+      if (sloped && !(trunkGravity && isPitchedOrLevel(trunk))) return [refused(`the ${runLabel(elements, trunk)} slopes, and an end drops only into the top of a level run or a sloped drain. Move ${end.label} off the run and connect it from the side`)];
       const face = d.z < 0 ? "top" : "bottom";
       return [{ commands: () => [{ ...base, to: { kind: "run_branch", segmentId: trunk.id, face }, points: [H], elevationMm: r3(zT + (face === "top" ? halfHeight(trunk) : -halfHeight(trunk))) }] }];
     }
@@ -314,13 +328,21 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
   }
   const { at: H, z } = onTrunk(P1);
   if (off(P1, H) < clear) {
-    // An end over the run, facing along it (a connector above the run it joins): out, then straight down into the run's top.
-    // The last point is where the branch meets the run, so the drop sits on the point before it.
+    // An end over (or lifted under) the run, facing along it: out, then straight vertically into the run's top or bottom.
+    // The last point is where the branch meets the run, so the rise or drop sits on the point before it.
     const top = z + halfHeight(trunk);
-    if (P.z <= top + minStraight) return [refused(`${end.label} sits over the ${runLabel(elements, trunk)} at its height, with no room to drop into it. Place it higher, or route the run below it`)];
-    if (Math.abs(trunk.end.z - trunk.start.z) > 1 && !(gravity && isPitchedOrLevel(trunk))) return [refused(`the ${runLabel(elements, trunk)} slopes, and an end drops only into the top of a level run or a sloped drain. Move ${end.label} off the run and connect it from the side`)];
-    out.push({ commands: () => [{ ...base, to: { kind: "run_branch", segmentId: trunk.id, face: "top" }, points: [{ ...P1, elevationMm: r3(top) }, H], elevationMm: r3(P.z) }] });
-    return out;
+    const bottom = z - halfHeight(trunk);
+    const sloped = Math.abs(trunk.end.z - trunk.start.z) > 1;
+    if (sloped && !(trunkGravity && isPitchedOrLevel(trunk))) return [refused(`the ${runLabel(elements, trunk)} slopes, and an end drops only into the top of a level run or a sloped drain. Move ${end.label} off the run and connect it from the side`)];
+    if (P.z > top + minStraight) {
+      out.push({ commands: () => [{ ...base, to: { kind: "run_branch", segmentId: trunk.id, face: "top" }, points: [{ ...P1, elevationMm: r3(top) }, H], elevationMm: r3(P.z) }] });
+      return out;
+    }
+    if (pumped && P.z < bottom - minStraight) {
+      out.push({ commands: () => [{ ...base, to: { kind: "run_branch", segmentId: trunk.id, face: "bottom" }, points: [{ ...P1, elevationMm: r3(bottom) }, H], elevationMm: r3(P.z) }] });
+      return out;
+    }
+    return [refused(`${end.label} sits over the ${runLabel(elements, trunk)} at its height, with no room to drop into it. Place it higher, or route the run below it`)];
   }
   out.push(...levelWays([P1, H], z, [P1]));
   return out;
@@ -385,7 +407,7 @@ function described(after: ModelState, prefix: string): Pick<ConnectIntoSourcePla
   }
   fittings.sort((a, b) => suffix(a.id) - suffix(b.id));
   const system = segments[0] ? after.elements[segments[0].systemId] : undefined;
-  const pitched = system?.kind === "mep_system" && isGravity(system.systemKind) ? segments.find((s) => planLength(s) > 1 && Math.abs(s.end.z - s.start.z) > 0.01 && isPitchedOrLevel(s)) : undefined;
+  const pitched = system?.kind === "mep_system" && isGravity(system.systemKind) ? segments.find((s) => !isPumpedSegment(s) && planLength(s) > 1 && Math.abs(s.end.z - s.start.z) > 0.01 && isPitchedOrLevel(s)) : undefined;
   const flexSeg = after.elements[`${prefix}-flex`];
   let flex: ConnectIntoSourcePlan["flex"] = null;
   if (flexSeg?.kind === "run_segment" && flexSeg.flex) {
@@ -427,7 +449,7 @@ function planWith(model: ModelState, request: ConnectInto, exec: Execute): { rea
     }
     let why: string | null = null;
     for (const run of runs) {
-      for (const attempt of attemptsFor(chain.current, end, run, prefix)) {
+      for (const attempt of attemptsFor(chain.current, end, run, prefix, request.pumped)) {
         let commands: readonly Command[] | null;
         try {
           commands = attempt.commands(chain.current);

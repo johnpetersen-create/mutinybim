@@ -10,7 +10,7 @@ import { RunPropagator } from "../propagate";
 import { runLabel } from "../validate";
 import type { MepSystem, RunFitting, RunPoint, RunSegment } from "../types";
 import { MAX_PITCH_IN_PER_FT, inPerFtLabel, isGravity, minSlopeFor, serviceOf } from "./design";
-import { nominalInOf, slopeInPerFt } from "./gravity";
+import { isPumpedSegment, nominalInOf, slopeInPerFt } from "./gravity";
 import { jointIssue, pipeParams } from "./families";
 
 /**
@@ -196,7 +196,7 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
     if (link) reader.get(link.elementId);
   }
   const inches = nominalInOf(seg.size);
-  const gravity = isGravity(system.systemKind);
+  const gravity = isGravity(system.systemKind) && !isPumpedSegment(seg);
   const need = gravity ? minSlopeFor(inches, system.design?.pipe) : 0;
   const target = cmd.inPerFt ?? (gravity ? need : current);
   if (gravity && target + 1e-9 < need) {

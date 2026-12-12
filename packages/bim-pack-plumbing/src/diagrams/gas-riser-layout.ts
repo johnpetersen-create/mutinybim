@@ -450,6 +450,11 @@ export function layoutGasRiser(roots: readonly DiagramNode[], levels: readonly R
     );
   };
 
+  const col = opts.compact ? 20 : COL;
+  const deviceW = opts.compact ? 20 : DEVICE_W;
+  const regW = opts.compact ? 30 : REG_W;
+  const rootLead = opts.compact ? 24 : ROOT_LEAD;
+
   const measure = (stations: readonly DiagramNode[], startBand: number, lead = 0): number => {
     let x = 0;
     let max = 0;
@@ -463,23 +468,23 @@ export function layoutGasRiser(roots: readonly DiagramNode[], levels: readonly R
       }
       const b = band(s);
       const stacked = b !== prevBand;
-      if (!stacked) x += prev ? (widthOf.get(prev) ?? COL) : lead;
-      else if (s.role === "terminal" && !isCapOrOpen(s)) x += prev ? Math.max(STUB + 8, widthOf.get(prev) ?? COL) : lead;
+      if (!stacked) x += prev ? (widthOf.get(prev) ?? col) : lead;
+      else if (s.role === "terminal" && !isCapOrOpen(s)) x += prev ? Math.max(STUB + 8, widthOf.get(prev) ?? col) : lead;
       let base: number;
       if (s.role === "branch") {
         if (isDrop(s.children, b)) {
           const hasReg = s.children.some((k) => k.role === "device" && classifyPlumbingDevice(k) === "gas_regulator");
-          base = hasReg ? 62 : COL;
+          base = hasReg ? (opts.compact ? 46 : 62) : col;
         } else {
-          base = Math.max(COL, measure(s.children, b));
+          base = Math.max(col, measure(s.children, b));
         }
       } else if (s.role === "device") {
         const dk = classifyPlumbingDevice(s);
-        base = dk === "gas_regulator" || dk === "prv" ? REG_W : DEVICE_W;
+        base = dk === "gas_regulator" || dk === "prv" ? regW : deviceW;
       } else if (isCapOrOpen(s)) {
-        base = 14;
+        base = opts.compact ? 10 : 14;
       } else {
-        base = s.children.length > 0 ? Math.max(COL, measure(s.children, b, 16)) : COL;
+        base = s.children.length > 0 ? Math.max(col, measure(s.children, b, opts.compact ? 12 : 16)) : col;
       }
       const w = base + (stacked && s.role !== "device" && s.role !== "terminal" ? STUB : 0);
       widthOf.set(s, w);
@@ -583,7 +588,7 @@ export function layoutGasRiser(roots: readonly DiagramNode[], levels: readonly R
     const initialZonePressure = (sourceMeta?.inletLabel ?? parsedInletMatch?.[1] ?? "7 in. w.c.").toUpperCase();
 
     const rb = band(root);
-    const width = Math.max(COL, measure(root.children, rb, ROOT_LEAD)) + COL;
+    const width = Math.max(col, measure(root.children, rb, rootLead)) + col;
 
     const placedCalloutKeys = new Map<string, Vec2[]>();
 
@@ -975,7 +980,7 @@ export function layoutGasRiser(roots: readonly DiagramNode[], levels: readonly R
         if (s.role === "terminal" && stacked && !isCapOrOpen(s)) {
           // Stacked upper-floor appliance (e.g. RTU-1 on Level 2): advance horizontally clear of previous station,
           // place any deferred riser drip leg coaxially under the vertical riser, then rise straight UP to bottom border!
-          const riseX0 = baseCurX + (prev ? Math.max(COL + 10, widthOf.get(prev) ?? COL) : lead);
+          const riseX0 = baseCurX + (prev ? Math.max(col + (opts.compact ? 6 : 10), widthOf.get(prev) ?? col) : lead);
           const p = pinOf(s);
           const riseX = riseX0 + p.x;
           const fy0 = fixtureY(b);
@@ -1040,7 +1045,7 @@ export function layoutGasRiser(roots: readonly DiagramNode[], levels: readonly R
 
         const at: Vec2 = stacked
           ? { x: baseCurX, y: tierY(b, depth) }
-          : { x: baseCurX + (prev ? (widthOf.get(prev) ?? COL) : lead), y: curTierY };
+          : { x: baseCurX + (prev ? (widthOf.get(prev) ?? col) : lead), y: curTierY };
         if (stacked) curTierY = at.y;
 
         if (s.role === "terminal" && !stacked) {
@@ -1142,9 +1147,9 @@ export function layoutGasRiser(roots: readonly DiagramNode[], levels: readonly R
     });
     nodes.push({ id: root.id, kind: root.kind, name: root.name, center: round(baseStart), depth: 0 });
 
-    drawLine(root.children, { x: start.x + METER_R, y: start.y }, rb, 0, ROOT_LEAD - METER_R, initialZonePressure, true);
+    drawLine(root.children, { x: start.x + METER_R, y: start.y }, rb, 0, rootLead - METER_R, initialZonePressure, true);
     if (!isPinned(root)) ranges[root.id] = [t0, items.length];
-    originX += width + COL * 2;
+    originX += width + col * 2;
   }
 
   const extentX = Math.max(originX, LEFT + 110);

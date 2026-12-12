@@ -1,11 +1,16 @@
 'use client'
 
 import { useSyncExternalStore } from 'react'
+import { Alert, AlertDescription, AlertTitle, Button } from '@permitzip/bim-ui'
 import { RotateCw } from 'lucide-react'
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '../../ui/alert'
-import { Button } from '../../ui/button'
 import { Spinner } from '../../ui/spinner'
-import { contributionsVersion, loadState, retryContribution, subscribeContributions } from './registry'
+import {
+  reloadPage,
+  STALE_CHUNK_RELOAD_ACTION,
+  STALE_CHUNK_RELOAD_DESCRIPTION,
+  STALE_CHUNK_RELOAD_TITLE,
+} from './chunk-error'
+import { contributionsVersion, isStaleChunkLoadState, loadState, retryContribution, subscribeContributions } from './registry'
 import type { ComponentContribution } from './types'
 
 /** Re-renders the caller whenever an add-on screen finishes loading or fails. */
@@ -30,16 +35,34 @@ export function AddonComponent<P extends object>({ contribution, props }: { read
     )
   }
   if (state.status === 'error') {
+    if (isStaleChunkLoadState(state)) {
+      return (
+        <Alert data-testid={`addon-stale-chunk-${contribution.id}`}>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <AlertTitle>{STALE_CHUNK_RELOAD_TITLE}</AlertTitle>
+              <AlertDescription>{STALE_CHUNK_RELOAD_DESCRIPTION}</AlertDescription>
+            </div>
+            <Button size="sm" variant="default" className="shrink-0" onClick={reloadPage} data-testid={`addon-reload-${contribution.id}`}>
+              <RotateCw data-icon="inline-start" />
+              {STALE_CHUNK_RELOAD_ACTION}
+            </Button>
+          </div>
+        </Alert>
+      )
+    }
     return (
       <Alert variant="destructive" data-testid={`addon-error-${contribution.id}`}>
-        <AlertTitle>{contribution.label} didn’t load</AlertTitle>
-        <AlertDescription>{state.message}. Check your connection and try again.</AlertDescription>
-        <AlertAction>
-          <Button size="sm" variant="outline" onClick={() => retryContribution(contribution)} data-testid={`addon-retry-${contribution.id}`}>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <AlertTitle>{contribution.label} didn’t load</AlertTitle>
+            <AlertDescription>{state.message}. Check your connection and try again.</AlertDescription>
+          </div>
+          <Button size="sm" variant="outline" className="shrink-0" onClick={() => retryContribution(contribution)} data-testid={`addon-retry-${contribution.id}`}>
             <RotateCw data-icon="inline-start" />
             Retry
           </Button>
-        </AlertAction>
+        </div>
       </Alert>
     )
   }

@@ -442,7 +442,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
       ...chooseFitting(system, "elbow", seg.domain, [seg.size], angle, undefined).fields,
     });
     put(ctx, elbow(e1, P, port("a", P, scale3(u, -1), { elementId: seg.id, port: "end" }), port("b", P, leg, { elementId: midId, port: "start" })));
-    put(ctx, { ...base, id: midId, kind: "run_segment", start: P, end: Q, size: seg.size, links: { start: { elementId: e1, port: "b" }, end: { elementId: e2, port: "a" } }, branches: [], flow: 0 });
+    put(ctx, { ...base, ...(seg.values ? { values: seg.values } : {}), id: midId, kind: "run_segment", start: P, end: Q, size: seg.size, links: { start: { elementId: e1, port: "b" }, end: { elementId: e2, port: "a" } }, branches: [], flow: 0 });
     put(ctx, elbow(e2, Q, port("a", Q, scale3(leg, -1), { elementId: midId, port: "end" }), port("b", Q, u, { elementId: tailId, port: "start" })));
     headLink = { elementId: e1, port: "a" };
     tailStartLink = { elementId: e2, port: "b" };
@@ -450,6 +450,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   const shift = along + s;
   const tail: RunSegment = {
     ...base,
+    ...(seg.values ? { values: seg.values } : {}),
     id: tailId,
     kind: "run_segment",
     start: Q,

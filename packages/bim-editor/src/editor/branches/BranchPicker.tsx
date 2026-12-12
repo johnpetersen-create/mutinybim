@@ -15,6 +15,18 @@ import {
 import { Spinner } from '../../ui/spinner'
 import { isOpenBranch, type BranchListState } from './useBranches'
 
+export type BranchWithOptionalHead = BranchRef & { readonly headRevision?: number }
+
+/** Clarifies that `baseRevision` is the Main snapshot the branch started from, not the branch's own latest commit. */
+export function branchRevisionLabel(branch: BranchWithOptionalHead): string {
+  const head = branch.headRevision
+  const base =
+    typeof head === 'number' && Number.isFinite(head)
+      ? `Rev ${head} · branched from Main v${branch.baseRevision}`
+      : `Branched from Main v${branch.baseRevision}`
+  return `${base}${branch.state === 'merge_proposed' ? ', merge proposed' : ''}`
+}
+
 export interface BranchPickerProps {
   /** The branch this page has open (null: Main). */
   readonly current: BranchRef | null
@@ -72,7 +84,7 @@ export function BranchPicker({ current, state, onOpen, onNewBranch, onRetry, can
             {current?.modelId === b.modelId ? <CheckIcon aria-hidden /> : <span aria-hidden className="size-4" />}
             <span className="flex min-w-0 flex-col">
               <span className="truncate">{b.name}</span>
-              <span className="text-xs text-muted-foreground">From version {b.baseRevision}{b.state === 'merge_proposed' ? ', merge proposed' : ''}</span>
+              <span className="text-xs text-muted-foreground">{branchRevisionLabel(b)}</span>
             </span>
           </DropdownMenuItem>
         ))}

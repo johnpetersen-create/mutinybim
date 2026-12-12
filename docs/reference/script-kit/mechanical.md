@@ -105,13 +105,13 @@ export default defineScript({
 
 ## mechanical.placeDamper
 
-Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks.
+Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks. Inline accessories (`duct_accessory`, `pipe_accessory`, or explicit `role: "passthrough"`) pass downstream airflow/flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit.
 
 ```ts
 placeDamper(ctx: ScriptContext, spec: PlaceDamperSpec): PlaceMechanicalAccessoryResult
 ```
 
-Topics: mechanical, hvac, damper, fire damper, smoke damper, volume damper, backdraft damper, duct accessory
+Topics: mechanical, hvac, damper, fire damper, smoke damper, volume damper, backdraft damper, duct accessory, passthrough, airflow
 
 <details><summary>Example script</summary>
 
@@ -132,13 +132,13 @@ export default defineScript({
 
 ## mechanical.placeAccessory
 
-Inserts an inline mechanical accessory part (`typeId`, e.g. inline fan, VAV box, silencer) on a straight duct/pipe run via `insertPartOnRun`, or a hosted pipe accessory (`family`) via `place_run_accessory`.
+Inserts an inline mechanical accessory part (`typeId`, e.g. inline fan, VAV box, silencer) on a straight duct/pipe run via `insertPartOnRun`, or a hosted pipe accessory (`family`) via `place_run_accessory`. Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: "passthrough"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit.
 
 ```ts
 placeAccessory(ctx: ScriptContext, spec: PlaceMechanicalAccessorySpec): PlaceMechanicalAccessoryResult
 ```
 
-Topics: mechanical, hvac, accessory, inline fan, vav, duct accessory, insert part
+Topics: mechanical, hvac, accessory, inline fan, vav, duct accessory, pipe accessory, passthrough, insert part
 
 <details><summary>Example script</summary>
 

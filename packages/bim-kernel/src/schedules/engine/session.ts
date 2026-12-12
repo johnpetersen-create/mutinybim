@@ -2,6 +2,7 @@ import {
   BUILTIN_PROFILES,
   formatter,
   KINDS,
+  PROFILE_METRIC_MM,
   PROFILE_US_FEET_INCHES,
   toSI,
   unitAllowed,
@@ -53,8 +54,11 @@ import type { CellValue, ColumnId, ColumnValues, RowGroup, RowHighlight, RowKey,
  * and bounded by the schedule's rows, never the model.
  */
 
-/** What the engine reads: elements (connections are optional; network relationships read them through their providers). */
-export type ScheduleModel = Pick<ModelState, "elements"> & { readonly connections?: ModelState["connections"] };
+/** What the engine reads: elements (connections and settings are optional; network relationships read connections through their providers, and display units follow settings.units when no explicit profile is set). */
+export type ScheduleModel = Pick<ModelState, "elements"> & {
+  readonly connections?: ModelState["connections"];
+  readonly settings?: ModelState["settings"];
+};
 
 export interface ScheduleEngineContext {
   readonly viewId: string;
@@ -539,10 +543,14 @@ const PROFILE_V1_SCHEDULE: DisplayProfile = Object.freeze({
   }),
 });
 
-export function scheduleProfile(def: ScheduleDefinitionV2): DisplayProfile {
+export function scheduleProfile(def: ScheduleDefinitionV2, unitSystem?: "imperial" | "metric"): DisplayProfile {
   const id = def.display.profile;
   if (id === V1_SCHEDULE_PROFILE_ID) return PROFILE_V1_SCHEDULE;
-  return (id ? BUILTIN_PROFILES.find((p) => p.id === id) : undefined) ?? PROFILE_US_FEET_INCHES;
+  if (id) {
+    const found = BUILTIN_PROFILES.find((p) => p.id === id);
+    if (found) return found;
+  }
+  return unitSystem === "metric" ? PROFILE_METRIC_MM : PROFILE_US_FEET_INCHES;
 }
 
 /** A cell as text, for grouping, filtering and combining rows. */
@@ -598,7 +606,7 @@ class Session implements ScheduleSession {
     this.elements = model.elements;
     this.revision = revision;
     this.readers = new FieldReaders(registry, () => this.elements);
-    this.profile = scheduleProfile(definition);
+    this.profile = scheduleProfile(definition, model.settings?.unitSystem);
 
     const problems: ScheduleProblem[] = [];
     const src = definition.source;
@@ -638,7 +646,13 @@ class Session implements ScheduleSession {
     }
     let countColumn = plans.findIndex((p) => p.path === "count");
     if (!definition.itemize && countColumn < 0) {
-      const count = planner.column({ id: "count", kind: "field", path: "count", heading: "COUNT" });
+      const usedIds = new Set(plans.map((p) => p.def.id));
+      let countId = "count";
+      if (usedIds.has(countId)) {
+        countId = "__count";
+        for (let n = 2; usedIds.has(countId); n++) countId = `__count_${n}`;
+      }
+      const count = planner.column({ id: countId, kind: "field", path: "count", heading: "COUNT" });
       if (count) {
         plans.push(count);
         countColumn = plans.length - 1;

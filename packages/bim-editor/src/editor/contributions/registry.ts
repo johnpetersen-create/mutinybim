@@ -1,6 +1,9 @@
 import { isFirstPartyPackId } from '@permitzip/bim-kernel/packs'
+import { isStaleChunkError } from './chunk-error'
 import { FIRST_PARTY_CONTRIBUTIONS } from './first-party'
 import type { AddonAvailability, AddonContributions, AddonId, ComponentContribution, ComponentSlot, RibbonContribution } from './types'
+
+export { isStaleChunkError }
 
 let registered: readonly AddonContributions[] = FIRST_PARTY_CONTRIBUTIONS
 
@@ -62,7 +65,12 @@ export function isAddonActive(addon: AddonId, availability: AddonAvailability = 
 export type LoadState<M> =
   | { readonly status: 'loading' }
   | { readonly status: 'loaded'; readonly module: M }
-  | { readonly status: 'error'; readonly message: string }
+  | { readonly status: 'error'; readonly message: string; readonly staleChunk?: boolean }
+
+/** True when a contribution load failed due to a stale-deploy chunk error (retrying in place cannot succeed). */
+export function isStaleChunkLoadState(state: LoadState<unknown> | null | undefined): boolean {
+  return state?.status === 'error' && (state.staleChunk === true || isStaleChunkError(state.message))
+}
 
 interface Loadable<M> {
   readonly addon: AddonId
@@ -101,8 +109,9 @@ function start<M>(c: Loadable<M>): LoadState<M> {
     },
     (err: unknown) => {
       const message = err instanceof Error ? err.message : String(err)
-      console.error('[building-model] an add-on screen did not load', { addon: c.addon, id: c.id, err })
-      states.set(c, { status: 'error', message })
+      const staleChunk = isStaleChunkError(err)
+      console.error('[building-model] an add-on screen did not load', { addon: c.addon, id: c.id, staleChunk, err })
+      states.set(c, { status: 'error', message, ...(staleChunk ? { staleChunk: true } : {}) })
       pending.delete(c)
       bump()
     },

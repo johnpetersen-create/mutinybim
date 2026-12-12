@@ -16,6 +16,7 @@ import {
   linkedDetailImpacts,
   modelSetupHostPacks,
   proposersFor,
+  readActiveCodeAdoptions,
   runProposer,
   storybookIndex,
   why,
@@ -781,24 +782,17 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (incomplete) throw new ScriptReadError(incomplete);
       // Derive project adopted code editions & jurisdiction from active model-level
       // determinations (`jurisdiction`, `code_of_record.*`) when not explicitly supplied.
-      let jurisdiction = request.jurisdiction;
-      let plumbingAdopt: { codeName: string; edition: string; status: "confirmed" | "unconfirmed" } | undefined;
-      let fuelGasAdopt: { codeName: string; edition: string; status: "confirmed" | "unconfirmed" } | undefined;
-      let electricalAdopt: { codeName: string; edition: string; status: "confirmed" | "unconfirmed" } | undefined;
-      for (const el of elementsOfKind(working.elements, "determination")) {
-        const det = el.determination;
-        if (!det || det.status === "superseded" || det.status === "rejected") continue;
-        if (typeof det.key !== "string") continue;
-        if (det.key === "jurisdiction" && !jurisdiction && typeof det.value === "string" && det.value.trim()) {
-          jurisdiction = det.value.trim();
-        } else if (det.key === "code_of_record.plumbing" && !plumbingAdopt && typeof det.edition === "string" && det.edition.trim()) {
-          plumbingAdopt = { codeName: String(det.value || "IPC"), edition: det.edition.trim(), status: "confirmed" };
-        } else if (det.key === "code_of_record.fuel_gas" && !fuelGasAdopt && typeof det.edition === "string" && det.edition.trim()) {
-          fuelGasAdopt = { codeName: String(det.value || "IFGC"), edition: det.edition.trim(), status: "confirmed" };
-        } else if (det.key === "code_of_record.electrical" && !electricalAdopt && typeof det.edition === "string" && det.edition.trim()) {
-          electricalAdopt = { codeName: String(det.value || "NEC"), edition: det.edition.trim(), status: "confirmed" };
-        }
-      }
+      const adoptions = readActiveCodeAdoptions(working, {
+        electrical: "NEC",
+        plumbing: "IPC",
+        fuel_gas: "IFGC",
+      });
+      const jurisdiction = request.jurisdiction ?? adoptions.jurisdiction ?? undefined;
+      const toAdoption = (a: (typeof adoptions.byDomain)[string] | undefined) =>
+        a ? { codeName: a.codeName, edition: a.edition, status: a.status } : undefined;
+      const plumbingAdopt = toAdoption(adoptions.byDomain.plumbing);
+      const fuelGasAdopt = toAdoption(adoptions.byDomain.fuel_gas);
+      const electricalAdopt = toAdoption(adoptions.byDomain.electrical);
       let modelKey: string | undefined;
       if (readsModel) {
         const scope = info.modelKinds ? JSON.stringify([...new Set(info.modelKinds)].sort()) : "*";

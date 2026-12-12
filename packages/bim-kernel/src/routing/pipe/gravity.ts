@@ -1,5 +1,9 @@
+import { PUMPED_SEGMENT_KEY } from "../../connections/regimes/from-model";
+import { paramValue, type PartConnector, type PartTypeDefinition } from "../../parts";
+import type { BimElement, PartInstance } from "../../types";
+import { connectorRoleOf } from "../derive";
 import { unit3 } from "../geometry";
-import type { RunPoint, RunSegment } from "../types";
+import type { RunFitting, RunPoint, RunSegment } from "../types";
 import { MAX_PITCH_IN_PER_FT } from "./design";
 import type { FlowTurn } from "./families";
 
@@ -55,4 +59,104 @@ export function isPitchedOrLevel(seg: Pick<RunSegment, "start" | "end">): boolea
 
 export function nominalInOf(size: RunSegment["size"]): number {
   return size.shape === "pipe" ? Math.round((size.nominalMm / IN) * 1000) / 1000 : 0;
+}
+
+type Elements = Readonly<Record<string, BimElement>>;
+
+const PUMP_ROLE_VALUE_RE = /\b(pump|ejector|lift_station|grinder)\b|_pump\b|^pump_/i;
+const DISCHARGE_ID_RE = /(discharge|pumped|force_main|^out$|^outlet$)/i;
+const DISCHARGE_LABEL_RE = /\b(discharge|pumped|force\s*main)\b/i;
+
+/** True when a run segment is marked as lifted/pressurized (`flow.pumped: true`). */
+export function isPumpedSegment(seg: Pick<RunSegment, "values">): boolean {
+  return seg.values?.[PUMPED_SEGMENT_KEY] === true;
+}
+
+/** True when a part carries pump rating parameters or a pump role parameter value. */
+function hasPumpRole(part: PartInstance, def: PartTypeDefinition): boolean {
+  for (const key of Object.keys(part.values)) {
+    if (key.startsWith("pump_")) return true;
+    if (key.endsWith("_role") || key === "role") {
+      const v = part.values[key];
+      if (typeof v === "string" && PUMP_ROLE_VALUE_RE.test(v)) return true;
+    }
+  }
+  for (const key of Object.keys(def.typeValues)) {
+    if (key.startsWith("pump_")) return true;
+    if (key.endsWith("_role") || key === "role") {
+      const v = paramValue(def, part.values, key);
+      if (typeof v === "string" && PUMP_ROLE_VALUE_RE.test(v)) return true;
+    }
+  }
+  for (const p of [...def.typeParams, ...def.instanceParams]) {
+    if (p.name.startsWith("pump_")) return true;
+    if ((p.name.endsWith("_role") || p.name === "role") && typeof p.default === "string" && PUMP_ROLE_VALUE_RE.test(p.default)) return true;
+  }
+  return false;
+}
+
+function isDischargePort(conn: PartConnector): boolean {
+  if (conn.flowDirection === "out") return true;
+  if (conn.flowDirection === "in") return false;
+  return DISCHARGE_ID_RE.test(conn.id) || DISCHARGE_LABEL_RE.test(conn.label);
+}
+
+/**
+ * True when `(part, connectorId)` is a pressurized/lifted discharge port on a
+ * gravity system:
+ * - explicit or resolved `"source"` connector role, OR
+ * - an outward/discharge port on a part with pump role or pump rating parameters, OR
+ * - an upward-facing (`direction[2] > 0.7`) `"out"` connector (gravity cannot flow up).
+ * Never returns true for an explicit `"in"` port (a gravity inlet into a basin).
+ */
+export function isPumpedDischargeConnector(elements: Elements, part: PartInstance, connectorId: string): boolean {
+  const type = elements[part.typeId];
+  if (type?.kind !== "part_type") return false;
+  const def = type.definition;
+  const conn = def.connectors.find((c) => c.id === connectorId);
+  if (!conn || conn.flowDirection === "in") return false;
+  if (conn.role === "source" || connectorRoleOf(elements, part, connectorId) === "source") return true;
+  if (hasPumpRole(part, def) && isDischargePort(conn)) return true;
+  if (conn.flowDirection === "out" && conn.direction[2] > 0.7) return true;
+  return false;
+}
+
+/** Minimal endpoint shape shared by `route_run` and `connect_into` for lifted-run detection. */
+export type PumpedEndpointRef =
+  | { readonly kind: "part"; readonly partId: string; readonly connectorId: string }
+  | { readonly kind: "run_end"; readonly elementId: string; readonly port: string }
+  | { readonly kind: "run_branch"; readonly segmentId: string };
+
+/** True when a route endpoint starts from a pumped discharge or continues an existing lifted run. */
+export function isPumpedEndpoint(elements: Elements, ep: PumpedEndpointRef): boolean {
+  switch (ep.kind) {
+    case "part": {
+      const part = elements[ep.partId];
+      return part?.kind === "part" && isPumpedDischargeConnector(elements, part, ep.connectorId);
+    }
+    case "run_end": {
+      const el = elements[ep.elementId];
+      if (el?.kind === "run_segment") return isPumpedSegment(el);
+      if (el?.kind === "run_fitting") return isPumpedRunElement(elements, el);
+      return false;
+    }
+    case "run_branch": {
+      const host = elements[ep.segmentId];
+      return host?.kind === "run_segment" && isPumpedSegment(host);
+    }
+  }
+}
+
+/** True when a segment is lifted (`flow.pumped: true`) or a fitting connects to at least one lifted segment. */
+export function isPumpedRunElement(elements: Elements, el: RunSegment | RunFitting): boolean {
+  if (el.kind === "run_segment") return isPumpedSegment(el);
+  if (el.host) {
+    const host = elements[el.host.segmentId];
+    if (host?.kind === "run_segment" && isPumpedSegment(host)) return true;
+  }
+  for (const p of el.ports) {
+    const linked = p.link ? elements[p.link.elementId] : undefined;
+    if (linked?.kind === "run_segment" && isPumpedSegment(linked)) return true;
+  }
+  return false;
 }

@@ -213,9 +213,12 @@ export function rederiveHosted(elements: Readonly<Elements>, f: RunFitting): Run
  * 1. Any part declaring `sectionLinks` passes flow to same-`systemKind` external
  *    connectors reachable through internal flow/return/bypass links (regardless
  *    of category).
- * 2. Legacy inline accessories (`pipe_accessory`) without `sectionLinks` pair
- *    opposite `flowDirection` connectors on the same `systemKind`.
- * Parts still never join two distinct systems together.
+ * 2. Inline accessories (`*_accessory`) and connectors with explicit
+ *    `role: "passthrough"` pair connectors on the same `domain` and `systemKind`
+ *    unless either port declares `"source"` / `"load"` or both carry the same
+ *    directed `flowDirection` (`"in"` with `"in"`, or `"out"` with `"out"`).
+ * Parts still never join two distinct systems together, and equipment that
+ * transforms or consumes flow does not pass through implicitly.
  */
 function inlineThrough(elements: Readonly<Elements>, part: PartInstance, connectorId: string): string[] {
   const type = elements[part.typeId];
@@ -231,14 +234,20 @@ function inlineThrough(elements: Readonly<Elements>, part: PartInstance, connect
         .map((c) => c.id);
     }
   }
-  // Which way flow goes through a connector doesn't depend on parameters: read the definition.
-  if (!me.flowDirection || me.flowDirection === "bidirectional") return [];
+  if (me.role === "source" || me.role === "load") return [];
   const cat = type.definition.category;
   const isInlineAccessory = cat === "pipe_accessory" || cat.endsWith("_accessory");
   const explicitPass = me.role === "passthrough";
   if (!isInlineAccessory && !explicitPass) return [];
+  const isDirected = (dir: PartConnector["flowDirection"]): dir is "in" | "out" => dir === "in" || dir === "out";
   return connectors
-    .filter((c) => c.id !== me.id && c.systemKind === me.systemKind && c.flowDirection !== undefined && c.flowDirection !== me.flowDirection && (isInlineAccessory || c.role === "passthrough"))
+    .filter((c) => {
+      if (c.id === me.id || c.domain !== me.domain || c.systemKind !== me.systemKind) return false;
+      if (c.role === "source" || c.role === "load") return false;
+      if (!isInlineAccessory && c.role !== "passthrough") return false;
+      if (isDirected(me.flowDirection) && isDirected(c.flowDirection) && me.flowDirection === c.flowDirection) return false;
+      return true;
+    })
     .map((c) => c.id);
 }
 
