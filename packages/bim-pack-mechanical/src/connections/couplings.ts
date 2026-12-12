@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   componentBeyond,
+  declaredConnectorDemand,
   elementsOfKind,
-  linkAdapterId,
   linkDesign,
   loadPointLoad,
   paramValue,
@@ -59,7 +59,6 @@ export const HYDRONIC_LOOP_KINDS: ReadonlySet<string> = new Set([
 
 export const THERMAL_PIPE_KINDS: ReadonlySet<string> = new Set([
   ...HYDRONIC_LOOP_KINDS,
-  "condensate",
   "refrigerant",
 ]);
 
@@ -247,6 +246,25 @@ export function coilConnectorGpm(
 
 // ------------------------------------------------------------------ 1. Air ↔ Hydronic coupling
 
+const OBVIOUS_INPUT_PORT_RE = /^(in|inlet|primary|input|supply_in|return_in)$/i;
+
+function looksLikeInputPort(c: PartConnector): boolean {
+  const idLower = c.id.toLowerCase();
+  return OBVIOUS_INPUT_PORT_RE.test(c.id) || idLower.endsWith("_in") || idLower.endsWith("_inlet");
+}
+
+function hasIncomingSupplyAir(def: PartTypeDefinition): boolean {
+  const hasOutlet = def.connectors.some(
+    (x) => x.domain === "duct" && x.systemKind === "supply_air" && (x.id === "outlet" || x.flowDirection === "out"),
+  );
+  return def.connectors.some(
+    (x) =>
+      x.domain === "duct" &&
+      x.systemKind === "supply_air" &&
+      (x.flowDirection === "in" || (x.id === "inlet" && hasOutlet)),
+  );
+}
+
 export function isAirHydronicCoupler(elements: Elements, part: PartInstance): boolean {
   const def = partDefOf(elements, part);
   if (!def) return false;
@@ -261,7 +279,54 @@ export function isAirHydronicOutlet(elements: Elements, part: PartInstance, conn
   const def = partDefOf(elements, part);
   if (!def) return false;
   const c = connectorDefOf(def, connectorId);
-  return c !== null && c.domain === "duct" && c.flowDirection === "out";
+  if (!c || c.domain !== "duct") return false;
+  if (c.systemKind === "supply_air") {
+    if (hasIncomingSupplyAir(def)) return false;
+    return c.flowDirection === "out" || (c.flowDirection === undefined && !looksLikeInputPort(c));
+  }
+  return c.flowDirection === "out";
+}
+
+/**
+ * A sectionless legacy water-reheat coil with exactly one directed supply
+ * inlet and one directed supply outlet is a single air path. Do not infer a
+ * path where the part carries authored internal topology, roles, or air demand.
+ */
+function isLegacySingleStreamReheat(elements: Elements, part: PartInstance, def: PartTypeDefinition): boolean {
+  if (def.sections?.length || def.sectionLinks !== undefined) return false;
+  const hasWaterInlet = def.connectors.some((c) =>
+    c.domain === "pipe" && c.systemKind === "heating_water_supply" &&
+    c.flowDirection === "in" && c.role !== "source",
+  );
+  if (!hasWaterInlet) return false;
+  const air = def.connectors.filter((c) => c.domain === "duct");
+  return air.length === 2 &&
+    air.every((c) => c.systemKind === "supply_air" && c.role === undefined && c.flow === undefined) &&
+    air.some((c) => c.flowDirection === "in") &&
+    air.some((c) => c.flowDirection === "out") &&
+    air.every((c) => declaredConnectorDemand(elements, part, c.id) === null);
+}
+
+export function airHydronicRoleFor(
+  elements: Elements,
+  part: PartInstance,
+  connectorId: string,
+): "source" | "load" | "passthrough" | null {
+  if (!isAirHydronicCoupler(elements, part)) return null;
+  const def = partDefOf(elements, part);
+  if (!def) return null;
+  const c = connectorDefOf(def, connectorId);
+  if (!c) return null;
+  if (c.domain === "pipe" && THERMAL_PIPE_KINDS.has(c.systemKind)) return "load";
+  if (c.domain === "duct" && c.systemKind === "supply_air") {
+    if (isLegacySingleStreamReheat(elements, part, def)) return "passthrough";
+    if (hasIncomingSupplyAir(def)) return null;
+    if (c.flowDirection === "out" || (c.flowDirection === undefined && !looksLikeInputPort(c))) {
+      return "source";
+    }
+    return null;
+  }
+  return null;
 }
 
 /**
@@ -338,6 +403,7 @@ export const AIR_HYDRONIC_COUPLING: NetworkCouplingDef = {
   id: "mechanical.air_hydronic_coil",
   couples: isAirHydronicCoupler,
   isOutlet: isAirHydronicOutlet,
+  roleFor: airHydronicRoleFor,
   carry: carryAirHydronicLoads,
 };
 
@@ -369,6 +435,32 @@ export function isHydronicPlantOutlet(elements: Elements, part: PartInstance, co
   const c = connectorDefOf(def, connectorId);
   if (!c || c.domain !== "pipe") return false;
   return c.flowDirection === "out" && (isHydronicSupplyKind(c.systemKind) || c.systemKind === "refrigerant");
+}
+
+export function hydronicPlantRoleFor(
+  elements: Elements,
+  part: PartInstance,
+  connectorId: string,
+): "source" | "load" | "passthrough" | null {
+  if (!isHydronicPlantCoupler(elements, part)) return null;
+  if (isAirHydronicCoupler(elements, part)) return null;
+  const def = partDefOf(elements, part);
+  if (!def) return null;
+  const c = connectorDefOf(def, connectorId);
+  if (!c || c.domain !== "pipe") return null;
+  if (isHydronicReturnKind(c.systemKind)) return null;
+  if (c.flowDirection === "out" && (isHydronicSupplyKind(c.systemKind) || c.systemKind === "refrigerant")) {
+    return "source";
+  }
+  const isCondenserOrPrimarySupply =
+    isHydronicSupplyKind(c.systemKind) ||
+    c.systemKind === "refrigerant" ||
+    /condenser|primary|process/i.test(c.systemKind) ||
+    /condenser|primary/i.test(c.id);
+  if (isCondenserOrPrimarySupply && (c.flowDirection === "in" || (c.flowDirection === undefined && looksLikeInputPort(c)))) {
+    return "load";
+  }
+  return null;
 }
 
 function sumComponentHydronicGpm(
@@ -480,6 +572,7 @@ export const HYDRONIC_PLANT_COUPLING: NetworkCouplingDef = {
   id: "mechanical.hydronic_plant",
   couples: isHydronicPlantCoupler,
   isOutlet: isHydronicPlantOutlet,
+  roleFor: hydronicPlantRoleFor,
   carry: carryHydronicPlantLoads,
 };
 
@@ -508,10 +601,45 @@ export function isAirRecoveryOutlet(elements: Elements, part: PartInstance, conn
   return c !== null && c.domain === "duct" && c.flowDirection === "out";
 }
 
+export function airRecoveryRoleFor(
+  elements: Elements,
+  part: PartInstance,
+  connectorId: string,
+): "source" | "load" | "passthrough" | null {
+  if (!isAirRecoveryCoupler(elements, part)) return null;
+  const def = partDefOf(elements, part);
+  if (!def) return null;
+  const c = connectorDefOf(def, connectorId);
+  if (!c || c.domain !== "duct") return null;
+  if (c.systemKind === "return_air" || c.systemKind === "exhaust_air" || c.systemKind === "relief_air") {
+    return null;
+  }
+  if (c.systemKind === "supply_air") {
+    if (hasIncomingSupplyAir(def)) return null;
+    if (c.flowDirection === "out" || (c.flowDirection === undefined && !looksLikeInputPort(c))) {
+      return "source";
+    }
+    return null;
+  }
+  if (c.systemKind === "outside_air") {
+    if (c.flowDirection === "out") return "source";
+    const hasPairedDischarge = def.connectors.some(
+      (x) =>
+        x.domain === "duct" &&
+        ((x.systemKind === "outside_air" && x.flowDirection === "out") ||
+          (x.systemKind === "supply_air" && (x.flowDirection === "out" || (x.flowDirection === undefined && !looksLikeInputPort(x))))),
+    );
+    if (c.flowDirection === "in" && hasPairedDischarge) return "load";
+    return null;
+  }
+  return null;
+}
+
 export const AIR_RECOVERY_COUPLING: NetworkCouplingDef = {
   id: "mechanical.air_recovery",
   couples: isAirRecoveryCoupler,
   isOutlet: isAirRecoveryOutlet,
+  roleFor: airRecoveryRoleFor,
 };
 
 /** All mechanical network couplings contributed on `NETWORK_COUPLING_POINT`. */
@@ -575,7 +703,7 @@ function inferConnectorService(elements: Elements, elementId: ElementId, portId:
  */
 export function mechanicalLogicalLinks(elements: Elements): readonly MechanicalLogicalLink[] {
   const links = elementsOfKind(elements, "service_link")
-    .filter((l) => linkAdapterId(l) === "mechanical" || l.trade === "mechanical")
+    .filter((l) => l.adapter === "mechanical" || (l.adapter === undefined && l.trade === "mechanical"))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   const out: MechanicalLogicalLink[] = [];

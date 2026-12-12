@@ -2,6 +2,7 @@ import { levelOf } from "../fields/providers/spatial";
 import { openingPosition } from "../model";
 import type { RunPoint } from "../routing/types";
 import type { ModelState } from "../types";
+import { underlayHostLevelId } from "./space-geometry";
 import { model3dToUnderlayPlane, underlayWorldGeometry, type ResolvedUnderlayFrame, type WorldUnderlaySegment } from "./underlay-plane";
 
 interface LineworkRow {
@@ -56,7 +57,7 @@ function readUnderlay(model: Pick<ModelState, "elements">, id: string) {
   if (!underlay || underlay.kind !== "drawing_underlay" || !underlay.vectors || underlay.source.format === "image") {
     throw new Error(`Underlay "${id}" has no stored CAD or PDF vectors. Choose a linked vector drawing.`);
   }
-  const levelId = !underlay.placement ? underlay.levelId : underlay.placement.kind === "level" ? underlay.placement.levelId : undefined;
+  const levelId = underlayHostLevelId(underlay);
   if (levelId && model.elements[levelId]?.kind !== "level") throw new Error(`Underlay "${id}" needs its host level in the comparison. Read the levels or choose another drawing.`);
   // Compare saved linework, not presentation choices. Nothing here changes the underlay.
   const geometry = underlayWorldGeometry(model.elements, {

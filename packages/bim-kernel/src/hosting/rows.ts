@@ -1,3 +1,4 @@
+import { roundBore } from "../placement/area-holes";
 import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
 import { elementTypeValue } from "../elements/types";
 import { lineJoinRow } from "../joins/contract";
@@ -14,6 +15,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 
 /** Sill height above the host's base, mm (instance, else its type). Absent: 0 for a door, 900 for a window or anything else. */
 export const OPENING_SILL_KEY = "opening.sill_mm";
+export const OPENING_SHAPE_KEY = "opening.shape";
 const DEFAULT_SILL_MM = 900;
 
 /** The line a host is drawn on, from its join row: any line-placed kind with joins can host an opening. */
@@ -59,6 +61,10 @@ export const OPENING_VOID_ROW: HostVoidRow = {
     const a = el.offset - w / 2;
     const b = el.offset + w / 2;
     const sill = sillOf(el, elements);
+    if (el.openingType === "opening" && elementTypeValue(elements, el, OPENING_SHAPE_KEY) === "round") {
+      const profile = roundBore({ x: el.offset, y: sill + h / 2 }, Math.min(w, h));
+      return { elementId: el.id, hostId: host.id, profile, role: "open" };
+    }
     const profile = [
       { x: a, y: sill },
       { x: b, y: sill },

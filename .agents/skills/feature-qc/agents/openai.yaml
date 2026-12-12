@@ -1,0 +1,4 @@
+interface:
+  display_name: "Feature QC"
+  short_description: "Verify MutinyBIM features with live MCP and visual checks"
+  default_prompt: "Use $feature-qc to verify this MutinyBIM branch before review."

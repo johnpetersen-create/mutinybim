@@ -2,7 +2,8 @@ import { CircleSlash, RotateCw } from 'lucide-react'
 import { Spinner } from '../../ui/spinner'
 import type { BuildingModelRibbonContext } from '../building-model-ribbon'
 import type { RibbonCommand, RibbonGroup, RibbonTab } from '../ribbon/types'
-import { FIRST_PARTY_ONLY, isAddonActive, loadState, retryContribution, ribbonContributions } from './registry'
+import { reloadPage, STALE_CHUNK_RELOAD_ACTION, STALE_CHUNK_RELOAD_TITLE } from './chunk-error'
+import { FIRST_PARTY_ONLY, isAddonActive, isStaleChunkLoadState, loadState, retryContribution, ribbonContributions } from './registry'
 import type { AddonId, RibbonCommandContribution, RibbonCommandTarget, RibbonTabContribution } from './types'
 
 /**
@@ -28,6 +29,10 @@ function retryCommand(id: string, label: string, message: string, retry: () => v
   return { id: `${id}-retry`, label: 'Retry', icon: RotateCw, description: `The ${label} tools didn't load (${message}). Check your connection and press Retry.`, disabledReason: null, run: retry, testId }
 }
 
+function reloadCommand(id: string, label: string, testId: string): RibbonCommand {
+  return { id: `${id}-reload`, label: STALE_CHUNK_RELOAD_ACTION, icon: RotateCw, description: `${STALE_CHUNK_RELOAD_TITLE} — reload the page to load the ${label} tools.`, disabledReason: null, run: reloadPage, testId }
+}
+
 /** The tabs of one kind the model's add-ons bring, in registration order. */
 export function contributedTabs(kind: RibbonTabContribution['kind'], ctx: BuildingModelRibbonContext, select: RibbonGroup): RibbonTab[] {
   const availability = ctx.addons ?? FIRST_PARTY_ONLY
@@ -45,7 +50,13 @@ export function contributedTabs(kind: RibbonTabContribution['kind'], ctx: Buildi
       const tab = state.module.build(ctx, select)
       if (tab) out.push(tab)
     } else if (kind === 'ribbon-tab') {
-      out.push(statusTab(c, select, state.status === 'loading' ? loadingCommand(c.id, c.label, `ribbon-${c.id}-loading`) : retryCommand(c.id, c.label, state.message, () => retryContribution(c), `ribbon-${c.id}-retry`)))
+      const command =
+        state.status === 'loading'
+          ? loadingCommand(c.id, c.label, `ribbon-${c.id}-loading`)
+          : isStaleChunkLoadState(state)
+            ? reloadCommand(c.id, c.label, `ribbon-${c.id}-reload`)
+            : retryCommand(c.id, c.label, state.message, () => retryContribution(c), `ribbon-${c.id}-retry`)
+      out.push(statusTab(c, select, command))
     }
   }
   return out
@@ -71,6 +82,7 @@ export function contributedCommands(target: RibbonCommandTarget, ctx: BuildingMo
     const state = loadState(c)
     if (state.status === 'loaded') out.push(state.module.command(ctx))
     else if (state.status === 'loading') out.push(placeholderCommand(c, `${c.label} is loading. It is ready in a moment.`, `Loading ${c.label}`))
+    else if (isStaleChunkLoadState(state)) out.push(placeholderCommand(c, null, `${STALE_CHUNK_RELOAD_TITLE} — reload the page to load ${c.label}.`, reloadPage))
     else out.push(placeholderCommand(c, null, `${c.label} didn't load (${state.message}). Press to try again.`, () => retryContribution(c)))
   }
   return out

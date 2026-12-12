@@ -38,3 +38,4 @@ export {
   type LoadPathResult,
 } from "./load-path";
 export { footingUnsupported, footingUnsupportedAll, FOOTING_UNSUPPORTED_RULE_ID, type StructFinding } from "./lint";
+export { STRUCTURAL_MATERIAL, STRUCTURAL_MATERIALS } from "./materials";

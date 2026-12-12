@@ -18,6 +18,9 @@ describe("3D view colors come from the theme", () => {
     expect(hex(palette.edge.color)).toBe("#182126");
     expect(hex(palette.selectedEdge.color)).toBe("#5c6b00");
     expect(palette.selectedEdge.transparent).toBe(false);
+    expect(palette.selected.transparent).toBe(true);
+    expect(palette.selected.opacity).toBeLessThan(0.5);
+    expect(palette.selected.depthWrite).toBe(false);
     expect(palette.css("selectionOutline")).toBe("#5c6b00");
     expect(hex(palette.provisional.color)).toBe("#e3a33a");
     expect(palette.axes.map(hex)).toEqual(["#c8402f", "#3e8a3a", "#2f5fbf"]);

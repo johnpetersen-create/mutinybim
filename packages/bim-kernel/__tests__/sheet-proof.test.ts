@@ -101,9 +101,12 @@ describe("sheetProof", () => {
 
   it("on a metric model, flags a dimension that still prints feet and inches; the imperial model is clean", () => {
     let m = withDrains(sheetWithPlan());
-    m = run(m, { type: "add_drawing_item", itemId: "dim-1", ownerId: "v-plan", shape: "dimension", points: [{ x: 0, y: 2 * FT }, { x: 20 * FT, y: 2 * FT }], dim: { kind: "linear", direction: "horizontal", offsetMm: 6 } });
+    // dim-0 names no units, so a metric model prints it in mm; dim-1's style names feet and inches.
+    m = run(m, { type: "add_drawing_item", itemId: "dim-0", ownerId: "v-plan", shape: "dimension", points: [{ x: 0, y: 8 * FT }, { x: 20 * FT, y: 8 * FT }], dim: { kind: "linear", direction: "horizontal", offsetMm: 6 } });
+    m = run(m, { type: "add_drawing_item", itemId: "dim-1", ownerId: "v-plan", shape: "dimension", points: [{ x: 0, y: 2 * FT }, { x: 20 * FT, y: 2 * FT }], dim: { kind: "linear", direction: "horizontal", offsetMm: 6, style: { units: "ft_in" } } });
     expect(kinds(m, "unit_leak")).toEqual([]);
     const metric = run(m, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    expect(kinds(metric, "unit_leak").filter((f) => f.ids.includes("dim-0"))).toEqual([]);
     const leaks = kinds(metric, "unit_leak").filter((f) => f.ids.includes("dim-1"));
     expect(leaks).toHaveLength(1);
     expect(leaks[0]!.source).toBe("generated");

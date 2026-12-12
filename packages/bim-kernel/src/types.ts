@@ -260,10 +260,12 @@ export interface Wall extends ModelElementBase, ElementCore {
   /** Opt-in, one-sided intent. The current join is derived independently from geometry. */
   readonly endAttachments?: Readonly<Partial<Record<"start" | "end", WallEndAttachment>>>;
   /**
-   * Derived, when a surface its top or base is bound to isn't level along it
-   * (a sloped roof over it, two slabs of different depth): its base and top
-   * above its level at stations from its start. Absent: flat. `height` is then
-   * the tallest stretch.
+   * Non-level wall base/top along its length, in mm above its level at stations
+   * from its start: either derived from a non-level top/base surface binding (a
+   * sloped roof over it, two slabs of different depth) or preserved from an
+   * imported sloped, stepped, or gable wall body. Absent: flat. `height` is
+   * then the tallest stretch. Editing placement/height on an unbound wall
+   * without a surface binding flattens `bodyProfile` back to `height`.
    */
   readonly bodyProfile?: readonly WallBodyPoint[];
 }

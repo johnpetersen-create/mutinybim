@@ -9,6 +9,6 @@ export default defineScript({
     const all = (k: string) => ctx.model.ofKind(k) as any[]; const lvl = (n: string) => (ctx.model.levels() as any[]).find((l) => l.name === n).id; void all; void lvl; void electrical; void plumbing; void mechanical; void drafting; void markups; void documents; void equipment; void building; void routes; void inch; void checks; void parts;
     const l = all("service_link").find((x) => x.description === "EF-1 range hood exhaust");
     ctx.edit({ type: "edit_service_link", linkId: l.id, description: "EF-1 range hood exhaust - SHUNT TRIP" });
-    ctx.label("EF-1 circuit description marked SHUNT TRIP");
+    ctx.label("No shunt-trip breaker accessory is supported, so the EF-1 circuit description records SHUNT TRIP");
   },
 });

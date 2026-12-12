@@ -46,7 +46,10 @@ describe("g11 intent kinds have no geometry", () => {
     const table = elementKindTable(set);
     expect(table.row(SITE_KIND.parcel)?.nature).toBe("intent");
     expect(table.valueOf(SITE_KIND.parcel, SITE_VALUE.area)?.unit).toBe("m2");
-    expect(set.items(ELEMENT_KIND_POINT).filter((r) => r.nature === "intent").map((r) => r.kind).sort()).toEqual(["development.deal_assumption", "development.program_area", "site.constraint", "site.parcel"]);
+    // The set also inherits intent rows from other installed first-party add-ons.
+    const inherited = new Set(set.firstPartyItems(ELEMENT_KIND_POINT));
+    const intents = set.items(ELEMENT_KIND_POINT).filter((row) => row.nature === "intent" && !inherited.has(row));
+    expect(intents.map((row) => row.kind).sort()).toEqual(["development.deal_assumption", "development.program_area", "site.constraint", "site.parcel"]);
     const p = { id: "P-1", kind: SITE_KIND.parcel, version: 1, authoredRev: {}, values: { [SITE_VALUE.area]: 500 } } as unknown as BimElement;
     expect(withPackSet(set, () => anchorOf(p))).toBeNull();
   });

@@ -52,6 +52,8 @@ import { enlargedPlansDemoModel } from "./enlarged-plans-demo";
 import { createMechanicalDetailsDemoModel } from "./mechanical-details-demo";
 import type { LocalFirmParts } from "./firm-parts";
 import type { localDrawingSets } from "./drawing-sets";
+import { createLocalLibraryHandler } from "./local-library";
+import { createLocalSiteContextHandler } from "./local-site-context";
 
 // The kernel carries no trade: gas, plumbing and air systems are first-party add-ons, installed before any model is built.
 installFirstPartyAddOns();
@@ -61,6 +63,9 @@ const root = path.resolve(here, "../../..");
 const port = Number(process.env.BIM_DEV_PORT ?? 3095);
 const RENDERER = "mutinybim-devserver/0.2 pdf-lib/1.17.1";
 const ISSUE_DIR = process.env.BIM_ISSUE_DIR ?? "/tmp/mutinybim-issued/dev";
+const LOCAL_LIBRARY_DIR = process.env.BIM_DEV_LIBRARY_DIR ?? path.join(tmpdir(), "mutinybim-dev-library");
+const localLibraryHandler = createLocalLibraryHandler(LOCAL_LIBRARY_DIR);
+const localSiteContextHandler = createLocalSiteContextHandler();
 
 /** 7301 Demo Site: the demo system placed inside the linked architecture (same origin as the feasibility site model). */
 const SITE_7301_ORIGIN = { x: 119_500, y: -26_000 } as const;
@@ -324,6 +329,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
   }
   if (req.method === "GET" && url.pathname === "/demo-config.json") return demoConfig(res, url, firmParts, drawingSets !== null);
   if (firmParts && url.pathname === "/api/bim/library/part-types") return serveFirmParts(req, res, url, firmParts);
+  if (await localLibraryHandler(req, res, url)) return;
+  if (await localSiteContextHandler(req, res, url)) return;
   if (drawingSets && await drawingSets(req, res, url)) return;
   if (req.method === "GET" && url.pathname === "/feasibility") return send(res, 200, "text/html; charset=utf-8", INDEX_HTML);
   if (req.method === "GET" && url.pathname === "/feasibility/client.js") return send(res, 200, "text/javascript", await clientJs());

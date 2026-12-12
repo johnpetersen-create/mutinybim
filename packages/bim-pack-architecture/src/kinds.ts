@@ -59,6 +59,8 @@ export interface StairRecord {
   readonly levelId: string;
   /** The level it rises to. Absent: the next level up. */
   readonly topLevelId?: string;
+  /** Intended walking surface at the last flight's exit. Independent of rise and run. */
+  readonly arrivalSlabId?: string;
   /** Foot of the run and the top nosing line's centre, in plan (for L/U stairs: foot and direction of Flight 1). */
   readonly start: Vec2;
   readonly end: Vec2;
@@ -135,6 +137,7 @@ export function asStair(el: BimElement): StairRecord | null {
   const r: Record<string, unknown> = { ...el };
   if (r.kind !== STAIR_KIND || typeof r.levelId !== "string" || !isVec(r.start) || !isVec(r.end) || num(r.widthMm) === null) return null;
   const vals = typeof r.values === "object" && r.values !== null ? (r.values as Record<string, unknown>) : undefined;
+  const arrivalSlabId = vals?.["architecture.arrival_slab"];
   const risers = num(vals?.["architecture.risers"]) ?? num(r.risers);
   const flight1Risers = num(vals?.["architecture.flight1_risers"]) ?? num(r.flight1Risers);
   const rawForm = typeof vals?.["architecture.stair_form"] === "string" ? String(vals["architecture.stair_form"]).toLowerCase() : typeof r.form === "string" ? r.form.toLowerCase() : undefined;
@@ -151,6 +154,7 @@ export function asStair(el: BimElement): StairRecord | null {
     end: r.end,
     widthMm: num(r.widthMm) ?? 0,
     ...(typeof r.topLevelId === "string" ? { topLevelId: r.topLevelId } : {}),
+    ...(typeof arrivalSlabId === "string" ? { arrivalSlabId } : {}),
     ...(risers !== null && risers >= 2 ? { risers: Math.round(risers) } : {}),
     ...(flight1Risers !== null && flight1Risers >= 2 ? { flight1Risers: Math.round(flight1Risers) } : {}),
     ...(form ? { form } : {}),
@@ -732,6 +736,13 @@ export const ROOF_SURFACE_FACE_ROW: SurfaceFaceRow = {
   },
 };
 
+/** Only check a new assignment. An existing reference survives deletion for Coordination to diagnose. */
+function arrivalSlabProblem(target: unknown, elements: Elements): string | null {
+  if (target === undefined || target === null) return null;
+  if (typeof target !== "string" || elements[target]?.kind !== "slab") return "architecture.arrival_slab must name an existing floor slab";
+  return null;
+}
+
 export const STAIR_KIND_ROW: ElementKindItem = {
   kind: STAIR_KIND,
   label: "Stair",
@@ -767,6 +778,8 @@ export const STAIR_KIND_ROW: ElementKindItem = {
       if (STAIR_FLIGHT1_SHADOW_KEYS.has(k)) return `Use "architecture.flight1_risers" (not "${k}") on a stair to set Flight 1's riser count`;
       if (STAIR_WIDTH_SHADOW_KEYS.has(k)) return `${k} is a geometry field on a stair, not a stored value — set_element_values will not resize it; recreate the stair with the new width`;
     }
+    const problem = arrivalSlabProblem(incoming["architecture.arrival_slab"], elements);
+    if (problem) return problem;
     const inRisers = incoming["architecture.risers"];
     if (inRisers !== undefined && inRisers !== null && (typeof inRisers !== "number" || !Number.isFinite(inRisers) || !Number.isInteger(inRisers) || inRisers < 2)) {
       return "architecture.risers must be a whole number of at least 2";
@@ -801,6 +814,8 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     placements: ["line"],
     make(input, elements) {
       if (input.placement.kind !== "line") return { refused: "A stair is drawn as a run: click its foot, then its top" };
+      const problem = arrivalSlabProblem(input.values?.["architecture.arrival_slab"], elements);
+      if (problem) return { refused: problem };
       const top = typeof input.values?.["architecture.top_level"] === "string" ? String(input.values["architecture.top_level"]) : undefined;
       const rawRisersVal = input.values?.["architecture.risers"];
       const risers = num(rawRisersVal);

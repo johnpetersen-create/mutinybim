@@ -23,7 +23,6 @@ import {
   setStrokingColor,
   stroke,
   type PDFFont,
-  type RGB,
 } from "pdf-lib";
 import {
   TONE_GREY,
@@ -124,13 +123,13 @@ export interface PdfPrintOptions {
   readonly resolveDocumentUrl?: DocumentUrlResolver;
 }
 
+import { parsePdfColor, pdfSubsetTag } from "./pdf-primitives";
+export { parsePdfColor, pdfSubsetTag };
+
 /** Keyword that carries a library title block's Verify-code slot (paper mm) to the issue step's stamp. */
 export const CODE_SLOT_KEYWORD = "code-slot:";
 
-function hexColor(hex: string): RGB {
-  const v = Number.parseInt(hex.slice(1), 16);
-  return rgb(((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255);
-}
+const hexColor = parsePdfColor;
 
 /**
  * Vector PDF of a sheet scene at true paper size (1 paper mm = 1 mm). Every
@@ -196,14 +195,25 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
   const winAnsi = new WinAnsiWriter();
   const black = rgb(0, 0, 0);
   const toneColor = (tone: Tone | undefined, color?: string) => (tone && tone !== "ink" ? rgb(TONE_GREY[tone], TONE_GREY[tone], TONE_GREY[tone]) : color && !print.monochrome ? hexColor(color) : black);
-  // A firm title block's faces: embedded subset, under a fixed name so the bytes stay deterministic.
+  // A firm title block's faces: embedded subset with a deterministic 6-letter ISO 32000-1 §9.6.4
+  // subset tag derived from the glyphs drawn on this sheet, preventing BaseFont collisions when
+  // mergeSheetPdfs combines multiple sheets into one drawing set while keeping single sheets deterministic.
   const sceneFonts = new Map<string, { font: PDFFont; capHeight: number }>();
   if ((scene.fonts ?? []).length > 0) {
     doc.registerFontkit(fontkit);
     const source = print.sceneFonts ?? fetchSceneFonts();
+    const charsByFont = new Map<string, Set<string>>();
+    for (const p of scene.primitives) {
+      if (p.kind !== "text" || !p.font) continue;
+      let set = charsByFont.get(p.font);
+      if (!set) { set = new Set(); charsByFont.set(p.font, set); }
+      for (const ch of p.text) set.add(ch);
+    }
     for (const f of scene.fonts ?? []) {
       const bytes = await source.load(f.file);
-      sceneFonts.set(f.id, { font: await doc.embedFont(bytes, { subset: true, customName: `MutinyBIMTitle-${f.id}` }), capHeight: f.capHeight });
+      const glyphSig = [...(charsByFont.get(f.id) ?? [])].sort().join("");
+      const tag = pdfSubsetTag(`${f.id}\0${glyphSig}`);
+      sceneFonts.set(f.id, { font: await doc.embedFont(bytes, { subset: true, customName: `${tag}+MutinyBIMTitle-${f.id}` }), capHeight: f.capHeight });
     }
   }
   const x = (mm: number) => mm * MM_TO_PT;
@@ -268,21 +278,36 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
   };
   const clipRegions = scene.clipRegions ?? {};
   let openClipId: string | undefined;
+  const clipPolygonFor = (id: string): ReadonlyArray<{ readonly x: number; readonly y: number }> | null => {
+    const reg = clipRegions[id];
+    if (!reg) return null;
+    if (reg.polygon && reg.polygon.length >= 3) {
+      if (reg.polygon.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y))) return reg.polygon;
+      return null;
+    }
+    if (
+      !Number.isFinite(reg.min.x) ||
+      !Number.isFinite(reg.min.y) ||
+      !Number.isFinite(reg.max.x) ||
+      !Number.isFinite(reg.max.y) ||
+      reg.max.x <= reg.min.x ||
+      reg.max.y <= reg.min.y
+    ) {
+      return null;
+    }
+    return [
+      reg.min,
+      { x: reg.max.x, y: reg.min.y },
+      reg.max,
+      { x: reg.min.x, y: reg.max.y },
+    ];
+  };
   const setPdfClip = (next: string | undefined) => {
-    const resolved = next && clipRegions[next] ? next : undefined;
+    const pts = next ? clipPolygonFor(next) : null;
+    const resolved = pts ? next : undefined;
     if (resolved === openClipId) return;
     if (openClipId) page.pushOperators(popGraphicsState());
-    if (resolved) {
-      const reg = clipRegions[resolved]!;
-      const pts =
-        reg.polygon && reg.polygon.length >= 3
-          ? reg.polygon
-          : [
-              reg.min,
-              { x: reg.max.x, y: reg.min.y },
-              reg.max,
-              { x: reg.min.x, y: reg.max.y },
-            ];
+    if (resolved && pts) {
       const first = pts[0]!;
       page.pushOperators(
         pushGraphicsState(),
@@ -304,7 +329,9 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
     }
     setPdfClip(p.clipId);
     if (p.kind === "line") {
-      const dot = detectSquareJunctionDot(scene.primitives, i);
+      if (!Number.isFinite(p.a.x) || !Number.isFinite(p.a.y) || !Number.isFinite(p.b.x) || !Number.isFinite(p.b.y)) continue;
+      const sameClipSkip = (cand: unknown) => (cand as { readonly clipId?: string }).clipId !== p.clipId;
+      const dot = detectSquareJunctionDot(scene.primitives, i, sameClipSkip);
       if (dot) {
         page.drawCircle({
           x: x(dot.center.x),
@@ -316,7 +343,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
         i += dot.count - 1;
         continue;
       }
-      const chain = collectConnectedSolidLineChain(scene.primitives, i);
+      const chain = collectConnectedSolidLineChain(scene.primitives, i, sameClipSkip);
       if (chain && chain.count >= 2 && chain.points.length >= 2) {
         const startPt = chain.points[0]!;
         page.pushOperators(
@@ -385,9 +412,11 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
       if (p.markupId) overlayStrokes.push(p);
       else drawStroke(p);
     } else {
+      if (!Number.isFinite(p.at.x) || !Number.isFinite(p.at.y) || !Number.isFinite(p.size) || p.size <= 0) continue;
       const face = p.font ? sceneFonts.get(p.font) : undefined;
       const font: PDFFont = face?.font ?? (await standardFontFor(p.fontFamily, p.bold, p.italic));
       const size = (p.size / (face?.capHeight ?? CAP_HEIGHT_RATIO)) * MM_TO_PT;
+      if (!Number.isFinite(size) || size <= 0) continue;
       const text = face ? p.text : winAnsi.text(font, p.text);
       const textWidth = font.widthOfTextAtSize(text, size);
       const dx = p.anchor === "middle" ? -textWidth / 2 : p.anchor === "end" ? -textWidth : 0;
@@ -399,6 +428,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
       const ox = x(p.at.x);
       const oy = y(p.at.y);
       const baselineOy = y(p.at.y + vShiftMm);
+      const rotateDeg = typeof p.rotate === "number" && Number.isFinite(p.rotate) ? p.rotate : 0;
       if (p.mask && text.length > 0) {
         const padX = Math.max(0.45, p.size * 0.22) * MM_TO_PT;
         const padY = Math.max(0.32, p.size * 0.16) * MM_TO_PT;
@@ -407,7 +437,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
         const halfH = (capPt * 1.24) / 2 + padY;
         const by0 = p.vAlign === "middle" ? -halfH : -descPt - padY;
         const by1 = p.vAlign === "middle" ? halfH : capPt + padY;
-        const rad = p.rotate ? (-p.rotate * Math.PI) / 180 : 0;
+        const rad = rotateDeg ? (-rotateDeg * Math.PI) / 180 : 0;
         const c = Math.cos(rad);
         const s = Math.sin(rad);
         const corner = (lx: number, ly: number) => ({ px: ox + lx * c - ly * s, py: oy + lx * s + ly * c });
@@ -416,9 +446,9 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
         page.drawSvgPath(maskPath, { x: 0, y: height, color: rgb(1, 1, 1), borderWidth: 0 });
       }
       const textColor = safeHref && !print.monochrome ? hexColor("#1d4ed8") : toneColor(p.tone, p.color);
-      if (p.rotate) {
+      if (rotateDeg) {
         // Paper turns clockwise with y down; PDF turns counter-clockwise with y up. The anchor shift turns with the words.
-        const a = (-p.rotate * Math.PI) / 180;
+        const a = (-rotateDeg * Math.PI) / 180;
         const localY = -vShiftMm * MM_TO_PT;
         page.drawText(text, {
           x: ox + dx * Math.cos(a) - localY * Math.sin(a),
@@ -426,7 +456,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
           size,
           font,
           color: textColor,
-          rotate: degrees(-p.rotate),
+          rotate: degrees(-rotateDeg),
         });
       } else {
         page.drawText(text, { x: ox + dx, y: baselineOy, size, font, color: textColor });

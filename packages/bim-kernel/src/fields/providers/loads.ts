@@ -250,6 +250,39 @@ const summaryFields: ProviderField[] = [
       return s ? STATUS_TEXT[s.status] : null;
     },
   },
+  {
+    path: "connection_type",
+    label: "Connection type",
+    classes: LOAD,
+    valueType: "text",
+    writer: locked("Set on the load point's connection type."),
+    deps: DEPS,
+    group: "Loads",
+    description: "Catalog connection type mark on this load point, if any.",
+    read: (el) => (el.kind === "load_point" ? textOrNull(el.connectionType) : null),
+  },
+  {
+    path: "note",
+    label: "Note",
+    classes: LOAD,
+    valueType: "text",
+    writer: locked("Edit the note on the load point."),
+    deps: DEPS,
+    group: "Loads",
+    description: "Notes carried on the load point.",
+    read: (el) => (el.kind === "load_point" ? textOrNull(el.note) : null),
+  },
+  {
+    path: "schematic",
+    label: "Schematic",
+    classes: LOAD,
+    valueType: "boolean",
+    writer: locked("Set on the load point."),
+    deps: DEPS,
+    group: "Loads",
+    description: "Whether the load point is schematic-only.",
+    read: (el) => (el.kind === "load_point" ? el.schematic === true : null),
+  },
 ];
 
 export const LOADS_FIELD_PROVIDER: FieldProvider = {

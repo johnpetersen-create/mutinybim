@@ -1,7 +1,7 @@
 import { add, distance, round, roundVec } from "./geometry";
 import { anchorOf, openingPosition } from "./model";
 import { deriveNetwork, isNetworkElement, knownConsistent, networkOf, sameTopology, shareNetwork, sortBy, type NetworkIndex } from "./network";
-import { draftElements, elementSlots, elementValues, freezeElements } from "./store";
+import { draftElements, elementSlots, elementValues, elementsOfKind, freezeElements } from "./store";
 import type { BimElement, Dimension, ElementId, ModelState, Opening, Tag } from "./types";
 import { connectorEndsTable, type HostedPlacement } from "./kinds/ends";
 import { hostedAt, withHostedPosition } from "./kinds/hosted";
@@ -526,14 +526,25 @@ function totalsByIdAfter(quantity: TreeTotal, net: NetworkIndex, working: Record
 function deriveRest(base: ModelState, draft: ModelState, net: NetworkIndex, touched: readonly ElementId[], tapChanged: readonly ElementId[], flowChanged: readonly ElementId[]): DerivedResult {
   const working = draft.elements as Record<string, BimElement>;
   const runSeeds = new Set<ElementId>();
+  const touchedPartTypes = new Set<ElementId>();
   for (const id of touched) {
     const now = working[id];
+    const was = base.elements[id];
     if (now?.kind === "run_segment" || now?.kind === "run_fitting" || now?.kind === "part" || now?.kind === "load_point") runSeeds.add(id);
+    if (now?.kind === "part_type" || was?.kind === "part_type") touchedPartTypes.add(id);
     // A load point added, edited or removed changes what its pipe carries.
-    for (const lp of [now, base.elements[id]]) if (lp?.kind === "load_point") addRunEnd(runSeeds, lp);
-    for (const ct of [now, base.elements[id]]) if (ct?.kind === "service_catalog" && ct.entry.type === "connection_type") for (const lp of loadPointsNaming(working, ct.entry.designator)) addRunEnd(runSeeds, lp);
+    for (const lp of [now, was]) if (lp?.kind === "load_point") addRunEnd(runSeeds, lp);
+    for (const ct of [now, was]) if (ct?.kind === "service_catalog" && ct.entry.type === "connection_type") for (const lp of loadPointsNaming(working, ct.entry.designator)) addRunEnd(runSeeds, lp);
     for (const n of routingNeighbours(now)) runSeeds.add(n);
-    for (const n of routingNeighbours(base.elements[id])) runSeeds.add(n);
+    for (const n of routingNeighbours(was)) runSeeds.add(n);
+  }
+  // A part type edit (design flow, connector role, pass-through links, or type load parameters) refreshes every live instance's connected runs.
+  if (touchedPartTypes.size > 0) {
+    for (const part of elementsOfKind(working, "part")) {
+      if (!touchedPartTypes.has(part.typeId)) continue;
+      runSeeds.add(part.id);
+      for (const n of routingNeighbours(part)) runSeeds.add(n);
+    }
   }
   const runChanged = runSeeds.size > 0 ? deriveRunsAfter(base.elements, working, touched, runSeeds) : [];
 

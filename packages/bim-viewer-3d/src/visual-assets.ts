@@ -516,6 +516,7 @@ function attachClonedAsset(
   prototypeScene: THREE.Group,
   elementId: string,
   asset: PartVisualAsset,
+  overrideMaterial?: THREE.Material,
 ): void {
   const inner = new THREE.Group();
   inner.name = "visual-asset-frame";
@@ -546,6 +547,9 @@ function attachClonedAsset(
     if (obj instanceof THREE.Mesh) {
       obj.castShadow = true;
       obj.receiveShadow = true;
+      if (overrideMaterial) {
+        obj.material = overrideMaterial;
+      }
     }
   });
 
@@ -638,6 +642,7 @@ export class VisualAssetManager {
     asset: PartVisualAsset,
     placement: VisualAssetPlacement,
     onLoaded?: () => void,
+    overrideMaterial?: THREE.Material,
   ): THREE.Group {
     const holder = new THREE.Group();
     holder.name = `visual-asset:${elementId}`;
@@ -652,14 +657,14 @@ export class VisualAssetManager {
 
     const cached = this.getCached(asset.uri);
     if (cached) {
-      attachClonedAsset(holder, cached, elementId, asset);
+      attachClonedAsset(holder, cached, elementId, asset, overrideMaterial);
       onLoaded?.();
       return holder;
     }
 
     void this.loadAssetScene(asset.uri).then((scene) => {
       if (this.disposed || !scene || holder.parent === null) return;
-      attachClonedAsset(holder, scene, elementId, asset);
+      attachClonedAsset(holder, scene, elementId, asset, overrideMaterial);
       onLoaded?.();
     });
 

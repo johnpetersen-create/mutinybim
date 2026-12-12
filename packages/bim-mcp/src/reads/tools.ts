@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { ELEMENT_KINDS, buildClassIndex, builtinRegistry, storybookIndex, type BimElement, type Discipline, type ModelState, type Registry } from "@permitzip/bim-kernel";
+import { ELEMENT_KINDS, buildClassIndex, builtinRegistry, storybookIndex, type BimElement, type Discipline, type LinkedSurfaceSource, type ModelState, type Registry } from "@permitzip/bim-kernel";
 import { draftQuestionsEmail } from "@permitzip/bim-editor/contracts/bim/questions/draft-email";
 import { inspectNetwork, queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { explain, failure, text } from "../answers";
@@ -39,6 +39,113 @@ export function classMembers(registry: Registry, model: ModelState, classId: str
 
 const MODEL_OWN_REQUIREMENTS: RequirementsBinding = { note: null, withBound: (_model, ask) => ask() };
 
+interface SummaryLinkedModel {
+  readonly id: string;
+  readonly name: string;
+  readonly format: "ifc" | "linked";
+  readonly source: "host" | "model_reference";
+  readonly revision?: string;
+  readonly element_count: number;
+  readonly level_count: number;
+  readonly wall_count: number;
+  readonly opening_count: number;
+  readonly space_count: number;
+}
+
+function summarizeLinkedModelsForSummary(
+  model: ModelState,
+  sources: readonly LinkedSurfaceSource[],
+): SummaryLinkedModel[] {
+  const levelsByRef = new Map<string, Set<string>>();
+  const modelRefs = new Map<string, { name: string; format: "ifc" | "linked"; revision?: string; element_count: number; level_count: number; wall_count: number; opening_count: number; space_count: number }>();
+  for (const el of Object.values(model.elements)) {
+    if (!el) continue;
+    if (el.kind === "level") {
+      if (el.source?.referenceId) {
+        const ref = el.source.referenceId;
+        let set = levelsByRef.get(ref);
+        if (!set) { set = new Set(); levelsByRef.set(ref, set); }
+        set.add(el.source.storeyId || el.id);
+        if (!modelRefs.has(ref)) modelRefs.set(ref, { name: ref, format: "ifc", element_count: 0, level_count: 0, wall_count: 0, opening_count: 0, space_count: 0 });
+      }
+      if (el.linkedStoreys) {
+        for (const [linkId, storeyName] of Object.entries(el.linkedStoreys)) {
+          let set = levelsByRef.get(linkId);
+          if (!set) { set = new Set(); levelsByRef.set(linkId, set); }
+          set.add(storeyName);
+          if (!modelRefs.has(linkId)) modelRefs.set(linkId, { name: linkId, format: "ifc", element_count: 0, level_count: 0, wall_count: 0, opening_count: 0, space_count: 0 });
+        }
+      }
+    } else if (el.kind === "view" && el.props?.references) {
+      for (const refId of Object.keys(el.props.references)) {
+        if (!modelRefs.has(refId)) modelRefs.set(refId, { name: refId, format: "ifc", element_count: 0, level_count: 0, wall_count: 0, opening_count: 0, space_count: 0 });
+      }
+    } else if ((el.kind as string) === "reference_model" || (el.kind as string) === "linked_model") {
+      const rec = el as unknown as Record<string, unknown>;
+      const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : typeof rec.label === "string" && rec.label.trim() ? rec.label.trim() : el.id;
+      const fmt = typeof rec.format === "string" && rec.format.toLowerCase() === "ifc" ? "ifc" : "linked";
+      const rev = typeof rec.revision === "string" ? rec.revision : typeof rec.revision === "number" ? String(rec.revision) : undefined;
+      modelRefs.set(el.id, {
+        name,
+        format: fmt,
+        ...(rev ? { revision: rev } : {}),
+        element_count: typeof rec.elementCount === "number" ? rec.elementCount : 0,
+        level_count: typeof rec.levelCount === "number" ? rec.levelCount : 0,
+        wall_count: typeof rec.wallCount === "number" ? rec.wallCount : 0,
+        opening_count: typeof rec.openingCount === "number" ? rec.openingCount : 0,
+        space_count: typeof rec.spaceCount === "number" ? rec.spaceCount : 0,
+      });
+    }
+  }
+  const out: SummaryLinkedModel[] = [];
+  const seen = new Set<string>();
+  for (const s of sources) {
+    seen.add(s.modelId);
+    let wall_count = 0;
+    let opening_count = 0;
+    let space_count = 0;
+    let storey_count = 0;
+    let hasIfcClass = false;
+    for (const el of s.elements) {
+      const cls = el.ifcClass.toUpperCase();
+      const kind = el.kind.toLowerCase();
+      if (cls.startsWith("IFC")) hasIfcClass = true;
+      if (kind === "wall" || kind === "curtain_wall" || cls === "IFCWALL" || cls === "IFCWALLSTANDARDCASE" || cls === "IFCCURTAINWALL") wall_count++;
+      else if (kind === "door" || kind === "window" || kind === "opening" || cls === "IFCDOOR" || cls === "IFCWINDOW" || cls === "IFCOPENINGELEMENT") opening_count++;
+      else if (kind === "space" || cls === "IFCSPACE") space_count++;
+      else if (kind === "level" || kind === "storey" || cls === "IFCBUILDINGSTOREY") storey_count++;
+    }
+    out.push({
+      id: s.modelId,
+      name: s.label || s.modelId,
+      format: hasIfcClass || s.elements.length === 0 ? "ifc" : "linked",
+      source: "host",
+      ...(s.revision ? { revision: s.revision } : {}),
+      element_count: s.elements.length,
+      level_count: Math.max(storey_count, levelsByRef.get(s.modelId)?.size ?? 0),
+      wall_count,
+      opening_count,
+      space_count,
+    });
+  }
+  for (const [id, info] of modelRefs) {
+    if (seen.has(id)) continue;
+    out.push({
+      id,
+      name: info.name,
+      format: info.format,
+      source: "model_reference",
+      ...(info.revision ? { revision: info.revision } : {}),
+      element_count: info.element_count,
+      level_count: Math.max(info.level_count, levelsByRef.get(id)?.size ?? 0),
+      wall_count: info.wall_count,
+      opening_count: info.opening_count,
+      space_count: info.space_count,
+    });
+  }
+  return out;
+}
+
 /** The summary and the element query: the reads every job starts with. */
 export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadToolHost, options: { readonly schemas?: CoreSchemas } = {}): void {
   const host = withBranchRouting(rawHost);
@@ -49,7 +156,7 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
       title: "Summarize a MutinyBIM model",
       annotations: READ_ONLY_TOOL,
       description:
-        "Counts by kind, areas, systems, serviceLinks, open issues, not-placed list, provenance/decisions, questions, revision, and branches. Start here, then read one area at a time.",
+        "Counts by kind, areas, systems, serviceLinks, linked_models, issues, not-placed, decisions, questions, revision, and branches. Start here, then read one area.",
       inputSchema: {
         ...target,
         ...BRANCH_ARG,
@@ -113,9 +220,21 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
                 }
               : undefined;
           const servedFrom = servedFromLinks(model);
+          let linkedSources: readonly LinkedSurfaceSource[] = [];
+          const loadLinked = host.linkedSurfaces ?? host.reads?.linkedSurfaces;
+          if (loadLinked) {
+            try {
+              const fetched = await loadLinked(extra, args.project_id);
+              linkedSources = fetched.sources;
+            } catch {
+              // Listing linked models is advisory on summary; never fail summary if unavailable.
+            }
+          }
+          const linkedModels = summarizeLinkedModelsForSummary(model, linkedSources);
           return text({
             ...summarizeModel(model),
             ...(servedFrom.count > 0 ? { serviceLinks: servedFrom } : {}),
+            ...(linkedModels.length > 0 ? { linked_models: linkedModels } : {}),
             ...branchBlock,
             ...(provenance ? { provenance } : {}),
             notPlacedYet: notPlacedYet(model),

@@ -330,7 +330,13 @@ export class PhysicalSkyController {
    * Synchronize the physical sky dome and cached PMREM reflection environment
    * with the current lighting preset and render style.
    */
-  sync(renderer: THREE.WebGLRenderer, scene: THREE.Scene, config: ScenePresetConfig, style: RenderStyleDef): void {
+  sync(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    config: ScenePresetConfig,
+    style: RenderStyleDef,
+    onHdriApplied?: () => void,
+  ): void {
     if (this.disposed) return;
 
     const sky = this.ensureSky();
@@ -345,27 +351,38 @@ export class PhysicalSkyController {
     applyAtmosphericUniforms(sky, params, this.sunVec, params.showSunDisc);
 
     const useHdri = style.environment === "hdri" && Boolean(style.environmentMapUri && isSafeHdriUri(style.environmentMapUri));
-    const showSkyDome = params.visible && !(useHdri && style.environmentAsBackground === true);
+    // Never leave the Preetham sky dome drawn over an explicit HDRI preset/custom environment.
+    const showSkyDome = !useHdri && params.visible && !(style.environmentAsBackground === true);
     this.lastPresetVisible = showSkyDome;
     sky.visible = this.userVisible && showSkyDome;
 
     if (useHdri && style.environmentMapUri) {
       if (!this.hdriLoader) this.hdriLoader = new HdriEnvironmentLoader();
       const intensity = style.environmentIntensity ?? Math.min(config.envIntensity * 0.85, 0.75);
-      void this.hdriLoader.apply({
-        renderer,
-        scene,
-        uri: style.environmentMapUri,
-        intensity,
-        rotationDeg: style.environmentRotationDeg ?? 0,
-        asBackground: style.environmentAsBackground === true,
-      });
+      if (style.environmentAsBackground !== true) {
+        scene.background = new THREE.Color(config.backgroundHex);
+      }
+      void this.hdriLoader
+        .apply({
+          renderer,
+          scene,
+          uri: style.environmentMapUri,
+          intensity,
+          rotationDeg: style.environmentRotationDeg ?? 0,
+          asBackground: style.environmentAsBackground === true,
+        })
+        .then(() => {
+          if (!this.disposed) onHdriApplied?.();
+        });
       return;
     }
 
     const envTexture = this.getOrBakeEnvironment(renderer, config, style, params, this.sunVec);
     if (style.environment === "none") {
       scene.environment = null;
+      if (!(scene.background instanceof THREE.Color)) {
+        scene.background = new THREE.Color(config.backgroundHex);
+      }
     } else if (envTexture) {
       scene.environment = envTexture;
       // Keep physical sky IBL balanced with direct sun + hemisphere fill so white walls retain shadow depth.
@@ -374,6 +391,14 @@ export class PhysicalSkyController {
         (style.environment === "room" ? config.envIntensity : Math.min(config.envIntensity * 0.72, 0.52));
       if (scene.environmentRotation && typeof scene.environmentRotation.y === "number") {
         scene.environmentRotation.y = ((style.environmentRotationDeg ?? 0) * Math.PI) / 180;
+      }
+      if (style.environmentAsBackground === true) {
+        scene.background = envTexture;
+        if (scene.backgroundRotation && typeof scene.backgroundRotation.y === "number") {
+          scene.backgroundRotation.y = ((style.environmentRotationDeg ?? 0) * Math.PI) / 180;
+        }
+      } else if (!(scene.background instanceof THREE.Color)) {
+        scene.background = new THREE.Color(config.backgroundHex);
       }
     }
   }

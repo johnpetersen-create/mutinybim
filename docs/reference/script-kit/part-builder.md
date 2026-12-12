@@ -29,6 +29,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`PartBuilder.clearance`](#partbuilderclearance): Space kept clear in front of a face (service_access, combustible, economizer_access, working_space, keep_out, dedicated_space, mechanical.airflow — or shorthand "airflow" when the mechanical add-on is loaded); never solid, checked by clash.
 - [`PartBuilder.connectorAt`](#partbuilderconnectorat): A connector at an exact point of the part (x to the front, y to the left, z up), facing out of a face: an outlet on a section, a stub on a hood.
 - [`PartBuilder.instanceParam`](#partbuilderinstanceparam): A value each placed copy carries for itself, with an optional default.
+- [`PartBuilder.preserveInstanceParams`](#partbuilderpreserveinstanceparams): Copies declared `instanceParams` from an existing `PartTypeDefinition` (or `part_type` element) when not already declared on this builder, so editing an existing part type keeps placed instance parameter values intact.
 - [`PartBuilder.draft`](#partbuilderdraft): The definition as built so far, unchecked.
 
 ## Connector end types (`endType`)
@@ -223,13 +224,13 @@ export default defineScript({
 
 ## PartBuilder.cylinder
 
-A cylinder along x, y or z (default "z", standing on the base): a tank, a water heater, a fan. Accepts `length` or `height`.
+A cylinder along x, y or z (default "z", standing on the base): a tank, a water heater, a fan. Accepts `length` or `height`, and either `base` (bottom elevation) or `z` (center elevation).
 
 ```ts
-cylinder(spec: { diameter: Length; length?: Length; height?: Length; axis?: "x" | "y" | "z" }, at?: { x?: Length; y?: Length; z?: Length } & BodyOptions): PartBuilder
+cylinder(spec: { diameter: Length; length?: Length; height?: Length; axis?: "x" | "y" | "z" }, at?: { x?: Length; y?: Length; z?: Length; base?: Length } & BodyOptions): PartBuilder
 ```
 
-Topics: cylinder, tank, water heater, fan, round body
+Topics: cylinder, tank, water heater, fan, round body, base
 
 <details><summary>Example script</summary>
 
@@ -241,7 +242,7 @@ export default defineScript({
   parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },
   run(ctx, v) {
     const b = parts.part("Water heater", { type: "50 gal", category: "plumbing_fixture" });
-    b.cylinder({ diameter: units.in(22), length: units.in(60), axis: "z" });
+    b.cylinder({ diameter: units.in(22), length: units.in(60), axis: "z" }, { base: units.in(0) });
     b.connector("top", { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", shape: "round", diameter: units.in(0.75), offset: [units.in(-4), units.in(0)], endType: "plumbing_gas.sweat" });
     ctx.parts.define("acme.wh.50", b.build());
   },
@@ -739,6 +740,34 @@ export default defineScript({
     const b = parts.part("Box", { type: "24", category: "generic" });
     b.box({ length: v.width, width: units.in(12), height: units.in(12) });
     b.instanceParam("panel_name", { label: "Panel name", kind: "text", default: "LP-1" });
+    ctx.parts.define("acme.box.24", b.build());
+  },
+});
+```
+
+</details>
+
+## PartBuilder.preserveInstanceParams
+
+Copies declared `instanceParams` from an existing `PartTypeDefinition` (or `part_type` element) when not already declared on this builder, so editing an existing part type keeps placed instance parameter values intact.
+
+```ts
+preserveInstanceParams(existing: Pick<PartTypeDefinition, "instanceParams"> | { readonly definition: Pick<PartTypeDefinition, "instanceParams"> }): PartBuilder
+```
+
+Topics: instance parameter, preserveInstanceParams, update part type, redefine part
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },
+  run(ctx, v) {
+    const prev = parts.part("Box", { type: "24", category: "generic" }).box({ length: v.width, width: units.in(12), height: units.in(12) }).instanceParam("tag_note", { label: "Tag note", kind: "text" }).build();
+    const b = parts.part("Box", { type: "24", category: "generic" }).box({ length: v.width, width: units.in(14), height: units.in(12) }).preserveInstanceParams(prev);
     ctx.parts.define("acme.box.24", b.build());
   },
 });

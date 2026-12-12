@@ -1,0 +1,159 @@
+/**
+ * A drawn plan area as convex pieces, for clash tests and mesh caps.
+ *
+ * The separating-axis and distance tests (`convex.ts`) read convex pieces
+ * only, so an area with a cut-out corner or an opening is split rather than
+ * hulled: a hull fills the cut-out and the opening with material that is not
+ * there. The area is what is inside the outline and inside no hole.
+ *
+ * The split is the trapezoid map of the rings: a level cut line through each
+ * corner, kept only between the two edges that corner can see. A piece is
+ * the stretch between the same two edges from one cut line to the next one
+ * that touches it, so it is a trapezoid with two level sides (convex), and
+ * there are at most a few pieces per corner: an L is two, a rectangle with a
+ * rectangular opening is four.
+ *
+ * Cost: sorting the corners, then one pass per cut line over the edges that
+ * cross it. An edge is looked at once per cut line it spans, so a footprint
+ * whose long edges pass many corners costs corners times those edges to
+ * build; the piece count, which is what every clash test pays, stays linear.
+ * The clash index builds pieces only for candidates and caches them (`IndexState`).
+ */
+
+export interface PlanPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** Cut lines closer than this are one line (mm): no sliver pieces from corners that differ by rounding. */
+const SAME_LINE_MM = 1e-6;
+
+interface Edge {
+  /** Lower end. */
+  readonly x0: number;
+  readonly y0: number;
+  /** Upper end. */
+  readonly x1: number;
+  readonly y1: number;
+  /** 0 for the outline, 1.. for a hole. */
+  readonly ring: number;
+  /** Its x where the current band's middle line crosses it. */
+  mid: number;
+}
+
+/** A piece still growing upward: the two edges it lies between and where it started. */
+interface Open {
+  readonly left: Edge;
+  readonly right: Edge;
+  readonly from: number;
+}
+
+const xAt = (e: Edge, y: number): number => (y <= e.y0 ? e.x0 : y >= e.y1 ? e.x1 : e.x0 + ((e.x1 - e.x0) * (y - e.y0)) / (e.y1 - e.y0));
+
+function ringEdges(ring: readonly PlanPoint[], index: number, out: Edge[]): void {
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i] as PlanPoint;
+    const b = ring[(i + 1) % ring.length] as PlanPoint;
+    // A level edge bounds no band from the side; the edges that meet it do.
+    if (Math.abs(a.y - b.y) <= SAME_LINE_MM) continue;
+    out.push(a.y < b.y ? { x0: a.x, y0: a.y, x1: b.x, y1: b.y, ring: index, mid: 0 } : { x0: b.x, y0: b.y, x1: a.x, y1: a.y, ring: index, mid: 0 });
+  }
+}
+
+/** True when the ring turns one way only (a rectangle, a regular polygon): it is its own hull. */
+export function isConvexRing(ring: readonly PlanPoint[]): boolean {
+  let sign = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i] as PlanPoint;
+    const b = ring[(i + 1) % ring.length] as PlanPoint;
+    const c = ring[(i + 2) % ring.length] as PlanPoint;
+    const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (Math.abs(cross) <= 1e-9) continue;
+    if (sign === 0) sign = Math.sign(cross);
+    else if (Math.sign(cross) !== sign) return false;
+  }
+  return true;
+}
+
+/**
+ * The area inside `outline` and outside every hole, as convex plan pieces
+ * (counter-clockwise trapezoids) that cover it once. Either winding works.
+ * The rings must be simple, with separate holes inside the outline, as
+ * enforced when writing the slab placement.
+ */
+export function areaConvexPieces(outline: readonly PlanPoint[], holes: ReadonlyArray<readonly PlanPoint[]> = []): PlanPoint[][] {
+  if (outline.length < 3) return [];
+  const edges: Edge[] = [];
+  ringEdges(outline, 0, edges);
+  let ringCount = 1;
+  for (const hole of holes) if (hole.length >= 3) ringEdges(hole, ringCount++, edges);
+  if (edges.length < 2) return [];
+  edges.sort((a, b) => a.y0 - b.y0);
+
+  const lines: number[] = [];
+  for (const e of edges) lines.push(e.y0, e.y1);
+  lines.sort((a, b) => a - b);
+
+  const pieces: PlanPoint[][] = [];
+  const close = (o: Open, top: number): void => {
+    // Clamped so the piece stays convex even where a broken ring's edges cross inside a band.
+    const l0 = xAt(o.left, o.from);
+    const r0 = Math.max(l0, xAt(o.right, o.from));
+    const l1 = xAt(o.left, top);
+    const r1 = Math.max(l1, xAt(o.right, top));
+    const piece: PlanPoint[] = [{ x: l0, y: o.from }];
+    if (r0 - l0 > SAME_LINE_MM) piece.push({ x: r0, y: o.from });
+    piece.push({ x: r1, y: top });
+    if (r1 - l1 > SAME_LINE_MM) piece.push({ x: l1, y: top });
+    if (piece.length >= 3) pieces.push(piece);
+  };
+
+  const active: Edge[] = [];
+  /** The pieces that reach the current cut line, by their left edge (an edge is the left side of one piece at most). */
+  let open = new Map<Edge, Open>();
+  let next = 0;
+  const inHole = new Uint8Array(ringCount);
+  let y = lines[0] as number;
+  for (let li = 1; li < lines.length; li++) {
+    const top = lines[li] as number;
+    if (top - y <= SAME_LINE_MM) continue;
+    // The edges that cross this band: drop those that ended at or below its floor, take those that start there.
+    let kept = 0;
+    for (const e of active) if (e.y1 > y + SAME_LINE_MM) active[kept++] = e;
+    active.length = kept;
+    while (next < edges.length && (edges[next] as Edge).y0 <= y + SAME_LINE_MM) {
+      const e = edges[next++] as Edge;
+      if (e.y1 > y + SAME_LINE_MM) active.push(e);
+    }
+    const mid = (y + top) / 2;
+    for (const e of active) e.mid = xAt(e, mid);
+    active.sort((a, b) => a.mid - b.mid);
+
+    // Left to right along the middle line: solid where inside the outline and inside no hole.
+    // A closed ring crosses the line an even number of times, so `inHole` is all zero again at the end.
+    const still = new Map<Edge, Open>();
+    let inOutline = false;
+    let holesOver = 0;
+    let left: Edge | null = null;
+    for (const e of active) {
+      if (e.ring === 0) inOutline = !inOutline;
+      else {
+        inHole[e.ring] = inHole[e.ring] === 1 ? 0 : 1;
+        holesOver += inHole[e.ring] === 1 ? 1 : -1;
+      }
+      const solid = inOutline && holesOver === 0;
+      if (solid && !left) left = e;
+      else if (!solid && left) {
+        // The same two edges as the band below: the piece carries on. Otherwise a new one starts here.
+        const below = open.get(left);
+        still.set(left, below && below.right === e ? below : { left, right: e, from: y });
+        left = null;
+      }
+    }
+    for (const o of open.values()) if (still.get(o.left) !== o) close(o, y);
+    open = still;
+    y = top;
+  }
+  for (const o of open.values()) close(o, y);
+  return pieces;
+}

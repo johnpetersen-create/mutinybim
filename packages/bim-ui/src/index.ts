@@ -15,3 +15,4 @@ export { Alert, AlertDescription, AlertTitle, Badge, Empty, EmptyContent, EmptyD
 export { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Field, FieldHint, Input, Label, NativeSelect, Textarea } from "./ui/form";
 export { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 export { cn } from "./ui/cn";
+export { ScrollStrip } from "./ui/scroll-strip";

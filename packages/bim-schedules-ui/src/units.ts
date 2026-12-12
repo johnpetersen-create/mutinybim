@@ -1,4 +1,5 @@
 import { formatter, parseToSI, PROFILE_US_FEET_INCHES, UnitError, unitLabel, type DisplayProfile, type Kind, type Precision, type UnitCode } from "@permitzip/bim-units";
+import type { RowSetColumn } from "./contracts";
 
 /**
  * Unit formatting for schedule cells, bound to one display profile. Cells show
@@ -20,12 +21,28 @@ export interface ScheduleUnits {
   heading(kind: Kind, display?: ColumnDisplay): string;
   /** SI value, or a plain-words reason the text isn't a value of this kind. */
   parse(text: string, kind: Kind, display?: ColumnDisplay): { readonly ok: true; readonly si: number } | { readonly ok: false; readonly message: string };
+  /**
+   * The unit and precision a column's cells show in, its heading names and a bare typed number reads in.
+   * Absent: the column's own `unit` and `precision`.
+   */
+  column?(column: RowSetColumn): ColumnDisplay;
 }
 
-export function createScheduleUnits(profile: DisplayProfile = PROFILE_US_FEET_INCHES): ScheduleUnits {
+/** How a column shows: `units.column` when set, else the column's own unit and precision. */
+export function columnDisplayOf(units: ScheduleUnits, column: RowSetColumn): ColumnDisplay {
+  if (units.column) return units.column(column);
+  return { ...(column.unit ? { unit: column.unit } : {}), ...(column.precision ? { precision: column.precision } : {}) };
+}
+
+/**
+ * Units bound to `profile`. `column`, when given, decides each column's unit and precision (see
+ * `ScheduleUnits.column`); without it a column shows in its own unit.
+ */
+export function createScheduleUnits(profile: DisplayProfile = PROFILE_US_FEET_INCHES, column?: (column: RowSetColumn) => ColumnDisplay): ScheduleUnits {
   const override = (display?: ColumnDisplay) => ({ label: "none" as const, ...(display?.unit ? { unit: display.unit } : {}), ...(display?.precision ? { precision: display.precision } : {}) });
   return {
     profile,
+    ...(column ? { column } : {}),
     format(kind, si, display) {
       if (Number.isNaN(si)) return "";
       try {

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { ensureEditorDemoBuilt, type BuildOptions, type BuildReport } from '../../demo/build'
@@ -27,6 +29,43 @@ try {
   // the write and build start land in the same millisecond on a fast runner.
   await utimes(entry, new Date(0), new Date(0))
   switch (process.argv[2]) {
+    case 'serves split imports without rebuilding until a page or entry reload': {
+      const { createEditorDemo } = await import('../../demo/server')
+      const demo = createEditorDemo({ ...options, mainModelId: async () => 'demo', authority: async () => ({ error: 'unused' }) })
+      await writeFile(entry, 'void import("./part");')
+      await writeFile(path.join(dir, 'part.ts'), 'document.body.textContent = "lazy-part";')
+      const server = createServer((req, res) => {
+        void demo.handle(req, res, new URL(req.url ?? '/', 'http://localhost')).then((handled) => {
+          if (!handled) res.writeHead(404).end()
+        }).catch((err) => res.destroy(err))
+      })
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      try {
+        const addr = server.address()
+        assert.ok(addr && typeof addr !== 'string')
+        const get = async (pathname: string) => {
+          const response = await fetch(`http://127.0.0.1:${addr.port}${pathname}`)
+          assert.equal(response.status, 200)
+          return response.text()
+        }
+        await get('/m/demo')
+        const chunk = (await bundle()).match(/chunks\/part-[\w-]+\.js/)?.[0]
+        assert.ok(chunk)
+        const report = () => readFile(path.join(outDir, 'report.json'), 'utf8').then(JSON.parse)
+        await edit('document.body.textContent = "second";', await report())
+        assert.match(await get(`/dist/${chunk}`), /lazy-part/)
+        assert.equal(builds, 1)
+        await get('/m/demo')
+        assert.match(await bundle(), /second/)
+        await edit('document.body.textContent = "third";', await report())
+        assert.match(await get('/dist/app.js'), /third/)
+        assert.equal(builds, 3)
+      } finally {
+        server.close()
+      }
+      break
+    }
     case 'shares a build and reuses unchanged output': {
       const first = ensureEditorDemoBuilt(options)
       assert.equal(ensureEditorDemoBuilt(options), first)

@@ -19,6 +19,8 @@ export * from "./items/lookup-table";
 export * from "./items/element-type";
 export * from "./items/sheet-items";
 export * from "./items/decision-template";
+export * from "./items/visual-asset";
+export * from "./items/material";
 export * from "./items/performance";
 export * from "./items/checks";
 export * from "./package";

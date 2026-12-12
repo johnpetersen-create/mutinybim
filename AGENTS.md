@@ -3,6 +3,19 @@
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first: sign-off, setup, tests and the
 bedrock rule apply to agents exactly as to people.
 
+## Developer workflows
+
+Use [Kernel Lens](.agents/skills/kernel-lens/SKILL.md) before cross-package
+design, review, bug fixes or performance changes. Report the layer decision
+and planned verification before editing. Use [Feature QC](.agents/skills/feature-qc/SKILL.md)
+before handing off a feature or opening a PR. Report any gates still open.
+
+In Codex CLI or the IDE, type `$kernel-lens` or `$feature-qc` from this
+checkout. In a browser, mention an installed skill with `@` or ask the
+agent to read the linked file directly. Repository files alone do not
+install a personal browser skill. Use disposable local models for QC.
+Keep production models and unrelated processes untouched.
+
 **Start here:** the example scripts in `packages/bim-script/examples`
 (`bim_script_reference({ example: "<name>" })` serves them). Copy the closest
 one rather than starting from nothing; each runs as one

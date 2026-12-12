@@ -2,15 +2,23 @@
 
 import { Fragment, useLayoutEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import type { ViewElement } from '@permitzip/bim-kernel'
+import { Alert, AlertDescription, AlertTitle, Button } from '@permitzip/bim-ui'
 import { RotateCw } from 'lucide-react'
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '../../ui/alert'
-import { Button } from '../../ui/button'
 import { useContributionsVersion } from './AddonComponent'
-import { componentContributions, isAddonActive, loadState, retryContribution, type LoadState } from './registry'
+import {
+  isStaleChunkError,
+  reloadPage,
+  STALE_CHUNK_RELOAD_ACTION,
+  STALE_CHUNK_RELOAD_DESCRIPTION,
+  STALE_CHUNK_RELOAD_TITLE,
+} from './chunk-error'
+import { componentContributions, isAddonActive, isStaleChunkLoadState, loadState, retryContribution, type LoadState } from './registry'
 import { WORKFLOW_HOST } from './slots'
 import type { AddonAvailability, AddonId, AddonInput, ComponentContribution, WorkflowData, WorkflowServices, WorkflowShared, WorkflowView } from './types'
 import type { ModelStore } from '../model-store'
 import { ModelFromStore } from '../state/model-from-store'
+
+export { isStaleChunkError }
 
 /**
  * Slots the Building Model surface hosts beyond the ribbon, for every
@@ -151,8 +159,9 @@ export function OutletView<O, D>({ outlet, render }: { readonly outlet: Workflow
 
 // ---- Mounting
 
-/** Why an add-on's ribbon commands are off while its workflow isn't running: loading, or it failed (the notice over the view has Retry). */
+/** Why an add-on's ribbon commands are off while its workflow isn't running: loading, stale deploy (reload), or transient error (Retry). */
 export function workflowWaitReason(subject: string, state: LoadState<unknown> | null): string {
+  if (isStaleChunkLoadState(state)) return `${STALE_CHUNK_RELOAD_TITLE} — reload the page to load the ${subject} tools.`
   if (state?.status === 'error') return `The ${subject} tools didn't load (${state.message}). Press Retry on the notice over the view, or reload the page.`
   return `The ${subject} tools are loading. They are ready in a moment.`
 }
@@ -216,23 +225,42 @@ export function useAddonWorkflows(services: WorkflowServices, availability?: Add
   const ribbonInputs: Record<AddonId, AddonInput<unknown>> = {}
   let autoTab: string | null = null
   let shared: WorkflowShared = {}
+  let hasStaleChunk = false
   for (const host of hosts) {
+    const state = loadState(host)
+    if (isStaleChunkLoadState(state)) hasStaleChunk = true
     const data = outlets.for(host).data()
-    ribbonInputs[host.addon] = data ? { ready: data.ribbon } : { waiting: workflowWaitReason(host.subject ?? host.label, loadState(host)) }
+    ribbonInputs[host.addon] = data ? { ready: data.ribbon } : { waiting: workflowWaitReason(host.subject ?? host.label, state) }
     if (data) {
       autoTab = autoTab ?? data.autoTab
       shared = { ...shared, ...data.shared }
     }
   }
   return {
-    overlays: hosts.map((host) =>
-      store ? (
-        <ModelFromStore key={host.id} store={store}>
-          {(model) => <HostedWorkflow contribution={host} props={{ services: { ...services, model }, outlet: outlets.for(host) }} />}
-        </ModelFromStore>
-      ) : (
-        <HostedWorkflow key={host.id} contribution={host} props={{ services, outlet: outlets.for(host) }} />
-      ),
+    overlays: (
+      <>
+        {hasStaleChunk ? <StaleChunkBanner /> : null}
+        {hosts.map((host) =>
+          store ? (
+            <ModelFromStore key={host.id} store={store}>
+              {(model) => (
+                <HostedWorkflow
+                  contribution={host}
+                  props={{ services: { ...services, model }, outlet: outlets.for(host) }}
+                  suppressStaleChunkError={hasStaleChunk}
+                />
+              )}
+            </ModelFromStore>
+          ) : (
+            <HostedWorkflow
+              key={host.id}
+              contribution={host}
+              props={{ services, outlet: outlets.for(host) }}
+              suppressStaleChunkError={hasStaleChunk}
+            />
+          ),
+        )}
+      </>
     ),
     properties: hosts.map((host) => <OutletView key={host.id} outlet={outlets.for(host)} render={(v) => v.properties ?? null} />),
     viewProperties: (view) => (
@@ -255,27 +283,59 @@ export function sharedValue<T>(shared: WorkflowShared, key: string): T | null {
   return key in shared ? (shared[key] as T) : null
 }
 
+/** Single collapsed banner shown when one or more dynamic tool chunks failed due to a newer deploy. */
+export function StaleChunkBanner(): ReactNode {
+  return (
+    <Alert className="absolute top-3 left-1/2 z-30 w-96 -translate-x-1/2 shadow-sm" data-testid="addon-stale-chunk-banner">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <AlertTitle>{STALE_CHUNK_RELOAD_TITLE}</AlertTitle>
+          <AlertDescription>{STALE_CHUNK_RELOAD_DESCRIPTION}</AlertDescription>
+        </div>
+        <Button size="sm" variant="default" className="shrink-0" onClick={reloadPage} data-testid="addon-stale-chunk-reload">
+          <RotateCw data-icon="inline-start" />
+          {STALE_CHUNK_RELOAD_ACTION}
+        </Button>
+      </div>
+    </Alert>
+  )
+}
+
 /**
  * Mounts a workflow host where its overlays draw. While its code loads,
  * nothing shows here (the add-on's ribbon commands say they are loading); if
- * it fails, a notice says so with Retry.
+ * it fails due to a stale deploy chunk, a single reload banner replaces
+ * per-trade Retry alerts; transient errors show Retry.
  */
-export function HostedWorkflow<P extends object>({ contribution, props }: { readonly contribution: ComponentContribution<P> | null; readonly props: P }): ReactNode {
+export function HostedWorkflow<P extends object>({
+  contribution,
+  props,
+  suppressStaleChunkError = false,
+}: {
+  readonly contribution: ComponentContribution<P> | null
+  readonly props: P
+  readonly suppressStaleChunkError?: boolean
+}): ReactNode {
   useContributionsVersion()
   if (!contribution) return null
   const state = loadState(contribution)
   if (state.status === 'loading') return null
   if (state.status === 'error') {
+    if (isStaleChunkLoadState(state)) {
+      return suppressStaleChunkError ? null : <StaleChunkBanner />
+    }
     return (
       <Alert variant="destructive" className="absolute top-3 left-1/2 z-30 w-96 -translate-x-1/2 shadow-sm" data-testid={`addon-error-${contribution.id}`}>
-        <AlertTitle>{contribution.label} didn’t load</AlertTitle>
-        <AlertDescription>{state.message}. Check your connection and try again.</AlertDescription>
-        <AlertAction>
-          <Button size="sm" variant="outline" onClick={() => retryContribution(contribution)} data-testid={`addon-retry-${contribution.id}`}>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <AlertTitle>{contribution.label} didn’t load</AlertTitle>
+            <AlertDescription>{state.message}. Check your connection and try again.</AlertDescription>
+          </div>
+          <Button size="sm" variant="outline" className="shrink-0" onClick={() => retryContribution(contribution)} data-testid={`addon-retry-${contribution.id}`}>
             <RotateCw data-icon="inline-start" />
             Retry
           </Button>
-        </AlertAction>
+        </div>
       </Alert>
     )
   }

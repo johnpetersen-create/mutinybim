@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { HOST_VOID_POINT } from "../hosting/contract";
 import { activePackSet } from "../packs/scope";
-import { areaHolesProblem } from "../placement/area-holes";
+import { areaRingsProblem } from "../placement/area-holes";
 import { surfaceBoundPlacement } from "../placement/surface-bind";
 import { hostedIds } from "../qto/hosted";
 import type { BimElement, Slab, Wall } from "../types";
@@ -34,15 +34,21 @@ function hasPotentialHostedCut(elements: Elements, slab: Slab): boolean {
 }
 
 // Validate the immutable authored material domain once; host cuts are revision-dependent.
-const validHoles = new WeakMap<Slab, boolean>();
-function hasValidHoles(slab: Slab): boolean {
-  const holes = slab.placement?.kind === "area" ? slab.placement.holes : undefined;
-  if (!holes?.length) return true;
-  const cached = validHoles.get(slab);
-  if (cached !== undefined) return cached;
-  const valid = areaHolesProblem(slab.outline, holes) === null;
-  validHoles.set(slab, valid);
-  return valid;
+const ringProblems = new WeakMap<Slab, string | null>();
+
+function slabRingProblem(slab: Slab): string | null {
+  let problem = ringProblems.get(slab);
+  if (problem === undefined) {
+    const holes = slab.placement?.kind === "area" ? slab.placement.holes : undefined;
+    problem = areaRingsProblem(slab.outline, holes);
+    ringProblems.set(slab, problem);
+  }
+  return problem;
+}
+
+/** Why the authored footprint minus holes cannot establish the slab material. */
+export function slabMaterialProblem(elements: Elements, slab: Slab): string | null {
+  return hasPotentialHostedCut(elements, slab) ? "A registered cutter may change the slab material." : slabRingProblem(slab);
 }
 
 /** The native face provider describes horizontal slabs whose top is on their level.
@@ -57,7 +63,7 @@ function namedSlabSurface(elements: Elements, wall: Wall, slab: BimElement, end:
   const p = slab.placement;
   if (p && (p.kind !== "area" || elements[p.levelId]?.kind !== "level" || p.slope ||
             (p.offsetMm ?? 0) !== 0 || (p.vertical ?? "top") !== "top")) return null;
-  if (!Number.isFinite(slab.thickness) || slab.thickness <= 0 || !hasValidHoles(slab) || hasPotentialHostedCut(elements, slab)) return null;
+  if (!Number.isFinite(slab.thickness) || slab.thickness <= 0 || (p?.holes?.length && slabRingProblem(slab)) || hasPotentialHostedCut(elements, slab)) return null;
   const row = surfaceFaceRow(slab.kind);
   const outline = row?.footprint(slab, elements);
   const face = binding.face ?? (target === "floor" ? "top" : "underside");

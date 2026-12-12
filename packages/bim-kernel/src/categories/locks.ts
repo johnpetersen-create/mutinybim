@@ -17,6 +17,7 @@ const DISPLAY_ONLY_VIEW_CATEGORIES: ReadonlySet<string> = new Set([
   "run_labels",
   "part_marks",
   "space_labels",
+  "explicit_tags",
 ]);
 
 /** View categories excluded from the quick-lock toolbar menu (managed via dedicated controls). */
@@ -40,7 +41,7 @@ export const LOCKABLE_CATEGORIES: readonly string[] = [
 /** Canonical lockable category identifier. */
 export type LockableCategory = Exclude<
   ViewCategory,
-  "insulation" | "opening_tags" | "run_labels" | "part_marks" | "space_labels"
+  "insulation" | "opening_tags" | "run_labels" | "part_marks" | "space_labels" | "explicit_tags"
 > | ViewMarkerLockCategory;
 
 const LOCKABLE_CATEGORY_SET: ReadonlySet<string> = new Set(LOCKABLE_CATEGORIES);

@@ -78,6 +78,7 @@ export const VIEW_CATEGORY_LABELS: Readonly<Record<ViewCategory, string>> = {
   run_labels: "Run labels (pipe & duct)",
   part_marks: "Equipment & device marks",
   space_labels: "Room & space labels",
+  explicit_tags: "Placed tags",
 };
 
 export const BUILDING_VIEW_DISCIPLINE: ClassDiscipline = "architecture";

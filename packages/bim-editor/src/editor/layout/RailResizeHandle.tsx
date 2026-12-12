@@ -2,7 +2,7 @@
 
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
-import { clampLayoutWidth } from '../../contracts/building-model/layout-prefs'
+import { clampLayoutWidth, LAYOUT_WIDTH_MIN_PX, LAYOUT_WIDTH_MAX_PX } from '../../contracts/building-model/layout-prefs'
 import { cn } from '../../ui/cn'
 
 /** How far one arrow key moves the edge, px (Shift: five times that). */
@@ -12,6 +12,7 @@ interface Props {
   /** Which edge of its sidebar the handle sits on: a left sidebar's right edge, a right sidebar's left edge. */
   readonly edge: 'right' | 'left'
   readonly width: number
+  readonly maximum?: number
   /** While dragging: the width to show now (nothing is saved yet). */
   readonly onPreview: (px: number | null) => void
   /** Drag released, an arrow key, or double-click: the width to keep. */
@@ -26,7 +27,7 @@ interface Props {
  * that lights up on hover, a "Drag to resize" tooltip, double-click for the
  * default width, and arrow keys when focused.
  */
-export function RailResizeHandle({ edge, width, onPreview, onCommit, defaultWidth, ariaLabel }: Props) {
+export function RailResizeHandle({ edge, width, maximum = LAYOUT_WIDTH_MAX_PX, onPreview, onCommit, defaultWidth, ariaLabel }: Props) {
   const from = useRef<{ x: number; width: number } | null>(null)
   const [dragging, setDragging] = useState(false)
   // The tooltip stays out of the way while the edge is dragged, and until the pointer leaves after a drag.
@@ -34,13 +35,13 @@ export function RailResizeHandle({ edge, width, onPreview, onCommit, defaultWidt
   const justDragged = useRef(false)
   // Dragging toward the inside of the screen makes a left sidebar wider and a right one narrower.
   const sign = edge === 'right' ? 1 : -1
-  const at = (clientX: number): number | null => (from.current ? clampLayoutWidth(from.current.width + sign * (clientX - from.current.x)) : null)
+  const at = (clientX: number): number | null => (from.current ? Math.min(maximum, clampLayoutWidth(from.current.width + sign * (clientX - from.current.x))) : null)
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.shiftKey ? RAIL_KEY_STEP_PX * 5 : RAIL_KEY_STEP_PX
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault()
-      onCommit(clampLayoutWidth(width + (e.key === 'ArrowRight' ? step : -step) * sign))
+      onCommit(Math.min(maximum, clampLayoutWidth(width + (e.key === 'ArrowRight' ? step : -step) * sign)))
     } else if (e.key === 'Home' || e.key === 'Enter') {
       e.preventDefault()
       onCommit(defaultWidth)
@@ -55,8 +56,8 @@ export function RailResizeHandle({ edge, width, onPreview, onCommit, defaultWidt
           aria-orientation="vertical"
           aria-label={ariaLabel}
           aria-valuenow={width}
-          aria-valuemin={160}
-          aria-valuemax={960}
+          aria-valuemin={LAYOUT_WIDTH_MIN_PX}
+          aria-valuemax={maximum}
           tabIndex={0}
           data-dragging={dragging ? 'true' : undefined}
           data-testid="rail-resize-handle"

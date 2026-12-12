@@ -1,5 +1,7 @@
 import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
+import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
+import { cappedPrism, clipTopCut, withTopCut } from "./top-cuts";
 
 /**
  * Placements and the solids the importer reads exactly (round 9 I9): local
@@ -34,6 +36,17 @@ export interface ReadShapeOptions {
    * prism without them (see `slottedPrism`). For walls: ArchiCAD writes some with 3 mm slots cut into them.
    */
   readonly slottedPrisms?: boolean;
+  /**
+   * With `meshPrisms`: a brep that isn't such a prism only because shallow notches, slots or rebates are cut into it
+   * (each within `MESH_NOTCH_DEPTH_MM` and 20% of slab thickness, together at most `MESH_NOTCH_VOLUME` of it) reads as its
+   * outline pushed up (see `notchedPrism`). For slabs: ArchiCAD cuts insulated flat roofs and floor fields so.
+   */
+  readonly notchedPrisms?: boolean;
+  /**
+   * Read planes cutting an upright solid's top (a half-space clipping it, or a brep's top faces) as its top cuts
+   * (`ImportTopCut`, see `top-cuts.ts`). For walls: a wall's body profile keeps a top that isn't level.
+   */
+  readonly topCuts?: boolean;
 }
 
 /** A footprint corner may stand this far outside its bounding box, mm. */
@@ -91,6 +104,8 @@ export interface ShapeReading {
   unread: string | null;
   /** An outline with holes was read, holes and all. Only that: `unread` says anything else that wasn't read. */
   holed?: boolean;
+  /** Planes cutting a solid's top were read as its top cuts. Only that: `unread` says anything else that wasn't read. */
+  topCut?: boolean;
 }
 
 function numberList(token: StepToken | undefined, dimensions: 2 | 3): token is { readonly kind: "list"; readonly items: readonly Extract<StepToken, { kind: "number" }>[] } {
@@ -332,12 +347,16 @@ export class GeometryReader {
       case "IFCBOOLEANRESULT": {
         const first: ShapeReading = { extrusions: [], points: [], unread: null };
         this.item(e.args[1] ?? { kind: "null" }, frame, first, depth + 1, opts);
-        out.extrusions.push(...first.extrusions);
+        // Revit often writes a cut whose plane lies on the wall's face: it removes nothing, so the wall reads as uncut.
+        const cuts = !this.removesNothing(e, frame, first);
+        // A plane cutting the top off one upright extrusion: kept on it, for a wall to take as its top.
+        const top = cuts && opts.topCuts && !first.unread && !first.holed && first.extrusions.length === 1 && !first.extrusions[0]?.circle ? clipTopCut(this, e, frame) : null;
+        out.extrusions.push(...(top ? [withTopCut(first.extrusions[0] as ImportExtrusion, top)] : first.extrusions));
         out.points.push(...first.points);
         if (first.holed) out.holed = true;
+        if (first.topCut || top) out.topCut = true;
         if (first.unread) out.unread ??= first.unread;
-        // Revit often writes a cut whose plane lies on the wall's face: it removes nothing, so the wall reads as uncut.
-        if (!this.removesNothing(e, frame, first)) out.unread ??= "cut by another shape";
+        if (cuts && !top) out.unread ??= "cut by another shape";
         return;
       }
       case "IFCMAPPEDITEM": {
@@ -374,9 +393,15 @@ export class GeometryReader {
         // ArchiCAD writes many walls as a brep (its "elements with junctions" export): one that is a straight upright prism reads as one.
         let prism = opts.meshPrisms ? this.meshPrism(e.args[0], frame) : opts.meshPrismsAlong ? this.meshPrismAlong(e.args[0], frame) : null;
         if (typeof prism === "string" && opts.slottedPrisms) prism = this.slottedPrism(e.args[0], frame) ?? prism;
+        if (typeof prism === "string" && opts.notchedPrisms) {
+          const notched = this.notchedPrism(e.args[0], frame);
+          if (typeof notched !== "string") prism = notched;
+        }
+        if (typeof prism === "string" && opts.topCuts) prism = cappedPrism(this, e.args[0], frame, MESH_PRISM_MAX_FACES) ?? prism;
         if (prism && typeof prism !== "string") {
           out.extrusions.push(prism);
           if (prism.holes) out.holed = true;
+          if (prism.topCuts) out.topCut = true;
           for (const p of prism.base) out.points.push(p, add(p, prism.along));
           return;
         }
@@ -388,6 +413,14 @@ export class GeometryReader {
       case "IFCFACEBASEDSURFACEMODEL":
       case "IFCSHELLBASEDSURFACEMODEL": {
         const sets = e.args[0]?.kind === "list" ? e.args[0].items : [];
+        // One closed set of faces is a solid like a brep's shell (Revit writes "Compound Ceiling" coverings so): a prism reads as one.
+        const prism = opts.meshPrisms && sets.length === 1 && this.closedFaces(sets[0]) ? this.meshPrism(sets[0], frame) : null;
+        if (prism && typeof prism !== "string") {
+          out.extrusions.push(prism);
+          if (prism.holes) out.holed = true;
+          for (const p of prism.base) out.points.push(p, add(p, prism.along));
+          return;
+        }
         for (const set of sets) this.brepPoints(set, frame, out);
         out.unread ??= "a mesh";
         return;
@@ -418,6 +451,39 @@ export class GeometryReader {
     const length = Math.hypot(local.z.x, local.z.y, local.z.z);
     if (!(length > 0)) return false;
     return first.points.every((p) => (removedSide * dot(local.z, add(p, mul(local.o, -1)))) / length <= 1);
+  }
+
+  /**
+   * Whether a set of faces closes round a solid: every edge of every loop shared by exactly two faces (corners matched
+   * to 0.01 mm). A surface model needn't be closed, and an open one says nothing about a solid.
+   */
+  private closedFaces(setRef: StepToken | undefined): boolean {
+    const faceRefs = this.entity(setRef)?.args[0];
+    if (faceRefs?.kind !== "list" || faceRefs.items.length === 0) return false;
+    const key = (p: ImportPoint): string => `${Math.round(p.x * 100)},${Math.round(p.y * 100)},${Math.round(p.z * 100)}`;
+    const edges = new Map<string, number>();
+    for (const f of faceRefs.items) {
+      const bounds = this.entity(f)?.args[0];
+      if (bounds?.kind !== "list") return false;
+      for (const bound of bounds.items) {
+        const loop = this.entity(this.entity(bound)?.args[0]);
+        const refs = loop?.type === "IFCPOLYLOOP" && loop.args[0]?.kind === "list" ? loop.args[0].items : [];
+        if (refs.length < 3) return false;
+        const keys: string[] = [];
+        for (const r of refs) {
+          const q = this.point(r);
+          if (!q) return false;
+          keys.push(key(q));
+        }
+        keys.forEach((k, i) => {
+          const next = keys[(i + 1) % keys.length] as string;
+          if (k === next) return;
+          const edge = k < next ? `${k}|${next}` : `${next}|${k}`;
+          edges.set(edge, (edges.get(edge) ?? 0) + 1);
+        });
+      }
+    }
+    return edges.size > 0 && [...edges.values()].every((n) => n === 2);
   }
 
   /**
@@ -650,6 +716,43 @@ export class GeometryReader {
       }
     }
     return { base: outline.map((p) => ({ x: p.x, y: p.y, z: zMin })), along: { x: 0, y: 0, z: zMax - zMin } };
+  }
+
+  /**
+   * A closed shell that is one flat footprint pushed straight up but for shallow notches, slots and rebates cut into
+   * it, as the prism without them (see `notchedPrismFromFaces`). Else, in words, why not (for reports and research only).
+   */
+  notchedPrism(shellRef: StepToken | undefined, frame: Frame): ImportExtrusion | string {
+    const shell = this.entity(shellRef);
+    const faceRefs = shell?.args[0]?.kind === "list" ? shell.args[0].items : [];
+    if (faceRefs.length < 6) return "fewer than six faces";
+    if (faceRefs.length > MESH_PRISM_MAX_FACES) return "too many faces";
+    // Each face's loops, its outer bound first, and the face's area vector (Newell's, the bounds' orientation applied).
+    const faces: NotchedPrismFace[] = [];
+    for (const f of faceRefs) {
+      const bounds = this.entity(f)?.args[0];
+      if (bounds?.kind !== "list" || bounds.items.length === 0) return "a face that couldn't be read";
+      const loops: ImportPoint[][] = [];
+      const normal = { x: 0, y: 0, z: 0 };
+      for (const bound of bounds.items) {
+        const b = this.entity(bound);
+        const loop = this.entity(b?.args[0]);
+        const refs = loop?.type === "IFCPOLYLOOP" && loop.args[0]?.kind === "list" ? loop.args[0].items : [];
+        const pts = refs.map((r) => this.point(r));
+        if (pts.length < 3 || pts.some((p) => !p)) return "a face that couldn't be read";
+        const placed = pts.map((p) => apply(frame, p as ImportPoint));
+        const sense = b?.args[1]?.kind === "enum" && b.args[1].value === "F" ? -1 : 1;
+        placed.forEach((p, i) => {
+          const q = placed[(i + 1) % placed.length] as ImportPoint;
+          normal.x += (sense * (p.y - q.y) * (p.z + q.z)) / 2;
+          normal.y += (sense * (p.z - q.z) * (p.x + q.x)) / 2;
+          normal.z += (sense * (p.x - q.x) * (p.y + q.y)) / 2;
+        });
+        loops.push(placed);
+      }
+      faces.push({ loops, normal });
+    }
+    return notchedPrismFromFaces(faces);
   }
 
   /**

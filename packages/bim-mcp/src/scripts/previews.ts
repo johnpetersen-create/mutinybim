@@ -121,7 +121,7 @@ export function parseKeptScript(value: unknown): KeptScript | null {
  * One answer for all four, so an id tells a stranger nothing.
  */
 export async function readKeptScript(store: ScriptPreviewStore, ownerId: string, id: string, now: number): Promise<KeptScript | null> {
-  if (!KEPT_SCRIPT_ID.test(id)) return null;
+  if (typeof id !== "string" || !KEPT_SCRIPT_ID.test(id)) return null;
   const found = parseKeptScript(await store.get(id));
   if (!found || found.id !== id || found.ownerId !== ownerId || found.expiresAt <= now) return null;
   if (keptScriptId(found.ownerId, found.source, found.reads) !== id) {
@@ -163,8 +163,15 @@ export interface ScriptReplacement {
   readonly all?: boolean | undefined;
 }
 
-function shown(text: string): string {
-  const one = text.replace(/\s+/g, " ").trim();
+function describeType(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+function shown(text: unknown): string {
+  const raw = typeof text === "string" ? text : String(text ?? "");
+  const one = raw.replace(/\s+/g, " ").trim();
   return one.length > 60 ? `${one.slice(0, 60)}…` : one;
 }
 
@@ -191,12 +198,39 @@ export type ReplacementResult =
 
 /**
  * A script's text with exact replacements made in order. Refused, naming the
- * replacement and what to do, when an `old` text isn't in the script or is
- * there more than once (without `all`); nothing is changed then.
+ * replacement and what to do, when an `old` text isn't in the script, is
+ * there more than once (without `all`), or any input field is not a string;
+ * nothing is changed then.
  */
 export function applyReplacements(source: string, replace: readonly ScriptReplacement[]): ReplacementResult {
+  if (typeof source !== "string") {
+    return { ok: false, message: `script.source must be a string (got ${describeType(source)}). Nothing was changed.` };
+  }
+  if (!Array.isArray(replace) || replace.length === 0) {
+    return { ok: false, message: `script.replace must be a non-empty array of { old, new } string replacements (got ${describeType(replace)}). Nothing was changed.` };
+  }
+  for (let index = 0; index < replace.length; index++) {
+    const entry: unknown = replace[index];
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      return { ok: false, message: `script.replace[${index}] must be an object with string "old" and "new" fields (got ${describeType(entry)}). Nothing was changed.` };
+    }
+    const rec = entry as { readonly old?: unknown; readonly new?: unknown; readonly all?: unknown };
+    if (typeof rec.old !== "string") {
+      return { ok: false, message: `script.replace[${index}].old must be a non-empty string (got ${describeType(rec.old)}). Nothing was changed.` };
+    }
+    if (rec.old.length === 0) {
+      return { ok: false, message: `script.replace[${index}].old must be a non-empty string. Nothing was changed.` };
+    }
+    if (typeof rec.new !== "string") {
+      return { ok: false, message: `script.replace[${index}].new must be a string (got ${describeType(rec.new)}). Nothing was changed.` };
+    }
+    if (rec.all !== undefined && typeof rec.all !== "boolean") {
+      return { ok: false, message: `script.replace[${index}].all must be a boolean when provided (got ${describeType(rec.all)}). Nothing was changed.` };
+    }
+  }
   let text = source;
-  for (const [index, r] of replace.entries()) {
+  for (let index = 0; index < replace.length; index++) {
+    const r = replace[index]!;
     const which = `Replacement ${index + 1} ("${shown(r.old)}")`;
     if (r.old === r.new) return { ok: false, message: `${which} changes nothing: old and new are the same text.`, failedOld: r.old, sourceAfterPrior: text };
     const count = text.split(r.old).length - 1;

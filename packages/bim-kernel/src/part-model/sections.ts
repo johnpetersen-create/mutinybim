@@ -229,8 +229,8 @@ export function partSectionLinksIssues(
       });
       return;
     }
-    if (ep.portId !== undefined && sec.ports && sec.ports.length > 0) {
-      if (!sec.ports.some((p) => p.id === ep.portId)) {
+    if (ep.portId !== undefined) {
+      if (!sec.ports || !sec.ports.some((p) => p.id === ep.portId)) {
         issues.push({
           field: `sectionLinks.${linkId}.${side}`,
           message: `Section link "${linkId}" references unknown port "${ep.portId}" on section "${ep.sectionId}".`,
@@ -251,20 +251,16 @@ export function partSectionLinksIssues(
   return issues;
 }
 
-/**
- * Returns every other external `connectorId` reachable from `connectorId`
- * through internal `"flow"` / `"return"` / `"bypass"` links in `sectionLinks`.
- * Used by topology traversal so inline multi-section equipment passes flow
- * along connected same-system paths without hardcoding categories.
- */
-export function sectionFlowConnectedConnectors(
-  sectionLinks: readonly PartSectionLink[] | undefined,
-  connectorId: string,
-): string[] {
-  if (!sectionLinks || sectionLinks.length === 0) return [];
+const SECTION_FLOW_CACHE = new WeakMap<readonly PartSectionLink[], Map<string, readonly string[]>>();
+
+function computeSectionFlowIndex(sectionLinks: readonly PartSectionLink[]): Map<string, readonly string[]> {
   const adj = new Map<string, string[]>();
-  const keyOf = (ep: PartGraphEndpoint): string =>
-    ep.kind === "connector" ? `c:${ep.connectorId}` : `s:${ep.sectionId}`;
+  const keyOf = (ep: PartGraphEndpoint, stream: string | undefined): string =>
+    ep.kind === "connector"
+      ? `c:${ep.connectorId}`
+      : stream
+        ? `s:${ep.sectionId}#${stream}`
+        : `s:${ep.sectionId}`;
   const addEdge = (a: string, b: string) => {
     let list = adj.get(a);
     if (!list) {
@@ -273,32 +269,58 @@ export function sectionFlowConnectedConnectors(
     }
     list.push(b);
   };
+  const connectors = new Set<string>();
   for (const link of sectionLinks) {
     const kind = link.kind ?? "flow";
     if (kind !== "flow" && kind !== "return" && kind !== "bypass") continue;
-    const a = keyOf(link.from);
-    const b = keyOf(link.to);
+    const a = keyOf(link.from, link.stream);
+    const b = keyOf(link.to, link.stream);
     addEdge(a, b);
     addEdge(b, a);
+    if (link.from.kind === "connector") connectors.add(link.from.connectorId);
+    if (link.to.kind === "connector") connectors.add(link.to.connectorId);
   }
-  const start = `c:${connectorId}`;
-  if (!adj.has(start)) return [];
-  const seen = new Set<string>([start]);
-  const queue = [start];
-  const out: string[] = [];
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    for (const next of adj.get(cur) ?? []) {
-      if (seen.has(next)) continue;
-      seen.add(next);
-      if (next.startsWith("c:")) {
-        out.push(next.slice(2));
-      } else {
-        queue.push(next);
+  const index = new Map<string, readonly string[]>();
+  for (const connectorId of connectors) {
+    const start = `c:${connectorId}`;
+    const seen = new Set<string>([start]);
+    const queue = [start];
+    const out: string[] = [];
+    for (let head = 0; head < queue.length; head++) {
+      const cur = queue[head]!;
+      for (const next of adj.get(cur) ?? []) {
+        if (seen.has(next)) continue;
+        seen.add(next);
+        if (next.startsWith("c:")) {
+          out.push(next.slice(2));
+        } else {
+          queue.push(next);
+        }
       }
     }
+    index.set(connectorId, out);
   }
-  return out;
+  return index;
+}
+
+/**
+ * Returns every other external `connectorId` reachable from `connectorId`
+ * through internal `"flow"` / `"return"` / `"bypass"` links in `sectionLinks`.
+ * Scopes internal section vertices by `link.stream` when declared so multi-stream
+ * heat-exchange sections do not short independent fluids, and memoizes per
+ * `sectionLinks` array for O(1) hot-path lookups.
+ */
+export function sectionFlowConnectedConnectors(
+  sectionLinks: readonly PartSectionLink[] | undefined,
+  connectorId: string,
+): string[] {
+  if (!sectionLinks || sectionLinks.length === 0) return [];
+  let index = SECTION_FLOW_CACHE.get(sectionLinks);
+  if (!index) {
+    index = computeSectionFlowIndex(sectionLinks);
+    SECTION_FLOW_CACHE.set(sectionLinks, index);
+  }
+  return [...(index.get(connectorId) ?? [])];
 }
 
 /** Projects a parent part type's ordered sub-components into BOM takeoff lines for one instance. */

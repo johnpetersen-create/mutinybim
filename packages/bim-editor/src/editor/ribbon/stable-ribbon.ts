@@ -37,6 +37,7 @@ function sameCommand(a: RibbonCommand, b: RibbonCommand): boolean {
     a.pressed === b.pressed &&
     (a.run === undefined) === (b.run === undefined) &&
     a.split === b.split &&
+    a.handsOffKeyboard === b.handsOffKeyboard &&
     a.testId === b.testId &&
     sameStrings(a.keywords, b.keywords) &&
     sameCommands(a.children, b.children)
@@ -54,7 +55,7 @@ function sameCommands(a: readonly RibbonCommand[] | undefined, b: readonly Ribbo
 
 function sameGroup(a: RibbonGroup, b: RibbonGroup): boolean {
   const toolsSame = a.tool === b.tool || (a.tool !== undefined && b.tool !== undefined && a.tool.value === b.tool.value && a.tool.ariaLabel === b.tool.ariaLabel)
-  return a.id === b.id && a.label === b.label && a.shared === b.shared && toolsSame && sameCommands(a.commands, b.commands)
+  return a.id === b.id && a.label === b.label && a.shared === b.shared && a.section === b.section && toolsSame && sameCommands(a.commands, b.commands)
 }
 
 /** True when two built ribbons show the same thing (handlers aside). */

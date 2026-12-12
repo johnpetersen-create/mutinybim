@@ -1,4 +1,4 @@
-import { ALLOCATION_POLICY_LABELS, QUANTITY_KEYS, allocate, allQuestions, answerValidity, askerWords, authorWords, modelAnswerFor, ownerWords, questionAt, recordValidity, productChainOf, questionOutcomeLabel, questionThread, submittalsIn, type Question, allocatedActualLine, allocationPolicyOf, designOccupants, elementsOfKind, formatQuantity, modelSpaceLocator, plannedPartGroups, spaceAreaM2, spaceLabel, tracingRefusal, zonesOfSpace, zoneBoundsOf, elementCoreOf, isClassifiedElement, isCoreElement, type BimElement, type AllocationGroup, type DrawingUnderlay, type ModelState, type Space, type Zone } from "@permitzip/bim-kernel";
+import { ALLOCATION_POLICY_LABELS, QUANTITY_KEYS, allocate, allQuestions, answerValidity, askerWords, authorWords, modelAnswerFor, ownerWords, questionAt, recordValidity, productChainOf, questionOutcomeLabel, questionThread, submittalsIn, type Question, allocatedActualLine, allocationPolicyOf, designOccupants, elementsOfKind, formatQuantity, modelSpaceLocator, plannedPartGroups, spaceAreaM2, spaceLabel, tracingRefusal, underlayHostLevelId, zonesOfSpace, zoneBoundsOf, elementCoreOf, isClassifiedElement, isCoreElement, type BimElement, type AllocationGroup, type DrawingUnderlay, type ModelState, type Space, type Zone } from "@permitzip/bim-kernel";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import { PACK_READ_POINT, activePackSet } from "@permitzip/bim-kernel/packs";
 import { serviceLinkFacts } from "@permitzip/bim-sync";
@@ -300,10 +300,11 @@ function zoneFacts(elements: Elements, zone: Zone): Facts {
 
 function underlayFacts(elements: Elements, u: DrawingUnderlay): Facts {
   const refusal = tracingRefusal(u);
+  const levelId = underlayHostLevelId(u);
   return {
     file: u.source.name,
     ...(u.source.page ? { page: u.source.page } : {}),
-    level: levelName(elements, u.levelId) ?? u.levelId,
+    ...(levelId ? { level: levelName(elements, levelId) ?? levelId } : {}),
     scale: u.calibration ? u.calibration.method.replace(/_/g, " ") : "not set",
     tracing: refusal ?? "on",
   };

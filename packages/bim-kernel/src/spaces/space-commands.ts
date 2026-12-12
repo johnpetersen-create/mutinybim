@@ -431,9 +431,8 @@ function cleaned(points: readonly Vec2[]): Vec2[] {
 
 function requireTraceable(e: Edit, underlayId: string, levelId: ElementId | undefined): DrawingUnderlay {
   const u = current(e, underlayId, "drawing_underlay", "underlay");
-  const why = tracingRefusal(u);
+  const why = tracingRefusal(u, levelId);
   if (why) refuse("invalid_value", why, [u.id]);
-  if (levelId && u.levelId !== levelId) refuse("invalid_value", `${u.source.name} is on another level; trace over an underlay on the space's own level`, [u.id]);
   return u;
 }
 

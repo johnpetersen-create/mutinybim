@@ -77,3 +77,22 @@ export function measureSlabPair(subject: readonly Convex[], pieces: readonly Con
   }
   return { kind: "overlap", depthMm: depth };
 }
+
+// Cache by the indexed solid pieces, whose lifetime already tracks slab edits
+// and level moves. Only a plumb run overlapping a cut slab needs this test.
+const holeSolids = new WeakMap<readonly Convex[], readonly Convex[]>();
+
+/** Distinguish clipping the rim of an authored cut from passing through uncut floor. */
+export function intersectsSlabVoid(subject: readonly Convex[], pieces: readonly Convex[], slab: Slab, span: Aabb): boolean {
+  const holes = slab.placement?.kind === "area" ? slab.placement.holes : undefined;
+  if (!holes?.length) return false;
+  let voids = holeSolids.get(pieces);
+  if (!voids) {
+    voids = holes.flatMap((hole) => areaConvexPieces(hole).map((ring) => prismConvex(ring, span.min.z, span.max.z)));
+    holeSolids.set(pieces, voids);
+  }
+  return subject.some((shape) => {
+    const box = aabbOfPoints(shape.points);
+    return voids.some((voidPiece) => aabbOverlap(box, aabbOfPoints(voidPiece.points)) && penetration(shape, voidPiece) > 0);
+  });
+}

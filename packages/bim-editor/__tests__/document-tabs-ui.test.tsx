@@ -42,6 +42,47 @@ describe('document tab bar', () => {
 })
 
 describe('views and sheets browser', () => {
+  test('finds sheets and placed views together, then restores collapsed folders on Escape', () => {
+    const model = run(modelWithViewAndSheet(), { type: 'place_viewport', viewportId: 'vp-1', sheetId: 's-m101', viewId: 'v-l1', center: { x: 400, y: 300 } })
+    const onOpen = jest.fn()
+    render(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={model} canEdit blockedReason="" open={{ kind: 'model', mode: '3d' }} onOpen={onOpen} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    const search = screen.getByRole('searchbox', { name: 'Search views and sheets' })
+    fireEvent.click(screen.getByRole('button', { name: /Floor plans/ }))
+    expect(screen.queryByTestId('view-row-v-l1')).toBeNull()
+    fireEvent.change(search, { target: { value: 'm1.01' } })
+    expect(screen.getByTestId('sheet-row-M1.01')).toBeVisible()
+    fireEvent.click(within(screen.getByTestId('view-row-v-l1')).getByText('Level 1'))
+    expect(onOpen).toHaveBeenCalledWith({ kind: 'view', id: 'v-l1' })
+    fireEvent.change(search, { target: { value: 'hvac first' } })
+    expect(screen.getByTestId('sheet-row-M1.01')).toBeVisible()
+    expect(screen.queryByTestId('view-row-v-l1')).toBeNull()
+    fireEvent.change(search, { target: { value: 'absent' } })
+    expect(screen.getByRole('status')).toHaveTextContent('No matching views or sheets')
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(search).toHaveValue('')
+    expect(screen.getByRole('button', { name: /Floor plans/ })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  test('a large drawing set starts with folders, keeping only the active branch open', () => {
+    let model = modelWithViewAndSheet()
+    for (let i = 1; i <= 20; i++) {
+      model = run(model, { type: 'create_sheet', sheetId: 's-' + i, number: 'A-' + i, name: 'Architecture ' + i })
+    }
+    render(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={model} canEdit blockedReason="" open={{ kind: 'sheet', id: 's-m101' }} onOpen={jest.fn()} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    expect(screen.getByTestId('sheet-row-M1.01')).toBeVisible()
+    expect(screen.queryByTestId('sheet-row-A-1')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Architectural/ }))
+    expect(screen.getByTestId('sheet-row-A-1')).toBeVisible()
+  })
+
   test('a click opens a sheet or the plan in a tab', () => {
     const onOpen = jest.fn()
     render(

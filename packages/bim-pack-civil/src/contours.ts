@@ -46,7 +46,7 @@ interface PointMm {
   readonly z: number;
 }
 
-function surfacePointsMm(surface: GradingSurface): PointMm[] {
+export function surfacePointsMm(surface: GradingSurface): PointMm[] {
   return surface.points.map((p) => ({
     x: to(p.easting, "mm"),
     y: to(p.northing, "mm"),
@@ -250,29 +250,23 @@ function pointAndTangentAtDistance(
   return null;
 }
 
-function boundaryEdgesOfSurface(pts: readonly PointMm[], faces: readonly TinFace[]): [Vec2, Vec2][] {
-  const counts = new Map<string, { readonly a: number; readonly b: number; count: number }>();
-  const addEdge = (u: number, v: number): void => {
+/** Edges belonging to only one triangle, including the edges of holes. */
+export function tinBoundaryEdges(faces: readonly TinFace[]): { a: number; b: number; face: TinFace }[] {
+  const counts = new Map<string, { a: number; b: number; face: TinFace; count: number }>();
+  const addEdge = (u: number, v: number, face: TinFace): void => {
     const lo = Math.min(u, v);
     const hi = Math.max(u, v);
     const key = `${lo}:${hi}`;
     const hit = counts.get(key);
     if (hit) hit.count += 1;
-    else counts.set(key, { a: lo, b: hi, count: 1 });
+    else counts.set(key, { a: lo, b: hi, face, count: 1 });
   };
   for (const f of faces) {
-    addEdge(f.a, f.b);
-    addEdge(f.b, f.c);
-    addEdge(f.c, f.a);
+    addEdge(f.a, f.b, f);
+    addEdge(f.b, f.c, f);
+    addEdge(f.c, f.a, f);
   }
-  const out: [Vec2, Vec2][] = [];
-  for (const e of counts.values()) {
-    if (e.count !== 1) continue;
-    const a = pts[e.a];
-    const b = pts[e.b];
-    if (a && b) out.push([{ x: a.x, y: a.y }, { x: b.x, y: b.y }]);
-  }
-  return out;
+  return [...counts.values()].filter(e => e.count === 1);
 }
 
 /**
@@ -350,11 +344,13 @@ export function extractGradingContours(
   const graphics: PlanGraphic[] = [];
 
   if (includeBoundary) {
-    for (const [a, b] of boundaryEdgesOfSurface(pts, surface.faces)) {
+    for (const edge of tinBoundaryEdges(surface.faces)) {
+      const a = pts[edge.a], b = pts[edge.b];
+      if (!a || !b) continue;
       graphics.push({
         form: "line",
-        a,
-        b,
+        a: { x: a.x, y: a.y },
+        b: { x: b.x, y: b.y },
         pen: isExisting ? "thin" : "medium",
         ...(isExisting ? { dash: "dashed", tone: "halftone" as const } : {}),
       });

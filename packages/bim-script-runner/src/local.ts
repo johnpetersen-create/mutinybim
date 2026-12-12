@@ -1,7 +1,8 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RUNNER_CONTRACT, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
+import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
+import { RUNNER_CONTRACT, sliceAsModel, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
 import { buildScriptRunner } from "./build";
 import { superviseRun } from "./supervisor";
 import { RUNNER_RESULT_SCHEMA, toScriptRunResult } from "./result";
@@ -129,6 +130,6 @@ export class LocalScriptRunner implements ScriptRunner {
       console.error("[script-runner] the supervisor's answer isn't a run result", { issues: line.error.issues.slice(0, 3) });
       return { ok: false, code: "runner_error", message: "the script runner's answer isn't a run result", ms: ms() };
     }
-    return toScriptRunResult(line.data, ms);
+    return toScriptRunResult(line.data, ms, modelStatePackSet(sliceAsModel(request.slice)));
   }
 }

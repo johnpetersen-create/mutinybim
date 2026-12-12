@@ -161,8 +161,12 @@ Every calculation must:
    on the shape. For kernel changes this saves a lot of rework. To work on an
    existing issue, comment `/claim` on it (see [Claiming an issue](#claiming-an-issue)).
 2. Keep pull requests small and focused. One idea per pull request.
-3. **Open pull request limit:** Each contributor may keep at most **3 ready-for-review**,
-   **3 draft**, and **5 total** open pull requests at once. Keep speculative or
+3. **Open pull request limit:** The default is **3 ready for review**, **3 drafts**
+   and **5 total** per contributor. Under the [extended limits](.github/pr-governance.json),
+   `5hyycjb77y` and `ReverseZoom2151` can each have **6 ready for review**, **6 drafts**
+   and **10 total**. Both sets of limits exclude drafts opened before 7 December
+   2026 at 00:00 UTC while they remain drafts. Maintainers and bots are exempt.
+   Queue limits do not change review or merge permissions. Keep speculative or
    stacked work-in-progress branches on your fork until earlier pull requests land.
    New pull requests opened above this limit are closed automatically with a note
    so the review queue stays manageable.

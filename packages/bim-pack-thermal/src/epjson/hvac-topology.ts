@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  asElementId,
   elementsOfKind,
   evaluatePerformanceCurve,
-  linkAdapterId,
   orderedPartSections,
   organizationOf,
   paramValue,
@@ -13,7 +13,6 @@ import {
   runNeighbours,
   spaceOutlines,
   zoneSpaceIds,
-  zonesServedBy,
   type ElementId,
   type ModelState,
   type OperatingSchedule,
@@ -25,6 +24,7 @@ import {
   type PerformanceCurve,
   type ServiceLink,
   type Space,
+  type Zone,
 } from "@permitzip/bim-kernel";
 import { canonicalizeEpJson } from "./canonicalize";
 import {
@@ -143,6 +143,8 @@ export interface HvacTopologyCompileResult {
   readonly objects: Record<string, Record<string, Record<string, unknown>>>;
   readonly summary: HvacTopologySummary;
   readonly warnings: readonly string[];
+  /** Element ids read while compiling HVAC topology (parts, part types, links, zones, runs, org curves/schedules). */
+  readonly watchedElementIds: readonly ElementId[];
 }
 
 // ---------------------------------------------------------------- helpers
@@ -383,12 +385,63 @@ function partTextSignature(part: PartInstance, def: PartTypeDefinition): string 
   return `${def.familyName} ${def.typeName} ${def.typeMark ?? ""} ${part.mark} ${sectionRoles}`.toLowerCase();
 }
 
+const NON_HVAC_CATEGORIES: ReadonlySet<string> = new Set([
+  "plumbing_fixture",
+  "plumbing_fixtures",
+  "plumbing_equipment",
+  "electrical_equipment",
+  "electrical_device",
+  "lighting_fixture",
+  "fire_protection",
+  "fire_alarm",
+]);
+
+const DOMESTIC_OR_NON_HVAC_SYSTEMS: ReadonlySet<string> = new Set([
+  "domestic_hot_water",
+  "domestic_cold_water",
+  "domestic_hot_water_recirc",
+  "sanitary",
+  "vent",
+  "storm",
+  "grease_waste",
+  "indirect_waste",
+  "gas",
+  "natural_gas",
+  "propane",
+  "fuel_gas",
+]);
+
 function classifyEquipmentPart(part: PartInstance, def: PartTypeDefinition): ClassifiedEquipKind {
+  // Category/trade guard before regex matching so plumbing/domestic/electrical parts are never hijacked.
+  const cat = String(def.category ?? "").toLowerCase();
+  if (
+    NON_HVAC_CATEGORIES.has(cat) ||
+    cat.startsWith("plumbing") ||
+    cat.startsWith("electrical") ||
+    cat.startsWith("lighting")
+  ) {
+    return "other";
+  }
+
+  const nonElectricalSysKinds = def.connectors
+    .filter((c) => c.domain !== "electrical" && String(c.systemKind ?? "").trim() !== "")
+    .map((c) => String(c.systemKind ?? "").toLowerCase());
+  if (
+    nonElectricalSysKinds.length > 0 &&
+    nonElectricalSysKinds.some((k) => DOMESTIC_OR_NON_HVAC_SYSTEMS.has(k)) &&
+    nonElectricalSysKinds.every((k) => DOMESTIC_OR_NON_HVAC_SYSTEMS.has(k) || k === "condensate")
+  ) {
+    return "other";
+  }
+
   const sig = partTextSignature(part, def);
   const roles = new Set((def.sections ?? []).map((s) => s.role.toLowerCase()));
   const sysKinds = new Set(def.connectors.map((c) => String(c.systemKind ?? "").toLowerCase()));
+  const hasAirSideSupply =
+    sysKinds.has("supply_air") ||
+    def.connectors.some((c) => c.domain === "duct" && String(c.systemKind ?? "").toLowerCase() === "supply_air");
 
-  if (/\bchiller\b/.test(sig) || roles.has("chiller") || roles.has("evaporator")) {
+  if (/\bchiller\b/.test(sig) || roles.has("chiller") || (roles.has("evaporator") && !hasAirSideSupply)) {
     return "chiller";
   }
   if (/\bboiler\b/.test(sig) || roles.has("boiler")) {
@@ -482,12 +535,14 @@ function hasAnyConnectorSystem(def: PartTypeDefinition, pattern: RegExp): boolea
 
 interface LibraryResolverContext {
   readonly model: ModelState;
+  readonly org: ReturnType<typeof organizationOf>;
   readonly options: HvacTopologyOptions;
   readonly objects: Record<string, Record<string, Record<string, unknown>>>;
   readonly warnings: string[];
   readonly compiledCurves: Map<string, { readonly name: string; readonly type: string }>;
   readonly compiledSchedules: Map<string, string>;
   readonly usedNames: Set<string>;
+  readonly watchedIds: Set<string>;
 }
 
 function resolveScheduleFromModel(
@@ -499,8 +554,11 @@ function resolveScheduleFromModel(
   const cached = ctx.compiledSchedules.get(scheduleKey);
   if (cached) return cached;
 
-  const org = organizationOf(ctx.model);
-  const embedded = org.operatingScheduleByKey.get(scheduleKey)?.entry.schedule;
+  const embeddedRec = ctx.org.operatingScheduleByKey.get(scheduleKey);
+  if (embeddedRec && !embeddedRec.builtIn && ctx.model.elements[embeddedRec.id]) {
+    ctx.watchedIds.add(embeddedRec.id);
+  }
+  const embedded = embeddedRec?.entry.schedule;
   const fromOpt = lookupRecord(ctx.options.scheduleLibrary, scheduleKey);
   const sched = embedded ?? fromOpt;
 
@@ -519,16 +577,20 @@ function resolveScheduleFromModel(
 }
 
 function lookupCurveByKey(ctx: LibraryResolverContext, key: string): PerformanceCurve | undefined {
-  const org = organizationOf(ctx.model);
-  const embedded = org.performanceCurveByKey.get(key)?.entry.curve;
-  if (embedded) return embedded;
+  const embeddedRec = ctx.org.performanceCurveByKey.get(key);
+  if (embeddedRec) {
+    if (!embeddedRec.builtIn && ctx.model.elements[embeddedRec.id]) {
+      ctx.watchedIds.add(embeddedRec.id);
+    }
+    return embeddedRec.entry.curve;
+  }
   return lookupRecord(ctx.options.curveLibrary, key);
 }
 
 /**
  * Resolves a performance curve following strict precedence:
- * 1. Model-embedded `organizationOf(model).performanceCurveByKey`
- * 2. Part/section inline `PerformanceCurve` (or string key resolved against model/options library)
+ * 1. Part-type-scoped `organizationOf(model).performanceCurveByKey` override (`${typeId}:${candKey}`)
+ * 2. Part/section inline `PerformanceCurve` (or explicit string key resolved against model/options library)
  * 3. Built-in ASHRAE/EnergyPlus default curve
  */
 function resolveAndCompileCurve(
@@ -539,23 +601,24 @@ function resolveAndCompileCurve(
   section: PartSection | undefined,
   defaultCurve: PerformanceCurve,
 ): string {
-  const org = organizationOf(ctx.model);
   let chosen: PerformanceCurve | undefined;
   let cacheKey: string | undefined;
 
-  // 1. Check section / part curve refs for matching candidate keys
+  // 1. Check part-type-scoped overrides and explicit section/part curve refs
   const sources: Array<Readonly<Record<string, PartSectionCurveRef>> | undefined> = [
     section?.curves,
     rp?.def.curves,
   ];
 
   for (const candKey of candidateKeys) {
-    // Check if an override curve exists in organizationOf(model) by exact key or part-qualified key
     if (rp) {
       const partScopedKey = `${rp.part.typeId}:${candKey}`;
-      const partScoped = org.performanceCurveByKey.get(partScopedKey)?.entry.curve;
-      if (partScoped) {
-        chosen = partScoped;
+      const partScopedRec = ctx.org.performanceCurveByKey.get(partScopedKey);
+      if (partScopedRec) {
+        if (!partScopedRec.builtIn && ctx.model.elements[partScopedRec.id]) {
+          ctx.watchedIds.add(partScopedRec.id);
+        }
+        chosen = partScopedRec.entry.curve;
         cacheKey = `org:${partScopedKey}`;
         break;
       }
@@ -580,13 +643,6 @@ function resolveAndCompileCurve(
       }
     }
     if (chosen) break;
-
-    const modelGlobal = org.performanceCurveByKey.get(candKey)?.entry.curve;
-    if (modelGlobal) {
-      chosen = modelGlobal;
-      cacheKey = `org:${candKey}`;
-      break;
-    }
   }
 
   if (!chosen) {
@@ -613,6 +669,7 @@ function walkConnectedParts(
   model: ModelState,
   startPart: PartInstance,
   connectorFilter?: (systemKind: string, connId: string) => boolean,
+  watchedIds?: Set<string>,
 ): Set<ElementId> {
   const def = model.elements[startPart.typeId];
   if (!def || def.kind !== "part_type") return new Set();
@@ -629,16 +686,26 @@ function walkConnectedParts(
     queue.push(node);
   }
 
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
+  for (let head = 0; head < queue.length; head += 1) {
+    const cur = queue[head]!;
     for (const next of runNeighbours(model.elements, cur)) {
       if (visited.has(next)) continue;
       visited.add(next);
       const hash = next.indexOf("#");
       if (hash >= 0) {
         const pid = next.slice(0, hash) as ElementId;
-        if (pid !== startPart.id && model.elements[pid]?.kind === "part") {
+        const el = model.elements[pid];
+        if (pid !== startPart.id && el?.kind === "part") {
           foundParts.add(pid);
+          if (watchedIds) {
+            watchedIds.add(pid);
+            watchedIds.add(el.typeId);
+          }
+        }
+      } else if (watchedIds) {
+        const el = model.elements[next];
+        if (el?.kind === "run_segment" || el?.kind === "run_fitting") {
+          watchedIds.add(el.id);
         }
       }
       queue.push(next);
@@ -652,6 +719,7 @@ function findSpaceContainingPart(
   model: ModelState,
   part: PartInstance,
   spaces: readonly Space[],
+  spaceOutlinesBySpaceId: ReadonlyMap<ElementId, ReturnType<typeof spaceOutlines>>,
 ): ElementId | undefined {
   // Explicit space_id parameter wins
   const explicitSpace = part.values["space_id"] ?? part.values["thermal.space_id"] ?? part.values["mechanical.space_id"];
@@ -661,7 +729,7 @@ function findSpaceContainingPart(
 
   for (const sp of spaces) {
     if (sp.levelId && part.levelId && sp.levelId !== part.levelId) continue;
-    const outlines = spaceOutlines(model.elements, sp);
+    const outlines = spaceOutlinesBySpaceId.get(sp.id) ?? [];
     for (const poly of outlines) {
       if (poly.length >= 3 && pointInPolygon(part.position, poly)) {
         return sp.id;
@@ -713,14 +781,19 @@ export function compileHvacTopologyToEpJson(
   const compiledCurves = new Map<string, { readonly name: string; readonly type: string }>();
   const compiledSchedules = new Map<string, string>();
 
+  const org = organizationOf(model);
+  const watchedIds = new Set<string>();
+
   const ctx: LibraryResolverContext = {
     model,
+    org,
     options,
     objects,
     warnings,
     compiledCurves,
     compiledSchedules,
     usedNames,
+    watchedIds,
   };
 
   const zoneBySpaceId = new Map<ElementId, HvacTopologyZoneInput>();
@@ -756,6 +829,7 @@ export function compileHvacTopologyToEpJson(
         },
       },
       warnings,
+      watchedElementIds: [],
     };
   }
 
@@ -765,6 +839,8 @@ export function compileHvacTopologyToEpJson(
   for (const part of allParts) {
     const typeEl = model.elements[part.typeId];
     if (!typeEl || typeEl.kind !== "part_type") continue;
+    watchedIds.add(part.id);
+    watchedIds.add(typeEl.id);
     const kind = classifyEquipmentPart(part, typeEl.definition);
     if (kind === "other") continue;
     resolvedParts.set(part.id, {
@@ -778,13 +854,50 @@ export function compileHvacTopologyToEpJson(
   }
 
   const mechLinks: ServiceLink[] = [...elementsOfKind(model.elements, "service_link")]
-    .filter((l) => linkAdapterId(l) === "mechanical" || l.trade === "mechanical")
+    .filter((l) => l.adapter === "mechanical" || (l.adapter === undefined && l.trade === "mechanical"))
     .sort((a, b) => byLex(a.id, b.id));
 
-  // Build logical mechanical adjacency: sourceId -> memberIds[]
+  const HYDRONIC_SERVICE_RE = /^(chilled_water|heating_water|condenser_water|hydronic)/i;
+  const HYDRONIC_PORT_OR_DESC_RE =
+    /(?:^|[_\s-])(chilled_water|heating_water|condenser_water|hydronic|chw|cws|cwr|hws|hwr|cw)(?:[_\s-]|$)/i;
+  const PLANT_EQUIP_KINDS = new Set<ClassifiedEquipKind>([
+    "chiller",
+    "boiler",
+    "cooling_tower",
+    "buffer_tank",
+    "pump",
+  ]);
+  const connectorKindOf = (elementId: ElementId, portId: string): string => {
+    const rp = resolvedParts.get(elementId);
+    if (!rp) return "";
+    return String(rp.def.connectors.find((c) => c.id === portId)?.systemKind ?? "").toLowerCase();
+  };
+  const isHydronicLinkMember = (link: ServiceLink, member: ServiceLink["members"][number]): boolean => {
+    const srcKind = resolvedParts.get(link.source.elementId)?.kind;
+    const tgtKind = resolvedParts.get(member.elementId)?.kind;
+    if ((srcKind && PLANT_EQUIP_KINDS.has(srcKind)) || (tgtKind && PLANT_EQUIP_KINDS.has(tgtKind))) {
+      return true;
+    }
+    const rawDesign = link.design?.mechanical;
+    const designService =
+      rawDesign && typeof rawDesign === "object" && !Array.isArray(rawDesign) && typeof (rawDesign as Record<string, unknown>).service === "string"
+        ? String((rawDesign as Record<string, unknown>).service)
+        : "";
+    if (designService && HYDRONIC_SERVICE_RE.test(designService)) return true;
+    const srcSys = connectorKindOf(link.source.elementId, link.source.port);
+    const tgtSys = connectorKindOf(member.elementId, member.connector);
+    if (HYDRONIC_SERVICE_RE.test(srcSys) || HYDRONIC_SERVICE_RE.test(tgtSys)) return true;
+    if (srcSys.includes("air") || tgtSys.includes("air")) return false;
+    return HYDRONIC_PORT_OR_DESC_RE.test(`${link.source.port} ${member.connector} ${link.description ?? ""}`);
+  };
+
+  // Build logical mechanical adjacency: full (all mechanical links) and air/zone-only (excluding hydronic loops)
   const logicalChildren = new Map<ElementId, Set<ElementId>>();
   const logicalParents = new Map<ElementId, Set<ElementId>>();
+  const airLogicalChildren = new Map<ElementId, Set<ElementId>>();
+  const airLogicalParents = new Map<ElementId, Set<ElementId>>();
   for (const link of mechLinks) {
+    watchedIds.add(link.id);
     const src = link.source.elementId;
     let kids = logicalChildren.get(src);
     if (!kids) {
@@ -799,6 +912,21 @@ export function compileHvacTopologyToEpJson(
         logicalParents.set(m.elementId, parents);
       }
       parents.add(src);
+
+      if (!isHydronicLinkMember(link, m)) {
+        let airKids = airLogicalChildren.get(src);
+        if (!airKids) {
+          airKids = new Set();
+          airLogicalChildren.set(src, airKids);
+        }
+        airKids.add(m.elementId);
+        let airParents = airLogicalParents.get(m.elementId);
+        if (!airParents) {
+          airParents = new Set();
+          airLogicalParents.set(m.elementId, airParents);
+        }
+        airParents.add(src);
+      }
     }
   }
 
@@ -853,16 +981,31 @@ export function compileHvacTopologyToEpJson(
   }
 
   const allSpaces = [...elementsOfKind(model.elements, "space")];
+  const spaceOutlinesBySpaceId = new Map<ElementId, ReturnType<typeof spaceOutlines>>();
+  for (const sp of allSpaces) {
+    spaceOutlinesBySpaceId.set(sp.id, spaceOutlines(model.elements, sp));
+  }
+  const zonesByPartId = new Map<ElementId, Zone[]>();
+  for (const z of elementsOfKind(model.elements, "zone")) {
+    watchedIds.add(z.id);
+    if (!z.servedBy) continue;
+    let list = zonesByPartId.get(z.servedBy);
+    if (!list) {
+      list = [];
+      zonesByPartId.set(z.servedBy, list);
+    }
+    list.push(z);
+  }
 
   // Map every part to the space/zone it sits in or serves
   const directSpaceOfPart = (rp: ResolvedPart): ElementId | undefined => {
-    const served = zonesServedBy(model.elements, rp.part.id);
+    const served = zonesByPartId.get(rp.part.id) ?? [];
     for (const z of served) {
       for (const sid of zoneSpaceIds(z)) {
         if (zoneBySpaceId.has(sid)) return sid;
       }
     }
-    const located = findSpaceContainingPart(model, rp.part, allSpaces);
+    const located = findSpaceContainingPart(model, rp.part, allSpaces, spaceOutlinesBySpaceId);
     if (located && zoneBySpaceId.has(located)) return located;
     return undefined;
   };
@@ -870,15 +1013,18 @@ export function compileHvacTopologyToEpJson(
   const spacesServedByEquipment = (rp: ResolvedPart): Set<ElementId> => {
     const result = new Set<ElementId>();
     // 1. Explicit Zone.servedBy
-    for (const z of zonesServedBy(model.elements, rp.part.id)) {
+    for (const z of zonesByPartId.get(rp.part.id) ?? []) {
       for (const sid of zoneSpaceIds(z)) {
         if (zoneBySpaceId.has(sid)) result.add(sid);
       }
     }
-    // 2. Logical ServiceLink members (direct spaces, zones, VAV boxes, terminals, or cascaded AHUs)
+    // 2. Logical air/zone-serving ServiceLink members (direct spaces, zones, VAV boxes, terminals, or cascaded AHUs)
+    const visited = new Set<ElementId>([rp.part.id]);
     const walkLogical = (id: ElementId, depth: number): void => {
       if (depth > 4) return;
-      for (const childId of logicalChildren.get(id) ?? []) {
+      for (const childId of airLogicalChildren.get(id) ?? []) {
+        if (visited.has(childId)) continue;
+        visited.add(childId);
         const el = model.elements[childId];
         if (!el) continue;
         if (el.kind === "space" && zoneBySpaceId.has(el.id)) {
@@ -889,7 +1035,7 @@ export function compileHvacTopologyToEpJson(
           }
         } else if (el.kind === "part") {
           const childRp = resolvedParts.get(el.id);
-          if (childRp) {
+          if (childRp && !PLANT_EQUIP_KINDS.has(childRp.kind)) {
             const sp = directSpaceOfPart(childRp);
             if (sp) result.add(sp);
             walkLogical(el.id, depth + 1);
@@ -905,6 +1051,7 @@ export function compileHvacTopologyToEpJson(
       rp.part,
       (sysKind, cid) =>
         sysKind.includes("air") || cid.includes("supply") || cid.includes("sa") || cid.includes("oa") || cid.includes("duct"),
+      watchedIds,
     );
     for (const pid of ductParts) {
       const childRp = resolvedParts.get(pid);
@@ -912,6 +1059,7 @@ export function compileHvacTopologyToEpJson(
       if (childRp.kind === "air_terminal" || childRp.kind === "vav_box") {
         const sp = directSpaceOfPart(childRp);
         if (sp) result.add(sp);
+        visited.add(pid);
         walkLogical(pid, 1);
       }
     }
@@ -924,7 +1072,7 @@ export function compileHvacTopologyToEpJson(
     const sp = directSpaceOfPart(vav);
     if (!sp) continue;
     let parentId: ElementId | undefined;
-    for (const p of logicalParents.get(vav.part.id) ?? []) {
+    for (const p of airLogicalParents.get(vav.part.id) ?? []) {
       const prp = resolvedParts.get(p);
       if (prp && (prp.kind === "ahu" || prp.kind === "rtu" || prp.kind === "doas")) {
         parentId = p;
@@ -932,7 +1080,7 @@ export function compileHvacTopologyToEpJson(
       }
     }
     if (!parentId) {
-      const ductPeers = walkConnectedParts(model, vav.part, (s) => s.includes("air") || s === "");
+      const ductPeers = walkConnectedParts(model, vav.part, (s) => s.includes("air") || s === "", watchedIds);
       for (const peerId of ductPeers) {
         const prp = resolvedParts.get(peerId);
         if (prp && (prp.kind === "ahu" || prp.kind === "rtu" || prp.kind === "doas")) {
@@ -947,13 +1095,13 @@ export function compileHvacTopologyToEpJson(
   // Detect DOAS -> AHU / VAV cascades
   const doasCascadeTarget = new Map<ElementId, ElementId>(); // targetAhuId -> sourceDoasId
   for (const doas of doasUnits) {
-    for (const childId of logicalChildren.get(doas.part.id) ?? []) {
+    for (const childId of airLogicalChildren.get(doas.part.id) ?? []) {
       const child = resolvedParts.get(childId);
       if (child && (child.kind === "ahu" || child.kind === "rtu")) {
         doasCascadeTarget.set(child.part.id, doas.part.id);
       }
     }
-    const ductPeers = walkConnectedParts(model, doas.part, (s) => s.includes("air"));
+    const ductPeers = walkConnectedParts(model, doas.part, (s) => s.includes("air"), watchedIds);
     for (const peerId of ductPeers) {
       const peer = resolvedParts.get(peerId);
       if (peer && (peer.kind === "ahu" || peer.kind === "rtu")) {
@@ -987,7 +1135,6 @@ export function compileHvacTopologyToEpJson(
 
   const hasModeledChw = chillers.length > 0;
   const hasModeledHw = boilers.length > 0;
-  const hasModeledCw = coolingTowers.length > 0;
 
   const chwLoopName = "CHW_PlantLoop";
   const hwLoopName = "HW_PlantLoop";
@@ -1002,7 +1149,7 @@ export function compileHvacTopologyToEpJson(
     for (const c of logicalChildren.get(part.part.id) ?? []) {
       if (targetIds.has(c)) return true;
     }
-    const pipePeers = walkConnectedParts(model, part.part, (s) => sysPattern.test(s));
+    const pipePeers = walkConnectedParts(model, part.part, (s) => sysPattern.test(s), watchedIds);
     for (const pid of pipePeers) {
       if (targetIds.has(pid)) return true;
     }
@@ -1127,7 +1274,7 @@ export function compileHvacTopologyToEpJson(
     const loopCurves: string[] = [];
 
     // 3a. Outdoor Air System (+ optional Energy Recovery Wheel/Core)
-    const ervSec = findSectionByRole(rp.sections, /heat_recovery|energy_recovery|erv|hrv|enthalpy_wheel/);
+    const ervSec = findSectionByRole(rp.sections, /heat_recovery|energy_recovery|\berv\b|\bhrv\b|enthalpy_wheel/);
     const hasEnergyRecovery = Boolean(ervSec) || (isDoas && /\berv\b|\bhrv\b|\bwheel\b/.test(rp.textKey));
     const oaEquipListName = `${loopName}_OAEquipList`;
     const oaControllerName = `${loopName}_OAController`;
@@ -1503,7 +1650,11 @@ export function compileHvacTopologyToEpJson(
           vavRp !== undefined &&
           (/electric/.test(vavRp.textKey) ||
             findSectionByRole(vavRp.sections, /electric_reheat|electric_heat/) !== undefined);
-        const useHwReheat = !vavHasElectric && (hasModeledHw || usedHwLoopName !== undefined || !vavRp);
+        const vavHasHw =
+          vavRp !== undefined &&
+          (hasAnyConnectorSystem(vavRp.def, /heating_water|hot_water|hw/) ||
+            findSectionByRole(vavRp.sections, /hw_coil|hot_water|heating_water/) !== undefined);
+        const useHwReheat = !vavHasElectric && (hasModeledHw || usedHwLoopName !== undefined || vavHasHw);
 
         let reheatCoilType: "Coil:Heating:Water" | "Coil:Heating:Electric";
         let reheatCoilName: string;
@@ -2044,9 +2195,19 @@ export function compileHvacTopologyToEpJson(
         const cwIn = `${chillerName}_CWInNode`;
         const cwOut = `${chillerName}_CWOutNode`;
         const cop = sp ? (readPartOrSectionNum(sp, ["reference_cop", "cop", "cooling_cop"]) ?? 5.5) : 5.5;
+        const condenserTypeRaw =
+          sp !== undefined
+            ? (sp.part.values["condenser_type"] ?? paramValue(sp.def, sp.part.values, "condenser_type"))
+            : undefined;
+        const explicitCondenserType =
+          typeof condenserTypeRaw === "string" ? condenserTypeRaw.trim().toLowerCase() : "";
         const waterCooled =
-          hasModeledCw ||
-          (sp !== undefined && (isPartLinkedTo(sp, coolingTowers, /condenser|cw|process/) || /water[ _-]?cooled/.test(sp.textKey)));
+          sp !== undefined &&
+          explicitCondenserType !== "air_cooled" &&
+          (explicitCondenserType === "water_cooled" ||
+            hasAnyConnectorSystem(sp.def, /condenser|(^|_)cw($|_)/) ||
+            isPartLinkedTo(sp, coolingTowers, /condenser|(^|_)cw($|_)|process/) ||
+            /water[ _-]?cooled/.test(sp.textKey));
 
         const capFt = resolveAndCompileCurve(ctx, `${chillerName}_CapFT`, ["cap_ft", "chiller_cap_ft"], sp, undefined, DEFAULT_CHILLER_CAPFT);
         const eirFt = resolveAndCompileCurve(ctx, `${chillerName}_EIRFT`, ["eir_ft", "chiller_eir_ft"], sp, undefined, DEFAULT_CHILLER_EIRFT);
@@ -2182,6 +2343,7 @@ export function compileHvacTopologyToEpJson(
 
     // Optional thermal storage / buffer tank on CHW or HW loop
     let storageTankName: string | undefined;
+    const effectiveDemandBranches = [...demandBranches];
     const matchingTank = bufferTanks.find((t) => {
       if (loopKind === "chw") {
         return /chw|chilled/.test(t.textKey) || isPartLinkedTo(t, chillers, /chilled|chw|hydronic/);
@@ -2197,6 +2359,8 @@ export function compileHvacTopologyToEpJson(
         storageTankName = makeUnique(`CHW_StorageTank_${matchingTank.part.mark || matchingTank.part.id}`, usedNames);
         const tIn = `${storageTankName}_InNode`;
         const tOut = `${storageTankName}_OutNode`;
+        const tSrcIn = `${storageTankName}_SrcInNode`;
+        const tSrcOut = `${storageTankName}_SrcOutNode`;
         putObj(objects, "ThermalStorage:ChilledWater:Stratified", storageTankName, {
           tank_volume: roundN(volM3, 3),
           tank_height: 2.5,
@@ -2208,8 +2372,8 @@ export function compileHvacTopologyToEpJson(
           use_side_outlet_node_name: tOut,
           use_side_effectiveness: 0.9,
           use_side_design_flow_rate: "Autosize",
-          source_side_inlet_node_name: `${storageTankName}_SrcInNode`,
-          source_side_outlet_node_name: `${storageTankName}_SrcOutNode`,
+          source_side_inlet_node_name: tSrcIn,
+          source_side_outlet_node_name: tSrcOut,
           source_side_effectiveness: 0.9,
           source_side_design_flow_rate: "Autosize",
           ambient_temperature_indicator: "Outdoors",
@@ -2227,6 +2391,18 @@ export function compileHvacTopologyToEpJson(
           ],
         });
         supplyEquipBranches.push(brName);
+        plantEquipListEntries.push({
+          equipment_object_type: "ThermalStorage:ChilledWater:Stratified",
+          equipment_name: storageTankName,
+        });
+        // Wire source-side charging nodes onto a CHW demand-side branch so EnergyPlus has zero dangling nodes.
+        effectiveDemandBranches.push({
+          branchName: `${storageTankName}_SourceBranch`,
+          equipType: "ThermalStorage:ChilledWater:Stratified",
+          equipName: storageTankName,
+          inletNode: tSrcIn,
+          outletNode: tSrcOut,
+        });
       } else if (loopKind === "hw") {
         storageTankName = makeUnique(`HW_BufferTank_${matchingTank.part.mark || matchingTank.part.id}`, usedNames);
         const tIn = `${storageTankName}_InNode`;
@@ -2259,6 +2435,10 @@ export function compileHvacTopologyToEpJson(
           ],
         });
         supplyEquipBranches.push(brName);
+        plantEquipListEntries.push({
+          equipment_object_type: "WaterHeater:Mixed",
+          equipment_name: storageTankName,
+        });
       }
     }
 
@@ -2330,7 +2510,7 @@ export function compileHvacTopologyToEpJson(
     });
 
     const demandEquipBranchNames: string[] = [];
-    for (const db of demandBranches) {
+    for (const db of effectiveDemandBranches) {
       putObj(objects, "Branch", db.branchName, {
         components: [
           {
@@ -2432,7 +2612,7 @@ export function compileHvacTopologyToEpJson(
     });
   };
 
-  if (chwPlantDemandBranches.length > 0 || chillers.length > 0) {
+  if (chwPlantDemandBranches.length > 0) {
     const synth = chillers.length === 0;
     if (synth) {
       warnings.push(
@@ -2448,8 +2628,12 @@ export function compileHvacTopologyToEpJson(
       chillers,
       synth,
     );
+  } else if (chillers.length > 0) {
+    warnings.push(
+      `Skipped empty PlantLoop "${chwLoopName}" (${chillers.length} chiller(s) placed with 0 chilled-water demand branches).`,
+    );
   }
-  if (hwPlantDemandBranches.length > 0 || boilers.length > 0) {
+  if (hwPlantDemandBranches.length > 0) {
     const synth = boilers.length === 0;
     if (synth) {
       warnings.push(
@@ -2465,8 +2649,12 @@ export function compileHvacTopologyToEpJson(
       boilers,
       synth,
     );
+  } else if (boilers.length > 0) {
+    warnings.push(
+      `Skipped empty PlantLoop "${hwLoopName}" (${boilers.length} boiler(s) placed with 0 hot-water demand branches).`,
+    );
   }
-  if (cwPlantDemandBranches.length > 0 || coolingTowers.length > 0) {
+  if (cwPlantDemandBranches.length > 0) {
     const synth = coolingTowers.length === 0;
     if (synth) {
       warnings.push(
@@ -2481,6 +2669,10 @@ export function compileHvacTopologyToEpJson(
       cwPlantDemandBranches,
       coolingTowers,
       synth,
+    );
+  } else if (coolingTowers.length > 0) {
+    warnings.push(
+      `Skipped empty PlantLoop "${cwLoopName}" (${coolingTowers.length} cooling tower(s) placed with 0 condenser-water demand branches).`,
     );
   }
 
@@ -2619,6 +2811,7 @@ export function compileHvacTopologyToEpJson(
       },
     },
     warnings,
+    watchedElementIds: [...watchedIds].sort(byLex).map(asElementId),
   };
 }
 

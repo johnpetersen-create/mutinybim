@@ -53,7 +53,7 @@ export class ViewerPalette {
   readonly planBackground = new THREE.Color();
   readonly pickHighlight = new THREE.Color();
   readonly axes: readonly [THREE.Color, THREE.Color, THREE.Color] = [new THREE.Color(), new THREE.Color(), new THREE.Color()];
-  readonly selected = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.1, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  readonly selected = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.1, transparent: true, opacity: 0.24, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   /** A selected group (run, branch, system, box selection), drawn over the model. */
   readonly groupSelected = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   readonly hover = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.1, transparent: true, opacity: 0.65, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });

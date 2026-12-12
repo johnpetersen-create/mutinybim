@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pipeDims } from "./pipe/specs";
 import { sizeLabel } from "./rules";
 import type { RunSize } from "./types";
 
@@ -113,7 +114,10 @@ export function runAirway(size: RunSize, insulation: RunInsulation | undefined):
 
 /** The envelope other work has to clear: the metal plus a wrap on every side; the metal itself otherwise. */
 export function runOuterSize(size: RunSize, insulation: RunInsulation | undefined): RunSize {
-  return insulation?.kind === "wrap" ? grow(size, insulation.thicknessMm) : size;
+  // Keep nominal sizes on the authored run. Collision geometry needs the
+  // product OD even when the bare pipe has no wrap.
+  const bare: RunSize = size.shape === "pipe" ? { shape: "round", diameter: pipeDims(size).odMm } : size;
+  return insulation?.kind === "wrap" ? grow(bare, insulation.thicknessMm) : bare;
 }
 
 /** Null when this insulation fits this size; else why not, starting with a capital. */

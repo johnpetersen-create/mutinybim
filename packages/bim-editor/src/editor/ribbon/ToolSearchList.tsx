@@ -23,7 +23,9 @@ export function ToolSearchList({
   quick,
   onOpenChange,
   onTab,
+  onChosen,
 }: {
+  readonly onChosen: (command: RibbonCommand) => void
   readonly tabs: readonly RibbonTab[]
   readonly quick: readonly RibbonCommand[]
   readonly onOpenChange: (open: boolean) => void
@@ -33,19 +35,32 @@ export function ToolSearchList({
   const entries = useMemo(() => searchEntries(tabs), [tabs])
   const byTab = useMemo(() => {
     const map = new Map<string, typeof entries>()
-    for (const e of entries) map.set(e.tabId, [...(map.get(e.tabId) ?? []), e])
+    for (const entry of entries) {
+      const group = map.get(entry.tabId)
+      if (group) group.push(entry)
+      else map.set(entry.tabId, [entry])
+    }
     return map
   }, [entries])
   const choose = useCallback(
     (entry: (typeof entries)[number]) => {
       if (entry.command.disabledReason) return
+      onChosen(entry.command)
       onOpenChange(false)
       if (entry.tabId !== QUICK_TAB_ID) onTab(entry.tabId)
       entry.command.run?.()
     },
-    [onOpenChange, onTab],
+    [onOpenChange, onTab, onChosen],
   )
   const [search, setSearch] = useState('')
+  // cmdk scrolls to the first enabled hit. An exact tool name must stay in
+  // sight even when disabled, and Enter must never run a different fuzzy hit.
+  const matches = useMemo(() => {
+    const name = search.trim().toLowerCase()
+    if (!name) return entries
+    const exact = entries.filter(entry => entry.command.label.trim().toLowerCase() === name)
+    return exact.length ? exact : entries
+  }, [entries, search])
   const item = (entry: (typeof entries)[number], where: string | null): ReactNode => {
     const Icon = entry.command.icon
     return (
@@ -55,7 +70,7 @@ export function ToolSearchList({
         keywords={[entry.command.label, ...(entry.command.keywords ?? []), entry.command.description]}
         disabled={Boolean(entry.command.disabledReason)}
         onSelect={() => choose(entry)}
-        className="items-start py-2"
+        className="items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px]"
       >
         <Icon />
         <span className="flex min-w-0 flex-col">
@@ -69,12 +84,12 @@ export function ToolSearchList({
   }
   return (
     <Command filter={toolSearchScore}>
-      <CommandInput placeholder="Find a tool…" aria-label="Find a tool" value={search} onValueChange={setSearch} />
+      <CommandInput autoFocus placeholder="Find a tool…" aria-label="Find a tool" value={search} onValueChange={setSearch} />
       <CommandList>
         <CommandEmpty>No tool by that name. Try another word, like “duct”, “sheet” or “dimension”.</CommandEmpty>
         {search.trim() ? (
           // One list while searching, so the best match is on top whichever tab it is on (results across groups don't reorder).
-          <CommandGroup heading="Tools">{entries.map((entry) => item(entry, entry.path.split(' › ')[0] ?? null))}</CommandGroup>
+          <CommandGroup heading="Tools">{matches.map((entry) => item(entry, entry.path.split(' › ')[0] ?? null))}</CommandGroup>
         ) : (
           tabs.map((tab) => {
             const list = byTab.get(tab.id) ?? []

@@ -27,7 +27,7 @@ import {
   type PartTypeDefinition,
   type Partition,
   type ScheduleRow,
-  elementCount,
+  isLiveElement,
   evidenceOfRecord,
   linksOfRecord,
   publicNoteOf,
@@ -55,6 +55,7 @@ import {
   type OpenEndDisposition,
   type ServiceLink,
 } from "@permitzip/bim-kernel";
+import { modelPackSet, modelStatePackSet } from "@permitzip/bim-kernel/packs";
 
 /**
  * Compact, plain read models for agents. Every read states the revision it
@@ -64,6 +65,14 @@ import {
 
 const MM_PER_FT = 304.8;
 const ft = (mm: number) => Math.round((mm / MM_PER_FT) * 100) / 100;
+
+export interface PinnedAddOnSummary {
+  readonly id: string;
+  readonly version: string;
+  readonly digest?: string;
+  readonly tier?: string;
+  readonly loaded: boolean;
+}
 
 export interface ModelSummary {
   readonly modelId: string;
@@ -75,6 +84,8 @@ export interface ModelSummary {
   /** Routed duct and pipe systems (route_run), by id. */
   readonly routedSystems: readonly { readonly id: string; readonly name: string; readonly system: string; readonly carriedIn: string }[];
   readonly openIssues: number;
+  /** Add-ons pinned in `model.settings.packs`, with whether each pinned version is loaded in the active pack set. */
+  readonly pinned_add_ons: readonly PinnedAddOnSummary[];
 }
 
 export function summarizeModel(model: ModelState): ModelSummary {
@@ -82,7 +93,10 @@ export function summarizeModel(model: ModelState): ModelSummary {
   const areas = new Map<string, { partition: Partition; elements: number }>();
   const systems: { equipmentId: string; mark: string; totalCfm: number }[] = [];
   const routedSystems: { id: string; name: string; system: string; carriedIn: string }[] = [];
+  let liveCount = 0;
   for (const el of elementValues(model.elements)) {
+    if (!isLiveElement(el)) continue;
+    liveCount += 1;
     if (el.kind === "mep_system") routedSystems.push({ id: el.id, name: el.name, system: systemRules(el.systemKind).label, carriedIn: el.domain });
     countsByKind[el.kind] = (countsByKind[el.kind] ?? 0) + 1;
     const p = partitionOf(el);
@@ -92,10 +106,18 @@ export function summarizeModel(model: ModelState): ModelSummary {
     areas.set(key, area);
     if (el.kind === "equipment") systems.push({ equipmentId: el.id, mark: el.mark, totalCfm: headlineKindValue(el)?.value ?? 0 });
   }
+  const loadedPacks = (modelStatePackSet(model) ?? modelPackSet(model.modelId))?.packs ?? [];
+  const pinned_add_ons: PinnedAddOnSummary[] = (model.settings.packs ?? []).map((pin) => ({
+    id: pin.id,
+    version: pin.version,
+    ...(pin.digest !== undefined ? { digest: pin.digest } : {}),
+    ...(pin.tier !== undefined ? { tier: pin.tier } : {}),
+    loaded: loadedPacks.some((p) => p.manifest.id === pin.id && p.manifest.version === pin.version),
+  }));
   return {
     modelId: model.modelId,
     revision: model.revision,
-    elementCount: elementCount(model.elements),
+    elementCount: liveCount,
     countsByKind,
     areas: [...areas.values()]
       .map((a) => ({ level: a.partition.level, zone: a.partition.zone, discipline: a.partition.discipline, elements: a.elements }))
@@ -103,6 +125,7 @@ export function summarizeModel(model: ModelState): ModelSummary {
     systems,
     routedSystems,
     openIssues: validateModel(model).length,
+    pinned_add_ons,
   };
 }
 
@@ -545,6 +568,7 @@ export function queryElements(model: ModelState, query: ElementQuery): { readonl
   const matches: ElementRow[] = [];
   let total = 0;
   for (const el of elementValues(model.elements)) {
+    if (!isLiveElement(el)) continue;
     if (kinds && !kinds.has(el.kind)) continue;
     if (ids && !ids.has(el.id)) continue;
     const p = partitionOf(el);
@@ -577,7 +601,7 @@ export interface NetworkInspection {
 
 export function inspectNetwork(model: ModelState, elementId: string): NetworkInspection | null {
   const el = model.elements[elementId];
-  if (!el) return null;
+  if (!isLiveElement(el)) return null;
   const neighbors = new Map<string, string[]>();
   const link = (a: string, b: string) => {
     const list = neighbors.get(a) ?? [];

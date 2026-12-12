@@ -4,12 +4,13 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { TableProperties } from 'lucide-react'
 import { documentIndex, type ModelState } from '@permitzip/bim-kernel'
-import { ScheduleDefinitionError, buildRowSet } from '@permitzip/bim-kernel/schedules'
+import { ScheduleDefinitionError } from '@permitzip/bim-kernel/schedules'
+import { openModelSchedule } from '@permitzip/bim-sync'
 import { Button } from '../../ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '../../ui/dropdown-menu'
 import { viewScheduleDefinition } from '../../contracts/bim/schedules/view-definition'
 
-/** The model's list schedules that have a row for this element. */
+/** The model's list schedules that have a row for this element (including combined/grouped `itemize: false` rows). */
 export function schedulesListing(model: ModelState, elementId: string): { id: string; name: string }[] {
   const out: { id: string; name: string }[] = []
   for (const view of documentIndex(model).views) {
@@ -17,8 +18,9 @@ export function schedulesListing(model: ModelState, elementId: string): { id: st
     const def = viewScheduleDefinition(model, view.id)
     if (!def) continue
     try {
-      const rows = buildRowSet(model, def, { viewId: view.id, revision: model.revision })
-      if (rows.elementIds.includes(elementId)) out.push({ id: view.id, name: view.name })
+      const rows = openModelSchedule(model, def, { viewId: view.id, revision: model.revision }).rows()
+      const listed = rows.elementIds.includes(elementId) || (rows.rowElementIds?.some((ids) => ids.includes(elementId)) ?? false)
+      if (listed) out.push({ id: view.id, name: view.name })
     } catch (err) {
       if (err instanceof ScheduleDefinitionError) continue
       console.error('[ShowInSchedule] reading a schedule failed', { viewId: view.id, err })

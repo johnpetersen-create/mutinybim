@@ -11,7 +11,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
 - [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces.
 - [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id.
-- [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings; returns its id.
+- [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings.
+- [`building.setStairArrival`](#buildingsetstairarrival): Set or replace the native slab whose top should meet the upper stair exit.
 - [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
 - [`building.grid`](#buildinggrid): A structural column grid line (`grid`, e.g. `1`, `A`) drawn with Revit circular bubbles across every plan, RCP, and building section; returns its id.
 - [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC `section`, `grade`, and `mark`; returns its id.
@@ -33,11 +34,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.elements`](#buildingelements): Any kind the registry draws on a line (a beam, a grid line, a pack's own kind), by its id, along the points.
 - [`building.door`](#buildingdoor): A door in a wall, its centre `along` the wall from its start; returns its id.
 - [`building.flipDoor`](#buildingflipdoor): Flips an existing door's swing face (`"swing"`), hinge/hand (`"hinge"`, works on single swing, double-acting, swing+fixed, sliding, and folding doors), or both (`"both"`).
+- [`building.floorOpening`](#buildingflooropening): Cut a through-hole in an existing floor slab.
+- [`building.wallOpening`](#buildingwallopening): A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight run that passes through it is listed as a `penetration`, not a `clash-hard`.
 - [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; returns its id.
 - [`building.spaceUses`](#buildingspaceuses): Lists the built-in and add-on space uses (`office_space`, `conference_meeting`, `restaurant_dining`, `toilet_public`, …) with default occupant density per 1,000 ft² where defined.
 - [`building.space`](#buildingspace): A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level; returns its id.
 - [`building.editSpace`](#buildingeditspace): Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
-- [`building.level`](#buildinglevel): A level at an elevation; returns its id.
+- [`building.level`](#buildinglevel): Returns a level ID for the requested name and elevation.
 - [`building.groupAssignmentReview`](#buildinggroupassignmentreview): Preview assigning eligible selected elements to an existing group.
 - [`building.spaceInWalls`](#buildingspaceinwalls): A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id.
 - [`building.wallGapRepairPreview`](#buildingwallgaprepairpreview): Finds one short straight wall-end extension that closes the room around the picked point, or explains why it cannot suggest one.
@@ -208,10 +211,10 @@ export default defineScript({
 
 ## building.stair
 
-A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings; returns its id.
+A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings. Returns its id. Set arrivalSlabId to check the last flight against a specific native slab. For L/U stairs, to sets the first flight direction. The level controls rise even when the arrival is bound.
 
 ```ts
-stair(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly topLevel?: string; readonly risers?: number; readonly flightRisers?: readonly [number, number]; readonly flight1Risers?: number; readonly form?: 'straight' | 'l_shape' | 'u_shape'; readonly turn?: 'left' | 'right'; readonly landingDepth?: Measure; readonly wellGap?: Measure; readonly material?: string; readonly id?: string }): string
+stair(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly topLevel?: string; readonly arrivalSlabId?: string; readonly risers?: number; readonly flightRisers?: readonly [number, number]; readonly flight1Risers?: number; readonly form?: 'straight' | 'l_shape' | 'u_shape'; readonly turn?: 'left' | 'right'; readonly landingDepth?: Measure; readonly wellGap?: Measure; readonly material?: string; readonly id?: string }): string
 ```
 
 Topics: stair, stairs, circulation, architecture
@@ -226,6 +229,72 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.stair(ctx, { level: "L1", topLevel: "L2", form: "u_shape", turn: "right", flightRisers: [14, 9], from: { x: units.ft(4), y: units.ft(4) }, to: { x: units.ft(14), y: units.ft(4) }, width: units.in(44), landingDepth: units.ft(4) });
+  },
+});
+```
+
+</details>
+
+## building.setStairArrival
+
+Set or replace the native slab whose top should meet the upper stair exit. Read both IDs or create both elements first. Pass null to clear. The binding is saved as architecture.arrival_slab. It changes neither geometry nor level constraints. Deleting the slab preserves its ID for diagnosis.
+
+```ts
+setStairArrival(ctx: ScriptContext, stairId: string, slabId: string | null): void
+```
+
+Topics: stairs, upper landing, arrivalSlabId, junctions, floor opening
+
+<details><summary>Example script</summary>
+
+```ts
+/** Run locally with `npm run example -- stair-arrival`. */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["architecture.stair", "slab"] },
+  parameters: {},
+  run(ctx) {
+    const base = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const upper = building.level(ctx, { name: "Stair arrival", elevation: mm(3000), buildingStory: false });
+
+    // Dimensions in millimetres. Only the far edge of the opening moves.
+    const outline = [{ x: -1000, y: -2000 }, { x: 8000, y: -2000 }, { x: 8000, y: 2000 }, { x: -1000, y: 2000 }];
+    const opening = (x: number) => [{ x: -500, y: -1500 }, { x, y: -1500 }, { x, y: 1500 }, { x: -500, y: 1500 }];
+    const slabId = "arrival-slab";
+    ctx.edit({
+      type: "create_element", kind: "slab", elementId: slabId, levelId: upper, size: { thicknessMm: 200 },
+      placement: { kind: "area", outline, holes: [opening(4760)] },
+    });
+    const moveEdge = (x: number) => ctx.edit({
+      type: "set_element_placement", elementId: slabId,
+      placement: { kind: "area", levelId: upper, outline, holes: [opening(x)], offsetMm: 0, vertical: "top" },
+    });
+
+    // 17 treads at 280 mm. The final rise is onto the slab.
+    const stairId = building.stair(ctx, {
+      id: "arrival-stair", level: base, topLevel: upper, risers: 18, width: mm(1000),
+      from: { x: mm(0), y: mm(0) }, to: { x: mm(4760), y: mm(0) },
+    });
+    building.setStairArrival(ctx, stairId, slabId);
+    const report = (label: string) => ctx.report(label, {
+      arrival: checks.stairArrival(ctx, stairId),
+      junctions: checks.clashReport(ctx, { ids: [stairId], types: ["junctions"], detail: "full" }),
+    });
+
+    report("Flush arrival");
+    moveEdge(5260);
+    report("Opening extended by 500 mm");
+    moveEdge(4760);
+    report("Opening restored");
+
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Checked the stair arrival before and after extending the opening, then restored the flush edge." });
+    }
+    ctx.label("Check a stair against its upper slab and repair a 500 mm gap");
   },
 });
 ```
@@ -806,6 +875,61 @@ export default defineScript({
 
 </details>
 
+## building.floorOpening
+
+Cut a through-hole in an existing floor slab. Supply a plan center and either a clear diameter (circumscribed 64-sided bore) or axis-aligned width and depth. Include sleeve outside diameter and installation allowance. Preserves prior cuts and returns the slab id.
+
+```ts
+floorOpening(ctx: ScriptContext, spec: FloorOpeningSpec): string
+```
+
+Topics: opening, sleeve, penetration, floor opening, slab hole, core drill, riser, pipe through floor, floor penetration, cut slab
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    const floor = building.floor(ctx, { level: "L1", points: [p(0,0), p(10,0), p(10,10), p(0,10)], thickness: units.in(8) });
+    building.floorOpening(ctx, { floor, center: p(3,4), diameter: units.in(4) });
+  },
+});
+```
+
+</details>
+
+## building.wallOpening
+
+A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight run that passes through it is listed as a `penetration`, not a `clash-hard`. Use `diameter` for a round bore or `width` and `height` for a rectangle. Returns its id.
+
+```ts
+wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string
+```
+
+Topics: round wall bore, core drill wall, opening, sleeve, penetration, wall opening, pipe through wall, duct through wall, architecture, coordination
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    building.wallOpening(ctx, { wall: walls.element(1), along: units.ft(6), diameter: units.in(4), sill: units.ft(3), mark: "SL-1" });
+  },
+});
+```
+
+</details>
+
 ## building.window
 
 A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; returns its id.
@@ -915,10 +1039,10 @@ export default defineScript({
 
 ## building.level
 
-A level at an elevation; returns its id. When the script reads the levels (reads.levels: true) and the model already has a level with this name at this elevation, it returns that level's id instead of making a second one (a new model starts with "Level 1" at 0). Every level argument in the kit takes a level's id (this one, or one from ctx.model.levels()); the kit's helpers also take the name of exactly one level the script read (reads.levels: true), and refuse an unknown or shared name with the levels there are.
+Returns a level ID for the requested name and elevation. With reads.levels set to true, a matching existing level is reused unchanged. A new model starts with "Level 1" at 0. Set buildingStory to false to create a reference datum that stairs skip when resolving the next story. Kit helpers accept a level ID or the unique name of a level the script read. They refuse unknown and ambiguous names.
 
 ```ts
-level(ctx: ScriptContext, spec: { name: string; elevation: Measure; id?: string }): string
+level(ctx: ScriptContext, spec: { name: string; elevation: Measure; buildingStory?: boolean; id?: string }): string
 ```
 
 Topics: level, levels, storey, floor level, roof level

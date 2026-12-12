@@ -13,10 +13,11 @@ import { Switch } from '../../ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import type { SubmitCommand } from '../views-sheets/types'
 import {
+  diagramEmptyMessage,
   hintsCommand,
   isComposableSchematicDiagram,
-  isElectricalDiagram,
   isPipingDiagram,
+  isTreeOrderingDiagram,
   movedCount,
   reorderCommand,
   scopePresetsForDiagramKind,
@@ -48,7 +49,7 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
   if (!def || !evaluation) return null
   const hints: DiagramHints = def.hints ?? {}
   const isOneLine = def.kind === 'one_line'
-  const isElectrical = isElectricalDiagram(view)
+  const isTreeDiagram = isTreeOrderingDiagram(view)
   const isSchematic = isComposableSchematicDiagram(view)
   const scopePresets = scopePresetsForDiagramKind(def.kind)
   const piping = isPipingDiagram(view)
@@ -70,11 +71,7 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
     if (command) setError(submit(command, `move ${selectedBox.name} ${step < 0 ? 'earlier' : 'later'} on ${view.name}`))
   }
 
-  const emptyMessage = isElectrical
-    ? 'nothing to draw yet. Place and feed panels from the Electrical tab.'
-    : isSchematic
-      ? 'nothing to draw yet. Place HVAC equipment and route ducts or hydronic piping from the Mechanical tab.'
-      : 'nothing to draw yet. Add connected equipment in the model to populate this diagram.'
+  const emptyMessage = diagramEmptyMessage(def.kind)
 
   const currentScope = hints.systemScope?.trim() ?? ''
   const matchedPreset = scopePresets.find((p) => (p.scope ?? '') === currentScope)
@@ -163,7 +160,7 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
         [
           ...(isOneLine ? ([['utility', 'Utility source above each service', hints.utility !== false]] as const) : []),
           ['showWarnings', 'Warnings on the drawing', hints.showWarnings !== false],
-          ...(isElectrical ? ([['showLoads', 'Equipment loads (motors, units)', hints.showLoads === true]] as const) : []),
+          ...(isTreeDiagram ? ([['showLoads', 'Equipment loads (motors, units)', hints.showLoads === true]] as const) : []),
           ...(isOneLine ? ([['showLinkLoads', 'Link demand loads', hints.showLinkLoads === true]] as const) : []),
         ] as ReadonlyArray<readonly ['utility' | 'showWarnings' | 'showLoads' | 'showLinkLoads', string, boolean]>
       ).map(([key, label, on]) => (

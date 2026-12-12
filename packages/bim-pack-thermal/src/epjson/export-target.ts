@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { asElementId, utf8Bytes } from "@permitzip/bim-kernel";
+import { utf8Bytes } from "@permitzip/bim-kernel";
 import {
   registerBuiltinExportTarget,
   type ExportTargetDef,
   type ExportTargetInput,
   type ExportTargetOutput,
 } from "@permitzip/bim-kernel/formats";
-import { compileModelToEpJson, type BuildingTerrain, type EpJsonCompileOptions } from "./compiler";
+import { compileModelToEpJson, resolveEpJsonCompileOptions } from "./compiler";
 
 /**
  * Built-in `"epjson"` export target registered on `EXPORT_TARGET_POINT`
@@ -19,8 +19,6 @@ import { compileModelToEpJson, type BuildingTerrain, type EpJsonCompileOptions }
  * 26.1 epJSON files on any model whenever `@permitzip/bim-pack-thermal` loads.
  */
 
-const VALID_TERRAINS: ReadonlySet<string> = new Set(["Country", "Suburbs", "City", "Ocean", "Urban"]);
-
 function sanitizeFileStem(raw: string): string {
   const cleaned = raw
     .normalize("NFKD")
@@ -28,38 +26,6 @@ function sanitizeFileStem(raw: string): string {
     .replace(/^[.-]+|[.-]+$/g, "")
     .slice(0, 80);
   return cleaned || "model";
-}
-
-function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCompileOptions {
-  const opts = input.options ?? {};
-  const terrainRaw = typeof opts.terrain === "string" ? opts.terrain : undefined;
-  const terrain = terrainRaw && VALID_TERRAINS.has(terrainRaw) ? (terrainRaw as BuildingTerrain) : undefined;
-  const version = typeof opts.version === "string" && opts.version.trim().length > 0 ? opts.version.trim() : undefined;
-  const timestepsPerHour =
-    typeof opts.timestepsPerHour === "number" && Number.isFinite(opts.timestepsPerHour) && opts.timestepsPerHour > 0
-      ? Math.round(opts.timestepsPerHour)
-      : undefined;
-  const runWeatherFilePeriod = typeof opts.runWeatherFilePeriod === "boolean" ? opts.runWeatherFilePeriod : undefined;
-  const coolingSetpointC =
-    typeof opts.coolingSetpointC === "number" && Number.isFinite(opts.coolingSetpointC) ? opts.coolingSetpointC : undefined;
-  const heatingSetpointC =
-    typeof opts.heatingSetpointC === "number" && Number.isFinite(opts.heatingSetpointC) ? opts.heatingSetpointC : undefined;
-  const levelId =
-    input.scope.kind === "level"
-      ? input.scope.levelId
-      : typeof opts.levelId === "string" && opts.levelId.trim().length > 0
-        ? asElementId(opts.levelId.trim())
-        : undefined;
-
-  return {
-    ...(version !== undefined ? { version } : {}),
-    ...(terrain !== undefined ? { terrain } : {}),
-    ...(timestepsPerHour !== undefined ? { timestepsPerHour } : {}),
-    ...(runWeatherFilePeriod !== undefined ? { runWeatherFilePeriod } : {}),
-    ...(levelId !== undefined ? { levelId } : {}),
-    ...(coolingSetpointC !== undefined ? { coolingSetpointC } : {}),
-    ...(heatingSetpointC !== undefined ? { heatingSetpointC } : {}),
-  };
 }
 
 export const EPJSON_EXPORT_TARGET: ExportTargetDef = {

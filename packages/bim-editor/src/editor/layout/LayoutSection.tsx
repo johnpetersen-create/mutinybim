@@ -56,11 +56,11 @@ export function LayoutSection({ surface, id, title, meta, action, defaultCollaps
           <Button
             variant="ghost"
             size="sm"
-            className="-ml-2 min-w-0 flex-1 justify-start gap-1 px-2 text-sm font-medium"
+            className="-ml-1 h-8 min-w-0 flex-1 justify-start gap-1.5 px-1 text-[13px] font-semibold aria-expanded:bg-transparent aria-expanded:hover:bg-muted"
             aria-controls={contentId}
             data-testid={`panel-section-toggle-${id}`}
           >
-            <ChevronRight data-icon="inline-start" className={cn('transition-transform', !collapsed && 'rotate-90')} aria-hidden />
+            <ChevronRight data-icon="inline-start" className={cn('size-3.5 text-(--mutiny-muted) transition-transform motion-reduce:transition-none', !collapsed && 'rotate-90')} aria-hidden />
             <span className="truncate">{title}</span>
             {meta !== undefined && meta !== null && <span className="ml-1 shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{meta}</span>}
           </Button>

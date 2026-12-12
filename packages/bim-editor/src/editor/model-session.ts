@@ -1422,10 +1422,17 @@ export class ModelSession {
     }
   }
 
-  /** Frame the new work with its surroundings (the whole site when nothing is authored yet). */
-  async frameWork(): Promise<void> {
-    if (!this.viewer) return
-    await this.viewer.frame(await this.viewer.workBox())
+  /** Fit standalone work, including its surroundings on linked sites. False if the view closed while measuring. */
+  async frameWork(stillCurrent: () => boolean = () => true): Promise<boolean> {
+    const viewer = this.viewer
+    if (!viewer || this.disposed || !stillCurrent()) return false
+    // Resolve even the standalone bounds here. Passing undefined to frame would
+    // look them up after the guard, potentially fitting a newly opened plan.
+    const box = await (this.referenceInfo.size > 0 ? viewer.workBox() : viewer.sceneBox())
+    if (this.disposed || this.viewer !== viewer || !stillCurrent()) return false
+    // Start in place so a pending zoom cannot compete with a restored camera.
+    await viewer.frame(box, false)
+    return true
   }
 
   currentView(): ModelState | null {
@@ -1438,6 +1445,9 @@ export class ModelSession {
 
   /** Draw the model as the open view sets it: its phase, phase filter and which groups show. */
   setDisplayContext(ctx: DisplayContext | null) {
+    // Both open and retry3d install the current context before drawing. React
+    // publishing that viewer need not rebuild every mesh a second time.
+    if (this.displayContext === ctx) return
     this.displayContext = ctx
     if (!this.viewer) return
     this.viewer.setDisplayContext(ctx)
@@ -1446,6 +1456,7 @@ export class ModelSession {
 
   /** Follow the open view's Visibility/Graphics switches in the live model (null: the free model shows every category). */
   setCategoryView(view: CategoryView | null) {
+    if (this.categoryView === view) return
     this.categoryView = view
     if (!this.viewer) return
     this.viewer.setCategoryView(view)

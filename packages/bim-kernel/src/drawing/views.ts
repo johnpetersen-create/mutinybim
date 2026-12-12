@@ -1,4 +1,4 @@
-import { lengthText, unitSystemOf } from "../display-units";
+import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { activeCategoryRegistry, isRepetitiveDevicePartCategory, type CategoryRegistry } from "../categories/registry";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
@@ -79,7 +79,7 @@ export * from "./table-graphics";
 export * from "./keynote-block";
 import { loadPointPosition, loadPointsOnHost } from "../load-points/model";
 import { drawScheduleView } from "../schedules/view";
-import { defaultTagStyleFor, drawDimension, drawTag, tagLines, type AnnotationDrawContext } from "../annotation/annotations";
+import { defaultTagStyleFor, drawDimension, drawTag, tagColumns, tagLines, type AnnotationDrawContext } from "../annotation/annotations";
 import { PATTERN_DASH, categoryOf, drawDetailItem } from "../annotation/detailing";
 import type { SheetRevision } from "../documents";
 import type { RunFitting } from "../routing/types";
@@ -1039,12 +1039,21 @@ function spaceLabelsShown(view: ViewElement): boolean {
   return generatedTagsShown(view) && categoryLook(view, "space_labels").visible;
 }
 
-/** Format an automatic pipe run label with the model's default pipe `TagStyle` when one is configured. */
-function autoPipeRunLabel(model: ModelState, el: Extract<BimElement, { kind: "run_segment" }>): string | undefined {
-  if (el.domain !== "pipe") return undefined;
+function runInsulationHidden(view: Pick<ViewElement, "props">): boolean {
+  return insulationHiddenInView(view);
+}
+
+function explicitTagsHidden(view: ViewElement): boolean {
+  return !categoryLook(view, "explicit_tags").visible;
+}
+
+/** Format an automatic run label with the model's default `TagStyle` for this run kind when one is configured. */
+function autoRunLabel(model: ModelState, el: Extract<BimElement, { kind: "run_segment" }>): string | undefined {
   const styleId = defaultTagStyleFor(model, el);
   if (!styleId) return undefined;
-  const lines = tagLines(model, { elementId: el.id, template: "pipe_size", styleId, leader: false });
+  const spec = { elementId: el.id, template: el.domain === "pipe" ? ("pipe_size" as const) : ("auto" as const), styleId, leader: false };
+  const cols = tagColumns(model, spec);
+  const lines = cols ?? tagLines(model, spec);
   if (!lines || lines.length === 0) return undefined;
   const joined = lines.join(" ").trim();
   return joined || undefined;
@@ -1336,7 +1345,7 @@ function drawPlan(
         pending.push({ a, b, pen: projectionPen(pen), tone: lineTone, ...(d ? { dash: d } : {}), owner: el.id, category, ...(runMeta ? { runMeta } : {}) });
       };
       const drawn = body ? held : direct;
-      return (a, b, pen, dash) => (dash !== INSULATION_DASH ? drawn(a, b, pen, dash) : insulationHiddenInView(view) ? undefined : (body ? pending.push({ a, b, pen: display.pen("insulation", "projection", pen), tone: lineTone, dash, owner: el.id, category }) : lineIn(p, a, b, display.pen("insulation", "projection", pen), lineTone, dash)));
+      return (a, b, pen, dash) => (dash !== INSULATION_DASH ? drawn(a, b, pen, dash) : runInsulationHidden(view) ? undefined : (body ? pending.push({ a, b, pen: display.pen("insulation", "projection", pen), tone: lineTone, dash, owner: el.id, category }) : lineIn(p, a, b, display.pen("insulation", "projection", pen), lineTone, dash)));
     };
     // Looking up, the runs below the ceiling print screened.
     const line = lineToned(ceiling && el.kind === "run_segment" ? "halftone" : tone);
@@ -1444,6 +1453,7 @@ function drawPlan(
         break;
       }
       case "tag": {
+        if (explicitTagsHidden(view)) break;
         if (view.props?.annotationCrop === false || inside(p, el.position)) {
           const startIdx = p.prims.length;
           p.tags.push({ elementId: el.targetId, ref: "insertion", text: el.text, at: p.toPaper(el.position) });
@@ -1459,13 +1469,13 @@ function drawPlan(
         const pb = b ? anchorOf(b) : null;
         if (pa && pb) {
           const startIdx = p.prims.length;
-          drawLinearDimension(p, pa, pb, el.offset, tone);
+          drawLinearDimension(p, pa, pb, el.offset, tone, unitSystemOf(model));
           if (view.props?.annotationCrop !== undefined) markAnnotationUnclipped(p, startIdx);
         }
         break;
       }
       case "run_segment": {
-        const pipeLabelText = runsLabeled && !taggedHere.has(el.id) ? autoPipeRunLabel(model, el) : undefined;
+        const runLabelText = runsLabeled && !taggedHere.has(el.id) ? autoRunLabel(model, el) : undefined;
         const label = runsLabeled && !taggedHere.has(el.id)
           ? (at: Vec2, text: string, size: number, anchor?: "start" | "middle" | "end", style?: TextDrawStyle) => {
               if (!inside(p, at)) return;
@@ -1513,7 +1523,8 @@ function drawPlan(
           fittingIsSingleLine,
           circle: (c, r, pen) => circleIn(p, c, r, projectionPen(pen), tone),
           ...(displayOffset ? { displayOffset } : {}),
-          ...(pipeLabelText ? { labelText: pipeLabelText } : {}),
+          ...(runLabelText ? { labelText: runLabelText } : {}),
+          showInsulation: !runInsulationHidden(view),
           takenBoxes: takenPartBoxes,
           symbolScale: symScale,
         });
@@ -1532,6 +1543,7 @@ function drawPlan(
           singleLinePen: el.domain === "duct" ? "wide" : "medium",
           circle: (c, r, pen) => circleIn(p, c, r, projectionPen(pen), tone),
           ...(displayOffset ? { displayOffset } : {}),
+          showInsulation: !runInsulationHidden(view),
           symbolScale: symScale,
         });
         drawLoadPoints(model, el.id, line, (at, text, size) => textIn(p, at, text, size, "middle", tone), frame.scale);
@@ -2037,8 +2049,11 @@ function centroidOf(points: readonly Vec2[]): Vec2 {
   return scale(points.reduce((acc, q) => add(acc, q), { x: 0, y: 0 }), 1 / points.length);
 }
 
-/** Aligned dimension between two model points, offset to the left of a→b by `offset` model mm. */
-function drawLinearDimension(p: Painter, a: Vec2, b: Vec2, offset: number, tone: Tone): void {
+/**
+ * Aligned dimension between two model points, offset to the left of a→b by `offset` model mm.
+ * Its text is in the model's units: millimetres in a metric model, feet and inches to 1/2" otherwise.
+ */
+function drawLinearDimension(p: Painter, a: Vec2, b: Vec2, offset: number, tone: Tone, units: UnitSystem): void {
   const d = sub(b, a);
   const len = length(d);
   if (len === 0) return;
@@ -2053,7 +2068,7 @@ function drawLinearDimension(p: Painter, a: Vec2, b: Vec2, offset: number, tone:
   lineIn(p, sub(a2, tick), add(a2, tick), "medium", tone);
   lineIn(p, sub(b2, tick), add(b2, tick), "medium", tone);
   const mid = scale(add(a2, b2), 0.5);
-  textIn(p, add(mid, scale(n, 60)), feetInches(len), 2.5, "middle", tone);
+  textIn(p, add(mid, scale(n, 60)), units === "metric" ? lengthText(len, units) : feetInches(len), 2.5, "middle", tone);
 }
 
 // ── Sections ─────────────────────────────────────────────────────────────────
@@ -2139,7 +2154,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     projected.push(proj);
     tones.set(el.id, shown.halftone ? "halftone" : toneFor(model, view, el));
     if (shown.dashed) dashed.add(el.id);
-    if (!insulationHiddenInView(view)) for (const poly of insulationSectionCuts(model, el, projector)) insulationCuts.push({ poly, tone: tones.get(el.id) ?? "ink" });
+    if (!runInsulationHidden(view)) for (const poly of insulationSectionCuts(model, el, projector)) insulationCuts.push({ poly, tone: tones.get(el.id) ?? "ink" });
   }
   drawProjected(p, projected, tones, display, projector, slabCuts, dashed, true, (pa, occluderIndex) => {
     for (const cs of customSections) drawCustomSectionGraphics(pa, cs.el, cs.items, cs.tone, display, occluderIndex);
@@ -2614,6 +2629,11 @@ function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: Mode
     if (!a) continue;
     const look = categoryLook(view, draftingCategoryId(categoryOf(item)));
     if (!look.visible) continue;
+    if (item.shape === "tag" && item.tag && explicitTagsHidden(view)) {
+      const host = model.elements[item.tag.elementId];
+      // Room and space name tags count as room labels; `explicit_tags` hides every other placed tag.
+      if (!host || (host.kind !== "space" && host.kind !== "room")) continue;
+    }
     const from = p.prims.length;
     drawItemInModel(p, item, a, b, ctx, window, model);
     let makeHalftone = look.halftone === true;
@@ -2740,7 +2760,7 @@ function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undef
     case "dimension":
       if (b) {
         const startIdx = p.prims.length;
-        drawLinearDimension(p, a, b, 300, "ink");
+        drawLinearDimension(p, a, b, 300, "ink", unitSystemOf(model));
         markAnnotationUnclipped(p, startIdx);
       }
       break;
@@ -3984,7 +4004,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
       const sys = systemLine(model, el.systemId);
       const displayOffset = runOffsets.get(el.id);
       const runTemplate: NonNullable<AutoPartMarkHit["template"]> = el.domain === "pipe" ? "pipe_size" : "auto";
-      const pipeLabelText = autoPipeRunLabel(model, el);
+      const runLabelText = autoRunLabel(model, el);
       drawRunSegment(
         model,
         el,
@@ -3996,7 +4016,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
           singleLineBelowMm: look.singleLineBelowMm,
           ...(showCodes && sys.lineCode ? { lineCode: sys.lineCode } : {}),
           ...(displayOffset ? { displayOffset } : {}),
-          ...(pipeLabelText ? { labelText: pipeLabelText } : {}),
+          ...(runLabelText ? { labelText: runLabelText } : {}),
           takenBoxes: taken,
           symbolScale: symScale,
         },

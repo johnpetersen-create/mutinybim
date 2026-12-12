@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { asElementId, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, siteOf, type Command, type ModelState, type WeatherAssetData } from "@permitzip/bim-kernel";
 import {
   HttpThermalSolver,
   buildThermalLoadWritebackCommands,
-  compileModelToEpJson,
+  findBuiltInWeatherStation,
   registerEpJsonExportTarget,
+  synthesizeClimateZoneEpw,
+  type AnnualRunPeriodOptions,
   type EpJsonCompileOptions,
+  type HvacTopologyOptions,
 } from "@permitzip/bim-pack-thermal";
 import type { ScriptAnalysisRequest } from "@permitzip/bim-script";
 import type { ScriptAnalysisResult, ScriptAnalysisRunner } from "../host";
@@ -131,10 +134,148 @@ function readRunPeriod(
   return undefined;
 }
 
+function readIntegerInRange(
+  obj: Readonly<Record<string, unknown>> | undefined,
+  key: string,
+  min: number,
+  max: number,
+): number | undefined {
+  const n = readFiniteNumber(obj, key);
+  if (n === undefined || !Number.isInteger(n) || n < min || n > max) return undefined;
+  return n;
+}
+
+function readStringArray(obj: Readonly<Record<string, unknown>> | undefined, key: string): readonly string[] | undefined {
+  if (!obj) return undefined;
+  const raw = obj[key];
+  if (!Array.isArray(raw)) return undefined;
+  const out = raw.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim());
+  return out.length > 0 ? out : undefined;
+}
+
+function readHvacMode(obj: Readonly<Record<string, unknown>> | undefined): EpJsonCompileOptions["hvacMode"] {
+  const raw = readNonEmptyString(obj, "hvacMode");
+  if (raw === "ideal_loads" || raw === "auto" || raw === "detailed") return raw;
+  return undefined;
+}
+
+function readHvacOptions(obj: Readonly<Record<string, unknown>> | undefined): HvacTopologyOptions | undefined {
+  if (!obj) return undefined;
+  const raw = obj.hvacOptions;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const mode = rec.mode === "auto" || rec.mode === "detailed" || rec.mode === "ideal_loads" ? rec.mode : undefined;
+  const defaultSupplyAirTempC = readFiniteNumber(rec, "defaultSupplyAirTempC");
+  const defaultDoasSupplyAirTempC = readFiniteNumber(rec, "defaultDoasSupplyAirTempC");
+  const defaultChwSupplyTempC = readFiniteNumber(rec, "defaultChwSupplyTempC");
+  const defaultHwSupplyTempC = readFiniteNumber(rec, "defaultHwSupplyTempC");
+  const defaultCwSupplyTempC = readFiniteNumber(rec, "defaultCwSupplyTempC");
+  const includeIdealLoadsFallback =
+    typeof rec.includeIdealLoadsFallback === "boolean" ? rec.includeIdealLoadsFallback : undefined;
+  const curveLibrary =
+    typeof rec.curveLibrary === "object" && rec.curveLibrary !== null && !Array.isArray(rec.curveLibrary)
+      ? (rec.curveLibrary as HvacTopologyOptions["curveLibrary"])
+      : undefined;
+  const scheduleLibrary =
+    typeof rec.scheduleLibrary === "object" && rec.scheduleLibrary !== null && !Array.isArray(rec.scheduleLibrary)
+      ? (rec.scheduleLibrary as HvacTopologyOptions["scheduleLibrary"])
+      : undefined;
+  const resolved: HvacTopologyOptions = {
+    ...(mode !== undefined ? { mode } : {}),
+    ...(curveLibrary !== undefined ? { curveLibrary } : {}),
+    ...(scheduleLibrary !== undefined ? { scheduleLibrary } : {}),
+    ...(defaultSupplyAirTempC !== undefined ? { defaultSupplyAirTempC } : {}),
+    ...(defaultDoasSupplyAirTempC !== undefined ? { defaultDoasSupplyAirTempC } : {}),
+    ...(defaultChwSupplyTempC !== undefined ? { defaultChwSupplyTempC } : {}),
+    ...(defaultHwSupplyTempC !== undefined ? { defaultHwSupplyTempC } : {}),
+    ...(defaultCwSupplyTempC !== undefined ? { defaultCwSupplyTempC } : {}),
+    ...(includeIdealLoadsFallback !== undefined ? { includeIdealLoadsFallback } : {}),
+  };
+  return Object.keys(resolved).length > 0 ? resolved : undefined;
+}
+
+function resolveAnnualAndEpw(
+  model: ModelState,
+  opts: Readonly<Record<string, unknown>> | undefined,
+  weatherId: string | undefined,
+  epwText: string | undefined,
+  runPeriod: { readonly beginMonth: number; readonly beginDay: number; readonly endMonth: number; readonly endDay: number } | undefined,
+): {
+  readonly annualRequested: boolean;
+  readonly annualCompileOptions?: AnnualRunPeriodOptions;
+  readonly resolvedEpwText?: string;
+  readonly syntheticWeatherRef?: string;
+} {
+  const annualRaw = opts?.annual;
+  const annualObj =
+    typeof annualRaw === "object" && annualRaw !== null && !Array.isArray(annualRaw)
+      ? (annualRaw as Record<string, unknown>)
+      : undefined;
+  const annualRequested = annualRaw === true || annualObj !== undefined;
+  const nestedEpw =
+    typeof annualObj?.epwText === "string" && annualObj.epwText.trim().length > 0 ? annualObj.epwText : undefined;
+  const explicitEpw = epwText !== undefined && epwText.trim().length > 0 ? epwText : nestedEpw;
+
+  let synthesizedWeather: WeatherAssetData | undefined;
+  if (annualRequested && explicitEpw === undefined) {
+    const site = siteOf(model);
+    const weatherRefCandidate =
+      readNonEmptyString(annualObj, "weatherRef") ??
+      weatherId ??
+      site.climate?.weatherAssetRef ??
+      site.climate?.climateZone ??
+      "4A";
+    const station =
+      findBuiltInWeatherStation(weatherRefCandidate) ??
+      (site.climate?.climateZone ? findBuiltInWeatherStation(site.climate.climateZone) : null) ??
+      findBuiltInWeatherStation("4A");
+    if (station) {
+      synthesizedWeather = synthesizeClimateZoneEpw(station);
+    }
+  }
+
+  const resolvedEpwText = explicitEpw ?? synthesizedWeather?.epwText;
+
+  if (!annualRequested && runPeriod === undefined) {
+    return {
+      annualRequested: false,
+      ...(resolvedEpwText !== undefined ? { resolvedEpwText } : {}),
+    };
+  }
+
+  const beginMonth = readIntegerInRange(annualObj, "beginMonth", 1, 12) ?? runPeriod?.beginMonth;
+  const beginDay = readIntegerInRange(annualObj, "beginDay", 1, 31) ?? runPeriod?.beginDay;
+  const endMonth = readIntegerInRange(annualObj, "endMonth", 1, 12) ?? runPeriod?.endMonth;
+  const endDay = readIntegerInRange(annualObj, "endDay", 1, 31) ?? runPeriod?.endDay;
+  const runPeriodName = readNonEmptyString(annualObj, "runPeriodName");
+  const dayOfWeekForStartDay = readNonEmptyString(annualObj, "dayOfWeekForStartDay");
+  const meters = readStringArray(annualObj, "meters");
+  const summaryReports = readStringArray(annualObj, "summaryReports");
+
+  const annualCompileOptions: AnnualRunPeriodOptions = {
+    ...(synthesizedWeather ? { weather: synthesizedWeather } : resolvedEpwText !== undefined ? { epwText: resolvedEpwText } : {}),
+    ...(runPeriodName !== undefined ? { runPeriodName } : {}),
+    ...(beginMonth !== undefined ? { beginMonth } : {}),
+    ...(beginDay !== undefined ? { beginDay } : {}),
+    ...(endMonth !== undefined ? { endMonth } : {}),
+    ...(endDay !== undefined ? { endDay } : {}),
+    ...(dayOfWeekForStartDay !== undefined ? { dayOfWeekForStartDay } : {}),
+    ...(meters !== undefined ? { meters } : {}),
+    ...(summaryReports !== undefined ? { summaryReports } : {}),
+  };
+
+  return {
+    annualRequested,
+    annualCompileOptions,
+    ...(resolvedEpwText !== undefined ? { resolvedEpwText } : {}),
+    ...(synthesizedWeather ? { syntheticWeatherRef: synthesizedWeather.ref } : {}),
+  };
+}
+
 /**
  * Built-in `"energyplus_native"` analysis handler:
- * compiles the model via `compileModelToEpJson`, dispatches to the configured
- * EnergyPlus 26.1 thermal worker (`POST /v1/run` with Bearer auth when set),
+ * dispatches to the configured EnergyPlus 26.1 thermal worker (`POST /v1/run`
+ * with Bearer auth when set) via `HttpThermalSolver` (which compiles epJSON once),
  * builds deterministic per-space load writeback commands tagged with
  * `energyplus_native`, and fails closed when no worker is configured.
  */
@@ -161,7 +302,19 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
       const weatherId = readNonEmptyString(opts, "weatherId");
       const epwText = typeof opts?.epwText === "string" ? opts.epwText : undefined;
       const runPeriod = readRunPeriod(opts);
-      const designDayOnly = typeof opts?.designDayOnly === "boolean" ? opts.designDayOnly : runPeriod === undefined && !weatherId && epwText === undefined;
+      const hvacMode = readHvacMode(opts);
+      const hvacOptions = readHvacOptions(opts);
+      const { annualRequested, annualCompileOptions, resolvedEpwText, syntheticWeatherRef } = resolveAnnualAndEpw(
+        model,
+        opts,
+        weatherId,
+        epwText,
+        runPeriod,
+      );
+      const designDayOnly =
+        typeof opts?.designDayOnly === "boolean"
+          ? opts.designDayOnly
+          : !annualRequested && runPeriod === undefined && !weatherId && resolvedEpwText === undefined;
       const levelIdRaw = readNonEmptyString(opts, "levelId");
       const indoorCoolingTempC = readFiniteNumber(opts, "indoorCoolingTempC");
       const indoorHeatingTempC = readFiniteNumber(opts, "indoorHeatingTempC");
@@ -172,12 +325,16 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
 
       const compileOptions: EpJsonCompileOptions = {
         ...(levelIdRaw ? { levelId: asElementId(levelIdRaw) } : {}),
-        ...(designDayOnly === false ? { runWeatherFilePeriod: true } : {}),
+        ...(designDayOnly === false || annualCompileOptions !== undefined ? { runWeatherFilePeriod: true } : {}),
         ...(indoorCoolingTempC !== undefined ? { coolingSetpointC: indoorCoolingTempC } : {}),
         ...(indoorHeatingTempC !== undefined ? { heatingSetpointC: indoorHeatingTempC } : {}),
+        ...(hvacMode !== undefined ? { hvacMode } : {}),
+        ...(hvacOptions !== undefined ? { hvacOptions } : {}),
+        ...(annualCompileOptions !== undefined ? { annual: annualCompileOptions } : {}),
       };
 
-      const compiled = compileModelToEpJson(model, compileOptions);
+      const rawNorth = -siteOf(model).trueNorthDeg;
+      const buildingNorthAxisDeg = ((rawNorth % 360) + 360) % 360;
 
       const solver = new HttpThermalSolver({
         endpoint: workerUrl,
@@ -192,7 +349,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
       const solved = await solver.solve({
         model,
         compileOptions,
-        ...(epwText !== undefined ? { epwText } : {}),
+        ...(resolvedEpwText !== undefined ? { epwText: resolvedEpwText } : {}),
         ...(indoorCoolingTempC !== undefined ? { indoorCoolingTempC } : {}),
         ...(indoorHeatingTempC !== undefined ? { indoorHeatingTempC } : {}),
         ...(indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity } : {}),
@@ -210,9 +367,10 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
             engine: solved.engine,
             engineVersion: solved.engineVersion,
             inputFingerprint: solved.inputFingerprint,
-            epJsonDigest: compiled.digest,
-            buildingNorthAxisDeg: compiled.buildingNorthAxisDeg,
-            counts: compiled.counts,
+            buildingNorthAxisDeg,
+            ...(hvacMode !== undefined ? { hvacMode } : {}),
+            ...(annualRequested ? { annual: true } : {}),
+            ...(syntheticWeatherRef !== undefined ? { syntheticWeatherRef } : {}),
             durationMs: solved.durationMs,
             diagnostics: solved.diagnostics,
           },
@@ -229,13 +387,13 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         engine: solved.engine,
         engineVersion: solved.engineVersion,
         inputFingerprint: solved.inputFingerprint,
-        epJsonDigest: compiled.digest,
-        buildingNorthAxisDeg: compiled.buildingNorthAxisDeg,
-        solarDistribution: compiled.solarDistribution,
-        counts: compiled.counts,
+        buildingNorthAxisDeg,
         durationMs: solved.durationMs,
         designDayOnly,
+        ...(hvacMode !== undefined ? { hvacMode } : {}),
+        ...(annualRequested ? { annual: true } : {}),
         ...(weatherId ? { weatherId } : {}),
+        ...(syntheticWeatherRef !== undefined ? { syntheticWeatherRef } : {}),
         ...(runPeriod ? { runPeriod } : {}),
         totals: solved.totals,
         spaces: solved.spaces.map((s) => ({

@@ -1,4 +1,4 @@
-import { evaluateScheduleV2, fieldProviderRegistry, type BimElement, type ModelState, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
+import { evaluateScheduleV2, fieldProviderRegistry, unitSystemOf, type BimElement, type ModelState, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
 import { ScheduleDefinitionError, V1_SCHEDULE_PROFILE_ID, buildRowSet } from '@permitzip/bim-kernel/schedules'
 import { viewScheduleDefinition } from '../bim/schedules/view-definition'
 
@@ -47,7 +47,7 @@ function printed(model: ModelState, viewId: string): PrintedRows | string {
   const def = viewScheduleDefinition(model, viewId)
   if (!def) return 'This schedule prints on its sheet, so it has no rows to compare here.'
   try {
-    const evaluated = evaluateScheduleV2(rowsOf(model, def, viewId), def)
+    const evaluated = evaluateScheduleV2(rowsOf(model, def, viewId), def, unitSystemOf(model))
     const byKey = new Map<string, { cells: readonly string[]; ids: readonly string[] }>()
     evaluated.rows.forEach((cells, i) => {
       const ids = evaluated.elementIds[i] ?? []

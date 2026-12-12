@@ -50,6 +50,7 @@ function isometricOptionsOf(input: DiagramGraphLayoutInput): IsometricOptions {
     ...labelsOf(input),
     ...(az ? { azimuth: az } : {}),
     ...(showFloorDatums ? { levels: riserLevels(input.elements), showFloorDatums: true } : {}),
+    ...(input.hints.maxWidthMm !== undefined ? { maxWidthMm: input.hints.maxWidthMm } : {}),
   };
 }
 

@@ -186,7 +186,7 @@ export interface TagStyleEntry {
   readonly suffix?: string;
   /** Absent: horizontal. */
   readonly orientation?: TagStyleOrientation;
-  /** Absent: feet and inches. */
+  /** Absent: the model's units (millimetres on a metric model, feet and inches otherwise). */
   readonly units?: TagStyleUnits;
   /** The leader's end at the element. Absent: a dot. */
   readonly leaderEnd?: TagLeaderEnd;

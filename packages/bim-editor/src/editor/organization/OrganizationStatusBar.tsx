@@ -34,8 +34,8 @@ export function OrganizationStatusBar({ model, canEdit, blockedReason, submit, o
               disabled={!canEdit}
               onValueChange={(id) => send(submit({ type: 'set_active_group', groupId: id }, `make ${org.groupById.get(id)?.entry.name ?? 'that group'} active`))}
             >
-              <SelectTrigger size="sm" className="h-7 gap-1.5 text-xs" aria-label="Active group" data-testid="active-group">
-                <span aria-hidden className="size-2.5 rounded-full border" style={{ backgroundColor: group?.entry.color }} />
+              <SelectTrigger size="sm" className="h-7 max-w-36 gap-1.5 text-xs [&>span]:truncate [&>svg]:shrink-0" aria-label="Active group" data-testid="active-group">
+                <span aria-hidden className="size-2.5 shrink-0 rounded-full border" style={{ backgroundColor: group?.entry.color }} />
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -62,7 +62,7 @@ export function OrganizationStatusBar({ model, canEdit, blockedReason, submit, o
               disabled={!canEdit}
               onValueChange={(id) => send(submit({ type: 'set_active_phase', phaseId: id }, `work in ${org.phases.find((p) => p.id === id)?.entry.name ?? 'that phase'}`))}
             >
-              <SelectTrigger size="sm" className="h-7 max-w-56 text-xs" aria-label="Active phase" data-testid="active-phase">
+              <SelectTrigger size="sm" className="h-7 max-w-36 text-xs [&>span]:truncate [&>svg]:shrink-0" aria-label="Active phase" data-testid="active-phase">
                 <SelectValue placeholder={phase?.entry.name} />
               </SelectTrigger>
               <SelectContent>

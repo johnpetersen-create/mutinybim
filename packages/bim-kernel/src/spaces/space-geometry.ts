@@ -1,5 +1,5 @@
 import { pointInOutline, signedArea } from "../propose/perimeter";
-import type { BimElement, Room, Vec2 } from "../types";
+import type { BimElement, ElementId, Room, Vec2 } from "../types";
 import type { DrawingUnderlay, Space, UnderlayCalibration } from "./types";
 
 /**
@@ -253,9 +253,19 @@ export function isCalibrated(u: DrawingUnderlay): u is DrawingUnderlay & { reado
   return u.calibration !== undefined && u.calibration.mmPerUnit > 0;
 }
 
+/** Placement takes precedence over the original level. A vertical or custom
+ * plane has no level host for plan tracing, even if it carries level metadata. */
+export function underlayHostLevelId(u: DrawingUnderlay): ElementId | undefined {
+  if (!u.placement) return u.levelId;
+  return u.placement.kind === "level" ? u.placement.levelId : undefined;
+}
+
 /** Why tracing over this underlay is off, in words, or null when it is on. */
-export function tracingRefusal(u: DrawingUnderlay): string | null {
+export function tracingRefusal(u: DrawingUnderlay, levelId?: ElementId): string | null {
   if (!isCalibrated(u)) return `${u.source.name} isn't calibrated yet, so tracing over it is off. Set its scale first: pick two points and type the distance between them, or enter the printed scale`;
   if (u.hidden) return `${u.source.name} is hidden. Show it to trace over it`;
+  const host = underlayHostLevelId(u);
+  if (!host) return `Place ${u.source.name} on a level before tracing spaces over it`;
+  if (levelId && host !== levelId) return `${u.source.name} is on another level. Trace over an underlay on the space's own level`;
   return null;
 }

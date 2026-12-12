@@ -4,7 +4,7 @@
  * Regression tests for permitzip/mutinybim#655 editor UI layout & polish fixes:
  * 1. Ribbon tab strip + command strip horizontal scrolling and right-pinned quick controls.
  * 2. Single MutinyBIM wordmark on the standalone loading splash screen.
- * 3. Sidebar Views / Sheets native full-name tooltips and non-duplicating level suffix layout.
+ * 3. Sidebar Views / Sheets full-name tooltips and non-duplicating level suffix layout.
  * 4. Properties panel text wrapping for NO_GLOBAL_ID notices, read-only labels, and long values.
  */
 import '@testing-library/jest-dom'
@@ -176,7 +176,7 @@ describe('Issue #655 (3): Sidebar Views and Sheets truncation and native tooltip
     expect(viewRowLevelSuffix('Supply Plan', 'Level 2', false)).toBe('Level 2')
   })
 
-  it('gives every view and sheet row a native full-name title tooltip and clean min-w-0 layout', () => {
+  it('gives every view and sheet row a single full-name tooltip and clean min-w-0 layout', async () => {
     let model: ModelState = { modelId: 'sidebar-655', revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS }
     model = run(
       model,
@@ -216,14 +216,20 @@ describe('Issue #655 (3): Sidebar Views and Sheets truncation and native tooltip
 
     const groundRow = screen.getByTestId('view-row-v-ground')
     const groundBtn = within(groundRow).getByRole('button', { name: /^GROUND - ARCHITECTURAL FLOOR PLAN/ })
-    expect(groundBtn).toHaveAttribute('title', 'GROUND - ARCHITECTURAL FLOOR PLAN')
+    expect(groundBtn).not.toHaveAttribute('title')
+    fireEvent.focus(groundBtn)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('GROUND - ARCHITECTURAL FLOOR PLAN')
+    fireEvent.blur(groundBtn)
     expect(groundBtn.className).toContain('min-w-0')
     expect(groundBtn.className).toContain('flex-1')
     expect(screen.queryByTestId('view-level-v-ground')).toBeNull()
 
     const supplyRow = screen.getByTestId('view-row-v-supply')
     const supplyBtn = within(supplyRow).getByRole('button', { name: /^Supply Air Ductwork Plan/ })
-    expect(supplyBtn).toHaveAttribute('title', 'Supply Air Ductwork Plan')
+    expect(supplyBtn).not.toHaveAttribute('title')
+    fireEvent.focus(supplyBtn)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Supply Air Ductwork Plan')
+    fireEvent.blur(supplyBtn)
     const levelChip = screen.getByTestId('view-level-v-supply')
     expect(levelChip).toHaveTextContent('SECOND FLOOR')
     expect(levelChip.className).toContain('shrink')
@@ -232,7 +238,10 @@ describe('Issue #655 (3): Sidebar Views and Sheets truncation and native tooltip
 
     const sheetRow = screen.getByTestId('sheet-row-A-102')
     const sheetBtn = within(sheetRow).getByRole('button', { name: /^A-102/ })
-    expect(sheetBtn).toHaveAttribute('title', 'A-102 — Second Floor Architectural Enlarged Plan')
+    expect(sheetBtn).not.toHaveAttribute('title')
+    fireEvent.focus(sheetBtn)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('A-102 — Second Floor Architectural Enlarged Plan')
+    fireEvent.blur(sheetBtn)
     expect(sheetBtn.className).toContain('min-w-0')
     expect(sheetBtn.className).toContain('flex-1')
   })
@@ -341,7 +350,8 @@ describe('Issue #655 (4): Properties panel text wrapping without horizontal clip
     )
 
     const titleEl = screen.getByText(view.name)
-    expect(titleEl).toHaveAttribute('title', view.name)
+    expect(titleEl).not.toHaveAttribute('title')
+    expect(titleEl).toHaveTextContent(view.name)
     expect(titleEl.className).toContain('min-w-0')
     expect(titleEl.className).toContain('break-words')
     expect(titleEl.className).toContain('whitespace-normal')

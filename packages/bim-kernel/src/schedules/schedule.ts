@@ -17,7 +17,7 @@ import {
 import { isRelationshipField } from "../fields/resolver";
 import type { ScheduleCategory, ScheduleColumn, ScheduleDefinition } from "../documents";
 import { SCHEDULE_CATEGORY_LABELS } from "./definition";
-import { BASE_FIELDS, DUCT_FIELDS, elementRecord, isDeleted, lastRevision, PANEL_FIELDS, PIPE_FIELDS, POWERED_FIELDS, SHEET_FIELDS, withRelationshipFields, type Record_ } from "./records";
+import { BASE_FIELDS, DUCT_FIELDS, elementRecord, isDeleted, lastRevision, PANEL_FIELDS, PIPE_FIELDS, POWERED_FIELDS, SHEET_FIELDS, withRelationshipFields, type RecordModel, type Record_ } from "./records";
 import { formatScheduleCell, isCutSheetColumn, parseScheduleCellLink, type DocumentUrlResolver, type ScheduleCellLinkOptions } from "./cell-links";
 
 export {
@@ -134,7 +134,7 @@ function scheduleIndex(model: Pick<ModelState, "elements">): ScheduleIndex {
   return built;
 }
 
-function records(model: Pick<ModelState, "elements">, def: ScheduleDefinition): Record_[] {
+function records(model: RecordModel, def: ScheduleDefinition): Record_[] {
   const index = scheduleIndex(model);
   const candidates = index.category(def.category);
   const out: Record_[] = [];
@@ -219,7 +219,7 @@ function headingFor(col: ScheduleColumn, fields: ReadonlyMap<string, string>): s
 }
 
 /** The schedule's rows as they print, at this model state. */
-export function evaluateSchedule(model: Pick<ModelState, "elements">, def: ScheduleDefinition): EvaluatedSchedule {
+export function evaluateSchedule(model: RecordModel, def: ScheduleDefinition): EvaluatedSchedule {
   const fields = new Map(scheduleFields(model, def.category).map((f) => [f.key, f.label]));
   let recs = records(model, def).filter((r) => (def.filters ?? []).every((f) => passes(r, f)));
   const sort = def.sort && def.sort.length > 0 ? def.sort : [{ field: def.category === "sheet_list" ? "number" : "mark" }];
@@ -332,7 +332,7 @@ function wrapHeading(heading: string, width: number, size: number, padMm = PAD_M
 }
 
 /** Headings that still don't fit their column after wrapping, in plain words (empty: every heading fits). */
-export function scheduleHeadingsCut(model: Pick<ModelState, "elements">, def: ScheduleDefinition): string[] {
+export function scheduleHeadingsCut(model: RecordModel, def: ScheduleDefinition): string[] {
   const table = scheduleTable(model, def);
   const padMm = table.graphics?.cellPaddingMm ?? PAD_MM;
   const out: string[] = [];
@@ -345,7 +345,7 @@ export function scheduleHeadingsCut(model: Pick<ModelState, "elements">, def: Sc
 }
 
 /** Column widths and the table's paper size (the smallest a viewport frame may be is 1 in a side). */
-export function scheduleTable(model: Pick<ModelState, "elements">, def: ScheduleDefinition, opts?: Pick<ScheduleTableOptions, "resolveDocumentUrl">): ScheduleTable {
+export function scheduleTable(model: RecordModel, def: ScheduleDefinition, opts?: Pick<ScheduleTableOptions, "resolveDocumentUrl">): ScheduleTable {
   return layoutScheduleTable(evaluateSchedule(model, def), {
     textSizeMm: def.textSizeMm,
     emptyText: def.emptyText,

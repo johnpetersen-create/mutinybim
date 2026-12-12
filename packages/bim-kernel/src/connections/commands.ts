@@ -331,9 +331,22 @@ function newLogicalLink(
   const trade: ServiceTrade = isKnownServiceTrade(adapterId) ? adapterId : SERVICE_TRADES[2];
   const role = (command.role ?? "branch") as ServiceRole;
   const sourcePort = command.sourcePort ?? "out";
+  const seenMembers = new Set<string>();
   const members: MemberCandidate[] = command.members.map((m) => {
     const part = requirePart(reader, m.elementId, "A link member");
     const connector = m.connector ?? "in";
+    if (part.id === sourcePart.id) {
+      refuse("invalid_value", `A link can't connect ${part.id} to itself`, [part.id]);
+    }
+    const key = `${part.id}#${connector}`;
+    if (seenMembers.has(key)) {
+      refuse("invalid_value", `${part.id} (${connector}) is listed twice on ${command.linkId}`, [part.id]);
+    }
+    seenMembers.add(key);
+    const existingLinkId = part.served?.[connector];
+    if (existingLinkId && existingLinkId !== linkId) {
+      refuse("invalid_value", `${part.id} (${connector}) is already served by ${existingLinkId}`, [part.id, existingLinkId]);
+    }
     return { part, connector };
   });
   const link: ServiceLink = {
@@ -507,6 +520,39 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
 function addMembers(model: ModelState, command: Extract<ServiceLinkCommand, { type: "add_link_members" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const link = requireLink(reader, command.linkId);
+  const linkAdapter = link.adapter ?? link.trade;
+  if (link.adapter !== undefined) {
+    const existingSource = requirePart(reader, link.source.elementId, "What a link is fed from");
+    const found = sourceTradeOf(reader.model.elements, existingSource);
+    if (!found || found.adapter.trade !== linkAdapter) {
+      const seen = new Set<string>(link.members.map((m) => `${m.elementId}#${m.connector}`));
+      const incoming: MemberCandidate[] = [];
+      for (const m of command.members) {
+        const part = requirePart(reader, m.elementId, "A link member");
+        const connector = m.connector ?? "in";
+        if (part.id === existingSource.id) {
+          refuse("invalid_value", `A link can't connect ${part.id} to itself`, [part.id]);
+        }
+        const key = `${part.id}#${connector}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const existingLinkId = part.served?.[connector];
+        if (existingLinkId && existingLinkId !== link.id) {
+          refuse("invalid_value", `${part.id} (${connector}) is already served by ${existingLinkId}`, [part.id, existingLinkId]);
+        }
+        incoming.push({ part, connector });
+      }
+      if (incoming.length === 0) refuse("invalid_value", `Everything listed is already on ${serviceLinkName(model.elements, link)}`, [link.id]);
+      const next: ServiceLink = { ...link, members: [...link.members, ...incoming.map((m): ServiceEnd => ({ elementId: m.part.id, connector: m.connector }))] };
+      const working = draftElements(model.elements);
+      working[link.id] = next;
+      for (const m of incoming) {
+        const current = working[m.part.id];
+        if (current?.kind === "part") working[m.part.id] = withServed(current, m.connector, link.id);
+      }
+      return finish(reader, working, [link.id, ...incoming.map((m) => m.part.id)], [{ elementId: link.id, field: "service", value: serviceFingerprint(next) }], linkIntent(next));
+    }
+  }
   const ctx = sourceContext(reader, link.source.elementId);
   const incoming = resolveMembers(reader, ctx.adapter, command.members, link.id).filter((m) => !link.members.some((x) => x.elementId === m.part.id && x.connector === m.connector));
   if (incoming.length === 0) refuse("invalid_value", `Everything listed is already on ${serviceLinkName(model.elements, link)}`, [link.id]);

@@ -184,25 +184,18 @@ class MeshBuilder {
     this.idx.push(a, b, c);
   }
 
-  addFlatTriangle(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number): void {
-    const ux = bx - ax;
-    const uy = by - ay;
-    const uz = bz - az;
-    const vx = cx - ax;
-    const vy = cy - ay;
-    const vz = cz - az;
-    let nx = uy * vz - uz * vy;
-    let ny = uz * vx - ux * vz;
-    let nz = ux * vy - uy * vx;
-    const len = Math.hypot(nx, ny, nz);
-    if (len < 1e-9) return;
-    nx /= len;
-    ny /= len;
-    nz /= len;
-    const i0 = this.addVertex(ax, ay, az, nx, ny, nz);
-    const i1 = this.addVertex(bx, by, bz, nx, ny, nz);
-    const i2 = this.addVertex(cx, cy, cz, nx, ny, nz);
-    this.idx.push(i0, i1, i2);
+  /** Index each planar cap separately. Duplicated bridge points share
+   * vertices, while side faces keep their own normals at the crease. */
+  capVertex(normal: RunPoint): (p: RunPoint) => number {
+    const vertices = new Map<string, number>();
+    return (p) => {
+      const key = [p.x, p.y, p.z].join(",");
+      const known = vertices.get(key);
+      if (known !== undefined) return known;
+      const i = this.addVertex(p.x, p.y, p.z, normal.x, normal.y, normal.z);
+      vertices.set(key, i);
+      return i;
+    };
   }
 
   addFlatQuad(a: RunPoint, b: RunPoint, c: RunPoint, d: RunPoint): void {
@@ -413,23 +406,16 @@ function appendPrism(builder: MeshBuilder, rawOutline: readonly Vec2[], rawHoles
   const tris = triangulatePolygon2(merged);
   if (tris.length === 0) return;
 
-  // Top & bottom caps
+  // The plane gradient fixes one normal for every triangle on this cap.
+  const top = builder.capVertex(unit3(p3(-(tilt1?.rise.x ?? 0), -(tilt1?.rise.y ?? 0), 1)));
+  const bottom = builder.capVertex(unit3(p3(tilt0?.rise.x ?? 0, tilt0?.rise.y ?? 0, -1)));
+  const hi = (p: Vec2) => top(p3(p.x, p.y, tiltedZ(z1, tilt1, p)));
+  const lo = (p: Vec2) => bottom(p3(p.x, p.y, tiltedZ(z0, tilt0, p)));
   for (let i = 0; i < tris.length; i += 3) {
-    const a = merged[tris[i] as number] as Vec2;
-    const b = merged[tris[i + 1] as number] as Vec2;
-    const c = merged[tris[i + 2] as number] as Vec2;
-    // Top cap (CCW looking down from +Z)
-    builder.addFlatTriangle(
-      a.x, a.y, tiltedZ(z1, tilt1, a),
-      b.x, b.y, tiltedZ(z1, tilt1, b),
-      c.x, c.y, tiltedZ(z1, tilt1, c),
-    );
-    // Bottom cap (CW looking down = outward -Z)
-    builder.addFlatTriangle(
-      a.x, a.y, tiltedZ(z0, tilt0, a),
-      c.x, c.y, tiltedZ(z0, tilt0, c),
-      b.x, b.y, tiltedZ(z0, tilt0, b),
-    );
+    const a = merged[tris[i]!]!, b = merged[tris[i + 1]!]!, c = merged[tris[i + 2]!]!;
+    if (Math.abs((b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x)) < 1e-9) continue;
+    builder.addTriangle(hi(a), hi(b), hi(c));
+    builder.addTriangle(lo(a), lo(c), lo(b));
   }
 
   // Outer walls (outer is CCW, so going a -> b puts outward normal to the right)
@@ -509,24 +495,18 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
     }
   }
 
-  if (cap0) {
-    // End 0 faces -axis (reverse winding of ring0)
-    const c = r0.center;
-    for (let i = 0; i < n; i++) {
-      const a = ring0[(i + 1) % n] as RunPoint;
-      const b = ring0[i] as RunPoint;
-      builder.addFlatTriangle(c.x, c.y, c.z, a.x, a.y, a.z, b.x, b.y, b.z);
-    }
-  }
-  if (cap1) {
-    // End 1 faces +axis
-    const c = r1.center;
-    for (let i = 0; i < n; i++) {
-      const a = ring1[i] as RunPoint;
-      const b = ring1[(i + 1) % n] as RunPoint;
-      builder.addFlatTriangle(c.x, c.y, c.z, a.x, a.y, a.z, b.x, b.y, b.z);
-    }
-  }
+  const cap = (center: RunPoint, rim: readonly RunPoint[], reverse: boolean) => {
+    const a = sub3(rim[0]!, center), b = sub3(rim[1]!, center);
+    const normal = reverse ? cross3(b, a) : cross3(a, b);
+    if (Math.hypot(normal.x, normal.y, normal.z) < 1e-9) return;
+    const vertex = builder.capVertex(unit3(normal));
+    const middle = vertex(center);
+    const ids = rim.map(vertex);
+    if (reverse) ids.reverse();
+    for (let i = 0; i < n; i++) builder.addTriangle(middle, ids[i]!, ids[(i+1) % n]!);
+  };
+  if (cap0) cap(r0.center, ring0, true);
+  if (cap1) cap(r1.center, ring1, false);
 }
 
 /**

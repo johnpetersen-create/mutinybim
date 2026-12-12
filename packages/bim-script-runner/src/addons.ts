@@ -10,7 +10,7 @@
  * opt-in add-ons the build lists (`opt-in.ts`, #447). An opt-in add-on's code
  * loads only when a run pins it.
  */
-import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
+import { FIRST_PARTY_ADDONS, registerCuratedVisualAssets } from "@permitzip/bim-first-party";
 import { PackSet, firstPartyPackName, installFirstPartyPacks, isFirstPartyPackId, type Pack } from "@permitzip/bim-kernel/packs";
 import type { ScriptAddOn } from "@permitzip/bim-script";
 import { OPT_IN_ADDONS, type CarriedOptInAddOn } from "./opt-in-packs";
@@ -63,5 +63,6 @@ export async function installRunAddOns(addOns: readonly ScriptAddOn[], firstPart
   }
   if (problems.length > 0) throw new Error(`This model uses add-ons the script machine can't load, so the script wasn't run: ${problems.join("; ")}.`);
   installFirstPartyPacks(firstParty);
+  registerCuratedVisualAssets();
   return PackSet.create(own);
 }

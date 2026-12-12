@@ -1,8 +1,10 @@
 'use client'
 
+import { TooltipHint } from '../../ui/tooltip'
 import { useEffect, useMemo, useState } from 'react'
 import { Check, Lock, Plus, RefreshCw, Settings2, Trash2, Unlink } from 'lucide-react'
 import {
+  elementsOfKind,
   VIEW_TEMPLATE_LOCK_KEYS,
   type ModelState,
   type ViewElement,
@@ -266,7 +268,7 @@ export function TemplateLockNotice({ template, group, canEdit, onEditLocks, onDe
             type="button"
             variant="link"
             size="xs"
-            className="h-auto p-0 text-xs"
+            className="h-auto p-0 text-xs text-foreground"
             data-testid={`vp-lock-notice-edit-${key}`}
             onClick={onEditLocks}
           >
@@ -276,7 +278,7 @@ export function TemplateLockNotice({ template, group, canEdit, onEditLocks, onDe
             type="button"
             variant="link"
             size="xs"
-            className="h-auto p-0 text-xs"
+            className="h-auto p-0 text-xs text-foreground"
             data-testid={`vp-lock-notice-detach-${key}`}
             onClick={onDetach}
           >
@@ -330,8 +332,8 @@ export function ViewTemplateSection({
 
   const allTemplates = useMemo<readonly ViewTemplateElement[]>(() => {
     if (!elements) return []
-    return Object.values(elements)
-      .filter((el): el is ViewTemplateElement => el.kind === 'view_template' && !el.deleted)
+    return elementsOfKind(elements, 'view_template')
+      .filter((el) => !el.deleted)
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [elements])
 
@@ -342,9 +344,9 @@ export function ViewTemplateSection({
 
   const boundViewsByTemplate = useMemo<ReadonlyMap<string, readonly ViewElement[]>>(() => {
     const map = new Map<string, ViewElement[]>()
-    if (!elements) return map
-    for (const el of Object.values(elements)) {
-      if (el.kind !== 'view' || el.deleted) continue
+    if (!manageOpen || !elements) return map
+    for (const el of elementsOfKind(elements, 'view')) {
+      if (el.deleted) continue
       const tid = el.props?.viewTemplateId
       if (!tid) continue
       const list = map.get(tid) ?? []
@@ -355,7 +357,7 @@ export function ViewTemplateSection({
       list.sort((a, b) => a.name.localeCompare(b.name))
     }
     return map
-  }, [elements])
+  }, [elements, manageOpen])
 
   useEffect(() => {
     if (!manageRequest) return
@@ -370,8 +372,37 @@ export function ViewTemplateSection({
 
   return (
     <>
-      <Field data-testid="vp-view-template-section">
-        <FieldLabel htmlFor="vp-view-template">View template</FieldLabel>
+      <Field data-testid="vp-view-template-section" className="gap-1">
+        <div className="flex flex-wrap items-center gap-1">
+          <FieldLabel className="mr-auto text-xs" htmlFor="vp-view-template">View template</FieldLabel>
+          <TooltipHint text={disabledHint ?? 'Save view as a template'}>
+            <span className="inline-flex">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                disabled={!canEdit}
+                aria-label="Save view as a template"
+                data-testid="vp-template-create"
+                onClick={() => setCreateOpen(true)}
+              >
+                <Plus aria-hidden />
+              </Button>
+            </span>
+          </TooltipHint>
+          <TooltipHint text="Manage view templates">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Manage view templates"
+              data-testid="vp-template-manage"
+              onClick={() => openManage(boundTemplate?.id ?? compatibleTemplates[0]?.id ?? allTemplates[0]?.id ?? null)}
+            >
+              <Settings2 aria-hidden />
+            </Button>
+          </TooltipHint>
+        </div>
         <Select
           value={boundTemplate?.id ?? '__none__'}
           onValueChange={(v) => onApplyTemplate(v === '__none__' ? null : v)}
@@ -394,33 +425,7 @@ export function ViewTemplateSection({
           </SelectContent>
         </Select>
 
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            disabled={!canEdit}
-            title={disabledHint ?? 'Save this view’s Visibility / Graphics and display settings as a reusable template'}
-            data-testid="vp-template-create"
-            onClick={() => setCreateOpen(true)}
-          >
-            <Plus data-icon="inline-start" aria-hidden />
-            Save from view…
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            title="Rename, edit locked groups, update, or delete view templates"
-            data-testid="vp-template-manage"
-            onClick={() => openManage(boundTemplate?.id ?? compatibleTemplates[0]?.id ?? allTemplates[0]?.id ?? null)}
-          >
-            <Settings2 data-icon="inline-start" aria-hidden />
-            Manage{allTemplates.length > 0 ? ` (${allTemplates.length})` : ''}…
-          </Button>
-        </div>
-
-        {boundTemplate ? (
+        {boundTemplate && (
           <div
             className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border/70 bg-muted/35 p-2 text-xs"
             data-testid="vp-template-lock-banner"
@@ -428,9 +433,11 @@ export function ViewTemplateSection({
             <div className="flex min-w-0 items-center justify-between gap-2">
               <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
                 <Lock className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="truncate" title={boundTemplate.name}>
-                  {boundTemplate.name}
-                </span>
+                <TooltipHint text={boundTemplate.name}>
+                  <span className="truncate">
+                    {boundTemplate.name}
+                  </span>
+                </TooltipHint>
               </span>
               {canEdit && (
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -438,7 +445,7 @@ export function ViewTemplateSection({
                     type="button"
                     variant="link"
                     size="xs"
-                    className="h-auto p-0 text-xs"
+                    className="h-auto p-0 text-xs text-foreground"
                     data-testid="vp-template-edit-locks"
                     onClick={() => openManage(boundTemplate.id)}
                   >
@@ -448,7 +455,7 @@ export function ViewTemplateSection({
                     type="button"
                     variant="link"
                     size="xs"
-                    className="h-auto p-0 text-xs"
+                    className="h-auto p-0 text-xs text-foreground"
                     data-testid="vp-template-detach"
                     onClick={() => onApplyTemplate(null)}
                   >
@@ -477,12 +484,6 @@ export function ViewTemplateSection({
               )}
             </div>
           </div>
-        ) : (
-          <FieldDescription className="text-xs">
-            {compatibleTemplates.length > 0
-              ? 'Assign a template to standardize visibility, view range, and graphics across views, or save this view as a template.'
-              : 'No templates for this view type yet. Save this view’s settings as a reusable template.'}
-          </FieldDescription>
         )}
       </Field>
 

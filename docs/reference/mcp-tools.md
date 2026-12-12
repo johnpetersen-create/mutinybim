@@ -42,7 +42,7 @@ Input: `project_id`?, `model_id`?, `base_revision`?, `script`, `values`?, `outpu
 
 ### bim_model_summary
 
-Counts by kind, areas, systems, serviceLinks, open issues, not-placed list, provenance/decisions, questions, revision, and branches. Start here, then read one area at a time.
+Counts by kind, areas, systems, serviceLinks, linked_models, issues, not-placed, decisions, questions, revision, and branches. Start here, then read one area.
 
 Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `questions`?
 

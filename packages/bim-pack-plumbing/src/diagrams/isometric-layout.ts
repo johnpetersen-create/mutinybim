@@ -1,7 +1,7 @@
 import { diagramNodes, drainSystemKinds, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
 import type { DiagramNode, DiagramPipe, ElementId, OneLineItem, OneLineTextLine, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
 import { classifyPlumbingDevice } from "./plumbing-topology";
-import { defaultPipeLabels, pipeLook, type PipeRef, type PipingLayout } from "./piping-layout";
+import { defaultPipeLabels, fitRiserLayoutWidth, pipeLook, type PipeRef, type PipingLayout } from "./piping-layout";
 
 /**
  * The plumbing isometric: every pipe of the systems drawn, at its real place
@@ -180,6 +180,8 @@ export interface IsometricOptions {
   readonly levels?: readonly RiserLevel[];
   /** Draw light horizontal floor datum reference lines & elevations when `levels` are provided. */
   readonly showFloorDatums?: boolean;
+  /** Optional target maximum paper width (mm); defaults to standard isometric width when omitted. */
+  readonly maxWidthMm?: number;
 }
 
 export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: readonly DiagramPipe[], opts: IsometricOptions = {}): PipingLayout & { readonly scale: number } {
@@ -214,7 +216,8 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
   }
   for (const n of all) if (n.at) grow(n.at);
   if (!Number.isFinite(minX)) return { items, extent: { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } }, nodes: [], pipes: {}, scale: SMALLEST };
-  const scale = SCALES.find((k) => (maxX - minX) * k <= MAX_W && (maxY - minY) * k <= MAX_H) ?? SMALLEST;
+  const targetMaxW = opts.maxWidthMm !== undefined && Number.isFinite(opts.maxWidthMm) && opts.maxWidthMm > 0 ? opts.maxWidthMm : MAX_W;
+  const scale = SCALES.find((k) => (maxX - minX) * k <= targetMaxW && (maxY - minY) * k <= MAX_H) ?? SMALLEST;
   const P = (p: { readonly x: number; readonly y: number; readonly z: number }): Vec2 => {
     const q = project(p);
     return round({ x: (q.x - minX) * scale, y: (q.y - minY) * scale });
@@ -439,5 +442,10 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
     items.push({ shape: "text", at, widthMm: w, lines, nodeId: `pipe:${best.id}`, role: "device", mask: true });
   }
 
-  return { items, extent: oneLineItemsExtent(items), nodes: nodesOut, pipes: refs, scale };
+  const raw: PipingLayout & { readonly scale: number } = { items, extent: oneLineItemsExtent(items), nodes: nodesOut, pipes: refs, scale };
+  if (opts.maxWidthMm !== undefined && Number.isFinite(opts.maxWidthMm) && opts.maxWidthMm > 0) {
+    const fitted = fitRiserLayoutWidth(raw, opts.maxWidthMm);
+    return { ...fitted, scale };
+  }
+  return raw;
 }

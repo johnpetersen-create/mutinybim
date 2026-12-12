@@ -156,9 +156,13 @@ export async function freshBuild(outDir: string = defaultOutDir(), expectedOptIn
   if (!sameList(report.optInAddOns, expectedOptIn)) return null
   const builtAt = Date.parse(report.builtAt)
   for (const out of ['app.js', 'styles.css']) if ((await mtimeMs(path.join(outDir, out))) === null) return null
-  for (const file of [...BUILD_FILES, ...report.inputs]) {
-    const changed = await mtimeMs(file)
-    if (changed === null || changed > builtAt) return null
+  // A large editor has thousands of inputs. Check a bounded batch per turn
+  // instead of serialising every stat or queuing the entire tree at once.
+  const files = [...BUILD_FILES, ...report.inputs]
+  const batchSize = 64
+  for (let start = 0; start < files.length; start += batchSize) {
+    const times = await Promise.all(files.slice(start, start + batchSize).map(mtimeMs))
+    if (times.some((changed) => changed === null || changed > builtAt)) return null
   }
   return report
 }

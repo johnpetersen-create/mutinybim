@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_EDIT_BATCH_STEPS, SHEET_SETS_NOT_BUILT, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, partTypeDefinitionSchema, type EditBatchCommand, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 
 /**
  * What a script produces (SCRIPTING-PROPOSAL §5.1): ordinary `batch_edits`
@@ -364,7 +365,11 @@ export function chunkEdits(label: string, steps: readonly EditStep[]): EditBatch
  * force) and every part type through the part-type schema. Refuses a
  * server-only or nested command by name, before the schema says less.
  */
-export function parseScriptOutput(raw: unknown): ScriptOutput {
+export function parseScriptOutput(raw: unknown, packs?: PackSet | null): ScriptOutput {
+  return withPackSet(packs, () => parseScriptOutputInScope(raw));
+}
+
+function parseScriptOutputInScope(raw: unknown): ScriptOutput {
   const env = scriptOutputSchema.safeParse(raw);
   if (!env.success) throw new ScriptOutputError(`The script's output isn't in the kit's shape: ${env.error.issues.map((i) => `${i.path.join(".") || "(top)"} ${i.message}`).join("; ")}.`);
   const out = env.data;

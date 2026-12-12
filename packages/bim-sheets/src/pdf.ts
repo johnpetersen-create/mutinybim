@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_PLAN_CROSSING_GAP_MM, breakPlanLineCrossings, expandStructuredTableBlocks, type SheetScene } from "@permitzip/bim-kernel";
 import { renderSheetPdfWith, type NoteFontSource, type PdfMetadata, type PdfPrintOptions, type RenderedPdf, type SceneFontSource, type SheetImageSource } from "./pdf-core";
 
-export { CODE_SLOT_KEYWORD, DetailHashMismatchError, NoteFontMismatchError, fetchSceneFonts, modelPrintOptions, renderSheetPdfWith, type DetailSource, type DocumentUrlResolver, type NoteFontSource, type PdfMetadata, type PdfPrintOptions, type RenderedPdf, type SceneFontSource, type SheetImageSource } from "./pdf-core";
+export { CODE_SLOT_KEYWORD, DetailHashMismatchError, NoteFontMismatchError, fetchSceneFonts, modelPrintOptions, parsePdfColor, pdfSubsetTag, renderSheetPdfWith, type DetailSource, type DocumentUrlResolver, type NoteFontSource, type PdfMetadata, type PdfPrintOptions, type RenderedPdf, type SceneFontSource, type SheetImageSource } from "./pdf-core";
 
 /** Standalone: pictures are files under `dir`, the figure's file id a path inside it. */
 export function fileImageSource(dir: string): SheetImageSource {

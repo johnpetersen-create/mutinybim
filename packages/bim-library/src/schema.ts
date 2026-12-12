@@ -14,6 +14,8 @@ import {
   type DecisionTemplateItem,
   type StageProgramTemplateItem,
 } from "./items/decision-template";
+import { visualAssetItemSchema, type VisualAssetItem } from "./items/visual-asset";
+import { materialItemSchema, type MaterialItem } from "./items/material";
 import {
   operatingScheduleItemSchema,
   performanceCurveItemSchema,
@@ -268,6 +270,10 @@ export const libraryBundleSchema = z.object({
   decisionTemplates: z.array(decisionTemplateItemSchema).max(500).default([]),
   /** Reusable Firm 4D Stage Program templates (WBS construction sequences + CPM predecessor logic). */
   stageProgramTemplates: z.array(stageProgramTemplateItemSchema).max(200).default([]),
+  /** Cross-project 3D visual assets (`.glb`/`.gltf` meshes, vegetation, context models) stored in firm/community libraries. */
+  visualAssets: z.array(visualAssetItemSchema).max(2000).default([]),
+  /** Cross-project PBR surface & thermal materials stored in firm/community libraries. */
+  materials: z.array(materialItemSchema).max(2000).default([]),
   /** Reusable equipment performance curves (`table_lookup`, `table_lookup_nd`, `quadratic`, `cubic`, `biquadratic`). */
   performanceCurves: z.array(performanceCurveItemSchema).max(2000).default([]),
   /** Reusable hourly/seasonal operating schedules referenced by part types and simulation runs. */
@@ -311,6 +317,8 @@ export const ITEM_SECTIONS = {
   view_template: "viewTemplates",
   decision_template: "decisionTemplates",
   stage_program_template: "stageProgramTemplates",
+  visual_asset: "visualAssets",
+  material: "materials",
   performance_curve: "performanceCurves",
   operating_schedule: "operatingSchedules",
 } as const satisfies Record<string, keyof LibraryBundle>;
@@ -337,6 +345,8 @@ export interface ItemBodyByType {
   readonly view_template: ViewTemplateItem;
   readonly decision_template: DecisionTemplateItem;
   readonly stage_program_template: StageProgramTemplateItem;
+  readonly visual_asset: VisualAssetItem;
+  readonly material: MaterialItem;
   readonly performance_curve: PerformanceCurveItem;
   readonly operating_schedule: OperatingScheduleItem;
 }
@@ -363,6 +373,8 @@ export const ITEM_TYPE_LABELS: Readonly<Record<LibraryItemType, string>> = {
   view_template: "View template",
   decision_template: "Decision template",
   stage_program_template: "4D stage program template",
+  visual_asset: "3D visual asset",
+  material: "PBR material",
   performance_curve: "Performance curve",
   operating_schedule: "Operating schedule",
 };
@@ -386,6 +398,8 @@ const ITEM_SCHEMAS = {
   view_template: viewTemplateItemSchema,
   decision_template: decisionTemplateItemSchema,
   stage_program_template: stageProgramTemplateItemSchema,
+  visual_asset: visualAssetItemSchema,
+  material: materialItemSchema,
   performance_curve: performanceCurveItemSchema,
   operating_schedule: operatingScheduleItemSchema,
 } as const;

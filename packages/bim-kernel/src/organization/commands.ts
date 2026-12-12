@@ -889,8 +889,18 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
   });
 }
 
+function fnv1aHex(raw: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
 function performanceRecordId(prefix: "org-sched" | "org-curve", key: string): string {
-  return `${prefix}-${key.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "_")}`;
+  const slug = key.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "_");
+  return `${prefix}-${slug}-${fnv1aHex(key)}`;
 }
 
 function upsertOperatingSchedule(edit: Edit, command: Extract<OrganizationCommand, { type: "upsert_operating_schedule" }>): ExecuteResult {
@@ -899,12 +909,16 @@ function upsertOperatingSchedule(edit: Edit, command: Extract<OrganizationComman
   }
   const issues = operatingScheduleIssues(command.schedule);
   if (issues.length > 0) refuse("invalid_value", `Invalid operating schedule "${command.schedule.id}": ${issues[0]}`, []);
-  const recordId = performanceRecordId("org-sched", command.schedule.id);
+  const existing = edit.org.operatingScheduleByKey.get(command.schedule.id);
+  const recordId = existing?.id ?? performanceRecordId("org-sched", command.schedule.id);
   edit.putEntry(recordId, { type: "operating_schedule", schedule: command.schedule });
   return edit.done([`Operating schedule "${command.schedule.id}" saved`]);
 }
 
 function deleteOperatingSchedule(edit: Edit, command: Extract<OrganizationCommand, { type: "delete_operating_schedule" }>): ExecuteResult {
+  if (!peerReads(MODEL_PERFORMANCE_DATA_FEATURE)) {
+    refuse("invalid_value", "Project operating schedules can't be deleted yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
   const existing = edit.org.operatingScheduleByKey.get(command.key);
   if (!existing) refuse("element_not_found", `There is no operating schedule "${command.key}"`, []);
   edit.putEntry(existing.id, existing.entry, true);
@@ -917,7 +931,8 @@ function upsertPerformanceCurve(edit: Edit, command: Extract<OrganizationCommand
   }
   const issues = performanceCurveIssues(command.curve);
   if (issues.length > 0) refuse("invalid_value", `Invalid performance curve "${command.key}": ${issues[0]}`, []);
-  const recordId = performanceRecordId("org-curve", command.key);
+  const existing = edit.org.performanceCurveByKey.get(command.key);
+  const recordId = existing?.id ?? performanceRecordId("org-curve", command.key);
   edit.putEntry(recordId, {
     type: "performance_curve",
     key: command.key,
@@ -928,6 +943,9 @@ function upsertPerformanceCurve(edit: Edit, command: Extract<OrganizationCommand
 }
 
 function deletePerformanceCurve(edit: Edit, command: Extract<OrganizationCommand, { type: "delete_performance_curve" }>): ExecuteResult {
+  if (!peerReads(MODEL_PERFORMANCE_DATA_FEATURE)) {
+    refuse("invalid_value", "Project performance curves can't be deleted yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
   const existing = edit.org.performanceCurveByKey.get(command.key);
   if (!existing) refuse("element_not_found", `There is no performance curve "${command.key}"`, []);
   edit.putEntry(existing.id, existing.entry, true);
@@ -1092,7 +1110,8 @@ function tagStyleExtrasFrom(was: TagStyleEntry | undefined, c: TagStyleExtrasInp
     ...(prefix ? { prefix } : {}),
     ...(suffix ? { suffix } : {}),
     ...(orientation && orientation !== "horizontal" ? { orientation } : {}),
-    ...(units && units !== "ft_in" ? { units } : {}),
+    // Units a person chose are kept, feet and inches too: a style that names none prints in the model's units.
+    ...(units ? { units } : {}),
     ...(leaderEnd && leaderEnd !== "dot" ? { leaderEnd } : {}),
     ...(appliesTo && appliesTo.length > 0 ? { appliesTo: [...appliesTo] } : {}),
     ...(arrow && arrow !== "none" ? { arrow } : {}),

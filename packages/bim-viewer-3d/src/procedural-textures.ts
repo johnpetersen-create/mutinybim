@@ -420,6 +420,32 @@ export function ensureBoxUVs(geometry: THREE.BufferGeometry, tileMetres = 1.5): 
   geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
 }
 
+/** Apply per-element/type UV scale, offset, and rotation (degrees) in-place on a BufferGeometry's `uv` attribute. */
+export function applyMaterialUvTransform(
+  geometry: THREE.BufferGeometry,
+  uv: {
+    readonly scaleU: number;
+    readonly scaleV: number;
+    readonly offsetU: number;
+    readonly offsetV: number;
+    readonly rotationDeg: number;
+  },
+): void {
+  const attr = geometry.attributes.uv;
+  if (!attr) return;
+  const rad = (uv.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  for (let i = 0; i < attr.count; i++) {
+    const u0 = attr.getX(i);
+    const v0 = attr.getY(i);
+    const ru = u0 * cos - v0 * sin;
+    const rv = u0 * sin + v0 * cos;
+    attr.setXY(i, ru * uv.scaleU + uv.offsetU, rv * uv.scaleV + uv.offsetV);
+  }
+  attr.needsUpdate = true;
+}
+
 /**
  * Architectural feature-edge extractor: like `THREE.EdgesGeometry`, but also splits
  * collinear edges at T-junction breakpoints and cancels opposing coplanar faces where

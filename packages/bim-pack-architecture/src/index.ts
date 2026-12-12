@@ -4,6 +4,8 @@
  * floors, ceilings, roofs, columns and stairs with their types, built only
  * through the add-on contract; the kernel imports nothing from it.
  */
+export { checkStairArrival, type StairArrivalResult } from "./stair-arrival";
+export { STAIR_ARRIVAL_RULE } from "./stair-arrival-rule";
 export { ARCHITECTURE_PACK, ARCHITECTURE_CONTRIBUTIONS } from "./pack";
 export { ARCHITECTURE_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 export { ARCHITECTURE_CLASSES } from "./classes";

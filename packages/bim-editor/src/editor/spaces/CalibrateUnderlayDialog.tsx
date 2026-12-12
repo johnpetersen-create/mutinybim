@@ -61,7 +61,7 @@ export function CalibrateUnderlayDialog({ open, onOpenChange, projectId, underla
     }
   }, [open, underlay?.id])
 
-  if (!underlay) return null
+  if (!underlay || !page) return null
   const ready = page.state === 'ready' ? page.value : null
 
   const pick = (e: React.MouseEvent<HTMLImageElement>) => {

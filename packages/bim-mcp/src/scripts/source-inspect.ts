@@ -53,11 +53,12 @@ export interface ScriptGrepResult {
 }
 
 function splitSourceLines(source: string): string[] {
-  if (source.length === 0) return [];
+  if (typeof source !== "string" || source.length === 0) return [];
   return source.split(/\r?\n/);
 }
 
 function clipExcerptLine(line: string): string {
+  if (typeof line !== "string") return "";
   if (line.length <= MAX_EXCERPT_LINE_CHARS) return line;
   return `${line.slice(0, MAX_EXCERPT_LINE_CHARS)}… (${line.length - MAX_EXCERPT_LINE_CHARS} chars cut)`;
 }
@@ -98,7 +99,7 @@ export function sliceScriptSource(source: string, range: ScriptSourceRange): Scr
  * wildcard chaining so grep never stalls on pathological regexes.
  */
 export function isSafeRegexPattern(pattern: string): boolean {
-  if (pattern.length === 0 || pattern.length > MAX_GREP_PATTERN_CHARS) return false;
+  if (typeof pattern !== "string" || pattern.length === 0 || pattern.length > MAX_GREP_PATTERN_CHARS) return false;
   if (/\\[1-9]|\\k</.test(pattern)) return false;
   if (/\(\?[=!<]/.test(pattern)) return false;
 
@@ -262,9 +263,9 @@ export function grepScriptSource(
   const all = splitSourceLines(source);
   const total = all.length;
   const ctx = Math.max(0, Math.min(MAX_GREP_CONTEXT, Math.floor(context)));
-  if (pattern.length === 0 || total === 0) {
+  if (typeof pattern !== "string" || pattern.length === 0 || total === 0) {
     return {
-      pattern,
+      pattern: typeof pattern === "string" ? pattern : "",
       mode: "literal",
       total_lines: total,
       match_count: 0,
@@ -299,7 +300,7 @@ export function grepScriptSource(
  * Avoids false matches on ISO timestamps such as `12:34:56`.
  */
 export function extractErrorLineNumber(message: string): number | null {
-  if (!message) return null;
+  if (typeof message !== "string" || !message) return null;
   const lineWord = /\bline\s+(\d+)\b/i.exec(message);
   if (lineWord?.[1]) {
     const n = Number(lineWord[1]);
@@ -340,6 +341,7 @@ export function buildLineExcerpt(
 }
 
 function bestCandidateLine(allLines: readonly string[], failedOld: string): number | null {
+  if (typeof failedOld !== "string" || failedOld.length === 0) return null;
   const firstNonEmpty = failedOld
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -350,7 +352,9 @@ function bestCandidateLine(allLines: readonly string[], failedOld: string): numb
   const normalizedTarget = firstNonEmpty.replace(/\s+/g, " ").toLowerCase();
   if (normalizedTarget.length >= 3) {
     for (let i = 0; i < allLines.length; i++) {
-      const normalizedLine = allLines[i]!.replace(/\s+/g, " ").trim().toLowerCase();
+      const line = allLines[i];
+      if (typeof line !== "string") continue;
+      const normalizedLine = line.replace(/\s+/g, " ").trim().toLowerCase();
       if (normalizedLine.includes(normalizedTarget)) return i + 1;
     }
   }

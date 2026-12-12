@@ -49,7 +49,7 @@ A panelboard, receptacles by code spacing, circuits from a room template, and th
 2. ctx.propose("electrical.receptacles") on the rooms, then ctx.acceptGhosts.
 3. Save a room template (save_catalog_entry, type circuit_template); ctx.read("electrical.circuit_template_plan") plans the circuits for whole rooms and ctx.editSteps sends them.
 4. One circuit by hand: each circuit is a service link from the panel to the devices it feeds, sent with ctx.edit({ type: "create_service_link", sourceId: panel.id, positions: [1], members: [{ elementId, connector: "power" }], electrical: { ratingA: 20 } }) (bim_script_reference({ command: "create_service_link" }) lists its fields).
-5. ctx.read("electrical.loads") for connected and demand loads per phase; "electrical.rebalance_plan" to even the phases; "electrical.check" for overloads and unbalance. A panel schedule is a form: make it with documents.formSchedule and documents.place it on an E sheet. documents.editSchedule refuses a form; use it on list schedules such as the lighting fixture schedule.
+5. ctx.read("electrical.loads") for connected and demand loads per phase, "electrical.rebalance_plan" to even the phases, "electrical.check" for overloads and unbalance, and "electrical.feeder_proposal" for feeder sizing. All three code-aware reads resolve demand factors in unified code-of-record order: explicit nec_edition -> model code_of_record.electrical -> model jurisdiction -> connected-load-only fallback (feeder_proposal requires an NEC edition from one of the first three). A panel schedule is a form: make it with documents.formSchedule and documents.place it on an E sheet. documents.editSchedule refuses a form; use it on list schedules such as the lighting fixture schedule.
 
 Uses: `equipment.place`, `ctx.propose`, `ctx.acceptGhosts`, `ctx.read`, `ctx.editSteps`, `documents.place`
 
@@ -60,7 +60,7 @@ Task: electrical
 A read-only script: the circuits a panel feeds, the devices on each (by id), and each circuit's connected load. Nothing changes.
 
 1. A circuit is a service link: source.elementId is the panel, source.positions its slots, members the devices it serves. Read them with reads: { kinds: ["part", "service_link", "service_catalog"] } and ctx.model.ofKind("service_link") (include service_catalog so catalog-backed loads resolve).
-2. ctx.read("electrical.loads", { panel, nec_edition }) gives each circuit's connected load (links[].inventory.va) and the panel's (connectedVa).
+2. ctx.read("electrical.loads", { panel }) gives each circuit's connected load (links[].inventory.va) and the panel's (connectedVa); nec_edition is optional when code_of_record.electrical or jurisdiction is recorded on the model (falls back to connected-only otherwise).
 3. ctx.report each answer; with no edits the run reports and changes nothing. Without a script, bim_model_summary lists the same circuits under serviceLinks and bim_query_elements reads one circuit's members.
 
 Uses: `ctx.model`, `ctx.read`, `ctx.report`
@@ -69,9 +69,9 @@ Uses: `ctx.model`, `ctx.read`, `ctx.report`
 
 Task: pipe routing
 
-Sanitary or storm piping that falls along its run, or many fixtures connected into a main at once.
+Sanitary or storm piping that falls along its run, pumped discharge lifted to an overhead gravity main, or many fixtures connected into a main at once.
 
-1. One route script: routes.along with slope { rise, per } (absent: the system's minimum); routes.connectInto for many fixtures at once.
+1. One route script: routes.along with slope { rise, per } (absent: the system's minimum); pass pumped: true (or start from a pump discharge connector) to lift pressurized discharge into an overhead gravity main without gravity slope checks; routes.connectInto for many fixtures or pumps at once.
 
 Uses: `routes.along`, `routes.connectInto`, `routes.pipe`
 
@@ -312,9 +312,9 @@ Uses: `documents.scheduleFields`, `documents.schedule`, `documents.place`
 
 Task: schedule values
 
-A schedule's rows and totals as numbers, to decide edits (sizes, counts, what is missing).
+A schedule's rows and totals as numbers (SI or display units) and formatted display strings, to decide edits (sizes, counts, what is missing).
 
-1. documents.scheduleRows(ctx, schedule) on any list schedule: cells by column id (SI), totals, row count. Panel and feeder forms: ctx.read("electrical.loads").
+1. documents.scheduleRows(ctx, schedule, { units: "display" }) on any list schedule: cells by column id (SI by default, or column display units with { units: "display" }), rows[i].display formatted strings, columns[i].unit, totals, displayTotals, and totalRows. Panel and feeder forms: ctx.read("electrical.loads").
 
 Uses: `documents.scheduleRows`
 
@@ -593,12 +593,13 @@ Task: realistic rendering
 
 Assign PBR materials and multi-layer assemblies, attach GLB visual assets, and create realistic 3D hero or eye-level walkthrough views.
 
-1. Discover registered PBR materials via `rendering.materials(ctx, { pattern?, query? })` and multi-layer envelope assemblies (`kernel.material_layer_set`) via `rendering.layerSets(ctx, { query? })` (which includes total thickness and ISO 6946 R-value / U-value).
+1. Discover registered PBR materials via `rendering.materials(ctx, { pattern?, query? })`, cross-trade visual assets via `rendering.visualAssets(ctx, { domain?, featured?, query? })`, and multi-layer envelope assemblies via `rendering.layerSets(ctx, { query? })` (which includes total thickness and ISO 6946 R-value / U-value).
 2. Assign an assembly with `rendering.setLayerSet(ctx, elementIds, layerSetId)` (driving exterior/interior/top/bottom 3D finishes and thermal calcs from one source of truth), or override individual faces via `rendering.setFaceMaterials(ctx, elementIds, { exterior, interior, top, bottom })`.
-3. Bind optional glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
-4. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
+3. Bind curated or custom glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachLibraryAsset(ctx, partTypeId, assetId)` or `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
+4. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
+5. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
 
-Uses: `rendering.materials`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
+Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
 
 ## Connector end types
 
@@ -651,7 +652,7 @@ Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, 
 4. Inspect the EnergyPlus-synced envelope schedule with `mechanical.envelopeSchedule(ctx)`: review `assemblies` (`thermalMassMode`: `layered_mass | material_mass | composite_mass | no_mass | default`, `heatCapacityJPerM2K`, U/R/SHGC, ASHRAE 90.1 compliance), per-surface `surfaces` and `byOrientation` (separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal` / `orientationDisplayLabel`), and `simulationBasis` (`trueNorthDeg`, `planNorthLabel`, `epJsonDigest`).
 5. Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so verified cooling/heating loads write back cleanly as `calculationMethod: "energyplus_native"` with provenance.
 
-Uses: `building.inspectAssembly`, `building.assemblyThermal`, `building.materials`, `building.spaceBoundaries`, `building.envelopeAudit`, `building.siteLocation`, `mechanical.envelopeSchedule`, `mechanical.setSpaceThermalLoads`
+Uses: `building.inspectAssembly`, `building.assemblyThermal`, `building.materials`, `building.spaceBoundaries`, `building.envelopeAudit`, `building.siteLocation`, `mechanical.envelopeSchedule`, `mechanical.setSpaceThermalLoads`, `thermal.compileEpJson`, `thermal.exportEpJson`, `thermal.runEnergyPlus`
 
 ## Performance curves, operating schedules & composable part sections
 

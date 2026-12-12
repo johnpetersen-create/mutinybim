@@ -156,6 +156,8 @@ export interface RunDrawOptions {
   readonly symbolScale?: number;
   /** Optional formatted auto-label text (e.g. from the model's default pipe `TagStyle`) replacing the default `sizeLabel(seg.size)`. */
   readonly labelText?: string;
+  /** Whether to draw run and fitting insulation graphics in plan (default `true`). */
+  readonly showInsulation?: boolean;
 }
 
 const plan = (p: { x: number; y: number }): Vec2 => ({ x: p.x, y: p.y });
@@ -681,7 +683,7 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
     }
     return;
   }
-  drawInsulationPlan(model, seg, line);
+  if (opts?.showInsulation !== false) drawInsulationPlan(model, seg, line);
   if (vertical(seg)) {
     // A drop, rise, or through-riser seen from above.
     const ownedByFitting = [seg.links.start, seg.links.end].some((l) => {
@@ -1065,8 +1067,8 @@ function fittingSize(model: ModelState, f: RunFitting): RunSegment["size"] | und
   return undefined;
 }
 
-export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, vanes = true, scaleMmPerPaperMm = 48, opts?: Pick<RunDrawOptions, "detail" | "singleLineBelowMm" | "singleLinePen" | "circle" | "displayOffset" | "symbolScale">): void {
-  drawInsulationPlan(model, f, line);
+export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, vanes = true, scaleMmPerPaperMm = 48, opts?: Pick<RunDrawOptions, "detail" | "singleLineBelowMm" | "singleLinePen" | "circle" | "displayOffset" | "symbolScale" | "showInsulation">): void {
+  if (opts?.showInsulation !== false) drawInsulationPlan(model, f, line);
   const detail = opts?.detail ?? (vanes ? "fine" : "medium");
   const threshold = opts?.singleLineBelowMm ?? null;
   const symScaleMm = scaleMmPerPaperMm * (opts?.symbolScale ?? 1);

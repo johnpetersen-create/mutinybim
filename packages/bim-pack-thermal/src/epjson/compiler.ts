@@ -6,6 +6,7 @@ import {
   elementsOfKind,
   extractModelAnalyticalBoundaries,
   loadAnchorOf,
+  normalizeAzimuthDeg,
   parseThermalTextValue,
   payloadDigest,
   siteBarometricPressurePa,
@@ -601,6 +602,7 @@ function collectWatchedElementIds(
   model: ModelState,
   spaces: readonly SpaceAnalyticalBoundaries[],
   shadingSurfaces: readonly AnalyticalSurface[],
+  extraWatchedIds?: readonly ElementId[],
 ): readonly ElementId[] {
   const ids = new Set<string>();
   if (model.elements[SITE_ID]) ids.add(SITE_ID);
@@ -621,6 +623,9 @@ function collectWatchedElementIds(
     if (lp.basis === "calc" && lp.source?.ref.startsWith("thermal:")) continue;
     const anchor = loadAnchorOf(lp);
     if (anchor.kind === "space" && ids.has(anchor.id)) ids.add(lp.id);
+  }
+  if (extraWatchedIds) {
+    for (const id of extraWatchedIds) ids.add(id);
   }
   return [...ids].sort(byLex).map(asElementId);
 }
@@ -1120,7 +1125,9 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   // so do_system_sizing_calculation stays "No" and no orphan Sizing:System objects are emitted.
   const coolingSetpointC = roundN(opts.coolingSetpointC ?? 23.9, 2);
   const heatingSetpointC = roundN(opts.heatingSetpointC ?? 21.1, 2);
-  const buildingNorthAxisDeg = roundN(site.trueNorthDeg, 4);
+  // EnergyPlus defines Building.north_axis CW from True North to Building +Y,
+  // opposite of SiteElement.trueNorthDeg (CW from Plan +Y to True North).
+  const buildingNorthAxisDeg = roundN(normalizeAzimuthDeg(-site.trueNorthDeg), 4);
 
   const useDetailedHvac = opts.hvacMode === "auto" || opts.hvacMode === "detailed";
   const hvacCompiled = useDetailedHvac
@@ -1277,19 +1284,32 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   // `mergeEpJsonFragments` is immutable: keep its result, or the compiled HVAC topology never reaches the document.
   const docWithHvac = hvacCompiled ? mergeEpJsonFragments(rawDoc, hvacCompiled.objects) : rawDoc;
 
-  let epJson = canonicalizeEpJson(docWithHvac);
+  let epJson: Record<string, unknown>;
+  let jsonText: string;
+  let digest: string;
   let annualRunPeriod: (AnnualRunPeriodResult["runPeriod"] & { readonly epwDigest?: string }) | undefined;
   if (opts.annual) {
-    const appliedAnnual = applyAnnualRunPeriodToEpJson(epJson, opts.annual);
+    const appliedAnnual = applyAnnualRunPeriodToEpJson(docWithHvac, opts.annual);
     epJson = appliedAnnual.epJson;
+    jsonText = appliedAnnual.jsonText;
+    digest = appliedAnnual.epJsonDigest.startsWith("sha256:")
+      ? appliedAnnual.epJsonDigest.slice("sha256:".length)
+      : payloadDigest(utf8Bytes(jsonText));
     annualRunPeriod = {
       ...appliedAnnual.runPeriod,
       ...(appliedAnnual.epwDigest ? { epwDigest: appliedAnnual.epwDigest } : {}),
     };
+  } else {
+    epJson = canonicalizeEpJson(docWithHvac);
+    jsonText = `${JSON.stringify(epJson, null, 2)}\n`;
+    digest = payloadDigest(utf8Bytes(jsonText));
   }
-  const jsonText = `${JSON.stringify(epJson, null, 2)}\n`;
-  const digest = payloadDigest(utf8Bytes(jsonText));
-  const watchedElementIds = collectWatchedElementIds(model, sortedSpaces, sortedShadings);
+  const watchedElementIds = collectWatchedElementIds(
+    model,
+    sortedSpaces,
+    sortedShadings,
+    hvacCompiled?.watchedElementIds,
+  );
 
   const counts: EpJsonCompileCounts = {
     zones: Object.keys(zonesObj).length,
@@ -1321,6 +1341,57 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   };
 }
 
+const VALID_EXPORT_TERRAINS: ReadonlySet<string> = new Set(["Country", "Suburbs", "City", "Ocean", "Urban"]);
+
+function isOptionRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/**
+ * Shared option-forwarding helper used by both `EPJSON_EXPORT_TARGET`
+ * (`"epjson"`) and `THERMAL_EPJSON_EXPORT_TARGET` (`"thermal.epjson"`).
+ */
+export function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCompileOptions {
+  const opts = input.options ?? {};
+  const terrainRaw = typeof opts.terrain === "string" ? opts.terrain : undefined;
+  const terrain = terrainRaw && VALID_EXPORT_TERRAINS.has(terrainRaw) ? (terrainRaw as BuildingTerrain) : undefined;
+  const version = typeof opts.version === "string" && opts.version.trim().length > 0 ? opts.version.trim() : undefined;
+  const timestepsPerHour =
+    typeof opts.timestepsPerHour === "number" && Number.isFinite(opts.timestepsPerHour) && opts.timestepsPerHour > 0
+      ? Math.round(opts.timestepsPerHour)
+      : undefined;
+  const runWeatherFilePeriod = typeof opts.runWeatherFilePeriod === "boolean" ? opts.runWeatherFilePeriod : undefined;
+  const coolingSetpointC =
+    typeof opts.coolingSetpointC === "number" && Number.isFinite(opts.coolingSetpointC) ? opts.coolingSetpointC : undefined;
+  const heatingSetpointC =
+    typeof opts.heatingSetpointC === "number" && Number.isFinite(opts.heatingSetpointC) ? opts.heatingSetpointC : undefined;
+  const levelId =
+    input.scope.kind === "level"
+      ? input.scope.levelId
+      : typeof opts.levelId === "string" && opts.levelId.trim().length > 0
+        ? asElementId(opts.levelId.trim())
+        : undefined;
+  const hvacMode =
+    opts.hvacMode === "ideal_loads" || opts.hvacMode === "auto" || opts.hvacMode === "detailed"
+      ? opts.hvacMode
+      : undefined;
+  const hvacOptions = isOptionRecord(opts.hvacOptions) ? (opts.hvacOptions as HvacTopologyOptions) : undefined;
+  const annual = isOptionRecord(opts.annual) ? (opts.annual as AnnualRunPeriodOptions) : undefined;
+
+  return {
+    ...(version !== undefined ? { version } : {}),
+    ...(terrain !== undefined ? { terrain } : {}),
+    ...(timestepsPerHour !== undefined ? { timestepsPerHour } : {}),
+    ...(runWeatherFilePeriod !== undefined ? { runWeatherFilePeriod } : {}),
+    ...(levelId !== undefined ? { levelId } : {}),
+    ...(coolingSetpointC !== undefined ? { coolingSetpointC } : {}),
+    ...(heatingSetpointC !== undefined ? { heatingSetpointC } : {}),
+    ...(hvacMode !== undefined ? { hvacMode } : {}),
+    ...(hvacOptions !== undefined ? { hvacOptions } : {}),
+    ...(annual !== undefined ? { annual } : {}),
+  };
+}
+
 /**
  * Add-on export target registered on `EXPORT_TARGET_POINT` inside `THERMAL_PACK`.
  *
@@ -1334,9 +1405,7 @@ export const THERMAL_EPJSON_EXPORT_TARGET: ExportTargetDef = {
   mediaType: "application/json",
   scopes: ["model", "level"],
   write(input: ExportTargetInput): ExportTargetOutput {
-    const compiled = compileModelToEpJson(input.model, {
-      ...(input.scope.kind === "level" ? { levelId: input.scope.levelId } : {}),
-    });
+    const compiled = compileModelToEpJson(input.model, resolveEpJsonCompileOptions(input));
     const baseName = input.fileName?.trim() || `${sanitizeEpName(input.project.name || input.model.modelId || "model")}.epjson`;
     const fileName = baseName.toLowerCase().endsWith(".epjson") ? baseName : `${baseName}.epjson`;
     const bytes = utf8Bytes(compiled.jsonText);

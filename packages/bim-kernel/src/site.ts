@@ -164,6 +164,92 @@ export interface SiteDesignCondition {
   readonly skyClearness?: number;
 }
 
+/** Georeferenced imagery draped onto terrain or ground plane in 3D views (offline/URI-neutral). */
+export interface SiteImageryDrape {
+  /** Safe image URI (`https://`, `/...`, or `data:image/...`). */
+  readonly uri: string;
+  /** World-millimetre plan bounds of the draped image rectangle. */
+  readonly boundsMm: {
+    readonly minX: number;
+    readonly minY: number;
+    readonly maxX: number;
+    readonly maxY: number;
+  };
+  /** Optional blend opacity in (0, 1] (default 1). */
+  readonly opacity?: number;
+}
+
+/** Simplified surrounding context massing block (non-structural, non-clashing visual context). */
+export interface SiteContextMassing {
+  readonly id: string;
+  readonly label?: string;
+  /** Closed plan footprint polygon in model millimetres (at least 3 vertices). */
+  readonly outline: readonly Vec2[];
+  /** Base elevation in model millimetres (absent: 0 or active ground surface). */
+  readonly baseElevationMm?: number;
+  /** Extruded massing height in model millimetres (> 0). */
+  readonly heightMm: number;
+  /** Optional registered material id (`kernel.material`). */
+  readonly materialId?: string;
+}
+
+/** One instanced visual placement in a site scatter group (e.g. trees, furnishings, site markers). */
+export interface SiteScatterInstance {
+  /** Model plan easting in mm. */
+  readonly x: number;
+  /** Model plan northing in mm. */
+  readonly y: number;
+  /** Optional explicit elevation in mm; omit to snap to the active queryable terrain surface. */
+  readonly z?: number;
+  /** Uniform scale multiplier (default 1). */
+  readonly scale?: number;
+  /** Plan yaw rotation in degrees (default 0). */
+  readonly rotationDeg?: number;
+}
+
+/** GPU-instanced site visual scatter group referencing a `kernel.visual_asset` id. */
+export interface SiteScatterGroup {
+  readonly id: string;
+  /** Registered `kernel.visual_asset` id. */
+  readonly assetId: string;
+  readonly label?: string;
+  readonly instances: readonly SiteScatterInstance[];
+}
+
+export type SurfaceDecalKind = "signage" | "artwork" | "marking" | "pavement" | "custom";
+
+/** Projected flat graphic decal placed onto a surface in 3D (signage, artwork, striping, markings). */
+export interface SurfaceDecal {
+  readonly id: string;
+  readonly label?: string;
+  /** Image URI (`https://`, `/...`, `data:image/...;base64,...`, or deterministic `preset:<slug>`). */
+  readonly imageUri: string;
+  /** Decal center in model millimetres. */
+  readonly positionMm: { readonly x: number; readonly y: number; readonly z: number };
+  /** Outward surface normal unit vector in model coordinates (e.g. `{ x: 0, y: 0, z: 1 }` for upward floor). */
+  readonly normal: { readonly x: number; readonly y: number; readonly z: number };
+  /** Decal width along local tangent U axis, millimetres (> 0). */
+  readonly widthMm: number;
+  /** Decal height along local tangent V axis, millimetres (> 0). */
+  readonly heightMm: number;
+  /** Optional in-plane rotation around `normal`, degrees (default `0`). */
+  readonly rotationDeg?: number;
+  /** Opacity in `(0, 1]` (default `1`). */
+  readonly opacity?: number;
+  /** Surface roughness in `[0, 1]` (default `0.65`). */
+  readonly roughness?: number;
+  /** Semantic display classification (`signage`, `artwork`, `marking`, `pavement`, `custom`). */
+  readonly kind?: SurfaceDecalKind;
+}
+
+/** Optional georeferenced 3D visual context anchored to `SiteElement` (`basePoint` + `trueNorthDeg`). */
+export interface SiteVisualContext {
+  readonly imageryDrape?: SiteImageryDrape;
+  readonly surroundingMassing?: readonly SiteContextMassing[];
+  readonly scatterGroups?: readonly SiteScatterGroup[];
+  readonly decals?: readonly SurfaceDecal[];
+}
+
 export interface SiteElement extends ModelElementBase {
   readonly kind: "site";
   /** Project base point, model mm. Authored. */
@@ -189,6 +275,8 @@ export interface SiteElement extends ModelElementBase {
   readonly climate?: SiteClimateRef;
   /** Site design-day conditions (`site:location`). Authored. */
   readonly designConditions?: readonly SiteDesignCondition[];
+  /** Optional georeferenced 3D visual context (imagery drape, surrounding massing, instanced scatter). Authored. */
+  readonly visualContext?: SiteVisualContext;
   /** Optional display label for the model +Y axis (default "Plan North"). Authored. */
   readonly planNorthLabel?: string;
 }
@@ -218,7 +306,7 @@ export const DEFAULT_SITE: Omit<SiteElement, "id" | "version" | "authoredRev" | 
 
 export type SiteFrame = Pick<
   SiteElement,
-  "basePoint" | "basePointShared" | "trueNorthDeg" | "surveyPoint" | "workingAngleDeg" | "crs" | "location" | "climate" | "designConditions" | "planNorthLabel"
+  "basePoint" | "basePointShared" | "trueNorthDeg" | "surveyPoint" | "workingAngleDeg" | "crs" | "location" | "climate" | "designConditions" | "visualContext" | "planNorthLabel"
 >;
 
 /** The site as it stands: the model's site element, or the default when there is none. */
@@ -408,10 +496,11 @@ export function planAzimuthFromNormal(nx: number, ny: number): number | null {
 
 /**
  * Convert a Plan azimuth (clockwise from model +Y) to True geographic azimuth
- * (clockwise from True North) using the site's building north axis rotation.
+ * (clockwise from True North) using the site's true-north rotation (clockwise
+ * from Plan +Y to True North).
  */
 export function planAzimuthToTrueAzimuthDeg(planAzimuthDeg: number, trueNorthDeg: number): number {
-  return normalizeAzimuthDeg(planAzimuthDeg + trueNorthDeg);
+  return normalizeAzimuthDeg(planAzimuthDeg - trueNorthDeg);
 }
 
 /** Four-point cardinal label for an azimuth in [0, 360) (0° = N, 90° = E, 180° = S, 270° = W). */

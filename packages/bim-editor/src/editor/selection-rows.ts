@@ -10,8 +10,8 @@ function headlineRow(el: BimElement, prefix = ''): [string, string] {
   return [prefix ? `${prefix}${label.toLowerCase()}` : label, h ? `${Math.round(h.value)} ${h.spec.unit}` : '—']
 }
 
-/** A duct's size: whole inches (`14" × 10"`, `12" round`), or millimetres in a metric model (`356 × 254 mm`, `305 mm round`). */
-export function ductSizeText(profile: { readonly shape: string; readonly width?: number; readonly height?: number; readonly diameter?: number }, units: UnitSystem = 'imperial'): string {
+/** A run profile's size: whole inches (`14" × 10"`, `12" round`), or millimetres in a metric model (`356 × 254 mm`, `305 mm round`). */
+export function profileSizeText(profile: { readonly shape: string; readonly width?: number; readonly height?: number; readonly diameter?: number }, units: UnitSystem = 'imperial'): string {
   if (units === 'metric') {
     if (profile.shape === 'rect') return `${lengthText(profile.width ?? 0, 'metric').replace(/ mm$/, '')} × ${lengthText(profile.height ?? 0, 'metric')}`
     return `${lengthText(profile.diameter ?? 0, 'metric')} round`
@@ -24,7 +24,7 @@ export function selectionRows(el: BimElement, units: UnitSystem = 'imperial'): {
   switch (el.kind) {
     case 'duct_segment': {
       const length = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y)
-      return { title: 'Supply duct', rows: [['Size', ductSizeText(el.profile, units)], ['Length', feetText(length, units)], headlineRow(el), ['Element', el.id]] }
+      return { title: 'Supply air run', rows: [['Size', profileSizeText(el.profile, units)], ['Length', feetText(length, units)], headlineRow(el), ['Element', el.id]] }
     }
     case 'tap':
       return { title: 'Branch takeoff', rows: [['Position on trunk', `${feetText(el.s, units)} from start`], ['Element', el.id]] }

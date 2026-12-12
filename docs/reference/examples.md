@@ -2005,6 +2005,72 @@ export default defineScript({
 });
 ```
 
+## Check terrain against an exterior wall
+
+Checks a 50 mm setback in the terrain along one stretch of wall and a 150 mm dip below a sloping design line along another.
+
+Run it: `npm run example -- terrain-wall-contact`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/terrain-wall-contact.ts`](../../packages/bim-script/examples/terrain-wall-contact.ts).
+
+```ts
+/** Run locally with `npm run example -- terrain-wall-contact`. */
+import { building, civil, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "civil.terrain_wall_contact", "civil.grading_surface", "civil.feature_line"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { id: "terrain-demo-level", name: "Terrain contact example", elevation: mm(0) });
+    const wallId = building.wall(ctx, { id: "terrain-demo-wall", level, thickness: mm(200), height: mm(3000),
+      from: { x: mm(100000), y: mm(0) }, to: { x: mm(106000), y: mm(0) } });
+
+    // Three rows at and beyond the wall face. LandXML stores northing, easting, elevation.
+    const stations = [0, 500, 2500, 3000, 4500, 6000];
+    const rows = [100, 150, 2000];
+    const points: string[] = [];
+    const faces: string[] = [];
+    for (const [i, station] of stations.entries()) {
+      const design = 1000 + station / 10;
+      const ground = design - (station === 4500 ? 150 : 0);
+      for (const [j, y] of rows.entries()) {
+        const id = i * rows.length + j + 1;
+        points.push(`<P id="${id}">${y} ${100000 + station} ${ground}</P>`);
+        if (i === 0 || j === 0) continue;
+        // Leave out only the inner 50 mm strip between stations 500 and 2500.
+        if (station === 2500 && j === 1) continue;
+        const previous = id - rows.length;
+        faces.push(`<F>${previous - 1} ${id - 1} ${id}</F><F>${previous - 1} ${id} ${previous}</F>`);
+      }
+    }
+    const landXml = `<LandXML version="1.2"><Units><Metric linearUnit="millimeter"/></Units><Surfaces><Surface name="Facade ground"><Definition surfType="TIN"><Pnts>${points.join("")}</Pnts><Faces>${faces.join("")}</Faces></Definition></Surface></Surfaces></LandXML>`;
+    civil.importLandXml(ctx, { landXml, level, roles: { "Facade ground": "proposed" } });
+    const terrainId = "gs-facade-ground";
+
+    // Mark each stretch by two plan points along the wall. They stay put if the wall is edited later.
+    const along = (station: number) => ({ x: mm(100000 + station), y: mm(0) });
+    const gap = civil.terrainWallContact(ctx, { id: "terrain-demo-gap", wallId, wallSide: "left", terrainId,
+      from: along(0), to: along(3000) });
+    ctx.report("Contact along the first 3 m", civil.terrainWallFindings(ctx, gap, mm(10)));
+
+    const gradeLineId = civil.featureLine(ctx, { id: "terrain-demo-design-line", level,
+      name: "Design grade at facade", role: "breakline", vertices: [
+        { x: mm(103000), y: mm(100), elevation: mm(1300) },
+        { x: mm(106000), y: mm(100), elevation: mm(1600) },
+      ] });
+    const grade = civil.terrainWallContact(ctx, { id: "terrain-demo-grade", wallId, wallSide: "left", terrainId,
+      from: along(3000), to: along(6000), gradeLineId });
+    ctx.report("Grade along the last 3 m", civil.terrainWallFindings(ctx, grade, mm(10)));
+
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Checked the terrain at the exterior wall and compared the last 3 m with its design grade." });
+    }
+    ctx.label("Check terrain contact and design grade along an exterior wall");
+  },
+});
+```
+
 ## Civil site grading, CRS & storm profile
 
 Sets projected NAD83/NAVD88 CRS (US survey feet), imports existing and proposed LandXML 1.2 TIN surfaces onto a Site level, samples terrain elevation, computes prismoidal cut/fill earthwork, and lays out a Site Grading Plan (C-101, 1" = 20') and 10x vertically exaggerated Storm Sewer Profile (C-301, 1" = 50' H, 1" = 5' V).
@@ -3451,6 +3517,46 @@ export default defineScript({
 });
 ```
 
+## Wall sleeve and floor openings
+
+Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations.
+
+Run it: `npm run example -- sleeve-openings`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sleeve-openings.ts`](../../packages/bim-script/examples/sleeve-openings.ts).
+
+```ts
+import { building, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "slab", "part_type", "part", "run_segment"] },
+  parameters: {},
+  run(ctx) {
+    const p = (x: number, y: number) => ({ x: units.ft(300 + x), y: units.ft(y) });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const wall = building.wall(ctx, { level, from: p(0,0), to: p(10,0), thickness: units.in(8), height: units.ft(10) });
+    const floor = building.floor(ctx, { level, points: [p(0,0), p(10,0), p(10,10), p(0,10)], thickness: units.in(8) });
+    building.wallOpening(ctx, { wall, along: units.ft(4), sill: units.ft(3), diameter: units.in(6), mark: "SL-01" });
+    building.floorOpening(ctx, { floor, center: p(3,4), diameter: units.in(4) });
+    building.floorOpening(ctx, { floor, center: p(7,4), width: units.in(8), depth: units.in(6) });
+    const sleeve = parts.part("Through-wall sleeve", { type: "5 inch OD", category: "generic" });
+    sleeve.cylinder({ axis: "y", diameter: units.in(5), length: units.in(10) }, { z: units.mm(0) });
+    sleeve.cylinder({ axis: "y", diameter: units.in(4.5), length: units.in(11) }, { z: units.mm(0), cut: true });
+    const type = "example.wall_sleeve";
+    ctx.edit({ type: "save_part_types", label: "Define hollow wall sleeve", types: [{ typeId: type, definition: sleeve.build() }] });
+    equipment.place(ctx, { level, type, at: p(4, 0), height: units.in(39), mark: "SL-01A" });
+    ctx.edit({
+      type: "route_run", idPrefix: ctx.id("crossing"), levelId: level, domain: "pipe",
+      size: { shape: "pipe", nominalMm: 25.4, material: "copper" }, elevationMm: 991,
+      system: { id: ctx.id("water"), kind: "domestic_cold_water", name: "Sleeve demo water" },
+      points: [{ x: 92659, y: -450 }, { x: 92659, y: 450 }],
+    });
+    ctx.report("Sleeve hosts", { wall, floor });
+    ctx.note({ publicNote: "Coordinate the service openings in the demonstration wall and slab." });
+    ctx.label("Cut a wall opening and two floor openings");
+  },
+});
+```
+
 ## Wall-to-roof junctions
 
 Checks an uncovered span in plan with checks.clashReport({ types: ["junctions"] }) and verifies the repair, then shows a wall bound to a gable roof peaking under its off-centre ridge.
@@ -3740,6 +3846,64 @@ export default defineScript({
       ctx.note({ publicNote: "Checked the low wall against the lowered slab and restored its designed 20 mm clearance." });
     }
     ctx.label("Check the wall head below its slab");
+  },
+});
+```
+
+## Check a stair at its upper slab
+
+Binds a stair to its upper slab, extends the opening by 500 mm and restores it. Reports both the arrival status and the junction findings at each step.
+
+Run it: `npm run example -- stair-arrival`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/stair-arrival.ts`](../../packages/bim-script/examples/stair-arrival.ts).
+
+```ts
+/** Run locally with `npm run example -- stair-arrival`. */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["architecture.stair", "slab"] },
+  parameters: {},
+  run(ctx) {
+    const base = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const upper = building.level(ctx, { name: "Stair arrival", elevation: mm(3000), buildingStory: false });
+
+    // Dimensions in millimetres. Only the far edge of the opening moves.
+    const outline = [{ x: -1000, y: -2000 }, { x: 8000, y: -2000 }, { x: 8000, y: 2000 }, { x: -1000, y: 2000 }];
+    const opening = (x: number) => [{ x: -500, y: -1500 }, { x, y: -1500 }, { x, y: 1500 }, { x: -500, y: 1500 }];
+    const slabId = "arrival-slab";
+    ctx.edit({
+      type: "create_element", kind: "slab", elementId: slabId, levelId: upper, size: { thicknessMm: 200 },
+      placement: { kind: "area", outline, holes: [opening(4760)] },
+    });
+    const moveEdge = (x: number) => ctx.edit({
+      type: "set_element_placement", elementId: slabId,
+      placement: { kind: "area", levelId: upper, outline, holes: [opening(x)], offsetMm: 0, vertical: "top" },
+    });
+
+    // 17 treads at 280 mm. The final rise is onto the slab.
+    const stairId = building.stair(ctx, {
+      id: "arrival-stair", level: base, topLevel: upper, risers: 18, width: mm(1000),
+      from: { x: mm(0), y: mm(0) }, to: { x: mm(4760), y: mm(0) },
+    });
+    building.setStairArrival(ctx, stairId, slabId);
+    const report = (label: string) => ctx.report(label, {
+      arrival: checks.stairArrival(ctx, stairId),
+      junctions: checks.clashReport(ctx, { ids: [stairId], types: ["junctions"], detail: "full" }),
+    });
+
+    report("Flush arrival");
+    moveEdge(5260);
+    report("Opening extended by 500 mm");
+    moveEdge(4760);
+    report("Opening restored");
+
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Checked the stair arrival before and after extending the opening, then restored the flush edge." });
+    }
+    ctx.label("Check a stair against its upper slab and repair a 500 mm gap");
   },
 });
 ```

@@ -395,6 +395,20 @@ describe("3D mesh export targets (glb, obj, stl)", () => {
     expect(slabNode).toBeDefined();
     expect((slabNode?.indices.length ?? 0) / 3).toBeGreaterThan(24);
 
+    // Adjacent cap triangles share their corners. The side at the same
+    // coordinate still needs its own normal to preserve the crease.
+    const slab = fine.nodes.find((n) => n.id === "slab-1")!;
+    const positions = new Set<string>();
+    const corners = new Set<string>();
+    for (let i = 0; i < slab.positions.length; i += 3) {
+      const position = slab.positions.subarray(i, i + 3).join(",");
+      positions.add(position);
+      corners.add(position + ":" + slab.normals.subarray(i, i + 3).join(","));
+    }
+    expect(corners.size).toBe(slab.positions.length / 3);
+    expect(corners.size).toBeGreaterThan(positions.size);
+    expect(Math.max(...slab.indices)).toBeLessThan(corners.size);
+
     // Every emitted vertex normal must be finite and unit length
     for (const node of fine.nodes) {
       for (let i = 0; i < node.normals.length; i += 3) {

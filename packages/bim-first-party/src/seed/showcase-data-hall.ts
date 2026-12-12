@@ -501,7 +501,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-asphalt",
       baseOffsetMm: -130,
-      size: { thicknessMm: 70 },
+      size: { thicknessMm: 520 },
       placement: { kind: "area", outline: [pt(84 * FT, -32 * FT), pt(110 * FT, -32 * FT), pt(110 * FT, 94 * FT), pt(84 * FT, 94 * FT)] },
     },
     {
@@ -511,7 +511,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-asphalt",
       baseOffsetMm: -130,
-      size: { thicknessMm: 70 },
+      size: { thicknessMm: 520 },
       placement: { kind: "area", outline: [pt(110 * FT, -32 * FT), pt(248 * FT, -32 * FT), pt(248 * FT, -10 * FT), pt(110 * FT, -10 * FT)] },
     },
     {
@@ -521,7 +521,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-asphalt",
       baseOffsetMm: -130,
-      size: { thicknessMm: 70 },
+      size: { thicknessMm: 520 },
       placement: { kind: "area", outline: [pt(232 * FT, -10 * FT), pt(248 * FT, -10 * FT), pt(248 * FT, 94 * FT), pt(232 * FT, 94 * FT)] },
     },
     {
@@ -531,7 +531,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-concrete",
       baseOffsetMm: -25,
-      size: { thicknessMm: 85 },
+      size: { thicknessMm: 450 },
       placement: { kind: "area", outline: [pt(112 * FT, -10 * FT), pt(232 * FT, -10 * FT), pt(232 * FT, -4 * FT), pt(112 * FT, -4 * FT)] },
     },
     // Mulch Landscape Buffers screening the Generator/Chiller Yard (North) & East Perimeter
@@ -542,7 +542,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-mulch",
       baseOffsetMm: -60,
-      size: { thicknessMm: 50 },
+      size: { thicknessMm: 520 },
       placement: { kind: "area", outline: [pt(110 * FT, 94 * FT), pt(252 * FT, 94 * FT), pt(252 * FT, 102 * FT), pt(110 * FT, 102 * FT)] },
     },
     {
@@ -552,7 +552,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-mulch",
       baseOffsetMm: -60,
-      size: { thicknessMm: 50 },
+      size: { thicknessMm: 520 },
       placement: { kind: "area", outline: [pt(94 * FT, -10 * FT), pt(108 * FT, -10 * FT), pt(108 * FT, 40 * FT), pt(94 * FT, 40 * FT)] },
     },
 
@@ -754,6 +754,7 @@ export function showcaseDataHall(): readonly Command[] {
     { type: "create_element_type", typeId: "type-wall-dc-corten", name: "Exterior Wall — Weathered Corten Architectural Steel", forKinds: ["wall"], values: { "material.id": "architecture.corten_steel", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
     { type: "create_element_type", typeId: "type-wall-dc-charcoal", name: "Exterior Wall — Charcoal Matte Metal Portal Cladding", forKinds: ["wall"], values: { "material.id": "architecture.charcoal_metal", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
     { type: "create_element_type", typeId: "type-slab-dc-canopy", name: "Architectural Entry Canopy — Dark Bronze Metal", forKinds: ["slab"], values: { "material.id": "architecture.bronze_mullion" } },
+    { type: "create_element_type", typeId: "type-slab-dc-sog", name: 'Data Hall Ground Slab — 10" Reinforced Concrete (R-10 Perim.)', forKinds: ["slab"], values: { "material.id": "architecture.concrete_slab", "architecture.thermal_transmittance": 0.42, "architecture.r_value": 1.76 } },
 
     // Building B Slabs, Honed Limestone Entry Plaza, Cantilevered Dark-Bronze Entry Canopy & Outdoor Yard Pad
     {
@@ -761,7 +762,7 @@ export function showcaseDataHall(): readonly Command[] {
       elementId: "slab-dh-l1",
       levelId: "L1",
       kind: "slab",
-      typeId: "type-slab-concrete",
+      typeId: "type-slab-dc-sog",
       placement: { kind: "area", outline: [pt(DC_X0 - HALF_EXT, DC_Y0 - HALF_EXT), pt(DC_X1 + HALF_EXT, DC_Y0 - HALF_EXT), pt(DC_X1 + HALF_EXT, DC_Y1 + HALF_EXT), pt(DC_X0 - HALF_EXT, DC_Y1 + HALF_EXT)] },
       size: { thicknessMm: Math.round(10 * IN) },
     },
@@ -1221,7 +1222,11 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
     ...(buildingBPhaseIds.length > 0 ? [{ type: "set_element_phases" as const, ids: buildingBPhaseIds, phaseCreated: "phase-2-data-center" }] : []),
     ...(["view-3d-hero", "view-3d-realistic-exterior", "view-3d-walkthrough-reception", "view-3d-walkthrough-studio", "view-3d-walkthrough-conference", "view-3d-data-center"]
       .filter((vid) => Boolean(model.elements[vid]))
-      .map((viewId) => ({ type: "set_view_properties" as const, viewId, props: { phaseId: "phase-2-data-center", phaseFilterId: "pf-complete" } }))),
+      .flatMap((viewId): Command[] => [
+        { type: "set_view_properties", viewId, props: { phaseId: "phase-2-data-center", phaseFilterId: "pf-complete" } },
+        // Refit the 3D crop box after Building B is added and keep the crop cage off so Building B and site context are never clipped.
+        { type: "set_3d_crop_box", viewId, fit: "model", enabled: false, show: false },
+      ])),
     ...(mepStageIds.length > 0 ? [{ type: "set_construction_stage" as const, elementIds: mepStageIds, stageId: "stage-campus-b-mep" }] : []),
     // CSI MasterFormat 2018 (AACE Class 1/2 Detailed Estimating & Contractor Bids)
     ...classify("firm:csi_2018", "03 30 00", concreteIds),

@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
 'use client'
+// SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from 'react'
 import { Crosshair, RotateCcw, Save } from 'lucide-react'

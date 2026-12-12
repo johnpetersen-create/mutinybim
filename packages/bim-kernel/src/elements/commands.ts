@@ -10,6 +10,7 @@ import { kindRowOf } from "../kinds/rows";
 import { withPackParameters } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
+import { isKernelMaterialValueKey, validateKernelMaterialValue } from "../materials";
 import { applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
 import "../part-model/unit-gate";
 import "./discipline-gate";
@@ -274,6 +275,9 @@ function packPartValueRefusal(model: ModelState, part: PartInstance, key: string
     if (value === null) return null;
     if (typeof value !== "string") return "Keynote must be text";
     return value.length <= 24 ? null : "Keynote must be at most 24 characters";
+  }
+  if (isKernelMaterialValueKey(key)) {
+    return validateKernelMaterialValue(key, value);
   }
   if (!PACK_PARAMETER_KEY.test(key)) return `${key} is a parameter of ${elementName(part)}'s type; set it with set_parameters`;
   const registry = withPackParameters(builtinRegistry());

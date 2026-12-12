@@ -1,7 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import type { DrawingUnderlay } from '@permitzip/bim-kernel'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { visibleUnderlayLayerSet, type DrawingUnderlay } from '@permitzip/bim-kernel'
 import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { EditorServiceUnavailableError, unavailableWords } from '@permitzip/bim-editor/host/unavailable'
@@ -16,6 +16,7 @@ import { underlayRoutes, type UnderlayCandidate, type UnderlayPageInfo, type Und
 
 type UnderlaysPort = EditorDataHost['underlays']
 const DRAWINGS = 'Drawings to trace over'
+const NO_LINES: readonly UnderlaySegment[] = []
 
 export type Loadable<T> = { readonly state: 'loading' } | { readonly state: 'error'; readonly message: string } | { readonly state: 'ready'; readonly value: T }
 
@@ -106,11 +107,35 @@ export function underlayLineworkFrom(port: UnderlaysPort, url: string): Promise<
   return p
 }
 
-/** A placed underlay's page (size, picture link) and its linework once loaded. */
-export function useUnderlayPageFrom(port: UnderlaysPort, projectId: string, underlay: DrawingUnderlay | null): { readonly page: Loadable<UnderlayPageInfo>; readonly linework: readonly UnderlaySegment[] } {
+/** Vector imports already carry their geometry. Keep coordinates in source units
+ * so snapping and room detection apply calibration exactly once. */
+function embeddedLinework(underlay: DrawingUnderlay): readonly UnderlaySegment[] | null {
+  const { vectors } = underlay
+  if (!vectors) return null
+  const visible = visibleUnderlayLayerSet(underlay)
+  const lines: UnderlaySegment[] = []
+  for (const [x1, y1, x2, y2, layer] of vectors.segments) {
+    if (!vectors.layers.length || visible.has(layer)) lines.push([x1, y1, x2, y2])
+  }
+  for (const [x1, y1, , x2, y2, , layer] of vectors.segments3d ?? []) {
+    if (!vectors.layers.length || visible.has(layer)) lines.push([x1, y1, x2, y2])
+  }
+  return lines
+}
+
+export async function drawingLineworkFrom(port: UnderlaysPort, projectId: string, underlay: DrawingUnderlay): Promise<readonly UnderlaySegment[] | null> {
+  const embedded = embeddedLinework(underlay)
+  if (embedded) return embedded
+  const info = await underlayPageInfoFrom(port, projectId, underlay.source.ref, underlay.source.page ?? 1)
+  return info.lineworkUrl ? underlayLineworkFrom(port, info.lineworkUrl) : null
+}
+
+/** Embedded CAD and vector PDFs draw in the kernel's vector layer. They have no host page. */
+export function useUnderlayPageFrom(port: UnderlaysPort, projectId: string, underlay: DrawingUnderlay | null): { readonly page: Loadable<UnderlayPageInfo> | null; readonly linework: readonly UnderlaySegment[] } {
   const [page, setPage] = useState<Loadable<UnderlayPageInfo>>({ state: 'loading' })
   const [linework, setLinework] = useState<readonly UnderlaySegment[]>([])
-  const ref = underlay?.source.ref ?? null
+  const embedded = useMemo(() => underlay && embeddedLinework(underlay), [underlay])
+  const ref = embedded ? null : underlay?.source.ref ?? null
   const pageNo = underlay?.source.page ?? 1
   useEffect(() => {
     if (!ref) return
@@ -134,5 +159,5 @@ export function useUnderlayPageFrom(port: UnderlaysPort, projectId: string, unde
       live = false
     }
   }, [port, projectId, ref, pageNo])
-  return { page, linework }
+  return ref ? { page, linework } : { page: null, linework: embedded ?? NO_LINES }
 }

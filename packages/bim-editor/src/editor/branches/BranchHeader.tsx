@@ -37,6 +37,7 @@ export interface BranchHeaderProps {
   /** Beside the picker on a branch: Propose merge to Main. */
   readonly trailing?: ReactNode
   /** Width of the browser under this band, so the picker lines up with it. Omit while that browser is collapsed to a strip. */
+  readonly projectName?: string
   readonly railWidth?: number
   /** The open sheets and views, filling the rest of the band above the drawing. */
   readonly children?: ReactNode
@@ -58,7 +59,7 @@ export function addressHere(pathname: string, search: URLSearchParams): string {
  * a branch writes `?branch=` into the page address, which the Building Model
  * reads to connect, and which the thread's workspace bookmark keeps for its agent.
  */
-export function BranchHeader({ channel, connected, canEdit, revision, versions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, railWidth, children }: BranchHeaderProps) {
+export function BranchHeader({ channel, connected, canEdit, revision, versions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, projectName, railWidth, children }: BranchHeaderProps) {
   const { router, pathname, searchParams: search } = useEditorNavigation()
   const { state, reload, create, close, rebaseFromMain } = useBranches(channel, connected)
   useEffect(() => {
@@ -112,9 +113,10 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
   }, [rebaseFromMain])
 
   return (
-    <div className="flex flex-col border-b border-border" data-testid="building-model-branches">
-      <div className="flex min-w-0 items-end">
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-r border-border px-2 py-1" style={railWidth === undefined ? undefined : { width: railWidth }}>
+    <div className="flex shrink-0 flex-col border-b border-border bg-(--mutiny-panel)" data-testid="building-model-branches">
+      <div className="flex h-10 min-w-0 items-center">
+        <div className="flex h-full max-w-[30%] shrink-0 items-center justify-between gap-1 border-r border-border px-2" style={railWidth === undefined ? undefined : { width: railWidth }}>
+          {railWidth && projectName ? <span className="hidden min-w-0 truncate pl-2 text-[13px] font-semibold sm:block" title={projectName}>{projectName}</span> : null}
           <BranchPicker
             current={current}
             state={state}
@@ -126,10 +128,12 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
               setNewOpen(true)
             }}
           />
+        </div>
+        {children}
+        <div className="ml-auto flex max-w-[46%] items-center gap-1 overflow-x-auto px-2">
           {actions}
           {current ? trailing : null}
         </div>
-        {children}
       </div>
       {current ? (
         <div className="border-t border-border px-3 py-1.5">

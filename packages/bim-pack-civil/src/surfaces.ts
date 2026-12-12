@@ -1,6 +1,7 @@
 import { qty, to, unitAllowed, type Quantity, type UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, SurfaceBoundsMm, SurfaceEvaluator, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
 import { CIVIL_CLASS } from "./ids";
+import { CIVIL_MATERIAL } from "./materials";
 import { extractGradingContours } from "./contours";
 
 /**
@@ -332,7 +333,12 @@ function gradingSolid(el: BimElement, elements: Readonly<Record<string, BimEleme
     return { form: "prisms", blocks, category: "structure", role: "architecture" };
   }
   const positionsMm: number[] = [];
-  for (const p of pts) positionsMm.push(p.x, p.y, p.z);
+  const uvs: number[] = [];
+  const UV_TILE_MM = 10_000; // 10 m repeating world-scale terrain UVs
+  for (const p of pts) {
+    positionsMm.push(p.x, p.y, p.z);
+    uvs.push(p.x / UV_TILE_MM, p.y / UV_TILE_MM);
+  }
   const indices: number[] = [];
   for (const f of surface.faces) {
     const a = pts[f.a];
@@ -346,7 +352,15 @@ function gradingSolid(el: BimElement, elements: Readonly<Record<string, BimEleme
     else indices.push(f.a, f.c, f.b);
   }
   if (indices.length === 0) return null;
-  return { form: "mesh", positionsMm, indices, category: "structure", role: "architecture" };
+  return {
+    form: "mesh",
+    positionsMm,
+    indices,
+    uvs,
+    materialId: CIVIL_MATERIAL.turfLawn,
+    category: "structure",
+    role: "architecture",
+  };
 }
 
 interface IndexedTinTri {

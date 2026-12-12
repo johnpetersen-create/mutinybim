@@ -52,6 +52,8 @@ export interface LocalHostOptions {
   readonly runAnalyses?: ScriptAnalysisRunner;
   /** Optional thermal worker configuration override for the default `"energyplus_native"` analysis handler. */
   readonly thermalWorker?: EnergyPlusAnalysisHandlerConfig;
+  /** Optional linked IFC/architectural surface provider for `bim_model_summary` and `ctx.model.linked*`. */
+  readonly linkedSurfaces?: BimToolHost["linkedSurfaces"];
 }
 
 export const LOCAL_RUNS_WHERE = "in a fresh local process (1 GB, 30 s, 2 MB; this computer only, not network-sealed)";
@@ -112,6 +114,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
         ...(options.thermalWorker ?? {}),
       }),
     branches: options.branches ?? sessionBranchActions(activeBranches),
+    ...(options.linkedSurfaces ? { linkedSurfaces: options.linkedSurfaces } : {}),
     dispose: () => ownedRunner?.dispose(),
     ...(allowPrivateNotes
       ? {

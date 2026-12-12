@@ -1130,6 +1130,25 @@ export interface FindImpactedSheetsOptions {
  * `afterModel`, along with exact paper-space highlight boxes (mm) for changed
  * elements, schedule rows, diagrams, legends, keynotes, plan notes, details, and annotations.
  */
+function sheetImpactMeta(sheet: Sheet): { readonly name: string; readonly discipline: string; readonly sortOrder: number } {
+  const legacy = sheet as unknown as { name?: string; discipline?: string; sortOrder?: number };
+  const discipline =
+    (typeof sheet.props?.discipline === "string" && sheet.props.discipline.trim()) ||
+    (typeof legacy.discipline === "string" && legacy.discipline.trim()) ||
+    "general";
+  const sortOrder =
+    typeof sheet.props?.sortOrder === "number" && Number.isFinite(sheet.props.sortOrder)
+      ? sheet.props.sortOrder
+      : typeof legacy.sortOrder === "number" && Number.isFinite(legacy.sortOrder)
+        ? legacy.sortOrder
+        : 9999;
+  return {
+    name: sheet.title || legacy.name || sheet.number,
+    discipline,
+    sortOrder,
+  };
+}
+
 export function findImpactedSheets(
   beforeModel: ModelState,
   afterModel: ModelState,
@@ -1363,16 +1382,16 @@ export function findImpactedSheets(
 
     if (hitElements.size > 0) {
       matchedSheetIds.add(sheet.id);
-      const sheetRec = sheet as unknown as { title?: string; name?: string; discipline?: string; sortOrder?: number };
+      const meta = sheetImpactMeta(sheet);
       impacted.push({
         sheetId: sheet.id,
         number: sheet.number,
-        name: sheetRec.title || sheetRec.name || sheet.number,
-        discipline: sheetRec.discipline ?? "general",
+        name: meta.name,
+        discipline: meta.discipline,
         changedElementIds: [...hitElements],
         reasons,
         highlights,
-        sortOrder: sheetRec.sortOrder ?? 9999,
+        sortOrder: meta.sortOrder,
       });
     }
   }
@@ -1398,12 +1417,12 @@ export function findImpactedSheets(
       try {
         const sd = diffSheetScenes(beforeModel, afterModel, sheetId);
         if (!sd.changed) continue;
-        const sheetRec = afterSheet as unknown as { title?: string; name?: string; discipline?: string; sortOrder?: number };
+        const meta = sheetImpactMeta(afterSheet);
         impacted.push({
           sheetId: afterSheet.id,
           number: afterSheet.number,
-          name: sheetRec.title || sheetRec.name || afterSheet.number,
-          discipline: sheetRec.discipline ?? "general",
+          name: meta.name,
+          discipline: meta.discipline,
           changedElementIds: baseChangedIds.length > 0 ? [...baseChangedIds] : [sheetId],
           reasons: [settingsChanged ? "Project settings or title block changed on sheet" : "Rendered sheet graphics or text changed"],
           highlights: sd.box
@@ -1417,7 +1436,7 @@ export function findImpactedSheets(
                 },
               ]
             : [],
-          sortOrder: sheetRec.sortOrder ?? 9999,
+          sortOrder: meta.sortOrder,
         });
       } catch {
         // Ignore sheets that cannot be rendered in isolation

@@ -1,6 +1,6 @@
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef, StandardFonts, rgb, type PDFPage } from "pdf-lib";
 import { titleBlockCodeSlot } from "@permitzip/bim-kernel";
-import { CODE_SLOT_KEYWORD, type PdfMetadata } from "./pdf-core";
+import { CODE_SLOT_KEYWORD, pdfSubsetTag, type PdfMetadata } from "./pdf-core";
 import { encodeQr, qrRuns } from "./qr";
 
 /**
@@ -21,6 +21,57 @@ export interface RenderedSet {
   readonly pages: ReadonlyArray<{ readonly number: string; readonly title: string; readonly page: number }>;
 }
 
+/**
+ * Disambiguate embedded subset font `/BaseFont` names across merged pages so PDF viewers
+ * that key their font cache by `BaseFont` never mix glyph-ID maps from different pages.
+ */
+function disambiguateMergedSubsetFonts(doc: PDFDocument, page: PDFPage, seenBaseFonts: Map<string, PDFRef>, pageIndex: number): void {
+  const resources = page.node.Resources();
+  const fontDict = resources?.lookupMaybe(PDFName.of("Font"), PDFDict);
+  if (!fontDict) return;
+  let slot = 0;
+  for (const [, rawRef] of fontDict.entries()) {
+    if (!(rawRef instanceof PDFRef)) continue;
+    const fontObj = doc.context.lookupMaybe(rawRef, PDFDict);
+    if (!fontObj) continue;
+    const subtype = fontObj.lookup(PDFName.of("Subtype"))?.toString();
+    // Standard-14 Type1 fonts without embedded FontFile streams share canonical names by spec.
+    if (subtype === "/Type1" && !fontObj.lookup(PDFName.of("FontDescriptor"))) continue;
+    const baseNameObj = fontObj.lookup(PDFName.of("BaseFont"));
+    if (!(baseNameObj instanceof PDFName)) continue;
+    const currentName = baseNameObj.decodeText();
+    const priorRef = seenBaseFonts.get(currentName);
+    if (!priorRef) {
+      seenBaseFonts.set(currentName, rawRef);
+      continue;
+    }
+    if (priorRef.objectNumber === rawRef.objectNumber && priorRef.generationNumber === rawRef.generationNumber) continue;
+    slot += 1;
+    const bare = currentName.replace(/^[A-Z]{6}\+/, "");
+    let nextName = `${pdfSubsetTag(`${pageIndex}:${slot}:${currentName}`)}+${bare}`;
+    let bump = 0;
+    while (seenBaseFonts.has(nextName)) {
+      bump += 1;
+      nextName = `${pdfSubsetTag(`${pageIndex}:${slot}:${bump}:${currentName}`)}+${bare}`;
+    }
+    const nextPdfName = PDFName.of(nextName);
+    fontObj.set(PDFName.of("BaseFont"), nextPdfName);
+    const descendants = fontObj.lookupMaybe(PDFName.of("DescendantFonts"), PDFArray);
+    if (descendants) {
+      for (const dRef of descendants.asArray()) {
+        const desc = dRef instanceof PDFRef ? doc.context.lookupMaybe(dRef, PDFDict) : dRef instanceof PDFDict ? dRef : null;
+        if (!desc) continue;
+        desc.set(PDFName.of("BaseFont"), nextPdfName);
+        const fd = desc.lookupMaybe(PDFName.of("FontDescriptor"), PDFDict);
+        if (fd) fd.set(PDFName.of("FontName"), nextPdfName);
+      }
+    }
+    const fd = fontObj.lookupMaybe(PDFName.of("FontDescriptor"), PDFDict);
+    if (fd) fd.set(PDFName.of("FontName"), nextPdfName);
+    seenBaseFonts.set(nextName, rawRef);
+  }
+}
+
 export async function mergeSheetPdfs(sheets: readonly SetPage[], meta: PdfMetadata): Promise<RenderedSet> {
   if (sheets.length === 0) throw new Error("A drawing set needs at least one sheet.");
   const doc = await PDFDocument.create();
@@ -34,10 +85,14 @@ export async function mergeSheetPdfs(sheets: readonly SetPage[], meta: PdfMetada
   doc.setCreationDate(epoch);
   doc.setModificationDate(epoch);
   const pages: Array<{ number: string; title: string; page: number }> = [];
+  const seenBaseFonts = new Map<string, PDFRef>();
   for (const sheet of sheets) {
     const src = await PDFDocument.load(sheet.bytes);
     const copied = await doc.copyPages(src, src.getPageIndices());
-    for (const p of copied) doc.addPage(p);
+    for (const p of copied) {
+      doc.addPage(p);
+      disambiguateMergedSubsetFonts(doc, p, seenBaseFonts, doc.getPageCount());
+    }
     pages.push({ number: sheet.number, title: sheet.title, page: doc.getPageCount() - copied.length + 1 });
   }
   return { bytes: await doc.save({ useObjectStreams: false }), pages };

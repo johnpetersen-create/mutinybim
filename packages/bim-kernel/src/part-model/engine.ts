@@ -1,9 +1,11 @@
-import type { ConvexPieces, Mat4Tuple, SolidProgram, TriangleMesh } from "@permitzip/bim-geometry";
+import type { ConvexPieces, Vec3Tuple, Mat4Tuple, SolidProgram, TriangleMesh } from "@permitzip/bim-geometry";
 import { canonicalJson } from "../canonical";
 import { modelShapeParams, paramValue, resolveDim, type PartTypeDefinition } from "../parts";
 import type { ParamValue } from "../types";
 import { bodiesMeshKey, modelMeshKey, partMeshProvider as provider, registerPartMeshProvider, type PartMeshProvider } from "./mesh-provider";
-import { resolvePartModel, type ResolvedBody } from "./resolve";
+import { areaHolesProblem } from "../placement/area-holes";
+import { areaConvexPieces } from "../placement/area-pieces";
+import { inFrame, resolvePartModel, type ResolvedBody } from "./resolve";
 import { apply } from "./resolve-2";
 import type { DetailLevel } from "./schema";
 import { GROUND_BODY, isPartModel3, type AnyPartModel, type PartModel3 } from "./schema-3";
@@ -47,6 +49,7 @@ export function setPartMeshProvider(next: PartMeshProvider | null): void {
   registerPartMeshProvider(next);
   posedMeshes.clear();
   posedPieces.clear();
+  hollowPieces.clear();
 }
 
 export function partGeometryReady(): boolean {
@@ -345,4 +348,110 @@ function joinedMesh(meshes: readonly TriangleMesh[]): TriangleMesh {
     iOff += m.indices.length;
   }
   return { positions, indices, triangleCount: indices.length / 3, bounds: boundsOfPositions(positions) };
+}
+
+/** Matched local end rings of the convex material around a through-cut, in mm. */
+export type HollowPrism = readonly [Vec3Tuple[], Vec3Tuple[]];
+
+const throughRings = new WeakMap<readonly HollowPrism[], readonly HollowPrism[]>();
+
+/** Actual tunnel rims, in the same local coordinates as the material prisms. */
+export function partThroughRings(pieces: readonly HollowPrism[]): readonly HollowPrism[] {
+  return throughRings.get(pieces) ?? [];
+}
+
+const hollowPieces = new Map<string, readonly HollowPrism[] | null>();
+
+/**
+ * Exact material of a hollow extrusion, independent of the mesh provider's
+ * spatial grid. A valid inner profile may be smaller than one grid cell.
+ * Unsupported operations fall back as a whole, never by omitting a solid.
+ */
+export function partHollowPrisms(
+  def: PartTypeDefinition,
+  values: Readonly<Record<string, ParamValue>> = {},
+  detail: DetailLevel = "fine",
+): readonly HollowPrism[] | null {
+  const model = def.model;
+  if (!model) return null;
+  const key = partMeshKey(def, values, detail);
+  const hit = recent(hollowPieces, key);
+  if (hit !== undefined) return hit;
+  // A multi-body assembly can contain material inside the apparent bore.
+  // Account for the complete posed solid or defer to the general provider.
+  let result: readonly HollowPrism[] | null = null;
+  if (model.features.every((f) => f.kind === "extrude" || f.kind === "mirror" || f.kind === "pattern")) {
+    if (isPartModel3(model)) {
+      const live = posedBodies(def, model, values, detail).filter((body) => body.program.steps.length > 0);
+      const only = live[0];
+      if (live.length === 1 && only) result = hollowProgram(only.program, only.transform);
+    } else {
+      result = hollowProgram(programOf(def, model, values, detail));
+    }
+  }
+  return remember(hollowPieces, key, result);
+}
+
+function hollowProgram(program: SolidProgram, pose?: Mat4Tuple): HollowPrism[] | null {
+  const [first, ...cuts] = program.steps;
+  if (first?.operation !== "join" || first.op.kind !== "extrude") return null;
+  const { frame, start, end, loops } = first.op;
+  if (!(end > start) || !loops.length || (loops.length === 1 && !cuts.length)) return null;
+  const rings = loops.map((loop) => loop.map(([x, y]) => ({ x, y })));
+  // Sketch order doesn't imply containment. The leftmost vertex must
+  // belong to the outer ring of a valid single connected profile.
+  let outer = 0;
+  let left = Infinity;
+  rings.forEach((ring, i) => {
+    for (const p of ring) if (p.x < left) { left = p.x; outer = i; }
+  });
+  const outline = rings[outer]!;
+  const holes = rings.filter((_, i) => i !== outer);
+  const place = (u: number, v: number, h: number): Vec3Tuple => {
+    const point = inFrame(frame, u, v, h);
+    return first.transform ? apply(first.transform, point) : point;
+  };
+  if (cuts.length) {
+    // Mirrors and pattern copies are rigid. Project both ends of every
+    // cut into the stock frame. Reject pockets, islands and oblique cuts.
+    const origin = place(0, 0, 0);
+    const component = (axis: Vec3Tuple) => (p: Vec3Tuple) =>
+      (p[0] - origin[0]) * (axis[0] - origin[0]) +
+      (p[1] - origin[1]) * (axis[1] - origin[1]) +
+      (p[2] - origin[2]) * (axis[2] - origin[2]);
+    const u = component(place(1, 0, 0));
+    const v = component(place(0, 1, 0));
+    const h = component(place(0, 0, 1));
+    const eps = 1e-7;
+    for (const step of cuts) {
+      const op = step.op;
+      if (step.operation !== "cut" || op.kind !== "extrude" || op.loops.length !== 1) return null;
+      const ring = [];
+      for (const [x, y] of op.loops[0]!) {
+        const at = (z: number) => {
+          const point = inFrame(op.frame, x, y, z);
+          return step.transform ? apply(step.transform, point) : point;
+        };
+        const a = at(op.start);
+        const b = at(op.end);
+        if (Math.abs(u(a) - u(b)) > eps || Math.abs(v(a) - v(b)) > eps ||
+          Math.min(h(a), h(b)) > start + eps || Math.max(h(a), h(b)) < end - eps) return null;
+        ring.push({ x: u(a), y: v(a) });
+      }
+      holes.push(ring);
+    }
+  }
+  if (areaHolesProblem(outline, holes)) return null;
+  const pieces = areaConvexPieces(outline, holes);
+  if (!pieces.length) return null;
+  const prism = (piece: readonly { x: number; y: number }[]): HollowPrism => {
+    const cap = (z: number) => piece.map(({ x, y }) => {
+      const point = place(x, y, z);
+      return pose ? apply(pose, point) : point;
+    });
+    return [cap(start), cap(end)];
+  };
+  const material = pieces.map(prism);
+  throughRings.set(material, holes.map(prism));
+  return material;
 }

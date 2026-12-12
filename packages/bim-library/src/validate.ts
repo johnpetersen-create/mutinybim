@@ -91,6 +91,8 @@ export function bundleItems(bundle: LibraryBundle): LibraryItem[] {
     ...bundle.viewTemplates.map((body) => makeItem("view_template", body)),
     ...bundle.decisionTemplates.map((body) => makeItem("decision_template", body)),
     ...bundle.stageProgramTemplates.map((body) => makeItem("stage_program_template", body)),
+    ...bundle.visualAssets.map((body) => makeItem("visual_asset", body)),
+    ...bundle.materials.map((body) => makeItem("material", body)),
     ...bundle.performanceCurves.map((body) => makeItem("performance_curve", body)),
     ...bundle.operatingSchedules.map((body) => makeItem("operating_schedule", body)),
   ];
@@ -118,6 +120,8 @@ export function bundleWithItems(header: LibraryBundle, items: readonly LibraryIt
     viewTemplates: items.flatMap((i) => (i.type === "view_template" ? [i.body] : [])),
     decisionTemplates: items.flatMap((i) => (i.type === "decision_template" ? [i.body] : [])),
     stageProgramTemplates: items.flatMap((i) => (i.type === "stage_program_template" ? [i.body] : [])),
+    visualAssets: items.flatMap((i) => (i.type === "visual_asset" ? [i.body] : [])),
+    materials: items.flatMap((i) => (i.type === "material" ? [i.body] : [])),
     performanceCurves: items.flatMap((i) => (i.type === "performance_curve" ? [i.body] : [])),
     operatingSchedules: items.flatMap((i) => (i.type === "operating_schedule" ? [i.body] : [])),
   };

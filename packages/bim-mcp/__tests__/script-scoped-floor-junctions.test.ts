@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { HOST_VOID_POINT, type BimElement } from "@permitzip/bim-kernel";
 import { bindModelPacks, contribute, definePack, PACK_CONTRACT_VERSION, PackSet, unbindModelPacks } from "@permitzip/bim-kernel/packs";
-import { checks, defineScript, RUNNER_CONTRACT, runScript, type ScriptRunRequest } from "@permitzip/bim-script";
+import { branches, checks, defineScript, RUNNER_CONTRACT, runScript, type ScriptRunRequest } from "@permitzip/bim-script";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { createBimToolServer, LOCAL_SCHEMAS } from "../src";
 import { createLocalHost, startInMemoryModelServer } from "../src/local";
@@ -29,6 +29,9 @@ const previewEdit = { type: "create_level", levelId: "preview-level", name: "Pre
 const EDIT_SOURCE = `import { defineScript } from "@permitzip/bim-script";
 export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { ctx.edit(${JSON.stringify(previewEdit)}); } });`;
 const editScript = defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { ctx.edit(previewEdit); } });
+const BRANCH_SOURCE = `import { branches, defineScript } from "@permitzip/bim-script";
+export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.create(ctx, { name: "Option B" }); } });`;
+const branchScript = defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.create(ctx, { name: "Option B" }); } });
 const slabEdit = { type: "set_element_thickness", elementIds: ["slab"], thicknessMm: 60 } as const;
 const SLAB_EDIT_SOURCE = `import { defineScript } from "@permitzip/bim-script";
 export default defineScript({ kind: "layout", reads: { kinds: ["slab"] }, parameters: {}, run(ctx) {
@@ -158,6 +161,35 @@ it("reads the off-area slab for host preview clashes while sending no records to
   } finally { await env.close(); }
 });
 
+it("reads the off-area slab on the branch the preview names when the thread is on another branch", async () => {
+  const fixture = baseFixture(false);
+  const models = startInMemoryModelServer({ branches: true });
+  await models.seed({ ...fixture.head, settings: { ...fixture.head.settings, unitSystem: "metric" } });
+  let script: typeof branchScript | typeof editScript = branchScript;
+  const run = async (request: ScriptRunRequest) => ({ ok: true as const, output: await runScript(script, request), ms: 1, bytes: 100 });
+  const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto", runner: { id: "capture", limits: RUNNER_CONTRACT, run } });
+  const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS });
+  const client = new Client({ name: "scoped-branch-junctions", version: "1.0.0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([client.connect(a), server.connect(b)]);
+  const call = async (name: "bim_apply_output" | "bim_run_script", args: Record<string, unknown>) => {
+    const { content } = await client.callTool({ name, arguments: { project_id: "local", model_id: fixture.head.modelId, ...args } });
+    return JSON.parse((content as { text: string }[])[0]!.text) as Record<string, unknown>;
+  };
+  try {
+    // Starting a branch moves this thread onto it.
+    const started = await call("bim_run_script", { script: { source: BRANCH_SOURCE } });
+    expect(await call("bim_apply_output", (started.apply_with as { args: Record<string, unknown> }).args)).toMatchObject({
+      status: "saved", thread: "switched",
+    });
+    script = editScript;
+    // A preview that names Main must look up the slab on Main, not on the thread's branch.
+    expect(await call("bim_run_script", {
+      level: LEVEL, branch: "main", script: { source: EDIT_SOURCE }, clashes: { scope: "all", types: ["junctions"], detail: "full" },
+    })).toMatchObject({ status: "previewed", clashes: expected });
+  } finally { await client.close(); await models.close(); }
+});
+
 it("reports the top clearance in touched-scope preview clashes when only the named slab changes", async () => {
   const env = await open("slab", false, topFixture(true));
   try {
@@ -167,6 +199,22 @@ it("reports the top clearance in touched-scope preview clashes when only the nam
       rule: "wall-top-slab-clearance", elementIds: ["slab", "wall"], message: expect.stringContaining("40 mm too high"),
     }] } });
     expect((await env.call("bim_run_script", { ...options, level: undefined })).clashes).toEqual(scoped.clashes);
+  } finally { await env.close(); }
+});
+
+it("includes a wall-to-slab warning in clashes: true and respects an explicit hard-only check", async () => {
+  const env = await open("slab", false, topFixture(true));
+  try {
+    expect(await env.call("bim_run_script", { clashes: true })).toMatchObject({
+      status: "previewed",
+      clashes: {
+        scope: "touched", detail: "compact", by_severity: { error: 0, warning: 1 },
+        findings: [{ rule: "wall-top-slab-clearance", severity: "warning", elements: ["slab", "wall"] }],
+      },
+    });
+    expect(await env.call("bim_run_script", { clashes: { types: ["hard"] } })).toMatchObject({
+      status: "previewed", clashes: { total: 0 },
+    });
   } finally { await env.close(); }
 });
 

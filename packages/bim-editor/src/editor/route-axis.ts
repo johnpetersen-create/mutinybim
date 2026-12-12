@@ -143,9 +143,10 @@ export function resolveRoutePoint(input: RoutePointInput): RoutePointResult | nu
     if (Math.abs(elevationMm - prev.elevationMm) >= minStep) return { point: plan, points: [plan], elevationMm, axis: 'z', autoBent: false }
   }
   if (!raw) return null
-  const legal = input.legalAngles ?? legalRunAngles({ domain: input.pipe ? 'pipe' : 'duct' })
+  const hasWorkFrame = Math.abs(frame.angleDeg) > 1e-6
+  const legal = input.legalAngles ?? legalRunAngles({ domain: input.pipe ? 'pipe' : 'duct', ...(hasWorkFrame ? { workFrameDeg: frame.angleDeg } : {}) })
   if (lock === 'x' || lock === 'y') {
-    const useFrame = legal.allowsAnyAngle ? frame : MODEL_FRAME
+    const useFrame = hasWorkFrame || legal.allowsAnyAngle ? frame : MODEL_FRAME
     // In the work frame: q is the pointer, p the last point; the locked coordinate steps on the active grid through the frame's origin.
     const q = toWorkFrame(useFrame, raw)
     const p = toWorkFrame(useFrame, plan)
@@ -174,6 +175,7 @@ export function resolveRoutePoint(input: RoutePointInput): RoutePointResult | nu
     mode,
     gridMm: step,
     workFrameDeg: frame.angleDeg,
+    ...(hasWorkFrame ? { honorWorkFrame: true } : {}),
     ...(input.incomingDir ? { incomingDir: input.incomingDir } : {}),
     ...(input.mustLeaveAlongIncoming ? { mustLeaveAlongIncoming: true } : {}),
     autoLRoute: input.autoLRoute ?? 'when_blocked',
@@ -181,7 +183,7 @@ export function resolveRoutePoint(input: RoutePointInput): RoutePointResult | nu
   })
   const last = solved.points[solved.points.length - 1] ?? plan
   const prevForAxis = solved.points.length >= 2 ? solved.points[solved.points.length - 2]! : plan
-  const axisFrame = legal.allowsAnyAngle ? frame : MODEL_FRAME
+  const axisFrame = hasWorkFrame || legal.allowsAnyAngle ? frame : MODEL_FRAME
   return {
     point: last,
     points: solved.points,

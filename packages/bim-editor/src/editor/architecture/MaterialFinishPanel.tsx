@@ -12,10 +12,17 @@ import {
   MATERIAL_INTERIOR_ID_KEY,
   MATERIAL_LAYER_SET_KEY,
   MATERIAL_TOP_ID_KEY,
+  MATERIAL_UV_OFFSET_U_KEY,
+  MATERIAL_UV_OFFSET_V_KEY,
+  MATERIAL_UV_ROTATION_DEG_KEY,
+  MATERIAL_UV_SCALE_U_KEY,
+  MATERIAL_UV_SCALE_V_KEY,
+  isIdentityMaterialUvTransform,
   materialOf,
   partVisualAssetSchema,
   resolveElementFaceMaterials,
   resolveElementMaterial,
+  resolveElementMaterialUvTransform,
   type BimElement,
   type MaterialDef,
   type MaterialLayerSet,
@@ -310,7 +317,10 @@ export function MaterialFinishPanel({
   const layerSetTotalMm = activeLayerSet ? layerSetThicknessMm(activeLayerSet) : 0
 
   const faceMaterials = resolveElementFaceMaterials(model, el)
-  const hasAssemblyFaces = activeLayerSet !== null && activeLayerSet.layers.length > 0
+  const hasAssemblyFaces =
+    activeLayerSet !== null &&
+    activeLayerSet.layers.length > 0 &&
+    !(ownPrimaryId !== null && ownLayerSetId === null)
   const faceSpecs: readonly FaceSpec[] =
     materials.length === 0
       ? []
@@ -359,6 +369,18 @@ export function MaterialFinishPanel({
   const submitElementValue = (key: string, value: string | null, label: string) => {
     const err = submit(
       { type: 'set_element_values', elementIds: [el.id], values: { [key]: value } },
+      label,
+    )
+    if (err) notify(err, 'error')
+  }
+
+  const currentUv = useMemo(() => resolveElementMaterialUvTransform(model, el), [el, model])
+  const hasCustomUv = !isIdentityMaterialUvTransform(currentUv)
+  const [uvOpen, setUvOpen] = useState(false)
+
+  const submitUvPatch = (patch: Readonly<Record<string, number | null>>, label: string) => {
+    const err = submit(
+      { type: 'set_element_values', elementIds: [el.id], values: patch },
       label,
     )
     if (err) notify(err, 'error')
@@ -956,6 +978,151 @@ export function MaterialFinishPanel({
           </FieldDescription>
         </Field>
       ) : null}
+
+      <Collapsible open={uvOpen} onOpenChange={setUvOpen} className="border-t border-border pt-2">
+        <div className="flex items-center justify-between gap-2">
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-testid="uv-mapping-toggle"
+              className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+            >
+              {uvOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+              Texture UV Mapping
+              {hasCustomUv ? (
+                <Badge variant="secondary" className="ml-1 px-1 py-0 text-[10px]">
+                  Custom
+                </Badge>
+              ) : null}
+            </Button>
+          </CollapsibleTrigger>
+          {hasCustomUv ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={blocked}
+              data-testid="uv-mapping-reset"
+              className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+              onClick={() =>
+                submitUvPatch(
+                  {
+                    [MATERIAL_UV_SCALE_U_KEY]: null,
+                    [MATERIAL_UV_SCALE_V_KEY]: null,
+                    [MATERIAL_UV_OFFSET_U_KEY]: null,
+                    [MATERIAL_UV_OFFSET_V_KEY]: null,
+                    [MATERIAL_UV_ROTATION_DEG_KEY]: null,
+                  },
+                  `Reset UV mapping on ${what}`,
+                )
+              }
+            >
+              <RotateCcw className="size-3" />
+              Reset
+            </Button>
+          ) : null}
+        </div>
+        <CollapsibleContent className="pt-2">
+          <div className="grid grid-cols-2 gap-2">
+            <Field>
+              <FieldLabel className="text-[11px]">Scale U</FieldLabel>
+              <Input
+                type="number"
+                step="0.1"
+                min="0.05"
+                max="100"
+                disabled={blocked}
+                data-testid="uv-scale-u"
+                value={String(currentUv.scaleU)}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (Number.isFinite(n) && n >= 0.05) {
+                    submitUvPatch({ [MATERIAL_UV_SCALE_U_KEY]: n }, `Scale U on ${what}`)
+                  }
+                }}
+                className="h-7 text-xs tabular-nums"
+              />
+            </Field>
+            <Field>
+              <FieldLabel className="text-[11px]">Scale V</FieldLabel>
+              <Input
+                type="number"
+                step="0.1"
+                min="0.05"
+                max="100"
+                disabled={blocked}
+                data-testid="uv-scale-v"
+                value={String(currentUv.scaleV)}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (Number.isFinite(n) && n >= 0.05) {
+                    submitUvPatch({ [MATERIAL_UV_SCALE_V_KEY]: n }, `Scale V on ${what}`)
+                  }
+                }}
+                className="h-7 text-xs tabular-nums"
+              />
+            </Field>
+            <Field>
+              <FieldLabel className="text-[11px]">Offset U</FieldLabel>
+              <Input
+                type="number"
+                step="0.05"
+                disabled={blocked}
+                data-testid="uv-offset-u"
+                value={String(currentUv.offsetU)}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (Number.isFinite(n)) {
+                    submitUvPatch({ [MATERIAL_UV_OFFSET_U_KEY]: n }, `Offset U on ${what}`)
+                  }
+                }}
+                className="h-7 text-xs tabular-nums"
+              />
+            </Field>
+            <Field>
+              <FieldLabel className="text-[11px]">Offset V</FieldLabel>
+              <Input
+                type="number"
+                step="0.05"
+                disabled={blocked}
+                data-testid="uv-offset-v"
+                value={String(currentUv.offsetV)}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (Number.isFinite(n)) {
+                    submitUvPatch({ [MATERIAL_UV_OFFSET_V_KEY]: n }, `Offset V on ${what}`)
+                  }
+                }}
+                className="h-7 text-xs tabular-nums"
+              />
+            </Field>
+            <Field className="col-span-2">
+              <FieldLabel className="text-[11px]">Rotation (°)</FieldLabel>
+              <Input
+                type="number"
+                step="15"
+                min="-180"
+                max="180"
+                disabled={blocked}
+                data-testid="uv-rotation-deg"
+                value={String(currentUv.rotationDeg)}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (Number.isFinite(n)) {
+                    submitUvPatch({ [MATERIAL_UV_ROTATION_DEG_KEY]: n }, `Rotate texture on ${what}`)
+                  }
+                }}
+                className="h-7 text-xs tabular-nums"
+              />
+            </Field>
+          </div>
+          <FieldDescription className="pt-1 text-[11px]">
+            Align brick courses, tile joints, or wood grain per element.
+          </FieldDescription>
+        </CollapsibleContent>
+      </Collapsible>
     </FieldGroup>
   )
 }

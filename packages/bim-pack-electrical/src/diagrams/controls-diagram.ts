@@ -520,6 +520,10 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
 
 export const CONTROLS_DIAGRAM_GRAPH: DiagramGraphDef = {
   kind: CONTROLS_DIAGRAM_KIND,
+  ui: {
+    treeOrdering: true,
+    emptyMessage: "nothing to draw yet. Place and feed panels from the Electrical tab.",
+  },
   build: (elements, hints) => lightingControlsDiagramGraph(elements, hints),
 };
 

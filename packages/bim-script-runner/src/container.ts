@@ -34,7 +34,8 @@ import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
-import { RUNNER_CONTRACT, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
+import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
+import { RUNNER_CONTRACT, sliceAsModel, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
 import { SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE, type ScriptRunnerRequestFile } from "./protocol";
 import { RUNNER_RESULT_SCHEMA, toScriptRunResult } from "./result";
 
@@ -570,7 +571,7 @@ export class ContainerScriptRunner implements ScriptRunner {
       if (!line.success) return { ok: false, code: "runner_error", message: "the script container's answer isn't a run result", ms: ms() };
       // The supervisor reports its child's out-of-memory kill as an exit by SIGKILL.
       if (!line.data.ok && line.data.code === "runner_error" && /exited SIGKILL/.test(line.data.message)) return { ok: false, code: "cap_memory", message: "the script used more memory than this container allows", ms: line.data.ms };
-      return toScriptRunResult(line.data, ms);
+      return toScriptRunResult(line.data, ms, modelStatePackSet(sliceAsModel(request.slice)));
     } finally {
       this.removeRequest(written.folder);
     }

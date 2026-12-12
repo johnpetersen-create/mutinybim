@@ -1,0 +1,4 @@
+interface:
+  display_name: "Kernel Lens"
+  short_description: "Review shared primitives, architecture, and performance"
+  default_prompt: "Use $kernel-lens to review this change and identify the right layer to fix."

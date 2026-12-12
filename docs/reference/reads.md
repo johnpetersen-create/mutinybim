@@ -2,7 +2,7 @@
 
 # Pack reads (ctx.read)
 
-What the add-ons let a script read with `ctx.read("<id>", input)`: 24 reads. A read never edits.
+What the add-ons let a script read with `ctx.read("<id>", input)`: 25 reads. A read never edits.
 
 | Read | What it returns |
 | --- | --- |
@@ -18,6 +18,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`: 24 reads. A r
 | `civil.site_utilities` | Civil site utilities (water, fire main, sanitary, dry utilities): pipes, appurtenances, cover, separation, handoffs, and quantity takeoffs |
 | `civil.storm_hydraulics` | FHWA HEC-22 storm pipe capacity (Tc/IDF/CA) and HGL/EGL backwater results |
 | `civil.storm_network` | Civil storm network (follow the water: structures, catchments, pipes, runoff & findings) |
+| `civil.terrain_wall_findings` | Terrain contact and design grade along a named wall face |
 | `electrical.catalog` | Connection types, feeder types and room templates |
 | `electrical.check` | The electrical design check |
 | `electrical.circuit_template_plan` | A room template's circuits for the units given |

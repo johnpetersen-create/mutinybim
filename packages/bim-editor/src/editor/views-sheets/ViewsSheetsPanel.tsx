@@ -1,10 +1,11 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowUpDown, Box, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Sparkles, SquareDashed, Stamp, TableProperties } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
+import { ArrowUpDown, Box, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, Sparkles, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
 import { canonicalViewLevel, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
+import { cn } from '../../ui/cn'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../ui/collapsible'
 import {
   DropdownMenu,
@@ -22,8 +23,8 @@ import {
 } from '../../ui/dropdown-menu'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
 import { Input } from '../../ui/input'
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../../ui/item'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
+import { Item, ItemActions } from '../../ui/item'
+import { Tooltip, TooltipContent, TooltipHint, TooltipTrigger } from '../../ui/tooltip'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { drawingSetsUnavailableReason } from '../host-capability-reasons'
 import { VIEW_DRAG_TYPE, VIEW_TYPE_LABEL, sameOpen, type CreatableViewType, type OpenItem } from './types'
@@ -201,17 +202,24 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
   const host = useOptionalEditorHost()
   // Where the host prints no sets, say so on the buttons before anyone presses them.
   const setsUnavailable = host ? drawingSetsUnavailableReason(host.data, host.capabilities) : null
-  const [viewsOpen, setViewsOpen] = useState(true)
-  const [allCollapsed, setAllCollapsed] = useState(false)
-  const [groupControl, setGroupControl] = useState<{ readonly open: boolean; readonly nonce: number }>({ open: true, nonce: 0 })
-  const toggleCollapseAll = useCallback(() => {
-    setAllCollapsed((wasCollapsed) => {
-      const nextOpen = wasCollapsed
-      setViewsOpen(nextOpen)
-      setGroupControl((prev) => ({ open: nextOpen, nonce: prev.nonce + 1 }))
-      return !wasCollapsed
-    })
-  }, [])
+  // A filter temporarily replaces the tree. Keep expansion choices here so clearing
+  // the search or toggling a parent restores the same set of expanded groups.
+  const [query, setQuery] = useState('')
+  const [overrides, setOverrides] = useState<ReadonlyMap<string, boolean>>(new Map())
+  const [bulkOpen, setBulkOpen] = useState<boolean | null>(null)
+  function groupState(id: string, defaultOpen = true) {
+    return {
+      open: overrides.get(id) ?? bulkOpen ?? defaultOpen,
+      onOpenChange: (next: boolean) => setOverrides((prev) => new Map(prev).set(id, next)),
+    }
+  }
+  const viewsState = groupState('views')
+  const sheetsState = groupState('sheets')
+  const allCollapsed = !viewsState.open && !sheetsState.open
+  function toggleCollapseAll() {
+    setBulkOpen(allCollapsed)
+    setOverrides(new Map())
+  }
   const [viewGroupChoice, setViewGroupChoice] = useState<ViewGroupMode | null>(null)
   const [viewSortBy, setViewSortBy] = useState<ViewSortMode>('default')
   const index = useMemo(() => (model ? documentIndex(model) : null), [model])
@@ -345,6 +353,59 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
     return [...buckets.values()].sort((a, b) => a.minSort - b.minSort || a.label.localeCompare(b.label))
   }, [sheets])
 
+  // On large projects, mount just the group headings and the active branch.
+  // The list can grow to hundreds of interactive rows, each with its own menu.
+  const viewGroup = (label: string, items: readonly ViewElement[]) =>
+    groupState(`views:${viewGroupBy}:${label}`, visibleViews.length <= 20 || (open.kind === 'view' && items.some((v) => v.id === open.id)))
+  const sheetGroup = (label: string, items: readonly Sheet[]) =>
+    groupState(`sheets:${label}`, sheets.length <= 20 || (open.kind === 'sheet' && items.some((s) => s.id === open.id)))
+  const terms = query.trim().toLowerCase()
+  const results = useMemo(() => {
+    if (!terms) return null
+    const words = terms.split(/\s+/)
+    function matches(fields: readonly (string | null | undefined)[]) {
+      const text = fields.join(' ').toLowerCase()
+      return words.every((word) => text.includes(word))
+    }
+    return {
+      views: visibleViews.filter((v) => {
+        const props = effectivePropsOf(v)
+        return matches([v.name, viewCategoryHeading(v), props.browserGroup, disciplineDisplayLabel(props.discipline), viewLevelLabel(model, v), viewBoundElementLabel(model, v), sheetNumberOf.get(v.id)])
+      }).sort(sortViews),
+      sheets: sheets.filter((sheet) => matches([sheet.number, sheet.title, sheetGroupLabel(sheet.props?.group, sheet.props?.discipline, sheet.number)])),
+    }
+  }, [terms, visibleViews, sheets, model, effectivePropsOf, sheetNumberOf, sortViews])
+
+  const renderView = (view: ViewElement) => (
+    <ViewRow
+      key={view.id}
+      view={view}
+      levelName={viewLevelLabel(model, view)}
+      boundElementName={viewBoundElementLabel(model, view)}
+      groupedByLevel={!terms && viewGroupBy === 'level'}
+      onSheet={sheetNumberOf.get(view.id) ?? null}
+      staleReason={staleDetailReasons.get(view.id) ?? null}
+      active={open.kind === 'view' && open.id === view.id}
+      canEdit={canEdit}
+      blockedReason={blockedReason}
+      onOpen={() => onOpen({ kind: 'view', id: view.id })}
+      onRequest={onRequest}
+      onRenameView={onRenameView}
+    />
+  )
+  const renderSheet = (sheet: Sheet) => (
+    <SheetRow
+      key={sheet.id}
+      sheet={sheet}
+      viewCount={index?.viewportsBySheet.get(sheet.id)?.length ?? 0}
+      active={open.kind === 'sheet' && open.id === sheet.id}
+      canEdit={canEdit}
+      blockedReason={blockedReason}
+      onOpen={() => onOpen({ kind: 'sheet', id: sheet.id })}
+      onRequest={onRequest}
+    />
+  )
+
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label="Views and sheets" data-testid={headerless ? undefined : 'views-sheets-panel'}>
       {!headerless && (
@@ -354,11 +415,38 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
         </div>
       )}
 
-      <ItemGroup className="gap-0.5">
-        <OpenRow label="3D model" description="Everything, live" testId="open-row-3d" active={sameOpen(open, { kind: 'model', mode: '3d' })} onOpen={() => onOpen({ kind: 'model', mode: '3d' })} />
-        <OpenRow label="Top-down plan" description="All levels, looking down" testId="open-row-plan" active={sameOpen(open, { kind: 'model', mode: 'plan' })} onOpen={() => onOpen({ kind: 'model', mode: 'plan' })} />
-      </ItemGroup>
+      <div className="grid grid-cols-1 gap-1.5 @[245px]:grid-cols-2">
+        <OpenRow icon={Box} label="3D model" description="Everything, live" testId="open-row-3d" active={sameOpen(open, { kind: 'model', mode: '3d' })} onOpen={() => onOpen({ kind: 'model', mode: '3d' })} />
+        <OpenRow icon={Layers} label="Top-down plan" description="All levels, looking down" testId="open-row-plan" active={sameOpen(open, { kind: 'model', mode: 'plan' })} onOpen={() => onOpen({ kind: 'model', mode: 'plan' })} />
+      </div>
 
+      {model && (
+        <div className="sticky top-0 z-10 bg-(--mutiny-surface)">
+          <Search aria-hidden className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground" />
+          <Input
+            type="search"
+            aria-label="Search views and sheets"
+            placeholder="Search views and sheets"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && results && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                e.stopPropagation()
+                const sheet = results.sheets[0]
+                const view = results.views[0]
+                if (sheet) onOpen({ kind: 'sheet', id: sheet.id })
+                else if (view) onOpen({ kind: 'view', id: view.id })
+              } else if (e.key === 'Escape' && query) {
+                e.preventDefault()
+                e.stopPropagation()
+                setQuery('')
+              }
+            }}
+            className="bg-(--mutiny-field) pl-8 text-xs md:text-xs"
+          />
+        </div>
+      )}
       {!model ? (
         <Empty className="border p-3">
           <EmptyHeader>
@@ -366,15 +454,23 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
             <EmptyDescription className="text-xs">{blockedReason}</EmptyDescription>
           </EmptyHeader>
         </Empty>
+      ) : results ? (
+        <div className="flex flex-col gap-0.5">
+          <p role="status" className="px-1 py-1 text-xs text-muted-foreground">
+            {results.views.length + results.sheets.length === 0 ? 'No matching views or sheets' : `${results.views.length} ${results.views.length === 1 ? 'view' : 'views'} · ${results.sheets.length} ${results.sheets.length === 1 ? 'sheet' : 'sheets'}`}
+          </p>
+          {results.sheets.map(renderSheet)}
+          {results.views.map(renderView)}
+        </div>
       ) : (
         <>
-          <Collapsible open={viewsOpen} onOpenChange={setViewsOpen} data-testid="views-section">
+          <Collapsible {...viewsState} data-testid="views-section">
             <div className="flex items-center justify-between gap-1" data-testid="views-browser-controls">
               <CollapsibleTrigger asChild>
-                <Button variant="ghost" size="sm" className="min-w-0 flex-1 justify-start px-1 text-xs font-medium text-muted-foreground" data-testid="views-section-toggle">
-                  {viewsOpen ? <ChevronDown data-icon="inline-start" /> : <ChevronRight data-icon="inline-start" />}
+                <Button variant="ghost" size="sm" className={HEADING_CLASS} data-testid="views-section-toggle">
+                  {viewsState.open ? <ChevronDown data-icon="inline-start" /> : <ChevronRight data-icon="inline-start" />}
                   Views
-                  <span className="ml-1.5 tabular-nums">{visibleViews.length}</span>
+                  <span className="ml-1 text-xs font-normal text-muted-foreground tabular-nums">{visibleViews.length}</span>
                 </Button>
               </CollapsibleTrigger>
               <Tooltip>
@@ -394,9 +490,9 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
               </Tooltip>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="sm" className="h-6 shrink-0 px-1.5 text-[11px] text-muted-foreground" data-testid="views-group-sort-trigger">
-                    <ArrowUpDown className="mr-1 size-3" />
-                    {viewGroupBy === 'type' ? 'By type' : viewGroupBy === 'discipline' ? 'By discipline' : viewGroupBy === 'level' ? 'By level' : 'By sheet'}
+                  <Button variant="ghost" size="sm" className="h-7 shrink-0 px-1.5 text-[11px] text-muted-foreground" aria-label={`Group and sort views, grouped by ${viewGroupBy}`} data-testid="views-group-sort-trigger">
+                    <ArrowUpDown className="size-3.5" />
+                    <span className="hidden @[245px]:inline">{viewGroupBy === 'type' ? 'By type' : viewGroupBy === 'discipline' ? 'By discipline' : viewGroupBy === 'level' ? 'By level' : 'By sheet'}</span>
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-44">
@@ -429,122 +525,52 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
-            <CollapsibleContent className="flex flex-col gap-1 pl-1" data-testid="views-section-content">
+            <CollapsibleContent className="flex flex-col" data-testid="views-section-content">
               {customViewGroups
                 ? customViewGroups.map((g) => (
-                    <Group key={g.label} title={g.label} count={g.items.length} control={groupControl}>
-                      {g.subgroups
+                    <Group key={g.label} title={g.label} count={g.items.length} {...viewGroup(g.label, g.items)}>
+                      {() => g.subgroups
                         ? g.subgroups.map((sg) => (
                             <div key={`${g.label}:${sg.label}`} className="flex flex-col gap-0.5 pt-1 first:pt-0">
-                              <span className="px-2 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                              <span className="px-2 pt-1 text-[11px] font-medium text-muted-foreground">
                                 {sg.label} ({sg.items.length})
                               </span>
-                              {sg.items.map((view) => (
-                                <ViewRow
-                                  key={view.id}
-                                  view={view}
-                                  levelName={viewLevelLabel(model, view)}
-                                  boundElementName={viewBoundElementLabel(model, view)}
-                                  groupedByLevel={viewGroupBy === 'level'}
-                                  onSheet={sheetNumberOf.get(view.id) ?? null}
-                                  staleReason={staleDetailReasons.get(view.id) ?? null}
-                                  active={open.kind === 'view' && open.id === view.id}
-                                  canEdit={canEdit}
-                                  blockedReason={blockedReason}
-                                  onOpen={() => onOpen({ kind: 'view', id: view.id })}
-                                  onRequest={onRequest}
-                                  onRenameView={onRenameView}
-                                />
-                              ))}
+                              {sg.items.map(renderView)}
                             </div>
                           ))
-                        : g.items.map((view) => (
-                            <ViewRow
-                              key={view.id}
-                              view={view}
-                              levelName={viewLevelLabel(model, view)}
-                              boundElementName={viewBoundElementLabel(model, view)}
-                              groupedByLevel={viewGroupBy === 'level'}
-                              onSheet={sheetNumberOf.get(view.id) ?? null}
-                              staleReason={staleDetailReasons.get(view.id) ?? null}
-                              active={open.kind === 'view' && open.id === view.id}
-                              canEdit={canEdit}
-                              blockedReason={blockedReason}
-                              onOpen={() => onOpen({ kind: 'view', id: view.id })}
-                              onRequest={onRequest}
-                              onRenameView={onRenameView}
-                            />
-                          ))}
+                        : g.items.map(renderView)}
                     </Group>
                   ))
                 : GROUPS.map((group) => {
                     const views = visibleViews.filter((v) => v.viewType === group.type).sort(sortViews)
                     if (views.length === 0) return null
                     return (
-                      <Group key={group.type} title={group.title} count={views.length} control={groupControl}>
-                        {views.map((view) => (
-                          <ViewRow
-                            key={view.id}
-                            view={view}
-                            levelName={viewLevelLabel(model, view)}
-                            boundElementName={viewBoundElementLabel(model, view)}
-                            groupedByLevel={false}
-                            onSheet={sheetNumberOf.get(view.id) ?? null}
-                            staleReason={staleDetailReasons.get(view.id) ?? null}
-                            active={open.kind === 'view' && open.id === view.id}
-                            canEdit={canEdit}
-                            blockedReason={blockedReason}
-                            onOpen={() => onOpen({ kind: 'view', id: view.id })}
-                            onRequest={onRequest}
-                            onRenameView={onRenameView}
-                          />
-                        ))}
+                      <Group key={group.type} title={group.title} count={views.length} {...viewGroup(group.type, views)}>
+                        {() => views.map(renderView)}
                       </Group>
                     )
                   })}
             </CollapsibleContent>
           </Collapsible>
-          <Group title="Sheets" count={sheets.length} control={groupControl}>
+          <Group title="Sheets" count={sheets.length} root {...sheetsState}>
             {sheets.length === 0 ? (
               <p className="px-2 py-1 text-xs text-muted-foreground">No sheets yet. Use + to make one, then drag views onto it, or have the agent make the set.</p>
             ) : sheetGroups ? (
-              <div className="flex flex-col gap-0.5 pl-1" data-testid="sheet-groups">
+              <div className="flex flex-col" data-testid="sheet-groups">
                 {sheetGroups.map((g) => (
-                  <Group key={g.label} title={g.label} count={g.items.length} control={groupControl}>
-                    {g.items.map((sheet) => (
-                      <SheetRow
-                        key={sheet.id}
-                        sheet={sheet}
-                        viewCount={index?.viewportsBySheet.get(sheet.id)?.length ?? 0}
-                        active={open.kind === 'sheet' && open.id === sheet.id}
-                        canEdit={canEdit}
-                        blockedReason={blockedReason}
-                        onOpen={() => onOpen({ kind: 'sheet', id: sheet.id })}
-                        onRequest={onRequest}
-                      />
-                    ))}
+                  <Group key={g.label} title={g.label} count={g.items.length} {...sheetGroup(g.label, g.items)}>
+                    {() => g.items.map(renderSheet)}
                   </Group>
                 ))}
               </div>
             ) : (
-              sheets.map((sheet) => (
-                <SheetRow
-                  key={sheet.id}
-                  sheet={sheet}
-                  viewCount={index?.viewportsBySheet.get(sheet.id)?.length ?? 0}
-                  active={open.kind === 'sheet' && open.id === sheet.id}
-                  canEdit={canEdit}
-                  blockedReason={blockedReason}
-                  onOpen={() => onOpen({ kind: 'sheet', id: sheet.id })}
-                  onRequest={onRequest}
-                />
-              ))
+              sheets.map(renderSheet)
             )}
             <div className="px-1 pt-1">
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="flex">
-                    <Button variant="outline" size="sm" className="flex-1" disabled={!canEdit} onClick={() => onRequest({ kind: 'agent_make' })} data-testid="views-agent-make">
+                    <Button variant="outline" size="sm" className="h-auto flex-1 py-1.5 whitespace-normal" disabled={!canEdit} onClick={() => onRequest({ kind: 'agent_make' })} data-testid="views-agent-make">
                       <Sparkles data-icon="inline-start" />
                       Make with the agent…
                     </Button>
@@ -554,7 +580,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
               </Tooltip>
             </div>
             {sheets.length > 0 && (
-              <div className="flex gap-1 px-1 pt-1">
+              <div className="flex flex-wrap gap-1 px-1 pt-1">
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span className="flex flex-1">
@@ -626,50 +652,51 @@ function byLevelThenName(model: ModelState | null) {
     (viewLevelLabel(model, a) ?? '').localeCompare(viewLevelLabel(model, b) ?? '', undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true })
 }
 
-function Group({
-  title,
-  count,
-  control,
-  children,
-}: {
+const HEADING_CLASS = 'h-8 min-w-0 flex-1 justify-start gap-1.5 px-1 text-[13px] font-semibold aria-expanded:bg-transparent aria-expanded:hover:bg-muted'
+const ACTIVE_ROW = 'bg-(--mutiny-accent-subtle) shadow-[inset_2px_0_var(--mutiny-selection)]'
+const ROW_CLASS = 'min-h-8 min-w-0 flex-nowrap gap-0.5 rounded-md border-0 py-0 pl-1.5 pr-0.5 hover:bg-muted'
+const ROW_ACTIONS = 'shrink-0 text-muted-foreground [@media(hover:hover)]:opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 has-aria-expanded:opacity-100'
+
+function Group({ title, count, root = false, open, onOpenChange, children }: {
   title: string
   count: number
-  control?: { readonly open: boolean; readonly nonce: number }
-  children: React.ReactNode
+  root?: boolean
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  children: React.ReactNode | (() => React.ReactNode)
 }) {
-  const [open, setOpen] = useState(true)
-  const controlNonce = control?.nonce ?? 0
-  const controlOpen = control?.open
-  useEffect(() => {
-    if (controlNonce > 0 && controlOpen !== undefined) setOpen(controlOpen)
-  }, [controlNonce, controlOpen])
+  const Icon = open ? FolderOpen : Folder
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
+    <Collapsible open={open} onOpenChange={onOpenChange} className={cn('min-w-0', root && 'border-t pt-1.5')}>
       <CollapsibleTrigger asChild>
-        <Button variant="ghost" size="sm" className="w-full min-w-0 justify-start px-1 text-xs font-medium text-muted-foreground">
-          {open ? <ChevronDown data-icon="inline-start" /> : <ChevronRight data-icon="inline-start" />}
+        <Button variant="ghost" size="sm" className={cn(HEADING_CLASS, 'w-full', !root && 'gap-2 pl-2 text-xs font-medium')}>
+          {open ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+          {!root && <Icon className="size-4 text-muted-foreground" aria-hidden />}
           <span className="min-w-0 truncate">{title}</span>
-          <span className="ml-auto shrink-0 tabular-nums">{count}</span>
+          <span className={cn('shrink-0 text-xs font-normal text-muted-foreground tabular-nums', root ? 'ml-1' : 'ml-auto')}>{count}</span>
         </Button>
       </CollapsibleTrigger>
-      <CollapsibleContent>
-        <ItemGroup className="min-w-0 gap-0.5">{children}</ItemGroup>
+      <CollapsibleContent className={cn('flex min-w-0 flex-col', !root && 'ml-3.5 border-l pl-1')}>
+        {open && (typeof children === 'function' ? children() : children)}
       </CollapsibleContent>
     </Collapsible>
   )
 }
 
-function OpenRow({ label, description, active, onOpen, testId }: { label: string; description: string; active: boolean; onOpen: () => void; testId: string }) {
+function OpenRow({ icon: Icon, label, description, active, onOpen, testId }: { icon: LucideIcon; label: string; description: string; active: boolean; onOpen: () => void; testId: string }) {
   return (
-    <Item asChild size="xs" variant={active ? 'muted' : 'default'}>
-      <Button variant="ghost" className="h-auto min-w-0 justify-start" aria-current={active ? 'page' : undefined} title={`${label} — ${description}`} data-testid={testId} onClick={onOpen}>
-        <ItemContent className="min-w-0">
-          <ItemTitle className="text-xs">{label}</ItemTitle>
-          <ItemDescription className="text-xs">{description}</ItemDescription>
-        </ItemContent>
+    <TooltipHint text={`${label} — ${description}`}>
+      <Button variant="outline" size="sm" className={cn('h-8 min-w-0 gap-1.5 px-1 text-xs', active && 'border-(--mutiny-selection) bg-(--mutiny-accent-subtle) hover:bg-(--mutiny-accent-subtle) dark:border-(--mutiny-selection) dark:bg-(--mutiny-accent-subtle)')} aria-current={active ? 'page' : undefined} data-testid={testId} onClick={onOpen}>
+        <Icon aria-hidden className={cn('size-4', active && 'text-(--mutiny-selection)')} />
+        {label}
       </Button>
-    </Item>
+    </TooltipHint>
   )
+}
+
+const VIEW_ICONS: Record<ViewElement['viewType'], LucideIcon> = {
+  floor_plan: Layers, ceiling_plan: SquareDashed, section: Scissors, elevation: Compass,
+  profile: PenLine, three_d: Box, detail: PenLine, schedule: TableProperties,
 }
 
 function ViewRow({
@@ -699,6 +726,7 @@ function ViewRow({
   onRequest: (request: PanelRequest) => void
   onRenameView?: (view: ViewElement, name: string) => string | null
 }) {
+  const Icon = view.props?.diagram ? Network : VIEW_ICONS[view.viewType] ?? Layers
   const [renaming, setRenaming] = useState(false)
   const [draftName, setDraftName] = useState(view.name)
   const draggable = canEdit && onSheet === null && !renaming
@@ -726,7 +754,7 @@ function ViewRow({
   }
 
   return (
-    <Item size="xs" variant={active ? 'muted' : 'default'} className="min-w-0 flex-nowrap gap-0.5 py-0.5 pl-1.5 pr-0.5" data-testid={`view-row-${view.id}`}>
+    <Item size="xs" className={cn(ROW_CLASS, active && ACTIVE_ROW)} data-testid={`view-row-${view.id}`}>
       {renaming ? (
         <Input
           value={draftName}
@@ -754,9 +782,8 @@ function ViewRow({
             <Button
               variant="ghost"
               size="sm"
-              className="min-w-0 flex-1 justify-start gap-1 overflow-hidden px-1 font-normal"
+              className="h-8 min-w-0 flex-1 justify-start gap-1.5 overflow-hidden px-1 text-xs font-normal hover:bg-transparent"
               aria-current={active ? 'page' : undefined}
-              title={view.name}
               onClick={onOpen}
               draggable={draggable}
               onDragStart={(e) => {
@@ -764,6 +791,7 @@ function ViewRow({
                 e.dataTransfer.effectAllowed = 'copy'
               }}
             >
+              <Icon className="size-3.5 text-muted-foreground" aria-hidden />
               <span className="min-w-0 flex-1 truncate text-left">{view.name}</span>
               {boundElementSuffix && (
                 <span className="min-w-0 max-w-[35%] shrink truncate text-[11px] text-muted-foreground" data-testid={`view-bound-element-${view.id}`}>
@@ -801,11 +829,11 @@ function ViewRow({
         </Tooltip>
       )}
       {onSheet && (
-        <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px]">
+        <Badge variant="outline" className="shrink-0 border-0 px-0.5 py-0 text-[10px] text-muted-foreground">
           {onSheet}
         </Badge>
       )}
-      <ItemActions className="shrink-0">
+      <ItemActions className={ROW_ACTIONS}>
         <RowMenu
           label={`Actions for view ${view.name}`}
           canEdit={canEdit}
@@ -840,22 +868,25 @@ function SheetRow({
 }) {
   const fullName = sheet.title ? `${sheet.number} — ${sheet.title}` : sheet.number
   return (
-    <Item size="xs" variant={active ? 'muted' : 'default'} className="min-w-0 flex-nowrap gap-0.5 py-0.5 pl-1.5 pr-0.5" data-testid={`sheet-row-${sheet.number}`}>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="min-w-0 flex-1 justify-start gap-1.5 overflow-hidden px-1 font-normal"
-        aria-current={active ? 'page' : undefined}
-        title={fullName}
-        onClick={onOpen}
-      >
-        <span className="shrink-0 font-medium">{sheet.number}</span>
-        <span className="min-w-0 flex-1 truncate text-left text-muted-foreground">{sheet.title}</span>
-      </Button>
-      <span className="shrink-0 px-0.5 text-[10px] text-muted-foreground tabular-nums" aria-label={`${viewCount} views placed`} title={`${viewCount} ${viewCount === 1 ? 'view' : 'views'} placed`}>
-        {viewCount}
-      </span>
-      <ItemActions className="shrink-0">
+    <Item size="xs" className={cn(ROW_CLASS, active && ACTIVE_ROW)} data-testid={`sheet-row-${sheet.number}`}>
+      <TooltipHint text={fullName}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 min-w-0 flex-1 justify-start gap-1.5 overflow-hidden px-1 text-xs font-normal hover:bg-transparent"
+          aria-current={active ? 'page' : undefined}
+          onClick={onOpen}
+        >
+          <span className="shrink-0 font-medium">{sheet.number}</span>
+          <span className="min-w-0 flex-1 truncate text-left text-muted-foreground">{sheet.title}</span>
+        </Button>
+      </TooltipHint>
+      <TooltipHint text={`${viewCount} ${viewCount === 1 ? 'view' : 'views'} placed`}>
+        <span className="shrink-0 px-0.5 text-[10px] text-muted-foreground tabular-nums" aria-label={`${viewCount} views placed`}>
+          {viewCount}
+        </span>
+      </TooltipHint>
+      <ItemActions className={ROW_ACTIONS}>
         <SheetRowMenu sheet={sheet} canEdit={canEdit} blockedReason={blockedReason} onRequest={onRequest} />
       </ItemActions>
     </Item>

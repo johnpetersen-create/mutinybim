@@ -1,3 +1,4 @@
+import { roundBore } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
@@ -6,6 +7,7 @@ import {
   LOCKABLE_CATEGORIES,
   MATERIAL_ID_KEY,
   MATERIAL_LAYER_SET_KEY,
+  OPENING_SHAPE_KEY,
   OPENING_SILL_KEY,
   PARTS_PACK_VALUES_FEATURE,
   SPACES_PARAMETER_RATES_FEATURE,
@@ -88,7 +90,7 @@ import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
-import { ScriptReadError } from "./slice";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
@@ -116,6 +118,15 @@ type ElementSize = NonNullable<CreateElements["size"]>;
 type Values = NonNullable<CreateElements["values"]>;
 
 /** A plan point, as lengths. */
+export interface FloorOpeningSpec {
+  readonly floor: string;
+  readonly center: PlanPoint;
+  readonly diameter?: Measure;
+  readonly width?: Measure;
+  readonly depth?: Measure;
+}
+const FLOOR_CUT_KEYS = knownOptionKeys<FloorOpeningSpec>({ floor: true, center: true, diameter: true, width: true, depth: true });
+
 export interface PlanPoint {
   readonly x: Measure;
   readonly y: Measure;
@@ -734,7 +745,7 @@ const SPACE_IN_WALLS_OPTIONS = knownOptionKeys<SpaceInWallsSpec>({ level: true, 
 const CHAIN_OPTIONS = knownOptionKeys<ChainSpec>({ level: true, points: true, closed: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true });
 const WALL_OPTIONS = knownOptionKeys<WallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true });
 const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
-  level: true, from: true, to: true, width: true, topLevel: true, risers: true,
+  level: true, from: true, to: true, width: true, topLevel: true, arrivalSlabId: true, risers: true,
   flightRisers: true, flight1Risers: true, form: true, turn: true,
   landingDepth: true, wellGap: true, material: true, id: true,
 });
@@ -749,10 +760,28 @@ const WINDOW_OPTIONS = knownOptionKeys<WindowSpec>({
   typeId: true, mark: true, material: true, frameDepth: true, external: true,
   values: true, id: true, partitioning: true,
 });
+export interface WallOpeningSpec extends OpeningSpec {
+  /** Round through-bore. Give this instead of width and height. Sill is the bottom tangent. */
+  readonly diameter?: Measure;
+}
+const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({
+  diameter: true,
+  wall: true, along: true, width: true, height: true, sill: true, side: true,
+  typeId: true, mark: true, material: true, frameDepth: true, external: true,
+  values: true, id: true,
+});
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   level: true, type: true, at: true, height: true, rotationDeg: true, mark: true,
   values: true, onSlab: true, onWall: true, zone: true, id: true,
 });
+
+function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T) {
+  const slice = sliceOf(ctx);
+  if (slabId !== null && slice && !sliceHoldsAll(slice, "slab") && !ctx.model.find(slabId)) {
+    throw new ScriptReadError(`The arrival slab ${slabId} is outside this read or missing. Add its id to reads.ids or "slab" to reads.kinds.`);
+  }
+  return { "architecture.arrival_slab": slabId };
+}
 
 export const building = {
   /** Sets the model's display unit system (`"imperial"` or `"metric"`). No-op when the model already uses `unitSystem`; otherwise emits `set_model_unit_system`. */
@@ -917,6 +946,28 @@ export const building = {
     const { from, to, ...rest } = spec;
     return chain(ctx, "wall", { ...rest, points: [from, to] }).element(1);
   },
+  /** Append a through-hole to a slab, preserving all previous voids and its identity. */
+  floorOpening(ctx: ScriptContext, spec: FloorOpeningSpec): string {
+    assertKnownOptions(spec, FLOOR_CUT_KEYS, "floorOpening");
+    const floor = ctx.model.get(spec.floor);
+    if (floor.kind !== "slab" || floor.placement?.kind !== "area") throw new Error("Expected a floor slab.");
+    const { x, y } = planMm(spec.center, "Opening center");
+    const positive = (value: Measure, label: string) => {
+      const n = mm(value, label);
+      if (!Number.isFinite(n) || n <= 0) throw new Error(label + " must be positive.");
+      return n / 2;
+    };
+    let ring: { x: number; y: number }[];
+    if (spec.diameter !== undefined && spec.width === undefined && spec.depth === undefined) {
+      ring = roundBore({ x, y }, mm(spec.diameter, "Diameter"));
+    } else if (spec.diameter === undefined && spec.width !== undefined && spec.depth !== undefined) {
+      const a = positive(spec.width, "Width"), b = positive(spec.depth, "Depth");
+      ring = [{ x: x-a, y: y-b }, { x: x+a, y: y-b }, { x: x+a, y: y+b }, { x: x-a, y: y+b }];
+    } else throw new Error("Specify diameter or both width and depth.");
+    ctx.edit({ type: "set_element_placement", elementId: floor.id,
+      placement: { ...floor.placement, holes: [...(floor.placement.holes ?? []), ring] } });
+    return floor.id;
+  },
   /** A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, and live-load `occupancy`); returns its id. */
   floor(
     ctx: ScriptContext,
@@ -996,7 +1047,7 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
-  /** A stair (`architecture.stair`) climbing from `from` to `to` — supports straight runs, 90° L-shape, and 180° U-shape switchbacks with landings (including unequal two-flight splits via `flightRisers: [r1, r2]` or `flight1Risers`); returns its id. */
+  /** A stair (`architecture.stair`) rising to `topLevel` or the next level. For L/U stairs `to` sets the first flight's direction. Use `arrivalSlabId` to check the actual exit against a floor. Returns the stair id. */
   stair(
     ctx: ScriptContext,
     spec: {
@@ -1005,6 +1056,8 @@ export const building = {
       readonly to: PlanPoint;
       readonly width?: Measure;
       readonly topLevel?: string;
+      /** Expect the last flight to meet the top of this native slab. Does not adjust the stair or the slab. */
+      readonly arrivalSlabId?: string;
       readonly risers?: number;
       /** Explicit two-flight riser split `[flight1, flight2]` (e.g. `[14, 9]`); sets total risers and Flight 1 risers together. */
       readonly flightRisers?: readonly [number, number];
@@ -1039,9 +1092,10 @@ export const building = {
       flight1Risers = r1;
     }
     const mergedValues =
-      spec.topLevel || totalRisers !== undefined || flight1Risers !== undefined || spec.form || spec.turn || landingDepthMm !== undefined || wellGapMm !== undefined || spec.material
+      spec.topLevel || spec.arrivalSlabId !== undefined || totalRisers !== undefined || flight1Risers !== undefined || spec.form || spec.turn || landingDepthMm !== undefined || wellGapMm !== undefined || spec.material
         ? {
             ...(spec.topLevel ? { "architecture.top_level": levelOf(ctx, spec.topLevel) } : {}),
+            ...(spec.arrivalSlabId !== undefined ? arrivalSlabValue(ctx, spec.arrivalSlabId) : {}),
             ...(totalRisers !== undefined ? { "architecture.risers": totalRisers } : {}),
             ...(flight1Risers !== undefined ? { "architecture.flight1_risers": flight1Risers } : {}),
             ...(spec.form ? { "architecture.stair_form": spec.form.toLowerCase() } : {}),
@@ -1062,6 +1116,12 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /** Set or change the native slab expected at a stair's upper exit. Pass null to clear the expectation. */
+  setStairArrival(ctx: ScriptContext, stairId: string, slabId: string | null): void {
+    const kind: string = ctx.model.get(stairId).kind;
+    if (kind !== "architecture.stair") throw new Error(`${stairId} is not a native stair.`);
+    ctx.edit({ type: "set_element_values", elementIds: [stairId], values: arrivalSlabValue(ctx, slabId) });
   },
   /** A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight segment (`from` → `to`) or continuous polyline (`points`); defaults to 42" IBC commercial height; returns its id. */
   railing(
@@ -1426,7 +1486,7 @@ export const building = {
           ? (pickVal("thicknessMm", "thickness_mm", "architecture.thickness_mm", "wall.thickness", "slab.thickness", "roof.thickness").value as number)
           : undefined);
 
-      const isGlazedOpening = el.kind === "opening" && el.openingType !== "door";
+      const isGlazedOpening = el.kind === "opening" && el.openingType !== "door" && el.openingType !== "opening";
       const incompleteFields: string[] = [];
       if (uValue.needsUpgrade) incompleteFields.push("uValue (legacy text — upgrade to numeric SI)");
       if (rValue.needsUpgrade) incompleteFields.push("rValue (legacy text — upgrade to numeric SI)");
@@ -1584,6 +1644,20 @@ export const building = {
       }
     }
     ctx.edit({ type: "set_element_values", elementIds: [doorId], values: patch });
+  },
+  /**
+   * A plain opening in a wall that nothing fills: a sleeve or framed hole a pipe or duct is meant to pass through.
+   * A straight run through it is listed as a penetration, not a clash. Give `diameter` or both `width` and `height`, plus `sill`; returns its id.
+   */
+  wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string {
+    assertKnownOptions(spec, WALL_OPENING_OPTIONS, "wallOpening");
+    if (spec.diameter !== undefined) {
+      if (spec.width !== undefined || spec.height !== undefined || !(mm(spec.diameter, "Diameter") > 0))
+        throw new Error("Specify a positive diameter alone or both width and height.");
+      return opening(ctx, "opening", { ...spec, width: spec.diameter, height: spec.diameter }, { [OPENING_SHAPE_KEY]: "round" });
+    }
+    if (spec.width === undefined || spec.height === undefined) throw new Error("A wall opening needs a width and a height.");
+    return opening(ctx, "opening", spec);
   },
   /** A window in a wall with optional sill height, partitioning, frame depth, and external flag; returns its id. */
   window(ctx: ScriptContext, spec: WindowSpec): string {

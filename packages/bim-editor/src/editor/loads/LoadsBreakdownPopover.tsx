@@ -1,13 +1,12 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { ListTree, MousePointerClick } from 'lucide-react'
+import { ChartNoAxesColumn, ListTree, MousePointerClick } from 'lucide-react'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../../ui/item'
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '../../ui/popover'
-import { ScrollArea } from '../../ui/scroll-area'
 import { Separator } from '../../ui/separator'
 import type { ElementId } from '@permitzip/bim-kernel'
 import type { LoadsBreakdown } from './loads-breakdown'
@@ -41,16 +40,18 @@ export function LoadsBreakdownPopover({ chip, breakdown, onSelect, onOpenList, o
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="secondary" size="sm" className="hidden h-6 rounded-full px-2.5 text-xs lg:inline-flex" title="Loads by trade and status, estimates beside the devices so far, and loads that need attention" data-testid="building-model-loads-progress">
-          {chip}
+        <Button variant="ghost" size="sm" className="gap-1.5 px-1.5 text-xs text-(--mutiny-muted)" title={chip} aria-label={`Loads: ${chip}`} data-testid="building-model-loads-progress">
+          <ChartNoAxesColumn className="size-4" />
+          <span className="hidden xl:inline">Loads</span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[26rem] p-0" data-testid="loads-breakdown">
+      <PopoverContent align="end" sideOffset={6} collisionPadding={12} className="max-h-[var(--radix-popover-content-available-height)] w-[min(26rem,92vw)] overflow-hidden p-0" data-testid="loads-breakdown">
         <PopoverHeader className="px-3 pt-3">
           <PopoverTitle>Loads</PopoverTitle>
+          <PopoverDescription>{chip}</PopoverDescription>
           <PopoverDescription>{data ? `${data.total} load${data.total === 1 ? '' : 's'} in this model${data.counted ? `. ${data.counted}` : ''}` : 'Reading the loads…'}</PopoverDescription>
         </PopoverHeader>
-        <ScrollArea className="max-h-[60vh]">
+        <div className="min-h-0 max-h-[min(60vh,480px)] overflow-y-auto overscroll-contain">
           <div className="flex flex-col gap-3 p-3">
             {data && data.total === 0 ? (
               <Empty>
@@ -138,7 +139,7 @@ export function LoadsBreakdownPopover({ chip, breakdown, onSelect, onOpenList, o
               </section>
             ) : null}
           </div>
-        </ScrollArea>
+        </div>
         <Separator />
         <div className="flex items-center justify-between gap-2 p-2">
           <span className="text-xs text-muted-foreground">{openListBlocked ? `Loads list: ${openListBlocked}` : 'Every load row, with its values and status'}</span>

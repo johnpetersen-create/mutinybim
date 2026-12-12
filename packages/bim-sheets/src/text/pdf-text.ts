@@ -1,6 +1,7 @@
 import fontkit from "@pdf-lib/fontkit";
 import { degrees, rgb, type PDFDocument, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
 import { boxToPaper, textBlockMaskRect, type NoteFace, type TextBlock } from "@permitzip/bim-kernel";
+import { parsePdfColor, pdfSubsetTag } from "../pdf-primitives";
 import { loadVerifiedFace, type NoteFontSource } from "./fonts";
 
 /**
@@ -15,22 +16,34 @@ const MM_TO_PT = 72 / 25.4;
 const NO_SHAPING = { liga: false, clig: false, dlig: false, calt: false, rlig: false, kern: false } as const;
 
 function color(hex: string | null): RGB {
-  if (!hex) return rgb(0, 0, 0);
-  const v = Number.parseInt(hex.slice(1), 16);
-  return rgb(((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255);
+  return parsePdfColor(hex);
 }
 
 export async function drawTextBlocks(doc: PDFDocument, page: PDFPage, blocks: readonly TextBlock[], source: NoteFontSource): Promise<void> {
   if (blocks.length === 0) return;
   doc.registerFontkit(fontkit);
   const height = page.getHeight();
+  const charsByFace = new Map<NoteFace, Set<string>>();
+  for (const block of blocks) {
+    for (const line of block.layout.lines) {
+      for (const piece of line.pieces) {
+        if (piece.text.trim().length === 0) continue;
+        let set = charsByFace.get(piece.face);
+        if (!set) { set = new Set(); charsByFace.set(piece.face, set); }
+        for (const ch of piece.text) set.add(ch);
+      }
+    }
+  }
   const fonts = new Map<NoteFace, PDFFont>();
   const fontFor = async (face: NoteFace): Promise<PDFFont> => {
     const have = fonts.get(face);
     if (have) return have;
     const bytes = await loadVerifiedFace(source, face);
-    // A fixed name keeps the bytes deterministic for one snapshot (pdf-lib otherwise adds a random suffix).
-    const font = await doc.embedFont(bytes, { subset: true, customName: `MutinyBIMNotes-${face}`, features: NO_SHAPING });
+    // Deterministic 6-letter ISO 32000-1 §9.6.4 subset tag keeps single-sheet bytes
+    // reproducible while preventing BaseFont collisions across merged drawing-set pages.
+    const glyphSig = [...(charsByFace.get(face) ?? [])].sort().join("");
+    const tag = pdfSubsetTag(`${face}\0${glyphSig}`);
+    const font = await doc.embedFont(bytes, { subset: true, customName: `${tag}+MutinyBIMNotes-${face}`, features: NO_SHAPING });
     fonts.set(face, font);
     return font;
   };

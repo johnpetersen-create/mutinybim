@@ -24,6 +24,10 @@ export const partModelCommandSchemas = [
     type: z.literal("save_part_types"),
     /** What the save does, in words, for the approval card and history. */
     label: z.string().trim().min(1).max(160).optional(),
+    /** When updating an existing part type, keep existing `instanceParams` omitted by the replacement definition. */
+    preserveInstanceParams: z.boolean().optional(),
+    /** Explicitly allow dropping existing `instanceParams` even when placed part instances store values for them. */
+    allowDropInstanceParams: z.boolean().optional(),
     types: z
       .array(z.object({ typeId: z.string().min(1).max(200), definition: partTypeDefinitionSchema }))
       .min(1)
@@ -45,6 +49,20 @@ function placedParts(model: ModelState, typeIds: ReadonlySet<string>): PartInsta
   return out;
 }
 
+function mergePreservedInstanceParams(
+  existing: PartTypeDefinition,
+  replacement: PartTypeDefinition,
+): PartTypeDefinition {
+  if (existing.instanceParams.length === 0) return replacement;
+  const declared = new Set([
+    ...replacement.typeParams.map((p) => p.name),
+    ...replacement.instanceParams.map((p) => p.name),
+  ]);
+  const kept = existing.instanceParams.filter((p) => !declared.has(p.name));
+  if (kept.length === 0) return replacement;
+  return { ...replacement, instanceParams: [...replacement.instanceParams, ...kept] };
+}
+
 function savePartTypes(model: ModelState, command: PartModelCommand): ExecuteResult {
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -52,18 +70,22 @@ function savePartTypes(model: ModelState, command: PartModelCommand): ExecuteRes
   const seen = new Set<string>();
   const replaced = new Map<string, { before: PartTypeDefinition; after: PartTypeDefinition }>();
   let created = 0;
-  for (const { typeId, definition } of command.types) {
+  for (const { typeId, definition: rawDefinition } of command.types) {
     const id = asElementId(typeId);
     if (seen.has(typeId)) refuse("invalid_value", `${typeId} is listed twice in this save`, [id]);
     seen.add(typeId);
+    const existing = reader.find(id);
+    const existingType = existing ? requireKind(existing, "part_type") : null;
+    const definition =
+      existingType && command.preserveInstanceParams === true
+        ? mergePreservedInstanceParams(existingType.definition, rawDefinition)
+        : rawDefinition;
     const first = partTypeIssues(definition, unitSystemOf(model))[0];
     if (first) refuse("invalid_value", `${definition.typeName}: ${first.message}`, [id]);
-    const existing = reader.find(id);
-    if (existing) {
-      const type = requireKind(existing, "part_type");
-      if (canonicalJson(type.definition) === canonicalJson(definition)) continue;
-      replaced.set(typeId, { before: type.definition, after: definition });
-      working[id] = { ...type, definition };
+    if (existingType) {
+      if (canonicalJson(existingType.definition) === canonicalJson(definition)) continue;
+      replaced.set(typeId, { before: existingType.definition, after: definition });
+      working[id] = { ...existingType, definition };
     } else {
       const type: PartTypeElement = { id, kind: "part_type", version: 0, authoredRev: {}, partition: GLOBAL_PARTITION, definition };
       working[id] = type;
@@ -74,12 +96,37 @@ function savePartTypes(model: ModelState, command: PartModelCommand): ExecuteRes
   if (touched.length === 0) refuse("invalid_value", "Nothing to change: the project library already has these types exactly");
   let affected = 0;
   if (replaced.size > 0) {
+    const droppedByType = new Map<string, { readonly names: Set<string>; readonly partIds: ElementId[] }>();
     for (const part of placedParts(model, new Set(replaced.keys()))) {
       reader.get(part.id);
       affected++;
       const change = replaced.get(part.typeId);
       const why = change ? strandedPartRun(part, change.before, change.after) : null;
       if (why) refuse("has_dependents", `Nothing saved: ${why.reason}. Disconnect the run or keep that connector where it is.`, [part.id, asElementId(part.typeId)]);
+      if (change && command.allowDropInstanceParams !== true && change.before.instanceParams.length > 0) {
+        const afterNames = new Set(change.after.instanceParams.map((p) => p.name));
+        const droppedOnPart = change.before.instanceParams
+          .map((p) => p.name)
+          .filter((name) => !afterNames.has(name) && Object.prototype.hasOwnProperty.call(part.values, name) && part.values[name] !== undefined);
+        if (droppedOnPart.length > 0) {
+          let entry = droppedByType.get(part.typeId);
+          if (!entry) {
+            entry = { names: new Set<string>(), partIds: [] };
+            droppedByType.set(part.typeId, entry);
+          }
+          for (const name of droppedOnPart) entry.names.add(name);
+          entry.partIds.push(part.id);
+        }
+      }
+    }
+    for (const [typeId, { names, partIds }] of droppedByType) {
+      const sorted = [...names].sort();
+      const n = partIds.length;
+      refuse(
+        "has_dependents",
+        `Nothing saved: updating ${typeId} drops instance parameter${sorted.length === 1 ? "" : "s"} ${sorted.join(", ")} stored on ${n} placed part${n === 1 ? "" : "s"}. Pass preserveInstanceParams: true to keep them, copy them onto the builder, or pass allowDropInstanceParams: true to drop them.`,
+        [asElementId(typeId), ...partIds],
+      );
     }
   }
   const summary = [

@@ -150,7 +150,7 @@ describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
     expect(capturedFull?.summary.counts.zones).toBeGreaterThanOrEqual(1);
     expect(capturedFull?.summary.counts.surfaces).toBeGreaterThanOrEqual(4);
     expect(capturedFull?.summary.counts.fenestrations).toBeGreaterThanOrEqual(1);
-    expect(capturedFull?.buildingNorthAxisDeg).toBe(30);
+    expect(capturedFull?.buildingNorthAxisDeg).toBe(330);
     expect(Object.keys(capturedFull?.surfaceThermalAssemblies ?? {}).length).toBeGreaterThanOrEqual(4);
 
     expect(capturedCompact?.epJson).toBeUndefined();

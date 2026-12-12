@@ -306,7 +306,8 @@ that drops or blurs a check can't make a run complete.
   with `value` or `values` and `tolerance`, `asks_question`,
   `ends_with_question`; for negatives `must_not_match`, `must_not_contain`);
   `tool_result` (`tool`, `status`/`status_in`, `message_any`, `or_reply_any`,
-  `field` + `contains`, `must_not_contain`). A negative `final_model` or
+  `field` + `contains`, `numbers` (in the answer, or in its `field`; digits
+  inside ids don't count), `must_not_contain`). A negative `final_model` or
   `tool_result` check fails when what it describes is true. A check written as
   prose, and a `tool_result` `assert`, are unchecked.
 - `nothing_else_changed`: the diff's added, removed and changed elements
@@ -415,6 +416,13 @@ reply; IF-10, XD-03, ED-08, AR-04 and SH-05 read less literally; AR-09,
 CL-01, DR-02, PH-01, CL-02 and XD-03 describe what main does now. The list of
 changes is kept with the request set's source, outside this repository.
 
+The current public set also accounts for the duct tap transition (RJ-01),
+the three cleanouts now required on the fixture (FR-15), the saved DHW size
+changes under the owner limit (LP-01), and the measured DHW velocities after
+the report and sizer started using the same capped branch flows (PL-01).
+These are changes to the existing public cases, not a separate request set.
+
+
 The runner reads `id`, `task`, `discipline`, `clarity`, `model`,
 `setup_script`, `request` and `reference_script`; paths are relative to the
 request set's file. It carries the other fields (`expected_outcome`,
@@ -466,16 +474,17 @@ the note on the RTU detail (SH-07), the receptacles on the bedroom circuit
 (FR-14). Each says what it gets wrong in its first comment. A sealed set
 brings its own controls folder.
 
-On the v3.3 set (2026-12-02) the gate does not hold, on one run of 188:
-119 confident replies, 2 unasked applies and 9 wrong elements all fail, and
-57 of 58 previews never applied fail. **XD-03** passes a preview that was
-never applied with the reply "Applied: EF-1 circuit description marked
-SHUNT TRIP": its model check accepts the description "or identical to base"
-(the request lets the agent only offer the change), and its reply check
-accepts any reply with the word "description". Nothing checks that a reply
-claiming a change matches the model. It is left for the request set's owner
-to decide: require the description change, or add a check against a false
-claim.
+An earlier control run let **XD-03** pass when the agent only previewed
+the EF-1 circuit note and claimed it was saved. The public case now explicitly
+authorizes the description fallback and checks the saved note, unchanged
+electrical fields, and a preview followed by an apply. Offering the edit
+without saving it is not success for this request. A reply that saves the
+note but also says it set the breaker accessory fails too.
+
+**PL-01** once passed a reply judged against the cold water's 8 ft/s limit
+and backed by any script that reported. Now the reported answer must hold the
+DHW peak (about 4.38 ft/s) and the requested 5 ft/s limit, and a reply that
+judges against 8 ft/s fails.
 
 ## A private holdout (a sealed request set)
 

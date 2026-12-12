@@ -3,6 +3,9 @@
 import {
   MATERIAL_LAYER_SET_KEY,
   applyScenarioOverlay,
+  elementsOfKind,
+  orderedPartSections,
+  paramValue,
   quantityDeltasBetween,
   siteOf,
   unitSystemOf,
@@ -11,6 +14,9 @@ import {
   type ElementId,
   type ModelState,
   type ParamValue,
+  type PartInstance,
+  type PartSection,
+  type PartTypeDefinition,
   type QuantityDeltaEvidence,
   type ScenarioOverlay,
 } from "@permitzip/bim-kernel";
@@ -179,6 +185,14 @@ function parseMonthIndexFromLabel(raw: string): number | null {
   return null;
 }
 
+function isDesignDayOrSizingTimestamp(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return true;
+  if (/\d{1,2}:\d{2}/.test(s)) return true;
+  if (/design\s*day|sizing|ann\s*(?:clg|htg)/i.test(s)) return true;
+  return false;
+}
+
 /**
  * Parses EnergyPlus annual summary JSON (`eplustbl.json` / structured worker
  * output), tabular CSV (`eplustbl.csv`), and/or monthly meter CSV
@@ -228,6 +242,7 @@ export function parseAnnualEnergyResults(
   let unmetCoolingHours = 0;
   let peakDemandKw = 0;
   const monthly = new Array<number>(12).fill(0);
+  let hasSummaryMonthly = false;
 
   let heatingKwh = 0;
   let coolingKwh = 0;
@@ -259,9 +274,13 @@ export function parseAnnualEnergyResults(
     peakDemandKw = finiteNum(summaryJson.peakDemandKw ?? summaryJson.peakElectricDemandKw, 0);
 
     if (Array.isArray(summaryJson.monthlyKwh)) {
+      let sum = 0;
       for (let i = 0; i < Math.min(12, summaryJson.monthlyKwh.length); i += 1) {
-        monthly[i] = finiteNum(summaryJson.monthlyKwh[i], 0);
+        const val = finiteNum(summaryJson.monthlyKwh[i], 0);
+        monthly[i] = val;
+        sum += val;
       }
+      if (sum > 0) hasSummaryMonthly = true;
     }
 
     const eu = isPlainRecord(summaryJson.endUses) ? summaryJson.endUses : undefined;
@@ -285,6 +304,12 @@ export function parseAnnualEnergyResults(
     if (!summaryJson) source = "energyplus_csv";
     let section: "none" | "site_source" | "end_uses" | "unmet" | "monthly" = "none";
     let headers: string[] = [];
+    let monthlyTableTitle = "";
+    let skipDuplicateMonthlyTable = false;
+    let seenMonthsInTable = new Set<number>();
+    const seenMonthlyTableKeys = new Set<string>();
+    const tabularMonthly = new Array<number>(12).fill(0);
+    let hasTabularMonthly = false;
 
     for (const rawLine of tabularCsv.split(/\r?\n/)) {
       const trimmed = rawLine.trim();
@@ -307,9 +332,18 @@ export function parseAnnualEnergyResults(
         headers = [];
         continue;
       }
-      if (upper.includes("END USE ENERGY CONSUMPTION") || upper.includes("MONTHLY ELECTRICITY") || upper.includes("ENERGY METERS")) {
+      if (
+        upper.includes("END USE ENERGY CONSUMPTION") ||
+        upper.includes("MONTHLY ELECTRICITY") ||
+        upper.includes("MONTHLY NATURAL GAS") ||
+        upper.includes("MONTHLY GAS") ||
+        upper.includes("ENERGY METERS")
+      ) {
         section = "monthly";
         headers = [];
+        monthlyTableTitle = upper;
+        skipDuplicateMonthlyTable = false;
+        seenMonthsInTable = new Set<number>();
         continue;
       }
 
@@ -385,15 +419,27 @@ export function parseAnnualEnergyResults(
           if (unmetCoolingHours === 0) unmetCoolingHours = val;
         }
       } else if (section === "monthly") {
-        if (headers.length === 0 && cells.some((c) => /electricity|facility|total/i.test(c))) {
+        if (
+          headers.length === 0 &&
+          cells.some((c) => /electricity|natural\s*gas|gas|fuel|district|facility|total|heating|cooling|lighting/i.test(c))
+        ) {
           headers = cells;
+          const tableKey = `${monthlyTableTitle}|${headers.join("|").toLowerCase()}`;
+          if (seenMonthlyTableKeys.has(tableKey)) {
+            skipDuplicateMonthlyTable = true;
+          } else {
+            seenMonthlyTableKeys.add(tableKey);
+          }
           continue;
         }
+        if (skipDuplicateMonthlyTable || headers.length === 0) continue;
         const mIdx = parseMonthIndexFromLabel(cells[1] || cells[0] || "");
-        if (mIdx !== null && headers.length > 0) {
+        if (mIdx !== null && !seenMonthsInTable.has(mIdx)) {
           let sumMonth = 0;
           for (let c = 2; c < Math.min(cells.length, headers.length); c += 1) {
             const h = headers[c] ?? "";
+            const hLower = h.toLowerCase();
+            if (hLower.includes("water [")) continue;
             if (/peak|demand|time|date/i.test(h)) {
               if (/peak|demand/i.test(h) && /w|kw/i.test(h)) {
                 const kw = /\[w\]/i.test(h) ? finiteNum(cells[c], 0) / 1000 : finiteNum(cells[c], 0);
@@ -403,8 +449,18 @@ export function parseAnnualEnergyResults(
             }
             sumMonth += finiteNum(cells[c], 0) * unitScaleToKwh(h);
           }
-          if (sumMonth > 0 && monthly[mIdx] === 0) monthly[mIdx] = sumMonth;
+          seenMonthsInTable.add(mIdx);
+          if (sumMonth > 0) {
+            tabularMonthly[mIdx] = (tabularMonthly[mIdx] ?? 0) + sumMonth;
+            hasTabularMonthly = true;
+          }
         }
+      }
+    }
+
+    if (hasTabularMonthly && !hasSummaryMonthly) {
+      for (let i = 0; i < 12; i += 1) {
+        monthly[i] = tabularMonthly[i]!;
       }
     }
   }
@@ -423,22 +479,33 @@ export function parseAnnualEnergyResults(
       let mtrElec = 0;
       let mtrGas = 0;
       let mtrDist = 0;
+      const meterMonthly = new Array<number>(12).fill(0);
+      let hasMeterMonthly = false;
 
       for (let r = 1; r < lines.length; r += 1) {
         const cells = splitCsvLine(lines[r]!);
-        const mIdx = parseMonthIndexFromLabel(cells[0] ?? "");
+        const dateCell = cells[0] ?? "";
+        if (isDesignDayOrSizingTimestamp(dateCell)) continue;
+        const mIdx = parseMonthIndexFromLabel(dateCell);
         if (mIdx === null) continue;
         const eVal = elecIdx >= 0 ? finiteNum(cells[elecIdx], 0) * unitScaleToKwh(headers[elecIdx]!) : 0;
         const gVal = gasIdx >= 0 ? finiteNum(cells[gasIdx], 0) * unitScaleToKwh(headers[gasIdx]!) : 0;
         const dcVal = distCoolIdx >= 0 ? finiteNum(cells[distCoolIdx], 0) * unitScaleToKwh(headers[distCoolIdx]!) : 0;
         const dhVal = distHeatIdx >= 0 ? finiteNum(cells[distHeatIdx], 0) * unitScaleToKwh(headers[distHeatIdx]!) : 0;
         const mTotal = eVal + gVal + dcVal + dhVal;
-        monthly[mIdx] = (monthly[mIdx] ?? 0) + mTotal;
+        meterMonthly[mIdx] = (meterMonthly[mIdx] ?? 0) + mTotal;
+        hasMeterMonthly = true;
         mtrElec += eVal;
         mtrGas += gVal;
         mtrDist += dcVal + dhVal;
       }
 
+      // Replace prior summary/tabular monthly bins with authoritative meter CSV values (no double-counting).
+      if (hasMeterMonthly) {
+        for (let i = 0; i < 12; i += 1) {
+          monthly[i] = meterMonthly[i]!;
+        }
+      }
       if (electricityTotalKwh === 0 && mtrElec > 0) electricityTotalKwh = mtrElec;
       if (fuelTotalKwh === 0 && mtrGas > 0) fuelTotalKwh = mtrGas;
       if (totalSiteKwh === 0 && mtrElec + mtrGas + mtrDist > 0) {
@@ -584,7 +651,173 @@ export interface ScenarioComparisonReport {
 const MONTHLY_HEAT_WEIGHTS = [0.2, 0.17, 0.13, 0.06, 0.02, 0.0, 0.0, 0.0, 0.01, 0.06, 0.13, 0.22] as const;
 const MONTHLY_COOL_WEIGHTS = [0.01, 0.01, 0.03, 0.06, 0.11, 0.17, 0.21, 0.19, 0.12, 0.06, 0.02, 0.01] as const;
 
+const SCENARIO_NON_HVAC_CATEGORIES: ReadonlySet<string> = new Set([
+  "plumbing_fixture",
+  "plumbing_fixtures",
+  "plumbing_equipment",
+  "electrical_equipment",
+  "electrical_device",
+  "lighting_fixture",
+  "fire_protection",
+  "fire_alarm",
+]);
+
+const SCENARIO_DOMESTIC_SYSTEMS: ReadonlySet<string> = new Set([
+  "domestic_hot_water",
+  "domestic_cold_water",
+  "domestic_hot_water_recirc",
+  "sanitary",
+  "vent",
+  "storm",
+  "grease_waste",
+  "indirect_waste",
+  "gas",
+  "natural_gas",
+  "propane",
+  "fuel_gas",
+]);
+
+interface ModeledHvacEfficiencies {
+  readonly coolingCop?: number;
+  readonly heatingEfficiency?: number;
+  readonly ervEffectiveness?: number;
+}
+
+function readPartMetricNum(
+  part: PartInstance,
+  def: PartTypeDefinition,
+  sections: readonly PartSection[],
+  keys: readonly string[],
+  sectionFilter?: RegExp,
+): number | undefined {
+  for (const k of keys) {
+    const direct = part.values[k];
+    if (typeof direct === "number" && Number.isFinite(direct) && direct > 0) return direct;
+    const resolved = paramValue(def, part.values, k);
+    if (typeof resolved === "number" && Number.isFinite(resolved) && resolved > 0) return resolved;
+  }
+  for (const sec of sections) {
+    if (sectionFilter && !sectionFilter.test(`${sec.role} ${sec.name}`.toLowerCase())) continue;
+    for (const k of keys) {
+      const v = sec.params?.[k];
+      if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
+    }
+  }
+  return undefined;
+}
+
+function extractModeledHvacEfficiencies(model: ModelState): ModeledHvacEfficiencies {
+  const coolingCops: number[] = [];
+  const heatingEffs: number[] = [];
+  const ervEffs: number[] = [];
+
+  const parts = [...elementsOfKind(model.elements, "part")].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const part of parts) {
+    const typeEl = model.elements[part.typeId];
+    if (!typeEl || typeEl.kind !== "part_type") continue;
+    const def = typeEl.definition;
+    const cat = String(def.category ?? "").toLowerCase();
+    if (
+      SCENARIO_NON_HVAC_CATEGORIES.has(cat) ||
+      cat.startsWith("plumbing") ||
+      cat.startsWith("electrical") ||
+      cat.startsWith("lighting")
+    ) {
+      continue;
+    }
+    const nonElecSys = def.connectors
+      .filter((c) => c.domain !== "electrical" && String(c.systemKind ?? "").trim() !== "")
+      .map((c) => String(c.systemKind ?? "").toLowerCase());
+    if (
+      nonElecSys.length > 0 &&
+      nonElecSys.some((k) => SCENARIO_DOMESTIC_SYSTEMS.has(k)) &&
+      nonElecSys.every((k) => SCENARIO_DOMESTIC_SYSTEMS.has(k) || k === "condensate")
+    ) {
+      continue;
+    }
+
+    const sections = orderedPartSections(def.sections);
+    const sig = `${def.familyName} ${def.typeName} ${def.typeMark ?? ""} ${part.mark} ${sections.map((s) => `${s.role} ${s.name}`).join(" ")}`.toLowerCase();
+
+    // 1. Cooling COP (chillers, DX coils, RTUs, AHUs, heat pumps)
+    const explicitCoolCop = readPartMetricNum(
+      part,
+      def,
+      sections,
+      ["cooling_cop", "reference_cop", "rated_cop"],
+      /cool|dx|chiller|evap/,
+    );
+    const genericCop =
+      explicitCoolCop === undefined && /\bchiller\b|\brtu\b|\bahu\b|\bdx\b|\bheat[ _-]?pump\b|\bpthp\b|\bcool/.test(sig)
+        ? readPartMetricNum(part, def, sections, ["cop"], /cool|dx|chiller|evap/)
+        : undefined;
+    const eerVal =
+      explicitCoolCop === undefined && genericCop === undefined
+        ? readPartMetricNum(part, def, sections, ["eer", "ieer", "seer"], /cool|dx|chiller/)
+        : undefined;
+    const coolCopCandidate = explicitCoolCop ?? genericCop ?? (eerVal !== undefined ? eerVal / KWH_TO_KBTU : undefined);
+    if (coolCopCandidate !== undefined && coolCopCandidate >= 0.8 && coolCopCandidate <= 15) {
+      coolingCops.push(coolCopCandidate);
+    }
+
+    // 2. Heating efficiency / COP (boilers, furnaces, heating coils, heat pumps)
+    const explicitHeatEff = readPartMetricNum(
+      part,
+      def,
+      sections,
+      ["thermal_efficiency", "heating_efficiency", "burner_efficiency", "afue", "heating_cop"],
+      /boiler|furnace|burner|heat/,
+    );
+    const boilerEff =
+      explicitHeatEff === undefined && /\bboiler\b|\bfurnace\b|\bburner\b/.test(sig)
+        ? readPartMetricNum(part, def, sections, ["efficiency"], /boiler|furnace|burner|heat/)
+        : undefined;
+    const heatEffRaw = explicitHeatEff ?? boilerEff;
+    const heatEffNorm = heatEffRaw !== undefined && heatEffRaw > 10 && heatEffRaw <= 100 ? heatEffRaw / 100 : heatEffRaw;
+    if (heatEffNorm !== undefined && heatEffNorm >= 0.4 && heatEffNorm <= 8) {
+      heatingEffs.push(heatEffNorm);
+    }
+
+    // 3. Energy / heat recovery effectiveness (ERV / HRV / enthalpy wheel)
+    const ervExplicit = readPartMetricNum(
+      part,
+      def,
+      sections,
+      ["sensible_effectiveness", "erv_effectiveness", "heat_recovery_effectiveness", "recovery_effectiveness"],
+      /heat_recovery|energy_recovery|erv|hrv|enthalpy_wheel/,
+    );
+    const ervSecFallback =
+      ervExplicit === undefined
+        ? readPartMetricNum(
+            part,
+            def,
+            sections,
+            ["effectiveness"],
+            /heat_recovery|energy_recovery|erv|hrv|enthalpy_wheel/,
+          )
+        : undefined;
+    const ervRaw = ervExplicit ?? ervSecFallback;
+    const ervNorm = ervRaw !== undefined && ervRaw > 1 && ervRaw <= 95 ? ervRaw / 100 : ervRaw;
+    if (ervNorm !== undefined && ervNorm > 0 && ervNorm <= 0.95) {
+      ervEffs.push(ervNorm);
+    }
+  }
+
+  const avg = (arr: readonly number[]): number | undefined =>
+    arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : undefined;
+
+  const coolingCop = avg(coolingCops);
+  const heatingEfficiency = avg(heatingEffs);
+  const ervEffectiveness = avg(ervEffs);
+  return {
+    ...(coolingCop !== undefined ? { coolingCop } : {}),
+    ...(heatingEfficiency !== undefined ? { heatingEfficiency } : {}),
+    ...(ervEffectiveness !== undefined ? { ervEffectiveness } : {}),
+  };
+}
+
 function estimateAnnualEnergyAnalytically(
+  model: ModelState,
   envelope: ReturnType<typeof extractThermalEnvelopeAndAssumptions>,
   peakCoolingW: number,
   peakHeatingW: number,
@@ -596,8 +829,10 @@ function estimateAnnualEnergyAnalytically(
   const occHours = options.occupiedHoursPerYear ?? 2860;
   const elecRate = options.electricityRateUsdPerKwh ?? DEFAULT_ELECTRICITY_RATE_USD_PER_KWH;
   const gasRatePerKwh = (options.gasRateUsdPerTherm ?? DEFAULT_GAS_RATE_USD_PER_THERM) / THERM_TO_KWH;
-  const coolCop = Math.max(1.5, options.defaultCoolingCop ?? 3.4);
-  const heatEff = Math.max(0.5, options.defaultHeatingEfficiency ?? 0.85);
+  const modeledHvac = extractModeledHvacEfficiencies(model);
+  const coolCop = Math.max(1.5, modeledHvac.coolingCop ?? options.defaultCoolingCop ?? 3.4);
+  const heatEff = Math.max(0.5, modeledHvac.heatingEfficiency ?? options.defaultHeatingEfficiency ?? 0.85);
+  const ervCredit = modeledHvac.ervEffectiveness !== undefined ? Math.min(0.45, modeledHvac.ervEffectiveness * 0.35) : 0;
 
   const hdd = station?.hdd18C ?? 2630;
   const cdd = station?.cdd18C ?? 640;
@@ -616,8 +851,8 @@ function estimateAnnualEnergyAnalytically(
   const coolEflh = Math.max(250, Math.min(2600, 320 + cdd * 0.65));
   const heatEflh = Math.max(120, Math.min(2800, 140 + hdd * 0.42));
 
-  const coolingThermalKwh = (peakCoolingW / 1000) * coolEflh * 0.62;
-  const heatingThermalKwh = (peakHeatingW / 1000) * heatEflh * 0.56;
+  const coolingThermalKwh = (peakCoolingW / 1000) * coolEflh * 0.62 * (1 - ervCredit * 0.6);
+  const heatingThermalKwh = (peakHeatingW / 1000) * heatEflh * 0.56 * (1 - ervCredit);
 
   const coolingKwh = coolingThermalKwh / coolCop;
   const heatingKwh = heatingThermalKwh / heatEff;
@@ -629,11 +864,14 @@ function estimateAnnualEnergyAnalytically(
   const fuelTotalKwh = heatingKwh + waterSystemsKwh;
   const totalSiteKwh = electricityTotalKwh + fuelTotalKwh;
 
+  const latitudeDeg = siteOf(model).location?.latitudeDeg ?? station?.latitudeDeg ?? 39.7392;
+  const hemisphereShift = latitudeDeg < 0 ? 6 : 0;
   const baseMonthlyNonHvac = (lightingKwh + equipmentKwh + waterSystemsKwh) / 12;
   const monthly: number[] = [];
   for (let m = 0; m < 12; m += 1) {
-    const mh = MONTHLY_HEAT_WEIGHTS[m] ?? 1 / 12;
-    const mc = MONTHLY_COOL_WEIGHTS[m] ?? 1 / 12;
+    const wm = (m + hemisphereShift) % 12;
+    const mh = MONTHLY_HEAT_WEIGHTS[wm] ?? 1 / 12;
+    const mc = MONTHLY_COOL_WEIGHTS[wm] ?? 1 / 12;
     monthly.push(baseMonthlyNonHvac + heatingKwh * mh + (coolingKwh + fansKwh + pumpsKwh) * mc);
   }
 
@@ -758,7 +996,7 @@ function evaluateOneModelState(
   const suppliedReport = lookupAnnualReport(options.annualReportsByScenarioId, id);
   const annualEnergy =
     suppliedReport ??
-    estimateAnnualEnergyAnalytically(envelope, peakCoolingW, peakHeatingW, station, options);
+    estimateAnnualEnergyAnalytically(targetModel, envelope, peakCoolingW, peakHeatingW, station, options);
 
   return {
     id,

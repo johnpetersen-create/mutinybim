@@ -4,14 +4,23 @@ import type { BimElement, MaterialLayerSet, ModelState } from "../types";
 import { isCoreElement } from "../elements/feature";
 import { elementTypeValue } from "../elements/types";
 import {
+  DEFAULT_MATERIAL_UV_TRANSFORM,
   MATERIAL_BOTTOM_ID_KEY,
   MATERIAL_EXTERIOR_ID_KEY,
   MATERIAL_ID_KEY,
   MATERIAL_INTERIOR_ID_KEY,
   MATERIAL_LAYER_SET_POINT,
+  MATERIAL_PLANAR_REFLECTION_KEY,
+  MATERIAL_PLANAR_REFLECTION_OPACITY_KEY,
   MATERIAL_POINT,
   MATERIAL_TOP_ID_KEY,
+  MATERIAL_UV_OFFSET_U_KEY,
+  MATERIAL_UV_OFFSET_V_KEY,
+  MATERIAL_UV_ROTATION_DEG_KEY,
+  MATERIAL_UV_SCALE_U_KEY,
+  MATERIAL_UV_SCALE_V_KEY,
   type MaterialDef,
+  type MaterialUvTransform,
 } from "./contract";
 
 interface MaterialLookupIndex {
@@ -181,8 +190,7 @@ export interface ElementFaceMaterials {
   readonly bottom: MaterialDef | null;
 }
 
-function resolveKeyedMaterial(
-  model: Pick<ModelState, "elements">,
+function resolveDirectKeyedMaterial(
   el: BimElement,
   key: string,
   packSet: PackSet,
@@ -193,6 +201,15 @@ function resolveKeyedMaterial(
     const found = materialOf(direct, packSet);
     if (found) return found;
   }
+  return null;
+}
+
+function resolveTypeKeyedMaterial(
+  model: Pick<ModelState, "elements">,
+  el: BimElement,
+  key: string,
+  packSet: PackSet,
+): MaterialDef | null {
   if (isCoreElement(el) && el.typeId !== undefined) {
     let ref = elementTypeValue(model.elements, el, key);
     if (ref === undefined) {
@@ -207,13 +224,30 @@ function resolveKeyedMaterial(
   return null;
 }
 
+function layerSetFaces(
+  setRef: unknown,
+  catalogue: ReadonlyMap<string, MaterialLayerSet>,
+  packSet: PackSet,
+): { readonly first: MaterialDef | null; readonly last: MaterialDef | null } | null {
+  const set = typeof setRef === "string" ? catalogue.get(setRef) : undefined;
+  if (!set || set.layers.length === 0) return null;
+  const solidLayers = set.layers.filter((l) => l.thicknessMm > 0);
+  const first = solidLayers[0] ?? set.layers[0];
+  const last = solidLayers[solidLayers.length - 1] ?? set.layers[set.layers.length - 1];
+  return {
+    first: first ? materialOf(first.materialId, packSet) : null,
+    last: last ? materialOf(last.materialId, packSet) : null,
+  };
+}
+
 /**
- * Resolve per-face materials for an element:
- * 1. Explicit per-face values (`material.exterior_id`, `material.interior_id`, `material.top_id`, `material.bottom_id`)
- *    on the element or its element type
- * 2. When `layerCatalogue` is supplied and the element/type names a `material.layer_set`,
- *    outermost/first non-zero layer -> `exterior`/`top`, innermost/last -> `interior`/`bottom`
- * 3. Falls back to `resolveElementMaterial(model, el, packSet)` for any unspecified face.
+ * Resolve per-face materials for an element using clean instance-over-type precedence:
+ * 1. Instance per-face overrides (`el.values["material.exterior_id"]`, etc.)
+ * 2. Instance layered assembly (`el.values["material.layer_set"]`)
+ * 3. Instance primary material override (`el.values["material.id"]`) — beats all type-level defaults
+ * 4. Type per-face defaults (`type.values["material.exterior_id"]`, etc.)
+ * 5. Type layered assembly (`type.values["material.layer_set"]`)
+ * 6. Primary fallback (`resolveElementMaterial`)
  */
 export function resolveElementFaceMaterials(
   model: Pick<ModelState, "elements">,
@@ -222,36 +256,62 @@ export function resolveElementFaceMaterials(
   layerCatalogue?: ReadonlyMap<string, MaterialLayerSet>,
 ): ElementFaceMaterials {
   const primary = resolveElementMaterial(model, el, packSet);
-  let exterior = resolveKeyedMaterial(model, el, MATERIAL_EXTERIOR_ID_KEY, packSet);
-  let interior = resolveKeyedMaterial(model, el, MATERIAL_INTERIOR_ID_KEY, packSet);
-  let top = resolveKeyedMaterial(model, el, MATERIAL_TOP_ID_KEY, packSet);
-  let bottom = resolveKeyedMaterial(model, el, MATERIAL_BOTTOM_ID_KEY, packSet);
-
+  const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
   const catalogue = layerCatalogue ?? materialLayerSetCatalogue(packSet);
+
+  // Tier 1: Instance per-face overrides
+  let exterior = resolveDirectKeyedMaterial(el, MATERIAL_EXTERIOR_ID_KEY, packSet);
+  let interior = resolveDirectKeyedMaterial(el, MATERIAL_INTERIOR_ID_KEY, packSet);
+  let top = resolveDirectKeyedMaterial(el, MATERIAL_TOP_ID_KEY, packSet);
+  let bottom = resolveDirectKeyedMaterial(el, MATERIAL_BOTTOM_ID_KEY, packSet);
+
+  // Tier 2: Instance layered assembly
   if (catalogue.size > 0) {
-    const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
-    let setRef: unknown = directValues?.["material.layer_set"];
-    if (setRef === undefined && isCoreElement(el)) {
-      setRef = elementTypeValue(model.elements, el, "material.layer_set");
-      if (setRef === undefined && el.typeId !== undefined) {
-        const type = model.elements[el.typeId];
-        if (isCoreElement(type)) setRef = type.values?.["material.layer_set"];
-      }
-    }
-    const set = typeof setRef === "string" ? catalogue.get(setRef) : undefined;
-    if (set && set.layers.length > 0) {
-      const solidLayers = set.layers.filter((l) => l.thicknessMm > 0);
-      const first = solidLayers[0] ?? set.layers[0];
-      const last = solidLayers[solidLayers.length - 1] ?? set.layers[set.layers.length - 1];
-      const firstMat = first ? materialOf(first.materialId, packSet) : null;
-      const lastMat = last ? materialOf(last.materialId, packSet) : null;
-      if (!exterior && firstMat) exterior = firstMat;
-      if (!interior && lastMat) interior = lastMat;
-      if (!top && firstMat) top = firstMat;
-      if (!bottom && lastMat) bottom = lastMat;
+    const instSet = layerSetFaces(directValues?.["material.layer_set"], catalogue, packSet);
+    if (instSet) {
+      if (!exterior && instSet.first) exterior = instSet.first;
+      if (!interior && instSet.last) interior = instSet.last;
+      if (!top && instSet.first) top = instSet.first;
+      if (!bottom && instSet.last) bottom = instSet.last;
     }
   }
 
+  // Tier 3: Explicit instance primary material override beats all type-level defaults
+  const directPrimaryRef = directValues?.[MATERIAL_ID_KEY] ?? directValues?.material_id;
+  const instancePrimary = typeof directPrimaryRef === "string" ? materialOf(directPrimaryRef, packSet) : null;
+  if (instancePrimary) {
+    return {
+      primary,
+      exterior: exterior ?? instancePrimary,
+      interior: interior ?? instancePrimary,
+      top: top ?? instancePrimary,
+      bottom: bottom ?? instancePrimary,
+    };
+  }
+
+  // Tier 4: Type per-face defaults
+  if (!exterior) exterior = resolveTypeKeyedMaterial(model, el, MATERIAL_EXTERIOR_ID_KEY, packSet);
+  if (!interior) interior = resolveTypeKeyedMaterial(model, el, MATERIAL_INTERIOR_ID_KEY, packSet);
+  if (!top) top = resolveTypeKeyedMaterial(model, el, MATERIAL_TOP_ID_KEY, packSet);
+  if (!bottom) bottom = resolveTypeKeyedMaterial(model, el, MATERIAL_BOTTOM_ID_KEY, packSet);
+
+  // Tier 5: Type layered assembly default
+  if (catalogue.size > 0 && isCoreElement(el)) {
+    let typeSetRef: unknown = elementTypeValue(model.elements, el, "material.layer_set");
+    if (typeSetRef === undefined && el.typeId !== undefined) {
+      const type = model.elements[el.typeId];
+      if (isCoreElement(type)) typeSetRef = type.values?.["material.layer_set"];
+    }
+    const typeSet = layerSetFaces(typeSetRef, catalogue, packSet);
+    if (typeSet) {
+      if (!exterior && typeSet.first) exterior = typeSet.first;
+      if (!interior && typeSet.last) interior = typeSet.last;
+      if (!top && typeSet.first) top = typeSet.first;
+      if (!bottom && typeSet.last) bottom = typeSet.last;
+    }
+  }
+
+  // Tier 6: Primary fallback
   return {
     primary,
     exterior: exterior ?? primary,
@@ -259,4 +319,92 @@ export function resolveElementFaceMaterials(
     top: top ?? primary,
     bottom: bottom ?? primary,
   };
+}
+
+function resolveNumericKey(
+  model: Pick<ModelState, "elements">,
+  el: BimElement,
+  key: string,
+): number | undefined {
+  const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+  const direct = directValues?.[key];
+  if (typeof direct === "number" && Number.isFinite(direct)) return direct;
+  if (isCoreElement(el) && el.typeId !== undefined) {
+    let ref = elementTypeValue(model.elements, el, key);
+    if (ref === undefined) {
+      const type = model.elements[el.typeId];
+      if (isCoreElement(type)) ref = type.values?.[key];
+    }
+    if (typeof ref === "number" && Number.isFinite(ref)) return ref;
+  }
+  return undefined;
+}
+
+/**
+ * Resolve per-element (falling back to element-type) UV texture transform overrides.
+ * Scales are clamped to `[0.05, 100]` to avoid degenerate texture matrices.
+ */
+export function resolveElementMaterialUvTransform(
+  model: Pick<ModelState, "elements">,
+  el: BimElement,
+): MaterialUvTransform {
+  const rawScaleU = resolveNumericKey(model, el, MATERIAL_UV_SCALE_U_KEY);
+  const rawScaleV = resolveNumericKey(model, el, MATERIAL_UV_SCALE_V_KEY);
+  const rawOffsetU = resolveNumericKey(model, el, MATERIAL_UV_OFFSET_U_KEY);
+  const rawOffsetV = resolveNumericKey(model, el, MATERIAL_UV_OFFSET_V_KEY);
+  const rawRot = resolveNumericKey(model, el, MATERIAL_UV_ROTATION_DEG_KEY);
+  if (
+    rawScaleU === undefined &&
+    rawScaleV === undefined &&
+    rawOffsetU === undefined &&
+    rawOffsetV === undefined &&
+    rawRot === undefined
+  ) {
+    return DEFAULT_MATERIAL_UV_TRANSFORM;
+  }
+  const clampScale = (v: number | undefined): number =>
+    v === undefined ? 1 : Math.min(100, Math.max(0.05, v));
+  const wrapRot = (v: number | undefined): number => {
+    if (v === undefined) return 0;
+    const mod = ((v % 360) + 360) % 360;
+    return mod > 180 ? mod - 360 : mod;
+  };
+  return {
+    scaleU: clampScale(rawScaleU),
+    scaleV: clampScale(rawScaleV),
+    offsetU: rawOffsetU ?? 0,
+    offsetV: rawOffsetV ?? 0,
+    rotationDeg: wrapRot(rawRot),
+  };
+}
+
+export interface ElementPlanarReflection {
+  readonly enabled: boolean;
+  readonly opacity: number;
+}
+
+/**
+ * Resolve whether an element uses real-time planar reflections (from its
+ * per-element/type `material.planar_reflection` override, or its resolved
+ * `MaterialDef.planarReflection` hint) plus clamped blend opacity in `[0, 1]`.
+ */
+export function resolveElementPlanarReflection(
+  model: Pick<ModelState, "elements">,
+  el: BimElement,
+  packSet: PackSet = activePackSet(),
+): ElementPlanarReflection {
+  const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+  let explicitFlag: unknown = directValues?.[MATERIAL_PLANAR_REFLECTION_KEY];
+  if (explicitFlag === undefined && isCoreElement(el) && el.typeId !== undefined) {
+    explicitFlag = elementTypeValue(model.elements, el, MATERIAL_PLANAR_REFLECTION_KEY);
+    if (explicitFlag === undefined) {
+      const type = model.elements[el.typeId];
+      if (isCoreElement(type)) explicitFlag = type.values?.[MATERIAL_PLANAR_REFLECTION_KEY];
+    }
+  }
+  const mat = resolveElementMaterial(model, el, packSet);
+  const enabled = typeof explicitFlag === "boolean" ? explicitFlag : mat?.planarReflection === true;
+  const rawOpacity = resolveNumericKey(model, el, MATERIAL_PLANAR_REFLECTION_OPACITY_KEY) ?? mat?.planarReflectionOpacity ?? 0.45;
+  const opacity = Math.min(1, Math.max(0, Number.isFinite(rawOpacity) ? rawOpacity : 0.45));
+  return { enabled, opacity };
 }

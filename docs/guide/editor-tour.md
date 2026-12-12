@@ -10,12 +10,16 @@ each other's changes live.
 
 ## The screen
 
-<!-- screenshot: the editor with the ribbon, the left sidebar and a plan -->
+![Showcase sheet A-101 between the Browser and Properties panels](images/workspace-light.png)
 
 - **The ribbon** across the top holds the tools, sorted into tabs.
-- **The left sidebar** lists the model's views and sheets and what the open
-  view shows. Drag its right edge to make it wider.
-- **The view** in the middle: a plan, the 3D model, a drawing or a sheet.
+- **Browser** on the left has **Drawings**, **Display** and **Project** tabs.
+- The middle shows the active plan, 3D model, drawing or sheet.
+- **Properties** on the right shows settings for the current view, sheet or
+  selection.
+
+Press `[` to hide or show the Browser and `]` for Properties. Drag a
+panel's inner edge to resize it, or double-click that edge to reset its width.
 
 When you open a model shared with you to view, the bar above the editor
 shows **View only**, and tools that change the model are off. Hover a tool
@@ -23,20 +27,24 @@ that is off to read why.
 
 ## The ribbon
 
-The tabs are **Model**, **Annotate**, **Modify**, **Views**, **Sheets** and
-**Manage**, plus a tab for each trade add-on, such as **Architecture**,
-**Mechanical**, **Electrical** and **Plumbing**.
+The main tabs are **Model**, **Annotate**, **Modify**, **Views**, **Sheets**
+and **Manage**. Open **Disciplines** to choose a trade such as **Electrical**.
+Its tab stays beside **Model** when you switch back to the main tools.
 
 - **Select** sits at the left of every tab.
 - **Undo** and **Redo** sit at the right on every tab.
 - **Find a tool** (or press `/`) searches every command on every tab, opens
   its tab and runs it. Use it when you know what you want but not where it
   lives.
-- The arrows at the far right fold the ribbon to one row of icons, and back.
+- The arrow at the far right folds the ribbon to one row of icons and back.
+  Pause over an icon for half a second or focus it with the keyboard to see
+  its hint. Move away to dismiss it.
 - A group with more than five tools puts the rest under **More**.
 - When you select something, a tab for it appears and opens by itself:
   **Part** for a part, **Duct run** or **Pipe run** for a run, **Branch**
   for a branch, and **Selection** when you select several things.
+
+![Level 1 floor plan with the compact ribbon in dark mode](images/workspace-dark.png)
 
 Every trade tab has the same sections in the same order, after Select:
 **Create**, **Connect**, **Analyze**, **Design** and **Documents**. A tab
@@ -51,9 +59,9 @@ At the top are two live views of the whole model:
 - **3D model**: everything, live, in 3D.
 - **Top-down plan**: all levels, looking down.
 
-Below them are your saved views, grouped as **Floor plans**,
-**Ceiling plans**, **Sections**, **Elevations**, **3D views**,
-**Detail views** and **Schedules**, then **Sheets**. Click one to open it.
+Use **Search views and sheets** to find a drawing by name or sheet number.
+You can group saved views by discipline, type, level or sheet.
+Click a view or sheet to open it in a tab.
 Each saved view and sheet has a menu with **Rename…**, **Duplicate** (views)
 and **Delete…**.
 
@@ -97,6 +105,15 @@ everything on it. You can undo adding a level.
 **Show levels** draws each level in the 3D model as a faint outline with its
 name and height. In the sidebar, **Show** has a **Level (3D model)** choice
 to show one level or **All levels**.
+
+When a wall follows a sloped roof, check the top of each door and window in
+3D. The opening stops at its head. The remaining wall follows the roof,
+even when the low end of the roof is below the top of the door.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/sloped-wall-opening-dark.png">
+  <img alt="Wall above a door following a sloped roof" src="images/sloped-wall-opening-light.png" width="420">
+</picture>
 
 ## Placing parts
 

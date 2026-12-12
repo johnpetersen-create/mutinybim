@@ -13,6 +13,7 @@ export {
   sliceReader,
   type LinkedElementsFilter,
   type LinkedModelElement,
+  type LinkedModelSummary,
   type LinkedOpeningsFilter,
   type LinkedSpacesFilter,
   type LinkedWallSnapScriptOptions,
@@ -49,9 +50,12 @@ export * from "./kit-civil";
 export * from "./kit-rendering";
 export { branches, type BranchCheckoutSpec, type BranchCreateSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution } from "./kit-branches";
 export * from "./self-clash";
+export * from "./native-first-check";
 export * from "./lint";
 export * from "./reference";
 export * from "./recipe-catalog";
 export * from "./starters";
 export * from "./examples";
 export * from "./standard-notes";
+
+export { stairArrivalDependencies } from "./stair-reads";

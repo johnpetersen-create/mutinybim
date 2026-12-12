@@ -294,12 +294,20 @@ function discoverRoutedHydronicEdges(
   elements: Elements,
   system: MepSystem,
   reads: Set<ElementId>,
+  preGroupedRunIds?: readonly ElementId[],
 ): { readonly edges: RoutedHydronicEdge[]; readonly orphanRunElementId: ElementId | null; readonly partIds: Set<ElementId> } {
   const sysRunIds: ElementId[] = [];
-  for (const el of elementsOfKind(elements, "run_segment", "run_fitting")) {
-    if (el.systemId === system.id) {
-      sysRunIds.push(el.id);
-      reads.add(el.id);
+  if (preGroupedRunIds) {
+    for (const id of preGroupedRunIds) {
+      sysRunIds.push(id);
+      reads.add(id);
+    }
+  } else {
+    for (const el of elementsOfKind(elements, "run_segment", "run_fitting")) {
+      if (el.systemId === system.id) {
+        sysRunIds.push(el.id);
+        reads.add(el.id);
+      }
     }
   }
   sysRunIds.sort(cmp);
@@ -343,8 +351,8 @@ function discoverRoutedHydronicEdges(
       continue;
     }
 
-    // Choose the upstream source connector of this system component
-    const scoredSources = compPartNodes.map((entry) => {
+    // Score candidate roots and identify ALL parallel source/plant roots in this component
+    const annotated = compPartNodes.map((entry) => {
       const part = elements[entry.partId];
       const def = part?.kind === "part" ? partDefOf(elements, part) : null;
       const conn = def?.connectors.find((c) => c.id === entry.connId);
@@ -354,7 +362,7 @@ function discoverRoutedHydronicEdges(
         if (conn?.flowDirection === "out") score += 100;
         score += (3 - TIER_ORDER[tier]) * 10;
       } else if (isHydronicReturnKind(system.systemKind)) {
-        // On a return loop, flow travels FROM terminals/loads BACK TO plant return inlet
+        // On a return loop, flow travels FROM terminals/loads BACK TO plant return inlets
         if (conn?.flowDirection === "out") score += 100;
         if (tier === "terminal") score += 30;
         else if (tier === "distribution") score += 15;
@@ -362,89 +370,109 @@ function discoverRoutedHydronicEdges(
         if (conn?.flowDirection === "out") score += 100;
         score += (3 - TIER_ORDER[tier]) * 10;
       }
-      return { entry, score };
+      return { entry, conn, tier, score };
     });
-    scoredSources.sort((a, b) => b.score - a.score || cmp(a.entry.node, b.entry.node));
+    annotated.sort((a, b) => b.score - a.score || cmp(a.entry.node, b.entry.node));
 
-    // For return systems with 1 plant return inlet and N terminal outlets, root BFS at the plant inlet
-    // so every terminal has a clean path back into the plant (and reverse edge direction to flow terminal -> plant).
     const isReturn = isHydronicReturnKind(system.systemKind);
-    const plantInlet = isReturn
-      ? compPartNodes
-          .filter((e) => {
-            const p = elements[e.partId];
-            if (p?.kind !== "part") return false;
-            const d = partDefOf(elements, p);
-            const c = d?.connectors.find((x) => x.id === e.connId);
-            return c?.flowDirection === "in" || classifyHydronicTier(elements, p) === "plant";
-          })
-          .sort((a, b) => cmp(a.node, b.node))[0]
-      : undefined;
+    let sources: Array<{ readonly node: RunGraphNode; readonly partId: ElementId; readonly connId: string }>;
+    let reverseForReturn = false;
 
-    const bfsRoot = plantInlet ?? scoredSources[0]!.entry;
-
-    // BFS tree from bfsRoot within this component
-    const parent = new Map<RunGraphNode, RunGraphNode | null>([[bfsRoot.node, null]]);
-    const queue: RunGraphNode[] = [bfsRoot.node];
-    for (let i = 0; i < queue.length; i++) {
-      const cur = queue[i]!;
-      if (cur !== bfsRoot.node && cur.includes("#")) continue;
-      for (const nxt of runNeighbours(elements, cur).sort(cmp)) {
-        if (parent.has(nxt)) continue;
-        if (!nxt.includes("#") && !sysRunSet.has(nxt)) continue;
-        parent.set(nxt, cur);
-        queue.push(nxt);
+    if (isReturn) {
+      const plantIns = annotated.filter((a) => a.conn?.flowDirection === "in" && a.tier === "plant");
+      const anyIns = plantIns.length > 0 ? plantIns : annotated.filter((a) => a.conn?.flowDirection === "in");
+      const plantNotOut =
+        anyIns.length > 0 ? anyIns : annotated.filter((a) => a.tier === "plant" && a.conn?.flowDirection !== "out");
+      if (plantNotOut.length > 0) {
+        sources = plantNotOut.map((a) => a.entry).sort((a, b) => cmp(a.node, b.node));
+        reverseForReturn = true;
+      } else {
+        sources = [annotated[0]!.entry];
+      }
+    } else {
+      const explicitOuts = annotated.filter((a) => a.conn?.flowDirection === "out");
+      if (explicitOuts.length > 0) {
+        sources = explicitOuts.map((a) => a.entry).sort((a, b) => cmp(a.node, b.node));
+      } else {
+        const plantNodes = annotated.filter((a) => a.tier === "plant");
+        if (plantNodes.length > 0 && plantNodes.length < annotated.length) {
+          sources = plantNodes.map((a) => a.entry).sort((a, b) => cmp(a.node, b.node));
+        } else {
+          sources = [annotated[0]!.entry];
+        }
       }
     }
 
-    for (const target of compPartNodes) {
-      if (target.node === bfsRoot.node || !parent.has(target.node)) continue;
-      const chainIds: ElementId[] = [];
-      const segments: RunSegment[] = [];
-      let peakFlow = 0;
-      let cur: RunGraphNode | null | undefined = target.node;
-      while (cur !== null && cur !== undefined) {
-        if (!cur.includes("#")) {
-          const el = elements[cur];
-          if (el?.kind === "run_segment" || el?.kind === "run_fitting") {
-            chainIds.push(el.id);
-            if (el.kind === "run_segment") {
-              segments.push(el);
-              if (el.flow > peakFlow) peakFlow = el.flow;
+    const sourceNodeSet = new Set<RunGraphNode>(sources.map((s) => s.node));
+    const sourcePartIds = new Set<ElementId>(sources.map((s) => s.partId));
+
+    for (const bfsRoot of sources) {
+      // BFS tree from each source root within this component
+      const parent = new Map<RunGraphNode, RunGraphNode | null>([[bfsRoot.node, null]]);
+      const queue: RunGraphNode[] = [bfsRoot.node];
+      for (let i = 0; i < queue.length; i++) {
+        const cur = queue[i]!;
+        if (cur !== bfsRoot.node && cur.includes("#")) continue;
+        for (const nxt of runNeighbours(elements, cur).sort(cmp)) {
+          if (parent.has(nxt)) continue;
+          if (!nxt.includes("#") && !sysRunSet.has(nxt)) continue;
+          parent.set(nxt, cur);
+          queue.push(nxt);
+        }
+      }
+
+      for (const target of compPartNodes) {
+        // Never fabricate edges between parallel sources on a shared header
+        if (sourceNodeSet.has(target.node) || sourcePartIds.has(target.partId) || !parent.has(target.node)) {
+          continue;
+        }
+        const chainIds: ElementId[] = [];
+        const segments: RunSegment[] = [];
+        let peakFlow = 0;
+        let cur: RunGraphNode | null | undefined = target.node;
+        while (cur !== null && cur !== undefined) {
+          if (!cur.includes("#")) {
+            const el = elements[cur];
+            if (el?.kind === "run_segment" || el?.kind === "run_fitting") {
+              chainIds.push(el.id);
+              if (el.kind === "run_segment") {
+                segments.push(el);
+                if (el.flow > peakFlow) peakFlow = el.flow;
+              }
             }
           }
+          cur = parent.get(cur);
         }
-        cur = parent.get(cur);
-      }
-      chainIds.reverse();
-      segments.reverse();
+        chainIds.reverse();
+        segments.reverse();
 
-      // If segment flow hasn't been derived yet, inspect target/source connector GPM
-      if (peakFlow <= 0) {
-        const targetPart = elements[target.partId];
-        if (targetPart?.kind === "part") {
-          const targetDef = partDefOf(elements, targetPart);
-          const gpm = isAirHydronicCoupler(elements, targetPart)
-            ? coilConnectorGpm(elements, targetPart, target.connId, system.systemKind)
-            : targetDef
-              ? (resolveConnectors(targetDef, targetPart.values).find((c) => c.id === target.connId)?.flow ?? 0)
-              : 0;
-          if (gpm > peakFlow) peakFlow = gpm;
+        // If segment flow hasn't been derived yet, inspect target/source connector GPM
+        if (peakFlow <= 0) {
+          const targetPart = elements[target.partId];
+          if (targetPart?.kind === "part") {
+            const targetDef = partDefOf(elements, targetPart);
+            const gpm = isAirHydronicCoupler(elements, targetPart)
+              ? coilConnectorGpm(elements, targetPart, target.connId, system.systemKind)
+              : targetDef
+                ? (resolveConnectors(targetDef, targetPart.values).find((c) => c.id === target.connId)?.flow ?? 0)
+                : 0;
+            if (gpm > peakFlow) peakFlow = gpm;
+          }
         }
-      }
 
-      const fromEntry = plantInlet ? target : bfsRoot;
-      const toEntry = plantInlet ? bfsRoot : target;
-      edges.push({
-        fromPartId: fromEntry.partId,
-        fromPortId: fromEntry.connId,
-        toPartId: toEntry.partId,
-        toPortId: toEntry.connId,
-        system,
-        segments,
-        elementIds: chainIds,
-        gpm: Math.round(peakFlow * 100) / 100,
-      });
+        const fromEntry = reverseForReturn ? target : bfsRoot;
+        const toEntry = reverseForReturn ? bfsRoot : target;
+        edges.push({
+          fromPartId: fromEntry.partId,
+          fromPortId: fromEntry.connId,
+          toPartId: toEntry.partId,
+          toPortId: toEntry.connId,
+          system,
+          segments,
+          elementIds: chainIds,
+          gpm: Math.round(peakFlow * 100) / 100,
+        });
+      }
     }
   }
 
@@ -480,12 +508,22 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
 
   // 1. Walk routed hydronic piping systems
   const systems = hydronicSystems(elements, hints);
+  const runIdsBySystem = new Map<ElementId, ElementId[]>();
+  for (const el of elementsOfKind(elements, "run_segment", "run_fitting")) {
+    if (!el.systemId) continue;
+    let list = runIdsBySystem.get(el.systemId);
+    if (!list) {
+      list = [];
+      runIdsBySystem.set(el.systemId, list);
+    }
+    list.push(el.id);
+  }
   const routedKeySet = new Set<string>();
   const orphanPlaceholders: DiagramNode[] = [];
 
   for (const sys of systems) {
     reads.add(sys.id);
-    const disc = discoverRoutedHydronicEdges(elements, sys, reads);
+    const disc = discoverRoutedHydronicEdges(elements, sys, reads, runIdsBySystem.get(sys.id) ?? []);
     for (const pId of disc.partIds) {
       if (!hidden.has(pId)) partIds.add(pId);
     }
@@ -1032,6 +1070,17 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
 
 export const HYDRONIC_SCHEMATIC_GRAPH_ROW: DiagramGraphDef = {
   kind: HYDRONIC_SCHEMATIC_KIND,
+  ui: {
+    schematicHints: true,
+    scopePresets: [
+      { id: "all", label: "All hydronic loops", scope: undefined },
+      { id: "chilled_water", label: "Chilled water (CWS / CWR)", scope: "chilled_water" },
+      { id: "heating_water", label: "Heating water (HWS / HWR)", scope: "heating_water" },
+      { id: "condenser_water", label: "Condenser / general hydronic", scope: "condenser_water" },
+      { id: "refrigerant", label: "Refrigerant / DX / VRF", scope: "refrigerant" },
+    ],
+    emptyMessage: "nothing to draw yet. Place HVAC equipment and route ducts or hydronic piping from the Mechanical tab.",
+  },
   build: (elements, hints) => hydronicSchematicGraph(elements, hints),
 };
 

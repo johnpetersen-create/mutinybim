@@ -1,5 +1,6 @@
 'use client'
 
+import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { SheetScene } from '@permitzip/bim-kernel'
 import type { SheetImageSource } from '@permitzip/bim-sheets/pdf-core'
@@ -191,6 +192,7 @@ function destroyPdfHandle(loadingTask: PdfLoadingTaskLike | null, doc: PdfDocLik
  * without rebuilding the PDF or leaking offscreen canvases.
  */
 export function PrintedPdfLayer({
+  statusContainer,
   scene,
   title,
   widthPx,
@@ -199,6 +201,7 @@ export function PrintedPdfLayer({
   paperRef,
   frame,
 }: {
+  statusContainer?: HTMLElement | null
   scene: SheetScene
   title: string
   widthPx: number
@@ -374,6 +377,18 @@ export function PrintedPdfLayer({
   const current = rendered?.kind === 'ready' && rendered.scene === scene && widthPx <= rendered.widthPx * 1.15
   const failed = rendered?.kind === 'failed' && rendered.scene === scene ? rendered.message : null
   const box: CSSProperties = { left: `${placement.left * 100}%`, top: `${placement.top * 100}%`, width: `${placement.width * 100}%`, height: `${placement.height * 100}%` }
+  const status = (
+    <div className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status" data-testid="printed-pdf-status">
+      {current && `Printed PDF, Rev ${scene.revision}`}
+      {failed && <span className="text-danger-600">The printed PDF couldn&apos;t be drawn: {failed} The preview underneath is the same drawing.</span>}
+      {!current && !failed && (
+        <>
+          <Spinner />
+          Updating the printed PDF…
+        </>
+      )}
+    </div>
+  )
   return (
     <>
       <canvas
@@ -384,16 +399,9 @@ export function PrintedPdfLayer({
         data-revision={current ? scene.revision : undefined}
         aria-hidden
       />
-      <div className="pointer-events-none absolute right-2 top-2 flex select-none items-center gap-1.5 rounded-md border bg-background/95 px-2 py-1 text-xs text-muted-foreground shadow-sm" role="status" data-testid="printed-pdf-status">
-        {current && `Printed PDF, Rev ${scene.revision}`}
-        {failed && <span className="text-danger-600">The printed PDF couldn&apos;t be drawn: {failed} The preview underneath is the same drawing.</span>}
-        {!current && !failed && (
-          <>
-            <Spinner />
-            Updating the printed PDF…
-          </>
-        )}
-      </div>
+      {statusContainer ? createPortal(status, statusContainer) : (
+        <div className="pointer-events-none absolute top-2 right-2 rounded-md border bg-background px-2 py-1">{status}</div>
+      )}
     </>
   )
 }

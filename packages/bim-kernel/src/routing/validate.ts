@@ -8,6 +8,7 @@ import { branchFitMessage, systemRules, connectorDomainOf, domainWord, profileSi
 import { orphanedFittingReason } from "./topology";
 import { hasSides, onItsSide } from "./orientation";
 import { planHeadingOk } from "./route-angles";
+import { workingAngleOf } from "../work-frame";
 import { isSlopeAt, planStepsFor, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
 import { isPitchedOrLevel } from "./pipe/gravity";
 import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
@@ -167,10 +168,11 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
   const sloped = !flat && !plumb && (Math.abs(Math.abs(d.z) - Math.hypot(d.x, d.y)) < 0.01 * Math.max(1, Math.hypot(d.x, d.y) / 1000) || isSlopeAt(d, slopeAngles));
   // Pipe may also be pitched a little off level (a drain at 1/4" per ft), up to the pitch limit.
   const pitched = el.domain === "pipe" && !flat && !plumb && isPitchedOrLevel(el);
+  const workDeg = workingAngleOf({ elements });
   if (el.flex) {
     if (el.domain !== "duct" || el.size.shape !== "round") issues.push({ code: "invalid_value", message: `${runLabel(elements, el)} is flex, which is round duct`, elementIds: [el.id] });
     if (el.branches.length > 0) issues.push({ code: "unsupported_geometry", message: `Branches can't leave flex; ${runLabel(elements, el)} has some`, elementIds: [el.id, ...el.branches] });
-  } else if (!(plumb || ((flat || sloped || pitched) && planHeadingOk(el.domain, d, pipeAngles)))) {
+  } else if (!(plumb || ((flat || sloped || pitched) && planHeadingOk(el.domain, d, pipeAngles, workDeg)))) {
     const steps = pipeAngles ? planStepsFor(pipeAngles) : [45];
     const plan = el.domain === "duct" ? "level" : steps.length === 1 && steps[0] === 45 ? "level and square to the plan (or at 45°)" : `level and at a multiple of ${turnAnglesWords(steps)} in plan`;
     issues.push({ code: "unsupported_geometry", message: `${runLabel(elements, el)} isn't ${plan}, straight up and down, or at a ${turnAnglesWords(slopeAngles.length > 0 ? slopeAngles : [45])} slope; routing supports those only`, elementIds: [el.id] });

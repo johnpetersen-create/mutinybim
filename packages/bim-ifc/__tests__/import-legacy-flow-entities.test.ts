@@ -67,6 +67,23 @@ describe("importIfc: an IFC2X3 flow element whose type says what it is", () => {
     expect(result.report.classes.find((c) => c.label === "Plumbing fixtures")).toMatchObject({ converted: 1, linked: [] });
   });
 
+  it("maps both occurrences of one legacy diffuser type to the same native type", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const box = t.body([t.extrude(t.rect(600, 600), 150)]);
+    const left = t.product("Level 1", "IFCFLOWTERMINAL", "Supply A", [900, 900, 2500], box);
+    const right = t.product("Level 1", "IFCFLOWTERMINAL", "Supply B", [4100, 900, 2500], box);
+    t.type("IFCAIRTERMINALTYPE", "Ceiling diffuser", [left, right], "DIFFUSER");
+
+    const { records } = plan(IFC2X3(t.text()));
+    const parts = records.filter((r) => r.kind === "part");
+    const types = records.filter((r) => r.kind === "part_type");
+    expect(types).toHaveLength(1);
+    expect(types[0]?.definition.category).toBe("air_terminal");
+    expect(parts).toHaveLength(2);
+    expect(new Set(parts.map((r) => r.typeId))).toEqual(new Set([types[0]?.id]));
+  });
+
   it("leaves an IfcFlowTerminal typed only IfcDistributionElementType as written", () => {
     // Revit's IFC2X3 export types its plumbing fixtures this way: the file doesn't say what they are.
     expect(read(oneTerminal("IFCDISTRIBUTIONELEMENTTYPE"))[0]?.entity).toBe("IfcFlowTerminal");

@@ -142,6 +142,8 @@ function emptyHeader(scope: LibraryScope): LibraryBundle {
     viewTemplates: [],
     decisionTemplates: [],
     stageProgramTemplates: [],
+    visualAssets: [],
+    materials: [],
     performanceCurves: [],
     operatingSchedules: [],
   };

@@ -67,6 +67,8 @@ interface Props {
   readonly realistic?: boolean
   readonly onToggleRealistic?: () => void
   readonly is3d?: boolean
+  /** Hide legacy 3D sun/style/quality/GLB pills when unified into AtmosphereControlsPopover. */
+  readonly hide3dRenderControls?: boolean
   readonly userId?: string
 }
 
@@ -94,6 +96,7 @@ export function SelectionLocksBar({
   realistic = false,
   onToggleRealistic,
   is3d = false,
+  hide3dRenderControls = false,
   userId,
 }: Props): ReactNode {
   const locks = useSelectionLocks()
@@ -328,7 +331,7 @@ export function SelectionLocksBar({
           {selectionLocked ? 'Unlock' : 'Lock'}
         </Button>
       )}
-      {is3d && viewer && (
+      {is3d && viewer && !hide3dRenderControls && (
         <>
           <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
           <Button

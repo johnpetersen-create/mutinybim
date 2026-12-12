@@ -123,10 +123,7 @@ insulation, text, dimensions, tags or clouds there only (a coordination copy of
 a detail with hatching off). Draw order is the order in the batch: put masking
 regions after what they cover and before the note that sits on them.
 
-Never build an electrical one-line or riser by hand from `bim_draw_detail`
-circles and rectangles, and never draw on a live diagram view: it is drawn
-from the model by `mutinybim-electrical` (`bim_layout_one_line` with
-`from_model: true`); change its layout with hints there.
+Never build a schematic, riser, one-line diagram, schedule, legend, or QTO/takeoff table by hand from `bim_draw_detail` lines, rectangles, and floating text notes, and never draw on a live diagram view. Use the core `@permitzip/bim-script` native live builders (`documents.diagram`, `documents.schedule` / `documents.formSchedule`, `documents.placeLegend`, `cost.takeoff` / `cost.price`) — or `bim_layout_one_line` (`from_model: true`) in `mutinybim-electrical` — so sheets stay linked to live model data and calculations. Reserve `detail` views for genuine 2D construction and mounting details.
 
 ### Charts and pictures on a sheet
 

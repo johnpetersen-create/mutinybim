@@ -2,7 +2,7 @@ import { referencePlaneLabel } from "../datums/reference-plane";
 import { lengthText } from "../display-units";
 import type { RunPoint } from "../routing/types";
 import type { BimElement, ElementId, Vec2, ViewElement } from "../types";
-import { isCalibrated } from "./space-geometry";
+import { isCalibrated, underlayHostLevelId } from "./space-geometry";
 import type { DrawingUnderlay, UnderlayCalibration, UnderlayPlacement, UnderlayVectorData } from "./types";
 
 /**
@@ -334,9 +334,8 @@ export function underlayMatchesPlanView(elements: Elements, underlay: DrawingUnd
   if (underlay.viewOnlyId !== undefined) return underlay.viewOnlyId === view.id;
   const frame = resolveUnderlayFrame(elements, underlay);
   if (!frame || frame.orientation !== "horizontal") return false;
-  const placement = underlay.placement;
-  if (!placement || placement.kind === "level") {
-    const hostLevelId = placement?.levelId ?? underlay.levelId;
+  const hostLevelId = underlayHostLevelId(underlay);
+  if (hostLevelId) {
     if (viewLevelId && hostLevelId === viewLevelId) return true;
     const hostLv = elements[hostLevelId];
     if (hostLv?.kind === "level" && Math.abs(hostLv.elevationMm - viewFloorMm) <= 1) return true;

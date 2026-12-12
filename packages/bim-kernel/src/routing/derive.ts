@@ -3,7 +3,7 @@ import { sectionFlowConnectedConnectors } from "../part-model/sections";
 import type { BimElement, ElementId, PartInstance } from "../types";
 import { partConnectionTypeLoad } from "../load-points/model";
 import { runEndOf } from "../requirements/anchor";
-import { endHasLoadPoint, isCouplerPart, isCouplingOutlet, loadPointLoads, loadPointNeighbours } from "../load-points/walk-loads";
+import { couplingRoleFor, endHasLoadPoint, isCouplerPart, loadPointLoads, loadPointNeighbours } from "../load-points/walk-loads";
 import { loadPointLoad } from "../load-points/model";
 import { captureTree, flowForestOf, forestWith, setFlowForest, withOwn, type FlowTree } from "./flow-trees";
 import { hostedPoints, linksOf, samePoint } from "./geometry";
@@ -84,9 +84,9 @@ export function connectorRoleOf(elements: Readonly<Elements>, part: PartInstance
   if (!c) return "load";
   // 1. Explicit declaration always wins.
   if (c.role !== undefined) return c.role;
-  // 2. Network coupling: outlet roots its served side; non-outlet ports are loads.
-  if (isCouplingOutlet(elements, part, connectorId)) return "source";
-  if (isCouplerPart(elements, part)) return "load";
+  // 2. Network coupling: connector-scoped role (v2) or legacy outlet/load rule (v1).
+  const couplingRole = couplingRoleFor(elements, part, connectorId);
+  if (couplingRole !== null) return couplingRole;
   // 3. Inline pass-through accessories and explicitly paired inline parts.
   if (inlineThrough(elements, part, connectorId).length > 0) return "passthrough";
   // 4. Category-based inference for legacy and unannotated part definitions.
@@ -171,19 +171,25 @@ export function isSource(elements: Readonly<Elements>, part: PartInstance): bool
 export function connectorLoadOf(elements: Readonly<Elements>, part: PartInstance, connectorId: string): ConnectorLoad {
   const role = connectorRoleOf(elements, part, connectorId);
   if (role !== "load") return { value: 0, known: true, role };
+  const demand = declaredConnectorDemand(elements, part, connectorId);
+  return { value: demand ?? 0, known: demand !== null, role };
+}
+
+/** Look up the demand declared for a connector without inferring its network role. */
+export function declaredConnectorDemand(elements: Readonly<Elements>, part: PartInstance, connectorId: string): number | null {
   const type = elements[part.typeId];
-  if (!type || type.kind !== "part_type") return { value: 0, known: false, role };
+  if (!type || type.kind !== "part_type") return null;
   const c = resolveConnectors(type.definition, part.values).find((x) => x.id === connectorId);
-  if (c?.flow !== undefined) return { value: c.flow, known: true, role };
+  if (c?.flow !== undefined) return c.flow;
   const fromType = partConnectionTypeLoad(elements, part, c?.systemKind ?? null);
-  if (fromType !== null) return { value: fromType, known: true, role };
+  if (fromType !== null) return fromType;
   const primary = c ? serviceById(c.systemKind)?.quantities[0]?.replace(/^load\./, "") : undefined;
   const keys = primary ? [primary, ...FALLBACK_LOAD_PARAMS] : FALLBACK_LOAD_PARAMS;
   for (const k of keys) {
     const v = paramValue(type.definition, part.values, k);
-    if (typeof v === "number") return { value: v, known: true, role };
+    if (typeof v === "number") return v;
   }
-  return { value: 0, known: false, role };
+  return null;
 }
 
 /** What one linked connector of a part adds to the system: its design flow, else its fallback load parameter. */
@@ -213,9 +219,14 @@ export function rederiveHosted(elements: Readonly<Elements>, f: RunFitting): Run
  * 1. Any part declaring `sectionLinks` passes flow to same-`systemKind` external
  *    connectors reachable through internal flow/return/bypass links (regardless
  *    of category).
- * 2. Legacy inline accessories (`pipe_accessory`) without `sectionLinks` pair
- *    opposite `flowDirection` connectors on the same `systemKind`.
- * Parts still never join two distinct systems together.
+ * 2. Inline accessories (`*_accessory`) and connectors with explicit
+ *    `role: "passthrough"` pair connectors on the same `domain` and `systemKind`
+ *    unless either port declares `"source"` / `"load"` or both carry the same
+ *    directed `flowDirection` (`"in"` with `"in"`, or `"out"` with `"out"`).
+ * 3. Connector-scoped coupling roles may identify a single, unambiguous
+ *    legacy in/out path on sectionless parts without authored connector roles.
+ * Parts still never join two distinct systems together, and equipment that
+ * transforms or consumes flow does not pass through implicitly.
  */
 function inlineThrough(elements: Readonly<Elements>, part: PartInstance, connectorId: string): string[] {
   const type = elements[part.typeId];
@@ -231,15 +242,31 @@ function inlineThrough(elements: Readonly<Elements>, part: PartInstance, connect
         .map((c) => c.id);
     }
   }
-  // Which way flow goes through a connector doesn't depend on parameters: read the definition.
-  if (!me.flowDirection || me.flowDirection === "bidirectional") return [];
+  if (me.role === "source" || me.role === "load") return [];
   const cat = type.definition.category;
   const isInlineAccessory = cat === "pipe_accessory" || cat.endsWith("_accessory");
   const explicitPass = me.role === "passthrough";
-  if (!isInlineAccessory && !explicitPass) return [];
-  return connectors
-    .filter((c) => c.id !== me.id && c.systemKind === me.systemKind && c.flowDirection !== undefined && c.flowDirection !== me.flowDirection && (isInlineAccessory || c.role === "passthrough"))
-    .map((c) => c.id);
+  const isDirected = (dir: PartConnector["flowDirection"]): dir is "in" | "out" => dir === "in" || dir === "out";
+  if (isInlineAccessory || explicitPass) {
+    return connectors
+      .filter((c) => {
+        if (c.id === me.id || c.domain !== me.domain || c.systemKind !== me.systemKind) return false;
+        if (c.role === "source" || c.role === "load") return false;
+        if (!isInlineAccessory && c.role !== "passthrough") return false;
+        if (isDirected(me.flowDirection) && isDirected(c.flowDirection) && me.flowDirection === c.flowDirection) return false;
+        return true;
+      })
+      .map((c) => c.id);
+  }
+  if (me.role !== undefined || !isDirected(me.flowDirection) || type.definition.sections?.length || type.definition.sectionLinks !== undefined) return [];
+  // Resolve the same two ports from either side. A third same-stream port
+  // (or a declared role on either port) requires explicit topology.
+  const stream = connectors.filter((c) => c.domain === me.domain && c.systemKind === me.systemKind);
+  if (stream.length !== 2) return [];
+  const other = stream.find((c) => c.id !== me.id);
+  if (!other || other.role !== undefined || other.flowDirection !== (me.flowDirection === "in" ? "out" : "in")) return [];
+  return couplingRoleFor(elements, part, me.id) === "passthrough" &&
+    couplingRoleFor(elements, part, other.id) === "passthrough" ? [other.id] : [];
 }
 
 /** Graph node: a run element, or one connector of a part (parts never join two systems together). */

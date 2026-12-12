@@ -39,6 +39,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Link-type catalogs | 1 |
 | Lint rules | 11 |
 | Load sections | 1 |
+| Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Pack reads | 12 |
@@ -129,6 +130,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Linked model elements as reference geometry | 4 |
 | Lint rules | 6 |
 | Load sections | 1 |
+| Materials | 7 |
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Network couplings | 3 |
@@ -177,6 +179,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | IFC import rules | 2 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
+| Lint rules | 1 |
 | Material layer sets | 9 |
 | Materials | 41 |
 | Parameter sets | 1 |
@@ -202,6 +205,7 @@ Steel beams, columns and pad footings, a wide-flange catalogue, live load by use
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
 | Lint rules | 1 |
+| Materials | 5 |
 | Network adapters | 1 |
 | Parameter sets | 1 |
 | Plan graphics by class | 5 |
@@ -221,15 +225,15 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | --- | --- |
 | Add-on library rows | 11 |
 | Calculations | 16 |
-| Commands | 4 |
+| Commands | 5 |
 | Element classes | 45 |
-| Element kinds | 2 |
+| Element kinds | 3 |
 | Field providers | 1 |
 | Form schedules | 3 |
-| Lint rules | 23 |
+| Lint rules | 25 |
 | Materials | 13 |
 | Network adapters | 1 |
-| Pack reads | 9 |
+| Pack reads | 10 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Services | 7 |

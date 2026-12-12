@@ -44,7 +44,8 @@ const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
 
 function sanitizeFileName(raw: string, fallbackStem: string, mime: string): string {
   const ext = MIME_EXTENSIONS[mime] ?? "";
-  const cleaned = raw
+  const source = typeof raw === "string" ? raw : "";
+  const cleaned = source
     .normalize("NFKD")
     .replace(/[^A-Za-z0-9._ -]/g, "")
     .trim()
@@ -57,7 +58,7 @@ function sanitizeFileName(raw: string, fallbackStem: string, mime: string): stri
 }
 
 function defaultFileStem(model: ModelState, req: ScriptExportRequest): string {
-  const modelPart = (model.modelId || "model").replace(/[^A-Za-z0-9._-]/g, "-");
+  const modelPart = (typeof model.modelId === "string" && model.modelId ? model.modelId : "model").replace(/[^A-Za-z0-9._-]/g, "-");
   if (req.scope.kind === "elements") {
     if (req.scope.ids.length === 1) {
       const id = req.scope.ids[0]!;

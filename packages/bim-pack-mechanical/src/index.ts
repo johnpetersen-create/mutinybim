@@ -66,3 +66,4 @@ export * from "./detail-symbols";
 export * from "./loads/thermal-channels";
 export * from "./blocks/thermal-loads-table";
 export { thermalDesignDayLoadsCalc, THERMAL_DESIGN_DAY_CALCS, type DesignDayLoadsDetail, type DesignDaySpaceLoadRow } from "./calc/thermal-loads-plugin";
+export { MECHANICAL_MATERIAL, MECHANICAL_MATERIALS } from "./materials";

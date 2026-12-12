@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
 'use client'
+// SPDX-License-Identifier: Apache-2.0
 
 import { useMemo, useState } from 'react'
 import { Check, CircleAlert, Plus, Sparkles, Trash2 } from 'lucide-react'
@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table'
 
 const W_TO_KBTUH = 0.003412141633127942
+const W_PER_K_TO_BTUH_PER_F = 1.895634
 
 const FMT_INT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const FMT_DEC1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
@@ -611,7 +612,11 @@ export function ScenarioComparePanel({
                       <TableCell className="px-1.5 py-1.5 text-right text-[11px]">
                         <div>{formatUa(row.envelopeUaWPerK, row.envelopeUaBtuhPerF)}</div>
                         <div className="text-[10px] text-muted-foreground">
-                          {FMT_DEC1.format(row.overallWwrPct)}% ({signedNum(row.envelopeUaDeltaWPerK)} W/K)
+                          {FMT_DEC1.format(row.overallWwrPct)}% (
+                          {isMetric
+                            ? `${signedNum(row.envelopeUaDeltaWPerK)} W/K`
+                            : `${signedNum(row.envelopeUaDeltaWPerK * W_PER_K_TO_BTUH_PER_F)} Btu/h·°F`}
+                          )
                         </div>
                       </TableCell>
                       <TableCell className="px-1.5 py-1.5 text-right text-[11px]">

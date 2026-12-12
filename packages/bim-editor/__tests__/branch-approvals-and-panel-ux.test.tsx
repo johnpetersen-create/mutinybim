@@ -71,12 +71,12 @@ function makePlanView(): ViewElement {
 describe('branch approvals normalization, schedule pane resilience, and properties panel UX', () => {
   it('SheetCodeChangeBanner normalizes branch modelId site-1~branch123 to base modelId site-1', async () => {
     const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
-    const signoffs = jest.fn(
-      async () =>
-        new Response(JSON.stringify({ modelId: 'site-1', records: [], dispositions: [], departed: [] }), {
-          status: 200,
-        }),
-    )
+    // Use the editor port's JSON response shape. jsdom has no Fetch Response.
+    const signoffs = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ modelId: 'site-1', records: [], dispositions: [], departed: [] }),
+    }))
     const host = {
       ...local,
       data: {
@@ -107,6 +107,7 @@ describe('branch approvals normalization, schedule pane resilience, and properti
     await waitFor(() =>
       expect(signoffs).toHaveBeenCalledWith({ projectId: 'proj-1', modelId: 'site-1' }, expect.anything()),
     )
+    await waitFor(() => expect(screen.queryByTestId('code-change-banner-loading')).toBeNull())
     expect(screen.queryByTestId('code-change-banner-error')).toBeNull()
   })
 

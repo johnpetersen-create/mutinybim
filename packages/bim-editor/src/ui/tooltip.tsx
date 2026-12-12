@@ -1,67 +1,31 @@
-"use client"
+'use client'
 
-import * as React from "react"
-import { Tooltip as TooltipPrimitive } from "radix-ui"
+import type { ComponentProps, ReactElement } from 'react'
+import { Tooltip, TooltipContent as SharedContent, TooltipProvider, TooltipTrigger } from '@permitzip/bim-ui'
+import { usePortalContainer, useResolvedOverlayCollision } from './overlay-boundary'
 
-import { cn } from "./cn"
-import { usePortalContainer, useResolvedOverlayCollision } from "./overlay-boundary"
-
-function TooltipProvider({
-  delayDuration = 0,
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
+/** The editor owns its fullscreen mount and docked window bounds. */
+function TooltipContent({ collisionPadding, collisionBoundary, ...props }: ComponentProps<typeof SharedContent>) {
+  const overlay = useResolvedOverlayCollision(collisionBoundary, typeof collisionPadding === 'number' ? collisionPadding : undefined)
+  const container = usePortalContainer()
   return (
-    <TooltipPrimitive.Provider
-      data-slot="tooltip-provider"
-      delayDuration={delayDuration}
+    <SharedContent
+      container={container}
+      collisionBoundary={overlay.collisionBoundary}
+      collisionPadding={collisionPadding ?? overlay.collisionPadding}
       {...props}
     />
   )
 }
 
-function Tooltip({
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Root>) {
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} />
-}
-
-function TooltipTrigger({
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />
-}
-
-function TooltipContent({
-  className,
-  sideOffset = 0,
-  children,
-  collisionPadding,
-  collisionBoundary,
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Content>) {
-  const overlay = useResolvedOverlayCollision(
-    collisionBoundary,
-    typeof collisionPadding === "number" ? collisionPadding : undefined,
-  )
-  const container = usePortalContainer()
+function TooltipHint({ text, children }: { text?: string; children: ReactElement }) {
+  if (!text) return children
   return (
-    <TooltipPrimitive.Portal container={container}>
-      <TooltipPrimitive.Content
-        data-slot="tooltip-content"
-        sideOffset={sideOffset}
-        collisionPadding={collisionPadding ?? overlay.collisionPadding}
-        collisionBoundary={overlay.collisionBoundary}
-        className={cn(
-          "z-[70] inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs text-background has-data-[slot=kbd]:pr-1.5 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-          className
-        )}
-        {...props}
-      >
-        {children}
-        <TooltipPrimitive.Arrow className="z-[70] size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px] bg-foreground fill-foreground" />
-      </TooltipPrimitive.Content>
-    </TooltipPrimitive.Portal>
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{text}</TooltipContent>
+    </Tooltip>
   )
 }
 
-export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger }
+export { Tooltip, TooltipContent, TooltipHint, TooltipProvider, TooltipTrigger }

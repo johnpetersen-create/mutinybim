@@ -282,7 +282,8 @@ function normalizeLookupKey(raw: string): string {
 }
 
 function sha256Digest(text: string): string {
-  return `sha256:${payloadDigest(utf8Bytes(text))}`;
+  const digest = payloadDigest(utf8Bytes(text));
+  return digest.startsWith("sha256:") ? digest : `sha256:${digest}`;
 }
 
 /** Magnus-Tetens dew-point (°C) from dry-bulb (°C) and RH (%). Guaranteed <= dryBulbC. */

@@ -46,6 +46,7 @@ import {
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking } from "./working";
 
 /**
@@ -397,6 +398,265 @@ const slug = (s: string) => {
   return /^[a-z]/.test(out) ? out : `p_${out}`.slice(0, 40);
 };
 
+const PART_BODY_OPTIONS = knownOptionKeys<BodyOptions>({
+  cut: true,
+  show: true,
+  material: true,
+  id: true,
+});
+
+const PART_PARAM_OPTIONS = knownOptionKeys<{
+  readonly label: string;
+  readonly value: Measure | number | string | boolean;
+  readonly unit?: ParamDef["unit"];
+}>({
+  label: true,
+  value: true,
+  unit: true,
+});
+
+const PART_INSTANCE_PARAM_OPTIONS = knownOptionKeys<{
+  readonly label: string;
+  readonly kind: "text" | "number" | "boolean" | "choice" | "angle";
+  readonly default?: string | number | boolean;
+  readonly unit?: ParamDef["unit"];
+  readonly choices?: readonly string[];
+  readonly min?: number;
+  readonly max?: number;
+}>({
+  label: true,
+  kind: true,
+  default: true,
+  unit: true,
+  choices: true,
+  min: true,
+  max: true,
+});
+
+const PART_EXTRUDE_OPTIONS = knownOptionKeys<{
+  readonly on?: View;
+  readonly at?: Length;
+  readonly from?: Length;
+  readonly to: Length;
+} & BodyOptions>({
+  on: true,
+  at: true,
+  from: true,
+  to: true,
+  cut: true,
+  show: true,
+  material: true,
+  id: true,
+});
+
+const PART_CUT_OPTIONS = knownOptionKeys<{
+  readonly on?: View;
+  readonly at?: Length;
+  readonly from?: Length;
+  readonly to: Length;
+} & Omit<BodyOptions, "cut">>({
+  on: true,
+  at: true,
+  from: true,
+  to: true,
+  show: true,
+  material: true,
+  id: true,
+});
+
+const PART_REVOLVE_OPTIONS = knownOptionKeys<{
+  readonly on?: View;
+  readonly at?: Length;
+  readonly axis: readonly [readonly [Length, Length], readonly [Length, Length]];
+  readonly angle?: number;
+  readonly startAngle?: number;
+} & BodyOptions>({
+  on: true,
+  at: true,
+  axis: true,
+  angle: true,
+  startAngle: true,
+  cut: true,
+  show: true,
+  material: true,
+  id: true,
+});
+
+const PART_LOFT_SECTION_OPTIONS = knownOptionKeys<{
+  readonly profile: Profile;
+  readonly on?: View;
+  readonly at: Length;
+}>({
+  profile: true,
+  on: true,
+  at: true,
+});
+
+const PART_BOX_SIZE_OPTIONS = knownOptionKeys<{
+  readonly length: Length;
+  readonly width: Length;
+  readonly height: Length;
+}>({
+  length: true,
+  width: true,
+  height: true,
+});
+
+const PART_BOX_AT_OPTIONS = knownOptionKeys<{
+  readonly x?: Length;
+  readonly y?: Length;
+  readonly base?: Length;
+} & BodyOptions>({
+  x: true,
+  y: true,
+  base: true,
+  cut: true,
+  show: true,
+  material: true,
+  id: true,
+});
+
+const PART_CYLINDER_SPEC_OPTIONS = knownOptionKeys<{
+  readonly diameter: Length;
+  readonly length?: Length;
+  readonly height?: Length;
+  readonly axis?: "x" | "y" | "z";
+}>({
+  diameter: true,
+  length: true,
+  height: true,
+  axis: true,
+});
+
+const PART_CYLINDER_AT_OPTIONS = knownOptionKeys<{
+  readonly x?: Length;
+  readonly y?: Length;
+  readonly z?: Length;
+  readonly base?: Length;
+} & BodyOptions>({
+  x: true,
+  y: true,
+  z: true,
+  base: true,
+  cut: true,
+  show: true,
+  material: true,
+  id: true,
+});
+
+const PART_TRANSITION_OPTIONS = knownOptionKeys<{
+  readonly length: Length;
+  readonly fromWidth: Length;
+  readonly toWidth: Length;
+  readonly height?: Length;
+  readonly fromHeight?: Length;
+  readonly toHeight?: Length;
+  readonly offset?: readonly [Length, Length];
+} & BodyOptions>({
+  length: true,
+  fromWidth: true,
+  toWidth: true,
+  height: true,
+  fromHeight: true,
+  toHeight: true,
+  offset: true,
+  cut: true,
+  show: true,
+  material: true,
+  id: true,
+});
+
+const PART_IMPORT_BODY_AT_OPTIONS = knownOptionKeys<{
+  readonly x?: Length;
+  readonly y?: Length;
+  readonly z?: Length;
+  readonly turn?: number;
+}>({
+  x: true,
+  y: true,
+  z: true,
+  turn: true,
+});
+
+const PART_SYMBOL_DRAW_OPTIONS = knownOptionKeys<{
+  readonly shapes?: readonly Profile[];
+  readonly lines?: readonly (readonly [readonly [Length, Length], readonly [Length, Length]])[];
+  readonly texts?: readonly { readonly at: readonly [Length, Length]; readonly text: string; readonly heightMm?: number; readonly anchor?: "start" | "middle" | "end" }[];
+  readonly units?: "model" | "paper";
+  readonly minPaperMm?: number;
+  readonly pen?: "thin" | "medium" | "wide" | "heavy";
+  readonly filled?: boolean;
+  readonly mask?: boolean;
+}>({
+  shapes: true,
+  lines: true,
+  texts: true,
+  units: true,
+  minPaperMm: true,
+  pen: true,
+  filled: true,
+  mask: true,
+});
+
+const PART_CLEARANCE_OPTIONS = knownOptionKeys<{
+  readonly id: string;
+  readonly name: string;
+  readonly purpose: string;
+  readonly face: Face;
+  readonly depth: Length;
+  readonly width?: Length;
+  readonly height?: Length;
+  readonly fromFloor?: boolean;
+}>({
+  id: true,
+  name: true,
+  purpose: true,
+  face: true,
+  depth: true,
+  width: true,
+  height: true,
+  fromFloor: true,
+});
+
+const PART_CONNECTOR_ON_FACE_OPTIONS = knownOptionKeys<ConnectorOnFace>({
+  id: true,
+  label: true,
+  domain: true,
+  systemKind: true,
+  shape: true,
+  width: true,
+  height: true,
+  diameter: true,
+  offset: true,
+  flow: true,
+  flowDirection: true,
+  role: true,
+  openAsDesigned: true,
+  endType: true,
+  voltage: true,
+  poles: true,
+});
+
+const PART_CONNECTOR_AT_OPTIONS = knownOptionKeys<ConnectorAtSpec>({
+  id: true,
+  label: true,
+  domain: true,
+  systemKind: true,
+  shape: true,
+  width: true,
+  height: true,
+  diameter: true,
+  at: true,
+  facing: true,
+  flow: true,
+  flowDirection: true,
+  role: true,
+  openAsDesigned: true,
+  endType: true,
+  voltage: true,
+  poles: true,
+});
+
 export class PartBuilder {
   private readonly typeParams: ParamDef[] = [];
   private readonly instanceParams: ParamDef[] = [];
@@ -438,6 +698,7 @@ export class PartBuilder {
    * measure becomes a length parameter in millimetres; a number keeps its unit.
    */
   param(name: string, spec: { readonly label: string; readonly value: Measure } | { readonly label: string; readonly value: number; readonly unit?: ParamDef["unit"] } | { readonly label: string; readonly value: string | boolean }): Dim {
+    assertKnownOptions(spec, PART_PARAM_OPTIONS, "PartBuilder.param");
     if (this.typeParams.some((p) => p.name === name) || this.instanceParams.some((p) => p.name === name)) throw new PartBuildError(`Parameter ${name} is declared twice.`);
     const v = spec.value;
     if (v === undefined || v === null) {
@@ -463,6 +724,7 @@ export class PartBuilder {
    * properties and schedules, not in the shape.
    */
   instanceParam(name: string, spec: { readonly label: string; readonly kind: "text" | "number" | "boolean" | "choice" | "angle"; readonly default?: string | number | boolean; readonly unit?: ParamDef["unit"]; readonly choices?: readonly string[]; readonly min?: number; readonly max?: number }): this {
+    assertKnownOptions(spec, PART_INSTANCE_PARAM_OPTIONS, "PartBuilder.instanceParam");
     if (this.typeParams.some((p) => p.name === name) || this.instanceParams.some((p) => p.name === name)) throw new PartBuildError(`Parameter ${name} is declared twice.`);
     if (spec.kind === "choice" && (!spec.choices || spec.choices.length === 0)) throw new PartBuildError(`${spec.label} is a choice: give its choices.`);
     this.instanceParams.push({
@@ -473,6 +735,20 @@ export class PartBuilder {
       ...(spec.min !== undefined ? { min: spec.min } : {}),
       ...(spec.max !== undefined ? { max: spec.max } : {}),
     });
+    return this;
+  }
+
+  /**
+   * Copies declared `instanceParams` from an existing `PartTypeDefinition` (or
+   * `part_type` element) when not already declared on this builder, so revising
+   * an existing part type keeps its instance parameter declarations intact.
+   */
+  preserveInstanceParams(existing: Pick<PartTypeDefinition, "instanceParams"> | { readonly definition: Pick<PartTypeDefinition, "instanceParams"> }): this {
+    const src = "definition" in existing ? existing.definition.instanceParams : existing.instanceParams;
+    for (const p of src) {
+      if (this.typeParams.some((t) => t.name === p.name) || this.instanceParams.some((i) => i.name === p.name)) continue;
+      this.instanceParams.push({ ...p, ...(p.choices ? { choices: [...p.choices] } : {}) });
+    }
     return this;
   }
 
@@ -664,6 +940,7 @@ export class PartBuilder {
    * drawing plane sits along that direction; `from` and `to` are measured from it.
    */
   extrude(profile: Profile, spec: { readonly on?: View; readonly at?: Length; readonly from?: Length; readonly to: Length } & BodyOptions): this {
+    assertKnownOptions(spec, PART_EXTRUDE_OPTIONS, "PartBuilder.extrude");
     const on = spec.on ?? "plan";
     const axis = VIEW_AXIS[on];
     const at = spec.at === undefined ? 0 : mm(spec.at, "Plane position");
@@ -679,11 +956,13 @@ export class PartBuilder {
 
   /** `extrude` that removes material: openings, recesses, holes through a casing. */
   cut(profile: Profile, spec: { readonly on?: View; readonly at?: Length; readonly from?: Length; readonly to: Length } & Omit<BodyOptions, "cut">): this {
+    assertKnownOptions(spec, PART_CUT_OPTIONS, "PartBuilder.cut");
     return this.extrude(profile, { ...spec, cut: true });
   }
 
   /** Turn a profile about a line in the same view (`axis` from one point to another): round bodies, domes, bells, nozzles. */
   revolve(profile: Profile, spec: { readonly on?: View; readonly at?: Length; readonly axis: readonly [readonly [Length, Length], readonly [Length, Length]]; readonly angle?: number; readonly startAngle?: number } & BodyOptions): this {
+    assertKnownOptions(spec, PART_REVOLVE_OPTIONS, "PartBuilder.revolve");
     const on = spec.on ?? "front";
     const at = spec.at === undefined ? 0 : mm(spec.at, "Plane position");
     const base = this.base(spec, `Revolve (${on})`);
@@ -761,9 +1040,11 @@ export class PartBuilder {
 
   /** A solid through two or more sections (a rectangle-to-round transition, a hood, a cone): each section a profile on its own plane, in order. */
   loft(sections: readonly { readonly profile: Profile; readonly on?: View; readonly at: Length }[], opts: BodyOptions = {}): this {
+    assertKnownOptions(opts, PART_BODY_OPTIONS, "PartBuilder.loft");
     if (sections.length < 2) throw new PartBuildError("A loft needs two or more sections.");
     const base = this.base(opts, "Loft");
     const ids = sections.map((sec, i) => {
+      assertKnownOptions(sec, PART_LOFT_SECTION_OPTIONS, `PartBuilder.loft section ${i + 1}`);
       if (sec.profile.holes.length > 0) throw new PartBuildError(`Loft section ${i + 1} has holes; a section is one outline (cut the hole after).`);
       return this.profileOn(sec.profile, VIEW_AXIS[sec.on ?? "plan"], mm(sec.at, `Section ${i + 1} position`), `${base.name} section ${i + 1}`);
     });
@@ -773,6 +1054,8 @@ export class PartBuilder {
 
   /** A box standing on the base, centred on the insertion point unless `at` (its centre on plan, and its base height) says otherwise. The first box is the part's envelope: faces for connectors are its faces. */
   box(size: { readonly length: Length; readonly width: Length; readonly height: Length }, at?: { readonly x?: Length; readonly y?: Length; readonly base?: Length } & BodyOptions): this {
+    assertKnownOptions(size, PART_BOX_SIZE_OPTIONS, "PartBuilder.box");
+    if (at !== undefined) assertKnownOptions(at, PART_BOX_AT_OPTIONS, "PartBuilder.box at");
     const L = mm(size.length, "Length");
     const W = mm(size.width, "Width");
     const H = mm(size.height, "Height");
@@ -784,8 +1067,13 @@ export class PartBuilder {
     return this;
   }
 
-  /** A cylinder along `axis` (default `"z"`, standing on the base). Accepts `length` or `height`. */
-  cylinder(spec: { readonly diameter: Length; readonly length?: Length; readonly height?: Length; readonly axis?: "x" | "y" | "z" }, at?: { readonly x?: Length; readonly y?: Length; readonly z?: Length } & BodyOptions): this {
+  /** A cylinder along `axis` (default `"z"`, standing on the base). Accepts `length` or `height`, and either `base` (bottom elevation) or `z` (centre elevation). */
+  cylinder(spec: { readonly diameter: Length; readonly length?: Length; readonly height?: Length; readonly axis?: "x" | "y" | "z" }, at?: { readonly x?: Length; readonly y?: Length; readonly z?: Length; readonly base?: Length } & BodyOptions): this {
+    assertKnownOptions(spec, PART_CYLINDER_SPEC_OPTIONS, "PartBuilder.cylinder");
+    if (at !== undefined) assertKnownOptions(at, PART_CYLINDER_AT_OPTIONS, "PartBuilder.cylinder at");
+    if (at?.base !== undefined && at?.z !== undefined) {
+      throw new PartBuildError("Cylinder takes either base (bottom elevation) or z (center elevation), not both.");
+    }
     const axis = spec.axis ?? "z";
     if (axis !== "x" && axis !== "y" && axis !== "z") {
       throw new PartBuildError(`Cylinder axis must be "x", "y", or "z" (got ${describeInvalidValue(axis)}).`);
@@ -796,15 +1084,28 @@ export class PartBuilder {
     }
     const D = mm(spec.diameter, "Diameter");
     const L = mm(rawLength, spec.length !== undefined ? "Length" : "Height");
-    const zc = at?.z === undefined ? (axis === "z" ? scaled(L, 0.5) : scaled(D, 0.5)) : mm(at.z, "z");
     const x = at?.x === undefined ? 0 : mm(at.x, "x");
     const y = at?.y === undefined ? 0 : mm(at.y, "y");
     const half = scaled(L, 0.5);
     const opts = bodyOpts(at);
-    if (axis === "z") this.extrude(circleProfile(D, { center: [x, y] }), { ...opts, on: "plan", from: sum(zc, neg(half)), to: sum(zc, half) });
-    else if (axis === "x") this.extrude(circleProfile(D, { center: [y, zc] }), { ...opts, on: "front", from: sum(x, neg(half)), to: sum(x, half) });
-    else this.extrude(circleProfile(D, { center: [x, zc] }), { ...opts, on: "side", from: sum(y, neg(half)), to: sum(y, half) });
-    const zBase = sum(zc, neg(axis === "z" ? half : scaled(D, 0.5)));
+    let zBase: Dim;
+    if (at?.base !== undefined) {
+      const baseVal = mm(at.base, "Base");
+      zBase = baseVal;
+      if (axis === "z") {
+        this.extrude(circleProfile(D, { center: [x, y] }), { ...opts, on: "plan", from: baseVal, to: sum(baseVal, L) });
+      } else {
+        const zc = sum(baseVal, scaled(D, 0.5));
+        if (axis === "x") this.extrude(circleProfile(D, { center: [y, zc] }), { ...opts, on: "front", from: sum(x, neg(half)), to: sum(x, half) });
+        else this.extrude(circleProfile(D, { center: [x, zc] }), { ...opts, on: "side", from: sum(y, neg(half)), to: sum(y, half) });
+      }
+    } else {
+      const zc = at?.z === undefined ? (axis === "z" ? half : scaled(D, 0.5)) : mm(at.z, "z");
+      if (axis === "z") this.extrude(circleProfile(D, { center: [x, y] }), { ...opts, on: "plan", from: sum(zc, neg(half)), to: sum(zc, half) });
+      else if (axis === "x") this.extrude(circleProfile(D, { center: [y, zc] }), { ...opts, on: "front", from: sum(x, neg(half)), to: sum(x, half) });
+      else this.extrude(circleProfile(D, { center: [x, zc] }), { ...opts, on: "side", from: sum(y, neg(half)), to: sum(y, half) });
+      zBase = sum(zc, neg(axis === "z" ? half : scaled(D, 0.5)));
+    }
     this.setEnvelope(axis === "z" ? { length: D, width: D, height: L, x, y, base: zBase } : axis === "x" ? { length: L, width: D, height: D, x, y, base: zBase } : { length: D, width: L, height: D, x, y, base: zBase });
     return this;
   }
@@ -815,6 +1116,7 @@ export class PartBuilder {
    * body between two openings of different sizes.
    */
   transition(spec: { readonly length: Length; readonly fromWidth: Length; readonly toWidth: Length; readonly height?: Length; readonly fromHeight?: Length; readonly toHeight?: Length; readonly offset?: readonly [Length, Length] } & BodyOptions): this {
+    assertKnownOptions(spec, PART_TRANSITION_OPTIONS, "PartBuilder.transition");
     const L = mm(spec.length, "Length");
     const W1 = mm(spec.fromWidth, "From width");
     const W2 = mm(spec.toWidth, "To width");
@@ -873,6 +1175,8 @@ export class PartBuilder {
    * is where the file's origin goes; `turn` turns it about z, degrees.
    */
   importBody(body: ImportedBodyRef, at: { readonly x?: Length; readonly y?: Length; readonly z?: Length; readonly turn?: number } = {}, opts: BodyOptions = {}): this {
+    assertKnownOptions(at, PART_IMPORT_BODY_AT_OPTIONS, "PartBuilder.importBody at");
+    assertKnownOptions(opts, PART_BODY_OPTIONS, "PartBuilder.importBody");
     const base = this.base(opts, `Imported ${body.format} body`);
     this.body({ kind: "imported", ...base, body, at: { x: at.x === undefined ? 0 : mm(at.x, "x"), y: at.y === undefined ? 0 : mm(at.y, "y"), z: at.z === undefined ? 0 : mm(at.z, "z") }, ...(at.turn !== undefined ? { rotationDeg: at.turn } : {}) });
     return this;
@@ -903,6 +1207,7 @@ export class PartBuilder {
     },
     view: "plan" | "below" = "plan",
   ): this {
+    assertKnownOptions(draw, PART_SYMBOL_DRAW_OPTIONS, "PartBuilder.symbol");
     const hasGeom = (draw.shapes?.length ?? 0) > 0 || (draw.lines?.length ?? 0) > 0;
     const hasTexts = (draw.texts?.length ?? 0) > 0;
     if (!hasGeom && !hasTexts) throw new PartBuildError("A symbol needs shapes, lines, or texts.");
@@ -957,6 +1262,7 @@ export class PartBuilder {
 
   /** Space kept clear in front of a face (service access, combustibles, working space, airflow); never solid. */
   clearance(zone: { readonly id: string; readonly name: string; readonly purpose: string; readonly face: Face; readonly depth: Length; readonly width?: Length; readonly height?: Length; readonly fromFloor?: boolean }): this {
+    assertKnownOptions(zone, PART_CLEARANCE_OPTIONS, "PartBuilder.clearance");
     if (!(CLEARANCE_FACES as readonly string[]).includes(zone.face)) throw new PartBuildError(`A clearance goes on a face: ${CLEARANCE_FACES.join(", ")}.`);
     let purpose = zone.purpose;
     if (purpose === "airflow") {
@@ -987,6 +1293,7 @@ export class PartBuilder {
    * and `openAsDesigned` (`true` for ports intentionally open to atmosphere/space).
    */
   connector(face: Face, c: ConnectorOnFace, of: "envelope" | "body" = "envelope"): this {
+    assertKnownOptions(c, PART_CONNECTOR_ON_FACE_OPTIONS, "PartBuilder.connector");
     const env = of === "body" ? this.bodyBox() : this.envelope;
     if (!env) throw new PartBuildError(of === "body" ? `Connector ${c.id} goes on a face of the part: draw a body first.` : `Connector ${c.id} goes on a face of the part: draw a box, cylinder or transition first.`);
     const [u, v] = c.offset ? [mm(c.offset[0], `${c.label} offset`), mm(c.offset[1], `${c.label} offset`)] : [0, 0];
@@ -1009,6 +1316,7 @@ export class PartBuilder {
    * (`"source" | "load" | "passthrough"`) and `openAsDesigned`.
    */
   connectorAt(c: ConnectorAtSpec): this {
+    assertKnownOptions(c, PART_CONNECTOR_AT_OPTIONS, "PartBuilder.connectorAt");
     this.addConnector(c, [mm(c.at[0], `${c.label} x`), mm(c.at[1], `${c.label} y`), mm(c.at[2], `${c.label} z`)], NORMALS[c.facing], WIDTH_AXIS[c.facing]);
     return this;
   }

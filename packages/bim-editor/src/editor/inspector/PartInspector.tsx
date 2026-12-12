@@ -301,9 +301,9 @@ function PartInspectorFields(props: PartInspectorProps) {
   const statusText = status === 'not_saved' ? 'Not saved yet: press Save changes.' : status === 'saving' ? 'Saving…' : (saveMessage ?? 'Saved')
   const editWhy = canEdit ? undefined : "Live editing isn't connected, so changes can't be saved"
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-testid="part-properties" data-inspector="parameters">
+    <div className="@container/part flex min-w-0 flex-col gap-3" data-testid="part-properties" data-inspector="parameters">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="min-w-0 break-words whitespace-normal text-sm font-medium">{part.mark ? `${part.mark} — ${type?.typeName ?? 'Part'}` : (type?.typeName ?? 'Part')}</span>
+        <h3 className="min-w-0 break-words whitespace-normal text-[15px] leading-snug font-semibold">{part.mark ? `${part.mark} — ${type?.typeName ?? 'Part'}` : (type?.typeName ?? 'Part')}</h3>
         <span className="min-w-0 break-words whitespace-normal text-xs text-muted-foreground">
           {type ? `${partGroupName(type)} · ` : ''}
           {levelName}
@@ -316,21 +316,21 @@ function PartInspectorFields(props: PartInspectorProps) {
         <PartPositionControls part={part} type={type} canEdit={canEdit} onPreview={props.onPositionPreview} onShowTravel={props.onShowTravel} onCommand={props.onCommand} />
       )}
       <form onSubmit={apply} className="flex flex-col gap-3">
-        <FieldSet data-testid="inspector-section-this-part">
-          <FieldLegend variant="label">This part</FieldLegend>
-          <FieldGroup className="grid grid-cols-2 gap-2">
+        <FieldSet data-testid="inspector-section-this-part" className="min-w-0 gap-2">
+          <FieldLegend variant="label" className="sr-only">This part</FieldLegend>
+          <FieldGroup className="grid grid-cols-1 items-end gap-2 @[248px]/part:grid-cols-[2fr_3fr]">
             <Field>
-              <FieldLabel htmlFor="bm-part-mark">Mark</FieldLabel>
+              <FieldLabel className="text-xs" htmlFor="bm-part-mark">Mark</FieldLabel>
               <Input id="bm-part-mark" value={texts[MARK] ?? ''} onChange={(e) => setTexts({ ...texts, [MARK]: e.target.value })} disabled={!canEdit} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="bm-part-height">Height above level ({units === 'metric' ? 'mm' : 'ft'})</FieldLabel>
+              <FieldLabel className="text-xs" htmlFor="bm-part-height">Height above level ({units === 'metric' ? 'mm' : 'ft'})</FieldLabel>
               <Input id="bm-part-height" inputMode="decimal" value={texts[HEIGHT] ?? ''} onChange={(e) => setTexts({ ...texts, [HEIGHT]: e.target.value })} disabled={!canEdit} />
             </Field>
           </FieldGroup>
           {props.typeChoices && props.typeChoices.length > 0 && props.onChangeType && (
             <Field>
-              <FieldLabel htmlFor="bm-part-type">Type</FieldLabel>
+              <FieldLabel className="text-xs" htmlFor="bm-part-type">Type</FieldLabel>
               <Select
                 value={props.typeId}
                 onValueChange={(id) => {
@@ -352,12 +352,12 @@ function PartInspectorFields(props: PartInspectorProps) {
                   </SelectGroup>
                 </SelectContent>
               </Select>
-              <FieldDescription>The single-line symbol and the type parameters follow this type. The part stays where it is.</FieldDescription>
+              <FieldDescription className="text-xs">Changes the symbol and type parameters in place.</FieldDescription>
             </Field>
           )}
         </FieldSet>
         {instanceSections.map((s) => (
-          <FieldSet key={s.id} data-testid={`inspector-section-${s.id}`}>
+          <FieldSet key={s.id} className="min-w-0 gap-2" data-testid={`inspector-section-${s.id}`}>
             <FieldLegend variant="label">{s.label}</FieldLegend>
             <FieldGroup className="gap-2">{s.parameters.filter((p) => !isSpare(p)).map(input)}</FieldGroup>
             {s.parameters.some(isSpare) && (

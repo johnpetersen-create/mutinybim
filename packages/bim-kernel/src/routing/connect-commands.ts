@@ -3,6 +3,7 @@ import { refuse, type AuthoredWrite, type CommandError, type ExecuteOk, type Exe
 import type { KernelErrorCode } from "../model";
 import type { SystemKind } from "../parts";
 import { asElementId, type Connection, type ElementId, type ModelState, type Vec2 } from "../types";
+import { workAxes, workingAngleOf } from "../work-frame";
 import type { Command } from "../commands";
 import { hostHalfHeight, isVertical, portInfo } from "./geometry";
 import { ROUTING_TAP_FACES_FEATURE } from "../connections/connector-faces";
@@ -368,16 +369,22 @@ function routeIntoFlex(model: ModelState, cmd: Extract<ConnectCommand, { type: "
 // ------------------------------------------------------------------ auto connect
 
 /** Plan point lists (with one rise or drop) a route between two open ends could take, simplest first. */
-export function autoRoutePaths(a: { at: RunPoint; out: RunPoint }, b: { at: RunPoint; out: RunPoint }, clearMm: number): Array<Array<Vec2 & { elevationMm?: number }>> {
+export function autoRoutePaths(a: { at: RunPoint; out: RunPoint }, b: { at: RunPoint; out: RunPoint }, clearMm: number, workingAngleDeg = 0): Array<Array<Vec2 & { elevationMm?: number }>> {
   const p1 = { x: a.at.x + a.out.x * clearMm, y: a.at.y + a.out.y * clearMm };
   const q1 = { x: b.at.x + b.out.x * clearMm, y: b.at.y + b.out.y * clearMm };
   const same = (u: Vec2, v: Vec2) => Math.hypot(u.x - v.x, u.y - v.y) < 1;
+  const axes = workingAngleDeg === 0 ? { x: { x: 1, y: 0 }, y: { x: 0, y: 1 } } : workAxes({ angleDeg: workingAngleDeg, origin: { x: 0, y: 0 } });
+  const dx = q1.x - p1.x;
+  const dy = q1.y - p1.y;
+  const du = dx * axes.x.x + dy * axes.x.y;
+  const dv = dx * axes.y.x + dy * axes.y.y;
+  const step = (u: number, v: number): Vec2 => ({ x: p1.x + axes.x.x * u + axes.y.x * v, y: p1.y + axes.x.y * u + axes.y.y * v });
   const plans: Vec2[][] = [
     [p1, q1],
-    [p1, { x: q1.x, y: p1.y }, q1],
-    [p1, { x: p1.x, y: q1.y }, q1],
-    [p1, { x: (p1.x + q1.x) / 2, y: p1.y }, { x: (p1.x + q1.x) / 2, y: q1.y }, q1],
-    [p1, { x: p1.x, y: (p1.y + q1.y) / 2 }, { x: q1.x, y: (p1.y + q1.y) / 2 }, q1],
+    [p1, step(du, 0), q1],
+    [p1, step(0, dv), q1],
+    [p1, step(du / 2, 0), step(du / 2, dv), q1],
+    [p1, step(0, dv / 2), step(du, dv / 2), q1],
   ].map((plan) => plan.filter((p, i, all) => i === 0 || !same(p, all[i - 1] as Vec2)));
   const dz = Math.abs(b.at.z - a.at.z) > 1;
   const out: Array<Array<Vec2 & { elevationMm?: number }>> = [];
@@ -432,8 +439,9 @@ function autoConnect(model: ModelState, cmd: Extract<ConnectCommand, { type: "au
   const direct = exec(model, { ...base, points: [] });
   if (direct.ok) return { ...direct, summary: [`Connected the two ends: ${sizeLabel(size)} ${systemKindLabelOf(model.elements, base.system.id, base.system.kind).toLowerCase()}`] };
   let first: string | null = null;
+  const workDeg = workingAngleOf(model);
   for (const clearMm of [clear, clear * 2]) {
-    for (const points of autoRoutePaths({ at: at.a, out: ia.direction }, { at: at.b, out: ib.direction }, clearMm)) {
+    for (const points of autoRoutePaths({ at: at.a, out: ia.direction }, { at: at.b, out: ib.direction }, clearMm, workDeg)) {
       const r = exec(model, { ...base, points });
       if (r.ok) return { ...r, summary: [`Connected the two ends with a route of ${points.length + 1} legs`] };
       first ??= r.error.message;

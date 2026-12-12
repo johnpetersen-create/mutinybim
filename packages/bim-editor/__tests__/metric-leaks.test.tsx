@@ -48,7 +48,7 @@ import { WallHeightEntry } from '../src/editor/architecture/WallHeightEntry'
 import { OpeningSillField } from '../src/editor/architecture/OpeningSillField'
 import { formatFt2 } from '../src/editor/spaces/space-rows'
 import { boundaryAreaText, boundaryLengthText } from '../src/editor/spaces/SpaceBoundaryProperties'
-import { ductSizeText, selectionRows } from '../src/editor/selection-rows'
+import { profileSizeText, selectionRows } from '../src/editor/selection-rows'
 import { GroupProperties } from '../src/editor/GroupProperties'
 import { PartInspector } from '../src/editor/inspector/PartInspector'
 import { TooltipProvider } from '../src/ui/tooltip'
@@ -172,8 +172,8 @@ describe('property surfaces that follow the model (#659)', () => {
     for (const el of [ductSeg, tap]) for (const [, v] of selectionRows(el, units).rows.slice(0, 2)) if (/\d/.test(v) && !v.startsWith('ds1') && !v.startsWith('t1')) expectMetric(v)
     expect(selectionRows(ductSeg).rows.slice(0, 2)).toEqual([['Size', '14" × 10"'], ['Length', '6.0 ft']])
     expect(selectionRows(tap).rows[0]).toEqual(['Position on trunk', '6.0 ft from start'])
-    expect(ductSizeText({ shape: 'round', diameter: 305 }, units)).toMatch(/^305 mm round$/)
-    expect(ductSizeText({ shape: 'round', diameter: 305 })).toBe('12" round')
+    expect(profileSizeText({ shape: 'round', diameter: 305 }, units)).toMatch(/^305 mm round$/)
+    expect(profileSizeText({ shape: 'round', diameter: 305 })).toBe('12" round')
     expectMetric(quantityText(model, 'length', 14, 'in'))
     expect(quantityText({ settings: { ...model.settings, unitSystem: 'imperial' as const } }, 'length', 14, 'in')).toBe('14.00 in')
   })
@@ -248,6 +248,34 @@ describe('property surfaces that follow the model (#659)', () => {
   })
 })
 
+describe('sheet, tag and schedule text that follows the model', () => {
+  const imperialModel: ModelState = { ...model, settings: { ...DEFAULT_SETTINGS, unitSystem: 'imperial' } }
+  // Sheet dimensions: a dimension style that names no units follows the model; units it names win.
+  it('sheet dimension text', () => {
+    expectMetric(formatLength(1829, styleOf(undefined, units)))
+    expect(formatLength(1829, styleOf(undefined))).toBe(`6'-0"`)
+    expect(formatLength(1829, styleOf({ style: { units: 'ft_in' } }, units))).toBe(`6'-0"`)
+  })
+  // Tags: a duct tag's length field, when its style names no units.
+  it('tag length field', () => {
+    expectMetric(tagFieldValue(model, duct, 'length'))
+    expect(tagFieldValue(imperialModel, duct, 'length')).toBe(`6'-0"`)
+    expect(tagFieldValue(model, duct, 'length', { units: 'ft_in' })).toBe(`6'-0"`)
+  })
+  // Room tags: area, when the style names no units.
+  it('tag area', () => {
+    expectMetric(tagAreaText(9.29, undefined, units))
+    expect(tagAreaText(9.29)).toBe('100 SF')
+    expect(tagAreaText(9.29, 'ft_in', units)).toBe('100 SF')
+  })
+  // Duct schedule LENGTH column (records.ts), handed the model.
+  it('duct schedule length column', () => {
+    const table = evaluateSchedule(model, { category: 'duct', columns: [{ field: 'length' }] })
+    expectMetric(table.rows[0]?.[0] ?? '')
+    expect(evaluateSchedule(imperialModel, { category: 'duct', columns: [{ field: 'length' }] }).rows[0]?.[0]).toBe(`6'-0"`)
+  })
+})
+
 /**
  * Still leaking (later PRs): wall end drag hint and draft label, session hints
  * (model-session), placement where-text, route elevation and slope, run move and
@@ -255,20 +283,9 @@ describe('property surfaces that follow the model (#659)', () => {
  * calibrate underlay, dedicated space form, part clearance editor and curb,
  * group and selection duct-size inputs' fittings, code zones, linked envelope,
  * proposed rooms and fire areas reviews, crop box, print dialog and title
- * blocks, run pressure, sheet dimensions, tags, schedules, 3D level labels.
+ * blocks, run pressure, 3D level labels.
  */
 describe('surfaces that hardcode imperial today', () => {
   // Wall end drag hint (WallEndGrips).
   it.failing('wall end drag hint', () => expectMetric(withUnits(endDragHint)(model.elements, 'w1', 'end', null, 1829, false, units)))
-  // Sheet dimensions: DEFAULT_DIMENSION_STYLE is ft_in whatever the model says.
-  it.failing('sheet dimension text', () => expectMetric(formatLength(1829, withUnits(styleOf)(undefined, units))))
-  // Tags: a duct tag's length field reads feet and inches although it is handed the model.
-  it.failing('tag length field', () => expectMetric(tagFieldValue(model, duct, 'length')))
-  // Room tags: area defaults to SF.
-  it.failing('tag area', () => expectMetric(withUnits(tagAreaText)(9.29, undefined, units)))
-  // Duct schedule LENGTH column (records.ts feetInchesLabel), also handed the model.
-  it.failing('duct schedule length column', () => {
-    const table = evaluateSchedule(model, { category: 'duct', columns: [{ field: 'length' }] })
-    expectMetric(table.rows[0]?.[0] ?? '')
-  })
 })

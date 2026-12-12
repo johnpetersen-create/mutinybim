@@ -1,5 +1,6 @@
 import { pushTo } from "../../collections";
 import { linksFedFrom } from "../../connections/model";
+import { linkAdapterId, SERVICE_TRADES } from "../../connections/types";
 import { componentBeyond, isCouplerPart, isCouplingOutlet, networkCouplings, type NetworkCouplingDef } from "../../load-points/walk-loads";
 import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
@@ -127,22 +128,27 @@ function pipedServes(elements: Elements, part: PartInstance): ElementId[] {
   return [...points, ...parts.filter((p) => !attached.has(p))];
 }
 
+const POWER_TRADE = SERVICE_TRADES[0];
+
 /** What a panel's circuits and feeders serve, or a circuit's or feeder's members. */
 function electricalServes(elements: Elements, el: BimElement): ElementId[] {
-  if (el.kind === "service_link") return el.members.map((m) => m.elementId);
+  if (el.kind === "service_link") return linkAdapterId(el) === POWER_TRADE ? el.members.map((m) => m.elementId) : [];
   if (el.kind !== "part") return [];
   const out: ElementId[] = [];
-  for (const link of linksFedFrom(elements, el.id)) for (const m of link.members) if (!out.includes(m.elementId)) out.push(m.elementId);
+  for (const link of linksFedFrom(elements, el.id)) {
+    if (linkAdapterId(link) !== POWER_TRADE) continue;
+    for (const m of link.members) if (!out.includes(m.elementId)) out.push(m.elementId);
+  }
   return out;
 }
 
 /** The board an element is fed from: the source of the circuit or feeder serving it. */
 function electricalFedFrom(elements: Elements, el: BimElement): ElementId | null {
-  if (el.kind === "service_link") return el.source.elementId;
+  if (el.kind === "service_link") return linkAdapterId(el) === POWER_TRADE ? el.source.elementId : null;
   if (el.kind !== "part") return null;
   for (const connector of Object.keys(el.served ?? {}).sort()) {
     const link = elements[el.served?.[connector] ?? ""];
-    if (link?.kind === "service_link") return link.source.elementId;
+    if (link?.kind === "service_link" && linkAdapterId(link) === POWER_TRADE) return link.source.elementId;
   }
   return null;
 }

@@ -193,6 +193,7 @@ interface Props {
   readonly onOpenSheet?: (sheetId: string) => void
   readonly onEditSheet?: () => void
   /** Right-hand properties for a detail view (scale etc.), rendered under the selection panel. */
+  readonly linkedRecords?: React.ReactNode
   readonly viewProperties?: React.ReactNode
   /** Optional override for the right Properties rail collapse shortcut (default `]`; pass `null` to disable). */
   readonly propertiesShortcut?: string | null
@@ -345,7 +346,8 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+export function DrawingCanvas({ target, model, privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+  const [printStatus, setPrintStatus] = useState<HTMLDivElement | null>(null)
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const paperRef = useRef<HTMLDivElement | null>(null)
@@ -2374,6 +2376,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
             ))}
           </ToggleGroup>
           )}
+          <div className="min-w-0 flex-1 pl-1" ref={setPrintStatus} />
           <div className="ml-auto flex items-center gap-1">
             {target.kind === 'sheet' && !active && (
               <>
@@ -2620,6 +2623,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
             {printedPreview && drawn.scene && (
               <div className={`pointer-events-none absolute inset-0 ${liveNoteId ? 'invisible' : ''}`}>
                 <PrintedPdfLayer
+                  statusContainer={printStatus}
                   scene={drawn.scene}
                   title={printTitle}
                   widthPx={effectivePaperWidthPx}
@@ -3662,6 +3666,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
         side="right"
         surface={PROPERTIES_SURFACE}
         testId="drawing-properties-rail"
+        keepMounted
         title="Properties"
         defaultWidthPx={PROPERTIES_DEFAULT_WIDTH_PX}
         shortcut={propertiesShortcut}
@@ -3821,12 +3826,10 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
           </div>
         ) : target.kind === 'sheet' && sheet?.kind === 'sheet' ? (
           <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Sheet</span>
-            <span className="text-sm font-medium">
-              {sheet.number} · {sheet.title}
-            </span>
+            <span className="text-xs font-medium text-muted-foreground">Sheet {sheet.number}</span>
+            <h3 className="text-[15px] leading-snug font-semibold">{sheet.title}</h3>
             <span className="text-xs text-muted-foreground">
-              {placed.length === 0 ? 'No views placed yet. Drag a view from the panel onto the sheet.' : `${placed.length} view${placed.length === 1 ? '' : 's'} placed. Select one to change its scale; double-click to edit it.`}
+              {placed.length === 0 ? 'No views placed yet. Drag a view from the Browser onto this sheet.' : `${placed.length} view${placed.length === 1 ? '' : 's'} placed. Select a view to change scale or double-click to edit.`}
             </span>
             {onEditSheet && (
               <Tooltip>
@@ -3848,6 +3851,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
             {viewProperties}
           </>
         )}
+        {linkedRecords}
       </ResizableSideRail>
     </div>
   )

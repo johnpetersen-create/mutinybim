@@ -43,7 +43,9 @@ import {
   elementCoordinationTrace,
   elementsAabb,
   elementsLinkedToDetail,
+  elementsOfKind,
   enlargedPlanCommands,
+  formatSchedulePaperCell,
   formScheduleKinds,
   formScheduleKindLabel,
   generatedBoundScheduleName,
@@ -69,7 +71,10 @@ import {
   projectIssueVariant,
   resolveUnderlayFrame,
   resolveViewProps,
+  type HideDrafting,
   reviewAudienceDates,
+  scheduleColumnDisplayUnit,
+  scheduleColumnDisplayValue,
   sheetLayoutCommand,
   sheetViewports,
   sheetsShowingElements,
@@ -119,6 +124,7 @@ import {
   type ScheduleDefinitionV2,
   type ScheduleFilter,
   type ScheduleSort,
+  type Sheet,
   type SheetTableBorder,
   type SheetTableDivider,
   type SheetTableGraphics,
@@ -171,6 +177,7 @@ import {
   readStyledGanttLayout,
   reviewStyledGantt as reviewWorkbookGantt,
   SCHEDULE_VARIES_TEXT,
+  scheduleProfile,
   scheduleV1ToV2,
   ScheduleDefinitionError,
   type ActivityStageMap,
@@ -274,7 +281,7 @@ export interface ClassScheduleSpec {
   readonly id?: string;
 }
 
-/** One schedule row as numbers and words: quantities in SI (m², L/s, W…), the unit named per column. */
+/** One schedule row as numbers and words: `cells` carries SI quantities by default (or display-unit numbers when `units: "display"`), and `display` carries formatted strings in the schedule's display units. */
 export interface ScheduleRow {
   readonly key: string;
   /** The element the row is (the first one, for a combined row). */
@@ -282,6 +289,8 @@ export interface ScheduleRow {
   /** Every element combined into a grouped (`itemize: false`) row. Absent on itemized rows. */
   readonly elements?: readonly string[];
   readonly cells: Readonly<Record<string, number | string | boolean | null>>;
+  /** Every cell formatted using the schedule's display profile and column unit/precision overrides (e.g. `"2.00 ft"`, `"12'-0\""`). */
+  readonly display: Readonly<Record<string, string>>;
 }
 
 export interface ScheduleCellEditSpec {
@@ -299,12 +308,21 @@ export interface ScheduleCellEditResult {
   readonly scopes: readonly ("instance" | "type")[];
 }
 
+export interface ScheduleRowsOptions {
+  readonly offset?: number;
+  readonly limit?: number;
+  /** Quantity numeric unit mode for `cells` and `totals`: `"si"` (default, canonical SI) or `"display"` (each column's resolved display unit, e.g. ft/in/mm). `display` strings always use display units. */
+  readonly units?: "si" | "display";
+}
+
 export interface ScheduleRows {
   readonly name: string;
-  readonly columns: readonly { readonly id: string; readonly heading: string; readonly valueType: string; readonly quantityKind?: string }[];
+  readonly columns: readonly { readonly id: string; readonly heading: string; readonly valueType: string; readonly quantityKind?: string; readonly unit?: string }[];
   readonly rows: readonly ScheduleRow[];
-  /** Grand totals by column (SI), when the schedule has them. */
+  /** Grand totals by column (SI by default, or display units when `units: "display"`), when the schedule has them. */
   readonly totals: Readonly<Record<string, number | null>>;
+  /** Grand totals formatted in the schedule's display units. */
+  readonly displayTotals: Readonly<Record<string, string>>;
   /** Rows in the whole schedule (`rows` is the window asked for). */
   readonly totalRows: number;
 }
@@ -519,6 +537,7 @@ export interface TagFieldCatalog {
 export interface TagStyleSummary {
   readonly id: string;
   readonly name: string;
+  readonly builtIn: boolean;
   readonly lines: readonly string[];
   readonly columns?: readonly string[];
   readonly textSizeMm: number;
@@ -814,8 +833,11 @@ export interface PlanViewSpec {
   /**
    * Drafting categories to hide on this view only (tags, callouts, and the rest).
    * tags hides placed equipment tags and automatic marks. Enlarged-plan callouts stay until callouts is listed.
+   * Granular toggles: `run_labels` (alias `pipe_labels`) hides automatic inline run labels only; `run_insulation`
+   * hides run insulation graphics (insulation stays in the model and schedules); `part_marks` hides automatic marks;
+   * `space_labels` (alias `room_labels`) hides automatic room/space labels; `explicit_tags` hides placed tags except room/space name tags.
    */
-  readonly hideDrafting?: ViewProps["hiddenDraftingCategories"];
+  readonly hideDrafting?: readonly HideDrafting[];
   /** Per-category or per-service overrides (`pipe`, `service:sanitary`, `duct`…): detailLevel, singleLineBelow, lineWeights, pattern, halftone, visible. */
   readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
   /** Optional crop box corners on plan (model coordinates). */
@@ -870,13 +892,50 @@ export interface ViewChanges {
   /**
    * Drafting categories to hide on this view only (tags, callouts, and the rest).
    * tags hides placed equipment tags and automatic marks. Enlarged-plan callouts stay until callouts is listed.
-   * Replaces the view's hidden drafting list.
+   * Granular toggles: `run_labels` (alias `pipe_labels`), `run_insulation`, `part_marks`, `space_labels` (alias `room_labels`), `explicit_tags`.
+   * Replaces the view's hidden drafting list (classic categories and granular toggles).
    */
-  readonly hideDrafting?: ViewProps["hiddenDraftingCategories"];
+  readonly hideDrafting?: readonly HideDrafting[];
   /** Replaces the view's per-category and per-service (`"service:<id>"`) graphics overrides map. Pass `{}` to clear all overrides. */
   readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
   /** Optional custom closed polygon crop boundary (model coordinates, >= 3 corners); `null` resets to rectangular crop. */
   readonly cropPolygon?: readonly { readonly x: Measure; readonly y: Measure }[] | null;
+  /** Partial diagram layout hints merged in place into a live diagram view (`compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`, etc.). */
+  readonly diagramHints?: DiagramHints;
+}
+
+/** Normalized sheet metadata returned by `documents.inspectSheet` and `documents.sheets`. */
+export interface SheetSummary {
+  readonly id: ElementId;
+  readonly number: string;
+  readonly title: string;
+  readonly discipline: string | null;
+  readonly group: string | null;
+  readonly sortOrder: number | null;
+  readonly titleBlock: string | null;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly viewportCount: number;
+}
+
+/** Updates to an existing live diagram view (`documents.setDiagram`). */
+export interface SetDiagramSpec {
+  /** Partial hints merged in place into `view.props.diagram.hints` (e.g. `{ compact: true, maxWidthMm: 760 }`). */
+  readonly hints?: DiagramHints;
+  /** Optional new view name. */
+  readonly name?: string;
+  /** Optional discipline (`null` clears). */
+  readonly discipline?: string | null;
+  /** Optional Project Browser folder/group label (`null` clears). */
+  readonly browserGroup?: string | null;
+  /** Optional numeric sort key (`null` clears). */
+  readonly sortOrder?: number | null;
+}
+
+export interface SetDiagramResult {
+  readonly viewId: ElementId;
+  readonly name: string;
+  readonly kind: StoredDiagramKind;
+  readonly hints: DiagramHints;
 }
 
 function toCategoryOverrides(spec: Readonly<Record<string, CategoryOverrideSpec>>): NonNullable<ViewProps["categoryOverrides"]> {
@@ -1056,8 +1115,8 @@ export interface ViewTemplateSpec {
   readonly hide?: ViewProps["hiddenCategories"];
   readonly showClearanceLabels?: boolean;
   readonly hideDeviceMarks?: boolean;
-  /** Drafting categories this template hides. tags hides equipment labels and automatic marks; callouts stay until callouts is listed. Applied when category_overrides is locked. */
-  readonly hideDrafting?: ViewProps["hiddenDraftingCategories"];
+  /** Drafting categories this template hides. tags hides equipment labels and automatic marks; callouts stay until callouts is listed. Granular toggles (`run_labels`, `run_insulation`, `part_marks`, `space_labels`, `explicit_tags`) apply too. Applied when category_overrides is locked. */
+  readonly hideDrafting?: readonly HideDrafting[];
   readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
   /** Add-on view graphics hints stored on the template (e.g. `{ circuitGraphics: ... }`), applied when `"pack_props"` is locked. */
   readonly packProps?: Readonly<Record<string, unknown>>;
@@ -1097,7 +1156,7 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.hide !== undefined ? { hiddenCategories: spec.hide } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
-    ...(spec.hideDrafting !== undefined ? { hiddenDraftingCategories: [...spec.hideDrafting] } : {}),
+    ...(spec.hideDrafting !== undefined ? { hideDrafting: [...spec.hideDrafting] } : {}),
     ...(spec.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(spec.categoryOverrides) } : {}),
   };
 }
@@ -1127,7 +1186,7 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
     ...(spec.showReferenceDisciplines ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide ? { hiddenCategories: spec.hide } : {}),
-    ...(spec.hideDrafting ? { hiddenDraftingCategories: [...spec.hideDrafting] } : {}),
+    ...(spec.hideDrafting ? { hideDrafting: [...spec.hideDrafting] } : {}),
     ...(spec.hideElements ? { hiddenElementIds: [...spec.hideElements] } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
@@ -1191,13 +1250,33 @@ function viewIn(model: Pick<ModelState, "elements">, ref: string, what: string):
   return named;
 }
 
-function sheetIdIn(model: Pick<ModelState, "elements">, ref: string): string {
+function sheetIn(model: Pick<ModelState, "elements">, ref: string): Sheet {
   const direct = model.elements[ref];
-  if (direct?.kind === "sheet") return direct.id;
+  if (direct?.kind === "sheet" && !direct.deleted) return direct;
   const key = ref.trim().toLowerCase();
-  const hit = Object.values(model.elements).find((e) => e.kind === "sheet" && (e.number.trim().toLowerCase() === key || e.title.trim().toLowerCase() === key));
+  const hit = Object.values(model.elements).find(
+    (e): e is Sheet => e.kind === "sheet" && !e.deleted && (e.number.trim().toLowerCase() === key || e.title.trim().toLowerCase() === key),
+  );
   if (!hit) throw new ScriptRunError(`No sheet "${ref}" in what the script reads.`);
-  return hit.id;
+  return hit;
+}
+
+function sheetIdIn(model: Pick<ModelState, "elements">, ref: string): string {
+  return sheetIn(model, ref).id;
+}
+
+function sheetSummaryOf(model: ModelState, sheet: Sheet): SheetSummary {
+  return {
+    id: sheet.id,
+    number: sheet.number,
+    title: sheet.title,
+    discipline: typeof sheet.props?.discipline === "string" ? sheet.props.discipline : null,
+    group: typeof sheet.props?.group === "string" ? sheet.props.group : null,
+    sortOrder: typeof sheet.props?.sortOrder === "number" ? sheet.props.sortOrder : null,
+    titleBlock: sheet.props?.titleBlock ?? sheet.props?.titleBlockRow?.name ?? null,
+    fields: { ...(sheet.props?.fields ?? {}) },
+    viewportCount: sheetViewports(model, sheet).length,
+  };
 }
 
 const columnId = (path: string) => path.replace(/[^A-Za-z0-9_]+/g, "_").slice(0, 80) || "column";
@@ -1205,7 +1284,7 @@ const columnId = (path: string) => path.replace(/[^A-Za-z0-9_]+/g, "_").slice(0,
 function classDefinition(spec: ClassScheduleSpec, title: string): ScheduleDefinitionV2 {
   const registry = fieldProviderRegistry();
   const adds = (path: string) => spec.classes.some((c) => { const a = registry.field(c, path)?.aggregation; return a !== undefined && a !== "none"; });
-  const known = (path: string) => spec.classes.some((c) => registry.field(c, path) !== undefined);
+  const known = (path: string) => spec.classes.some((c) => registry.field(c, path) !== undefined || registry.describePath(c, path).ok);
   const used = new Set<string>();
   const columns = spec.columns.map((c): ScheduleColumnDef => {
     if (typeof c !== "string") return c;
@@ -1244,28 +1323,77 @@ function cellAt(values: ColumnValues | undefined, i: number): number | string | 
   return values.values[i] ?? null;
 }
 
-function rowsOut(name: string, set: RowSet): ScheduleRows {
-  const columns = set.columns.map((c) => ({ id: c.id, heading: c.heading, valueType: c.valueType, ...(c.quantityKind ? { quantityKind: c.quantityKind } : {}) }));
+function rowsOut(
+  name: string,
+  set: RowSet,
+  def: ScheduleDefinitionV2,
+  unitSystem: "imperial" | "metric" | undefined,
+  unitMode: "si" | "display" = "si",
+): ScheduleRows {
+  const profile = scheduleProfile(def, unitSystem);
+  const defById = new Map(def.columns.map((c) => [c.id, c]));
+  const columns = set.columns.map((c) => {
+    const colDef = defById.get(c.id);
+    const resolvedUnit = scheduleColumnDisplayUnit(c, colDef, profile);
+    return {
+      id: c.id,
+      heading: c.heading,
+      valueType: c.valueType,
+      ...(c.quantityKind ? { quantityKind: c.quantityKind } : {}),
+      ...(resolvedUnit ? { unit: resolvedUnit } : {}),
+    };
+  });
   const rows = set.rowKeys.map((key, i) => {
     const rowEls = set.rowElementIds?.[i];
+    const cellsEntries: [string, number | string | boolean | null][] = [];
+    const displayEntries: [string, string][] = [];
+    for (const c of set.columns) {
+      const colDef = defById.get(c.id);
+      if (c.kind === "expand") {
+        const count = set.children.get(c.id)?.get(key)?.rowCount ?? 0;
+        cellsEntries.push([c.id, count]);
+        displayEntries.push([c.id, String(count)]);
+        continue;
+      }
+      if (set.varying?.get(c.id)?.has(key)) {
+        cellsEntries.push([c.id, SCHEDULE_VARIES_TEXT]);
+        displayEntries.push([c.id, SCHEDULE_VARIES_TEXT]);
+        continue;
+      }
+      const raw = cellAt(set.values.get(c.id), i);
+      cellsEntries.push([c.id, unitMode === "display" ? scheduleColumnDisplayValue(c, colDef, profile, raw) : raw]);
+      displayEntries.push([c.id, formatSchedulePaperCell(c, colDef, profile, raw)]);
+    }
     return {
       key,
       element: set.elementIds[i] ?? "",
       ...(rowEls ? { elements: rowEls } : {}),
-      cells: Object.fromEntries(
-        set.columns.map((c) => [
-          c.id,
-          c.kind === "expand"
-            ? (set.children.get(c.id)?.get(key)?.rowCount ?? 0)
-            : set.varying?.get(c.id)?.has(key)
-              ? SCHEDULE_VARIES_TEXT
-              : cellAt(set.values.get(c.id), i),
-        ]),
-      ),
+      cells: Object.fromEntries(cellsEntries),
+      display: Object.fromEntries(displayEntries),
     };
   });
-  const totals = Object.fromEntries([...(set.totals ?? new Map())].map(([id, m]) => [id, m ? m.value : null]));
-  return { name, columns, rows, totals, totalRows: set.window?.totalRows ?? set.rowCount };
+  const totalsEntries: [string, number | null][] = [];
+  const displayTotalsEntries: [string, string][] = [];
+  for (const [id, m] of set.totals ?? new Map()) {
+    const col = set.columns.find((c) => c.id === id);
+    const colDef = defById.get(id);
+    if (!m) {
+      totalsEntries.push([id, null]);
+      displayTotalsEntries.push([id, ""]);
+      continue;
+    }
+    const converted = col && unitMode === "display" ? scheduleColumnDisplayValue(col, colDef, profile, m.value) : m.value;
+    totalsEntries.push([id, typeof converted === "number" ? converted : null]);
+    displayTotalsEntries.push([id, col ? formatSchedulePaperCell(col, colDef, profile, m.value) : String(m.value)]);
+  }
+  return {
+    name,
+    columns,
+    rows,
+    totals: Object.fromEntries(totalsEntries),
+    displayTotals: Object.fromEntries(displayTotalsEntries),
+    totalRows: set.window?.totalRows ?? set.rowCount,
+  };
 }
 
 function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
@@ -1718,6 +1846,19 @@ export const documents = {
       ...(changes.sortOrder !== undefined ? { sortOrder: changes.sortOrder } : {}),
     });
   },
+  /** Normalized metadata for one sheet (by id, number, or title), reading `sheet.props` cleanly. */
+  inspectSheet(ctx: ScriptContext, sheetRef: string): SheetSummary {
+    return onWorking(ctx, "documents.inspectSheet", (model) => sheetSummaryOf(model, sheetIn(model, sheetRef)));
+  },
+  /** Normalized metadata for every live sheet in the model, sorted by `sortOrder` then numeric sheet number. */
+  sheets(ctx: ScriptContext): readonly SheetSummary[] {
+    return onWorking(ctx, "documents.sheets", (model) =>
+      elementsOfKind(model.elements, "sheet")
+        .filter((s) => !s.deleted)
+        .map((s) => sheetSummaryOf(model, s))
+        .sort((a, b) => (a.sortOrder ?? 9999) - (b.sortOrder ?? 9999) || a.number.localeCompare(b.number, undefined, { numeric: true })),
+    );
+  },
   /** A floor plan of one level; returns the view's id. */
   planView(ctx: ScriptContext, spec: PlanViewSpec): string {
     return view(ctx, "floor_plan", spec);
@@ -2073,10 +2214,46 @@ export const documents = {
         ...(changes.hideElements !== undefined ? { hiddenElementIds: [...changes.hideElements] } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
-        ...(changes.hideDrafting !== undefined ? { hiddenDraftingCategories: [...changes.hideDrafting] } : {}),
+        ...(changes.hideDrafting !== undefined ? { hideDrafting: [...changes.hideDrafting] } : {}),
         ...(changes.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(changes.categoryOverrides) } : {}),
         ...(cropPolygon !== undefined ? { cropPolygon } : {}),
+        ...(changes.diagramHints !== undefined ? { diagramHints: changes.diagramHints } : {}),
       },
+    });
+  },
+  /** Updates a live diagram view in place (merging `hints` such as `compact` / `maxWidthMm`, plus optional name/discipline/browserGroup/sortOrder). */
+  setDiagram(ctx: ScriptContext, viewRef: string, spec: SetDiagramSpec): SetDiagramResult {
+    const view = onWorking(ctx, "documents.setDiagram", (model) => {
+      const v = viewIn(model, viewRef, "diagram view");
+      if (!v.props?.diagram) {
+        throw new ScriptRunError(`View "${v.name}" is not a live diagram view (no props.diagram).`);
+      }
+      return v;
+    });
+    if (spec.name !== undefined && spec.name !== view.name) {
+      ctx.edit({ type: "rename_view", viewId: view.id, name: spec.name });
+    }
+    const propsPatch: Record<string, unknown> = {};
+    if (spec.hints !== undefined) propsPatch.diagramHints = spec.hints;
+    if (spec.discipline !== undefined) propsPatch.discipline = spec.discipline;
+    if (spec.browserGroup !== undefined) propsPatch.browserGroup = spec.browserGroup;
+    if (spec.sortOrder !== undefined) propsPatch.sortOrder = spec.sortOrder;
+    if (Object.keys(propsPatch).length > 0) {
+      ctx.edit({
+        type: "set_view_properties",
+        viewId: view.id,
+        props: propsPatch as Extract<Command, { type: "set_view_properties" }>["props"],
+      });
+    }
+    return onWorking(ctx, "documents.setDiagram", (model) => {
+      const updated = viewIn(model, view.id, "diagram view");
+      const diag = updated.props!.diagram!;
+      return {
+        viewId: updated.id,
+        name: updated.name,
+        kind: diag.kind,
+        hints: diag.hints ?? {},
+      };
     });
   },
   /** A copy of a view (a second plan of the same level for another discipline); returns the new id. */
@@ -2297,13 +2474,20 @@ export const documents = {
     ctx.edit({ type: "create_view", viewId, name: spec.name, viewType: "schedule", props: { scheduleV2: definition } });
     return viewId;
   },
-  /** A schedule's rows as numbers and words (the model as the script has it so far): from `offset`, at most `limit` (default 200). */
-  scheduleRows(ctx: ScriptContext, schedule: string, window: { readonly offset?: number; readonly limit?: number } = {}): ScheduleRows {
+  /** A schedule's rows as numbers and formatted display strings (the model as the script has it so far): from `offset`, at most `limit` (default 200). Pass `{ units: "display" }` to also convert numeric `cells`/`totals` into each column's display unit. */
+  scheduleRows(ctx: ScriptContext, schedule: string, window: ScheduleRowsOptions = {}): ScheduleRows {
     return onWorking(ctx, "documents.scheduleRows", (model) => {
       const view = viewIn(model, schedule, "schedule view");
       if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
-      const session = openRows(model, storedDefinition(view), view.id);
-      return rowsOut(view.name, session.window(Math.max(0, window.offset ?? 0), Math.min(Math.max(1, window.limit ?? 200), 2000)));
+      const def = storedDefinition(view);
+      const session = openRows(model, def, view.id);
+      return rowsOut(
+        view.name,
+        session.window(Math.max(0, window.offset ?? 0), Math.min(Math.max(1, window.limit ?? 200), 2000)),
+        def,
+        model.settings?.unitSystem,
+        window.units ?? "si",
+      );
     });
   },
   /**
@@ -2758,20 +2942,20 @@ export const documents = {
       });
     });
   },
-  /** What a schedule can list and show: every class (no argument), or each named class's fields and relationships. */
-  scheduleFields(ctx: ScriptContext, classes?: readonly string[]): readonly ScheduleClassFields[] {
+  /** What a schedule can list and show: every class (no argument), or one/more named classes, always including each class's fields and relationships. */
+  scheduleFields(ctx: ScriptContext, classes?: string | readonly string[]): readonly ScheduleClassFields[] {
     return onWorking(ctx, "documents.scheduleFields", () => {
       const registry = fieldProviderRegistry();
-      const ids = classes && classes.length > 0 ? classes : registry.listClasses().map((c) => c.id);
+      const requested = typeof classes === "string" ? [classes] : classes;
+      const ids = requested && requested.length > 0 ? requested : registry.listClasses().map((c) => c.id);
       return ids.map((id) => {
         const cls = registry.getClass(id);
         if (!cls) throw new ScriptRunError(`No schedule class "${id}". documents.scheduleFields(ctx) lists them.`);
-        const detail = classes && classes.length > 0;
         return {
           id,
           label: cls.label,
-          fields: detail ? registry.fieldsFor(id).map((f) => ({ path: f.path, label: f.label, valueType: String(f.valueType), ...(f.kind ? { kind: String(f.kind) } : {}), ...(f.unit ? { unit: String(f.unit) } : {}), ...(f.aggregation && f.aggregation !== "none" ? { totals: String(f.aggregation) } : {}) })) : [],
-          relationships: detail ? registry.relationshipsFor(id).map((r) => ({ id: r.id, label: r.label, to: String(r.to) })) : [],
+          fields: registry.fieldsFor(id).map((f) => ({ path: f.path, label: f.label, valueType: String(f.valueType), ...(f.kind ? { kind: String(f.kind) } : {}), ...(f.unit ? { unit: String(f.unit) } : {}), ...(f.aggregation && f.aggregation !== "none" ? { totals: String(f.aggregation) } : {}) })),
+          relationships: registry.relationshipsFor(id).map((r) => ({ id: r.id, label: r.label, to: String(r.to) })),
         };
       });
     });
@@ -3014,12 +3198,18 @@ export const documents = {
       available: tagFieldNames(model),
     }));
   },
-  /** Existing project tag styles in the model. */
+  /** Built-in and saved project tag styles in the model. */
   tagStyles(ctx: ScriptContext): readonly TagStyleSummary[] {
-    return onWorking(ctx, "documents.tagStyles", (model) =>
-      organizationOf(model).tagStyles.map(({ id, entry }) => ({
+    return onWorking(ctx, "documents.tagStyles", (model) => {
+      const orgStyles = organizationOf(model).tagStyles;
+      const toSummary = (
+        id: string,
+        entry: (typeof orgStyles)[number]["entry"],
+        builtIn: boolean,
+      ): TagStyleSummary => ({
         id,
         name: entry.name,
+        builtIn,
         lines: [...entry.lines],
         ...(entry.columns ? { columns: [...entry.columns] } : {}),
         textSizeMm: entry.textSizeMm,
@@ -3035,8 +3225,21 @@ export const documents = {
         ...(entry.arrow ? { arrow: entry.arrow } : {}),
         ...(entry.mask !== undefined ? { mask: entry.mask } : {}),
         ...(entry.textStyleId ? { textStyleId: entry.textStyleId } : {}),
-      })),
-    );
+      });
+      const seen = new Set<string>();
+      const out: TagStyleSummary[] = [];
+      for (const { id, entry, builtIn } of orgStyles) {
+        seen.add(id);
+        out.push(toSummary(id, entry, builtIn));
+      }
+      // Also surface any saved project tag_style elements stored outside the organization partition.
+      for (const el of elementsOfKind(model.elements, "organization")) {
+        if (el.deleted || seen.has(el.id) || el.entry.type !== "tag_style") continue;
+        seen.add(el.id);
+        out.push(toSummary(el.id, el.entry, false));
+      }
+      return out;
+    });
   },
   /** A new tag style, either from a starter `preset` (`documents.tagStylePresets(ctx)`) or custom `name` + `lines`; returns its id. */
   tagStyle(ctx: ScriptContext, spec: TagStyleSpec): string {

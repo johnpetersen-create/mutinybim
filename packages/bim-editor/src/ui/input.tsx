@@ -1,5 +1,6 @@
 import * as React from "react"
 
+import { Input as SharedInput } from "@permitzip/bim-ui"
 import { cn } from "./cn"
 
 const Input = React.forwardRef<
@@ -7,7 +8,7 @@ const Input = React.forwardRef<
   React.ComponentProps<"input">
 >(({ className, type, ...props }, ref) => {
   return (
-    <input
+    <SharedInput
       type={type}
       ref={ref}
       data-slot="input"

@@ -67,6 +67,7 @@ interface IndexedCollider {
 export class ColliderSpatialIndex {
   private readonly cells = new Map<string, IndexedCollider[]>();
   private readonly scratchBox = new THREE.Box3();
+  private readonly scratchInstMatrix = new THREE.Matrix4();
   private stamp = 0;
   private meshCount = 0;
 
@@ -79,50 +80,73 @@ export class ColliderSpatialIndex {
     return this.meshCount;
   }
 
+  private insertBox(mesh: THREE.Object3D, box: THREE.Box3): void {
+    if (
+      !Number.isFinite(box.min.x) ||
+      !Number.isFinite(box.max.x) ||
+      !Number.isFinite(box.min.z) ||
+      !Number.isFinite(box.max.z)
+    ) {
+      return;
+    }
+    if (box.max.x - box.min.x < 1e-4 && box.max.z - box.min.z < 1e-4) return;
+    const entry: IndexedCollider = {
+      mesh,
+      minX: box.min.x,
+      maxX: box.max.x,
+      minZ: box.min.z,
+      maxZ: box.max.z,
+      stamp: 0,
+    };
+    const cx0 = Math.floor(entry.minX / SPATIAL_CELL_M);
+    const cx1 = Math.floor(entry.maxX / SPATIAL_CELL_M);
+    const cz0 = Math.floor(entry.minZ / SPATIAL_CELL_M);
+    const cz1 = Math.floor(entry.maxZ / SPATIAL_CELL_M);
+    // Cap giant sky/terrain meshes from exploding the map if degenerate
+    if ((cx1 - cx0 + 1) * (cz1 - cz0 + 1) > 4096) return;
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cz = cz0; cz <= cz1; cz++) {
+        const key = `${cx},${cz}`;
+        let bucket = this.cells.get(key);
+        if (!bucket) {
+          bucket = [];
+          this.cells.set(key, bucket);
+        }
+        bucket.push(entry);
+      }
+    }
+    this.meshCount++;
+  }
+
   rebuild(roots: readonly THREE.Object3D[]): void {
     this.cells.clear();
     this.meshCount = 0;
     const visit = (obj: THREE.Object3D) => {
       if (!obj.visible) return;
       if (obj.userData && obj.userData.nonPickable === true) return;
-      if (obj instanceof THREE.Mesh) {
-        obj.updateMatrixWorld(false);
+      if (obj instanceof THREE.InstancedMesh) {
+        const geom = obj.geometry;
+        if (geom && obj.count > 0) {
+          if (!geom.boundingBox) geom.computeBoundingBox();
+          if (geom.boundingBox) {
+            // Ensure Three.js's own InstancedMesh.raycast tests against up-to-date bounds
+            obj.computeBoundingBox();
+            obj.computeBoundingSphere();
+            for (let idx = 0; idx < obj.count; idx++) {
+              obj.getMatrixAt(idx, this.scratchInstMatrix);
+              this.scratchInstMatrix.premultiply(obj.matrixWorld);
+              this.scratchBox.copy(geom.boundingBox).applyMatrix4(this.scratchInstMatrix);
+              this.insertBox(obj, this.scratchBox);
+            }
+          }
+        }
+      } else if (obj instanceof THREE.Mesh) {
         const geom = obj.geometry;
         if (geom) {
           if (!geom.boundingBox) geom.computeBoundingBox();
           if (geom.boundingBox) {
             this.scratchBox.copy(geom.boundingBox).applyMatrix4(obj.matrixWorld);
-            if (
-              Number.isFinite(this.scratchBox.min.x) &&
-              Number.isFinite(this.scratchBox.max.x) &&
-              Number.isFinite(this.scratchBox.min.z) &&
-              Number.isFinite(this.scratchBox.max.z)
-            ) {
-              const entry: IndexedCollider = {
-                mesh: obj,
-                minX: this.scratchBox.min.x,
-                maxX: this.scratchBox.max.x,
-                minZ: this.scratchBox.min.z,
-                maxZ: this.scratchBox.max.z,
-                stamp: 0,
-              };
-              const cx0 = Math.floor(entry.minX / SPATIAL_CELL_M);
-              const cx1 = Math.floor(entry.maxX / SPATIAL_CELL_M);
-              const cz0 = Math.floor(entry.minZ / SPATIAL_CELL_M);
-              const cz1 = Math.floor(entry.maxZ / SPATIAL_CELL_M);
-              for (let cx = cx0; cx <= cx1; cx++) {
-                for (let cz = cz0; cz <= cz1; cz++) {
-                  const key = `${cx},${cz}`;
-                  let bucket = this.cells.get(key);
-                  if (!bucket) {
-                    bucket = [];
-                    this.cells.set(key, bucket);
-                  }
-                  bucket.push(entry);
-                }
-              }
-              this.meshCount++;
-            }
+            this.insertBox(obj, this.scratchBox);
           }
         }
       }
@@ -132,7 +156,10 @@ export class ColliderSpatialIndex {
     };
     for (let i = 0; i < roots.length; i++) {
       const r = roots[i];
-      if (r) visit(r);
+      if (r) {
+        r.updateMatrixWorld(true);
+        visit(r);
+      }
     }
   }
 

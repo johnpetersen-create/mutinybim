@@ -417,6 +417,7 @@ export class SyncClient implements SyncAdapter {
   closed(): void {
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
+    this.helloAt = null;
     this.setStatus("offline");
     this.emitSaveState();
     this.failRequests("Lost the connection to the model server before it answered. Try again once it reconnects.");
@@ -581,16 +582,16 @@ export class SyncClient implements SyncAdapter {
           this.resetFrom = null;
           this.events.onModelReset?.({ fromRevision: from.revision, toRevision: msg.model.revision, droppedEdits: from.droppedEdits });
         }
-        // Reconnect: pending commands are re-sent; idempotency keys return the first outcome.
+        if (this.helloAt !== null) this.meter?.recordJoin(now() - this.helloAt, this.welcomed);
+        this.helloAt = null;
+        this.welcomed = true;
+        // Reconnect: pending commands are re-sent after welcome clamped their baseRevision; idempotency keys return the first outcome.
         if (this.pending.length > 0) this.resendPending();
         // Edits already seen committed whose answer was lost with the old connection: ask again.
         for (const request of this.submitted.values()) {
           if (this.receiptOnly.has(request.idempotencyKey)) this.readReceipt(request);
           else if (!this.pending.includes(request)) this.send({ type: "command", request });
         }
-        if (this.helloAt !== null) this.meter?.recordJoin(now() - this.helloAt, this.welcomed);
-        this.helloAt = null;
-        this.welcomed = true;
         if (rebasedBranch && msg.branch) this.events.onBranchState?.(msg.branch);
         this.emitView();
         this.emitSaveState();
@@ -911,7 +912,11 @@ export class SyncClient implements SyncAdapter {
     };
     this.submitted.set(request.idempotencyKey, request);
     if (!this.sentAt.has(request.idempotencyKey)) this.sentAt.set(request.idempotencyKey, startedAt);
-    this.send({ type: "command", request });
+    // While awaiting welcome on a reconnected socket (or offline), keep the edit queued until
+    // welcome clamps baseRevision on failover — never transmit a pre-failover baseRevision early.
+    if (this.helloAt === null && this.status !== "offline") {
+      this.send({ type: "command", request });
+    }
     this.emitView();
     this.emitSaveState();
     this.pointReads.schedule();
@@ -992,6 +997,7 @@ export class SyncClient implements SyncAdapter {
     entry.attempts += 1;
     entry.timer = setTimeout(() => {
       entry.timer = null;
+      if (this.helloAt !== null || this.status === "offline") return;
       const request = this.submitted.get(key);
       if (request && this.receiptOnly.has(key)) this.readReceipt(request);
       else if (request && this.pending.includes(request)) this.send({ type: "command", request });

@@ -99,6 +99,7 @@ Contract version: **1.14.0**
 | `kernel.tag_style_preset` | 1 | Tag style presets |
 | `kernel.value_basis` | 1 | Confidence rungs |
 | `kernel.view_graphics` | 1 | View graphics |
+| `kernel.visual_asset` | 1 | Visual assets |
 | `kernel.zone_purpose` | 1 | Zone purposes |
 | `library.space_use` | 1 | Space uses |
 | `library.space_use_rate` | 1 | Space-use rates |
@@ -127,6 +128,7 @@ Contract version: **1.14.0**
 - `type AggregationDirection`
 - `allMaterialLayerSets`
 - `allMaterials`
+- `allVisualAssets`
 - `ancestorsOf`
 - `type AnswerMadeStale`
 - `answersMadeStaleByEdit`
@@ -239,6 +241,7 @@ Contract version: **1.14.0**
 - `type CommandBuilderDef`
 - `type CommandContext`
 - `compareLineages`
+- `computeSolarPosition`
 - `type ConformanceOptions`
 - `type ConformanceResult`
 - `CONNECT_INTO_NOT_BUILT`
@@ -286,6 +289,7 @@ Contract version: **1.14.0**
 - `type DatumRow`
 - `type DatumSnapLine`
 - `datumSnapLines`
+- `dayOfYearFromMonthDay`
 - `declaredPoint`
 - `DEFAULT_INTAKE_THRESHOLD`
 - `defineCalc`
@@ -539,6 +543,7 @@ Contract version: **1.14.0**
 - `linkedReferenceRules`
 - `type LinkedReferenceRules`
 - `LINT_RULE_POINT`
+- `listVisualAssets`
 - `LOOKUP_TABLE_ITEM_TYPE`
 - `type LookupPoint`
 - `lookupTable`
@@ -759,9 +764,17 @@ Contract version: **1.14.0**
 - `SIGNOFFS_DISPOSITIONS_FEATURE`
 - `SITE_CRS_FEATURE`
 - `type SiteBenchmark`
+- `type SiteContextMassing`
 - `type SiteCrs`
+- `type SiteImageryDrape`
 - `siteOf`
+- `type SiteScatterGroup`
+- `type SiteScatterInstance`
+- `type SiteVisualContext`
 - `slopeArrowPrimitives`
+- `type SolarPosition`
+- `solarPositionForSite`
+- `type SolarPositionInput`
 - `SOLID_LOOKS`
 - `type SolidLook`
 - `solveNetwork`
@@ -845,6 +858,13 @@ Contract version: **1.14.0**
 - `type ViewGraphicsContext`
 - `type ViewGraphicsRow`
 - `viewGraphicsRows`
+- `VISUAL_ASSET_CATALOG_KINDS`
+- `VISUAL_ASSET_POINT`
+- `type VisualAssetBoundsMm`
+- `type VisualAssetCatalogKind`
+- `type VisualAssetDef`
+- `type VisualAssetFilter`
+- `visualAssetOf`
 - `voidsOf`
 - `walkToOutfall`
 - `WALLS_SURFACE_BINDING_FEATURE`

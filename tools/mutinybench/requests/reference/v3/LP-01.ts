@@ -12,6 +12,6 @@ export default defineScript({
     ctx.report("rules", plumbing.getCodeRules(ctx).water);
     const sized: any = plumbing.sizeSystem(ctx, { system: "dhw-1", apply: true, plumbingEdition: "2021" });
     ctx.report("changes", sized.changes.map((c: any) => ({ seg: c.segmentId, from: c.currentLabel, to: c.proposedLabel, change: c.change, governs: c.governs })));
-    ctx.label("DHW resized to its 3.5 ft/s limit");
+    ctx.label("DHW resized to its governing 3.5 ft/s system limit");
   },
 });

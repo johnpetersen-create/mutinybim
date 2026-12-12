@@ -26,6 +26,14 @@ function defaultConfigPath() {
   return path.join(__dirname, "..", "pr-governance.json");
 }
 
+function validateCaps(limits, field) {
+  for (const key of ["maxReadyOpenPrs", "maxDraftOpenPrs", "maxTotalOpenPrs"]) {
+    if (!Number.isInteger(limits?.[key]) || limits[key] < 1) {
+      throw new Error(`pr-governance.${field}.${key} must be a positive integer`);
+    }
+  }
+}
+
 function validateConfig(cfg) {
   if (!cfg || typeof cfg !== "object") {
     throw new Error("pr-governance config must be an object");
@@ -38,11 +46,16 @@ function validateConfig(cfg) {
   if (!cfg.reviewers || !Array.isArray(cfg.reviewers.trusted) || !Array.isArray(cfg.reviewers.defaultReviewers)) {
     throw new Error("pr-governance.reviewers must include trusted and defaultReviewers arrays");
   }
-  for (const key of ["maxReadyOpenPrs", "maxDraftOpenPrs", "maxTotalOpenPrs"]) {
-    const val = cfg.limits && cfg.limits[key];
-    if (!Number.isInteger(val) || val < 1) {
-      throw new Error(`pr-governance.limits.${key} must be a positive integer`);
+  validateCaps(cfg.limits, "limits");
+  const extended = cfg.limits.extended;
+  if (extended !== undefined) {
+    if (
+      !Array.isArray(extended?.logins) ||
+      extended.logins.some((login) => typeof login !== "string" || !normalizeLogin(login))
+    ) {
+      throw new Error("pr-governance.limits.extended.logins must be an array of nonempty logins");
     }
+    validateCaps(extended, "limits.extended");
   }
   if (cfg.limits && cfg.limits.grandfatherDraftsBefore != null) {
     const raw = cfg.limits.grandfatherDraftsBefore;
@@ -234,7 +247,12 @@ function evaluateWipLimits({
   openPrsByAuthor = [],
   config,
 }) {
-  const limits = config.limits;
+  // Queue capacity is independent of reviewer and maintainer privileges.
+  const { extended } = config.limits;
+  const login = normalizeLogin(author);
+  const limits = extended?.logins.some((name) => normalizeLogin(name) === login)
+    ? extended
+    : config.limits;
   if (isMaintainer(author, config) || isBot(author, config)) {
     return {
       exempt: true,
@@ -246,20 +264,26 @@ function evaluateWipLimits({
     };
   }
 
-  const others = (openPrsByAuthor || []).filter(
-    (pr) => pr && pr.number !== currentPrNumber && pr.state !== "closed"
-  );
+  // Use the event's draft state but keep the current PR's creation date for the cutoff.
+  const current = { draft: isDraft };
+  let ready = 0;
+  let draft = 0;
   let grandfatheredDrafts = 0;
-  const countedOthers = [];
-  for (const pr of others) {
-    if (isGrandfatheredDraft(pr, limits)) {
+  function count(pr) {
+    if (isGrandfatheredDraft(pr, config.limits)) {
       grandfatheredDrafts += 1;
+    } else if (pr.draft) {
+      draft += 1;
     } else {
-      countedOthers.push(pr);
+      ready += 1;
     }
   }
-  const ready = countedOthers.filter((pr) => !pr.draft).length + (isDraft ? 0 : 1);
-  const draft = countedOthers.filter((pr) => Boolean(pr.draft)).length + (isDraft ? 1 : 0);
+  for (const pr of openPrsByAuthor || []) {
+    if (!pr || pr.state === "closed") continue;
+    if (pr.number === currentPrNumber) current.created_at = pr.created_at;
+    else count(pr);
+  }
+  count(current);
   const total = ready + draft;
 
   const reasons = [];

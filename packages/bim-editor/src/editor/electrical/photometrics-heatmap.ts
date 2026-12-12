@@ -1,9 +1,13 @@
 import {
+  extractVerticalCandelaCurve,
+  normalizePhotometricDistribution,
   partToWorld,
   placedGeometry,
   type ModelState,
   type PartInstance,
   type PartTypeElement,
+  type PhotometricDistribution,
+  type PhotometricSymmetry,
 } from '@permitzip/bim-kernel'
 import {
   collectPlacedLuminaires,
@@ -368,6 +372,26 @@ function resolveFixtureLocalBounds(
   }
 }
 
+function mapIesSymmetry(sym: PlacedLuminaire['photo']['web']['symmetry']): PhotometricSymmetry {
+  if (sym === 'axial' || sym === 'quadrant' || sym === 'asymmetric') return sym
+  return 'bilateral'
+}
+
+function photometricDistributionFromLuminaire(lum: PlacedLuminaire): PhotometricDistribution | undefined {
+  const web = lum.photo.web
+  if (web.verticalAngles.length === 0 || web.candela.length === 0 || web.maxCandela <= 0) return undefined
+  const scale = web.candelaScale * lum.photo.lumenScale * lum.photo.llf
+  const scaledGrid = web.candela.map((row) => row.map((cd) => Math.max(0, cd * scale)))
+  return normalizePhotometricDistribution({
+    symmetry: mapIesSymmetry(web.symmetry),
+    verticalAnglesDeg: web.verticalAngles,
+    horizontalAnglesDeg: web.horizontalAngles.length > 0 ? web.horizontalAngles : [0],
+    candelaGrid: scaledGrid,
+    peakCandela: Math.max(1e-6, web.maxCandela * lum.photo.lumenScale * lum.photo.llf),
+    yawOffsetDeg: lum.rotationDeg,
+  })
+}
+
 /**
  * Convert every placed electrical luminaire in `model` into trade-agnostic 3D
  * `SceneLightEmitter` records driven directly by its resolved IES LM-63
@@ -382,6 +406,8 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
     const { part, box } = resolveFixtureLocalBounds(model, lum)
     const { beamAngleDeg, penumbra, peakCd } = deriveBeamFromWeb(lum)
     const web = lum.photo.web
+    const photometricDistribution = photometricDistributionFromLuminaire(lum)
+    const candelaCurve = photometricDistribution ? extractVerticalCandelaCurve(photometricDistribution, 19) : undefined
 
     const toWorldPos = (lx: number, ly: number, lz: number): readonly [number, number, number] => {
       if (part) {
@@ -451,6 +477,8 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
         activeInBlackout: lum.photo.isEmergency && emScale > 0,
         blackoutScale: emScale,
         blackout90MinScale: emScale * lum.photo.endOfDischargeFactor,
+        ...(candelaCurve ? { candelaCurve } : {}),
+        ...(photometricDistribution ? { photometricDistribution } : {}),
       })
       continue
     }
@@ -525,6 +553,8 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
       activeInBlackout: lum.photo.isEmergency && emScale > 0,
       blackoutScale: emScale,
       blackout90MinScale: emScale * lum.photo.endOfDischargeFactor,
+      ...(candelaCurve ? { candelaCurve } : {}),
+      ...(photometricDistribution ? { photometricDistribution } : {}),
     })
   }
 

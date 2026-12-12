@@ -1907,8 +1907,10 @@ function buildEdgesForBoundedSpace(elements: Elements, space: Space): EdgeSpec[]
       const inferred: WallEdgeAdjacency =
         fact?.otherSide.kind === "space"
           ? { kind: "surface", adjacentSpaceId: fact.otherSide.spaceId }
-          : { kind: "outside" };
-      const isSeparator = fact?.virtual ?? host?.kind === "space_separator";
+          : fact?.otherSide.kind === "air_boundary" && fact.otherSide.adjacentSpaceId
+            ? { kind: "surface", adjacentSpaceId: fact.otherSide.adjacentSpaceId }
+            : { kind: "outside" };
+      const isSeparator = host?.kind === "space_separator";
       const override = resolveEdgeBoundaryOverride(space, idx, { segmentId: ref.elementId, host, parsedOverrides });
       const resolved = resolveWallEdgeBoundary(inferred, isSeparator, override);
       out.push({

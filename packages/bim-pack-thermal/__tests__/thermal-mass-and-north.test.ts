@@ -452,50 +452,50 @@ describe("True North vs Plan North separation (#853)", () => {
     const doc = report.compiled.epJson as Record<string, Record<string, Record<string, unknown>>>;
     const building = Object.values(doc.Building ?? {})[0];
 
-    // EnergyPlus Building.north_axis receives the authoritative survey rotation
-    expect(building?.north_axis).toBe(36.24);
-    expect(report.compiled.buildingNorthAxisDeg).toBe(36.24);
+    // EnergyPlus Building.north_axis is CW from True North to Building +Y (= -trueNorthDeg mod 360)
+    expect(building?.north_axis).toBe(323.76);
+    expect(report.compiled.buildingNorthAxisDeg).toBe(323.76);
     expect(validateEpJsonDocument(report.compiled.epJson).ok).toBe(true);
 
     // Simulation basis preserves True North rotation alongside Plan North mapping
     expect(report.simulationBasis.trueNorthDeg).toBe(36.24);
     expect(report.simulationBasis.isRotatedFromTrueNorth).toBe(true);
     expect(report.simulationBasis.planNorthLabel).toBe("Plan North");
-    expect(report.simulationBasis.planToTrueCardinalMap.N.trueCardinal).toBe("NE");
-    expect(report.simulationBasis.planToTrueCardinalMap.N.trueAzimuthDeg).toBe(36.24);
-    expect(report.simulationBasis.planToTrueCardinalMap.E.trueCardinal).toBe("SE");
-    expect(report.simulationBasis.planToTrueCardinalMap.E.trueAzimuthDeg).toBe(126.24);
-    expect(report.simulationBasis.planToTrueCardinalMap.S.trueCardinal).toBe("SW");
-    expect(report.simulationBasis.planToTrueCardinalMap.S.trueAzimuthDeg).toBe(216.24);
-    expect(report.simulationBasis.planToTrueCardinalMap.S.trueBearingLabel).toBe("SW (216° True)");
-    expect(report.simulationBasis.planToTrueCardinalMap.W.trueCardinal).toBe("NW");
-    expect(report.simulationBasis.planToTrueCardinalMap.W.trueAzimuthDeg).toBe(306.24);
+    expect(report.simulationBasis.planToTrueCardinalMap.N.trueCardinal).toBe("NW");
+    expect(report.simulationBasis.planToTrueCardinalMap.N.trueAzimuthDeg).toBe(323.76);
+    expect(report.simulationBasis.planToTrueCardinalMap.E.trueCardinal).toBe("NE");
+    expect(report.simulationBasis.planToTrueCardinalMap.E.trueAzimuthDeg).toBe(53.76);
+    expect(report.simulationBasis.planToTrueCardinalMap.S.trueCardinal).toBe("SE");
+    expect(report.simulationBasis.planToTrueCardinalMap.S.trueAzimuthDeg).toBe(143.76);
+    expect(report.simulationBasis.planToTrueCardinalMap.S.trueBearingLabel).toBe("SE (144° True)");
+    expect(report.simulationBasis.planToTrueCardinalMap.W.trueCardinal).toBe("SW");
+    expect(report.simulationBasis.planToTrueCardinalMap.W.trueAzimuthDeg).toBe(233.76);
 
-    // Plan-south wall stays bucketed under Plan South while reporting exact True SW (216° True) bearing
+    // Plan-south wall stays bucketed under Plan South while reporting exact True SE (144° True) bearing
     const southOriRow = report.byOrientation.find((o) => o.orientation === "South");
     expect(southOriRow).toBeDefined();
     expect(southOriRow?.planCardinal).toBe("S");
-    expect(southOriRow?.trueCardinal).toBe("SW");
-    expect(southOriRow?.trueAzimuthDeg).toBe(216.24);
-    expect(southOriRow?.trueBearingLabel).toBe("SW (216° True)");
-    expect(southOriRow?.displayLabel).toBe("South (Plan) / SW (216° True)");
+    expect(southOriRow?.trueCardinal).toBe("SE");
+    expect(southOriRow?.trueAzimuthDeg).toBe(143.76);
+    expect(southOriRow?.trueBearingLabel).toBe("SE (144° True)");
+    expect(southOriRow?.displayLabel).toBe("South (Plan) / SE (144° True)");
     // 10 m × 3 m = 30 m² (only Plan South + North are 30 m², East + West are 18 m²)
     expect(southOriRow?.grossAreaM2).toBeCloseTo(30, 1);
 
     const southAsm = report.assemblies.find((a) => a.assemblyName === "South Facade Brick");
     expect(southAsm?.orientations).toEqual(["South"]);
     expect(southAsm?.planCardinals).toEqual(["S"]);
-    expect(southAsm?.trueCardinals).toEqual(["SW"]);
-    expect(southAsm?.trueBearings).toEqual(["SW (216° True)"]);
+    expect(southAsm?.trueCardinals).toEqual(["SE"]);
+    expect(southAsm?.trueBearings).toEqual(["SE (144° True)"]);
 
     const southSurf = report.surfaces.find((s) => s.assemblyName === "South Facade Brick");
     expect(southSurf?.planOrientation).toBe("South");
     expect(southSurf?.planCardinal).toBe("S");
     expect(southSurf?.planAzimuthDeg).toBe(180);
-    expect(southSurf?.trueCardinal).toBe("SW");
-    expect(southSurf?.trueAzimuthDeg).toBe(216.24);
-    expect(southSurf?.trueBearingLabel).toBe("SW (216° True)");
-    expect(southSurf?.orientationDisplayLabel).toBe("South (Plan) / SW (216° True)");
+    expect(southSurf?.trueCardinal).toBe("SE");
+    expect(southSurf?.trueAzimuthDeg).toBe(143.76);
+    expect(southSurf?.trueBearingLabel).toBe("SE (144° True)");
+    expect(southSurf?.orientationDisplayLabel).toBe("South (Plan) / SE (144° True)");
   });
 
   it("keeps concise labels for unrotated sites and supports custom planNorthLabel and negative rotations", () => {
@@ -508,12 +508,13 @@ describe("True North vs Plan North separation (#853)", () => {
 
     const customLabel = describePlanOrientation(180, { trueNorthDeg: 36.24, planNorthLabel: "Grid North" });
     expect(customLabel.isRotatedFromTrueNorth).toBe(true);
-    expect(customLabel.displayLabel).toBe("S (Grid North) / SW (216° True)");
+    expect(customLabel.displayLabel).toBe("S (Grid North) / SE (144° True)");
 
     const negRotated = describePlanOrientation(0, { trueNorthDeg: -20 });
     expect(negRotated.planCardinal).toBe("N");
-    expect(negRotated.trueAzimuthDeg).toBe(340);
+    expect(negRotated.trueAzimuthDeg).toBe(20);
     expect(negRotated.trueCardinal).toBe("N");
-    expect(planAzimuthToTrueAzimuthDeg(350, 30)).toBe(20);
+    expect(planAzimuthToTrueAzimuthDeg(30, 30)).toBe(0);
+    expect(planAzimuthToTrueAzimuthDeg(350, 30)).toBe(320);
   });
 });

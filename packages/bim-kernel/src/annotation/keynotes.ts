@@ -1,6 +1,6 @@
 import { documentIndex } from "../commands/views";
 import { viewLevelNames } from "../levels";
-import { recordsOfKinds } from "../store";
+import { isLiveElement, recordsOfKinds } from "../store";
 import { DEFAULT_PARTITION, type BimElement, type ElementId, type ModelState, type Sheet, type Vec2 } from "../types";
 import type { RenderedBlock } from "../blocks/types";
 import type { KeynoteBadgeShape, SheetTableGraphics } from "../drawing/table-graphics";
@@ -68,7 +68,7 @@ const carrierCache = new WeakMap<object, readonly BimElement[]>();
 function keynoteCarriers(elements: ModelState["elements"]): readonly BimElement[] {
   const hit = carrierCache.get(elements);
   if (hit) return hit;
-  const found = Object.values(elements).filter((el) => keynoteOf(el) !== null);
+  const found = Object.values(elements).filter((el) => isLiveElement(el) && keynoteOf(el) !== null);
   carrierCache.set(elements, found);
   return found;
 }
@@ -122,6 +122,6 @@ export function renderKeynotesTable(model: Pick<ModelState, "elements">, spec: K
     }
     lines.push(`${key}  ${row ? row.text : `(not in ${spec.table.name})`}`);
   }
-  const dependsOn = [spec.sheetId, ...recordsOfKinds(model.elements, ["viewport"]).flatMap((vp) => (vp.kind === "viewport" && vp.sheetId === spec.sheetId ? [vp.id, vp.viewId] : []))];
+  const dependsOn = [spec.sheetId, ...recordsOfKinds(model.elements, ["viewport"]).flatMap((vp) => (vp.kind === "viewport" && isLiveElement(vp) && vp.sheetId === spec.sheetId ? [vp.id, vp.viewId] : []))];
   return { text: lines.length > 0 ? lines.join("\n") : "No keynotes on this sheet yet", unresolved: missing, dependsOn };
 }

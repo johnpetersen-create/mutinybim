@@ -85,7 +85,11 @@ function ringsTouch(a: Ring, b: Ring): boolean {
  * there is no model scan. Hole-free placements keep their existing area check.
  */
 export function areaHolesProblem(outline: readonly Vec2[], holes: readonly (readonly Vec2[])[] = []): string | null {
-  if (holes.length === 0) return null;
+  return holes.length === 0 ? null : areaRingsProblem(outline, holes);
+}
+
+/** For verifiers that also need to prove a simple outer ring on hole-free areas. */
+export function areaRingsProblem(outline: readonly Vec2[], holes: readonly (readonly Vec2[])[] = []): string | null {
   const outer = checkedRing(outline, "outline");
   if (typeof outer === "string") return outer;
   const checked: Ring[] = [];
@@ -100,4 +104,15 @@ export function areaHolesProblem(outline: readonly Vec2[], holes: readonly (read
     checked.push(hole);
   }
   return null;
+}
+
+/** A circumscribed 64-gon. Every chord clears the requested bore even after mm rounding. */
+export function roundBore(center: Vec2, diameterMm: number): Vec2[] {
+  if (!Number.isFinite(diameterMm) || diameterMm <= 0) throw new Error("Diameter must be positive.");
+  const sides = 64;
+  const r = (diameterMm / 2 + 0.001) / Math.cos(Math.PI / sides);
+  return Array.from({ length: sides }, (_, i) => {
+    const angle = (2 * i + 1) * Math.PI / sides;
+    return { x: center.x + r * Math.cos(angle), y: center.y + r * Math.sin(angle) };
+  });
 }

@@ -13,9 +13,24 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.setLayerSet`](#renderingsetlayerset): Validates a registered `kernel.material_layer_set` id and assigns (or clears with null) `values["material.layer_set"]` on one or more elements, driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
 - [`rendering.setFaceMaterials`](#renderingsetfacematerials): Assigns per-face PBR materials (exterior/interior wall faces, top/bottom slab faces, primary finish, and exteriorSide) on one or more elements.
 - [`rendering.attachVisualAsset`](#renderingattachvisualasset): Attaches a validated glTF/GLB (including Draco/KTX2 compressed) visualAsset mesh to an existing part_type while keeping its parametric fallback geometry, connectors, and params intact.
-- [`rendering.realisticView`](#renderingrealisticview): Creates a saved perspective 3D view with `visualStyle: "realistic"` (physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, GTAO ambient occlusion, and calibrated PBR), fine detail, and exact eye/target camera coordinates.
+- [`rendering.realisticView`](#renderingrealisticview): Creates a saved perspective 3D view with `visualStyle: "realistic"`, exact eye/target camera coordinates, and optional persisted lighting/atmosphere (lightingPreset, localTimeHours, dayOfYear, exposureOffset, or full ViewAtmosphere).
 - [`rendering.walkthroughPreset`](#renderingwalkthroughpreset): Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk.
 - [`rendering.exportGlbSummary`](#renderingexportglbsummary): Builds a kernel glTF 2.0 binary (.glb) mesh scene for the model, level, or element subset and returns byte/node/material/triangle counts and optional capped base64.
+- [`rendering.visualAssets`](#renderingvisualassets): Lists registered cross-trade 3D visual assets (`kernel.visual_asset`, including curated electrical, mechanical, plumbing, architecture, and site assets) with compact metadata.
+- [`rendering.visualAsset`](#renderingvisualasset): Resolves one registered `kernel.visual_asset` entry by id or case-insensitive name, including its full `.glb`/`.gltf` URI and dimensions.
+- [`rendering.attachLibraryAsset`](#renderingattachlibraryasset): Attaches a registered curated or add-on visual asset from `kernel.visual_asset` directly to an existing `part_type` by asset id.
+- [`rendering.solarPosition`](#renderingsolarposition): Computes deterministic solar altitude, azimuth, sunrise, and sunset for the model's georeferenced site location and True North.
+- [`rendering.setSiteContext`](#renderingsetsitecontext): Authors georeferenced site visual context on the model's SiteElement: terrain-draped imagery, surrounding context massing blocks, and GPU-instanced site scatter groups (trees, bollards, vegetation).
+- [`rendering.setViewAtmosphere`](#renderingsetviewatmosphere): Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view.
+- [`rendering.stillSpec`](#renderingstillspec): Validates and builds a deterministic high-resolution still render specification (1080p/1440p/4K UHD, PNG/JPEG/WebP or 16-bit HDR EXR, realtime or progressive studio/path-traced samples).
+- [`rendering.cameraPath`](#renderingcamerapath): Validates and builds a smooth multi-keyframe Catmull-Rom `CameraPath` with typed eye/target coordinates, FOV, easing, and optional solar/atmosphere transitions for flythrough previews and video export.
+- [`rendering.setMaterialUv`](#renderingsetmaterialuv): Sets or clears per-element texture UV scale, offset, and rotation overrides (`material.uv_*`) to align brick courses, tile joints, or wood grain in 3D rendering.
+- [`rendering.importSiteBuildingsGeoJson`](#renderingimportsitebuildingsgeojson): Ingests a WGS84 GeoJSON FeatureCollection of surrounding building footprints into `site.visualContext.surroundingMassing`, parsing OSM height/levels tags and anchoring to `site.location` + `trueNorthDeg`.
+- [`rendering.importSiteDemGrid`](#renderingimportsitedemgrid): Converts a WGS84 gridded DEM elevation raster into a native `civil.grading_surface` TIN anchored to `site.location`.
+- [`rendering.setSiteImageryGeoBounds`](#renderingsetsiteimagerygeobounds): Maps a georeferenced ortho/aerial image URI and WGS84 bounding box into `site.visualContext.imageryDrape`.
+- [`rendering.addSurfaceDecal`](#renderingaddsurfacedecal): Places or updates a projected 3D surface decal (signage, artwork, striping, or pavement marking) on `site.visualContext.decals`.
+- [`rendering.removeSurfaceDecal`](#renderingremovesurfacedecal): Removes a projected 3D surface decal by id from `site.visualContext.decals`.
+- [`rendering.setMaterialPlanarReflection`](#renderingsetmaterialplanarreflection): Enables, tunes, or clears real-time planar reflections (`material.planar_reflection` + opacity) on one or more elements (mirrors, water basins, polished floors).
 
 ## rendering.materials
 
@@ -220,13 +235,13 @@ export default defineScript({
 
 ## rendering.realisticView
 
-Creates a saved perspective 3D view with `visualStyle: "realistic"` (physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, GTAO ambient occlusion, and calibrated PBR), fine detail, and exact eye/target camera coordinates.
+Creates a saved perspective 3D view with `visualStyle: "realistic"`, exact eye/target camera coordinates, and optional persisted lighting/atmosphere (lightingPreset, localTimeHours, dayOfYear, exposureOffset, or full ViewAtmosphere).
 
 ```ts
 realisticView(ctx: ScriptContext, spec: RenderingRealisticViewSpec): string
 ```
 
-Topics: rendering, realistic, photorealistic, hdri, exr, csm, shadow, shadows, cascaded shadows, sky, sun, 3d view, camera, perspective, presentation
+Topics: rendering, realistic, photorealistic, hdri, exr, csm, shadow, shadows, cascaded shadows, sky, sun, 3d view, camera, perspective, presentation, atmosphere, lighting, exposure
 
 <details><summary>Example script</summary>
 
@@ -242,6 +257,10 @@ export default defineScript({
       eye: [units.m(24), units.m(-14), units.m(7)],
       target: [units.m(10), units.m(6), units.m(2.5)],
       fovDeg: 45,
+      lightingPreset: "afternoon",
+      localTimeHours: 16.5,
+      dayOfYear: 172,
+      exposureOffset: 0.1,
     });
     ctx.report("Created realistic view", { viewId });
   },
@@ -306,6 +325,459 @@ export default defineScript({
     building.wall(ctx, { level: lv, from: { x: units.m(0), y: units.m(0) }, to: { x: units.m(6), y: units.m(0) }, height: units.m(3), thickness: units.mm(200) });
     const summary = rendering.exportGlbSummary(ctx, { detail: "medium", includeBase64: false });
     ctx.report("GLB export summary", summary);
+  },
+});
+```
+
+</details>
+
+## rendering.visualAssets
+
+Lists registered cross-trade 3D visual assets (`kernel.visual_asset`, including curated electrical, mechanical, plumbing, architecture, and site assets) with compact metadata.
+
+```ts
+visualAssets(ctx: ScriptContext, filter?: VisualAssetFilter): readonly RenderingVisualAssetSummary[]
+```
+
+Topics: rendering, visual asset, library, glb, mep, cable tray, conduit, trees, vegetation, catalog
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const mep = rendering.visualAssets(ctx, { domain: "electrical" });
+    ctx.report("Electrical visual assets", { count: mep.length, ids: mep.map((a) => a.id) });
+  },
+});
+```
+
+</details>
+
+## rendering.visualAsset
+
+Resolves one registered `kernel.visual_asset` entry by id or case-insensitive name, including its full `.glb`/`.gltf` URI and dimensions.
+
+```ts
+visualAsset(ctx: ScriptContext, id: string): RenderingVisualAssetDetail | null
+```
+
+Topics: rendering, visual asset, library, glb, lookup
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const asset = rendering.visualAsset(ctx, "electrical.cable_tray_ladder");
+    ctx.report("Asset lookup", asset ? { id: asset.id, name: asset.name, boundsMm: asset.boundsMm } : null);
+  },
+});
+```
+
+</details>
+
+## rendering.attachLibraryAsset
+
+Attaches a registered curated or add-on visual asset from `kernel.visual_asset` directly to an existing `part_type` by asset id.
+
+```ts
+attachLibraryAsset(ctx: ScriptContext, partTypeId: string, assetId: string, opts?: AttachLibraryAssetOptions): void
+```
+
+Topics: rendering, visual asset, library, part_type, glb, mep, switchgear
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const b = parts.part("Switchgear", { type: "480V Main", category: "electrical_equipment" });
+    b.box({ length: units.mm(1800), width: units.mm(960), height: units.mm(2280) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "studio:switchgear@1", definition: b.build() }] });
+    rendering.attachLibraryAsset(ctx, "studio:switchgear@1", "electrical.switchgear_cabinet");
+  },
+});
+```
+
+</details>
+
+## rendering.solarPosition
+
+Computes deterministic solar altitude, azimuth, sunrise, and sunset for the model's georeferenced site location and True North.
+
+```ts
+solarPosition(ctx: ScriptContext, spec: SolarPositionSpec): SolarPosition
+```
+
+Topics: rendering, solar, sun, atmosphere, time of day, ephemeris, shadows, golden hour
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const sun = rendering.solarPosition(ctx, { localTimeHours: 16.5, month: 6, day: 21 });
+    ctx.report("sun", { alt: sun.altitudeDeg, az: sun.azimuthTrueDeg, sunset: sun.sunsetHour });
+  },
+});
+```
+
+</details>
+
+## rendering.setSiteContext
+
+Authors georeferenced site visual context on the model's SiteElement: terrain-draped imagery, surrounding context massing blocks, and GPU-instanced site scatter groups (trees, bollards, vegetation).
+
+```ts
+setSiteContext(ctx: ScriptContext, spec: SiteContextSpec): SiteVisualContext
+```
+
+Topics: rendering, site, context, massing, trees, vegetation, scatter, imagery, landscape, surrounding
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    rendering.setSiteContext(ctx, {
+      surroundingMassing: [{
+        id: "neighbor-west",
+        label: "West Office Building",
+        footprint: [
+          { x: units.m(-30), y: units.m(-10) },
+          { x: units.m(-16), y: units.m(-10) },
+          { x: units.m(-16), y: units.m(14) },
+          { x: units.m(-30), y: units.m(14) },
+        ],
+        height: units.m(14),
+      }],
+      scatterGroups: [{
+        id: "street-trees",
+        assetId: "civil.deciduous_tree",
+        instances: [
+          { x: units.m(-6), y: units.m(-8), scale: 1.0 },
+          { x: units.m(12), y: units.m(-8), scale: 1.15 },
+        ],
+      }],
+    });
+  },
+});
+```
+
+</details>
+
+## rendering.setViewAtmosphere
+
+Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view.
+
+```ts
+setViewAtmosphere(ctx: ScriptContext, viewId: string, atmosphere: ViewAtmosphere | null): void
+```
+
+Topics: rendering, atmosphere, lighting, lightingPreset, exposure, hdri, solar, time of day, view, still
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const viewId = rendering.realisticView(ctx, {
+      name: "3D — Dusk Hero",
+      eye: [units.m(24), units.m(-14), units.m(7)],
+      target: [units.m(10), units.m(6), units.m(2.5)],
+    });
+    rendering.setViewAtmosphere(ctx, viewId, {
+      lightingPreset: "dusk",
+      useSolarTime: true,
+      localTimeHours: 19.5,
+      dayOfYear: 172,
+      exposureOffset: 0.25,
+      emitterDimmer: 1.4,
+      emitterColorTempK: 3000,
+    });
+  },
+});
+```
+
+</details>
+
+## rendering.stillSpec
+
+Validates and builds a deterministic high-resolution still render specification (1080p/1440p/4K UHD, PNG/JPEG/WebP or 16-bit HDR EXR, realtime or progressive studio/path-traced samples).
+
+```ts
+stillSpec(ctx: ScriptContext, spec?: StillSpecInput): StillRenderSpec
+```
+
+Topics: rendering, still, pathtracer, path tracing, 4k, exr, hdr, png, capture, screenshot
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const still = rendering.stillSpec(ctx, {
+      preset: "uhd_4k",
+      format: "exr",
+      samples: 64,
+      backendId: "viewer.pathtracer",
+      filename: "campus-hero-4k.exr",
+    });
+    ctx.report("Still spec", still);
+  },
+});
+```
+
+</details>
+
+## rendering.cameraPath
+
+Validates and builds a smooth multi-keyframe Catmull-Rom `CameraPath` with typed eye/target coordinates, FOV, easing, and optional solar/atmosphere transitions for flythrough previews and video export.
+
+```ts
+cameraPath(ctx: ScriptContext, spec: CameraPathSpecInput): CameraPath
+```
+
+Topics: rendering, flythrough, cameraPath, video, animation, keyframe, walkthrough, orbit
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const path = rendering.cameraPath(ctx, {
+      name: "Campus Golden Hour Orbit",
+      fps: 30,
+      keyframes: [
+        { timeSec: 0, eye: [units.m(24), units.m(-14), units.m(7)], target: [units.m(10), units.m(6), units.m(2.5)], atmosphere: { localTimeHours: 14, useSolarTime: true } },
+        { timeSec: 6, eye: [units.m(18), units.m(-18), units.m(5)], target: [units.m(10), units.m(6), units.m(2.5)], atmosphere: { localTimeHours: 17.5, useSolarTime: true } },
+      ],
+    });
+    ctx.report("Camera path", path);
+  },
+});
+```
+
+</details>
+
+## rendering.setMaterialUv
+
+Sets or clears per-element texture UV scale, offset, and rotation overrides (`material.uv_*`) to align brick courses, tile joints, or wood grain in 3D rendering.
+
+```ts
+setMaterialUv(ctx: ScriptContext, elementIds: string | readonly string[], uv: MaterialUvInput | null): void
+```
+
+Topics: rendering, uv, texture, scale, offset, rotation, tile, brick, material
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const lv = building.level(ctx, { name: "Level 1", elevation: units.m(0) });
+    const wallId = building.wall(ctx, { level: lv, from: { x: units.m(0), y: units.m(0) }, to: { x: units.m(6), y: units.m(0) }, height: units.m(3), thickness: units.mm(200) });
+    rendering.setMaterialUv(ctx, [wallId], { scaleU: 1.5, scaleV: 1.5, offsetU: 0.25, rotationDeg: 0 });
+  },
+});
+```
+
+</details>
+
+## rendering.importSiteBuildingsGeoJson
+
+Ingests a WGS84 GeoJSON FeatureCollection of surrounding building footprints into `site.visualContext.surroundingMassing`, parsing OSM height/levels tags and anchoring to `site.location` + `trueNorthDeg`.
+
+```ts
+importSiteBuildingsGeoJson(ctx: ScriptContext, geojson: unknown, opts?: ImportSiteBuildingsGeoJsonOptions): { readonly count: number; readonly ids: readonly string[] }
+```
+
+Topics: rendering, site, context, geojson, osm, buildings, massing, georeference
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const geojson = { type: "FeatureCollection", features: [{ type: "Feature", id: "b1", properties: { name: "West Office", height: "12" }, geometry: { type: "Polygon", coordinates: [[[-77.4366, 37.5409], [-77.4363, 37.5409], [-77.4363, 37.5411], [-77.4366, 37.5411], [-77.4366, 37.5409]]] } }] };
+    const res = rendering.importSiteBuildingsGeoJson(ctx, geojson, { origin: { latitudeDeg: 37.5407, longitudeDeg: -77.436 }, defaultHeight: units.m(10), excludeRadius: units.m(10) });
+    ctx.report("Imported context buildings", res.count);
+  },
+});
+```
+
+</details>
+
+## rendering.importSiteDemGrid
+
+Converts a WGS84 gridded DEM elevation raster into a native `civil.grading_surface` TIN anchored to `site.location`.
+
+```ts
+importSiteDemGrid(ctx: ScriptContext, demGrid: DemElevationGrid, opts?: ImportSiteDemGridOptions): { readonly surfaceId: string; readonly pointCount: number }
+```
+
+Topics: rendering, site, context, dem, terrain, elevation, tin, grading
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const demGrid = { cols: 2, rows: 2, boundsWgs84: { south: 37.5404, west: -77.4364, north: 37.541, east: -77.4356 }, elevationsM: [0, 0.5, 0.2, 0.8] };
+    const res = rendering.importSiteDemGrid(ctx, demGrid, { origin: { latitudeDeg: 37.5407, longitudeDeg: -77.436 }, name: "Existing Ground (DEM)", role: "existing" });
+    ctx.report("DEM TIN points", res.pointCount);
+  },
+});
+```
+
+</details>
+
+## rendering.setSiteImageryGeoBounds
+
+Maps a georeferenced ortho/aerial image URI and WGS84 bounding box into `site.visualContext.imageryDrape`.
+
+```ts
+setSiteImageryGeoBounds(ctx: ScriptContext, spec: SiteImageryGeoBoundsSpec): SiteImageryDrape
+```
+
+Topics: rendering, site, context, imagery, ortho, aerial, satellite, wgs84
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    rendering.setSiteImageryGeoBounds(ctx, { origin: { latitudeDeg: 37.5407, longitudeDeg: -77.436 }, uri: "https://example.com/site-ortho.jpg", boundsWgs84: { south: 37.539, west: -77.438, north: 37.542, east: -77.434 }, opacity: 0.9 });
+  },
+});
+```
+
+</details>
+
+## rendering.addSurfaceDecal
+
+Places or updates a projected 3D surface decal (signage, artwork, striping, or pavement marking) on `site.visualContext.decals`.
+
+```ts
+addSurfaceDecal(ctx: ScriptContext, spec: SurfaceDecalInput): SurfaceDecal
+```
+
+Topics: rendering, decal, signage, artwork, marking, pavement, surface
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    rendering.addSurfaceDecal(ctx, { id: "lobby-sign", label: "Lobby Sign", kind: "signage", imageUri: "preset:signage", position: [units.m(4), units.m(0.02), units.m(2.1)], normal: [0, -1, 0], width: units.m(1.8), height: units.m(0.6) });
+  },
+});
+```
+
+</details>
+
+## rendering.removeSurfaceDecal
+
+Removes a projected 3D surface decal by id from `site.visualContext.decals`.
+
+```ts
+removeSurfaceDecal(ctx: ScriptContext, decalId: string): boolean
+```
+
+Topics: rendering, decal, signage, remove
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const removed = rendering.removeSurfaceDecal(ctx, "lobby-sign");
+    ctx.report("Removed decal", removed);
+  },
+});
+```
+
+</details>
+
+## rendering.setMaterialPlanarReflection
+
+Enables, tunes, or clears real-time planar reflections (`material.planar_reflection` + opacity) on one or more elements (mirrors, water basins, polished floors).
+
+```ts
+setMaterialPlanarReflection(ctx: ScriptContext, elementIds: string | readonly string[], spec: MaterialPlanarReflectionInput | null): void
+```
+
+Topics: rendering, material, reflection, mirror, water, planar
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const lv = building.level(ctx, { name: "Level 1", elevation: units.m(0) });
+    const mirrorWallId = building.wall(ctx, { level: lv, from: { x: units.m(0), y: units.m(0) }, to: { x: units.m(4), y: units.m(0) }, height: units.m(3), thickness: units.mm(150) });
+    rendering.setMaterialPlanarReflection(ctx, mirrorWallId, { enabled: true, opacity: 0.85 });
   },
 });
 ```

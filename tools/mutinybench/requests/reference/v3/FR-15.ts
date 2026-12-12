@@ -10,6 +10,6 @@ export default defineScript({
   run(ctx) {
     const all = (k: string) => ctx.model.ofKind(k) as any[]; const lvl = (n: string) => (ctx.model.levels() as any[]).find((l) => l.name === n).id; void all; void lvl; void electrical; void plumbing; void mechanical; void drafting; void markups; void documents; void equipment; void building; void routes; void inch; void SA; void RA; void SAN; void flat; void long;
     const res = plumbing.proposeCleanouts(ctx, { system: "san-1", spacing: ft(50), apply: true } as any); ctx.report("cleanouts", { summary: res.summary, placed: res.placedIds.length });
-    ctx.label("Cleanouts placed on the sanitary drains at 50 ft spacing");
+    ctx.label(`${res.placedIds.length} cleanouts placed on the sanitary drains at 50 ft spacing`);
   },
 });

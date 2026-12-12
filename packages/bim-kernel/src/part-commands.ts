@@ -65,6 +65,8 @@ import { PART_MOUNTS, type PartMount } from "./part-mount";
 import { INTAKE_KINDS, INTAKE_LABELS, takesIntake, type IntakeChoice } from "./part-model/intake-hood";
 import { onMountingPlane } from "./mounting-plane";
 import { PACK_PARAMETER_KEY, resolveConnectors, type ResolvedConnector } from "./parts";
+import { topTieOf } from "./placement/top-tie";
+import { hostedIds } from "./qto/hosted";
 
 const idSchema = z.string().min(1).max(200);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() });
@@ -318,10 +320,38 @@ function partsReferencing(model: ModelState, ids: ReadonlySet<string>): PartInst
   return out;
 }
 
-/** Everything held by a level, type or system: its parts and its runs. One pass over the model. */
+/** Whether a live element references one of `levelIds` directly, via placement, or via anchor. */
+function elementReferencesLevel(el: BimElement, levelIds: ReadonlySet<string>): boolean {
+  if (levelIds.size === 0 || el.kind === "level" || el.kind === "view" || el.kind === "sheet") return false;
+  if ("levelId" in el && typeof el.levelId === "string" && levelIds.has(el.levelId)) return true;
+  if ("placement" in el && el.placement && typeof el.placement === "object") {
+    const p = el.placement as { readonly levelId?: unknown; readonly topLevelId?: unknown };
+    if (typeof p.levelId === "string" && levelIds.has(p.levelId)) return true;
+    if (typeof p.topLevelId === "string" && levelIds.has(p.topLevelId)) return true;
+  }
+  if ("anchor" in el && el.anchor && typeof el.anchor === "object") {
+    const a = el.anchor as { readonly levelId?: unknown };
+    if (typeof a.levelId === "string" && levelIds.has(a.levelId)) return true;
+  }
+  return false;
+}
+
+/** Everything held by a level, type or system: parts, runs, and any level-placed or level-tied elements. One pass over the model. */
 function membersOf(model: ModelState, ids: ReadonlySet<string>): ElementId[] {
   const all = elementValues(model.elements);
-  return [...partsReferencing(model, ids).map((p) => p.id), ...runsReferencing(ids, all)];
+  const levelIds = new Set<string>();
+  for (const id of ids) {
+    if (model.elements[id]?.kind === "level") levelIds.add(id);
+  }
+  const seen = new Set<ElementId>();
+  for (const p of partsReferencing(model, ids)) seen.add(p.id);
+  for (const r of runsReferencing(ids, all)) seen.add(r);
+  if (levelIds.size > 0) {
+    for (const el of all) {
+      if (elementReferencesLevel(el, levelIds)) seen.add(el.id);
+    }
+  }
+  return [...seen];
 }
 
 /** A part's hood / louver / screen choices, checked against its type's duct openings. */
@@ -621,7 +651,7 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
 interface DeletePlan {
   readonly removed: Set<ElementId>;
   readonly connections: Connection[];
-  /** Dependents outside the deleted set (refuse / disconnect). */
+  /** Dependents outside the deleted set, including top ties on a surviving floor. */
   readonly blocking: ElementId[];
 }
 
@@ -633,7 +663,10 @@ function planDelete(reader: TrackedReader, requested: readonly ElementId[], poli
   const dependentsOf = (id: ElementId): ElementId[] => {
     const el = model.elements[id];
     const out: ElementId[] = [...net.dependents(id)];
-    // Records hosted on it (a branch takeoff on its run) go with it.
+    // Records hosted on it (openings, hosted items with hostId, branch takeoffs) go with it.
+    for (const hosted of hostedIds(model.elements, id)) {
+      if (model.elements[hosted]) out.push(asElementId(hosted));
+    }
     out.push(...net.hostedTaps(id));
     out.push(...runDependents(el));
     out.push(...serviceDependents(el));
@@ -676,8 +709,14 @@ function planDelete(reader: TrackedReader, requested: readonly ElementId[], poli
       if (newHolders.size > 0) {
         for (const member of membersOf(model, newHolders)) {
           if (!removed.has(member)) {
+            // A top tie references a level but belongs to its base. Require an explicit
+            // choice before removing an element whose base floor will survive.
+            const tie = topTieOf(reader.get(member));
+            if (tie?.topLevelId && removed.has(tie.topLevelId) && !removed.has(tie.levelId)) {
+              blocking.add(member);
+              continue;
+            }
             removed.add(member);
-            reader.get(member);
             next.push(member);
           }
         }

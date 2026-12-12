@@ -131,6 +131,9 @@ export * from "./organization/commands";
 export * from "./organization/setup";
 export * from "./organization/interop";
 export * from "./site";
+export * from "./site-context-ingestion";
+export * from "./rendering-photometrics";
+export * from "./solar";
 export * from "./work-frame";
 export * from "./commands/site";
 export * from "./drawing/north";
@@ -236,7 +239,7 @@ export { wallEndAttachmentContact, lineJoinsOf, joinsChangeNothing, joinLinesNea
 export { WALL_JOIN_ROW, JOIN_PRIORITY_KEY } from "./joins/rows";
 export { lineJoinPlanGraphics } from "./joins/plan";
 export { hostVoidsOf, voidAreaM2, hostSolidBlocks, planGapsOf, PLAN_CUT_HEIGHT_MM, type HostBlock } from "./hosting/voids";
-export { OPENING_VOID_ROW, OPENING_SILL_KEY, hostLineOf, openingSillMm, openingSillProblem } from "./hosting/rows";
+export { OPENING_VOID_ROW, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hostLineOf, openingSillMm, openingSillProblem } from "./hosting/rows";
 export { type KindCreateFace, type KindCreateInput, KIND_CREATE_PLACEMENTS } from "./registry/kind-row-faces";
 // Contract 1.13.0 (round 15, A15): bodies by class (`kernel.class_solids`), with a see-through `glazing` look.
 export * from "./kinds/class-solids-point";
@@ -317,3 +320,10 @@ export * from "./coordination/federation";
 export * from "./coordination/federation-scene";
 // Shared revision-carried 3D spatial occlusion, convex visibility culling & surface-material index.
 export * from "./spatial-occlusion";
+// Active model-level jurisdiction & code_of_record.<domain> determination reader.
+export { readActiveCodeAdoptions, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
+export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";
+export { roundBore } from "./placement/area-holes";
+// Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
+export * from "./view-atmosphere";
+export * from "./camera-path";

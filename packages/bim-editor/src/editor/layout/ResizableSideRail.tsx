@@ -1,11 +1,12 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import { ChevronsLeft, ChevronsRight } from 'lucide-react'
-import { Button } from '../../ui/button'
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PanelsTopLeft, SlidersHorizontal } from 'lucide-react'
+import { Button } from '@permitzip/bim-ui'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
 import { cn } from '../../ui/cn'
 import { useLayoutPrefs } from './LayoutPrefsProvider'
+import { clampLayoutWidth, LAYOUT_WIDTH_MAX_PX } from '../../contracts/building-model/layout-prefs'
 import { RailResizeHandle } from './RailResizeHandle'
 
 /** Properties' saved layout (`bim_ui_layout_prefs.surface`). */
@@ -60,8 +61,26 @@ export function ResizableSideRail({ side, surface, title, defaultWidthPx, shortc
   const [dragWidth, setDragWidth] = useState<number | null>(null)
   // A toggle made before the saved layout arrives wins over it.
   const [localCollapsed, setLocalCollapsed] = useState<boolean | null>(null)
-  const collapsed = localCollapsed ?? prefs.isCollapsed(surface, SIDE_RAIL_COLLAPSED_KEY, false)
-  const width = dragWidth ?? prefs.width(surface) ?? defaultWidthPx
+  // Narrow windows start with room to draw. A deliberate toggle or a saved
+  // preference takes priority and resizing never writes a preference.
+  const panel = useRef<HTMLElement>(null)
+  useImperativeHandle(ref, () => panel.current!, [])
+  const [available, setAvailable] = useState(0)
+  useLayoutEffect(() => {
+    const container = panel.current?.closest<HTMLElement>('[data-rail-container]')
+    if (!container || typeof ResizeObserver === 'undefined') return
+    const update = () => setAvailable(container.clientWidth)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [])
+  // Both rails share one budget, including when the editor is embedded.
+  // Keep at least a third for the drawing and never rewrite a saved width on resize.
+  const maximum = available ? clampLayoutWidth(available / 3) : LAYOUT_WIDTH_MAX_PX
+  const compact = available > 0 && available < (side === 'left' ? 720 : 960)
+  const collapsed = localCollapsed ?? prefs.isCollapsed(surface, SIDE_RAIL_COLLAPSED_KEY, compact)
+  const width = Math.min(maximum, dragWidth ?? prefs.width(surface) ?? defaultWidthPx)
   const shown = collapsed ? SIDE_RAIL_STRIP_PX : width
 
   useEffect(() => {
@@ -101,69 +120,57 @@ export function ResizableSideRail({ side, surface, title, defaultWidthPx, shortc
   }, [resolvedShortcut, collapsed, setCollapsed])
 
   const shortcutHint = resolvedShortcut ? ` (${resolvedShortcut})` : ''
-  const CollapseIcon = side === 'right' ? ChevronsRight : ChevronsLeft
-  const ShowIcon = side === 'right' ? ChevronsLeft : ChevronsRight
-
-  if (collapsed && !keepMounted) {
-    return (
-      <aside ref={ref} className={cn('relative flex shrink-0 flex-col items-center gap-2 py-2', className)} style={{ width: SIDE_RAIL_STRIP_PX }} aria-label={title} data-testid={testId ?? `side-rail-${surface}`} data-collapsed="true">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label={`Show ${title}`} onClick={() => setCollapsed(false)} data-testid={`side-rail-show-${surface}`}>
-              <ShowIcon />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side={side === 'right' ? 'left' : 'right'}>Show {title}{shortcutHint}</TooltipContent>
-        </Tooltip>
-        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase [writing-mode:vertical-rl]" aria-hidden>
-          {title}
-        </span>
-      </aside>
-    )
-  }
+  const ToggleIcon = side === 'right'
+    ? collapsed ? PanelRightOpen : PanelRightClose
+    : collapsed ? PanelLeftOpen : PanelLeftClose
+  const PanelIcon = side === 'right' ? SlidersHorizontal : PanelsTopLeft
+  const action = `${collapsed ? 'Show' : 'Collapse'} ${title}`
+  const toggle = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn('text-(--mutiny-muted) hover:text-(--mutiny-text)', collapsed && 'h-full w-full flex-col justify-start gap-3 rounded-none py-3')}
+          aria-label={action}
+          aria-expanded={!collapsed}
+          aria-keyshortcuts={resolvedShortcut ?? undefined}
+          data-testid={`side-rail-${collapsed ? 'show' : 'collapse'}-${surface}`}
+          onClick={() => setCollapsed(!collapsed)}
+        >
+          <ToggleIcon aria-hidden />
+          {collapsed && <span className="text-xs font-medium tracking-wide [writing-mode:vertical-rl]" aria-hidden>{title}</span>}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side={collapsed ? (side === 'right' ? 'left' : 'right') : undefined}>{action}{shortcutHint}</TooltipContent>
+    </Tooltip>
+  )
 
   return (
     <aside
-      ref={ref}
-      className={cn(
-        collapsed ? 'relative flex shrink-0 flex-col items-center gap-2 py-2' : 'relative flex shrink-0 flex-col',
-        className,
-      )}
-      style={{ width: collapsed ? SIDE_RAIL_STRIP_PX : width }}
+      ref={panel}
+      className={cn('relative flex min-h-0 shrink-0 flex-col bg-(--mutiny-surface)', className)}
+      style={{ width: shown }}
       aria-label={title}
       data-testid={testId ?? `side-rail-${surface}`}
       data-collapsed={collapsed ? 'true' : 'false'}
     >
-      {collapsed ? (
-        <>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={`Show ${title}`} onClick={() => setCollapsed(false)} data-testid={`side-rail-show-${surface}`}>
-                <ShowIcon />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side={side === 'right' ? 'left' : 'right'}>Show {title}{shortcutHint}</TooltipContent>
-          </Tooltip>
-          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase [writing-mode:vertical-rl]" aria-hidden>
-            {title}
-          </span>
-        </>
-      ) : null}
-      <div className={collapsed ? 'hidden' : cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto', bodyClassName)} aria-hidden={collapsed || undefined}>
-        <div className={cn('-mb-1 flex shrink-0 items-center', side === 'right' ? 'justify-start' : 'justify-end')}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className="size-6" aria-label={`Collapse ${title}`} onClick={() => setCollapsed(true)} data-testid={`side-rail-collapse-${surface}`}>
-                <CollapseIcon />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">Collapse {title} to a strip{shortcutHint}</TooltipContent>
-          </Tooltip>
+      {collapsed ? toggle : (
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-(--mutiny-border) pr-2 pl-4">
+          <PanelIcon className="size-4 shrink-0 text-(--mutiny-muted)" aria-hidden />
+          <h2 className="min-w-0 flex-1 truncate text-[13px] font-semibold">{title}</h2>
+          {resolvedShortcut && <kbd className="text-[11px] text-(--mutiny-muted)" aria-hidden>{resolvedShortcut}</kbd>}
+          {toggle}
         </div>
-        {children}
-      </div>
+      )}
+      {(!collapsed || keepMounted) && (
+        <div className={collapsed ? 'hidden' : cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain [scrollbar-width:thin]', bodyClassName)} aria-hidden={collapsed || undefined}>
+          {children}
+        </div>
+      )}
       {!collapsed ? (
-        <RailResizeHandle edge={side === 'right' ? 'left' : 'right'} ariaLabel={`Resize ${title}`} width={width} defaultWidth={defaultWidthPx} onPreview={setDragWidth} onCommit={(px) => prefs.setWidth(surface, px)} />
+        <RailResizeHandle edge={side === 'right' ? 'left' : 'right'} ariaLabel={`Resize ${title}`} width={width} maximum={maximum} defaultWidth={defaultWidthPx} onPreview={setDragWidth} onCommit={(px) => prefs.setWidth(surface, px)} />
       ) : null}
     </aside>
   )

@@ -60,6 +60,7 @@ function corners3d(box: { min: { x: number; y: number; z: number }; max: { x: nu
 }
 
 function cropSvg(svg: string, region: PaperBox, highlights: readonly PaperBox[]): string {
+  if (typeof svg !== "string") return "";
   const w = Math.max(1, region.max.x - region.min.x);
   const h = Math.max(1, region.max.y - region.min.y);
   const out = svg.replace(

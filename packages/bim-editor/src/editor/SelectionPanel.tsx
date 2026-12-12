@@ -2,6 +2,7 @@
 
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useState } from 'react'
+import { toast } from 'sonner'
 import { elementClass, fieldProviderRegistry, quantityText, displayProfileOf, unitSystemOf, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment, type UnitSystem } from '@permitzip/bim-kernel'
 import { Button } from '../ui/button'
 import { Field, FieldGroup, FieldLabel } from '../ui/field'
@@ -37,6 +38,34 @@ const RunProperties = dynamic(() => import('./RunProperties').then((m) => m.RunP
 const PartUpdateReview = dynamic(() => import('./part-editor/PartUpdateReview').then((m) => m.PartUpdateReview), { ssr: false })
 
 const INSPECTOR_BLOCKED = "Live editing isn't connected, so changes can't be saved"
+
+const NON_SURFACE_KINDS: ReadonlySet<string> = new Set([
+  'room',
+  'space',
+  'zone',
+  'level',
+  'grid',
+  'view',
+  'sheet',
+  'tag',
+  'dimension',
+  'viewport',
+  'drawing_item',
+  'site',
+  'organization',
+  'mep_system',
+  'load_point',
+  'service_link',
+  'reference_plane',
+  'element_type',
+  'part_type',
+  'determination',
+])
+
+function notifyMaterial(msg: string, kind?: 'error' | 'info') {
+  if (kind === 'error') toast.error(msg)
+  else toast.info(msg)
+}
 
 const MM_PER_INCH = 25.4
 
@@ -114,6 +143,15 @@ export function SelectionPanel({
         <>
           <RunProperties key={`${el.id}:${el.version}`} element={el} model={view} canEdit={canEdit} onResize={(id, size) => session.resizeGroup([id], size)} onDelete={onDelete} onCommand={(c) => session.submitCommand(c)} actorName={session.actorName()} onRouteLike={() => onRouteLike(el)} projectId={projectId} onOpenView={onOpenView} />
           <PipeLoadRow key={`pipe-load-row:${el.id}:${el.version}`} model={view} element={el} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />
+          <Separator />
+          <MaterialFinishPanel
+            model={view}
+            el={el}
+            what={el.domain}
+            submit={(c, label) => session.submitCommand(c, label)}
+            editBlocked={canEdit ? null : INSPECTOR_BLOCKED}
+            notify={notifyMaterial}
+          />
           <WhySection model={view} elementId={el.id} canEdit={canEdit} blockedReason={INSPECTOR_BLOCKED} actorName={session.actorName()} submit={(c) => session.submitCommand(c)} />
         </>
       )
@@ -204,7 +242,7 @@ export function SelectionPanel({
                 what={el.mark || definition?.typeName || 'part'}
                 submit={(c, label) => session.submitCommand(c, label)}
                 editBlocked={canEdit ? null : INSPECTOR_BLOCKED}
-                notify={() => {}}
+                notify={notifyMaterial}
               />
               <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />
               <WhySection model={view} elementId={el.id} canEdit={canEdit} blockedReason={INSPECTOR_BLOCKED} actorName={session.actorName()} submit={(c) => session.submitCommand(c)} />
@@ -246,6 +284,19 @@ export function SelectionPanel({
       </ItemGroup>
       {view && <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />}
       {view && <ComputedFieldsSection model={view} element={el} />}
+      {view && session && !NON_SURFACE_KINDS.has(el.kind) && (
+        <>
+          <Separator />
+          <MaterialFinishPanel
+            model={view}
+            el={el}
+            what={el.kind.replace(/_/g, ' ')}
+            submit={(c, label) => session.submitCommand(c, label)}
+            editBlocked={canEdit ? null : INSPECTOR_BLOCKED}
+            notify={notifyMaterial}
+          />
+        </>
+      )}
       {view && session && (
         <ClassificationSection
           key={`classification:${el.id}:${el.version}`}

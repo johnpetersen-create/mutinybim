@@ -91,6 +91,14 @@ export interface NetworkCouplingDef {
   readonly id: string;
   couples(elements: Elements, part: PartInstance): boolean;
   isOutlet(elements: Elements, part: PartInstance, connectorId: string): boolean;
+  /**
+   * Connector-scoped role resolution (v2). Return `"source"`, `"load"`, or
+   * `"passthrough"` for connectors governed by this coupling, or `null` to let
+   * the kernel's inline pass-through and category inference decide. When
+   * omitted (v1), `isOutlet` roots the served side and all other ports on a
+   * matching `couples` part default to `"load"`.
+   */
+  roleFor?(elements: Elements, part: PartInstance, connectorId: string): "source" | "load" | "passthrough" | null;
   carry?(input: CouplingCarry): void;
 }
 
@@ -110,6 +118,35 @@ export function isCouplerPart(elements: Elements, part: PartInstance, couplings:
 /** Whether a part's connector is a coupler's outlet: where the system it is on is fed from. */
 export function isCouplingOutlet(elements: Elements, part: PartInstance, connectorId: string, couplings: readonly NetworkCouplingDef[] = networkCouplings()): boolean {
   return couplings.some((c) => c.isOutlet(elements, part, connectorId));
+}
+
+/**
+ * Resolve a connector's role across registered network couplings, or `null`
+ * when no coupling governs that connector (falling through to kernel inline
+ * and category inference).
+ */
+export function couplingRoleFor(
+  elements: Elements,
+  part: PartInstance,
+  connectorId: string,
+  couplings: readonly NetworkCouplingDef[] = networkCouplings(),
+): "source" | "load" | "passthrough" | null {
+  let fallbackLoad = false;
+  let passthrough = false;
+  for (const c of couplings) {
+    if (c.roleFor) {
+      const role = c.roleFor(elements, part, connectorId);
+      if (role === "source") return "source";
+      if (role === "load") fallbackLoad = true;
+      else if (role === "passthrough") passthrough = true;
+      continue;
+    }
+    if (c.isOutlet(elements, part, connectorId)) return "source";
+    if (c.couples(elements, part)) fallbackLoad = true;
+  }
+  if (fallbackLoad) return "load";
+  if (passthrough) return "passthrough";
+  return null;
 }
 
 /** Own loads from load points for one walked tree, then what each coupling in the set carries into it. */

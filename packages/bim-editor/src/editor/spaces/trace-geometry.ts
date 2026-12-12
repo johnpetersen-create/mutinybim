@@ -1,4 +1,4 @@
-import { elementsOfKind, isCalibrated, levelOf, modelToSource, paperToDrawing, sourceToModel, type DrawingUnderlay, type ElementId, type ModelState, type UnderlayCalibration, type Vec2, type ViewOnPaper } from '@permitzip/bim-kernel'
+import { elementsOfKind, isCalibrated, levelOf, modelToSource, paperToDrawing, sourceToModel, tracingRefusal, type DrawingUnderlay, type ElementId, type ModelState, type UnderlayCalibration, type Vec2, type ViewOnPaper } from '@permitzip/bim-kernel'
 
 /**
  * Draw space / trace tool geometry, in model millimetres: where an underlay's
@@ -103,12 +103,32 @@ export function lineworkSnapSegments(cal: UnderlayCalibration, segments: Readonl
 
 /** The page's four corners in model mm (bottom-left, bottom-right, top-right, top-left), for drawing the picture. */
 export function underlayCorners(cal: UnderlayCalibration, width: number, height: number): readonly [Vec2, Vec2, Vec2, Vec2] {
-  return [sourceToModel(cal, { x: 0, y: 0 }), sourceToModel(cal, { x: width, y: 0 }), sourceToModel(cal, { x: width, y: height }), sourceToModel(cal, { x: 0, y: height })]
+  return calibratedCorners(cal, 0, 0, width, height)
+}
+
+function calibratedCorners(cal: UnderlayCalibration, minX: number, minY: number, maxX: number, maxY: number): readonly [Vec2, Vec2, Vec2, Vec2] {
+  return [
+    sourceToModel(cal, { x: minX, y: minY }),
+    sourceToModel(cal, { x: maxX, y: minY }),
+    sourceToModel(cal, { x: maxX, y: maxY }),
+    sourceToModel(cal, { x: minX, y: maxY }),
+  ]
+}
+
+/** Embedded vectors have signed source bounds and no host page. Transform all
+ * four corners for rotated drawings without scanning linework on pointer moves. */
+export function traceSourceCorners(underlay: DrawingUnderlay, page?: { readonly width: number; readonly height: number }): readonly Vec2[] {
+  if (!isCalibrated(underlay)) return []
+  const bounds = underlay.vectors?.bounds
+  if (bounds) return calibratedCorners(underlay.calibration, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY)
+  return page ? underlayCorners(underlay.calibration, page.width, page.height) : []
 }
 
 /** The calibrated, visible underlays on a level that tracing can use (first one wins for the traced origin). */
-export function traceableUnderlays(model: ModelState, levelId: ElementId): DrawingUnderlay[] {
-  return elementsOfKind(model.elements, 'drawing_underlay').filter((u) => u.levelId === levelId && !u.hidden && isCalibrated(u))
+export function traceableUnderlays(model: ModelState, levelId: ElementId, viewId?: ElementId): DrawingUnderlay[] {
+  return elementsOfKind(model.elements, 'drawing_underlay').filter(
+    (u) => (!u.viewOnlyId || u.viewOnlyId === viewId) && tracingRefusal(u, levelId) === null,
+  )
 }
 
 interface PaperRect {

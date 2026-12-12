@@ -73,12 +73,11 @@ function sanitizeEpName(raw: string, fallback = "Annual"): string {
   return cleaned.length > 0 ? cleaned.slice(0, 96) : fallback;
 }
 
-function cloneJson<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
+const DAYS_PER_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
 
 function computeSha256(text: string): string {
-  return `sha256:${payloadDigest(utf8Bytes(text))}`;
+  const digest = payloadDigest(utf8Bytes(text));
+  return digest.startsWith("sha256:") ? digest : `sha256:${digest}`;
 }
 
 /**
@@ -91,12 +90,16 @@ export function applyAnnualRunPeriodToEpJson(
   epJson: Readonly<Record<string, unknown>>,
   options: AnnualRunPeriodOptions = {},
 ): AnnualRunPeriodResult {
-  const doc = cloneJson(epJson) as Record<string, unknown>;
+  // Shallow-copy top-level keys only; every modified section is replaced cleanly
+  // and `canonicalizeEpJson` produces a fresh immutable canonical tree.
+  const doc: Record<string, unknown> = { ...epJson };
   const runPeriodName = sanitizeEpName(options.runPeriodName ?? "Annual", "Annual");
   const beginMonth = Math.max(1, Math.min(12, Math.trunc(options.beginMonth ?? 1)));
-  const beginDay = Math.max(1, Math.min(31, Math.trunc(options.beginDay ?? 1)));
+  const beginMaxDay = DAYS_PER_MONTH[beginMonth - 1]!;
+  const beginDay = Math.max(1, Math.min(beginMaxDay, Math.trunc(options.beginDay ?? 1)));
   const endMonth = Math.max(1, Math.min(12, Math.trunc(options.endMonth ?? 12)));
-  const endDay = Math.max(1, Math.min(31, Math.trunc(options.endDay ?? 31)));
+  const endMaxDay = DAYS_PER_MONTH[endMonth - 1]!;
+  const endDay = Math.max(1, Math.min(endMaxDay, Math.trunc(options.endDay ?? endMaxDay)));
 
   const simCtrlClass = isPlainRecord(doc.SimulationControl) ? { ...doc.SimulationControl } : {};
   const existingSimCtrlKey = Object.keys(simCtrlClass)[0] ?? "SimulationControl 1";

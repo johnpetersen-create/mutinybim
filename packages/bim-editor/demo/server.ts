@@ -179,6 +179,7 @@ export function createEditorDemo(options: EditorDemoOptions): EditorDemo {
   const outDir = options.outDir ?? defaultOutDir()
   const buildOptions: BuildOptions = { ...options, outDir }
   let lastError: string | null = null
+  let hasBuild = false
   /** Every /api request the editor made, in order of first call, with a count. */
   const apiCalls = new Map<string, number>()
   let quantityPdf: ReturnType<typeof buildQuantitySamplePdf> | null = null
@@ -186,6 +187,7 @@ export function createEditorDemo(options: EditorDemoOptions): EditorDemo {
   const built = async (): Promise<BuildReport | null> => {
     try {
       const report = await ensureEditorDemoBuilt(buildOptions)
+      hasBuild = true
       lastError = null
       return report
     } catch (err) {
@@ -265,8 +267,11 @@ export function createEditorDemo(options: EditorDemoOptions): EditorDemo {
       return true
     }
     if (pathname.startsWith('/dist/')) {
-      const report = await built()
-      if (!report) {
+      // The web host supplies its own HTML. Revalidate both entry files for
+      // it, but serve hashed imports from that build without statting every
+      // source again (or swapping chunks under an already open page).
+      const entry = pathname === '/dist/app.js' || pathname === '/dist/styles.css'
+      if ((entry || !hasBuild) && !(await built())) {
         send(res, 503, 'text/plain; charset=utf-8', `The editor didn't build: ${lastError ?? 'unknown error'}`)
         return true
       }

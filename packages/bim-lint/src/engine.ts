@@ -32,6 +32,8 @@ export class LintDeadline extends Error {
 
 export interface LintRunOptions {
   readonly config: LintConfig;
+  /** A scoped caller can flag dependencies it could not load for a subject. */
+  readonly readIssue?: (element: BimElement) => string | undefined;
   /** The model before the edit, for edit-scope rules (crop jumps, a person's view changed). */
   readonly previous?: ModelState | null;
   readonly editedByAgent?: boolean;
@@ -98,6 +100,16 @@ function neighbours(el: BimElement | undefined): string[] {
     default:
       return [];
   }
+}
+
+/** Include the levels a cross-storey junction depends on as well as its marker's level. */
+export function findingOnLevel(f: Finding, model: ModelState, level: string): boolean {
+  const key = level.trim().toLowerCase();
+  if (f.at.level.toLowerCase() === key) return true;
+  return f.dependencyIds?.some(id => {
+    const el = model.elements[id];
+    return el?.kind === "level" && (id.toLowerCase() === key || el.name.toLowerCase() === key);
+  }) ?? false;
 }
 
 export class LintEngine {
@@ -392,8 +404,8 @@ export class LintEngine {
     }
     const all = this.run({ box: null, documents: [], changed: [], all: true }, opts);
     if (!opts.level) return all;
-    const want = opts.level.toLowerCase();
-    return all.filter((f) => f.at.level.toLowerCase() === want);
+    const level = opts.level;
+    return all.filter((f) => findingOnLevel(f, model, level));
   }
 
   /** Which rules this configuration runs, and which can't run on this model yet (and why). */
@@ -579,6 +591,7 @@ export class LintEngine {
     return {
       model,
       config: opts.config,
+      readIssue: opts.readIssue,
       linked: this.linkedModels,
       previous: opts.previous ?? null,
       changed,

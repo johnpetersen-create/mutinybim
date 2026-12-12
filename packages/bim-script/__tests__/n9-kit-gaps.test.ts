@@ -85,7 +85,8 @@ describe("ctx.report", () => {
       ctx.report("Levels", ctx.model.levels().map((l) => l.id));
       building.level(ctx, { name: "Roof", elevation: ft(30), id: "roof" });
     });
-    expect(out.report).toEqual([{ label: "Levels", value: ["L1", "L2", "L3", "L4"] }]);
+    // Levels sort ascending by elevationMm (L1=0, L3=2000, L4=2500, L2=4000).
+    expect(out.report).toEqual([{ label: "Levels", value: ["L1", "L3", "L4", "L2"] }]);
     const only = await run({ levels: true }, (ctx) => ctx.report("Count", ctx.model.levels().length));
     expect(only).toMatchObject({ kind: "edits", steps: 0, batches: [], report: [{ label: "Count", value: 4 }] });
     expect(parseScriptOutput(JSON.parse(JSON.stringify(only)))).toEqual(only);

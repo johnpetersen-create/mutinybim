@@ -8,9 +8,10 @@ import { segmentAxis } from "../geometry";
 import { runLabel } from "../run-label";
 import type { MepSystem, RunFitting, RunSegment } from "../types";
 import type { RunIssue } from "../validate";
+import { isGravity } from "./design";
 import { jointIssue } from "./families";
 import { hostedHalfLength } from "./geometry";
-import { isVerticalLeg } from "./gravity";
+import { isPumpedRunElement, isVerticalLeg } from "./gravity";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -23,6 +24,8 @@ type Elements = Readonly<Record<string, BimElement>>;
  */
 export interface PipeRunCheckDef {
   readonly id: string;
+  /** When true, also runs on lifted (`flow.pumped: true`) runs in a gravity system. Absent/false: skipped on lifted runs of gravity systems. */
+  readonly checkPumped?: boolean;
   segment?(elements: Elements, seg: RunSegment): readonly RunIssue[];
   fitting?(elements: Elements, fitting: RunFitting): readonly RunIssue[];
 }
@@ -81,14 +84,16 @@ export function accessoryIssue(elements: Elements, f: RunFitting): string | null
 export function pipeRoutingIssues(elements: Elements, el: RunSegment | RunFitting, settings: ModelSettings, issues: RunIssue[]): void {
   if (el.domain !== "pipe") return;
   const checks = activePackSet().items(PIPE_RUN_CHECK_POINT);
+  const system = systemOf(elements, el);
+  const skipGravityChecks = system !== null && isGravity(system.systemKind) && isPumpedRunElement(elements, el);
   if (el.kind === "run_segment") {
-    for (const c of checks) if (c.segment) issues.push(...c.segment(elements, el));
+    for (const c of checks) if (c.segment && (!skipGravityChecks || c.checkPumped)) issues.push(...c.segment(elements, el));
     hostedPipeIssues(elements, el, issues, unitSystemOf(settings));
     return;
   }
   const acc = accessoryIssue(elements, el);
   if (acc) issues.push({ code: "unsupported_geometry", message: acc, elementIds: [el.id] });
-  for (const c of checks) if (c.fitting) issues.push(...c.fitting(elements, el));
+  for (const c of checks) if (c.fitting && (!skipGravityChecks || c.checkPumped)) issues.push(...c.fitting(elements, el));
   if (el.family) {
     const family = fittingFamily(el.family);
     const size = el.fittingType === "accessory" && el.host ? (elements[el.host.segmentId] as RunSegment | undefined)?.size : el.ports[0]?.size;

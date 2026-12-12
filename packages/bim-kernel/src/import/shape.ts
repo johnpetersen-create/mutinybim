@@ -98,6 +98,30 @@ export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
 }
 
 /**
+ * A beam drawn as its plan footprint pushed straight up (ArchiCAD writes a flat steel strip this way), read lying
+ * down: its line runs along the footprint's long side, through its middle, and its section is the short side across
+ * and the push up deep, starting at its west end. Null unless the footprint is a level rectangle, the push is upright, and the long side is
+ * longer than the push (a beam pushed up further than it is long stands upright, and stays so).
+ */
+export function lyingSweep(geometry: ImportGeometry): StraightSweep | null {
+  const [only, ...rest] = geometry.extrusions;
+  if (!only || rest.length > 0 || geometry.unread || only.circle) return null;
+  const up = len(only.along);
+  if (up < 1 || Math.hypot(only.along.x, only.along.y) > 0.009 * up) return null;
+  const corners = only.rectangle ? only.base : rectangleCorners(only.base);
+  const [a, b, c, d] = corners ?? [];
+  if (!a || !b || !c || !d || [b, c, d].some((q) => Math.abs(q.z - a.z) > SAME_LENGTH_MM)) return null;
+  const ab = Math.hypot(b.x - a.x, b.y - a.y);
+  const bc = Math.hypot(c.x - b.x, c.y - b.y);
+  if (!(Math.max(ab, bc) > up)) return null;
+  const mid = (p: ImportPoint, q: ImportPoint): ImportPoint => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, z: (p.z + q.z) / 2 + only.along.z / 2 });
+  const [p, q] = ab >= bc ? [mid(a, d), mid(b, c)] : [mid(a, b), mid(d, c)];
+  // A footprint has no direction of its own: the line starts at its west end (its south end, running north-south).
+  const [start, end] = Math.abs(p.x - q.x) > SAME_LENGTH_MM ? (p.x < q.x ? [p, q] : [q, p]) : p.y < q.y ? [p, q] : [q, p];
+  return { start, end, section: { shape: "rect", width: Math.min(ab, bc), height: up }, upright: true };
+}
+
+/**
  * An outline's four corners when it is a rectangle, else null: repeated points (a closed polyline's last) and points
  * on a straight edge dropped (within 0.5 mm), then four corners, square at the second, the fourth where the other
  * three put it (within 0.5 mm), so opposite sides are equal and the four lie in one plane.

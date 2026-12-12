@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
 'use client'
+// SPDX-License-Identifier: Apache-2.0
 
 import { lazy, Suspense, useCallback, useMemo, useState, type KeyboardEvent } from 'react'
 import {
@@ -77,6 +77,7 @@ export interface ThermalLoadsPanelProps {
   readonly model: ModelState | null
   readonly error?: string | null
   readonly canEdit: boolean
+  readonly blockedReason?: string | null
   /** The level the open plan shows; null or undefined lists the whole model. */
   readonly levelId?: ElementId | null
   readonly levelName?: string | null
@@ -1090,6 +1091,7 @@ export function ThermalLoadsPanel({
   model,
   error,
   canEdit,
+  blockedReason = null,
   levelId = null,
   levelName = null,
   projectId = null,
@@ -1541,6 +1543,7 @@ export function ThermalLoadsPanel({
           <SiteOrientationControl
             model={model}
             canEdit={canEdit}
+            blockedReason={blockedReason}
             onDispatch={onCommand}
             compact
           />
@@ -2123,13 +2126,13 @@ export function ThermalLoadsPanel({
 
         <TabsContent value="scenarios" className="flex flex-col gap-3" data-testid="thermal-scenarios-tab-content">
           <Suspense fallback={<Skeleton className="h-32 w-full" />}>
-            <LazyScenarioComparePanel model={model} canEdit={canEdit} onDispatch={onCommand} />
+            <LazyScenarioComparePanel model={model} canEdit={canEdit} blockedReason={blockedReason} onDispatch={onCommand} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="library" className="flex flex-col gap-3" data-testid="thermal-library-tab-content">
           <Suspense fallback={<Skeleton className="h-32 w-full" />}>
-            <LazyPerformanceLibraryPanel model={model} canEdit={canEdit} onDispatch={onCommand} />
+            <LazyPerformanceLibraryPanel model={model} canEdit={canEdit} blockedReason={blockedReason} onDispatch={onCommand} />
           </Suspense>
         </TabsContent>
       </Tabs>

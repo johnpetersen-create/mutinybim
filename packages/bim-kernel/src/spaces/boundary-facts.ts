@@ -24,7 +24,7 @@ export type BoundarySide =
   | { readonly kind: "space"; readonly spaceId: ElementId }
   | { readonly kind: "outside" }
   | { readonly kind: "adiabatic" }
-  | { readonly kind: "air_boundary" }
+  | { readonly kind: "air_boundary"; readonly adjacentSpaceId?: ElementId }
   | { readonly kind: "unknown" };
 
 /** An opening hosted in a bounding element along one edge (a door, a window, a cased opening). */
@@ -155,8 +155,12 @@ export function boundaryFactsIn(elements: Elements, space: Space): BoundaryFact[
       const resolved = resolveWallEdgeBoundary(inferredAdj, isSeparator, override);
       virtual = resolved.virtual;
       if (resolved.adjacency.kind === "adiabatic") otherSide = { kind: "adiabatic" };
-      else if (resolved.adjacency.kind === "air_boundary") otherSide = { kind: "air_boundary" };
-      else if (resolved.adjacency.kind === "surface") otherSide = { kind: "space", spaceId: resolved.adjacency.adjacentSpaceId };
+      else if (resolved.adjacency.kind === "air_boundary") {
+        otherSide = {
+          kind: "air_boundary",
+          ...(resolved.adjacency.adjacentSpaceId ? { adjacentSpaceId: resolved.adjacency.adjacentSpaceId } : {}),
+        };
+      } else if (resolved.adjacency.kind === "surface") otherSide = { kind: "space", spaceId: resolved.adjacency.adjacentSpaceId };
       else otherSide = { kind: "outside" };
     }
     return [

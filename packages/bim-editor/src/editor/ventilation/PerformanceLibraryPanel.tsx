@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: Apache-2.0
 'use client'
+// SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, CheckCircle2, CircleAlert, Plus, Save, SlidersHorizontal, Trash2 } from 'lucide-react'
 import {
   SCHEDULE_DAY_TYPES,
@@ -420,6 +420,37 @@ function CurveSparkline({ curve }: { readonly curve: PerformanceCurve | null }) 
   )
 }
 
+function parseFiniteInput(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (
+    trimmed === '' ||
+    trimmed === '-' ||
+    trimmed === '+' ||
+    trimmed === '.' ||
+    trimmed === '-.' ||
+    trimmed === '+.'
+  ) {
+    return null
+  }
+  const n = Number(trimmed)
+  return Number.isFinite(n) ? n : null
+}
+
+function parseCsvNumbers(raw: string): number[] | null {
+  const parts = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+  if (parts.length === 0) return null
+  const nums: number[] = []
+  for (const part of parts) {
+    const n = parseFiniteInput(part)
+    if (n === null) return null
+    nums.push(n)
+  }
+  return nums
+}
+
 export interface PerformanceLibraryPanelProps {
   readonly model: ModelState | null
   readonly canEdit?: boolean
@@ -441,8 +472,8 @@ export function PerformanceLibraryPanel({
   onDispatch,
 }: PerformanceLibraryPanelProps) {
   const org = useMemo(() => (model ? organizationOf(model) : null), [model])
-  const schedules = org?.operatingSchedules ?? []
-  const curves = org?.performanceCurves ?? []
+  const schedules = useMemo(() => org?.operatingSchedules ?? [], [org])
+  const curves = useMemo(() => org?.performanceCurves ?? [], [org])
   const partTypes = useMemo(() => {
     if (!model) return []
     const all = elementsOfKind(model.elements, 'part_type')
@@ -455,19 +486,54 @@ export function PerformanceLibraryPanel({
   }, [model])
 
   // Schedule editor draft state
-  const [selectedScheduleKey, setSelectedScheduleKey] = useState<string | null>(null)
+  const [selectedScheduleKey, setSelectedScheduleKey] = useState<string | null>(
+    () => schedules[0]?.entry.schedule.id ?? null,
+  )
   const [scheduleGrid, setScheduleGrid] = useState<ScheduleGrid>(() =>
     schedules[0] ? operatingScheduleToGrid(schedules[0].entry.schedule) : createDefaultScheduleGrid(),
   )
   const [activeRuleIdx, setActiveRuleIdx] = useState(0)
+  const [hourDrafts, setHourDrafts] = useState<Record<string, string>>({})
 
   // Curve editor draft state
-  const [selectedCurveKey, setSelectedCurveKey] = useState<string | null>(null)
+  const [selectedCurveKey, setSelectedCurveKey] = useState<string | null>(() => curves[0]?.entry.key ?? null)
   const [curveKeyInput, setCurveKeyInput] = useState<string>(() => curves[0]?.entry.key ?? 'dx-eir-f-plr')
   const [curveNameInput, setCurveNameInput] = useState<string>(() => curves[0]?.entry.name ?? 'DX EIR vs PLR')
   const [curveGrid, setCurveGrid] = useState<PerformanceCurveGrid>(() =>
     curves[0] ? performanceCurveToGrid(curves[0].entry.curve) : createDefaultCurveGrid('table_lookup'),
   )
+  const [curveDrafts, setCurveDrafts] = useState<Record<string, string>>({})
+
+  // Hydrate initial schedule/curve selection once model library data arrives after mount.
+  const scheduleHydratedRef = useRef(schedules.length > 0)
+  const curveHydratedRef = useRef(curves.length > 0)
+
+  useEffect(() => {
+    if (scheduleHydratedRef.current) return
+    const first = schedules[0]
+    if (!first) return
+    scheduleHydratedRef.current = true
+    if (selectedScheduleKey === null) {
+      setSelectedScheduleKey(first.entry.schedule.id)
+      setScheduleGrid(operatingScheduleToGrid(first.entry.schedule))
+      setActiveRuleIdx(0)
+      setHourDrafts({})
+    }
+  }, [schedules, selectedScheduleKey])
+
+  useEffect(() => {
+    if (curveHydratedRef.current) return
+    const first = curves[0]
+    if (!first) return
+    curveHydratedRef.current = true
+    if (selectedCurveKey === null) {
+      setSelectedCurveKey(first.entry.key)
+      setCurveKeyInput(first.entry.key)
+      setCurveNameInput(first.entry.name ?? '')
+      setCurveGrid(performanceCurveToGrid(first.entry.curve))
+      setCurveDrafts({})
+    }
+  }, [curves, selectedCurveKey])
 
   // Cut-sheet verifier selection
   const [selectedPartTypeId, setSelectedPartTypeId] = useState<string>(() => partTypes[0]?.id ?? '')
@@ -512,18 +578,22 @@ export function PerformanceLibraryPanel({
   const selectSchedule = (key: string) => {
     const found = org?.operatingScheduleByKey.get(key)
     if (!found) return
+    scheduleHydratedRef.current = true
     setSelectedScheduleKey(key)
     setScheduleGrid(operatingScheduleToGrid(found.entry.schedule))
     setActiveRuleIdx(0)
+    setHourDrafts({})
     setActionError(null)
     setActionStatus(null)
   }
 
   const startNewSchedule = () => {
     const idx = schedules.length + 1
+    scheduleHydratedRef.current = true
     setSelectedScheduleKey(null)
     setScheduleGrid(createDefaultScheduleGrid(`schedule-${idx}`, `Custom Schedule ${idx}`))
     setActiveRuleIdx(0)
+    setHourDrafts({})
     setActionError(null)
     setActionStatus(null)
   }
@@ -531,20 +601,24 @@ export function PerformanceLibraryPanel({
   const selectCurve = (key: string) => {
     const found = org?.performanceCurveByKey.get(key)
     if (!found) return
+    curveHydratedRef.current = true
     setSelectedCurveKey(key)
     setCurveKeyInput(found.entry.key)
     setCurveNameInput(found.entry.name ?? '')
     setCurveGrid(performanceCurveToGrid(found.entry.curve))
+    setCurveDrafts({})
     setActionError(null)
     setActionStatus(null)
   }
 
   const startNewCurve = (kind: PerformanceCurve['kind'] = 'table_lookup') => {
     const idx = curves.length + 1
+    curveHydratedRef.current = true
     setSelectedCurveKey(null)
     setCurveKeyInput(`curve-${idx}`)
     setCurveNameInput(`Custom Curve ${idx}`)
     setCurveGrid(createDefaultCurveGrid(kind))
+    setCurveDrafts({})
     setActionError(null)
     setActionStatus(null)
   }
@@ -559,13 +633,45 @@ export function PerformanceLibraryPanel({
     }))
   }
 
-  const updateHourValue = (hour: number, raw: string) => {
+  const hourDraftKey = (hour: number) => `${safeRuleIdx}:${hour}`
+
+  const changeHourDraft = (hour: number, raw: string) => {
     if (!currentRule) return
-    const n = Number(raw)
-    if (!Number.isFinite(n)) return
-    const nextHourly = [...currentRule.hourly]
-    nextHourly[hour] = n
-    updateCurrentRule({ hourly: nextHourly })
+    const key = hourDraftKey(hour)
+    setHourDrafts((prev) => ({ ...prev, [key]: raw }))
+    const parsed = parseFiniteInput(raw)
+    if (parsed !== null) {
+      const nextHourly = [...currentRule.hourly]
+      nextHourly[hour] = parsed
+      updateCurrentRule({ hourly: nextHourly })
+    }
+  }
+
+  const commitHourDraft = (hour: number) => {
+    if (!currentRule) return
+    const key = hourDraftKey(hour)
+    const raw = hourDrafts[key]
+    if (raw === undefined) return
+    const parsed = parseFiniteInput(raw)
+    if (parsed !== null) {
+      const nextHourly = [...currentRule.hourly]
+      nextHourly[hour] = parsed
+      updateCurrentRule({ hourly: nextHourly })
+    }
+    setHourDrafts((prev) => {
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
+
+  const clearCurveDraftKey = (key: string) => {
+    setCurveDrafts((prev) => {
+      if (!(key in prev)) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
   }
 
   if (!model) {
@@ -730,7 +836,10 @@ export function PerformanceLibraryPanel({
                     size="sm"
                     variant={idx === safeRuleIdx ? 'secondary' : 'ghost'}
                     className="h-6 px-2 text-[11px]"
-                    onClick={() => setActiveRuleIdx(idx)}
+                    onClick={() => {
+                      setActiveRuleIdx(idx)
+                      setHourDrafts({})
+                    }}
                   >
                     Rule {idx + 1} ({r.dayTypes.map((d) => DAY_TYPE_LABELS[d]).join(', ')})
                   </Button>
@@ -757,6 +866,7 @@ export function PerformanceLibraryPanel({
                       ],
                     }))
                     setActiveRuleIdx(nextIdx)
+                    setHourDrafts({})
                   }}
                 >
                   + Rule
@@ -798,7 +908,10 @@ export function PerformanceLibraryPanel({
                       variant="outline"
                       className="h-6 px-1.5 text-[10px]"
                       disabled={!editable}
-                      onClick={() => updateCurrentRule({ hourly: [...OFFICE_HOURLY] })}
+                      onClick={() => {
+                        updateCurrentRule({ hourly: [...OFFICE_HOURLY] })
+                        setHourDrafts({})
+                      }}
                     >
                       Office 8–18
                     </Button>
@@ -808,7 +921,10 @@ export function PerformanceLibraryPanel({
                       variant="outline"
                       className="h-6 px-1.5 text-[10px]"
                       disabled={!editable}
-                      onClick={() => updateCurrentRule({ hourly: new Array<number>(24).fill(1) })}
+                      onClick={() => {
+                        updateCurrentRule({ hourly: new Array<number>(24).fill(1) })
+                        setHourDrafts({})
+                      }}
                     >
                       All 1.0
                     </Button>
@@ -818,7 +934,10 @@ export function PerformanceLibraryPanel({
                       variant="outline"
                       className="h-6 px-1.5 text-[10px]"
                       disabled={!editable}
-                      onClick={() => updateCurrentRule({ hourly: new Array<number>(24).fill(0) })}
+                      onClick={() => {
+                        updateCurrentRule({ hourly: new Array<number>(24).fill(0) })
+                        setHourDrafts({})
+                      }}
                     >
                       All 0.0
                     </Button>
@@ -826,23 +945,28 @@ export function PerformanceLibraryPanel({
 
                   {/* 24-hour editable grid */}
                   <div className="grid grid-cols-6 gap-1">
-                    {currentRule.hourly.slice(0, 24).map((val, hr) => (
-                      <label key={hr} className="flex flex-col gap-0.5">
-                        <span className="text-[9px] tabular-nums text-muted-foreground">
-                          {String(hr).padStart(2, '0')}:00
-                        </span>
-                        <Input
-                          type="number"
-                          step="0.05"
-                          value={String(val)}
-                          disabled={!editable}
-                          onChange={(e) => updateHourValue(hr, e.target.value)}
-                          className="h-6 px-1 text-[11px] tabular-nums"
-                          aria-label={`Hour ${hr} value`}
-                          data-testid={`schedule-hour-${hr}`}
-                        />
-                      </label>
-                    ))}
+                    {currentRule.hourly.slice(0, 24).map((val, hr) => {
+                      const draftKey = hourDraftKey(hr)
+                      const draftVal = hourDrafts[draftKey]
+                      return (
+                        <label key={hr} className="flex flex-col gap-0.5">
+                          <span className="text-[9px] tabular-nums text-muted-foreground">
+                            {String(hr).padStart(2, '0')}:00
+                          </span>
+                          <Input
+                            type="text"
+                            inputMode="decimal"
+                            value={draftVal !== undefined ? draftVal : String(val)}
+                            disabled={!editable}
+                            onChange={(e) => changeHourDraft(hr, e.target.value)}
+                            onBlur={() => commitHourDraft(hr)}
+                            className="h-6 px-1 text-[11px] tabular-nums"
+                            aria-label={`Hour ${hr} value`}
+                            data-testid={`schedule-hour-${hr}`}
+                          />
+                        </label>
+                      )
+                    })}
                   </div>
                 </>
               ) : null}
@@ -863,6 +987,7 @@ export function PerformanceLibraryPanel({
                   disabled={!editable || !scheduleValidation.ok}
                   title={blockedReason ?? undefined}
                   onClick={() => {
+                    setHourDrafts({})
                     if (scheduleValidation.ok) {
                       void dispatchCommand(
                         scheduleValidation.command,
@@ -988,6 +1113,7 @@ export function PerformanceLibraryPanel({
                     const matched = CURVE_KINDS.find((k) => k === next)
                     if (matched && matched !== curveGrid.kind) {
                       setCurveGrid(createDefaultCurveGrid(matched))
+                      setCurveDrafts({})
                     }
                   }}
                 >
@@ -1039,63 +1165,104 @@ export function PerformanceLibraryPanel({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {curveGrid.rows.map((row, idx) => (
-                          <TableRow key={idx}>
-                            <TableCell className="p-1">
-                              <Input
-                                type="number"
-                                step="any"
-                                value={String(row.x)}
-                                disabled={!editable}
-                                onChange={(e) => {
-                                  const x = Number(e.target.value)
-                                  if (!Number.isFinite(x)) return
-                                  setCurveGrid({
-                                    ...curveGrid,
-                                    rows: curveGrid.rows.map((r, i) => (i === idx ? { ...r, x } : r)),
-                                  })
-                                }}
-                                className="h-6 px-1.5 text-xs tabular-nums"
-                                data-testid={`curve-row-x-${idx}`}
-                              />
-                            </TableCell>
-                            <TableCell className="p-1">
-                              <Input
-                                type="number"
-                                step="any"
-                                value={String(row.y)}
-                                disabled={!editable}
-                                onChange={(e) => {
-                                  const y = Number(e.target.value)
-                                  if (!Number.isFinite(y)) return
-                                  setCurveGrid({
-                                    ...curveGrid,
-                                    rows: curveGrid.rows.map((r, i) => (i === idx ? { ...r, y } : r)),
-                                  })
-                                }}
-                                className="h-6 px-1.5 text-xs tabular-nums"
-                                data-testid={`curve-row-y-${idx}`}
-                              />
-                            </TableCell>
-                            <TableCell className="p-1">
-                              <Button
-                                type="button"
-                                size="icon-sm"
-                                variant="ghost"
-                                disabled={!editable || curveGrid.rows.length <= 1}
-                                aria-label={`Remove row ${idx + 1}`}
-                                onClick={() =>
-                                  setCurveGrid({
-                                    ...curveGrid,
-                                    rows: curveGrid.rows.filter((_, i) => i !== idx),
-                                  })
-                                }
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </Button>
-                            </TableCell>
-                          </TableRow>
-                        ))}
+                        {curveGrid.rows.map((row, idx) => {
+                          const xKey = `row-x-${idx}`
+                          const yKey = `row-y-${idx}`
+                          return (
+                            <TableRow key={idx}>
+                              <TableCell className="p-1">
+                                <Input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={curveDrafts[xKey] ?? String(row.x)}
+                                  disabled={!editable}
+                                  onChange={(e) => {
+                                    const raw = e.target.value
+                                    setCurveDrafts((prev) => ({ ...prev, [xKey]: raw }))
+                                    const x = parseFiniteInput(raw)
+                                    if (x !== null) {
+                                      setCurveGrid((prev) =>
+                                        prev.kind === 'table_lookup'
+                                          ? { ...prev, rows: prev.rows.map((r, i) => (i === idx ? { ...r, x } : r)) }
+                                          : prev,
+                                      )
+                                    }
+                                  }}
+                                  onBlur={() => {
+                                    const raw = curveDrafts[xKey]
+                                    if (raw !== undefined) {
+                                      const x = parseFiniteInput(raw)
+                                      if (x !== null) {
+                                        setCurveGrid((prev) =>
+                                          prev.kind === 'table_lookup'
+                                            ? { ...prev, rows: prev.rows.map((r, i) => (i === idx ? { ...r, x } : r)) }
+                                            : prev,
+                                        )
+                                      }
+                                      clearCurveDraftKey(xKey)
+                                    }
+                                  }}
+                                  className="h-6 px-1.5 text-xs tabular-nums"
+                                  data-testid={`curve-row-x-${idx}`}
+                                />
+                              </TableCell>
+                              <TableCell className="p-1">
+                                <Input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={curveDrafts[yKey] ?? String(row.y)}
+                                  disabled={!editable}
+                                  onChange={(e) => {
+                                    const raw = e.target.value
+                                    setCurveDrafts((prev) => ({ ...prev, [yKey]: raw }))
+                                    const y = parseFiniteInput(raw)
+                                    if (y !== null) {
+                                      setCurveGrid((prev) =>
+                                        prev.kind === 'table_lookup'
+                                          ? { ...prev, rows: prev.rows.map((r, i) => (i === idx ? { ...r, y } : r)) }
+                                          : prev,
+                                      )
+                                    }
+                                  }}
+                                  onBlur={() => {
+                                    const raw = curveDrafts[yKey]
+                                    if (raw !== undefined) {
+                                      const y = parseFiniteInput(raw)
+                                      if (y !== null) {
+                                        setCurveGrid((prev) =>
+                                          prev.kind === 'table_lookup'
+                                            ? { ...prev, rows: prev.rows.map((r, i) => (i === idx ? { ...r, y } : r)) }
+                                            : prev,
+                                        )
+                                      }
+                                      clearCurveDraftKey(yKey)
+                                    }
+                                  }}
+                                  className="h-6 px-1.5 text-xs tabular-nums"
+                                  data-testid={`curve-row-y-${idx}`}
+                                />
+                              </TableCell>
+                              <TableCell className="p-1">
+                                <Button
+                                  type="button"
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  disabled={!editable || curveGrid.rows.length <= 1}
+                                  aria-label={`Remove row ${idx + 1}`}
+                                  onClick={() => {
+                                    setCurveGrid({
+                                      ...curveGrid,
+                                      rows: curveGrid.rows.filter((_, i) => i !== idx),
+                                    })
+                                    setCurveDrafts({})
+                                  }}
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          )
+                        })}
                       </TableBody>
                     </Table>
                   </div>
@@ -1123,28 +1290,56 @@ export function PerformanceLibraryPanel({
               {curveGrid.kind === 'quadratic' || curveGrid.kind === 'cubic' || curveGrid.kind === 'biquadratic' ? (
                 <div className="flex flex-col gap-2">
                   <div className="grid grid-cols-2 gap-1.5">
-                    {curveGrid.coefficients.map((coeff, idx) => (
-                      <Field key={idx}>
-                        <FieldLabel className="text-[10px] font-mono">
-                          {curveGrid.kind === 'biquadratic' ? `c${idx + 1}` : `c${idx}`}
-                        </FieldLabel>
-                        <Input
-                          type="number"
-                          step="any"
-                          value={String(coeff)}
-                          disabled={!editable}
-                          onChange={(e) => {
-                            const n = Number(e.target.value)
-                            if (!Number.isFinite(n)) return
-                            const nextCoeffs = [...curveGrid.coefficients]
-                            nextCoeffs[idx] = n
-                            setCurveGrid({ ...curveGrid, coefficients: nextCoeffs })
-                          }}
-                          className="h-7 px-1.5 text-xs tabular-nums"
-                          data-testid={`curve-coeff-${idx}`}
-                        />
-                      </Field>
-                    ))}
+                    {curveGrid.coefficients.map((coeff, idx) => {
+                      const cKey = `coeff-${idx}`
+                      return (
+                        <Field key={idx}>
+                          <FieldLabel className="text-[10px] font-mono">
+                            {curveGrid.kind === 'biquadratic' ? `c${idx + 1}` : `c${idx}`}
+                          </FieldLabel>
+                          <Input
+                            type="text"
+                            inputMode="decimal"
+                            value={curveDrafts[cKey] ?? String(coeff)}
+                            disabled={!editable}
+                            onChange={(e) => {
+                              const raw = e.target.value
+                              setCurveDrafts((prev) => ({ ...prev, [cKey]: raw }))
+                              const n = parseFiniteInput(raw)
+                              if (n !== null) {
+                                setCurveGrid((prev) => {
+                                  if (prev.kind !== 'quadratic' && prev.kind !== 'cubic' && prev.kind !== 'biquadratic') {
+                                    return prev
+                                  }
+                                  const nextCoeffs = [...prev.coefficients]
+                                  nextCoeffs[idx] = n
+                                  return { ...prev, coefficients: nextCoeffs }
+                                })
+                              }
+                            }}
+                            onBlur={() => {
+                              const raw = curveDrafts[cKey]
+                              if (raw !== undefined) {
+                                const n = parseFiniteInput(raw)
+                                if (n !== null) {
+                                  setCurveGrid((prev) => {
+                                    if (prev.kind !== 'quadratic' && prev.kind !== 'cubic' && prev.kind !== 'biquadratic') {
+                                      return prev
+                                    }
+                                    const nextCoeffs = [...prev.coefficients]
+                                    nextCoeffs[idx] = n
+                                    return { ...prev, coefficients: nextCoeffs }
+                                  })
+                                }
+                                clearCurveDraftKey(cKey)
+                              }
+                            }}
+                            className="h-7 px-1.5 text-xs tabular-nums"
+                            data-testid={`curve-coeff-${idx}`}
+                          />
+                        </Field>
+                      )
+                    })}
                   </div>
                   <FieldDescription className="text-[11px]">
                     {curveGrid.kind === 'quadratic'
@@ -1158,42 +1353,83 @@ export function PerformanceLibraryPanel({
 
               {curveGrid.kind === 'table_lookup_nd' ? (
                 <div className="flex flex-col gap-2">
-                  {curveGrid.axes.map((ax, aIdx) => (
-                    <Field key={aIdx}>
-                      <FieldLabel className="text-xs">
-                        Axis {aIdx + 1}: {ax.variable} (comma-separated)
-                      </FieldLabel>
-                      <Input
-                        value={ax.values.join(', ')}
-                        disabled={!editable}
-                        onChange={(e) => {
-                          const nums = e.target.value
-                            .split(',')
-                            .map((s) => Number(s.trim()))
-                            .filter((n) => Number.isFinite(n))
-                          if (nums.length === 0) return
-                          const nextAxes = curveGrid.axes.map((item, idx) =>
-                            idx === aIdx ? { ...item, values: nums } : item,
-                          )
-                          setCurveGrid({ ...curveGrid, axes: nextAxes })
-                        }}
-                        className="h-7 text-xs tabular-nums"
-                      />
-                    </Field>
-                  ))}
+                  {curveGrid.axes.map((ax, aIdx) => {
+                    const axisKey = `nd-axis-${aIdx}`
+                    return (
+                      <Field key={aIdx}>
+                        <FieldLabel className="text-xs">
+                          Axis {aIdx + 1}: {ax.variable} (comma-separated)
+                        </FieldLabel>
+                        <Input
+                          value={curveDrafts[axisKey] ?? ax.values.join(', ')}
+                          disabled={!editable}
+                          onChange={(e) => {
+                            const raw = e.target.value
+                            setCurveDrafts((prev) => ({ ...prev, [axisKey]: raw }))
+                            const nums = parseCsvNumbers(raw)
+                            if (nums !== null) {
+                              setCurveGrid((prev) =>
+                                prev.kind === 'table_lookup_nd'
+                                  ? {
+                                      ...prev,
+                                      axes: prev.axes.map((item, idx) =>
+                                        idx === aIdx ? { ...item, values: nums } : item,
+                                      ),
+                                    }
+                                  : prev,
+                              )
+                            }
+                          }}
+                          onBlur={() => {
+                            const raw = curveDrafts[axisKey]
+                            if (raw !== undefined) {
+                              const nums = parseCsvNumbers(raw)
+                              if (nums !== null) {
+                                setCurveGrid((prev) =>
+                                  prev.kind === 'table_lookup_nd'
+                                    ? {
+                                        ...prev,
+                                        axes: prev.axes.map((item, idx) =>
+                                          idx === aIdx ? { ...item, values: nums } : item,
+                                        ),
+                                      }
+                                    : prev,
+                                )
+                              }
+                              clearCurveDraftKey(axisKey)
+                            }
+                          }}
+                          className="h-7 text-xs tabular-nums"
+                          data-testid={`curve-nd-axis-${aIdx}`}
+                        />
+                      </Field>
+                    )
+                  })}
                   <Field>
                     <FieldLabel className="text-xs">Row-major values ({curveGrid.values.length})</FieldLabel>
                     <Input
-                      value={curveGrid.values.join(', ')}
+                      value={curveDrafts['nd-values'] ?? curveGrid.values.join(', ')}
                       disabled={!editable}
                       onChange={(e) => {
-                        const nums = e.target.value
-                          .split(',')
-                          .map((s) => Number(s.trim()))
-                          .filter((n) => Number.isFinite(n))
-                        setCurveGrid({ ...curveGrid, values: nums })
+                        const raw = e.target.value
+                        setCurveDrafts((prev) => ({ ...prev, 'nd-values': raw }))
+                        const nums = parseCsvNumbers(raw)
+                        if (nums !== null) {
+                          setCurveGrid((prev) => (prev.kind === 'table_lookup_nd' ? { ...prev, values: nums } : prev))
+                        }
+                      }}
+                      onBlur={() => {
+                        const raw = curveDrafts['nd-values']
+                        if (raw !== undefined) {
+                          const nums = parseCsvNumbers(raw)
+                          if (nums !== null) {
+                            setCurveGrid((prev) => (prev.kind === 'table_lookup_nd' ? { ...prev, values: nums } : prev))
+                          }
+                          clearCurveDraftKey('nd-values')
+                        }
                       }}
                       className="h-7 text-xs tabular-nums"
+                      data-testid="curve-nd-values"
                     />
                   </Field>
                 </div>
@@ -1215,6 +1451,7 @@ export function PerformanceLibraryPanel({
                   disabled={!editable || !curveValidation.ok}
                   title={blockedReason ?? undefined}
                   onClick={() => {
+                    setCurveDrafts({})
                     if (curveValidation.ok) {
                       void dispatchCommand(
                         curveValidation.command,

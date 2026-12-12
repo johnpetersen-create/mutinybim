@@ -4,6 +4,7 @@ import { finish, refuse, type AuthoredWrite, type ExecuteResult } from "../comma
 import { TrackedReader, requireKind } from "../model";
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
+import { workingAngleOf } from "../work-frame";
 import { chooseFitting, roomForFittings } from "./commands";
 import { coefficientTableSchema, entryIssue } from "./fittings/coefficients";
 import { ogeeLength, straightPiece } from "./fittings/geometry";
@@ -363,9 +364,13 @@ function newId(ctx: JogContext, kind: "s" | "f"): ElementId {
   return id;
 }
 
-function planOk(v: RunPoint): boolean {
-  const deg = (((Math.atan2(v.y, v.x) * 180) / Math.PI) + 360) % 45;
-  return deg < 0.01 || deg > 44.99;
+function planOk(v: RunPoint, workFrameDeg = 0): boolean {
+  const deg = (((Math.atan2(v.y, v.x) * 180) / Math.PI) + 360) % 360;
+  const onStep = (a: number) => {
+    const m = ((a % 45) + 45) % 45;
+    return m < 0.01 || m > 44.99;
+  };
+  return onStep(deg - workFrameDeg) || (Math.abs(workFrameDeg) > 1e-6 && onStep(deg));
 }
 
 /**
@@ -387,7 +392,8 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   const dh = unit3(d);
   if (Math.abs(dot3(dh, u)) > 1e-6) refuse("unsupported_geometry", `An offset moves ${name} sideways, up or down, square to it; this one runs along it`, [seg.id]);
   const level = Math.abs(u.z) < 1e-6;
-  const pure = level ? Math.abs(dh.z) < 1e-6 || Math.hypot(dh.x, dh.y) < 1e-6 : Math.abs(dh.z) < 1e-6 && planOk(dh);
+  const workDeg = workingAngleOf(model);
+  const pure = level ? Math.abs(dh.z) < 1e-6 || Math.hypot(dh.x, dh.y) < 1e-6 : Math.abs(dh.z) < 1e-6 && planOk(dh, workDeg);
   if (!pure) refuse("unsupported_geometry", level ? `Offset ${name} either sideways or up / down, one at a time` : `A riser offsets level, east-west, north-south or at 45°`, [seg.id]);
   const system = systemOf(working, seg);
   const offsetChoice = style === "ogee" ? chooseFitting(system, "offset", seg.domain, [seg.size, seg.size], undefined, undefined) : null;
@@ -442,7 +448,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
       ...chooseFitting(system, "elbow", seg.domain, [seg.size], angle, undefined).fields,
     });
     put(ctx, elbow(e1, P, port("a", P, scale3(u, -1), { elementId: seg.id, port: "end" }), port("b", P, leg, { elementId: midId, port: "start" })));
-    put(ctx, { ...base, id: midId, kind: "run_segment", start: P, end: Q, size: seg.size, links: { start: { elementId: e1, port: "b" }, end: { elementId: e2, port: "a" } }, branches: [], flow: 0 });
+    put(ctx, { ...base, ...(seg.values ? { values: seg.values } : {}), id: midId, kind: "run_segment", start: P, end: Q, size: seg.size, links: { start: { elementId: e1, port: "b" }, end: { elementId: e2, port: "a" } }, branches: [], flow: 0 });
     put(ctx, elbow(e2, Q, port("a", Q, scale3(leg, -1), { elementId: midId, port: "end" }), port("b", Q, u, { elementId: tailId, port: "start" })));
     headLink = { elementId: e1, port: "a" };
     tailStartLink = { elementId: e2, port: "b" };
@@ -450,6 +456,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   const shift = along + s;
   const tail: RunSegment = {
     ...base,
+    ...(seg.values ? { values: seg.values } : {}),
     id: tailId,
     kind: "run_segment",
     start: Q,

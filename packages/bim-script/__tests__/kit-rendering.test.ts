@@ -20,7 +20,11 @@ import {
   WALLS_TOP_CONSTRAINT_FEATURE,
   asRevision,
   executeCommand,
+  generateSyntheticSiteContextBundle,
   resolveElementFaceMaterials,
+  resolveElementMaterialUvTransform,
+  resolveElementPlanarReflection,
+  siteOf,
   withUpgradePolicy,
   type ModelState,
   type PartTypeElement,
@@ -37,6 +41,7 @@ import {
   type Pack,
 } from "@permitzip/bim-kernel/packs";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import {
   ScriptRunError,
   building,
@@ -782,6 +787,330 @@ describe("bim-script rendering kit", () => {
       const faces = resolveElementFaceMaterials(model, wall);
       expect(faces.exterior?.id).toBe("architecture.cedar_siding");
       expect(faces.interior?.id).toBe("architecture.plaster_warm");
+    });
+  });
+
+  describe("Phase 3: visual asset library, solar ephemeris, and site visual context", () => {
+    it("browses curated cross-trade visual assets, attaches by id, computes solar position, and authors site context", async () => {
+      const script = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          const all = rendering.visualAssets(ctx);
+          const electrical = rendering.visualAssets(ctx, { domain: "electrical" });
+          const ladder = rendering.visualAsset(ctx, "electrical.cable_tray_ladder");
+          if (!ladder) throw new Error("missing electrical.cable_tray_ladder");
+
+          const b = parts.part("Switchgear", { type: "Main 480V", category: "electrical_equipment" });
+          b.box({ length: units.mm(1800), width: units.mm(960), height: units.mm(2280) });
+          ctx.edit({ type: "save_part_types", types: [{ typeId: "test:switchgear@1", definition: b.build() }] });
+          rendering.attachLibraryAsset(ctx, "test:switchgear@1", "electrical.switchgear_cabinet");
+
+          const sun = rendering.solarPosition(ctx, { localTimeHours: 14.5, month: 6, day: 21 });
+          const siteCtx = rendering.setSiteContext(ctx, {
+            surroundingMassing: [
+              {
+                id: "neighbor-1",
+                label: "West Neighbor",
+                footprint: [
+                  { x: units.m(-30), y: units.m(-10) },
+                  { x: units.m(-15), y: units.m(-10) },
+                  { x: units.m(-15), y: units.m(10) },
+                  { x: units.m(-30), y: units.m(10) },
+                ],
+                height: units.m(12),
+              },
+            ],
+            scatterGroups: [
+              {
+                id: "trees",
+                assetId: "civil.deciduous_tree",
+                instances: [
+                  { x: units.m(-5), y: units.m(-6), scale: 1.1 },
+                  { x: units.m(10), y: units.m(-6), scale: 0.95 },
+                ],
+              },
+            ],
+          });
+
+          ctx.report("phase3", {
+            totalAssets: all.length,
+            electricalCount: electrical.length,
+            ladderUriKind: ladder.uriKind,
+            sunAlt: sun.altitudeDeg,
+            massingCount: siteCtx.surroundingMassing?.length ?? 0,
+            scatterCount: siteCtx.scatterGroups?.length ?? 0,
+          });
+        },
+      });
+
+      const base = emptyModel("phase3-rendering");
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:rendering-phase3",
+      });
+      const r = (out.report ?? []).find((x) => x.label === "phase3")?.value as {
+        totalAssets: number;
+        electricalCount: number;
+        ladderUriKind: string;
+        sunAlt: number;
+        massingCount: number;
+        scatterCount: number;
+      };
+      expect(r.totalAssets).toBeGreaterThanOrEqual(17);
+      expect(r.electricalCount).toBeGreaterThanOrEqual(5);
+      expect(r.ladderUriKind).toBe("data");
+      expect(r.sunAlt).toBeGreaterThan(40);
+      expect(r.massingCount).toBe(1);
+      expect(r.scatterCount).toBe(1);
+
+      const applied = applyOutput(base, out);
+      const swg = applied.elements["test:switchgear@1"];
+      expect(swg?.kind).toBe("part_type");
+      if (swg?.kind === "part_type") {
+        expect(swg.definition.visualAsset?.uri.startsWith("data:model/gltf-binary;base64,")).toBe(true);
+      }
+      const site = applied.elements["site"];
+      expect(site?.kind).toBe("site");
+      if (site?.kind === "site") {
+        expect(site.visualContext?.surroundingMassing).toHaveLength(1);
+        expect(site.visualContext?.scatterGroups?.[0]?.instances).toHaveLength(2);
+      }
+    });
+
+    it("persists lightingPreset, solar time, and exposureOffset on realisticView & setViewAtmosphere (#902)", async () => {
+      const script = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          const viewId = rendering.realisticView(ctx, {
+            id: "view-dusk-test",
+            name: "3D — Dusk Still",
+            eye: [units.m(24), units.m(-14), units.m(7)],
+            target: [units.m(10), units.m(6), units.m(2.5)],
+            lightingPreset: "dusk",
+            localTimeHours: 19.5,
+            dayOfYear: 172,
+            exposureOffset: 0.25,
+          });
+          rendering.setViewAtmosphere(ctx, viewId, {
+            lightingPreset: "night",
+            useSolarTime: false,
+            exposureOffset: -0.15,
+            emitterDimmer: 1.5,
+            emitterColorTempK: 2700,
+          });
+          ctx.report("view", { viewId });
+        },
+      });
+
+      const base = emptyModel("view-atmosphere-test");
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:view-atmosphere",
+      });
+      const applied = applyOutput(base, out);
+      const view = applied.elements["view-dusk-test"];
+      expect(view?.kind).toBe("view");
+      if (view?.kind === "view") {
+        expect(view.props?.atmosphere).toEqual({
+          lightingPreset: "night",
+          useSolarTime: false,
+          exposureOffset: -0.15,
+          emitterDimmer: 1.5,
+          emitterColorTempK: 2700,
+        });
+      }
+    });
+
+    it("builds validated 4K/EXR still specs and Catmull-Rom camera paths", async () => {
+      const script = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          const still = rendering.stillSpec(ctx, {
+            preset: "uhd_4k",
+            format: "exr",
+            samples: 64,
+            backendId: "viewer.pathtracer",
+            filename: "campus-4k.exr",
+          });
+          const path = rendering.cameraPath(ctx, {
+            name: "Golden Hour Tour",
+            fps: 30,
+            keyframes: [
+              {
+                timeSec: 0,
+                eye: [units.m(24), units.m(-14), units.m(7)],
+                target: [units.m(10), units.m(6), units.m(2.5)],
+                atmosphere: { localTimeHours: 14, useSolarTime: true },
+              },
+              {
+                timeSec: 6,
+                eye: [units.m(18), units.m(-18), units.m(5)],
+                target: [units.m(10), units.m(6), units.m(2.5)],
+                atmosphere: { localTimeHours: 17.5, useSolarTime: true },
+              },
+            ],
+          });
+          ctx.report("w2", { still, path });
+        },
+      });
+
+      const base = emptyModel("w2-still-path");
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:w2-still-path",
+      });
+      const r = (out.report ?? []).find((x) => x.label === "w2")?.value as {
+        still: { width: number; height: number; format: string; samples: number; backendId: string };
+        path: { name: string; fps: number; keyframes: { timeSec: number; eyeMm: { x: number } }[] };
+      };
+      expect(r.still.width).toBe(3840);
+      expect(r.still.height).toBe(2160);
+      expect(r.still.format).toBe("exr");
+      expect(r.still.samples).toBe(64);
+      expect(r.still.backendId).toBe("viewer.pathtracer");
+      expect(r.path.name).toBe("Golden Hour Tour");
+      expect(r.path.keyframes).toHaveLength(2);
+      expect(r.path.keyframes[0]!.eyeMm.x).toBe(24000);
+    });
+
+    it("persists and clears per-element UV transforms via rendering.setMaterialUv", async () => {
+      const base = emptyModel("w3-uv");
+      const setScript = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          const level = building.level(ctx, { name: "L1", elevation: units.m(0) });
+          const wallId = building.wall(ctx, {
+            level,
+            from: { x: units.m(0), y: units.m(0) },
+            to: { x: units.m(6), y: units.m(0) },
+            height: units.m(3),
+            thickness: units.mm(200),
+          });
+          rendering.setMaterialUv(ctx, wallId, { scaleU: 2, scaleV: 1.5, offsetU: 0.25, offsetV: -0.1, rotationDeg: 90 });
+          ctx.report("wallId", wallId);
+        },
+      });
+      const out = await runScript(setScript, {
+        slice: sliceModel(base, setScript.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:w3-uv",
+      });
+      const updated = applyOutput(base, out);
+      const wallId = (out.report ?? []).find((x) => x.label === "wallId")?.value as string;
+      const wall = updated.elements[wallId] as Wall | undefined;
+      expect(wall).toBeDefined();
+      const uv = resolveElementMaterialUvTransform(updated, wall!);
+      expect(uv).toEqual({ scaleU: 2, scaleV: 1.5, offsetU: 0.25, offsetV: -0.1, rotationDeg: 90 });
+    });
+
+    it("ingests GeoJSON footprints, DEM grids, and georeferenced imagery via rendering site-context helpers", async () => {
+      const origin = { latitudeDeg: 37.5407, longitudeDeg: -77.436, elevationMm: 45_000, trueNorthDeg: 15 };
+      const bundle = generateSyntheticSiteContextBundle(origin, 100);
+      const base = emptyModel("w4-site-context");
+      const script = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          const bldgs = rendering.importSiteBuildingsGeoJson(ctx, bundle.buildingsGeoJson, { origin });
+          const drape = rendering.setSiteImageryGeoBounds(ctx, {
+            uri: bundle.imagery!.uri,
+            boundsWgs84: bundle.imagery!.boundsWgs84,
+            opacity: 0.85,
+            origin,
+          });
+          const dem = rendering.importSiteDemGrid(ctx, bundle.demGrid!, { origin, maxGridDim: 8 });
+          ctx.report("imported", { bldgs, drape, dem });
+        },
+      });
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES, ...Object.values(PROTOCOL_FEATURES)]),
+        values: {},
+        scriptHash: "sha256:w4-site",
+      });
+      const updated = applyOutput(base, out);
+      const site = siteOf(updated);
+      expect(site.visualContext?.surroundingMassing?.length).toBeGreaterThanOrEqual(4);
+      expect(site.visualContext?.imageryDrape?.uri).toBe(bundle.imagery!.uri);
+      const summary = (out.report ?? []).find((x) => x.label === "imported")?.value as {
+        bldgs: { count: number };
+        dem: { surfaceId: string; pointCount: number };
+      };
+      expect(summary.bldgs.count).toBeGreaterThanOrEqual(4);
+      expect(summary.dem.surfaceId).toBe("dem-existing-ground");
+      expect(summary.dem.pointCount).toBe(64);
+    });
+
+    it("places/removes surface decals and toggles per-element planar reflections via rendering helpers", async () => {
+      const base = emptyModel("w5-decals-reflections");
+      const script = defineScript({
+        kind: "layout",
+        reads: { levels: true, kinds: ["wall"] },
+        parameters: {},
+        run(ctx) {
+          building.level(ctx, { name: "L1", elevation: units.m(0) });
+          const wallId = building.wall(ctx, {
+            level: "L1",
+            from: { x: units.m(0), y: units.m(0) },
+            to: { x: units.m(4), y: units.m(0) },
+            height: units.m(3),
+            thickness: units.mm(200),
+          });
+          rendering.setMaterialPlanarReflection(ctx, wallId, { enabled: true, opacity: 0.85 });
+          rendering.addSurfaceDecal(ctx, {
+            id: "lobby-sign",
+            label: "Lobby Signage",
+            kind: "signage",
+            imageUri: "preset:signage",
+            position: [units.m(2), units.m(0.1), units.m(2)],
+            normal: [0, -1, 0],
+            width: units.m(1.6),
+            height: units.m(0.5),
+          });
+          rendering.addSurfaceDecal(ctx, {
+            id: "temp-marking",
+            label: "Temporary",
+            kind: "marking",
+            imageUri: "preset:wayfinding",
+            position: [units.m(1), units.m(1), units.m(0)],
+            normal: [0, 0, 1],
+            width: units.m(1),
+            height: units.m(1),
+          });
+          const removed = rendering.removeSurfaceDecal(ctx, "temp-marking");
+          ctx.report("result", { wallId, removed });
+        },
+      });
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]),
+        values: {},
+        scriptHash: "sha256:w5-decals",
+      });
+      const updated = applyOutput(base, out);
+      const summary = (out.report ?? []).find((x) => x.label === "result")?.value as {
+        wallId: string;
+        removed: boolean;
+      };
+      expect(summary.removed).toBe(true);
+      const wall = updated.elements[summary.wallId];
+      expect(wall).toBeDefined();
+      expect(resolveElementPlanarReflection(updated, wall!)).toEqual({ enabled: true, opacity: 0.85 });
+      const decals = siteOf(updated).visualContext?.decals ?? [];
+      expect(decals).toHaveLength(1);
+      expect(decals[0]?.id).toBe("lobby-sign");
+      expect(decals[0]?.widthMm).toBe(1600);
+      expect(decals[0]?.normal).toEqual({ x: 0, y: -1, z: 0 });
     });
   });
 });

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { samplePhotometricDistribution, type PhotometricDistribution } from "@permitzip/bim-kernel";
 
 const IES_COOKIE_SIZE = 128;
 
@@ -98,6 +99,72 @@ export function buildIesSpotTexture(
     for (let x = 0; x < size; x++) {
       const u = (x + 0.5) / size;
       const intensity = sampleIesCookieAlpha(u, v, beamAngleDeg, penumbra, candelaCurve);
+      const byte = Math.max(0, Math.min(255, Math.round(intensity * 255)));
+      const idx = (y * size + x) * 4;
+      data[idx] = byte;
+      data[idx + 1] = byte;
+      data[idx + 2] = byte;
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Evaluate a normalized `[0, 1]` true 2D (azimuth × elevation) photometric
+ * spotlight projection cookie at texture coordinates `(u, v)` in `[0, 1]²`.
+ * Preserves asymmetric wall-wash, bilateral batwing, and Type-II/III roadway
+ * lobes directly from a kernel `PhotometricDistribution`.
+ */
+export function sampleIesCookieAlpha2d(
+  u: number,
+  v: number,
+  beamAngleDeg: number,
+  penumbra: number,
+  distribution: PhotometricDistribution,
+): number {
+  const dx = u * 2 - 1;
+  const dy = v * 2 - 1;
+  const r = Math.hypot(dx, dy);
+  if (!Number.isFinite(r) || r >= 1) return 0;
+
+  const clampedBeam = Math.max(10, Math.min(180, Number.isFinite(beamAngleDeg) ? beamAngleDeg : 60));
+  const clampedPenumbra = clamp01(penumbra);
+  const halfFieldDeg = Math.min(90, clampedBeam * 0.5);
+  const thetaDeg = r * halfFieldDeg;
+  const azimuthDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+
+  const edgeStart = Math.max(0.05, 1 - Math.max(0.12, clampedPenumbra * 0.8));
+  const edgeFade = 1 - smoothstep(edgeStart, 1.0, r);
+  const sampled = samplePhotometricDistribution(distribution, thetaDeg, azimuthDeg);
+  return clamp01(sampled * edgeFade);
+}
+
+/**
+ * Build a deterministic `128×128` RGBA `THREE.DataTexture` 2D photometric
+ * spotlight cookie encoding both elevation (`theta`) and horizontal azimuth
+ * (`phi`) from a full `PhotometricDistribution` candela web.
+ */
+export function buildIesSpotTexture2d(
+  beamAngleDeg: number,
+  penumbra: number,
+  distribution: PhotometricDistribution,
+): THREE.DataTexture {
+  const size = IES_COOKIE_SIZE;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const v = (y + 0.5) / size;
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size;
+      const intensity = sampleIesCookieAlpha2d(u, v, beamAngleDeg, penumbra, distribution);
       const byte = Math.max(0, Math.min(255, Math.round(intensity * 255)));
       const idx = (y * size + x) * 4;
       data[idx] = byte;

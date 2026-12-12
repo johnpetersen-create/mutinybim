@@ -1,3 +1,4 @@
+import { areaConvexPieces } from "../placement/area-pieces";
 import { lineJoinsOf, type LineJoins } from "../joins/solve";
 import { wallBaseAtMm } from "../placement/surface-bind";
 import { hostedIds } from "../qto/hosted";
@@ -144,6 +145,47 @@ export interface HostBlock {
   readonly tilt1?: Tilt;
 }
 
+/** Decompose the elevation along station, keeping both edges of every chord.
+ * The section coordinates here are (height, station), so each convex piece
+ * is a pair of vertical ends joined by two planes along the host axis. */
+function polygonBlocks(j: LineJoins, host: BimElement, voids: HostVoid[], height: number, profile?: readonly WallBodyPoint[] | null): HostBlock[] {
+  const min = Math.min(j.faces.startLeft, j.faces.startRight);
+  const max = Math.max(j.faces.endLeft, j.faces.endRight);
+  const holes = voids.map((v) => {
+    const span = spanOf(v);
+    const base = profile ? wallBaseAtMm(host, (span.a + span.b) / 2) : 0;
+    return v.profile.map((p) => ({ x: base + p.y, y: p.x }));
+  });
+  const stretches = profile && profile.length >= 2 ? stretchesOf(profile) :
+    [{ a: min, b: max, ref: min, base: 0, top: height, baseRise: 0, topRise: 0 }];
+  const low: Vec2[] = [], high: Vec2[] = [];
+  for (const st of stretches) {
+    const a = Math.max(min, st.a), b = Math.min(max, st.b);
+    if (a >= b) continue;
+    for (const y of [a, b]) {
+      low.push({ x: st.base + (y - st.ref) * st.baseRise, y });
+      high.push({ x: st.top + (y - st.ref) * st.topRise, y });
+    }
+  }
+  const blocks: HostBlock[] = [];
+  for (const piece of areaConvexPieces([...low, ...high.reverse()], holes)) {
+    const a = Math.min(...piece.map(p => p.y)), b = Math.max(...piece.map(p => p.y));
+    const outline = outlineBetween(j, a, b);
+    if (!outline) continue;
+    const end = (s: number) => piece.filter(p => p.y === s).map(p => p.x);
+    const left = end(a), right = end(b);
+    const lo = [Math.min(...left), Math.min(...right)] as const;
+    const hi = [Math.max(...left), Math.max(...right)] as const;
+    const mid = (a + b) / 2;
+    const at = { x: j.start.x + j.u.x * mid, y: j.start.y + j.u.y * mid };
+    const plane = (dz: number): Tilt => ({ at, rise: { x: j.u.x * dz / (b-a), y: j.u.y * dz / (b-a) } });
+    blocks.push({ outline, z0: (lo[0]+lo[1])/2, z1: (hi[0]+hi[1])/2,
+      ...(lo[0] !== lo[1] ? { tilt0: plane(lo[1]-lo[0]) } : {}),
+      ...(hi[0] !== hi[1] ? { tilt1: plane(hi[1]-hi[0]) } : {}) });
+  }
+  return blocks;
+}
+
 /**
  * A line-placed host's body with its ends joined and its voids cut out, as
  * blocks: full height between voids, under each sill and over each head.
@@ -159,6 +201,10 @@ export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: 
   const j = lineJoinsOf(elements, host.id);
   if (!j) return null;
   const voids = hostVoidsOf(elements, host.id);
+  if (voids.some(v => v.profile.length !== 4 || v.profile.some((p, i) => {
+    const q = v.profile[(i+1) % v.profile.length]!;
+    return p.x !== q.x && p.y !== q.y;
+  }))) return polygonBlocks(j, host, voids, heightMm, profile);
   if (profile && profile.length >= 2) return profiledBlocks(j, voids.map(spanOf).filter((s) => s.b > s.a && s.hi > s.lo).sort((x, y) => x.a - y.a), profile);
   if (voids.length === 0 && j.cleanups.every((c) => c.style === "free")) return null;
   const spans = voids.map(spanOf).filter((s) => s.b > s.a && s.hi > s.lo).sort((x, y) => x.a - y.a);
@@ -265,11 +311,25 @@ function profiledBlocks(j: LineJoins, spans: readonly Span[], profile: readonly 
 export function planGapsOf(elements: Elements, hostId: string, cutMm: number = PLAN_CUT_HEIGHT_MM): Array<{ readonly a: number; readonly b: number }> {
   const host = elements[hostId];
   return hostVoidsOf(elements, hostId)
-    .map(spanOf)
-    .filter((s) => {
-      const base = host ? wallBaseAtMm(host, (s.a + s.b) / 2) : 0;
-      return base + s.lo <= cutMm && base + s.hi >= cutMm && s.b > s.a;
+    .flatMap((v) => {
+      const span = spanOf(v);
+      const y = cutMm - (host ? wallBaseAtMm(host, (span.a + span.b) / 2) : 0);
+      if (y < span.lo || y > span.hi) return [];
+      const hits: number[] = [];
+      const gaps: { a: number; b: number }[] = [];
+      v.profile.forEach((p, i) => {
+        const q = v.profile[(i + 1) % v.profile.length]!;
+        if (p.y === q.y) return;
+        // Include the top edge at an exact head cut, matching rectangular openings.
+        const cross = y === span.hi ? (p.y < y) !== (q.y < y) : (p.y <= y) !== (q.y <= y);
+        if (cross) hits.push(p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y));
+      });
+      hits.sort((a, b) => a - b);
+      for (let i = 1; i < hits.length; i += 2) {
+        const a = hits[i-1]!, b = hits[i]!;
+        if (b > a) gaps.push({ a, b });
+      }
+      return gaps;
     })
-    .sort((x, y) => x.a - y.a)
-    .map((s) => ({ a: s.a, b: s.b }));
+    .sort((x, y) => x.a - y.a);
 }

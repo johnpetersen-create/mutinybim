@@ -60,11 +60,12 @@ commands, one undo step) or **part types**. The core tools are:
    function, a command or the reads: it costs far less than a failed
    preview. Fix every finding and read the warnings.
 5. **`bim_run_script`**. A failure names the script's line ("Line 14: Step 3
-   (route_run) was refused: …"). Pass `clashes: true` (touched hard, self,
-   clearance, dedicated-space, and ceiling clashes) or `clashes: { scope:
+   (route_run) was refused: …"). Pass `clashes: true` to check touched elements
+   for hard, self, clearance, dedicated-space, ceiling and junction findings.
+   To choose the checks, pass `clashes: { scope:
    "touched" | "level" | "all", types: ["hard", "self", "soft", "clearance",
-   "dedicated_space", "ceiling", "placement", "connectors"], min_severity:
-   "error" | "warning", detail: "summary" | "compact" | "full",
+   "dedicated_space", "ceiling", "placement", "connectors", "junctions"],
+   min_severity: "error" | "warning", detail: "summary" | "compact" | "full",
    tolerance_in, soft_clearance_in, structure_clearance_in, max_findings }`
    for immediate clash feedback on the previewed edits without saving. Inside
    a script, `checks.clashes(ctx, spec)` and `checks.clashReport(ctx, spec)`
@@ -146,7 +147,7 @@ single calls. Use a family's single tools for one or two edits.
   separated Plan North vs True North (`planNorthLabel`, `trueNorthDeg`,
   `trueAzimuthDeg`). Run EnergyPlus 26.1 script-first via
   `thermal.compileEpJson`, `thermal.exportEpJson`, and
-  `thermal.runEnergyPlus(ctx, { writeback: true, calculationMethod: "energyplus_native" })`
+  `thermal.runEnergyPlus(ctx, { writeback: true })`
   (stay in the core pack — never invent static load tables).
 - **Equipment curves, schedules & composable part sections (`parts:sections_1`):**
   Attach trade-neutral `PerformanceCurve` maps (`table_lookup`,
@@ -178,7 +179,7 @@ single calls. Use a family's single tools for one or two edits.
   the sheets in print order; the person picks the sheets when printing or
   issuing.
 - **Provenance Storybook (`ctx.note` & `ctx.decisions`):** On every mutating script, call `ctx.note({ publicNote: "..." })` so the model's Provenance Storybook (**Manage → Checklist → Storybook**) records what changed and why. For governing engineering or code decisions (code basis, equipment sizing, shaft/damper strategy, service configuration), record an explicit determination with `ctx.decisions.record({ subject, key, value, reasoning, publicNote, decidedBy })` (and inspect prior chapters with `ctx.decisions.storybook()` / `ctx.decisions.why()`).
-- **Use native live diagrams and schedules:** Always build schematics and schedules with MutinyBIM's native live objects (`documents.diagram` for `one_line`, `air_schematic`, `plumbing_riser`, `plumbing_isometric`, `lighting_controls`; `documents.schedule` / `documents.formSchedule` for equipment, panel, switchboard, feeder, and lighting-control schedules) rather than hand-drawing static `detail` drafting views or floating text tables, unless the person explicitly asks for an annotative detail. Static linework disconnects the sheet from live calculations and model edits.
+- **Use native live diagrams, schedules, legends, and 5D QTO:** Always build schematics, schedules, legends, and quantity takeoffs with MutinyBIM's native live objects (`documents.diagram` for `one_line`, `air_schematic`, `plumbing_riser`, `plumbing_isometric`, `lighting_controls`; `documents.schedule` / `documents.formSchedule` for equipment, panel, switchboard, feeder, and lighting-control schedules; `documents.placeLegend` for live symbol/line/duct/pipe legends; `cost.takeoff` / `cost.price` for 5D QTO and cost estimates) rather than hand-drawing static `detail` drafting views or floating text tables, unless the person explicitly asks for an annotative detail. `bim_check_output` emits advisory `native_first` warnings when a script hand-draws a schematic or table grid. Static linework disconnects the sheet from live calculations and model edits.
 - Anything else: `ctx.edit(command)` with any model command; its fields come
   from `bim_script_reference({ command })`. Circuits and loads are the
   add-ons' commands; search for them.
@@ -262,7 +263,9 @@ These hold here and in every family.
   `bim_run_script` ran with `clashes: true` / `checks.clashReport` on the scope
   you describe (or, when host-indexed linked-model coverage is explicitly
   required, the `model` family's `bim_lint_check` with linked models included)
-  and returned zero errors.
+  and returned zero errors and zero warnings. Include warnings in the check
+  and read `by_severity` in the clash report. A wall that misses its slab can
+  produce a junction warning even when the error count is zero.
 - A tool whose arguments are a family of commands advertises a short form.
   `bim_describe_commands` (model family) returns the exact fields of one
   command; a call that doesn't fit is answered with the field and what is

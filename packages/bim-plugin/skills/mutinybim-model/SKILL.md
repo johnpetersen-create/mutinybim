@@ -21,7 +21,8 @@ it has the script tools, the four starting reads and the rules for every change.
 > tokens of tool schemas and resets LLM prompt caching. **Stay in `mutinybim`
 > core + `bim_run_script`** for model reads (`bim_model_summary`,
 > `bim_query_elements`), placing/moving/deleting parts, clash checks
-> (`clashes: true` / `checks.clashReport`), and PNG view/sheet inspection
+> (`clashes: true` includes `junctions` on touched elements, or use
+> `checks.clashReport`), and PNG view/sheet inspection
 > (`documents.renderView` / `documents.renderSheet` / `markups.renderSheet`).
 > Enable `mutinybim-model` **only** when you genuinely need host-only PDF
 > printing (`bim_print_sheet_pdf`, `bim_print_view_pdf`, `bim_print_set_pdf`),
@@ -50,7 +51,9 @@ blames.
    before the next edit. Never stack edits on a new hard clash.
 3. **Never claim "clash-free", "coordinated" or "complete"** unless
    `bim_lint_check` ran with `include_linked: true` on the scope you describe
-   and returned zero errors. Quote its ruleset and tolerance. Validation,
+   and returned `status: "checked"` with zero errors and zero warnings.
+   Report junction warnings even when there are no errors.
+   Quote its ruleset and tolerance. Validation,
    open issues, network, pressure and part checks don't look at shape.
 4. **Render and look.** After placing or making parts, finishing an
    assembly, or laying out a sheet, call `bim_status_snapshot` (or a cropped

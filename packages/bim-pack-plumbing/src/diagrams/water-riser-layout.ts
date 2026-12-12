@@ -1290,22 +1290,26 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     const serviceX = cursorX;
     cursorX += 14;
 
+    const deviceStep = opts.compact ? 16 : DEVICE_STEP;
+    const heaterStep = opts.compact ? 19 : 26;
+    const auxTankStep = opts.compact ? 16 : 22;
+
     const deviceXs: number[] = [];
     for (let i = 0; i < net.entryDevices.length; i++) {
       deviceXs.push(cursorX + 6);
-      cursorX += DEVICE_STEP;
+      cursorX += deviceStep;
     }
 
     const heaterXs: number[] = [];
     for (let i = 0; i < net.heaters.length; i++) {
       heaterXs.push(cursorX + 10);
-      cursorX += 26;
+      cursorX += heaterStep;
     }
 
     const auxTankXs: number[] = [];
     for (let i = 0; i < net.auxiliaryTanks.length; i++) {
       auxTankXs.push(cursorX + 10);
-      cursorX += 22;
+      cursorX += auxTankStep;
     }
 
     const col = opts.compact ? 16 : COL;
@@ -1326,8 +1330,8 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     const hotGroupStartX = cursorX + col / 2;
     cursorX += maxHotGroup * col;
     // Reserve room for inline HWR loop devices (RP, CV, BV) when returning on a single-floor or narrow riser
-    const minHwrSpan = net.hasHwr ? Math.max(net.hwrDevices.length * 22 + 24, 54) : 54;
-    const rightEndX = Math.max(cursorX + 12, originX + minHwrSpan);
+    const minHwrSpan = net.hasHwr ? Math.max(net.hwrDevices.length * (opts.compact ? 16 : 22) + (opts.compact ? 18 : 24), opts.compact ? 44 : 54) : opts.compact ? 44 : 54;
+    const rightEndX = Math.max(cursorX + (opts.compact ? 8 : 12), originX + minHwrSpan);
 
     // 1. Source entry node & label on rootBand
     const rootBaseY = rootIsHwrOnly ? hwrHeaderY(net.rootBand) : rootIsHotOnly ? hwHeaderY(net.rootBand) : cwHeaderY(net.rootBand);

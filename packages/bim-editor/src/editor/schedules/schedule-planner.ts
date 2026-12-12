@@ -1,5 +1,7 @@
-import { commandSchema, type Command, type ModelState, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
-import { ScheduleDefinitionError, type RowSet, type ScheduleSession } from '@permitzip/bim-kernel/schedules'
+import { commandSchema, displayProfileOf, type Command, type ModelState, type ScheduleDefinitionV2, type UnitSystem } from '@permitzip/bim-kernel'
+import { ScheduleDefinitionError, scheduleProfile, V1_SCHEDULE_PROFILE_ID, type RowSet, type ScheduleSession } from '@permitzip/bim-kernel/schedules'
+import { PROFILE_US_FEET_INCHES, type DisplayProfile } from '@permitzip/bim-units'
+import { createScheduleUnits, type ColumnDisplay, type ScheduleUnits } from '@permitzip/bim-schedules-ui'
 import { activePackSet, withModelPacks, type PackSet } from '@permitzip/bim-kernel/packs'
 import { viewScheduleDefinition } from '../../contracts/bim/schedules/view-definition'
 import { openModelSchedule, type CellCommandPlanner, type CellEditBatch, type CellRef, type CellRefusal, type GroupedRowImpact, type TypeScopeImpact } from '@permitzip/bim-sync'
@@ -18,6 +20,39 @@ export const SEVERAL_COMMANDS_NOT_YET =
 export const CHILD_ROWS_NOT_EDITABLE = "Served items are changed on their own rows. Open their schedule or select them in the model."
 
 export { viewScheduleDefinition }
+
+/**
+ * The display profile the schedule grid shows cells in. A profile the schedule
+ * names wins; one that names none shows the model's units (millimetres in a
+ * metric model). A v1 schedule keeps the feet and inches the grid always
+ * showed it in.
+ */
+export function scheduleGridProfile(definition: ScheduleDefinitionV2 | null, units: UnitSystem): DisplayProfile {
+  if (!definition) return displayProfileOf(units)
+  if (definition.display.profile === V1_SCHEDULE_PROFILE_ID) return PROFILE_US_FEET_INCHES
+  return scheduleProfile(definition, units)
+}
+
+/**
+ * The units the schedule grid formats, heads and parses cells with, on `scheduleGridProfile`. A column the
+ * schedule gives a unit shows in that unit. Otherwise a quantity shows in the profile's unit for its kind,
+ * and only a kind the profile leaves out shows in the field's own unit (the rule the sheet prints by): the
+ * engine also puts a field's own unit, such as `ft` on a gas pipe length or `cfm` on a nameplate airflow,
+ * on the column, and on a metric model that is where the value is read from, not how it is shown.
+ * On the US feet-and-inches profile the grid keeps showing a field in its own unit, as it always has.
+ */
+export function scheduleGridUnits(definition: ScheduleDefinitionV2 | null, units: UnitSystem): ScheduleUnits {
+  const profile = scheduleGridProfile(definition, units)
+  if (profile === PROFILE_US_FEET_INCHES) return createScheduleUnits(profile)
+  return createScheduleUnits(profile, (column): ColumnDisplay => {
+    const own = definition?.columns.find((c) => c.id === column.id)?.unit
+    // A sub-list column can share a top-level column's id; it carries the definition's unit only if it is that column.
+    const explicit = own !== undefined && own === column.unit ? own : undefined
+    const kind = column.quantityKind
+    const unit = explicit ?? (kind && profile.kinds[kind] ? undefined : column.unit)
+    return { ...(unit ? { unit } : {}), ...(column.precision ? { precision: column.precision } : {}) }
+  })
+}
 
 /** Many set_parameters on the same element and scope merge into one; anything else needs a batch. */
 function mergeParameterWrites(commands: readonly Command[]): Command[] {

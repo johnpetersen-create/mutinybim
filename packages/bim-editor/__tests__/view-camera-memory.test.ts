@@ -42,3 +42,33 @@ describe('camera placement gate', () => {
     expect(placing.inFlight).toBe(true)
   })
 })
+
+it('fits the first 3D switch from plan once, preserving a saved camera or an earlier orbit', () => {
+  const placement = new CameraPlacement()
+  const viewer = {}
+  expect(placement.openFree3d(viewer, 'model:plan', false)).toBe(true)
+  placement.didFitFree3d(viewer)
+  expect(placement.openFree3d(viewer, 'model:plan', false)).toBe(false)
+  expect(placement.openFree3d({}, 'model:plan', true)).toBe(false)
+  expect(placement.openFree3d({}, null, false)).toBe(false)
+})
+
+it('retains the first fit after cancellation, even when the same 3D placement restarts', () => {
+  const placement = new CameraPlacement()
+  const viewer = {}
+  expect(placement.openFree3d(viewer, 'model:plan', false)).toBe(true)
+  // The person returned to plan before the bounds arrived, then opened 3D again.
+  expect(placement.openFree3d(viewer, 'model:plan', false)).toBe(true)
+  // Camera preferences resolved with no saved camera while the second fit was pending.
+  expect(placement.openFree3d(viewer, 'model:3d', false)).toBe(true)
+  placement.didFitFree3d(viewer)
+  expect(placement.openFree3d(viewer, 'model:3d', false)).toBe(false)
+})
+
+it('does not retry a cancelled fit after a saved 3D camera arrives', () => {
+  const placement = new CameraPlacement()
+  const viewer = {}
+  expect(placement.openFree3d(viewer, 'model:plan', false)).toBe(true)
+  expect(placement.openFree3d(viewer, 'model:3d', true)).toBe(false)
+  expect(placement.openFree3d(viewer, 'model:plan', false)).toBe(false)
+})

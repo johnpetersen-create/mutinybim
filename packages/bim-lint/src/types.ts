@@ -35,6 +35,8 @@ export interface Finding {
   readonly severity: Severity;
   /** Ours, sorted. */
   readonly elementIds: readonly string[];
+  /** Additional records that affect this finding's scope, outside its stable identity. */
+  readonly dependencyIds?: readonly string[];
   readonly linked?: readonly LinkedRef[];
   /**
    * What the rule reviewed when that is not a model element: a library code,
