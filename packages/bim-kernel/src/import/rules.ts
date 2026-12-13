@@ -114,7 +114,14 @@ const ON_DATUM_MM = 1;
  */
 interface WallRead {
   readonly level: Level;
-  readonly angled?: { readonly label: string; readonly footprint: readonly Vec2[] };
+  readonly angled?: AngledWall;
+}
+
+/** A wall brought in with an end that isn't square: its name, the file's footprint, and whether an end is more than one cut (stepped). */
+export interface AngledWall {
+  readonly label: string;
+  readonly footprint: readonly Vec2[];
+  readonly stepped?: boolean;
 }
 
 /** Per plan (keyed on the plan's `joinedTo` closure, as the port maps are): source wall id -> what `kernel.wall` read of it. */
@@ -127,8 +134,8 @@ function rememberWall(scope: object, sourceId: string, read: WallRead): void {
 }
 
 /** The walls `kernel.wall` brought in with an end cut at an angle in the current plan: source id -> its name and the file's footprint. */
-export function importedAngledWalls(scope: object): ReadonlyMap<string, { readonly label: string; readonly footprint: readonly Vec2[] }> {
-  const out = new Map<string, { readonly label: string; readonly footprint: readonly Vec2[] }>();
+export function importedAngledWalls(scope: object): ReadonlyMap<string, AngledWall> {
+  const out = new Map<string, AngledWall>();
   for (const [sourceId, read] of wallReads.get(scope) ?? []) if (read.angled) out.set(sourceId, read.angled);
   return out;
 }
@@ -187,7 +194,7 @@ const wall: ImportRuleDef = {
     const { axis } = piece;
     const top = cuts ? cutTop(axis, prism.bottom, prism.top, cuts) : null;
     if (typeof top === "string") return fail(top);
-    rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline } } : {}) });
+    rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline, ...(piece.stepped ? { stepped: true } : {}) } } : {}) });
     return { ok: true, records: [straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, prism.bottom, top?.top ?? prism.top, top?.stations ?? undefined)] };
   },
 };

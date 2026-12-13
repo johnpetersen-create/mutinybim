@@ -528,7 +528,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     for (const [sourceId, wall] of angled) {
       const id = converted.get(sourceId);
       const joins = id ? lineJoinsOf(elements, id) : null;
-      const text = joins ? angledEndNote(wall.label, wall.footprint, joins) : null;
+      const text = joins ? angledEndNote(wall.label, wall.footprint, joins, wall.stepped === true) : null;
       if (text) note(text);
     }
   }
@@ -653,9 +653,9 @@ const ANGLED_END_MM = 1;
  * The note for a wall whose ends are cut at an angle in the file when the model draws it more than 1 mm off that
  * footprint (`joins` is how it is drawn once every wall is in), or null when it comes out as the file has it. An end
  * with no wall meeting it on the same level is drawn square; one where other walls meet it too is drawn as they
- * meet.
+ * meet. `stepped`: an end is more than one cut in the file (a step, or two angles), which is never drawn as the file has it.
  */
-function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoins): string | null {
+function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoins, stepped = false): string | null {
   const nearest = (p: Vec2, of: readonly Vec2[]) => Math.min(...of.map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
   const [startLeft, endLeft, endRight, startRight] = joins.outline as [Vec2, Vec2, Vec2, Vec2];
   const ends = [
@@ -668,7 +668,8 @@ function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoi
   const off = ends.filter((e) => e.off > ANGLED_END_MM);
   const both = off.length === 2;
   const why = [...new Set(off.map((e) => (e.style === "free" ? "no wall meeting it there came in on the same level, so that end is drawn square" : "the walls meeting it there don't make the file's corner")))];
-  return `${label}: the file cuts it at an angle where it meets another wall, but ${both ? "both ends are" : "one end is"} drawn up to ${lengthText(worst)} off the file's outline (${why.join("; ") || "its outline differs from the file's"}); check ${both ? "those corners" : "that corner"}`;
+  const cut = stepped ? "the file ends it in more than one cut (a step, or two angles) where it meets other walls, and" : "the file cuts it at an angle where it meets another wall, but";
+  return `${label}: ${cut} ${both ? "both ends are" : "one end is"} drawn up to ${lengthText(worst)} off the file's outline (${why.join("; ") || "its outline differs from the file's"}); check ${both ? "those corners" : "that corner"}`;
 }
 
 /**
