@@ -1,8 +1,8 @@
 import { registerRevisionCarry } from "../revision-carry";
 import { recordsOfKinds } from "../store";
 import { asElementId, type BimElement, type ElementId, type Vec2 } from "../types";
-import { hostHalfWidth } from "./geometry";
-import type { RunSegment } from "./types";
+import { dir3, hostHalfWidth, sub3 } from "./geometry";
+import type { RunPoint, RunSegment } from "./types";
 
 /**
  * Straight runs by level and plan cell, for "which runs are near
@@ -180,4 +180,85 @@ export function runsNear(elements: Elements, levelId: string, p: Vec2, radiusMm:
   }
   found.sort((a, b) => a.d - b.d || (a.seg.id < b.seg.id ? -1 : a.seg.id > b.seg.id ? 1 : 0));
   return found.map((f) => f.seg);
+}
+
+/** One open end of a straight run segment found by `openEndsNear`. */
+export interface OpenRunEnd {
+  readonly elementId: ElementId;
+  readonly port: "start" | "end";
+  readonly position: RunPoint;
+  readonly direction: RunPoint;
+  readonly distanceMm: number;
+  readonly segment: RunSegment;
+}
+
+/** Optional filter criteria for `openEndsNear`. */
+export interface OpenEndsNearFilter {
+  readonly domain?: RunSegment["domain"];
+  readonly systemId?: string;
+  readonly excludeElementIds?: ReadonlySet<string> | readonly string[];
+  readonly predicate?: (seg: RunSegment, port: "start" | "end") => boolean;
+}
+
+/**
+ * Open ends of straight runs on `levelId` within `radiusMm` of `point` in plan,
+ * backed by the 4 m spatial cell grid (`runsNear`) for O(local_cells) lookup,
+ * sorted nearest first (ties by element id then port).
+ */
+export function openEndsNear(
+  elements: Elements,
+  levelId: string,
+  point: Vec2,
+  radiusMm: number,
+  filter?: OpenEndsNearFilter | ((seg: RunSegment, port: "start" | "end") => boolean),
+): OpenRunEnd[] {
+  const fn = typeof filter === "function" ? filter : filter?.predicate;
+  const domain = typeof filter === "function" ? undefined : filter?.domain;
+  const systemId = typeof filter === "function" ? undefined : filter?.systemId;
+  const excluded =
+    typeof filter === "function" || !filter?.excludeElementIds
+      ? null
+      : filter.excludeElementIds instanceof Set
+        ? filter.excludeElementIds
+        : new Set(filter.excludeElementIds);
+
+  const candidates = runsNear(elements, levelId, point, radiusMm, (seg) => {
+    if (seg.links.start && seg.links.end) return false;
+    if (domain !== undefined && seg.domain !== domain) return false;
+    if (systemId !== undefined && seg.systemId !== systemId) return false;
+    if (excluded?.has(seg.id)) return false;
+    return true;
+  });
+
+  const out: OpenRunEnd[] = [];
+  for (const seg of candidates) {
+    if (!seg.links.start) {
+      const d = Math.hypot(seg.start.x - point.x, seg.start.y - point.y);
+      if (d <= radiusMm && (!fn || fn(seg, "start"))) {
+        out.push({
+          elementId: seg.id,
+          port: "start",
+          position: seg.start,
+          direction: dir3(sub3(seg.start, seg.end)),
+          distanceMm: d,
+          segment: seg,
+        });
+      }
+    }
+    if (!seg.links.end) {
+      const d = Math.hypot(seg.end.x - point.x, seg.end.y - point.y);
+      if (d <= radiusMm && (!fn || fn(seg, "end"))) {
+        out.push({
+          elementId: seg.id,
+          port: "end",
+          position: seg.end,
+          direction: dir3(sub3(seg.end, seg.start)),
+          distanceMm: d,
+          segment: seg,
+        });
+      }
+    }
+  }
+  out.sort((a, b) => a.distanceMm - b.distanceMm || (a.elementId < b.elementId ? -1 : a.elementId > b.elementId ? 1 : a.port < b.port ? -1 : a.port > b.port ? 1 : 0));
+  return out;
 }

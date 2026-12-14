@@ -1,11 +1,19 @@
 'use client'
 
 import { TooltipHint } from '../../ui/tooltip'
-import { useEffect, useMemo, useState } from 'react'
-import { Check, Lock, Plus, RefreshCw, Settings2, Trash2, Unlink } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronDown, ChevronRight, Lock, Plus, RefreshCw, Settings2, Trash2, Unlink } from 'lucide-react'
 import {
-  elementsOfKind,
+  KNOWN_VIEW_TEMPLATE_KERNEL_KEYS,
+  STANDARD_SCALES,
+  VIEW_TEMPLATE_LOCK_GROUP_KEYS,
   VIEW_TEMPLATE_LOCK_KEYS,
+  disciplineLabel,
+  elementsOfKind,
+  extractTemplateProps,
+  firstPartyServiceRegistry,
+  scaleLabel,
+  type Level,
   type ModelState,
   type ViewElement,
   type ViewProps,
@@ -22,6 +30,18 @@ import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '.
 import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Separator } from '../../ui/separator'
+import { CategoryGraphicsTable } from '../graphics/CategoryGraphicsTable'
+import { CircuitGraphicsFields } from './CircuitGraphicsFields'
+import { PhotometricsFields } from './PhotometricsFields'
+import {
+  AnnotationsFields,
+  DraftingCategoriesFields,
+  HeightRangeFields,
+  LinesFields,
+  VISUAL_STYLE_LABEL,
+  viewDisciplineChoices,
+  type QuickProps,
+} from './ViewPropertyFields'
 import { VIEW_TYPE_LABEL, newId, type SubmitCommand } from './types'
 
 export const TEMPLATE_LOCK_LABELS: Readonly<Record<ViewTemplateLockKey, string>> = {
@@ -35,7 +55,7 @@ export const TEMPLATE_LOCK_LABELS: Readonly<Record<ViewTemplateLockKey, string>>
 }
 
 export const TEMPLATE_LOCK_HINTS: Readonly<Record<ViewTemplateLockKey, string>> = {
-  view_range: 'Top plane, cut height, bottom, and view depth.',
+  view_range: 'Top plane, cut height, bottom, view depth, and RCP underlay.',
   category_overrides: 'Category visibility, halftones, pens, and drafting categories.',
   detail_level: 'Detail level, scale, symbol size, line codes, stacked-run offsets, and cut pattern.',
   visual_style: 'Visual style and hidden-line display.',
@@ -44,77 +64,24 @@ export const TEMPLATE_LOCK_HINTS: Readonly<Record<ViewTemplateLockKey, string>> 
   pack_props: 'Add-on graphics, overlays, and custom view properties.',
 }
 
-/** Kernel view prop keys owned by each lock group (mirrors kernel `resolveViewProps`). */
-const LOCK_GROUP_KEYS: Readonly<Record<Exclude<ViewTemplateLockKey, 'pack_props'>, readonly (keyof ViewProps)[]>> = {
-  view_range: ['cutHeightMm', 'viewTopMm', 'viewTopRef', 'viewBottomMm', 'viewDepthMm'],
-  category_overrides: ['categoryOverrides', 'hiddenCategories', 'hiddenDraftingCategories', 'lineWeights'],
-  detail_level: ['detailLevel', 'scale', 'symbolScale', 'showLineCodes', 'offsetStackedRuns', 'stackedRunSpacingMm', 'stackedRunCallout', 'cutPattern'],
-  visual_style: ['visualStyle', 'showHiddenLines', 'hiddenLineCategories'],
-  discipline: ['discipline', 'browserGroup', 'showReferenceDisciplines'],
-  annotations: ['hideDeviceMarks', 'showClearanceLabels'],
-}
+const DETACH_PRESERVE_HINT = "Detaches the template while keeping this view's current settings."
 
-/** All known kernel ViewProps keys (never treated as add-on `pack_props`). */
-const KNOWN_KERNEL_VIEW_KEYS: ReadonlySet<string> = new Set([
-  'viewTemplateId',
-  'level',
-  'levelElevationMm',
-  'scale',
-  'cutHeightMm',
-  'viewDepthMm',
+const NULLABLE_TEMPLATE_KEYS = [
+  'discipline',
   'viewBottomMm',
   'viewTopMm',
   'viewTopRef',
   'browserGroup',
   'sortOrder',
-  'discipline',
+  'atmosphere',
+] as const
+
+const ARRAY_TEMPLATE_KEYS = [
   'hiddenCategories',
-  'hiddenElementIds',
-  'showClearanceLabels',
-  'hideDeviceMarks',
   'hiddenDraftingCategories',
-  'references',
-  'linkedHiddenLines',
-  'linkedMinObjectMm',
-  'levelLeftExtMm',
-  'levelRightExtMm',
-  'detailLevel',
-  'showLineCodes',
-  'offsetStackedRuns',
-  'stackedRunSpacingMm',
-  'stackedRunCallout',
-  'showReferenceDisciplines',
-  'symbolScale',
-  'visualStyle',
-  'showHiddenLines',
   'hiddenLineCategories',
-  'lineWeights',
-  'categoryOverrides',
-  'cutPattern',
-  'section',
-  'profile',
-  'cropView',
-  'cropPolygon',
-  'showCropBox',
-  'annotationCrop',
-  'annotationCropOffsetMm',
-  'phaseId',
-  'phaseFilterId',
-  'groupDisplay',
-  'orientation',
-  'workingAngleDeg',
-  'projection',
-  'schedule',
-  'formSchedule',
-  'scheduleV2',
-  'diagram',
-  'linkedElementIds',
-  'linkedSystemIds',
-  'lastReviewedRevision',
-  'camera3d',
-  'cropBox3d',
-  'workingFor',
-])
+  'showReferenceDisciplines',
+] as const
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -130,44 +97,30 @@ function cloneValue<T>(value: T): T {
   return value
 }
 
+function sameTemplateValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (a === undefined && b === undefined) return true
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, idx) => sameTemplateValue(item, b[idx]))
+  }
+  if (isPlainRecord(a) && isPlainRecord(b)) {
+    const aKeys = Object.keys(a).filter((k) => a[k] !== undefined)
+    const bKeys = Object.keys(b).filter((k) => b[k] !== undefined)
+    if (aKeys.length !== bKeys.length) return false
+    return aKeys.every((k) => sameTemplateValue(a[k], b[k]))
+  }
+  return false
+}
+
 /**
  * Extract reusable template properties from a view's resolved props for the chosen lock groups.
- * Excludes view-instance-only fields (level, crop, camera, section, viewTemplateId, etc.) and strips
- * per-view drafting `hints` inside add-on `pack_props` so shared templates never bake local drag paths.
+ * Delegates to the canonical kernel helper (`extractTemplateProps`).
  */
 export function extractTemplatePropsFromView(
   resolvedProps: ViewProps,
   locks: readonly ViewTemplateLockKey[],
 ): ViewPropsPatch {
-  const lockSet = new Set<ViewTemplateLockKey>(locks)
-  const raw = resolvedProps as Readonly<Record<string, unknown>>
-  const out: Record<string, unknown> = {}
-
-  for (const group of VIEW_TEMPLATE_LOCK_KEYS) {
-    if (group === 'pack_props' || !lockSet.has(group)) continue
-    for (const key of LOCK_GROUP_KEYS[group]) {
-      const value = raw[key]
-      if (value !== undefined) out[key] = cloneValue(value)
-    }
-  }
-
-  if (lockSet.has('pack_props')) {
-    for (const [key, value] of Object.entries(raw)) {
-      if (KNOWN_KERNEL_VIEW_KEYS.has(key) || value === undefined) continue
-      if (isPlainRecord(value)) {
-        const cleaned: Record<string, unknown> = {}
-        for (const [subKey, subVal] of Object.entries(value)) {
-          if (subKey === 'hints' || subVal === undefined) continue
-          cleaned[subKey] = cloneValue(subVal)
-        }
-        if (Object.keys(cleaned).length > 0) out[key] = cleaned
-      } else {
-        out[key] = cloneValue(value)
-      }
-    }
-  }
-
-  return out as ViewPropsPatch
+  return extractTemplateProps(resolvedProps, locks) as ViewPropsPatch
 }
 
 /** Whether the view currently carries any explicit settings for a given lock group. */
@@ -175,14 +128,14 @@ export function viewHasGroupSettings(resolvedProps: ViewProps, group: ViewTempla
   const raw = resolvedProps as Readonly<Record<string, unknown>>
   if (group === 'pack_props') {
     return Object.entries(raw).some(([key, value]) => {
-      if (KNOWN_KERNEL_VIEW_KEYS.has(key) || value === undefined) return false
+      if (KNOWN_VIEW_TEMPLATE_KERNEL_KEYS.has(key) || value === undefined) return false
       if (isPlainRecord(value)) {
         return Object.keys(value).some((subKey) => subKey !== 'hints' && value[subKey] !== undefined)
       }
       return true
     })
   }
-  return LOCK_GROUP_KEYS[group].some((key) => {
+  return VIEW_TEMPLATE_LOCK_GROUP_KEYS[group].some((key) => {
     const v = raw[key]
     if (v === undefined) return false
     if (Array.isArray(v)) return v.length > 0
@@ -208,6 +161,118 @@ export function defaultLocksForView(view: ViewElement, resolvedProps: ViewProps)
     out.push('pack_props')
   }
   return out
+}
+
+function applyDraftPropsPatch(current: ViewProps, patch: ViewPropsPatch): ViewProps {
+  const next: Record<string, unknown> = { ...(cloneValue(current) as Record<string, unknown>) }
+  for (const [key, value] of Object.entries(patch as Readonly<Record<string, unknown>>)) {
+    if (value === undefined) continue
+    if (value === null) {
+      delete next[key]
+      continue
+    }
+    if (key === 'categoryOverrides' && isPlainRecord(value) && Object.keys(value).length === 0) {
+      delete next[key]
+      continue
+    }
+    if (!KNOWN_VIEW_TEMPLATE_KERNEL_KEYS.has(key) && isPlainRecord(value)) {
+      const cleaned: Record<string, unknown> = {}
+      for (const [subKey, subVal] of Object.entries(value)) {
+        if (subKey === 'hints' || subVal === undefined) continue
+        cleaned[subKey] = cloneValue(subVal)
+      }
+      if (Object.keys(cleaned).length > 0) next[key] = cleaned
+      else delete next[key]
+      continue
+    }
+    next[key] = cloneValue(value)
+  }
+  return next as ViewProps
+}
+
+function buildTemplatePropsPatch(before: ViewProps, after: ViewProps): ViewPropsPatch {
+  const beforeRec = before as Readonly<Record<string, unknown>>
+  const afterRec = after as Readonly<Record<string, unknown>>
+  const patch: Record<string, unknown> = {}
+
+  for (const [key, value] of Object.entries(afterRec)) {
+    if (value === undefined) continue
+    if (!KNOWN_VIEW_TEMPLATE_KERNEL_KEYS.has(key) && isPlainRecord(value)) {
+      const cleaned: Record<string, unknown> = {}
+      for (const [subKey, subVal] of Object.entries(value)) {
+        if (subKey === 'hints' || subVal === undefined) continue
+        cleaned[subKey] = cloneValue(subVal)
+      }
+      if (Object.keys(cleaned).length > 0) patch[key] = cleaned
+    } else {
+      patch[key] = cloneValue(value)
+    }
+  }
+
+  for (const key of NULLABLE_TEMPLATE_KEYS) {
+    if (beforeRec[key] !== undefined && afterRec[key] === undefined) {
+      patch[key] = null
+    }
+  }
+  if (beforeRec.categoryOverrides !== undefined && afterRec.categoryOverrides === undefined) {
+    patch.categoryOverrides = {}
+  }
+  if (beforeRec.lineWeights !== undefined && afterRec.lineWeights === undefined) {
+    patch.lineWeights = {}
+  }
+  for (const key of ARRAY_TEMPLATE_KEYS) {
+    if (beforeRec[key] !== undefined && afterRec[key] === undefined) {
+      patch[key] = []
+    }
+  }
+
+  return patch as ViewPropsPatch
+}
+
+function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey): string {
+  switch (group) {
+    case 'detail_level': {
+      const parts: string[] = []
+      if (props.detailLevel) parts.push(props.detailLevel.charAt(0).toUpperCase() + props.detailLevel.slice(1))
+      if (props.scale !== undefined) parts.push(scaleLabel(props.scale))
+      return parts.length > 0 ? parts.join(' · ') : 'Default'
+    }
+    case 'visual_style': {
+      const style = props.visualStyle ? VISUAL_STYLE_LABEL[props.visualStyle].label : 'Default'
+      return props.showHiddenLines ? `${style} · Hidden lines` : style
+    }
+    case 'discipline': {
+      const parts: string[] = []
+      parts.push(props.discipline ? disciplineLabel(props.discipline) : 'All in ink')
+      if (props.browserGroup) parts.push(props.browserGroup)
+      return parts.join(' · ')
+    }
+    case 'view_range': {
+      if (props.viewTopRef === 'level_above') return 'Top: level above'
+      if (props.viewTopRef === 'unlimited') return 'Top: unlimited'
+      if (props.cutHeightMm !== undefined) return `Cut ${(props.cutHeightMm / 304.8).toFixed(1)} ft`
+      return 'Default'
+    }
+    case 'category_overrides': {
+      const ovCount = Object.keys(props.categoryOverrides ?? {}).length + (props.hiddenCategories?.length ?? 0)
+      const draftCount = props.hiddenDraftingCategories?.length ?? 0
+      const parts: string[] = []
+      if (ovCount > 0) parts.push(`${ovCount} override${ovCount === 1 ? '' : 's'}`)
+      if (draftCount > 0) parts.push(`${draftCount} drafting hidden`)
+      return parts.length > 0 ? parts.join(' · ') : 'Default'
+    }
+    case 'annotations': {
+      const parts: string[] = []
+      if (props.hideDeviceMarks) parts.push('Hide device marks')
+      if (props.showClearanceLabels === false) parts.push('No clearance labels')
+      return parts.length > 0 ? parts.join(' · ') : 'Default'
+    }
+    case 'pack_props': {
+      const raw = props as Readonly<Record<string, unknown>>
+      const count = Object.keys(raw).filter((k) => !KNOWN_VIEW_TEMPLATE_KERNEL_KEYS.has(k) && raw[k] !== undefined).length
+      return count > 0 ? `${count} add-on setting${count === 1 ? '' : 's'}` : 'Default'
+    }
+  }
 }
 
 function viewTypeLabel(viewType: ViewType): string {
@@ -249,7 +314,7 @@ export interface TemplateLockNoticeProps {
 
 /**
  * Compact inline notice shown inside inspector sections locked by the active View Template
- * so engineers immediately see why controls are disabled and can unlock or detach in one click.
+ * so engineers immediately see why controls are disabled and can edit the template or detach in one click.
  */
 export function TemplateLockNotice({ template, group, canEdit, onEditLocks, onDetach, testIdSuffix }: TemplateLockNoticeProps) {
   const key = testIdSuffix ?? group
@@ -274,13 +339,14 @@ export function TemplateLockNotice({ template, group, canEdit, onEditLocks, onDe
             data-testid={`vp-lock-notice-edit-${key}`}
             onClick={onEditLocks}
           >
-            Edit locks
+            Edit template
           </Button>
           <Button
             type="button"
             variant="link"
             size="xs"
             className="h-auto p-0 text-xs text-foreground"
+            title={DETACH_PRESERVE_HINT}
             data-testid={`vp-lock-notice-detach-${key}`}
             onClick={onDetach}
           >
@@ -294,6 +360,7 @@ export function TemplateLockNotice({ template, group, canEdit, onEditLocks, onDe
 
 export interface ManageTemplateRequest {
   readonly templateId: string | null
+  readonly focusGroup?: ViewTemplateLockKey
   readonly nonce: number
 }
 
@@ -306,16 +373,16 @@ interface ViewTemplateSectionProps {
   readonly disabledHint?: string
   readonly submit: SubmitCommand
   readonly onApplyTemplate: (templateId: string | null) => void
-  /** External request from a locked section's "Edit locks" button to open the Manage dialog. */
+  /** External request from a locked section's "Edit template" button to open the Manage dialog focused on that group. */
   readonly manageRequest?: ManageTemplateRequest | null
 }
 
 /**
  * View Template controls inside ViewPropertiesPanel:
- * - Assign / switch / detach a compatible template on the active view
- * - Inspect active template lock badges with one-click Edit locks or Detach
+ * - Assign / switch / detach a compatible template on the active view (non-destructive detach)
+ * - Inspect active template lock badges with one-click Edit template or Detach
  * - Create a reusable View Template from the current view's settings
- * - Manage existing templates (rename, edit locked groups, sync settings from view, delete)
+ * - Manage existing templates (rename, edit locked groups and properties directly, sync settings from view, delete)
  */
 export function ViewTemplateSection({
   view,
@@ -331,6 +398,7 @@ export function ViewTemplateSection({
   const [createOpen, setCreateOpen] = useState(false)
   const [manageOpen, setManageOpen] = useState(false)
   const [manageInitialId, setManageInitialId] = useState<string | null>(null)
+  const [manageFocusGroup, setManageFocusGroup] = useState<ViewTemplateLockKey | null>(null)
 
   const allTemplates = useMemo<readonly ViewTemplateElement[]>(() => {
     if (!elements) return []
@@ -338,6 +406,11 @@ export function ViewTemplateSection({
       .filter((el) => !el.deleted)
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [elements])
+
+  const levels = useMemo<readonly Level[]>(
+    () => (elements ? elementsOfKind(elements, 'level') : []),
+    [elements],
+  )
 
   const compatibleTemplates = useMemo<readonly ViewTemplateElement[]>(
     () => allTemplates.filter((t) => isTemplateCompatibleWithView(t, view.viewType)),
@@ -364,11 +437,16 @@ export function ViewTemplateSection({
   useEffect(() => {
     if (!manageRequest) return
     setManageInitialId(manageRequest.templateId)
+    setManageFocusGroup(manageRequest.focusGroup ?? null)
     setManageOpen(true)
   }, [manageRequest])
 
-  const openManage = (templateId: string | null = boundTemplate?.id ?? allTemplates[0]?.id ?? null) => {
+  const openManage = (
+    templateId: string | null = boundTemplate?.id ?? allTemplates[0]?.id ?? null,
+    focusGroup: ViewTemplateLockKey | null = null,
+  ) => {
     setManageInitialId(templateId)
+    setManageFocusGroup(focusGroup)
     setManageOpen(true)
   }
 
@@ -451,13 +529,14 @@ export function ViewTemplateSection({
                     data-testid="vp-template-edit-locks"
                     onClick={() => openManage(boundTemplate.id)}
                   >
-                    Edit locks
+                    Edit template
                   </Button>
                   <Button
                     type="button"
                     variant="link"
                     size="xs"
                     className="h-auto p-0 text-xs text-foreground"
+                    title={DETACH_PRESERVE_HINT}
                     data-testid="vp-template-detach"
                     onClick={() => onApplyTemplate(null)}
                   >
@@ -505,8 +584,10 @@ export function ViewTemplateSection({
           resolvedProps={resolvedProps}
           boundTemplate={boundTemplate}
           templates={allTemplates}
+          levels={levels}
           boundViewsByTemplate={boundViewsByTemplate}
           initialTemplateId={manageInitialId}
+          initialFocusGroup={manageFocusGroup}
           canEdit={canEdit}
           submit={submit}
           onApplyTemplate={onApplyTemplate}
@@ -724,8 +805,10 @@ interface ManageDialogProps {
   readonly resolvedProps: ViewProps
   readonly boundTemplate: ViewTemplateElement | null
   readonly templates: readonly ViewTemplateElement[]
+  readonly levels: readonly Level[]
   readonly boundViewsByTemplate: ReadonlyMap<string, readonly ViewElement[]>
   readonly initialTemplateId: string | null
+  readonly initialFocusGroup: ViewTemplateLockKey | null
   readonly canEdit: boolean
   readonly submit: SubmitCommand
   readonly onApplyTemplate: (templateId: string | null) => void
@@ -738,8 +821,10 @@ function ManageViewTemplatesDialog({
   resolvedProps,
   boundTemplate,
   templates,
+  levels,
   boundViewsByTemplate,
   initialTemplateId,
+  initialFocusGroup,
   canEdit,
   submit,
   onApplyTemplate,
@@ -762,21 +847,35 @@ function ManageViewTemplatesDialog({
   const [draftName, setDraftName] = useState(selected?.name ?? '')
   const [draftDescription, setDraftDescription] = useState(selected?.description ?? '')
   const [draftLocks, setDraftLocks] = useState<readonly ViewTemplateLockKey[]>(selected?.locks ?? [])
+  const [draftProps, setDraftProps] = useState<ViewProps>(() => cloneValue((selected?.props ?? {}) as ViewProps))
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<ViewTemplateLockKey>>(() => {
+    if (initialFocusGroup) return new Set<ViewTemplateLockKey>([initialFocusGroup])
+    const first = selected?.locks[0] ?? 'detail_level'
+    return new Set<ViewTemplateLockKey>([first])
+  })
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
+  const groupRefs = useRef<Partial<Record<ViewTemplateLockKey, HTMLDivElement | null>>>({})
 
   useEffect(() => {
     setDraftName(selected?.name ?? '')
     setDraftDescription(selected?.description ?? '')
     setDraftLocks(selected?.locks ?? [])
-  }, [selected?.id, selected?.name, selected?.description, selected?.locks])
+    setDraftProps(cloneValue((selected?.props ?? {}) as ViewProps))
+  }, [selected?.id, selected?.name, selected?.description, selected?.locks, selected?.props])
 
   useEffect(() => {
     setConfirmDelete(false)
     setError(null)
     setStatus(null)
   }, [selected?.id])
+
+  useEffect(() => {
+    if (!initialFocusGroup) return
+    setOpenGroups((prev) => (prev.has(initialFocusGroup) ? prev : new Set<ViewTemplateLockKey>([...prev, initialFocusGroup])))
+    groupRefs.current[initialFocusGroup]?.scrollIntoView?.({ block: 'nearest' })
+  }, [initialFocusGroup])
 
   const boundViews = selected ? (boundViewsByTemplate.get(selected.id) ?? []) : []
   const isBoundToCurrent = Boolean(selected && boundTemplate?.id === selected.id)
@@ -785,17 +884,68 @@ function ManageViewTemplatesDialog({
   const sameLocks = (a: readonly ViewTemplateLockKey[], b: readonly ViewTemplateLockKey[]) =>
     a.length === b.length && [...a].sort().join(',') === [...b].sort().join(',')
 
+  const propsDirty = Boolean(selected && !sameTemplateValue(draftProps, (selected.props ?? {}) as ViewProps))
   const isDirty = Boolean(
     selected &&
       (draftName.trim() !== selected.name.trim() ||
         draftDescription.trim() !== (selected.description ?? '').trim() ||
-        !sameLocks(draftLocks, selected.locks)),
+        !sameLocks(draftLocks, selected.locks) ||
+        propsDirty),
   )
 
   const toggleLock = (key: ViewTemplateLockKey, checked: boolean) => {
     setDraftLocks((prev) => (checked ? (prev.includes(key) ? prev : [...prev, key]) : prev.filter((k) => k !== key)))
     if (status) setStatus(null)
   }
+
+  const toggleGroupOpen = (key: ViewTemplateLockKey) => {
+    setOpenGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  const patchDraft = (patch: ViewPropsPatch) => {
+    setDraftProps((prev) => applyDraftPropsPatch(prev, patch))
+    if (error) setError(null)
+    if (status) setStatus(null)
+  }
+
+  const patchDraftQuick = (patch: QuickProps) => patchDraft(patch)
+
+  const templateViewType: ViewType = useMemo(() => {
+    const vts = selected?.viewTypes
+    if (!vts || vts.length === 0) return view.viewType
+    if (vts.includes(view.viewType)) return view.viewType
+    return vts[0] ?? view.viewType
+  }, [selected?.viewTypes, view.viewType])
+
+  const supportsPlan = Boolean(
+    !selected?.viewTypes?.length || selected.viewTypes.some((vt) => vt === 'floor_plan' || vt === 'ceiling_plan'),
+  )
+  const supportsCeilingPlan = Boolean(
+    !selected?.viewTypes?.length || selected.viewTypes.includes('ceiling_plan'),
+  )
+  const supportsSection = Boolean(
+    !selected?.viewTypes?.length || selected.viewTypes.includes('section'),
+  )
+
+  const templateView = useMemo<ViewElement>(
+    () => ({
+      ...view,
+      viewType: templateViewType,
+      props: {
+        ...(view.props?.level ? { level: view.props.level } : {}),
+        ...(view.props?.levelElevationMm !== undefined ? { levelElevationMm: view.props.levelElevationMm } : {}),
+        ...draftProps,
+      },
+    }),
+    [view, templateViewType, draftProps],
+  )
+
+  const disciplineChoices = useMemo(() => viewDisciplineChoices(draftProps.discipline), [draftProps.discipline])
 
   const handleSave = (includeCurrentViewProps = false) => {
     if (!selected) return
@@ -813,7 +963,11 @@ function ManageViewTemplatesDialog({
     }
     setError(null)
     const trimmedDesc = draftDescription.trim()
-    const propsPatch = includeCurrentViewProps ? extractTemplatePropsFromView(resolvedProps, draftLocks) : undefined
+    const propsPatch = includeCurrentViewProps
+      ? extractTemplatePropsFromView(resolvedProps, draftLocks)
+      : propsDirty
+        ? buildTemplatePropsPatch((selected.props ?? {}) as ViewProps, draftProps)
+        : undefined
     const refusal = submit(
       {
         type: 'update_view_template',
@@ -854,13 +1008,185 @@ function ManageViewTemplatesDialog({
     setSelectedId(remaining[0]?.id ?? null)
   }
 
+  const renderGroupEditor = (group: ViewTemplateLockKey) => {
+    switch (group) {
+      case 'detail_level':
+        return (
+          <div className="flex flex-col gap-3">
+            <Field>
+              <FieldLabel htmlFor="vt-prop-scale">Scale</FieldLabel>
+              <Select
+                value={draftProps.scale !== undefined ? String(draftProps.scale) : '__default__'}
+                disabled={!canEdit}
+                onValueChange={(v) => {
+                  const n = Number(v)
+                  if (Number.isFinite(n) && n > 0) patchDraft({ scale: n })
+                }}
+              >
+                <SelectTrigger id="vt-prop-scale" size="sm" data-testid="vt-prop-scale">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {draftProps.scale === undefined && (
+                      <SelectItem value="__default__">Keep view default</SelectItem>
+                    )}
+                    {STANDARD_SCALES.map((s) => (
+                      <SelectItem key={s.scale} value={String(s.scale)}>
+                        {s.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <LinesFields
+              view={templateView}
+              canEditDetail={canEdit}
+              canEditVisual={false}
+              showVisual={false}
+              showDetail
+              showPlanDetailOptions={supportsPlan}
+              showCutPattern={supportsSection}
+              showVisibilityGraphicsLink={false}
+              set={patchDraft}
+              setQuick={patchDraftQuick}
+              idPrefix="vt-prop"
+            />
+          </div>
+        )
+      case 'visual_style':
+        return (
+          <LinesFields
+            view={templateView}
+            canEditDetail={false}
+            canEditVisual={canEdit}
+            showVisual
+            showDetail={false}
+            showVisibilityGraphicsLink={false}
+            set={patchDraft}
+            setQuick={patchDraftQuick}
+            idPrefix="vt-prop"
+          />
+        )
+      case 'discipline':
+        return (
+          <FieldGroup className="gap-2.5">
+            <Field>
+              <FieldLabel htmlFor="vt-prop-discipline">Discipline</FieldLabel>
+              <Select
+                value={draftProps.discipline ?? 'all'}
+                disabled={!canEdit}
+                onValueChange={(v) => {
+                  const picked = disciplineChoices.find((d) => d.value === v)
+                  if (picked) patchDraft({ discipline: picked.value === 'all' ? null : picked.value })
+                }}
+              >
+                <SelectTrigger id="vt-prop-discipline" size="sm" data-testid="vt-prop-discipline">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {disciplineChoices.map((d) => (
+                      <SelectItem key={d.value} value={d.value}>
+                        {d.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="vt-prop-browser-group">Project Browser group</FieldLabel>
+              <Input
+                id="vt-prop-browser-group"
+                data-testid="vt-prop-browser-group"
+                value={draftProps.browserGroup ?? ''}
+                disabled={!canEdit}
+                maxLength={80}
+                placeholder="Optional folder label (e.g. Mechanical)"
+                onChange={(e) => {
+                  const val = e.target.value
+                  patchDraft({ browserGroup: val.trim() ? val : null })
+                }}
+              />
+            </Field>
+          </FieldGroup>
+        )
+      case 'view_range':
+        return (
+          <HeightRangeFields
+            view={templateView}
+            levels={levels}
+            canEdit={canEdit}
+            set={patchDraft}
+            showFloorUnderlayOption={supportsCeilingPlan}
+            idPrefix="vt-prop"
+          />
+        )
+      case 'category_overrides':
+        return (
+          <div className="flex flex-col gap-3">
+            <div data-testid="vt-prop-category-graphics">
+              <CategoryGraphicsTable
+                view={templateView}
+                services={firstPartyServiceRegistry().rows}
+                canEdit={canEdit}
+                onPatch={(patch) => {
+                  patchDraft(patch)
+                  return null
+                }}
+              />
+            </div>
+            <Separator />
+            <div className="flex flex-col gap-2">
+              <div className="text-xs font-medium text-foreground">Drafting categories</div>
+              <DraftingCategoriesFields
+                props={draftProps}
+                canEdit={canEdit}
+                setQuick={patchDraftQuick}
+                idPrefix="vt-prop"
+              />
+            </div>
+          </div>
+        )
+      case 'annotations':
+        return (
+          <AnnotationsFields
+            props={draftProps}
+            canEdit={canEdit}
+            setQuick={patchDraftQuick}
+            idPrefix="vt-prop"
+          />
+        )
+      case 'pack_props':
+        return (
+          <div className="flex flex-col gap-3" data-testid="vt-prop-pack-props">
+            <CircuitGraphicsFields
+              view={templateView}
+              canEdit={canEdit}
+              disabledHint={canEdit ? undefined : 'Read-only access'}
+              set={patchDraft}
+            />
+            <Separator />
+            <PhotometricsFields
+              view={templateView}
+              canEdit={canEdit}
+              disabledHint={canEdit ? undefined : 'Read-only access'}
+              set={patchDraft}
+            />
+          </div>
+        )
+    }
+  }
+
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto" data-testid="manage-view-templates-dialog">
+      <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto" data-testid="manage-view-templates-dialog">
         <DialogHeader>
           <DialogTitle>Manage view templates</DialogTitle>
           <DialogDescription>
-            Rename templates, adjust locked property groups across bound views, capture updates from the active view, or remove unused templates.
+            Edit template properties directly across all bound views, adjust locked property groups, capture updates from the active view, or remove unused templates.
           </DialogDescription>
         </DialogHeader>
 
@@ -984,6 +1310,75 @@ function ManageViewTemplatesDialog({
                   </Field>
                 </FieldGroup>
 
+                <div className="flex flex-col gap-1.5" data-testid="vt-manage-settings">
+                  <div className="text-xs font-medium text-foreground">Template properties</div>
+                  <p className="text-xs text-muted-foreground">
+                    Changes saved here update every bound view live for locked groups.
+                  </p>
+                  <div className="flex flex-col gap-1.5 pt-0.5">
+                    {VIEW_TEMPLATE_LOCK_KEYS.map((key) => {
+                      const isLocked = draftLocks.includes(key)
+                      const isOpen = openGroups.has(key)
+                      const isFocused = initialFocusGroup === key
+                      return (
+                        <div
+                          key={key}
+                          ref={(node) => {
+                            groupRefs.current[key] = node
+                          }}
+                          data-testid={`vt-prop-group-${key}`}
+                          data-open={isOpen ? 'true' : 'false'}
+                          data-focused={isFocused ? 'true' : undefined}
+                          className={`rounded-md border transition-colors ${
+                            isFocused ? 'border-foreground/40 bg-muted/20' : 'border-border/70 bg-background'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            data-testid={`vt-prop-group-toggle-${key}`}
+                            aria-expanded={isOpen}
+                            onClick={() => toggleGroupOpen(key)}
+                            className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs hover:bg-muted/40"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                              {isOpen ? (
+                                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                              ) : (
+                                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                              )}
+                              <span className="truncate">{TEMPLATE_LOCK_LABELS[key]}</span>
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              <span className="max-w-[11rem] truncate text-[11px] font-normal text-muted-foreground">
+                                {summarizeGroupProps(draftProps, key)}
+                              </span>
+                              <Badge
+                                variant={isLocked ? 'secondary' : 'outline'}
+                                className="px-1.5 py-0 text-[10px] font-normal"
+                              >
+                                {isLocked ? 'Locked' : 'Unlocked'}
+                              </Badge>
+                            </span>
+                          </button>
+                          {isOpen && (
+                            <div
+                              className="flex flex-col gap-2.5 border-t border-border/60 px-3 py-2.5"
+                              data-testid={`vt-prop-group-body-${key}`}
+                            >
+                              {!isLocked && (
+                                <p className="text-[11px] text-muted-foreground">
+                                  This group is currently unchecked above — check it in Locked property groups to enforce these values on bound views.
+                                </p>
+                              )}
+                              {renderGroupEditor(key)}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+
                 <div className="rounded-md border border-border/70 bg-muted/30 px-2.5 py-2 text-xs text-muted-foreground" data-testid="vt-manage-bound-views">
                   <div className="font-medium text-foreground">
                     Applies to:{' '}
@@ -1046,6 +1441,7 @@ function ManageViewTemplatesDialog({
                         size="sm"
                         variant="ghost"
                         data-testid="vt-manage-apply-toggle"
+                        title={isBoundToCurrent ? DETACH_PRESERVE_HINT : `Apply "${selected.name}" to "${view.name}"`}
                         onClick={() => onApplyTemplate(isBoundToCurrent ? null : selected.id)}
                       >
                         {isBoundToCurrent ? (
@@ -1070,7 +1466,7 @@ function ManageViewTemplatesDialog({
                           <span className="text-xs text-muted-foreground">
                             {boundViews.length === 0
                               ? 'Unused template — safe to delete.'
-                              : `Deleting will detach ${boundViews.length} bound ${boundViews.length === 1 ? 'view' : 'views'}.`}
+                              : `Deleting will detach ${boundViews.length} bound ${boundViews.length === 1 ? 'view' : 'views'} and keep their current settings.`}
                           </span>
                           <Button
                             type="button"
@@ -1088,7 +1484,7 @@ function ManageViewTemplatesDialog({
                           <span className="min-w-0 break-words whitespace-normal text-foreground">
                             Delete <span className="font-medium">{selected.name}</span>?
                             {boundViews.length > 0
-                              ? ` ${boundViews.length} bound ${boundViews.length === 1 ? 'view' : 'views'} will be detached.`
+                              ? ` ${boundViews.length} bound ${boundViews.length === 1 ? 'view' : 'views'} will be detached and keep their current settings.`
                               : ''}
                           </span>
                           <div className="flex shrink-0 items-center gap-1.5">

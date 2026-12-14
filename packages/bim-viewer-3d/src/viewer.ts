@@ -105,6 +105,8 @@ interface LoadedEntry {
   /** Items of the IFC categories the open view hides. */
   toneHiddenIds: number[];
   readonly categoryIds: Map<string, number[]>;
+  /** True when tone paint/category hides were deferred while the reference was hidden. */
+  dirtyTone?: boolean;
 }
 export type ReferenceDiscipline = "architecture" | "mep";
 
@@ -915,7 +917,7 @@ export class ModelViewer3D {
     await this.fragments.update(true);
     const levels = await storeyItems(model);
     const info: LoadedReference = { id: spec.id, label: spec.label, discipline: spec.discipline, loadMs: Math.round(performance.now() - t0), levels };
-    const entry: LoadedEntry = { model, info, hiddenIds, toneHiddenIds: [], categoryIds: new Map() };
+    const entry: LoadedEntry = { model, info, hiddenIds, toneHiddenIds: [], categoryIds: new Map(), dirtyTone: false };
     this.references.set(spec.id, entry);
     this.referencesBoxCache = null;
     if (this.referenceTones.has(spec.id) || this.sessionHiddenReferences.has(spec.id)) await this.applyReferenceTone(spec.id, entry);
@@ -946,6 +948,12 @@ export class ModelViewer3D {
     if (visible) this.sessionHiddenReferences.delete(id);
     else this.sessionHiddenReferences.add(id);
     this.showReference(id);
+    if (visible) {
+      const entry = this.references.get(id);
+      if (entry?.dirtyTone && this.referenceToneOf(id).visible) {
+        void this.applyReferenceTone(id, entry);
+      }
+    }
   }
 
   private referenceShown(id: string): boolean {
@@ -971,9 +979,9 @@ export class ModelViewer3D {
    * (`reference-tone.ts`). Set before or after it loads; a new version keeps it.
    */
   async setReferenceTone(id: string, tone: ReferenceTone): Promise<void> {
-    if (sameReferenceTone(this.referenceTones.get(id) ?? NORMAL_REFERENCE_TONE, tone)) return;
-    this.referenceTones.set(id, tone);
     const entry = this.references.get(id);
+    if (sameReferenceTone(this.referenceTones.get(id) ?? NORMAL_REFERENCE_TONE, tone) && !(entry?.dirtyTone && tone.visible)) return;
+    this.referenceTones.set(id, tone);
     if (entry) await this.applyReferenceTone(id, entry);
   }
 
@@ -993,6 +1001,11 @@ export class ModelViewer3D {
   private async applyReferenceTone(id: string, entry: LoadedEntry): Promise<void> {
     const tone = this.referenceToneOf(id);
     this.showReference(id);
+    if (!tone.visible) {
+      entry.dirtyTone = true;
+      return;
+    }
+    entry.dirtyTone = false;
     const hidden: number[] = [];
     for (const o of tone.overrides) if (!o.visible) hidden.push(...(await this.categoryItems(entry, o.category)));
     const hiddenChanged = hidden.length !== entry.toneHiddenIds.length || hidden.some((v, i) => v !== entry.toneHiddenIds[i]);

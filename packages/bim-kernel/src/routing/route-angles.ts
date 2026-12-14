@@ -347,6 +347,15 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
   const v = input.endDir ? unitVec2(input.endDir) : null;
   const rPt = (p: Vec2): Vec2 => ({ x: round3Mm(p.x), y: round3Mm(p.y) });
 
+  const dedupe = (raw: readonly Vec2[]): Vec2[] => {
+    const out: Vec2[] = [];
+    for (const p of raw) {
+      const prev = out.length > 0 ? out[out.length - 1]! : from;
+      if (Math.hypot(p.x - prev.x, p.y - prev.y) > 1) out.push(p);
+    }
+    return out;
+  };
+
   if (u && v) {
     const dx = to.x - from.x;
     const dy = to.y - from.y;
@@ -354,9 +363,11 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
     if (Math.abs(det) > 0.1) {
       const a = (dx * v.y - dy * v.x) / det;
       const b = (dx * u.y - dy * u.x) / det;
-      if (a >= minLeg - 0.5 && b >= minLeg - 0.5) {
-        const corner = rPt({ x: from.x + u.x * a, y: from.y + u.y * a });
-        return [corner, rPt(to)];
+      // Converging rays ahead of both ends: prefer the direct single-corner intersection instead of overshooting into a hook/loop.
+      if (a >= -0.5 && b >= -0.5) {
+        const corner = rPt({ x: from.x + u.x * Math.max(0, a), y: from.y + u.y * Math.max(0, a) });
+        const pts = dedupe([corner, rPt(to)]);
+        return pts.length > 0 ? pts : null;
       }
       // Behind one of the connectors: leave straight out by minLeg, jog to clear, arrive along -v.
       const clearA = Math.max(minLeg, a);
@@ -365,26 +376,50 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
       const p2 = rPt({ x: to.x + v.x * clearB, y: to.y + v.y * clearB });
       const left = { x: -u.y, y: u.x };
       const corner = rPt({ x: p1.x + left.x * ((p2.x - p1.x) * left.x + (p2.y - p1.y) * left.y), y: p1.y + left.y * ((p2.x - p1.x) * left.x + (p2.y - p1.y) * left.y) });
-      const pts = [p1, corner, p2, rPt(to)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1]!.x, p.y - arr[i - 1]!.y) > 1);
+      const pts = dedupe([p1, corner, p2, rPt(to)]);
       return pts.length > 0 ? pts : null;
     }
-    // Parallel or opposite startDir and endDir: straight if colinear, else 3-leg Z-jog.
+    // Parallel or opposite startDir and endDir: straight if colinear, clean 45° offset or strictly orthogonal step (never a diagonal).
     const left = { x: -u.y, y: u.x };
     const along = dx * u.x + dy * u.y;
     const perp = dx * left.x + dy * left.y;
     const facing = u.x * v.x + u.y * v.y < -0.9;
-    if (facing && Math.abs(perp) < 1 && along >= minLeg - 0.5) return [rPt(to)];
-    if (facing && along >= 2 * minLeg && Math.abs(perp) >= minLeg) {
-      const mid = along / 2;
-      const c1 = rPt({ x: from.x + u.x * mid, y: from.y + u.y * mid });
-      const c2 = rPt({ x: c1.x + left.x * perp, y: c1.y + left.y * perp });
-      return [c1, c2, rPt(to)];
+    const allow45 = input.legal ? isLegalTurnAngle(input.legal, 45) : true;
+    const ptAt = (uu: number, ll: number): Vec2 => rPt({ x: from.x + u.x * uu + left.x * ll, y: from.y + u.y * uu + left.y * ll });
+    if (facing && Math.abs(perp) < 1 && along >= -0.5) return dedupe([rPt(to)]);
+    if (facing && allow45 && Math.abs(perp) >= 1 && Math.abs(perp) * Math.SQRT2 >= minLeg - 0.5 && along >= Math.abs(perp) + 2 * minLeg - 0.5) {
+      const lead = (along - Math.abs(perp)) / 2;
+      const c1 = ptAt(lead, 0);
+      const c2 = ptAt(lead + Math.abs(perp), perp);
+      return dedupe([c1, c2, rPt(to)]);
     }
-    const p1 = rPt({ x: from.x + u.x * minLeg, y: from.y + u.y * minLeg });
-    const p2 = rPt({ x: to.x + v.x * minLeg, y: to.y + v.y * minLeg });
-    const jogSide = Math.abs(perp) >= minLeg ? 0 : minLeg;
-    const c1 = rPt({ x: p1.x + left.x * (perp + jogSide), y: p1.y + left.y * (perp + jogSide) });
-    const pts = [p1, c1, p2, rPt(to)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1]!.x, p.y - arr[i - 1]!.y) > 1);
+    if (facing && along >= 2 * minLeg - 0.5 && Math.abs(perp) >= minLeg - 0.5) {
+      const mid = along / 2;
+      return dedupe([ptAt(mid, 0), ptAt(mid, perp), rPt(to)]);
+    }
+    const sideSign = perp >= 0 ? 1 : -1;
+    if (facing) {
+      const jogPerp = Math.abs(perp) >= minLeg - 0.5 ? perp : perp + sideSign * minLeg;
+      if (along >= 3 * minLeg - 0.5) {
+        const u1 = minLeg;
+        const u2 = along - minLeg;
+        const pts = dedupe([ptAt(u1, 0), ptAt(u1, jogPerp), ptAt(u2, jogPerp), ptAt(u2, perp), rPt(to)]);
+        return pts.length > 0 ? pts : null;
+      }
+      const u1 = Math.max(minLeg, along);
+      const u2 = Math.min(along - minLeg, u1 - minLeg);
+      const pts = dedupe([ptAt(u1, 0), ptAt(u1, jogPerp), ptAt(u2, jogPerp), ptAt(u2, perp), rPt(to)]);
+      return pts.length > 0 ? pts : null;
+    }
+    // Same-direction parallel ends: clean orthogonal U-bend (never a diagonal).
+    const uOut = Math.max(minLeg, along + minLeg);
+    if (Math.abs(perp) >= minLeg - 0.5) {
+      const pts = dedupe([ptAt(uOut, 0), ptAt(uOut, perp), rPt(to)]);
+      return pts.length > 0 ? pts : null;
+    }
+    const jogPerp = perp + sideSign * minLeg;
+    const u2 = uOut + minLeg;
+    const pts = dedupe([ptAt(uOut, 0), ptAt(uOut, jogPerp), ptAt(u2, jogPerp), ptAt(u2, perp), rPt(to)]);
     return pts.length > 0 ? pts : null;
   }
 
@@ -412,15 +447,24 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
     const dy = from.y - to.y;
     const out = dx * v.x + dy * v.y;
     const side = dx * left.x + dy * left.y;
-    if (Math.abs(side) < 1 && out >= minLeg - 0.5) return [rPt(to)];
-    if (out >= minLeg - 0.5 && Math.abs(side) >= minLeg - 0.5) {
+    if (Math.abs(side) < 1 && out >= 1) return [rPt(to)];
+    // Ahead of target: take the direct single-corner elbow rather than backing up into a U-turn when out < minLeg.
+    if (out >= 1 && Math.abs(side) >= 1) {
       const corner = rPt({ x: to.x + v.x * out, y: to.y + v.y * out });
       return [corner, rPt(to)];
     }
-    const clearOut = Math.max(minLeg, out);
+    const clearOut = Math.max(minLeg, out + minLeg);
+    if (Math.abs(side) >= minLeg - 0.5) {
+      const c2 = rPt({ x: to.x + v.x * clearOut, y: to.y + v.y * clearOut });
+      const c1 = rPt({ x: from.x + v.x * (clearOut - out), y: from.y + v.y * (clearOut - out) });
+      const pts = dedupe([c1, c2, rPt(to)]);
+      return pts.length > 0 ? pts : null;
+    }
+    const jog = (side >= 0 ? 1 : -1) * minLeg;
+    const s1 = rPt({ x: from.x + left.x * jog, y: from.y + left.y * jog });
+    const c1 = rPt({ x: s1.x + v.x * (clearOut - out), y: s1.y + v.y * (clearOut - out) });
     const c2 = rPt({ x: to.x + v.x * clearOut, y: to.y + v.y * clearOut });
-    const c1 = rPt({ x: from.x + v.x * (clearOut - out), y: from.y + v.y * (clearOut - out) });
-    const pts = [c1, c2, rPt(to)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1]!.x, p.y - arr[i - 1]!.y) > 1);
+    const pts = dedupe([s1, c1, c2, rPt(to)]);
     return pts.length > 0 ? pts : null;
   }
 

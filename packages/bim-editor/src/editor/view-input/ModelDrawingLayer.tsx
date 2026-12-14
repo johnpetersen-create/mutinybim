@@ -56,7 +56,22 @@ import { parseLength } from '../views-sheets/draft/draft-input'
 import { clipOf, copiedHint, currentClip, pasteCommand, pasteIds, rememberClip, typingIn } from '../views-sheets/draft/copy-paste'
 import type { ModelEditBridge } from './bridge'
 import { dragToModel, idsAt, idsInBox, outlineOnPaper, paperOffsetFor, toleranceMm } from './drawing-pick'
-import { isRunPiece, openEndNear, runDragDelta, runPointUnder, runPreviewOnPaper, runSideUnder, snapOnPaper, type DrawingModelPoint, type OpenEnd, type RunSide, type SnapHit } from './run-drag'
+import {
+  alignmentTrackingFrom,
+  isRunPiece,
+  openEndNear,
+  runDragDelta,
+  runPointUnder,
+  runPreviewOnPaper,
+  runSideUnder,
+  snapOnPaper,
+  type DrawingModelPoint,
+  type OpenEnd,
+  type OsnapKind,
+  type RunSide,
+  type SnapHit,
+} from './run-drag'
+import { AlignSession, TrimExtendSession } from '../trim-align-chord'
 import { drawingCursorClass } from '../place-planned-live'
 import { gripFor, submitGripDrop, type GripDrop } from '../connect-grip/grip-controller'
 import { newElementId } from '../placement'
@@ -79,6 +94,139 @@ const SNAP_PX = 10
 /** Keys that build a typed length while dragging an open end: 12'6", 12.5', 150mm, 3/4. */
 const LENGTH_KEY = /^[0-9.'"\/ \-m]$/
 
+/** Compact CAD OSNAP badge text for each snap classification. */
+export const OSNAP_BADGE_LABEL: Readonly<Record<OsnapKind, string>> = {
+  endpoint: 'END',
+  midpoint: 'MID',
+  intersection: 'INT',
+  perpendicular: 'PERP',
+  center: 'CTR',
+  tap: 'TAP',
+  grid: 'GRID',
+}
+
+/**
+ * Crisp CAD-standard 2D SVG OSNAP glyph, optional alignment tracking line,
+ * and compact badge using `--mutiny-*` theme tokens.
+ */
+export function OsnapMarker({
+  snap,
+  testId = 'model-osnap-marker',
+  dataLabel,
+}: {
+  readonly snap: SnapHit
+  readonly testId?: string
+  readonly dataLabel?: string
+}) {
+  const { x, y } = snap.paperPoint
+  const s = 1.45
+  const badge = OSNAP_BADGE_LABEL[snap.kind]
+  const badgeW = Math.max(5.8, badge.length * 1.35 + 2.0)
+  return (
+    <g
+      pointerEvents="none"
+      data-testid={testId}
+      data-snap={snap.label}
+      data-label={dataLabel ?? snap.label}
+      data-osnap-kind={snap.kind}
+    >
+      {snap.trackingFrom && (
+        <line
+          x1={snap.trackingFrom.x}
+          y1={snap.trackingFrom.y}
+          x2={x}
+          y2={y}
+          stroke={PRIMARY}
+          strokeOpacity={0.6}
+          strokeWidth={0.3}
+          strokeDasharray="1.4 1.0"
+          data-testid="model-osnap-tracking-line"
+        />
+      )}
+      {snap.kind === 'endpoint' && (
+        <rect
+          x={x - s}
+          y={y - s}
+          width={s * 2}
+          height={s * 2}
+          fill="none"
+          stroke={PRIMARY}
+          strokeWidth={0.45}
+          data-osnap-glyph="square"
+        />
+      )}
+      {snap.kind === 'midpoint' && (
+        <polygon
+          points={`${x},${y - s * 1.15} ${x + s * 1.1},${y + s * 0.95} ${x - s * 1.1},${y + s * 0.95}`}
+          fill="none"
+          stroke={PRIMARY}
+          strokeWidth={0.45}
+          data-osnap-glyph="triangle"
+        />
+      )}
+      {snap.kind === 'intersection' && (
+        <g data-osnap-glyph="x">
+          <line x1={x - s} y1={y - s} x2={x + s} y2={y + s} stroke={PRIMARY} strokeWidth={0.45} />
+          <line x1={x - s} y1={y + s} x2={x + s} y2={y - s} stroke={PRIMARY} strokeWidth={0.45} />
+        </g>
+      )}
+      {snap.kind === 'perpendicular' && (
+        <g data-osnap-glyph="perp">
+          <polyline
+            points={`${x - s},${y - s} ${x - s},${y + s} ${x + s},${y + s}`}
+            fill="none"
+            stroke={PRIMARY}
+            strokeWidth={0.45}
+          />
+          <polyline
+            points={`${x - s},${y} ${x},${y} ${x},${y + s}`}
+            fill="none"
+            stroke={PRIMARY}
+            strokeWidth={0.35}
+          />
+        </g>
+      )}
+      {(snap.kind === 'center' || snap.kind === 'tap') && (
+        <g data-osnap-glyph="circle-crosshair">
+          <circle cx={x} cy={y} r={s} fill="none" stroke={PRIMARY} strokeWidth={0.45} />
+          <line x1={x - s * 1.35} y1={y} x2={x + s * 1.35} y2={y} stroke={PRIMARY} strokeWidth={0.35} />
+          <line x1={x} y1={y - s * 1.35} x2={x} y2={y + s * 1.35} stroke={PRIMARY} strokeWidth={0.35} />
+        </g>
+      )}
+      {snap.kind === 'grid' && (
+        <g data-osnap-glyph="grid">
+          <line x1={x - s} y1={y} x2={x + s} y2={y} stroke={PRIMARY} strokeWidth={0.35} />
+          <line x1={x} y1={y - s} x2={x} y2={y + s} stroke={PRIMARY} strokeWidth={0.35} />
+        </g>
+      )}
+      <g transform={`translate(${x + 2.0}, ${y - 3.6})`} data-testid="model-osnap-badge">
+        <rect
+          x={0}
+          y={0}
+          width={badgeW}
+          height={2.8}
+          rx={0.5}
+          fill="var(--mutiny-surface, var(--mutiny-background))"
+          fillOpacity={0.94}
+          stroke={PRIMARY}
+          strokeWidth={0.25}
+        />
+        <text
+          x={badgeW / 2}
+          y={2.0}
+          fontSize={1.7}
+          fontWeight="600"
+          textAnchor="middle"
+          fill={PRIMARY}
+          fontFamily="var(--mutiny-font-mono, Helvetica, Arial, sans-serif)"
+        >
+          {badge}
+        </text>
+      </g>
+    </g>
+  )
+}
+
 /** What the Route tool would use under the pointer on a drawing. */
 interface RouteInput {
   readonly point: DrawingModelPoint
@@ -87,6 +235,8 @@ interface RouteInput {
   readonly side: RunSide | null
   /** Where the marker goes (snapped). */
   readonly paper: Vec2
+  /** Explicit CAD OSNAP hit for rendering 2D glyphs and alignment tracking guides. */
+  readonly snap: SnapHit | null
 }
 
 /** A run piece and the pieces joined to it: what a run drag moves, so it doesn't snap to itself. */
@@ -352,6 +502,11 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
     readonly altKey: boolean
     readonly ctrlOrMeta: boolean
   } | null>(null)
+  const toolHoverRafRef = useRef<number | null>(null)
+  const pendingToolHoverRef = useRef<{ readonly p: Vec2; readonly free: boolean } | null>(null)
+  const latestToolHoverRef = useRef<(p: Vec2, free: boolean) => void>(() => {})
+  const trimAlignRef = useRef<TrimExtendSession | AlignSession | null>(null)
+  const [trimAlignPrimaryId, setTrimAlignPrimaryId] = useState<string | null>(null)
   const emitHint = (msg: string | null) => {
     if (lastHintRef.current === msg) return
     lastHintRef.current = msg
@@ -360,6 +515,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
   useEffect(() => {
     return () => {
       if (runDragRafRef.current !== null) cancelAnimationFrame(runDragRafRef.current)
+      if (toolHoverRafRef.current !== null) cancelAnimationFrame(toolHoverRafRef.current)
     }
   }, [])
   const [hover, setHover] = useState<readonly string[] | null>(null)
@@ -376,13 +532,41 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
       model,
       idsAt(index, view, p, paperMmPerPx).filter((id) => isSelectableUnderLocks(model.elements[id], locks, model)),
     )
-  /** Split or Route: where the tool would act under the pointer (a tick on the duct, or the next route point). */
-  const [toolMark, setToolMark] = useState<{ readonly paper: Vec2; readonly label: string } | null>(null)
+  /** Split or Route: where the tool would act under the pointer (a tick on the duct, or the next route point + OSNAP). */
+  const [toolMark, setToolMark] = useState<{ readonly paper: Vec2; readonly label: string; readonly snap?: SnapHit | null } | null>(null)
   const r = view.paperRect
   const clipId = `model-layer-clip-${view.viewport?.id ?? view.view.id}`
   const tool = bridge.tool
   const routing = tool === 'route'
   const splitting = tool === 'split'
+  const trimmingCorner = tool === 'trim_extend_corner'
+  const trimmingSingle = tool === 'trim_extend_single'
+  const aligning = tool === 'align'
+  const twoClickModify = trimmingCorner || trimmingSingle || aligning
+  useEffect(() => {
+    if (toolHoverRafRef.current !== null) {
+      cancelAnimationFrame(toolHoverRafRef.current)
+      toolHoverRafRef.current = null
+    }
+    pendingToolHoverRef.current = null
+    setTrimAlignPrimaryId(null)
+    if (tool === 'trim_extend_corner') {
+      const s = new TrimExtendSession('corner')
+      trimAlignRef.current = s
+      emitHint(s.initialHint())
+    } else if (tool === 'trim_extend_single') {
+      const s = new TrimExtendSession('single')
+      trimAlignRef.current = s
+      emitHint(s.initialHint())
+    } else if (tool === 'align') {
+      const s = new AlignSession('center')
+      trimAlignRef.current = s
+      emitHint(s.initialHint())
+    } else {
+      trimAlignRef.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tool])
   const snapTolerance = toleranceMm(view, paperMmPerPx, SNAP_PX)
   const isPlanView = view.view.viewType === 'floor_plan' || view.view.viewType === 'ceiling_plan'
   const shownPlanParts = useMemo(() => {
@@ -561,27 +745,36 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         bridge.hint(bridge.tools.finishRoute())
         setToolMark(null)
       } else if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (twoClickModify && trimAlignPrimaryId !== null && trimAlignRef.current) {
+          e.stopPropagation()
+          trimAlignRef.current.reset()
+          setTrimAlignPrimaryId(null)
+          emitHint(trimAlignRef.current.initialHint())
+          return
+        }
         const step = drawingEscapeStep({ tool: bridge.tool, dragging: drag !== null || wallEndDrag !== null, routeInProgress: routing && bridge.tools.routeLastPoint() !== null })
         if (step === null) return
         e.stopPropagation()
         if (step === 'cancel-drag' && (drag || wallEndDrag)) {
           if (wallEndDrag) {
             setWallEndDrag(null)
-            bridge.hint('Wall end drag cancelled; nothing changed.')
+            emitHint('Wall end drag cancelled; nothing changed.')
           } else if (drag) {
             setDrag(null)
             if (drag.kind === 'run') bridge.runDrag.end(false)
-            bridge.hint(drag.kind === 'run' ? 'Drag cancelled; nothing changed.' : 'Move cancelled; nothing changed.')
+            emitHint(drag.kind === 'run' ? 'Drag cancelled; nothing changed.' : 'Move cancelled; nothing changed.')
           }
         } else if (step === 'cancel-route' && bridge.tools.cancelRoute()) {
-          bridge.hint('Route cancelled; nothing was saved. Click to start another, or Esc again to stop routing.')
+          emitHint('Route cancelled; nothing was saved. Click to start another, or Esc again to stop routing.')
         } else if (bridge.stopTool) {
           bridge.tools.cancelRoute()
+          trimAlignRef.current?.reset()
+          setTrimAlignPrimaryId(null)
           bridge.stopTool()
-          bridge.hint(stoppedToolHint(bridge.tool))
+          emitHint(stoppedToolHint(bridge.tool))
         } else {
           console.error('[ModelDrawingLayer] Esc could not stop the tool: the drawing has no stopTool', { tool: bridge.tool })
-          bridge.hint('Esc could not stop this tool here. Choose Select in the ribbon.')
+          emitHint('Esc could not stop this tool here. Choose Select in the ribbon.')
         }
         setToolMark(null)
       }
@@ -599,7 +792,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         setHoverHomeRun(null)
         setHoverMark(null)
         setHoverJoin(vh.join)
-        bridge.hint(`${vh.join.kind === 'switch_leg' ? vh.join.name : `Circuit ${vh.join.name}`}: drag spline vertex to reshape, right-click to add or remove vertices.`)
+        emitHint(`${vh.join.kind === 'switch_leg' ? vh.join.name : `Circuit ${vh.join.name}`}: drag spline vertex to reshape, right-click to add or remove vertices.`)
         return
       }
       const hr = homeRunAt(p)
@@ -609,7 +802,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         setHoverJoin(null)
         setHoverMark(null)
         setHoverHomeRun(hr)
-        bridge.hint(
+        emitHint(
           hr.part === 'tip'
             ? `Home run ${hr.homeRun.name}: drag tip to aim or resize arrow; right-click to reset.`
             : `Home run label ${hr.homeRun.label}: drag to move label; right-click to reset.`,
@@ -624,7 +817,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         setHoverHomeRun(null)
         setHoverMark(null)
         setHoverSwitchLabel(sw)
-        bridge.hint(`Switch leg "${sw.text}": drag to reposition letter; right-click to reset.`)
+        emitHint(`Switch leg "${sw.text}": drag to reposition letter; right-click to reset.`)
         return
       }
       const mark = autoMarkAt(p)
@@ -635,7 +828,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         setHoverHomeRun(null)
         setHoverSwitchLabel(null)
         setHoverMark(mark)
-        bridge.hint(`Mark ${mark.text}: drag to reposition as a movable tag (pull away for a leader).`)
+        emitHint(`Mark ${mark.text}: drag to reposition as a movable tag (pull away for a leader).`)
         return
       }
     }
@@ -652,7 +845,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
       const hint = bridge.hover(id)
       setHoverJoin(null)
       setHoverHomeRun(null)
-      bridge.hint(hint ? `${hint}${tabNote}` : tabNote ? `Tab cycles ${stack.length} overlapping elements` : null)
+      emitHint(hint ? `${hint}${tabNote}` : tabNote ? `Tab cycles ${stack.length} overlapping elements` : null)
       setHover(sameStack && idx > 0 && id ? [id] : (bridge.highlighted() ?? (id ? [id] : null)))
       return
     }
@@ -663,7 +856,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         bridge.hover(null)
         setHoverJoin(null)
         setHoverHomeRun(hr)
-        bridge.hint(`Home run ${hr.homeRun.name}: drag tip to aim/resize, drag shaft to curve, drag label to move; right-click to reset.`)
+        emitHint(`Home run ${hr.homeRun.name}: drag tip to aim/resize, drag shaft to curve, drag label to move; right-click to reset.`)
         setHover(null)
         return
       }
@@ -672,7 +865,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         bridge.hover(null)
         setHoverHomeRun(null)
         setHoverJoin(join)
-        bridge.hint(`${join.kind === 'switch_leg' ? join.name : `Circuit ${join.name}`}: drag to bend, right-click to insert/remove spline vertices or flip arc.`)
+        emitHint(`${join.kind === 'switch_leg' ? join.name : `Circuit ${join.name}`}: drag to bend, right-click to insert/remove spline vertices or flip arc.`)
         setHover(null)
         return
       }
@@ -680,7 +873,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
     const hint = bridge.hover(id)
     setHoverHomeRun(null)
     setHoverJoin(null)
-    bridge.hint(hint ? `${hint}${tabNote}` : tabNote ? `Tab cycles ${stack.length} overlapping elements` : null)
+    emitHint(hint ? `${hint}${tabNote}` : tabNote ? `Tab cycles ${stack.length} overlapping elements` : null)
     setHover(sameStack && idx > 0 && id ? [id] : (bridge.highlighted() ?? (id ? [id] : null)))
   }
 
@@ -693,36 +886,101 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
 
   /**
    * The Route tool's point under the pointer: an open end (start or finish
-   * there), else snapped to a run end, elbow or part, at the depth of the
-   * route's last point. In a section, a point more above or below the last
-   * point than along is a rise or drop there.
+   * there), else snapped to a run end, intersection, midpoint, perpendicular,
+   * tap, elbow or part, at the depth of the route's last point. In a section,
+   * a point more above or below the last point than along is a rise or drop there.
    */
   const routeInput = (p: Vec2, free: boolean): RouteInput | null => {
-    const end = openEndNear(model, view, p, snapTolerance)
+    const prev = bridge.tools.routeLastPoint()
+    const end = openEndNear(model, view, p, snapTolerance, index)
     // Always compute the straight run under the pointer too so a nearby different-domain open end never shadows a valid tap/branch.
     const side = runSideUnder(model, view, idsAt(index, view, p, paperMmPerPx), p)
-    const snap = end || side || free ? null : snapOnPaper(model, view, p, snapTolerance, new Set())
-    const paper = end ? modelToPaperPoint(view, end.at) : side ? modelToPaperPoint(view, side.at) : (snap?.paper ?? p)
+    const snap = free ? null : snapOnPaper(model, view, p, snapTolerance, new Set(), { index, fromPoint: prev })
+    const endPaper = end ? modelToPaperPoint(view, end.at) : null
+    const sidePaper = side ? modelToPaperPoint(view, side.at) : null
+    const effectiveSnap: SnapHit | null =
+      end && endPaper
+        ? {
+            kind: 'endpoint',
+            paper: endPaper,
+            paperPoint: endPaper,
+            modelPoint: end.at,
+            label: 'open end',
+            elementId: end.elementId,
+            ...(prev ? alignmentTrackingFrom(view, prev, end.at) : {}),
+          }
+        : side && sidePaper
+          ? snap && (snap.kind === 'perpendicular' || snap.kind === 'midpoint' || snap.kind === 'intersection')
+            ? snap
+            : {
+                kind: 'tap',
+                paper: sidePaper,
+                paperPoint: sidePaper,
+                modelPoint: side.at,
+                label: 'tap',
+                elementId: side.segmentId,
+                ...(prev ? alignmentTrackingFrom(view, prev, side.at) : {}),
+              }
+          : snap
+    const effectiveSide: RunSide | null =
+      side && effectiveSnap && effectiveSnap.elementId === side.segmentId ? { segmentId: side.segmentId, at: effectiveSnap.modelPoint } : side
+    const paper = effectiveSnap?.paper ?? p
     const d = paperToDrawing(view, paper)
-    const prev = bridge.tools.routeLastPoint()
     const m = view.mapping.toModel(d, prev ? view.mapping.depthOf(prev) : undefined)
     if (!m) return null
-    if (view.mapping.kind !== 'section') return { point: { x: m.x, y: m.y }, vertical: false, end, side, paper }
+    if (view.mapping.kind !== 'section') return { point: { x: m.x, y: m.y }, vertical: false, end, side: effectiveSide, paper, snap: effectiveSnap }
     const pd = prev ? view.mapping.toDrawing(prev) : null
     const vertical = pd !== null && Math.abs(d.y - pd.v) > Math.abs(d.x - pd.u)
-    return { point: { x: m.x, y: m.y, z: m.z }, vertical, end, side, paper }
+    return { point: { x: m.x, y: m.y, z: m.z }, vertical, end, side: effectiveSide, paper, snap: effectiveSnap }
   }
 
   const toolHover = (p: Vec2, free: boolean) => {
     if (splitting) {
       const s = splitInput(p)
-      bridge.hint(s ? bridge.tools.previewSplit(s.id, s.at) : 'Point at a straight duct or pipe where it should be split.')
-      setToolMark(s ? { paper: modelToPaperPoint(view, s.at), label: 'split' } : null)
+      emitHint(s ? bridge.tools.previewSplit(s.id, s.at) : 'Point at a straight duct or pipe where it should be split.')
+      setToolMark(s ? { paper: modelToPaperPoint(view, s.at), label: 'split', snap: null } : null)
       return
     }
     const ri = routeInput(p, free)
-    bridge.hint(ri ? bridge.tools.previewRoute(ri.point, ri.vertical, ri.end, ri.side) : view.mapping.modelReason)
-    setToolMark(ri ? { paper: ri.paper, label: ri.end ? 'open end' : ri.side ? 'tap' : ri.vertical ? 'rise / drop' : 'point' } : null)
+    emitHint(ri ? bridge.tools.previewRoute(ri.point, ri.vertical, ri.end, ri.side) : view.mapping.modelReason)
+    setToolMark(
+      ri
+        ? {
+            paper: ri.paper,
+            label: ri.end ? 'open end' : ri.side ? 'tap' : ri.vertical ? 'rise / drop' : (ri.snap?.label ?? 'point'),
+            snap: ri.snap,
+          }
+        : null,
+    )
+  }
+  latestToolHoverRef.current = toolHover
+
+  const twoClickModifyClick = (p: Vec2) => {
+    if (!bridge.canEdit) {
+      toast.error(bridge.blockedReason)
+      return
+    }
+    const session = trimAlignRef.current
+    if (!session) return
+    const hitId = pickIdsAt(p)[0] ?? null
+    if (!hitId) {
+      emitHint(aligning ? 'Click a run, wall, grid, or part.' : 'Click a straight pipe, duct, or conduit run.')
+      return
+    }
+    const res = session.pick(hitId, model)
+    if (res.status === 'refused') {
+      emitHint(res.reason)
+      return
+    }
+    if (res.status === 'need_second' || res.status === 'need_target') {
+      setTrimAlignPrimaryId(hitId)
+      emitHint(res.hint)
+      return
+    }
+    setTrimAlignPrimaryId(null)
+    const refused = bridge.submit(res.command, res.undoLabel)
+    if (refused) toast.error(refused)
+    emitHint(refused ?? res.hint)
   }
 
   const toolClick = (p: Vec2, free: boolean) => {
@@ -732,12 +990,12 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
     }
     if (splitting) {
       const s = splitInput(p)
-      bridge.hint(s ? bridge.tools.split(s.id, s.at) : 'Click on a straight duct or pipe to split it.')
+      emitHint(s ? bridge.tools.split(s.id, s.at) : 'Click on a straight duct or pipe to split it.')
       return
     }
     const ri = routeInput(p, free)
     if (!ri) return
-    bridge.hint(bridge.tools.clickRoute(ri.point, ri.vertical, ri.end, ri.side))
+    emitHint(bridge.tools.clickRoute(ri.point, ri.vertical, ri.end, ri.side))
   }
 
   const onPointerDown = (e: React.PointerEvent<SVGRectElement>) => {
@@ -790,7 +1048,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         return
       }
     }
-    const stack = routing || splitting || shiftBox ? [] : pickIdsAt(p)
+    const stack = routing || splitting || twoClickModify || shiftBox ? [] : pickIdsAt(p)
     const ov = overlapRef.current
     const sameStack = stack.length === ov.stack.length && stack.every((x, i) => ov.stack[i] === x)
     // Prefer an already-selected element in the hit stack so grabbing a selected pipe/duct/part never loses it to a nearby tee or overlapping background element.
@@ -826,7 +1084,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
     // Nothing under a Select press (or only a background room/space): drag makes a box, short click selects/deselects.
     const boxing = shiftBox || (tool === 'select' && (id === null || isAreaBg))
     e.currentTarget.setPointerCapture(e.pointerId)
-    if (routing || splitting) {
+    if (routing || splitting || twoClickModify) {
       setDrag({ kind: 'press', from: p, id: null })
       return
     }
@@ -871,7 +1129,26 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
     pointerAt.current = p
     if (!p) return
     if (routing || splitting) {
-      if (!drag) toolHover(p, e.ctrlKey || e.metaKey)
+      if (!drag) {
+        // Coalesce high-frequency routing/splitting pointermove events to 1 preview per animation frame.
+        pendingToolHoverRef.current = { p, free: e.ctrlKey || e.metaKey }
+        if (toolHoverRafRef.current === null) {
+          toolHoverRafRef.current = requestAnimationFrame(() => {
+            toolHoverRafRef.current = null
+            const next = pendingToolHoverRef.current
+            if (!next) return
+            pendingToolHoverRef.current = null
+            latestToolHoverRef.current(next.p, next.free)
+          })
+        }
+      }
+      return
+    }
+    if (twoClickModify) {
+      if (!drag) {
+        const hitId = pickIdsAt(p)[0] ?? null
+        setHover(hitId ? [hitId] : null)
+      }
       return
     }
     if (!drag) {
@@ -938,7 +1215,8 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
           pendingRunMoveRef.current = null
           setDrag((cur) => {
             if (!cur || cur.kind !== 'run') return cur
-            const snap = next.ctrlOrMeta ? null : snapOnPaper(model, view, next.p, snapTolerance, cur.exclude)
+            const fromModel = view.mapping.toModel(paperToDrawing(view, cur.from))
+            const snap = next.ctrlOrMeta ? null : snapOnPaper(model, view, next.p, snapTolerance, cur.exclude, { index, fromPoint: fromModel })
             const to = snap?.paper ?? next.p
             const delta = runDragDelta(view, cur.from, to, next.shiftKey)
             const hint = delta ? bridge.runDrag.preview(delta, next.altKey) : null
@@ -981,9 +1259,18 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
       runDragRafRef.current = null
     }
     pendingRunMoveRef.current = null
+    if (toolHoverRafRef.current !== null) {
+      cancelAnimationFrame(toolHoverRafRef.current)
+      toolHoverRafRef.current = null
+    }
+    pendingToolHoverRef.current = null
     const d = drag
     setDrag(null)
     if (!d) return
+    if (d.kind === 'press' && twoClickModify) {
+      twoClickModifyClick(d.from)
+      return
+    }
     if (d.kind === 'press' && (routing || splitting)) {
       toolClick(d.from, e.ctrlKey || e.metaKey)
       // Routing previews its next leg from here at once. A split's answer stays until the pointer moves:
@@ -1141,7 +1428,13 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
   }
 
   const runPreviewModel = drag?.kind === 'run' ? bridge.runDrag.previewModel() : routing ? bridge.tools.routePreviewModel() : null
-  const runStrokes = runPreviewModel ? runPreviewOnPaper(model, runPreviewModel, view, MAX_OUTLINES) : []
+  const previewChangedIds =
+    drag?.kind === 'run'
+      ? (bridge.runDrag.previewChangedIds?.() ?? null)
+      : routing
+        ? (bridge.tools.routePreviewChangedIds?.() ?? null)
+        : null
+  const runStrokes = runPreviewModel ? runPreviewOnPaper(model, runPreviewModel, view, MAX_OUTLINES, previewChangedIds) : []
   const routeTicks = routing && runStrokes.length > 0 ? routeTicksAcross((bridge.tools.routeTicks?.() ?? []).map((q) => modelToPaperPoint(view, q)), runStrokes, TICK_HALF_MM) : []
   const moveDelta: RunPoint | null = drag?.kind === 'move' ? dragToModel(view, drag.from, drag.to, drag.free) : null
   const moveOffset = drag?.kind === 'move' ? paperOffsetFor(view, drag.from, drag.to, drag.free) : null
@@ -1251,6 +1544,21 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         {selectedOutlines.map(({ id, poly }) => (
           <polygon key={`s-${id}`} points={points(poly)} fill={PRIMARY} fillOpacity={0.14} stroke={PRIMARY} strokeWidth={0.5} data-testid="model-selected-outline" data-element-id={id} />
         ))}
+        {trimAlignPrimaryId && (() => {
+          const poly = outlineOnPaper(index, view, trimAlignPrimaryId)
+          return poly ? (
+            <polygon
+              key={`ta-${trimAlignPrimaryId}`}
+              points={points(poly)}
+              fill={PRIMARY}
+              fillOpacity={0.18}
+              stroke={PRIMARY}
+              strokeWidth={0.6}
+              data-testid="model-trim-align-primary"
+              data-element-id={trimAlignPrimaryId}
+            />
+          ) : null
+        })()}
         {hoverOutlines.map(({ id, poly }) => (
           <polygon key={`h-${id}`} points={points(poly)} fill={PRIMARY} fillOpacity={0.06} stroke={PRIMARY} strokeOpacity={0.7} strokeWidth={0.35} strokeDasharray="1.2 0.8" data-testid="model-hover-outline" data-element-id={id} />
         ))}
@@ -1308,13 +1616,17 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         ))}
       </g>
       {drag?.kind === 'run' && drag.snap && (
-        <circle cx={drag.snap.paper.x} cy={drag.snap.paper.y} r={1.4} fill="none" stroke={PRIMARY} strokeWidth={0.4} pointerEvents="none" data-testid="model-snap-marker" data-snap={drag.snap.label} />
+        <OsnapMarker snap={drag.snap} testId="model-snap-marker" />
       )}
       {(routing || splitting) && toolMark && (
-        <g pointerEvents="none" data-testid="model-tool-marker" data-label={toolMark.label}>
-          <line x1={toolMark.paper.x - 1.6} y1={toolMark.paper.y} x2={toolMark.paper.x + 1.6} y2={toolMark.paper.y} stroke={PRIMARY} strokeWidth={0.4} />
-          <line x1={toolMark.paper.x} y1={toolMark.paper.y - 1.6} x2={toolMark.paper.x} y2={toolMark.paper.y + 1.6} stroke={PRIMARY} strokeWidth={0.4} />
-        </g>
+        toolMark.snap ? (
+          <OsnapMarker snap={toolMark.snap} testId="model-tool-marker" dataLabel={toolMark.label} />
+        ) : (
+          <g pointerEvents="none" data-testid="model-tool-marker" data-label={toolMark.label}>
+            <line x1={toolMark.paper.x - 1.6} y1={toolMark.paper.y} x2={toolMark.paper.x + 1.6} y2={toolMark.paper.y} stroke={PRIMARY} strokeWidth={0.4} />
+            <line x1={toolMark.paper.x} y1={toolMark.paper.y - 1.6} x2={toolMark.paper.x} y2={toolMark.paper.y + 1.6} stroke={PRIMARY} strokeWidth={0.4} />
+          </g>
+        )
       )}
       {drag?.kind === 'run' && drag.hint && (
         <g pointerEvents="none" data-testid="model-run-dimension">
@@ -1528,7 +1840,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         height={r.max.y - r.min.y}
         fill="transparent"
         className={drawingCursorClass({
-          aiming: routing || splitting,
+          aiming: routing || splitting || twoClickModify,
           dragging: drag?.kind === 'move' || drag?.kind === 'run' || drag?.kind === 'homerun' || drag?.kind === 'bend' || drag?.kind === 'mark',
           clickPlaces: hover !== null && (bridge.clickPlaces?.() ?? false),
           overSelected: overSelected || hoverMark !== null || hoverHomeRun !== null || hoverJoin !== null,
@@ -1545,6 +1857,11 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
         }}
         onPointerLeave={() => {
           pointerAt.current = null
+          if (toolHoverRafRef.current !== null) {
+            cancelAnimationFrame(toolHoverRafRef.current)
+            toolHoverRafRef.current = null
+          }
+          pendingToolHoverRef.current = null
           if (drag) return
           bridge.hover(null)
           setHover(null)

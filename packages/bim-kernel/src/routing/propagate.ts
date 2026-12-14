@@ -247,9 +247,9 @@ export class RunPropagator {
         );
       }
       const s = Math.round((f.host.s + dot3(d, axis)) * 1000) / 1000;
-      const at = hostedPoints(host, s, f.host.side, f.host.dir, f.host.face, f.host.t, f.host.dir ? segmentWidthAxis(this.working, host) : undefined);
+      const at = hostedPoints(host, s, f.host.side, f.host.dir, f.host.face, f.host.t, f.host.dir ? segmentWidthAxis(this.working, host) : undefined, f.host);
       this.moved.set(f.id, d);
-      this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: f.ports.map((p) => ({ ...p, position: at.branch })) });
+      this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: f.ports.map((p) => ({ ...p, position: at.branch, direction: at.outward })) });
       return;
     }
     this.moveFittingBody(f, d);
@@ -261,11 +261,11 @@ export class RunPropagator {
     if (!f.host) throw new KernelError("wrong_kind", `${f.label} isn't on a trunk, so it doesn't slide`, [f.id]);
     const host = this.current(f.host.segmentId);
     if (host.kind !== "run_segment") throw new KernelError("disconnected", `${f.label} isn't on a trunk`, [f.id]);
-    const at = hostedPoints(host, s, f.host.side, f.host.dir, f.host.face, f.host.t, f.host.dir ? segmentWidthAxis(this.working, host) : undefined);
+    const at = hostedPoints(host, s, f.host.side, f.host.dir, f.host.face, f.host.t, f.host.dir ? segmentWidthAxis(this.working, host) : undefined, f.host);
     const d = round3(sub3(at.branch, f.ports[0]?.position ?? at.branch));
     this.moved.set(host.id, scale3(d, 0));
     this.moved.set(f.id, d);
-    this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: f.ports.map((p) => ({ ...p, position: at.branch })) });
+    this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: f.ports.map((p) => ({ ...p, position: at.branch, direction: at.outward })) });
     const branch = f.ports[0]?.link;
     if (branch) this.translateInto(branch, d);
   }
@@ -276,12 +276,12 @@ export class RunPropagator {
     for (const id of host.branches) {
       const b = this.current(id);
       if (b.kind !== "run_fitting" || !b.host) continue;
-      const at = hostedPoints(host, b.host.s, b.host.side, b.host.dir, b.host.face, b.host.t, b.host.dir ? segmentWidthAxis(this.working, host) : undefined);
+      const at = hostedPoints(host, b.host.s, b.host.side, b.host.dir, b.host.face, b.host.t, b.host.dir ? segmentWidthAxis(this.working, host) : undefined, b.host);
       const old = b.ports[0]?.position;
       if (!old) continue;
       const d = round3(sub3(at.branch, old));
       this.moved.set(b.id, d);
-      this.set({ ...b, position: at.onAxis, ports: b.ports.map((p) => ({ ...p, position: at.branch })) });
+      this.set({ ...b, position: at.onAxis, ports: b.ports.map((p) => ({ ...p, position: at.branch, direction: at.outward })) });
       const link = b.ports[0]?.link;
       if (link && len3(d) > EPS) this.translateInto(link, d);
     }

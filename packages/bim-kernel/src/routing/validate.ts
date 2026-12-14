@@ -243,7 +243,8 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
     }
     const host = el.host ? elements[el.host.segmentId] : undefined;
     const sizes = el.fittingType === "accessory" && host?.kind === "run_segment" ? [host.size] : el.ports.map((p) => p.size);
-    const why = familyMismatch(family, { fittingType: el.fittingType, domain: el.domain, sizes, systemKind: system.systemKind, ...(el.angleDeg !== undefined ? { angleDeg: el.angleDeg } : {}), ...(host?.kind === "run_segment" ? { main: host.size } : {}) });
+    const angleDeg = el.angleDeg ?? el.host?.angleDeg;
+    const why = familyMismatch(family, { fittingType: el.fittingType, domain: el.domain, sizes, systemKind: system.systemKind, ...(angleDeg !== undefined ? { angleDeg } : {}), ...(host?.kind === "run_segment" ? { main: host.size } : {}) });
     if (why) issues.push({ code: "profile_incompatible", message: why, elementIds: [el.id] });
     const bad = paramIssue(family, el.params);
     if (bad) issues.push({ code: "invalid_value", message: `${family.name}: ${bad}`, elementIds: [el.id] });

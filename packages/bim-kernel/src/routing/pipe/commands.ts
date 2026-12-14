@@ -231,7 +231,7 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
     const b = working[id];
     if (b?.kind !== "run_fitting" || !b.host) continue;
     const s = Math.round(((b.host.s * newLen) / oldLen) * 1000) / 1000;
-    const at = hostedPoints(moved, s, b.host.side, b.host.dir, b.host.face, b.host.t);
+    const at = hostedPoints(moved, s, b.host.side, b.host.dir, b.host.face, b.host.t, undefined, b.host);
     const port = b.ports[0];
     const next: RunFitting = { ...b, host: { ...b.host, s }, position: at.onAxis, ports: b.ports.map((p) => ({ ...p, position: at.branch })) };
     working[b.id] = next;

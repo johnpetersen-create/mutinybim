@@ -8,10 +8,12 @@ import type { ConnectFace, SourceCandidate, SourceEndRef, SourcesForFace } from 
 import type { SystemKind } from "../parts";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { workAxes, workingAngleOf } from "../work-frame";
-import { Chain } from "./connect-commands";
+import { Chain } from "./command-chain";
 import { FLEX_DOMAIN, FLEX_LENGTH_WARNING_MM } from "./flex";
 import { connectorSize, isVertical, partConnector, portInfo } from "./geometry";
+import { resolveSegmentFlowSign } from "./flow-direction";
 import { isGravity } from "./pipe/design";
+import { pipeBranchForAngle } from "./pipe/families";
 import { isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment } from "./pipe/gravity";
 import { connectorDomainOf } from "./rules";
 import { planDistanceToRun, runsNear } from "./run-index";
@@ -379,6 +381,33 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
       }
     }
     return out;
+  }
+  // Approaching a horizontal pipe trunk at 45° in the downstream direction: direct 45° lateral wye join.
+  if (trunk.domain === "pipe" && size.shape === "pipe" && pipeBranchForAngle(system.systemKind, size, 45) !== null) {
+    const dPlan = Math.hypot(d.x, d.y);
+    if (dPlan > 0.1) {
+      const dx = d.x / dPlan;
+      const dy = d.y / dPlan;
+      const dn = resolveSegmentFlowSign(elements, trunk);
+      const dotDown = (dx * u.x + dy * u.y) * dn;
+      const det = dx * u.y - dy * u.x;
+      if (dotDown > 0.65 && dotDown < 0.76 && Math.abs(det) > 0.65) {
+        const tRay = ((trunk.start.x - P.x) * u.y - (trunk.start.y - P.y) * u.x) / det;
+        const sRay = ((trunk.start.x - P.x) * dy - (trunk.start.y - P.y) * dx) / det;
+        if (tRay >= minStraight && sRay >= margin && sRay <= L - margin) {
+          const H45 = { x: r3(P.x + dx * tRay), y: r3(P.y + dy * tRay) };
+          const z45 = trunk.start.z + ((trunk.end.z - trunk.start.z) * sRay) / L;
+          const route45 = (points: readonly PlanPoint[]): Attempt => ({
+            commands: () => [{ ...base, to: { kind: "run_branch", segmentId: trunk.id, angleDeg: 45 }, points: [...points] }],
+          });
+          if (gravity || Math.abs(P.z - z45) <= 1) out.push(route45([H45]));
+          if (Math.abs(P.z - z45) > 1) {
+            const mid45 = { x: r3((P.x + H45.x) / 2), y: r3((P.y + H45.y) / 2), elevationMm: r3(z45) };
+            out.push(route45([mid45, H45]));
+          }
+        }
+      }
+    }
   }
   if (facing < -1 && across < 1) {
     // Facing away from it: out, along the run, and back square into its side.

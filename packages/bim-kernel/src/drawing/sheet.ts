@@ -395,14 +395,21 @@ export function buildSheetScene(model: ModelState, def: SheetDefinition): SheetS
     }
     switch (el.kind) {
       case "run_segment":
-        drawRunSegment(model, el, line, (at, text, size) => {
-          const paperAt = toPaper(at);
-          tags.push({ elementId: el.id, ref: "centerline_mid", text, at: paperAt });
-          prims.push({ kind: "text", at: paperAt, text, size, anchor: "middle" });
-        }, def.scale);
+        drawRunSegment(
+          model,
+          el,
+          line,
+          (at, text, size) => {
+            const paperAt = toPaper(at);
+            tags.push({ elementId: el.id, ref: "centerline_mid", text, at: paperAt });
+            prims.push({ kind: "text", at: paperAt, text, size, anchor: "middle" });
+          },
+          def.scale,
+          { detail: "medium" },
+        );
         break;
       case "run_fitting":
-        drawRunFitting(model, el, line);
+        drawRunFitting(model, el, line, false, def.scale, { detail: "medium" });
         break;
       case "part":
         drawPartSymbol(

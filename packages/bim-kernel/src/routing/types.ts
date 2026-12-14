@@ -200,7 +200,8 @@ export interface RunSegment extends RunElementBase, ValuedCore {
 }
 
 /** `accessory`: an inline pipe item hosted on a segment (valve, union, cleanout, trap, drip leg); the pipe stays one piece through it. */
-export const FITTING_TYPES = ["elbow", "transition", "tap", "tee", "wye", "cap", "offset", "accessory"] as const;
+export const ELBOW_FITTING = "elbow";
+export const FITTING_TYPES = [ELBOW_FITTING, "transition", "tap", "tee", "wye", "cap", "offset", "accessory"] as const;
 export type FittingType = (typeof FITTING_TYPES)[number];
 
 export interface RunPort {
@@ -224,6 +225,10 @@ export interface HostedOn {
   readonly face?: string;
   /** Level hosts: across the face from its centre line, mm (feature `routing:tap_offset`). Absent: on the centre line, as every tap before it. */
   readonly t?: number;
+  /** Branch entry angle relative to the host centerline in degrees (e.g. 45 for a lateral wye; absent or 90 for a square branch). */
+  readonly angleDeg?: number;
+  /** Host axis sign pointing downstream (+1 along start->end, -1 along end->start) so angled branches tilt upstream into flow. */
+  readonly downstreamSign?: 1 | -1;
 }
 
 /**

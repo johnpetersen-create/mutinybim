@@ -15,6 +15,7 @@ import { executePartCommand, partCommandSchemas, type CommandContext, type PartC
 import { executeViewCommand, isViewCommand, viewCommandSchemas } from "./commands/views";
 import { executeRoutingCommand, isRoutingCommand, resizeRoutedRun, routingCommandSchemas, slideRoutedBranch } from "./routing/commands";
 import { connectCommandSchemas, executeConnectCommand, executeSplitDrag, isConnectCommand, splitDragRun } from "./routing/connect-commands";
+import { executeTrimAlignCommand, isTrimAlignCommand, trimAlignCommandSchemas } from "./routing/trim-align-commands";
 import { executePipeSizeCommand, isPipeSizeCommand, pipeSizeCommandSchemas } from "./routing/pipe/size-commands";
 import { executeFittingCommand, fittingCommandSchemas, isFittingCommand } from "./routing/fitting-commands";
 import { executeStretchCommand, isStretchCommand, stretchCommandSchemas } from "./routing/stretch-commands";
@@ -99,6 +100,7 @@ const editStepOptions = strictCommands([
   ...viewCommandSchemas,
   ...routingCommandSchemas,
   ...connectCommandSchemas,
+  ...trimAlignCommandSchemas,
   ...pipeSizeCommandSchemas,
   ...fittingCommandSchemas,
   ...stretchCommandSchemas,
@@ -520,7 +522,7 @@ function executeEditBatch(model: ModelState, command: EditBatchCommand, context:
 }
 
 function isPartCommand(command: Command): command is PartCommand {
-  if (isEditBatchCommand(command) || isBatchCommand(command) || isViewCommand(command) || isRoutingCommand(command) || isConnectCommand(command) || isPipeSizeCommand(command) || isFittingCommand(command) || isStretchCommand(command) || isOrganizationCommand(command) || isSiteCommand(command) || isPartModelCommand(command) || isLevelCommand(command) || isServiceLinkCommand(command) || isCatalogCommand(command) || isServiceBatchCommand(command) || isMountingPlaneCommand(command) || isFlexCommand(command) || isConnectIntoCommand(command) || isSheetSetCommand(command) || isDocumentStepCommand(command) || isSpatialCommand(command) || isSpaceCommand(command) || isBlockCommand(command) || isQuestionCommand(command) || isSubmittalCommand(command) || isGraphCommand(command) || isLifecycleCommand(command) || command.type === "record_finding_disposition" || isCeilingCommand(command) || isClassificationCommand(command) || isConstructionCommand(command) || isLoadPointCommand(command) || isSystemGraphicsCommand(command) || isProposeCommand(command) || !KERNEL_TYPES.has(command.type) || isArchitectureCommand(command) || isElementCommand(command)) return false;
+  if (isEditBatchCommand(command) || isBatchCommand(command) || isViewCommand(command) || isRoutingCommand(command) || isConnectCommand(command) || isTrimAlignCommand(command) || isPipeSizeCommand(command) || isFittingCommand(command) || isStretchCommand(command) || isOrganizationCommand(command) || isSiteCommand(command) || isPartModelCommand(command) || isLevelCommand(command) || isServiceLinkCommand(command) || isCatalogCommand(command) || isServiceBatchCommand(command) || isMountingPlaneCommand(command) || isFlexCommand(command) || isConnectIntoCommand(command) || isSheetSetCommand(command) || isDocumentStepCommand(command) || isSpatialCommand(command) || isSpaceCommand(command) || isBlockCommand(command) || isQuestionCommand(command) || isSubmittalCommand(command) || isGraphCommand(command) || isLifecycleCommand(command) || command.type === "record_finding_disposition" || isCeilingCommand(command) || isClassificationCommand(command) || isConstructionCommand(command) || isLoadPointCommand(command) || isSystemGraphicsCommand(command) || isProposeCommand(command) || !KERNEL_TYPES.has(command.type) || isArchitectureCommand(command) || isElementCommand(command)) return false;
   switch (command.type) {
     case "slide_branch":
     case "resize_run":
@@ -637,6 +639,7 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
   if (isViewCommand(command)) return withViewportWarnings(executeViewCommand(model, command));
   if (isRoutingCommand(command)) return guard(() => executeRoutingCommand(model, command));
   if (isConnectCommand(command)) return guard(() => executeConnectCommand(model, command, executeCommand));
+  if (isTrimAlignCommand(command)) return guard(() => executeTrimAlignCommand(model, command, executeCommand));
   if (isPipeSizeCommand(command)) return guard(() => executePipeSizeCommand(model, command, executeCommand));
   if (command.type === "drag_run") {
     // Along a piece and square to it at once is two drags; they save as one.

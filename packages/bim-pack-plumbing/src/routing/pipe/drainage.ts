@@ -1,5 +1,5 @@
 import type { BimElement, MepSystem, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef } from "@permitzip/bim-kernel";
-import { fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, minSlopeFor, serviceOf, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isVerticalLeg, nominalInOf, slopeInPerFt, turnOrientation } from "@permitzip/bim-kernel";
+import { resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, minSlopeFor, serviceOf, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isVerticalLeg, nominalInOf, slopeInPerFt, turnOrientation } from "@permitzip/bim-kernel";
 
 /**
  * Drainage rules: slope on horizontal drains, which fittings may change the
@@ -36,7 +36,7 @@ export function directionRuleOf(family: FittingFamily, design: PipeDesign | unde
 
 const SUGGEST: Readonly<Record<"turn" | "branch", Readonly<Record<FlowTurn, readonly string[]>>>> = {
   turn: { hv: ["dwv.quarter_bend_short_sweep", "dwv.quarter_bend_long_sweep"], vh: ["dwv.quarter_bend_long_sweep", "dwv.quarter_bend_short_sweep"], hh: ["dwv.quarter_bend_long_sweep"] },
-  branch: { hv: ["dwv.sanitary_tee", "dwv.combo_wye_eighth"], vh: ["dwv.combo_wye_eighth"], hh: ["dwv.combo_wye_eighth"] },
+  branch: { hv: ["dwv.sanitary_tee", "dwv.combo_wye_eighth"], vh: ["dwv.combo_wye_eighth", "dwv.wye"], hh: ["dwv.combo_wye_eighth", "dwv.wye"] },
 };
 
 /** Why `family` can't change the flow's direction this way at this size, or null. The reason names a fitting that can. */
@@ -110,6 +110,10 @@ export function drainageFittingIssue(elements: Elements, f: RunFitting): string 
     const host = elements[f.host.segmentId];
     const port = f.ports[0];
     if (host?.kind !== "run_segment" || !port) return null;
+    // A lateral stores the direction it was cut for, including angles within the fitting tolerance.
+    if (f.host.downstreamSign !== undefined && f.host.downstreamSign !== resolveSegmentFlowSign(elements, host)) {
+      return `The ${name} would direct flow upstream. Keep the current flow direction or reroute the lateral first.`;
+    }
     const turn = branchOrientation(segmentAxis(host), port.direction);
     const why = directionIssue(rf.family, turn, inches, design, "branch");
     if (why) return why;

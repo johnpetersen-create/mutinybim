@@ -168,6 +168,24 @@ describe("x14 kit helpers", () => {
     expect(b.start).toEqual(a.end);
   });
 
+  it("routes.branch preserves both face offsets and lateral angles on the branch endpoint", () => {
+    const { ctx, sent } = recorder(model());
+    routes.branch(ctx, {
+      level: "L1", domain: "duct", size: routes.round(units.in(8)), system: SUPPLY,
+      trunk: "duct-s1", face: "bottom", offset: units.in(-2), height: units.ft(9),
+      points: [{ x: units.ft(10), y: units.in(2) }, { x: units.ft(10), y: units.ft(8) }],
+    });
+    routes.branch(ctx, {
+      level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "pvc"), system: { id: "drain", kind: "sanitary" },
+      trunk: "drain-s1", angleDeg: 45,
+      points: [{ x: units.ft(10), y: units.ft(0) }, { x: units.ft(5), y: units.ft(5) }],
+    });
+    expect(sent[0]).toMatchObject({ from: { kind: "run_branch", segmentId: "duct-s1", face: "bottom", t: -50.8 } });
+    expect(sent[1]).toMatchObject({ from: { kind: "run_branch", segmentId: "drain-s1", angleDeg: 45 } });
+    expect(sent[0]).not.toHaveProperty("from.angleDeg");
+    expect(sent[1]).not.toHaveProperty("from.t");
+  });
+
   it("routes.branch never sends turnAtStart, even from a spread RouteSpec that carries it", () => {
     const { ctx, sent } = recorder(model());
     const spec = { level: "L1", domain: "duct" as const, size: routes.round(units.in(8)), system: SUPPLY, height: units.ft(9), turnAtStart: true, points: [{ x: units.ft(10), y: units.ft(0) }, { x: units.ft(10), y: units.ft(8) }] };

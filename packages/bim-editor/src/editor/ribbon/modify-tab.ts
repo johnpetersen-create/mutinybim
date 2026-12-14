@@ -107,7 +107,7 @@ function drawnReason(ctx: BuildingModelRibbonContext, op: ModifyOpName): string 
 
 /** Verbs that work on drawn items only today. */
 function notOnModelYet(op: ModifyOpName): string {
-  return `${MODIFY_LABEL[op]} works on drawn lines and notes today. Open a sheet, a detail view or a plan's drawing and select what to change. Parts and runs move, turn and split from here.`
+  return `${MODIFY_LABEL[op]} works on drawn lines and notes today. Open a sheet, a detail view or a plan's drawing and select what to change. Parts and runs move, turn, split, trim/extend and align from here.`
 }
 
 function draftOp(ctx: BuildingModelRibbonContext, op: ModifyOpName): RibbonCommand {
@@ -230,10 +230,53 @@ function measure(ctx: BuildingModelRibbonContext, reason: string | null): Ribbon
   }
 }
 
-/** Trim/Extend ▾: the face runs Trim/Extend to Corner; the arrow lists Single and Multiple. */
+/** Trim/Extend ▾: the face runs Trim/Extend to Corner (TR); the arrow lists Single and Multiple. */
 function trimExtend(ctx: BuildingModelRibbonContext): RibbonCommand {
-  const face = draftOp(ctx, 'trim_extend_corner')
-  return { ...face, id: 'draft-trim-extend', split: true, children: [face, draftOp(ctx, 'trim_extend_single'), draftOp(ctx, 'trim_extend_multiple')], testId: 'ribbon-draft-trim-extend' }
+  if (target(ctx) === 'drawn') {
+    const face = { ...draftOp(ctx, 'trim_extend_corner'), shortcut: TOOL_SHORTCUTS.trim_extend_corner }
+    return { ...face, id: 'draft-trim-extend', split: true, children: [face, draftOp(ctx, 'trim_extend_single'), draftOp(ctx, 'trim_extend_multiple')], testId: 'ribbon-draft-trim-extend' }
+  }
+  const corner: RibbonCommand = {
+    id: 'draft-trim_extend_corner',
+    label: MODIFY_LABEL.trim_extend_corner,
+    icon: MODIFY_ICON.trim_extend_corner,
+    description: 'Click two pipe or duct runs to trim or extend them to a clean corner elbow (TR)',
+    shortcut: TOOL_SHORTCUTS.trim_extend_corner,
+    keywords: ['modify', 'edit', 'trim', 'extend', 'corner', 'tr', 'join', 'elbow'],
+    disabledReason: modelReason(ctx),
+    pressed: ctx.tool === 'trim_extend_corner',
+    run: () => ctx.chooseTool(ctx.tool === 'trim_extend_corner' ? 'select' : 'trim_extend_corner'),
+    testId: 'ribbon-draft-trim_extend_corner',
+  }
+  const single: RibbonCommand = {
+    id: 'draft-trim_extend_single',
+    label: MODIFY_LABEL.trim_extend_single,
+    icon: MODIFY_ICON.trim_extend_single,
+    description: 'Click a boundary run, wall, or grid line, then a pipe or duct run to trim or extend to it',
+    keywords: ['modify', 'edit', 'trim', 'extend', 'single', 'boundary'],
+    disabledReason: modelReason(ctx),
+    pressed: ctx.tool === 'trim_extend_single',
+    run: () => ctx.chooseTool(ctx.tool === 'trim_extend_single' ? 'select' : 'trim_extend_single'),
+    testId: 'ribbon-draft-trim_extend_single',
+  }
+  return { ...corner, id: 'draft-trim-extend', split: true, children: [corner, single, draftOp(ctx, 'trim_extend_multiple')], testId: 'ribbon-draft-trim-extend' }
+}
+
+/** Align (AL): works on model runs/parts/walls (2-click reference → target) and on drawn items. */
+function align(ctx: BuildingModelRibbonContext): RibbonCommand {
+  if (target(ctx) === 'drawn') return { ...draftOp(ctx, 'align'), shortcut: TOOL_SHORTCUTS.align }
+  return {
+    id: 'draft-align',
+    label: MODIFY_LABEL.align,
+    icon: MODIFY_ICON.align,
+    description: 'Click a reference run, wall, grid, or part, then click an element to align its centerline (AL)',
+    shortcut: TOOL_SHORTCUTS.align,
+    keywords: ['modify', 'edit', 'align', 'al', 'centerline', 'line up'],
+    disabledReason: modelReason(ctx),
+    pressed: ctx.tool === 'align',
+    run: () => ctx.chooseTool(ctx.tool === 'align' ? 'select' : 'align'),
+    testId: 'ribbon-draft-align',
+  }
 }
 
 /** Pin ▾: Pin, and Unpin in the menu. */
@@ -269,7 +312,7 @@ export function modifyGroups(ctx: BuildingModelRibbonContext, modelToolReason: s
           label: 'More',
           icon: MoreHorizontal,
           description: ctx.clipboard ? 'Copy and paste parts, mirror by line, chamfer, scale, align, match type and arrays' : 'Mirror by line, chamfer, scale, align, match type and arrays',
-          children: [...clipboardCommands(ctx), draftOp(ctx, 'mirror_pick'), draftOp(ctx, 'chamfer'), draftOp(ctx, 'match_type'), draftOp(ctx, 'scale'), draftOp(ctx, 'align'), draftOp(ctx, 'array'), draftOp(ctx, 'polar_array')],
+          children: [...clipboardCommands(ctx), draftOp(ctx, 'mirror_pick'), draftOp(ctx, 'chamfer'), draftOp(ctx, 'match_type'), draftOp(ctx, 'scale'), align(ctx), draftOp(ctx, 'array'), draftOp(ctx, 'polar_array')],
           testId: 'ribbon-draft-modify-more',
         },
       ],

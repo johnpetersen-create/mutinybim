@@ -5,7 +5,6 @@ import { BookOpen, BookOpenCheck, Calculator, CalendarRange, FilePen, Files, Git
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { codesOfRecord, constructionStages, DOCUMENT_ZONE, elementsOfKind, GLOBAL_PARTITION, ORGANIZATION_ZONE, organizationOf, recordsOfKinds, stageMembersOf, type DisplayContext, type GroupVisibility, type ViewElement } from '@permitzip/bim-kernel'
-import type { LoadedReference } from '@permitzip/bim-viewer-3d'
 import { Badge } from '../ui/badge'
 import { Checkbox } from '../ui/checkbox'
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../ui/field'
@@ -14,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { Separator } from '../ui/separator'
 import { Alert, AlertDescription } from '../ui/alert'
 import { Button } from '../ui/button'
+import { Spinner } from '../ui/spinner'
 import { useLayoutPrefs } from './layout/LayoutPrefsProvider'
 import { LayoutSection } from './layout/LayoutSection'
 import { ResizableSideRail } from './layout/ResizableSideRail'
@@ -95,7 +95,9 @@ export interface SurfaceRailProps {
   readonly freeDisplay: DisplayContext
   readonly onFreeDisplay: (change: Parameters<ComponentProps<typeof ViewPhaseFields>['onChange']>[0]) => void
   readonly onEditFilters: () => void
-  readonly references: readonly (LoadedReference & { bytes: number })[]
+  readonly references: readonly { readonly id: string; readonly label: string; readonly discipline?: 'architecture' | 'mep'; readonly bytes?: number }[]
+  /** Linked-model ids currently downloading into the 3D viewer, for per-row inline loading indicators. */
+  readonly loadingReferenceIds?: ReadonlySet<string>
   readonly linkedDisplay: LinkedDisplay
   readonly unplaced: ReadonlyMap<string, UnplacedState>
   readonly linkOpen: LinkedModelsProps['linkOpen']
@@ -378,21 +380,31 @@ function DisplaySettings(props: SurfaceRailProps) {
           {/* The Linked models section manages the links; this set only shows or hides them when references exist. */}
           <FieldLegend variant="label">Linked models</FieldLegend>
           <FieldGroup className="gap-2">
-            {props.references.map((ref) => (
-              <Field key={ref.id} orientation="horizontal">
-                <Checkbox
-                  id={`bm-ref-${ref.id}`}
-                  checked={linkedDisplay.entry(ref.id).resolved.visible}
-                  onCheckedChange={(v) => linkedDisplay.setVisible(ref.id, ref.label, v === true)}
-                />
-                <FieldContent>
-                  <FieldLabel htmlFor={`bm-ref-${ref.id}`} className="font-normal">
-                    {ref.label}
-                  </FieldLabel>
-                  <UnplacedNote state={props.unplaced.get(ref.id)} />
-                </FieldContent>
-              </Field>
-            ))}
+            {props.references.map((ref) => {
+              const loading = props.loadingReferenceIds?.has(ref.id) ?? false
+              return (
+                <Field key={ref.id} orientation="horizontal">
+                  <Checkbox
+                    id={`bm-ref-${ref.id}`}
+                    checked={linkedDisplay.entry(ref.id).resolved.visible}
+                    onCheckedChange={(v) => linkedDisplay.setVisible(ref.id, ref.label, v === true)}
+                  />
+                  <FieldContent>
+                    <FieldLabel htmlFor={`bm-ref-${ref.id}`} className="flex items-center gap-1.5 font-normal">
+                      <span className="truncate">{ref.label}</span>
+                      {loading && (
+                        <Spinner
+                          className="size-3 shrink-0 text-muted-foreground"
+                          aria-label={`Loading ${ref.label}`}
+                          data-testid={`bm-ref-loading-${ref.id}`}
+                        />
+                      )}
+                    </FieldLabel>
+                    <UnplacedNote state={props.unplaced.get(ref.id)} />
+                  </FieldContent>
+                </Field>
+              )
+            })}
           </FieldGroup>
         </FieldSet>
       )}

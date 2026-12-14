@@ -96,8 +96,10 @@ import {
   type AutoTagCategory,
   type CadUnit,
   type Command,
+  type CategoryLineWeights,
   type CategoryOverrides,
   type CropBox3d,
+  type CutPattern,
   type DeliverableEvidence,
   type DeliverableMatrix,
   type DeliverableTemplate,
@@ -1095,6 +1097,12 @@ function planPolyMm(pts: readonly { readonly x: Measure; readonly y: Measure }[]
   return pts.map((p, i) => ({ x: mm(p.x, `${what}[${i}].x`), y: mm(p.y, `${what}[${i}].y`) }));
 }
 
+/** Options for detaching a bound view template from a view (`documents.detachViewTemplate` or `documents.applyViewTemplate(ctx, view, null, opts)`). */
+export interface DetachViewTemplateOptions {
+  /** When true, discard the bound template's locked settings and revert to the view's prior local values instead of baking them in. */
+  readonly reset?: boolean;
+}
+
 /** Spec for creating or updating a first-class reusable `view_template`. */
 export interface ViewTemplateSpec {
   readonly id?: string;
@@ -1115,6 +1123,10 @@ export interface ViewTemplateSpec {
   readonly showFloorUnderlay?: boolean;
   readonly detailLevel?: DetailLevel;
   readonly visualStyle?: VisualStyle;
+  readonly showHiddenLines?: boolean;
+  readonly hiddenLineCategories?: ViewProps["hiddenLineCategories"];
+  readonly cutPattern?: CutPattern;
+  readonly lineWeights?: Readonly<Partial<Record<ViewCategory, CategoryLineWeights>>>;
   readonly showLineCodes?: boolean;
   readonly offsetStackedRuns?: boolean;
   readonly stackedRunSpacingMm?: number;
@@ -1158,6 +1170,10 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.showFloorUnderlay !== undefined ? { showFloorUnderlay: spec.showFloorUnderlay } : {}),
     ...(spec.detailLevel !== undefined ? { detailLevel: spec.detailLevel } : {}),
     ...(spec.visualStyle !== undefined ? { visualStyle: spec.visualStyle } : {}),
+    ...(spec.showHiddenLines !== undefined ? { showHiddenLines: spec.showHiddenLines } : {}),
+    ...(spec.hiddenLineCategories !== undefined ? { hiddenLineCategories: [...spec.hiddenLineCategories] } : {}),
+    ...(spec.cutPattern !== undefined ? { cutPattern: spec.cutPattern } : {}),
+    ...(spec.lineWeights !== undefined ? { lineWeights: spec.lineWeights } : {}),
     ...(spec.showLineCodes !== undefined ? { showLineCodes: spec.showLineCodes } : {}),
     ...(spec.offsetStackedRuns !== undefined ? { offsetStackedRuns: spec.offsetStackedRuns } : {}),
     ...(spec.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: spec.stackedRunSpacingMm } : {}),
@@ -2339,15 +2355,42 @@ export const documents = {
     });
     return viewTemplateId;
   },
-  /** Binds a view template (by id or name) to one or many views, or passes `null` to detach. */
-  applyViewTemplate(ctx: ScriptContext, viewRef: string | readonly string[], templateRef: string | null): void {
+  /** Binds a view template (by id or name) to one or many views, or passes `null` to detach (preserving resolved template settings by default; pass `{ reset: true }` to discard them). */
+  applyViewTemplate(
+    ctx: ScriptContext,
+    viewRef: string | readonly string[],
+    templateRef: string | null,
+    opts?: DetachViewTemplateOptions,
+  ): void {
     const refs = typeof viewRef === "string" ? [viewRef] : [...viewRef];
     const resolved = onWorking(ctx, "documents.applyViewTemplate", (m) => ({
       viewIds: refs.map((r) => viewIn(m, r, "view").id),
       templateId: templateRef === null ? null : viewTemplateIn(m, templateRef).id,
     }));
     for (const viewId of resolved.viewIds) {
-      ctx.edit({ type: "set_view_properties", viewId, props: { viewTemplateId: resolved.templateId } });
+      ctx.edit({
+        type: "set_view_properties",
+        viewId,
+        props: { viewTemplateId: resolved.templateId },
+        ...(resolved.templateId === null && opts?.reset === true ? { resetTemplateProps: true } : {}),
+      });
+    }
+  },
+  /** Detaches any bound view template from one or many views. Preserves the view's resolved template settings by default; pass `{ reset: true }` to discard them and revert to prior local values. */
+  detachViewTemplate(
+    ctx: ScriptContext,
+    viewRef: string | readonly string[],
+    opts?: DetachViewTemplateOptions,
+  ): void {
+    const refs = typeof viewRef === "string" ? [viewRef] : [...viewRef];
+    const viewIds = onWorking(ctx, "documents.detachViewTemplate", (m) => refs.map((r) => viewIn(m, r, "view").id));
+    for (const viewId of viewIds) {
+      ctx.edit({
+        type: "set_view_properties",
+        viewId,
+        props: { viewTemplateId: null },
+        ...(opts?.reset === true ? { resetTemplateProps: true } : {}),
+      });
     }
   },
   /** Lists all active view templates in the model along with their locked groups and bound views. */

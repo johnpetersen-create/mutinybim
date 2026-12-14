@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { isReferencePlan, type Level, type SheetReference, type ViewBackgrounds, type ViewElement } from '@permitzip/bim-kernel'
 import { getDeviceBudgets } from '@permitzip/bim-viewer-3d/light'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
-import { backgroundCutFor, sheetReferenceOf, type ViewBackgroundCut } from '../../contracts/building-model/view-background-request'
+import { backgroundCutFor, sheetReferenceOf, type BackgroundCutContext, type ViewBackgroundCut } from '../../contracts/building-model/view-background-request'
 
 /**
  * Linked-model backgrounds for the drawing views on screen: each plan's cut of
@@ -164,11 +164,18 @@ export function useViewBackgroundsFrom(
   projectId: string,
   views: readonly ViewElement[],
   levels: readonly Level[] = NO_LEVELS,
+  context?: BackgroundCutContext,
 ): { backgrounds: ViewBackgrounds; states: Readonly<Record<string, BackgroundState>> } {
-  const keyed = useMemo(() => views.flatMap((v) => {
-    const req = backgroundCutFor(v, levels)
-    return req ? [{ viewId: v.id, req, key: JSON.stringify(req) }] : []
-  }), [views, levels])
+  const elements = context?.elements
+  const projectReferenceIds = context?.projectReferenceIds
+  const keyed = useMemo(
+    () =>
+      views.flatMap((v) => {
+        const req = backgroundCutFor(v, levels, [], elements || projectReferenceIds ? { elements, projectReferenceIds } : undefined)
+        return req ? [{ viewId: v.id, req, key: JSON.stringify(req) }] : []
+      }),
+    [views, levels, elements, projectReferenceIds],
+  )
   const [slots, setSlots] = useState<Readonly<Record<string, Slot>>>(() => {
     const held: Record<string, Slot> = {}
     for (const { key } of keyed) {
@@ -181,7 +188,11 @@ export function useViewBackgroundsFrom(
   const shown = useRef(new Map<string, string>())
 
   useEffect(() => {
-    // Prune stale cut slots from previously visited views so React state doesn't retain evicted backgrounds forever.
+    // Prune stale cut slots from previously visited views (or views where all linked models were hidden) so React state doesn't retain evicted backgrounds forever.
+    const activeViewIds = new Set<string>(keyed.map((entry) => entry.viewId))
+    for (const viewId of [...shown.current.keys()]) {
+      if (!activeViewIds.has(viewId)) shown.current.delete(viewId)
+    }
     const activeKeys = new Set<string>()
     for (const { viewId, key } of keyed) {
       activeKeys.add(key)
@@ -268,15 +279,25 @@ const warming = new Set<string>()
  * a time, starting when the browser is idle: opening a sheet then draws its
  * plans from this tab instead of waiting on the server. Never blocks the view.
  */
-export function useWarmViewBackgroundsFrom(port: ViewBackgroundsPort, projectId: string, views: readonly ViewElement[], enabled = true, levels: readonly Level[] = NO_LEVELS): void {
+export function useWarmViewBackgroundsFrom(
+  port: ViewBackgroundsPort,
+  projectId: string,
+  views: readonly ViewElement[],
+  enabled = true,
+  levels: readonly Level[] = NO_LEVELS,
+  context?: BackgroundCutContext,
+): void {
   const warmMax = getDeviceBudgets().viewBackgroundWarmMax
+  const elements = context?.elements
+  const projectReferenceIds = context?.projectReferenceIds
   const pending = useMemo(() => {
     if (warmMax <= 0) return []
+    const cutContext = elements || projectReferenceIds ? { elements, projectReferenceIds } : undefined
     const seen = new Set<string>()
     const out: { readonly req: ViewBackgroundCut; readonly key: string }[] = []
     for (const v of views) {
       if (out.length >= warmMax) break
-      const req = backgroundCutFor(v, levels)
+      const req = backgroundCutFor(v, levels, [], cutContext)
       if (!req) continue
       const key = JSON.stringify(req)
       if (seen.has(key)) continue
@@ -284,7 +305,7 @@ export function useWarmViewBackgroundsFrom(port: ViewBackgroundsPort, projectId:
       out.push({ req, key })
     }
     return out
-  }, [views, levels, warmMax])
+  }, [views, levels, warmMax, elements, projectReferenceIds])
 
   useEffect(() => {
     if (!port || !enabled || pending.length === 0) return

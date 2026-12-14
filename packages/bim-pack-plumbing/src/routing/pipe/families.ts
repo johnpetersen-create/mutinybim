@@ -393,8 +393,14 @@ export function pipeFamilyFit(family: FittingFamily, f: FittingFitContext): stri
     if (info.sizesIn?.min !== undefined && inches < info.sizesIn.min - 1e-6) return `${family.name} is made ${info.sizesIn.min}" and larger; this is ${inches}"`;
     if (info.sizesIn?.max !== undefined && inches > info.sizesIn.max + 1e-6) return `${family.name} is made up to ${info.sizesIn.max}"; this is ${inches}"`;
   }
-  if ((f.fittingType === "tee" || f.fittingType === "wye") && info.branch && Math.abs(info.branch.angleDeg - 90) > 1) {
-    return `A ${family.name.toLowerCase()} takes its branch at ${info.branch.angleDeg}°; this branch leaves square to the run, so use a combination wye & 1/8 bend`;
+  if ((f.fittingType === "tee" || f.fittingType === "wye") && info.branch) {
+    const branchAngle = f.angleDeg ?? 90;
+    if (Math.abs(info.branch.angleDeg - branchAngle) > 1) {
+      if (Math.abs(branchAngle - 90) <= 1) {
+        return `A ${family.name.toLowerCase()} takes its branch at ${info.branch.angleDeg}°; this branch leaves square to the run, so use a combination wye & 1/8 bend`;
+      }
+      return `A ${family.name.toLowerCase()} takes its branch at ${info.branch.angleDeg}°; this branch leaves at ${Math.round(branchAngle)}°, so use a wye (${Math.round(branchAngle)}°)`;
+    }
   }
   return null;
 }

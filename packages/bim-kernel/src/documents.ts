@@ -265,7 +265,7 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`
- * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`
+ * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
  * - `annotations`: `hideDeviceMarks`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
@@ -280,6 +280,17 @@ export const VIEW_TEMPLATE_LOCK_KEYS = [
   "pack_props",
 ] as const;
 export type ViewTemplateLockKey = (typeof VIEW_TEMPLATE_LOCK_KEYS)[number];
+
+/** Canonical mapping from every `ViewTemplateLockKey` to the kernel `ViewProps` keys it owns (add-on `pack_props` own all keys outside `KNOWN_VIEW_TEMPLATE_KERNEL_KEYS`). */
+export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey, readonly (keyof ViewProps)[]>> = {
+  view_range: ["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"],
+  category_overrides: ["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"],
+  detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern"],
+  visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere"],
+  discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
+  annotations: ["hideDeviceMarks", "showClearanceLabels"],
+  pack_props: [],
+};
 
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
@@ -310,7 +321,11 @@ export interface ResolvedViewProps {
   readonly lockedGroups: ReadonlySet<ViewTemplateLockKey>;
 }
 
-const KNOWN_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
+/** All kernel-owned `ViewProps` keys (templateable and view-instance-only); any other key is treated as add-on `pack_props`. */
+export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
+  "viewTemplateId",
+  "level",
+  "levelElevationMm",
   "scale",
   "cutHeightMm",
   "viewDepthMm",
@@ -344,6 +359,11 @@ const KNOWN_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "lineWeights",
   "categoryOverrides",
   "cutPattern",
+  "section",
+  "profile",
+  "cropView",
+  "cropPolygon",
+  "showCropBox",
   "annotationCrop",
   "annotationCropOffsetMm",
   "phaseId",
@@ -352,12 +372,32 @@ const KNOWN_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "orientation",
   "workingAngleDeg",
   "projection",
-  "viewTemplateId",
+  "schedule",
+  "formSchedule",
+  "scheduleV2",
+  "diagram",
   "linkedElementIds",
   "linkedSystemIds",
   "lastReviewedRevision",
+  "camera3d",
+  "cropBox3d",
   "atmosphere",
+  "workingFor",
 ]);
+
+function isPlainTemplateRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function cloneTemplateValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => cloneTemplateValue(item)) as unknown as T;
+  if (isPlainTemplateRecord(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = cloneTemplateValue(v);
+    return out as unknown as T;
+  }
+  return value;
+}
 
 /**
  * Resolve a view's effective `ViewProps` by applying its bound `view_template` (if any).
@@ -376,50 +416,31 @@ export function resolveViewProps(
   const locked = new Set<ViewTemplateLockKey>(tpl.locks);
   const next: Record<string, unknown> = { ...base };
   const tp = tpl.props as Readonly<Record<string, unknown>>;
-  const copyIfDefined = (keys: readonly string[]) => {
+  const copyIfDefined = (keys: readonly (keyof ViewProps)[]) => {
     for (const k of keys) {
       if (tp[k] !== undefined) next[k] = tp[k];
     }
   };
   if (locked.has("view_range")) {
     // Replace the entire view-range tuple cleanly so stale view-level overrides don't leak past a template.
-    delete next.cutHeightMm;
-    delete next.viewTopMm;
-    delete next.viewTopRef;
-    delete next.viewBottomMm;
-    delete next.viewDepthMm;
-    delete next.showFloorUnderlay;
-    copyIfDefined(["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"]);
+    for (const k of VIEW_TEMPLATE_LOCK_GROUP_KEYS.view_range) delete next[k];
+    copyIfDefined(VIEW_TEMPLATE_LOCK_GROUP_KEYS.view_range);
   }
-  if (locked.has("category_overrides")) {
-    copyIfDefined(["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"]);
-  }
-  if (locked.has("detail_level")) {
-    copyIfDefined(["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern"]);
-  }
-  if (locked.has("visual_style")) {
-    copyIfDefined(["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere"]);
-  }
-  if (locked.has("discipline")) {
-    copyIfDefined(["discipline", "browserGroup", "showReferenceDisciplines"]);
-  }
-  if (locked.has("annotations")) {
-    copyIfDefined(["hideDeviceMarks", "showClearanceLabels"]);
+  for (const group of VIEW_TEMPLATE_LOCK_KEYS) {
+    if (group === "view_range" || group === "pack_props" || !locked.has(group)) continue;
+    copyIfDefined(VIEW_TEMPLATE_LOCK_GROUP_KEYS[group]);
   }
   if (locked.has("pack_props")) {
     for (const [k, v] of Object.entries(tp)) {
-      if (!KNOWN_TEMPLATE_KERNEL_KEYS.has(k) && v !== undefined) {
+      if (!KNOWN_VIEW_TEMPLATE_KERNEL_KEYS.has(k) && v !== undefined) {
         const cur = next[k];
-        if (
-          typeof cur === "object" &&
-          cur !== null &&
-          !Array.isArray(cur) &&
-          typeof v === "object" &&
-          v !== null &&
-          !Array.isArray(v)
-        ) {
-          // Template keys override the view's style settings while preserving view-local drafting state (e.g. per-wire hints).
-          next[k] = { ...(cur as Record<string, unknown>), ...(v as Record<string, unknown>) };
+        if (isPlainTemplateRecord(cur) && isPlainTemplateRecord(v)) {
+          // Template keys override the view's style settings while preserving view-local drafting hints.
+          const { hints: _tplHints, ...tplRest } = v;
+          next[k] = { ...cur, ...tplRest };
+        } else if (isPlainTemplateRecord(v)) {
+          const { hints: _tplHints, ...tplRest } = v;
+          if (Object.keys(tplRest).length > 0) next[k] = tplRest;
         } else {
           next[k] = v;
         }
@@ -427,6 +448,83 @@ export function resolveViewProps(
     }
   }
   return { props: next as ViewProps, template: tpl, lockedGroups: locked };
+}
+
+/**
+ * Extract reusable template properties from a view's resolved props for the chosen lock groups.
+ * Excludes view-instance-only fields and strips per-view drafting `hints` inside add-on `pack_props`.
+ */
+export function extractTemplateProps(
+  resolvedProps: ViewProps,
+  locks: readonly ViewTemplateLockKey[],
+): ViewTemplateProps {
+  const lockSet = new Set<ViewTemplateLockKey>(locks);
+  const raw = resolvedProps as Readonly<Record<string, unknown>>;
+  const out: Record<string, unknown> = {};
+
+  for (const group of VIEW_TEMPLATE_LOCK_KEYS) {
+    if (group === "pack_props" || !lockSet.has(group)) continue;
+    for (const key of VIEW_TEMPLATE_LOCK_GROUP_KEYS[group]) {
+      const value = raw[key];
+      if (value !== undefined) out[key] = cloneTemplateValue(value);
+    }
+  }
+
+  if (lockSet.has("pack_props")) {
+    for (const [key, value] of Object.entries(raw)) {
+      if (KNOWN_VIEW_TEMPLATE_KERNEL_KEYS.has(key) || value === undefined) continue;
+      if (isPlainTemplateRecord(value)) {
+        const cleaned: Record<string, unknown> = {};
+        for (const [subKey, subVal] of Object.entries(value)) {
+          if (subKey === "hints" || subVal === undefined) continue;
+          cleaned[subKey] = cloneTemplateValue(subVal);
+        }
+        if (Object.keys(cleaned).length > 0) out[key] = cleaned;
+      } else {
+        out[key] = cloneTemplateValue(value);
+      }
+    }
+  }
+
+  return out as ViewTemplateProps;
+}
+
+/**
+ * Bake a view's resolved template properties directly into its own `ViewProps` and omit `viewTemplateId`.
+ * Filters baked keys to those legal for `view.viewType` and merges add-on `pack_props` without overwriting
+ * view-local `hints`. When no live template is bound, returns `view.props` with `viewTemplateId` omitted.
+ */
+export function bakeResolvedTemplateProps(
+  elements: Readonly<Record<string, BimElement>>,
+  view: Pick<ViewElement, "viewType" | "props">,
+): ViewProps {
+  const base: ViewProps = view.props ?? {};
+  const resolved = resolveViewProps(elements, view);
+  if (!resolved.template) {
+    const { viewTemplateId: _dropped, ...rest } = base;
+    return cloneTemplateValue(rest);
+  }
+  const { viewTemplateId: _dropped, ...merged } = resolved.props;
+  const out = cloneTemplateValue(merged) as Record<string, unknown>;
+  const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
+  if (view.viewType !== "ceiling_plan") {
+    delete out.showFloorUnderlay;
+  }
+  if (!isPlan) {
+    delete out.cutHeightMm;
+    delete out.viewTopMm;
+    delete out.viewTopRef;
+    delete out.viewBottomMm;
+    delete out.viewDepthMm;
+  }
+  if (view.viewType !== "three_d") {
+    delete out.atmosphere;
+  }
+  if ((view.viewType === "schedule" || Boolean(base.diagram)) && out.scale !== undefined && out.scale !== 1) {
+    if (base.scale !== undefined) out.scale = base.scale;
+    else delete out.scale;
+  }
+  return out as ViewProps;
 }
 
 /** Return a copy of `view` with its `props` resolved through any bound `view_template` (returns `view` untouched when unbound). */

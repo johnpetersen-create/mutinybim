@@ -9,9 +9,11 @@ import {
   referenceSurfaceOf,
   resolveCanvasDisplay,
   resolveReferenceDisplay,
+  resolveViewProps,
   withCategoryDisplay,
   withReferenceDisplay,
   workingViewOf,
+  type BimElement,
   type LineWeight,
   type LinkedModelDiscipline,
   type ReferenceCategoryDisplay,
@@ -65,18 +67,24 @@ interface Args {
   /** The view open in the canvas or as a drawing (null: the free model). */
   readonly openView: ViewElement | null
   readonly views: readonly ViewElement[]
+  /** Optional model elements so bound view templates resolve cleanly via `resolveViewProps`. */
+  readonly elements?: Readonly<Record<string, BimElement>>
   readonly userId: string
   readonly userName: string
   readonly canEdit: boolean
   readonly blockedReason: string
   readonly submit: SubmitCommand
   readonly notify: (message: string, kind?: 'info' | 'error') => void
-  /** The whole model's bounds for a new working view's crop box (it starts with crop off). */
-  readonly extent: () => Promise<Aabb3 | undefined>
+  /** Optional synchronous cached bounds for a new working view's crop box (starts with crop off); never awaits the Fragments worker. */
+  readonly cachedExtent?: () => Aabb3 | undefined
+  /** @deprecated Never awaited on toggle (stalls the Fragments worker). Kept optional for caller compatibility. */
+  readonly extent?: () => Promise<Aabb3 | undefined>
+  /** Notified immediately on visibility toggles and view changes so in-flight loads abort on uncheck and lazy-start on check. */
+  readonly onVisibilityChange?: (visibleIds: ReadonlySet<string>) => void
 }
 
 export function useLinkedDisplay(args: Args): LinkedDisplay {
-  const { viewer, references, openView, views, userId, userName, canEdit, blockedReason, submit, notify, extent } = args
+  const { viewer, references, openView, views, elements, userId, userName, canEdit, blockedReason, submit, notify, cachedExtent, onVisibilityChange } = args
   const working = useMemo(() => workingViewOf(views, userId), [views, userId])
   const target = openView ?? working
   const targetKey = openView ? `view:${openView.id}` : 'free'
@@ -84,20 +92,72 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
   const targetLabel = openView ? (openView.props?.workingFor ? 'your 3D view' : 'this view') : 'your 3D view'
   /** Changes kept in this tab only (no edit access), per what is open. */
   const [local, setLocal] = useState<Readonly<Record<string, ReferenceDisplay>>>({})
+  /** Optimistic checkbox flips so toggling a linked model updates on the click frame before model round-trip. */
+  const [pendingVisible, setPendingVisible] = useState<Readonly<Record<string, boolean>>>({})
+
+  const effectiveTargetRefs = useMemo(
+    () => (target ? (elements ? resolveViewProps(elements, target).props.references : target.props?.references) : undefined),
+    [elements, target],
+  )
 
   const discipline = useCallback((id: string): LinkedModelDiscipline => references.find((r) => r.id === id)?.discipline ?? 'architecture', [references])
 
-  const stored = useCallback(
-    (id: string): ReferenceDisplay | undefined => local[`${targetKey}:${id}`] ?? target?.props?.references?.[id],
-    [local, targetKey, target],
+  const rawStored = useCallback(
+    (id: string): ReferenceDisplay | undefined => local[`${targetKey}:${id}`] ?? effectiveTargetRefs?.[id],
+    [local, targetKey, effectiveTargetRefs],
   )
+
+  const stored = useCallback(
+    (id: string): ReferenceDisplay | undefined => {
+      const base = rawStored(id)
+      const pending = pendingVisible[`${targetKey}:${id}`]
+      if (pending === undefined) return base
+      return { ...(base ?? referencePresetDisplay('halftone')), visible: pending }
+    },
+    [rawStored, pendingVisible, targetKey],
+  )
+
+  // Clear optimistic pending overrides once resolved model state matches (or when switching views).
+  useEffect(() => {
+    setPendingVisible((prev) => {
+      const entries = Object.entries(prev)
+      if (entries.length === 0) return prev
+      const prefix = `${targetKey}:`
+      let changed = false
+      const next: Record<string, boolean> = {}
+      for (const [key, desired] of entries) {
+        if (!key.startsWith(prefix)) {
+          changed = true
+          continue
+        }
+        const id = key.slice(prefix.length)
+        const resolved = resolveReferenceDisplay(rawStored(id), surface, discipline(id)).visible
+        if (resolved === desired) {
+          changed = true
+        } else {
+          next[key] = desired
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [targetKey, rawStored, surface, discipline])
 
   // The canvas follows the view's display, resolved for the canvas (a drawing view's display applies when its live model is in the canvas).
   const tones = useMemo(() => references.map((r) => ({ id: r.id, tone: referenceTone(resolveCanvasDisplay(stored(r.id), surface, discipline(r.id))) })), [references, stored, surface, discipline])
   const notifyRef = useRef(notify)
+  const onVisibilityChangeRef = useRef(onVisibilityChange)
   useEffect(() => {
     notifyRef.current = notify
+    onVisibilityChangeRef.current = onVisibilityChange
   })
+  useEffect(() => {
+    if (references.length === 0) return
+    const visibleIds = new Set<string>()
+    for (const { id, tone } of tones) {
+      if (tone.visible) visibleIds.add(id)
+    }
+    onVisibilityChangeRef.current?.(visibleIds)
+  }, [references.length, tones])
   useEffect(() => {
     if (!viewer) return
     for (const { id, tone } of tones) {
@@ -108,42 +168,104 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
     }
   }, [viewer, tones])
 
+  const emitVisibleWithOverride = useCallback(
+    (overrideId?: string, overrideVisible?: boolean) => {
+      if (!onVisibilityChangeRef.current || references.length === 0) return
+      const visibleIds = new Set<string>()
+      for (const r of references) {
+        const vis =
+          r.id === overrideId && overrideVisible !== undefined
+            ? overrideVisible
+            : resolveCanvasDisplay(stored(r.id), surface, discipline(r.id)).visible
+        if (vis) visibleIds.add(r.id)
+      }
+      onVisibilityChangeRef.current(visibleIds)
+    },
+    [references, stored, surface, discipline],
+  )
+
+  const clearPending = useCallback((key: string) => {
+    setPendingVisible((prev) => {
+      if (!(key in prev)) return prev
+      const copy = { ...prev }
+      delete copy[key]
+      return copy
+    })
+  }, [])
+
   const save = useCallback(
     (id: string, next: ReferenceDisplay, label: string) => {
+      const key = `${targetKey}:${id}`
+      const nextVis = next.visible
+      if (nextVis !== undefined) {
+        emitVisibleWithOverride(id, nextVis)
+      }
       if (!canEdit) {
-        setLocal((prev) => ({ ...prev, [`${targetKey}:${id}`]: next }))
+        clearPending(key)
+        setLocal((prev) => ({ ...prev, [key]: next }))
         notify(`Showing it this way in this tab only. ${blockedReason}`, 'info')
         return
       }
+      const currentResolvedVis = resolveReferenceDisplay(rawStored(id), surface, discipline(id)).visible
+      const hasOptimisticVis = nextVis !== undefined && nextVis !== currentResolvedVis
+      if (hasOptimisticVis) {
+        setPendingVisible((prev) => (prev[key] === nextVis ? prev : { ...prev, [key]: nextVis }))
+      }
       if (target) {
-        const refusal = submit({ type: 'set_view_properties', viewId: target.id, props: { references: withReferenceDisplay(target.props?.references, id, next) } }, label)
-        if (refusal) notify(refusal, 'error')
+        const refusal = submit({ type: 'set_view_properties', viewId: target.id, props: { references: withReferenceDisplay(effectiveTargetRefs, id, next) } }, label)
+        if (refusal) {
+          if (hasOptimisticVis) {
+            clearPending(key)
+            emitVisibleWithOverride(id, currentResolvedVis)
+          }
+          notify(refusal, 'error')
+        }
         return
       }
-      void (async () => {
-        const camera = viewer?.camera3dState() ?? undefined
-        const box = await extent()
-        const refusal = submit(
-          {
-            type: 'create_3d_view',
-            viewId: newId('view'),
-            name: workingViewName(userName, views),
-            workingFor: userId,
-            ...(camera ? { camera } : {}),
-            ...(box ? { extent: box } : {}),
-            cropView: false,
-            showCropBox: false,
-            references: { [id]: next },
-          },
-          label,
-        )
-        if (refusal) notify(refusal, 'error')
-      })().catch((err: unknown) => {
-        console.error('[useLinkedDisplay] making your working 3D view failed', err)
-        notify("Your 3D view couldn't be made, so the linked model's display wasn't saved.", 'error')
-      })
+      // Create the working 3D view synchronously without awaiting `viewer.sceneExtentMm()` (which stalls on the Fragments worker).
+      const camera = viewer?.camera3dState() ?? undefined
+      const box = cachedExtent?.()
+      const refusal = submit(
+        {
+          type: 'create_3d_view',
+          viewId: newId('view'),
+          name: workingViewName(userName, views),
+          workingFor: userId,
+          ...(camera ? { camera } : {}),
+          ...(box ? { extent: box } : {}),
+          cropView: false,
+          showCropBox: false,
+          references: { [id]: next },
+        },
+        label,
+      )
+      if (refusal) {
+        if (hasOptimisticVis) {
+          clearPending(key)
+          emitVisibleWithOverride(id, currentResolvedVis)
+        }
+        notify(refusal, 'error')
+      }
     },
-    [canEdit, targetKey, notify, blockedReason, target, submit, viewer, extent, userName, views, userId],
+    [
+      canEdit,
+      targetKey,
+      emitVisibleWithOverride,
+      clearPending,
+      notify,
+      blockedReason,
+      rawStored,
+      surface,
+      discipline,
+      target,
+      effectiveTargetRefs,
+      submit,
+      viewer,
+      cachedExtent,
+      userName,
+      views,
+      userId,
+    ],
   )
 
   return useMemo(() => makeLinkedDisplay({ targetLabel, surface, stored, discipline, save }), [targetLabel, surface, stored, discipline, save])

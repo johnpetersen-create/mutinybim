@@ -5,7 +5,7 @@ import { round, roundVec } from "./geometry";
 import { TrackedReader, requireKind } from "./model";
 import { draftElements, elementsOfKind } from "./store";
 import type { Command } from "./commands";
-import { Chain } from "./routing/connect-commands";
+import { Chain } from "./routing/command-chain";
 import { asElementId, type ElementId, type ModelElementBase, type ModelState, type Vec2 } from "./types";
 
 /**
