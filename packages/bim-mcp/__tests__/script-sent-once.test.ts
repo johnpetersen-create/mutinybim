@@ -263,6 +263,11 @@ describe("script-sent-once", () => {
       if (row === name) expect(title.toLowerCase()).toBe(name.split("-").join(" "));
       else expect(row).toBe(`${name}: ${title}`);
     }
+    // Both examples arrived independently. Each must remain discoverable after compacting topic hints.
+    for (const name of ["linked-wall-receptacle", "opening-effective-sill"]) {
+      const full = await c.call("bim_script_reference", { example: name });
+      expect(full).toMatchObject({ example: name, source: expect.stringContaining("defineScript") });
+    }
     const featured = KIT_EXAMPLES.find((x) => x.name === "rooftop-unit");
     if (!featured) throw new Error("Missing named sample.");
     const fullExample = await c.call("bim_script_reference", { example: featured.name });

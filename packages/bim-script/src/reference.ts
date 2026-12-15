@@ -361,12 +361,16 @@ export function scriptAddOnReads(): readonly ScriptReadEntry[] {
   }).sort((a, b) => codePointOrder(a.name, b.name));
 }
 
-/** One opt-in read's topic; the optional Showcase read (`<addOn>.showcase_commands`) comes with its worked script, examples/opt-in/showcase.ts. */
+/**
+ * One opt-in read's topic, with its worked script where the kit has one: examples/opt-in/<the read id with its dots and
+ * underscores as dashes>.ts, or for an add-on's Showcase read (`<addOn>.showcase_commands`) the shared showcase.ts.
+ */
 export function scriptAddOnReadTopic(name: string) {
   const key = name.trim().toLowerCase();
   const read = scriptAddOnReads().find((r) => r.name.toLowerCase() === key);
-  const example = read && read.name === `${read.addOn}.showcase_commands` ? OPT_IN_EXAMPLE_SOURCES["showcase"] : undefined;
-  return read && example ? { ...read, example } : read;
+  if (!read) return read;
+  const example = OPT_IN_EXAMPLE_SOURCES[read.name.replace(/[._]/g, "-")] ?? (read.name === `${read.addOn}.showcase_commands` ? OPT_IN_EXAMPLE_SOURCES["showcase"] : undefined);
+  return example ? { ...read, example } : read;
 }
 
 /** A JSON Schema as a TypeScript type. `$ref` (recursive shapes) read as unknown. */
@@ -1814,7 +1818,7 @@ export interface GhostPlacement { readonly key: string; readonly roomId: string;
 export interface ProposerRequest { readonly typeId: string; readonly roomIds: readonly string[]; readonly options?: Readonly<Record<string, unknown>> }
 export interface ProposerAnswer { readonly ghosts: readonly GhostPlacement[]; readonly summary: string; readonly passes: boolean; readonly notes: readonly string[] }
 /** A schedule column beyond a plain field path: a formula, an aggregate over a relationship, a part parameter. */
-export interface ScheduleColumn { readonly id: string; readonly kind: "field" | "parameter" | "formula" | "aggregate"; readonly path?: string; readonly expression?: string; readonly fn?: string; readonly relationship?: string; readonly heading?: string; readonly total?: boolean }
+export interface ScheduleColumn { readonly id: string; readonly kind: "field" | "parameter" | "formula" | "aggregate"; readonly path?: string; readonly expression?: string; readonly unit?: string; readonly fn?: string; readonly relationship?: string; readonly heading?: string; readonly total?: boolean }
 export interface ScheduleFilter { readonly path: string; readonly op: "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent"; readonly value?: string }
 /** One schedule row: cells by column id (SI by default, or display-unit numbers when units: "display"), and display formatted strings in the schedule's display units. */
 export interface ScheduleRow { readonly key: string; readonly element: string; readonly elements?: readonly string[]; readonly cells: Readonly<Record<string, number | string | boolean | null>>; readonly display: Readonly<Record<string, string>> }
@@ -1940,8 +1944,10 @@ export type GroupAssignmentReview =
   | { readonly ok: false; readonly message: string };
 export interface StarterType { readonly id: string; readonly definition: PartTypeDefinition }
 export interface RegisteredSystemKind { readonly id: string; readonly label: string; readonly domain: string; readonly discipline: string; readonly lineCode: string | null }
+/** A linked reference-model element involved in a coordination finding (read-only). */
+export interface LinkedRef { readonly modelId: string; readonly globalId: string; readonly name: string; readonly ifcClass: string }
 /** A coordination finding: the rule, the elements, where, and what to do. */
-export interface Finding { readonly id: string; readonly rule: string; readonly severity: string; readonly elementIds: readonly string[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number }; readonly message: string }
+export interface Finding { readonly id: string; readonly rule: string; readonly severity: string; readonly elementIds: readonly string[]; readonly linked?: readonly LinkedRef[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number }; readonly message: string }
 export interface BimElement { readonly id: string; readonly kind: string; readonly [field: string]: unknown }
 export interface Level extends BimElement { readonly kind: "level"; readonly name: string; readonly elevationMm: number; readonly buildingStory?: boolean }
 export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean }
@@ -2003,6 +2009,7 @@ export interface LinkedModelElement {
   readonly hull?: readonly number[];
 }
 export interface LinkedWallSnap {
+  readonly host: { readonly kind: "linked_wall_face"; readonly linkedModelId: string; readonly globalId: string; readonly start: { x: number; y: number }; readonly end: { x: number; y: number }; readonly wallAxis?: { start: { x: number; y: number }; end: { x: number; y: number } }; readonly stationMm: number; readonly side: 1 | -1; readonly faceOffsetMm?: number };
   readonly wall: LinkedWallSegment;
   readonly pointOnFace: { readonly x: number; readonly y: number };
   readonly normal: { readonly x: number; readonly y: number };
@@ -2011,11 +2018,11 @@ export interface LinkedWallSnap {
   readonly stationMm: number;
   readonly side: 1 | -1;
 }
-export interface LinkedWallsFilter { readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly modelId?: string }
+export interface LinkedWallsFilter { readonly cutZMm?: number; readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly modelId?: string }
 export interface LinkedOpeningsFilter { readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly kind?: LinkedOpeningKind; readonly modelId?: string }
 export interface LinkedSpacesFilter { readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly modelId?: string }
 export interface LinkedElementsFilter { readonly ifcClass?: string; readonly kind?: string; readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly modelId?: string }
-export interface LinkedWallSnapScriptOptions { readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly maxDistanceMm?: number; readonly preferRoomSidePoint?: { readonly x: number; readonly y: number }; readonly modelId?: string }
+export interface LinkedWallSnapScriptOptions { readonly cutZMm?: number; readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly maxDistanceMm?: number; readonly preferRoomSidePoint?: { readonly x: number; readonly y: number }; readonly modelId?: string }
 export interface SliceReader {
   get(id: string): BimElement;
   find(id: string): BimElement | undefined;
@@ -2061,6 +2068,18 @@ export interface RouteSpec {
   riseStyle?: "vertical" | "45" | "60" | "22.5"; turnAtStart?: boolean; capEnd?: boolean; zone?: string; fittings?: Extract<EditCommand, { type: "route_run" }>["fittings"]; slope?: Slope; flow?: "with_points" | "against_points"; pumped?: boolean; id?: string;
 }
 export interface RouteHandle { readonly prefix: string; segment(n: number): string }
+export interface TrimExtendRunsOptions {
+  readonly mode: "corner" | "single" | "multiple";
+  readonly primaryId: string;
+  readonly targetIds: readonly string[];
+  readonly keepSide?: "auto" | "start" | "end";
+  readonly id?: string;
+}
+export interface AlignElementsOptions {
+  readonly referenceId: string;
+  readonly elementIds: readonly string[];
+  readonly axis?: "center" | "x" | "y" | "elevation";
+}
 export type TopSurface = "structure above" | "ceiling" | "roof";
 export type WallTop = { level: string; offset?: Measure } | TopSurface | { to: TopSurface; elementId?: string; offset?: Measure };
 export type WallBase = { offset: Measure } | "slab below" | { to: "slab below"; offset?: Measure };
@@ -2107,7 +2126,7 @@ export type WindowPartitioning = "SINGLE_PANEL" | "DOUBLE_PANEL_VERTICAL" | "DOU
 export interface FloorOpeningSpec { floor: string; center: PlanPoint; diameter?: Measure; width?: Measure; depth?: Measure }
 export interface OpeningSpec { wall: string; along: Measure; width?: Measure; height?: Measure; sill?: Measure; side?: 1 | -1; typeId?: string; mark?: string; material?: string; frameDepth?: Measure; external?: boolean; values?: Record<string, string | number | boolean>; id?: string }
 export interface WallOpeningSpec extends OpeningSpec { diameter?: Measure }
-export interface DoorSpec extends OpeningSpec { operation?: DoorOperation; hinge?: "left" | "right"; swing?: DoorSwing; handing?: DoorHanding; fireRating?: string }
+export interface DoorSpec extends OpeningSpec { operation?: DoorOperation; hinge?: "left" | "right"; swing?: DoorSwing; handing?: DoorHanding; fireRating?: string; glazedLeaf?: boolean }
 export interface WindowSpec extends OpeningSpec { partitioning?: WindowPartitioning }
 export interface PlacedPart { readonly id: string; connector(connectorId: string): RouteEnd }
 export type SystemLinePattern = "solid" | "dashed" | "dotted" | "dash_dot" | "dash_dot_dot" | "dash_dot_dot_dot" | "long_dash";
@@ -2135,6 +2154,8 @@ export interface PlanViewSpec {
   visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
   showLineCodes?: boolean;
   offsetStackedRuns?: boolean;
+  stackedRunSpacingMm?: number;
+  stackedRunCallout?: boolean;
   showReferenceDisciplines?: readonly string[];
   symbolScale?: number;
   hide?: string[];
@@ -2161,6 +2182,8 @@ export interface ViewChanges {
   visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
   showLineCodes?: boolean;
   offsetStackedRuns?: boolean;
+  stackedRunSpacingMm?: number;
+  stackedRunCallout?: boolean;
   showReferenceDisciplines?: readonly string[];
   symbolScale?: number;
   hide?: string[];
@@ -2199,16 +2222,23 @@ export interface SetDiagramResult {
   readonly hints: DiagramHints;
 }
 export type ViewTemplateLockKey = "view_range" | "category_overrides" | "detail_level" | "visual_style" | "discipline" | "annotations" | "pack_props";
+export interface DetachViewTemplateOptions {
+  /** When true, discard the bound template's locked settings and revert to the view's prior local values instead of baking them in. */
+  readonly reset?: boolean;
+}
 export interface ViewTemplateSpec {
   id?: string; name: string; description?: string;
-  viewTypes?: readonly ("floor_plan" | "ceiling_plan" | "section" | "elevation" | "three_d" | "detail" | "schedule")[];
+  viewTypes?: readonly ("floor_plan" | "ceiling_plan" | "section" | "elevation" | "three_d" | "detail" | "schedule" | "profile")[];
   locks: readonly ViewTemplateLockKey[];
   discipline?: string; browserGroup?: string; scale?: number; cutHeight?: Measure;
   viewTop?: Measure; viewTopRef?: "associated_level" | "level_above" | "unlimited";
   viewBottom?: Measure; viewDepth?: Measure; showFloorUnderlay?: boolean;
   detailLevel?: "coarse" | "medium" | "fine";
   visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
-  showLineCodes?: boolean; offsetStackedRuns?: boolean;
+  showHiddenLines?: boolean; hiddenLineCategories?: readonly string[];
+  cutPattern?: "cross" | "solid" | "hatch";
+  lineWeights?: Readonly<Record<string, { readonly cut?: SystemLineWeight; readonly projection?: SystemLineWeight }>>;
+  showLineCodes?: boolean; offsetStackedRuns?: boolean; stackedRunSpacingMm?: number; stackedRunCallout?: boolean;
   showReferenceDisciplines?: readonly string[]; symbolScale?: number;
   hide?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean;
   /** Drafting categories this template hides. Applied when category_overrides is locked. */
@@ -2331,6 +2361,49 @@ export interface HomeRunSpec {
   readonly labelOffset?: { readonly x: Measure; readonly y: Measure };
 }
 export type DiagramHints = NonNullable<NonNullable<NonNullable<Extract<EditCommand, { type: "create_view" }>["props"]>["diagram"]>["hints"]>;
+export interface DiagramPaginationHints {
+  readonly compact?: boolean;
+  readonly maxWidthMm?: number;
+  readonly sheetIndex?: number;
+  readonly sheetCount?: number;
+  readonly sheetNumbers?: readonly string[];
+}
+export interface DetailAssemblyFilterSpec {
+  readonly discipline?: string;
+  readonly category?: string;
+  readonly search?: string;
+}
+export interface DetailAssemblySummary {
+  readonly id: string;
+  readonly name: string;
+  readonly discipline: string;
+  readonly category: string;
+  readonly widthMm: number;
+  readonly heightMm: number;
+  readonly defaultScale?: number;
+  readonly standardRef?: string;
+}
+export interface PlaceDetailAssemblyOptions {
+  readonly origin?: { readonly x: Measure | number; readonly y: Measure | number };
+  readonly scale?: number;
+  readonly rotationDeg?: number;
+  readonly idPrefix?: string;
+  readonly detailGroup?: string;
+}
+export type SheetContentEntryKind = "spec_sheet" | "standard_legend" | "detail_assembly";
+export interface SheetContentLibraryFilter {
+  readonly kind?: SheetContentEntryKind;
+  readonly discipline?: string;
+  readonly search?: string;
+}
+export interface SheetContentLibrarySummary {
+  readonly kind: SheetContentEntryKind;
+  readonly id: string;
+  readonly name: string;
+  readonly discipline: string;
+  readonly subtitle: string;
+  readonly assemblyId?: string;
+}
 export interface StairArrivalCheck {
   readonly status: "unbound" | "missing" | "unknown" | "invalid" | "valid";
   readonly stairId: string;
@@ -2359,20 +2432,32 @@ export interface ClashCheckSpec {
   readonly scope?: "touched" | "level" | "all";
   readonly level?: string;
   readonly ids?: readonly string[];
+  readonly includeLinked?: boolean;
   readonly tolerance?: Measure;
   readonly softClearance?: Measure;
   readonly structureClearance?: Measure;
   readonly maxFindings?: number;
   readonly skipRules?: readonly string[];
 }
+export interface CompactClashFinding {
+  readonly rule: string;
+  readonly severity: "error" | "warning" | "info";
+  readonly elements: readonly string[];
+  readonly linked?: readonly LinkedRef[];
+  readonly level: string;
+  readonly message: string;
+  readonly subject?: string;
+}
 export interface ClashReport {
   readonly scope: "touched" | "level" | "all";
   readonly detail: "summary" | "compact" | "full";
   readonly total: number;
   readonly shown: number;
+  readonly include_linked?: boolean;
+  readonly linked_models?: number;
   readonly by_severity: { readonly error: number; readonly warning: number; readonly info: number };
   readonly by_rule: Readonly<Record<string, number>>;
-  readonly findings?: readonly unknown[];
+  readonly findings?: readonly (CompactClashFinding | Finding)[];
 }
 export interface OpenEndDisposition {
   readonly status: ConnectorDispositionStatus;
@@ -2407,6 +2492,27 @@ export interface OpenEndsReport {
   readonly byDomain: Readonly<Record<string, number>>;
   readonly summary: string;
 }
+export type RoutingZoneKind = "wall_cavity" | "ceiling_plenum" | "under_slab" | "shaft" | "service_space";
+export type DetectedRoutingZone = RoutingZoneKind | "exposed";
+export interface RoutingZoneRule {
+  readonly id: string; readonly label: string; readonly severity: "error" | "warning" | "info";
+  readonly citation: { readonly source: string; readonly note?: string };
+  readonly appliesTo: { readonly domains?: readonly ("duct" | "pipe" | "conduit" | "profile")[]; readonly discipline?: string; readonly services?: readonly string[]; readonly systems?: readonly string[]; readonly materials?: readonly string[]; readonly elementClasses?: readonly string[] };
+  readonly allowedZones: readonly RoutingZoneKind[]; readonly disallowedWallTags?: readonly string[];
+  readonly exemptSpacePatterns?: readonly string[]; readonly plenumClearanceMm?: number; readonly wallCavityToleranceMm?: number;
+}
+export interface RoutingZoneViolation {
+  readonly code: "routing_zone_violation" | "routing_zone_disallowed_wall"; readonly severity: "error" | "warning" | "info";
+  readonly ruleId: string; readonly ruleLabel: string; readonly layer: "project" | "firm" | "addon";
+  readonly citation: { readonly source: string; readonly note?: string };
+  readonly elementIds: readonly string[]; readonly segmentId: string; readonly domain: "duct" | "pipe" | "conduit" | "profile";
+  readonly zoneDetected: DetectedRoutingZone; readonly allowedZones: readonly RoutingZoneKind[];
+  readonly wallId?: string; readonly wallName?: string; readonly matchedWallTag?: string;
+  readonly spaceId?: string; readonly spaceName?: string; readonly message: string;
+}
+export interface RoutingZoneReport { readonly ruleCount: number; readonly checkedSegments: number; readonly violations: readonly RoutingZoneViolation[]; }
+export interface RoutingZonesSpec { readonly rules?: readonly RoutingZoneRule[]; readonly firmRules?: readonly RoutingZoneRule[]; readonly domains?: readonly string[]; readonly onlyRuleIds?: readonly string[]; readonly cellSizeMm?: number; }
+export interface SetRoutingZoneRulesResult { readonly ruleCount: number; readonly ruleIds: readonly string[]; }
 export interface ModelSettings {
   readonly minStraightMm: number;
   readonly tapEndClearanceMm: number;
@@ -2873,6 +2979,7 @@ export interface ViewSettingsReport {
     readonly effectiveLowMm: number | null; readonly effectiveHighMm: number | null; readonly autoTopDescription: string | null;
   };
   readonly detailLevel: DetailLevel | null; readonly visualStyle: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic" | null;
+  readonly offsetStackedRuns: boolean; readonly stackedRunSpacingMm: number; readonly stackedRunCallout: boolean;
   readonly hiddenCategories: readonly ViewCategory[]; readonly hiddenElementIds: readonly string[];
   readonly categoryOverrides: Readonly<Record<string, ViewCategoryOverride>>;
 }
@@ -2920,6 +3027,27 @@ export interface KeynoteListOptions {
   readonly keyBadge?: KeynoteBadgeShape; readonly showGroups?: boolean; readonly showColumnHeaders?: boolean;
   readonly graphics?: SheetTableGraphics;
 }
+/** Specification for a static custom-rows schedule view (source.kind === "static"). */
+export interface StaticTableSpec {
+  readonly id?: string;
+  readonly name: string;
+  readonly columns: readonly { readonly key: string; readonly label: string; readonly align?: "left" | "center" | "right"; readonly widthMm?: number }[];
+  readonly rows: readonly Readonly<Record<string, string | number | boolean | null>>[];
+  readonly footerNotes?: readonly string[];
+  readonly graphics?: SheetTableGraphics;
+}
+/** Options for placing a multi-column CSI specification / general notes sheet block (table.kind === "spec_sheet"). */
+export interface PlaceSpecSheetOptions {
+  readonly id?: string;
+  readonly title: string;
+  readonly columns?: 2 | 3 | 4;
+  readonly columnGapMm?: number;
+  readonly maxHeightMm?: number;
+  readonly widthMm?: number;
+  readonly textSize?: Measure;
+  readonly sections: readonly { readonly code?: string; readonly heading: string; readonly paragraphs: readonly string[] }[];
+  readonly graphics?: SheetTableGraphics;
+}
 /** A live legend of the model's systems, rise/drop symbols and part symbols. Defaults: every system and part, hairline rows grouped by section, sorted by name, one column, 2 mm text. */
 export interface PlaceLegendOptions {
   readonly id?: string; readonly title?: string; readonly discipline?: string;
@@ -2945,10 +3073,27 @@ export interface SheetLayoutItemBox {
 }
 export interface SheetLayoutInspection {
   readonly sheetId: string; readonly sheetNumber: string; readonly paper: { readonly widthMm: number; readonly heightMm: number };
+  readonly drawingArea: { readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly heightMm: number };
   readonly items: readonly SheetLayoutItemBox[];
   readonly overlaps: readonly { readonly a: string; readonly b: string; readonly overlapAreaMm2: number }[];
   readonly outOfBounds: readonly { readonly id: string; readonly reason: string }[];
 }
+export type TitleBlockLength = Measure | number;
+export interface TitleBlockGraphicSlotSpec {
+  readonly kind: "graphic"; readonly height?: TitleBlockLength; readonly heightMm?: number; readonly width?: TitleBlockLength; readonly widthMm?: number; readonly label?: string;
+  readonly lines?: readonly { readonly x1: TitleBlockLength; readonly y1: TitleBlockLength; readonly x2: TitleBlockLength; readonly y2: TitleBlockLength; readonly weightMm?: number; readonly color?: string; readonly dashed?: boolean }[];
+  readonly rects?: readonly { readonly x: TitleBlockLength; readonly y: TitleBlockLength; readonly width: TitleBlockLength; readonly height: TitleBlockLength; readonly fill?: string; readonly stroke?: string; readonly weightMm?: number }[];
+  readonly polygons?: readonly { readonly points: readonly { readonly x: TitleBlockLength; readonly y: TitleBlockLength }[]; readonly fill?: string; readonly stroke?: string; readonly weightMm?: number }[];
+  readonly texts?: readonly { readonly text?: string; readonly field?: string; readonly template?: string; readonly x: TitleBlockLength; readonly y: TitleBlockLength; readonly capMm?: number; readonly cap?: TitleBlockLength; readonly anchor?: "start" | "middle" | "end"; readonly font?: "display" | "displayBold" | "body"; readonly color?: string; readonly bold?: boolean; readonly maxWidthMm?: number; readonly maxWidth?: TitleBlockLength; readonly uppercase?: boolean }[];
+}
+export interface TitleBlockDefinitionSpec {
+  readonly paperName?: string; readonly paper?: { readonly width: TitleBlockLength; readonly height: TitleBlockLength }; readonly paperMm?: { readonly x: number; readonly y: number };
+  readonly margins?: { readonly top?: TitleBlockLength; readonly right?: TitleBlockLength; readonly bottom?: TitleBlockLength; readonly left?: TitleBlockLength };
+  readonly orientation?: "right" | "bottom"; readonly stripWidth?: TitleBlockLength; readonly stripWidthMm?: number; readonly stripHeight?: TitleBlockLength; readonly stripHeightMm?: number;
+  readonly colors?: { readonly ink?: string; readonly label?: string; readonly accent?: string; readonly tint?: string };
+  readonly slots: readonly (TitleBlockGraphicSlotSpec | Record<string, unknown>)[];
+}
+export type TitleBlockDefinitionRef = Record<string, unknown>;
 /** Defaults: id disc-<equipment id>, mark SD-<equipment mark>, a non-fused NEMA 3R/1 switch for ratingA (30 A), 900 mm to the side of the equipment at its height. */
 export interface InsertDisconnectSpec {
   readonly disconnectId?: string; readonly mark?: string; readonly typeId?: string; readonly fused?: boolean;
@@ -3252,7 +3397,7 @@ export interface ScriptDetailImpact {
 export interface GraphEdge { readonly from: NodeRef; readonly to: NodeRef; readonly kind: string; readonly cause: string }
 export interface RankedItem { readonly node: NodeRef; readonly label: string; readonly cause: string; readonly weight: number; readonly edges?: readonly GraphEdge[] }
 export interface RankedAnswer { readonly items: readonly RankedItem[]; readonly more: number; readonly empty?: string }
-export interface QuantityDelta { readonly measure: string; readonly group: string; readonly delta: number; readonly unit: string; readonly label: string }
+export interface QuantityDelta { readonly measure: string; readonly group: string; readonly classification?: { readonly system: string; readonly code: string }; readonly delta: number; readonly unit: string; readonly label: string }
 export interface DependsOnAnswer extends RankedAnswer { readonly quantityDeltas: readonly QuantityDelta[] }
 export interface RecordDecisionInput {
   readonly determinationId?: string;
@@ -3842,10 +3987,15 @@ export interface PricedTakeoff {
   readonly noRate: readonly Record<string, unknown>[]; readonly total: Money; readonly coverage: PricingCoverage;
   readonly breakdownTotals?: PricedBreakdownTotals; readonly breakdownGaps?: readonly RateBreakdownGap[]; readonly totalProvenance: Record<string, unknown>;
 }
+export interface PricedDeltaLine {
+  readonly group: string; readonly measure: string; readonly label: string;
+  readonly quantity: number; readonly per: string; readonly unitRate: Money; readonly amount: Money;
+}
 export interface PricedDelta {
-  readonly source: { readonly id: string; readonly currency: string }; readonly total: Money;
-  readonly coverage: PricingCoverage;
-  readonly lines: readonly Record<string, unknown>[]; readonly noRate: readonly Record<string, unknown>[];
+  readonly source: { readonly id: string; readonly party: CostParty; readonly basis: string; readonly currency: string; readonly effectiveDate: string };
+  readonly lines: readonly PricedDeltaLine[];
+  readonly noRate: readonly { readonly group: string; readonly label: string }[];
+  readonly total: Money; readonly coverage: PricingCoverage;
 }
 export interface PricedTakeoffReportInput {
   readonly id: string; readonly revision: string;

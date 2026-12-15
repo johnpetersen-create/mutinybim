@@ -54,6 +54,8 @@ export interface LineLikeShape {
 }
 
 export interface ReferenceItem {
+  readonly box: LinkedReferenceElement["box"];
+  readonly sourceVersion?: string;
   readonly ref: LinkedElementRef;
   readonly sourceLabel: string;
   readonly name: string;
@@ -238,6 +240,8 @@ export function buildLinkedReferenceIndex(models: readonly LinkedReferenceModel[
       if (!rule || !finiteBox(el.box)) continue;
       const outline = outlineOf(el);
       const item: ReferenceItem = {
+        box: el.box,
+        ...(model.version ? { sourceVersion: model.version } : {}),
         ref: { sourceId: model.modelId, globalId: el.globalId },
         sourceLabel: model.label,
         name: el.name,
@@ -315,6 +319,8 @@ export interface ReferenceSnapLine extends ReferenceLine {
 }
 
 export interface ReferenceSnapCandidates {
+  /** Nearby indexed elements retain IFC class, identity and footprint for face hosting. */
+  readonly items?: readonly ReferenceItem[];
   readonly points: readonly ReferenceSnapPoint[];
   readonly lines: readonly ReferenceSnapLine[];
 }
@@ -341,7 +347,7 @@ export function linkedSnapCandidates(index: LinkedReferenceIndex, query: { reado
       for (let i = 0; i < item.outline.length; i++) lines.push({ start: item.outline[i] as Vec2, end: item.outline[(i + 1) % item.outline.length] as Vec2, kind: "edge", ref, label: `On the linked ${noun}'s edge` });
     }
   }
-  return { points, lines };
+  return { points, lines, items };
 }
 
 /** The room-bounding edges of linked elements at height `zMm`: faces of long, thin ones, outline edges of the rest. */

@@ -93,7 +93,9 @@ const doorRatingMismatch: RuleDef = {
     // Batch 13 (P5 F1): the door, its wall and the table it was checked against, so another table gives a new id.
     const ids = [door.id, host.id, t.recordId];
     if (ds.s === "unrated" && t.minHours > 0) {
-      emit(ctx, RULE_IDS.doorRatingMismatch, "error", door, ids, `${name}: unrated, but wall ${wall} (${wallH}) needs a door rated at least ${minH} (${tableName(t.name)}).`);
+      // Idea 229: an explicit "not rated" and a door nobody annotated lead to different actions; say which.
+      const said = ds.marked ? `marked not rated ("${quoted(ds.marked.raw, 12)}")` : "no fire rating written";
+      emit(ctx, RULE_IDS.doorRatingMismatch, "error", door, ids, `${name}: ${said}, but wall ${wall} (${wallH}) needs a door rated at least ${minH} (${tableName(t.name)}).`);
     } else if (ds.s === "rated" && ds.hours + 1e-6 < t.minHours) {
       emit(ctx, RULE_IDS.doorRatingMismatch, "error", door, ids, `${name}: rated ${hoursText(row, ds.hours)}, below the ${minH} that wall ${wall} (${wallH}) needs (${tableName(t.name)}).`);
     }

@@ -226,6 +226,28 @@ describe("locked groups refuse edits, with a plain reason", () => {
 });
 
 describe("phases", () => {
+  it("undo of a delete restores the element exactly, not into the active group and phase", () => {
+    const m = new Model(createDemoModel());
+    m.ok(AVERY, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m.ok(AVERY, { type: "place_part", partId: "p-1", typeId: DIFFUSER.id, partType: DIFFUSER.definition, levelId: "lvl-1", position: { x: 1000, y: 2000 }, offsetMm: 2743, values: {} });
+    const placed = m.el("p-1");
+    expect(placed.phaseCreated).toBeUndefined();
+    expect(placed.groupId).toBeUndefined();
+    m.ok(AVERY, { type: "set_active_group", groupId: "grp-new" });
+    m.ok(AVERY, { type: "set_active_phase", phaseId: "phase-existing" });
+    const del = m.ok(AVERY, { type: "delete_elements", ids: ["p-1"], policy: "cascade" });
+    expect(m.head.elements["p-1"]).toBeUndefined();
+    m.ok(AVERY, { type: "undo", revision: del.revision });
+    // Restored as it was: still New construction and General, so proposed work never enters the survey.
+    expect(m.el("p-1").phaseCreated).toBeUndefined();
+    expect(m.el("p-1").groupId).toBeUndefined();
+    expect(phaseCreatedOf(organizationOf(m.head), m.el("p-1"))).toBe(DEFAULT_PHASE_ID);
+    // A genuinely new element placed now still takes the active group and phase.
+    m.ok(AVERY, { type: "place_part", partId: "p-2", typeId: DIFFUSER.id, partType: DIFFUSER.definition, levelId: "lvl-1", position: { x: 3000, y: 2000 }, offsetMm: 2743, values: {} });
+    expect(m.el("p-2").phaseCreated).toBe("phase-existing");
+    expect(m.el("p-2").groupId).toBe("grp-new");
+  });
+
   it("add, rename and reorder phases; elements keep their phases", () => {
     const m = new Model(createDemoModel());
     m.ok(AVERY, { type: "create_phase", phaseId: "phase-demo", name: "Demolition", after: "phase-existing" });

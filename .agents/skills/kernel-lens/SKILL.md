@@ -1,35 +1,71 @@
 ---
 name: kernel-lens
-description: "Use when reviewing work, bugs, perf or features. Kernel/OS."
-version: 1.0.0
-author: permitzip
+description: Review MutinyBIM designs, fixes, performance regressions and pull requests. Find the primitive that owns the rule and check its callers, cost and permissions.
 license: Apache-2.0
 metadata:
+  version: "1.1.0"
+  author: permitzip
   hermes:
     tags: ["kernel", "primitives", "architecture", "performance", "mcp", "showcase", "refactor"]
-    related_skills: ["bedrock", "pr-queue-triage", "mutinybim-engine-dev"]
+    related_skills: ["feature-qc"]
 ---
 
-# Kernel & OS-Layer Lens (/kernel-lens)
+# Kernel Lens
 
-Use alongside PR reviews, bug and performance investigations, quality-gate failures and feature design or implementation in any repository. Prefer early refactors where shared invariants belong. Don't leave trade patches, caller workarounds or showcase cheats.
+Read the [contribution rules](../../../CONTRIBUTING.md) and the
+[MutinyBIM layer guide](references/mutiny-os.md). Before editing, explain
+where the rule belongs. List the callers that could disagree and the
+smallest real check that would expose each disagreement. Carry those
+checks into the [QC scope](../feature-qc/references/evidence.md).
+Before approval, refresh the target and identify which results still apply.
 
-## Before editing or approving
+**Refactor down early.** Changing a shared primitive is cheap while it has
+few callers. Each workaround adds another caller to migrate later. If a
+rule lives in the wrong place, move it now, update affected callers and
+add a regression. If blocked, name the obstacle, exposed callers and next
+fix. A passing demo alone leaves the question open.
 
-Output all five findings, distinguishing planned checks from completed proof.
+## Trace the rule
 
-- **Layer verdict** — REFACTOR DOWN with the shared primitive or invariant to repair, or EDGE IS RIGHT with why the lower layer is clean.
-- **Generalization gain** — which trades, callers, importers, panels and future add-ons benefit automatically.
-- **Complexity & perf** — asymptotics and spatial or reverse index check.
-- **Showcase & visual proof** — changes, PDF and inspected screenshots, or why inapplicable.
-- **Real MCP & discoverability proof** — live server, round trip and progressive disclosure results. Never simulate proof.
+1. Check the target branch, recent commits, open and merged PRs for overlap.
+   Reproduce the failure. State the invariant, an example that breaks it
+   and a case the system should still refuse. Preserve intentional refusals.
+2. Follow two callers, such as the editor and a script or an importer and
+   a sheet. Find the first place their results can diverge. Choose the
+   lowest layer that has enough information to enforce the invariant.
+3. Test a second trade or independent add-on. Show what it can reuse and
+   what varies by configuration. Prefer a typed, versioned extension point
+   for real variation. Keep trade names and demo shortcuts out of the kernel.
+4. Keep the script API first. UI and scripts must reach the same authorized
+   operation. Provide a composable kit function, searchable reference and
+   runnable example. Batch work in bounded scripts. Keep the default MCP
+   list at **ten tools or fewer**, including pack controls. Put detail in
+   on-demand reference instead of adding a tool for each feature.
+5. Follow an allowed, unrelated and revoked actor from discovery to storage
+   and back. Check derived outputs, approvals, retry and reconnect.
+   The host verifies identity and authority. A client assertion proves neither.
+6. Estimate the work per edit at realistic scale. Look for repeated scans,
+   duplicate rebuilds, unbounded results and stale indexes. Compare measured
+   calls, bytes and time with the baseline. Preserve budgets and timeouts.
 
-## Execution
+For larger changes, split read-only reviews across contracts, consumers
+and delivery surfaces when parallel work is authorized. Agree on the
+contract first. Keep fixes disjoint and serialize shared TypeScript edits.
+One integrator owns registries, manifests, Showcase, reference generation
+and the final sequence of type checks, lint, tests and live verification.
 
-1. Check open and merged PRs for duplicate work. Check for intentional refusals. Preserve invariants by fixing layout, hints, reference instructions or shared contracts as appropriate. Audit sibling paths.
-2. For multi-package diffs and whole features, start parallel read-only audits with disjoint scopes such as kernel/contracts, packs/Showcase and scripting/MCP/editor. Check recent origin/main commits immediately after creating a fresh branch or worktree.
-3. Implement shared contracts in the parent first. Dispatch at most two parallel fix agents with disjoint files. Require sequential .ts edits and no builds or tests in children. Keep showcase.ts, reference.ts, manifests, generated docs and sequential tsc, lint, Jest and live MCP verification in the parent.
-4. Diagnose scaling first. Replace quadratic loops, full-model scans and redundant rebuilds with incremental indexed primitives. Never loosen timeouts, budgets or checks. Use typed registries and versioned extension points so new trades and outside add-ons require no kernel edits.
-5. For MutinyBIM unify the entire applicable Showcase model, sheets, schedules and views with the real feature. Export and inspect affected PDFs and 3D and sheet screenshots. No UI-only fixes, test stubs or showcase-only seeds.
-6. Implement in @permitzip/bim-script and regenerate docs/reference/. Run local bim-devserver and mutinybim-mcp. Exercise bim_script_reference, bim_run_script, bim_check_output, bim_apply_output and fresh read-back. Check natural discovery queries and existing search regressions. Keep core tools at ten or fewer within schema budget. Put detailed guidance in on-demand reference or case-specific outputs.
-7. Follow $feature-qc for end-to-end verification before review or PR.
+## Report five findings
+
+- **Layer verdict** — REFACTOR DOWN and name the shared fix, or EDGE IS RIGHT
+  and cite evidence that the lower layer already behaves correctly.
+  Leave an unproved verdict open.
+- **Reuse and isolation** — name a second consumer, what varies and who
+  must remain excluded.
+- **Complexity and performance** — give the cost, index strategy and measurements.
+- **Product evidence** — link inspected Showcase, editor and export artifacts
+  or explain why a surface is unaffected.
+- **Live MCP evidence** — give tool count, discovery, script round trip,
+  access results and gaps.
+
+Run the repository's [Feature QC](../feature-qc/SKILL.md) before handoff.
+Use the checked-out instructions if a personal skill differs.

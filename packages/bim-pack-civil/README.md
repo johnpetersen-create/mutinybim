@@ -28,6 +28,12 @@ it to that (`packages/bim-kernel/__tests__/c5k-proof-pack-isolation.test.ts`).
 
 ## Grading surfaces and earthwork
 
+For a georeferenced provider bundle, `ingestSiteContextBundle(bundle, origin)` returns a
+visual-context patch and optional grading surface. It throws before projection if any layer
+is marked as simulated, including a mixed live and synthetic response. To inspect an offline
+fixture, use `previewSiteContextBundle(bundle, origin)`. Its `previewOnly` result carries
+attribution, massing, imagery and a terrain mesh without a grading role or model identity.
+
 `civil.import_landxml_surfaces` reads a LandXML 1.2 file and writes one element per TIN. A
 point's text is **northing, easting, elevation** (LandXML order). Easting is plan x and northing
 is plan y, the same frame as the rest of the model. The length unit comes from `<Units>`

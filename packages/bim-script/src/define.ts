@@ -1,5 +1,5 @@
 import { scriptManifestSchema, valueIssues, type ScriptKind, type ScriptManifest, type ScriptParameter, type ScriptPreset, type ScriptReads, type ScriptValue } from "@permitzip/bim-library";
-import { formatBearingDms, formatSlopeRatio, measure, measureIn, type BearingDmsFormatOptions, type Kind, type Measure, type SlopeRatioFormatOptions, type UnitCode } from "@permitzip/bim-units";
+import { formatBearingDms, formatSlopeRatio, measure, measureIn, parseMeasure, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, type BearingDmsFormatOptions, type Kind, type Measure, type SlopeRatioFormatOptions, type UnitCode } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import type { ScriptResult } from "./output";
 import type { WorkNotes } from "./provenance";
@@ -23,6 +23,11 @@ export const units = {
   /** Acre-feet (stormwater / detention storage volume). */
   acFt: (v: number): Measure => measure("volume", v, "ac_ft"),
   of: (kind: Kind, value: number, unit: UnitCode): Measure => measure(kind, value, unit),
+  /** Read displayed text, including the thousands separators used by the selected profile. */
+  parse(text: string, kind: Kind, unitSystem: "imperial" | "metric"): Measure {
+    if (unitSystem !== "imperial" && unitSystem !== "metric") throw new ScriptDefinitionError('Choose "imperial" or "metric" to read a quantity.');
+    return parseMeasure(text, kind, unitSystem === "metric" ? PROFILE_METRIC_MM : PROFILE_US_FEET_INCHES);
+  },
   /** A measure's value in a unit (`units.in_(m, "mm")`). */
   in_: (m: Measure, unit: UnitCode): number => measureIn(m, unit),
   /** Formats a rise/run slope as `H:V` (e.g. `0.25` -> `"4:1"`). */

@@ -20,6 +20,7 @@ import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-ad
 registerOptInAddOns()
 import { AiError, ask, providerName, readAiSettings } from './ai'
 import { ApprovalNotices } from './ApprovalNotices'
+import { Reviews, type ActiveCopy, type ReviewComparisonSession } from './Reviews'
 
 interface PageData {
   readonly modelId: string
@@ -27,6 +28,7 @@ interface PageData {
   readonly userId: string
   readonly displayName: string
   readonly quoteLabel: string | null
+  readonly reviewsEnabled?: boolean
   /** owner, edit or view (view: the model server refuses edits). */
   readonly access: 'owner' | 'edit' | 'view'
   /** Whose model it is, when it was shared with this person. */
@@ -52,6 +54,7 @@ function readPageData(): PageData {
     userId: text('userId'),
     displayName: text('displayName'),
     quoteLabel: typeof p.quoteLabel === 'string' ? p.quoteLabel : null,
+    reviewsEnabled: p.reviewsEnabled === true,
     access,
     owner: typeof p.owner === 'string' ? p.owner : null,
     colorScheme: isMutinyColorScheme(p.colorScheme) ? p.colorScheme : 'system',
@@ -193,7 +196,28 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
   )
 }
 
-function HostedBar() {
+/** Use the existing session check even when cross-window messaging is unavailable.
+ * Unmount the dialog and any pending decisions together on a confirmed sign-out. */
+function HostedEditor() {
+  const [activeCopy, setActiveCopy] = useState<ActiveCopy>(null)
+  const [comparison, setComparison] = useState<ReviewComparisonSession | null>(null)
+  const [signedOut, setSignedOut] = useState(false)
+  const onSignedOut = useCallback(() => setSignedOut(true), [])
+  return <>
+    <HostedBar signedOut={signedOut} activeCopy={activeCopy} onComparison={setComparison} />
+    {signedOut
+      ? <p role="alert" className="px-3 py-2 text-sm">You are signed out. Log in again and reopen this model.</p>
+      : <ApprovalNotices modelId={data.modelId} modelName={data.modelName} onSignedOut={onSignedOut} />}
+    <EditorHostProvider host={host}>
+      <BuildingModelSurface projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView}
+        publishedReview={!signedOut ? comparison?.review : null} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
+        publishedReviewDetailsLabel={comparison?.detailsLabel}
+        onBranchChange={data.reviewsEnabled && !signedOut ? setActiveCopy : undefined} />
+    </EditorHostProvider>
+  </>
+}
+
+function HostedBar({ signedOut, activeCopy, onComparison }: { readonly signedOut: boolean; readonly activeCopy: ActiveCopy; readonly onComparison: (session: ReviewComparisonSession | null) => void }) {
   const [askOpen, setAskOpen] = useState(false)
   const close = useCallback(() => setAskOpen(false), [])
   return (
@@ -209,8 +233,9 @@ function HostedBar() {
       {data.access === 'view' ? (
         <Badge variant="secondary" title="The owner shared this model to view. Edits are refused.">View only</Badge>
       ) : null}
-      <span className="ml-auto flex items-center gap-2">
+      <span className="ml-auto flex flex-wrap items-center gap-2">
         <ThemeToggle />
+        {data.reviewsEnabled && !signedOut ? <Reviews onComparison={onComparison} activeCopy={activeCopy} router={host.router} modelId={data.modelId} modelName={data.modelName} userId={data.userId} onOpen={close} /> : null}
         <Button type="button" variant={askOpen ? 'outline' : 'default'} size="sm" onClick={() => setAskOpen((v) => !v)} aria-expanded={askOpen}>
           Ask AI
         </Button>
@@ -245,11 +270,7 @@ createRoot(mount).render(
     <MutinyThemeProvider presentation="standalone" theme={THEME} hostVars={mutinyToShadcnVars} colorSchemeAdapter={schemeAdapter} initialColorScheme={data.colorScheme} applyToDocument className="flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-(--mutiny-surface)" data-testid="mutiny-root">
       <TooltipProvider>
         <Overlays>
-          <HostedBar />
-          <ApprovalNotices modelId={data.modelId} modelName={data.modelName} />
-          <EditorHostProvider host={host}>
-            <BuildingModelSurface projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} />
-          </EditorHostProvider>
+          <HostedEditor />
         </Overlays>
       </TooltipProvider>
       <Toaster />

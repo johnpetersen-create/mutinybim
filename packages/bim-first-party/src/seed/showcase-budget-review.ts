@@ -5,6 +5,8 @@ import {
   payloadDigest,
   pricedTakeoffToCostReport,
   priceTakeoff,
+  priceQuantityDeltas,
+  quantityDeltasBetween,
   reconcileCostReports,
   utf8Bytes,
   type Command,
@@ -14,6 +16,7 @@ import {
   type CostSourceDef,
   type ModelState,
 } from "@permitzip/bim-kernel";
+import { activePackSet } from "@permitzip/bim-kernel/packs";
 
 const FT = 304.8;
 const pt = (x: number, y: number) => ({ x: Math.round(x), y: Math.round(y) });
@@ -96,6 +99,14 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
 
   // 1. Live in-memory 5D pricing directly from the Showcase 3D model's QTO
   const livePriced = priceTakeoff(model, campusPriceBook.id, party.id, { sources: [campusPriceBook] });
+
+  // Hypothetical removal only. Measure this header without changing the campus estimate.
+  const headerId = "show-hall-supply-s1";
+  const withoutHeader = { ...model.elements };
+  delete withoutHeader[headerId];
+  const removal = quantityDeltasBetween(model.elements, withoutHeader, [headerId], { system: "firm:csi_2018" });
+  const change = priceQuantityDeltas(removal, activePackSet(), campusPriceBook.id, party.id, [campusPriceBook]);
+  const credit = change.coverage.status === "complete" && change.lines.length ? fmtUsd(change.total.minor) : "UNPRICED";
 
   const budgetWorkbookDigest = payloadDigest(utf8Bytes("campus-approved-budget-xlsx:r2"));
   const estimateWorkbookDigest = payloadDigest(utf8Bytes("campus-live-qto-priced:r5"));
@@ -236,6 +247,7 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
         p(
           `${report.budget.id} (${report.budget.revision}) | ${report.estimate.id} (${report.estimate.revision}) | ${fmtUsd(livePriced.total.minor)} | ${livePriced.coverage.status.toUpperCase()} (${livePriced.coverage.pricedCount} priced / ${livePriced.coverage.unpricedCount} unpriced) | ${report.overall.materialLines} | ${report.overall.netStatus === "incomplete" ? "INCOMPLETE SCOPE — NET WITHHELD" : statusLabel[report.overall.netStatus]}`,
         ),
+        p(`Change order example — Remove chilled-water header (${removal[0]?.label ?? "quantity unavailable"}) · ${credit} · Excluded from the budget above`),
         p("INFO: Detailed Estimate rows above are priced LIVE from the 3D model's CSI 2018 + native class/system QTO via priceTakeoff() -> pricedTakeoffToCostReport(). Open Schedules -> Campus Quantity Takeoff -> Price with... to inspect Material/Labor/Crew breakdown & Contractor Bid Leveling."),
       ],
     },

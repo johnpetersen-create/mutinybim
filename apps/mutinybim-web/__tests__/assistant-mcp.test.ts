@@ -224,6 +224,40 @@ test("tokens: refresh rotates, a reused refresh token ends the sign-in, and sign
   expect((await fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${second.access}`, "content-type": "application/json" }, body: "{}" })).status).toBe(401);
 });
 
+test("shutdown drains a running MCP tool after its response stream disconnects", async () => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const { access } = await signInAssistant(cookie);
+  const client = await connect(access);
+  const current = app!;
+  const events: string[] = [];
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const close = current.db.close.bind(current.db);
+  jest.spyOn(current.db, "close").mockImplementation(async () => { events.push("records"); await close(); });
+  jest.spyOn(current.db, "modelsOf").mockImplementationOnce(async () => {
+    entered.resolve();
+    await release.promise;
+    events.push("tool");
+    return [];
+  });
+  const pending = client.callTool({ name: "bim_model_summary", arguments: { model_id: "list" } }).catch(() => null);
+  try {
+    await entered.promise;
+    const closed = new Promise<void>((resolve) => current.server.once("close", resolve));
+    const done = current.close();
+    app = null;
+    await closed;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    release.resolve();
+    await done;
+    expect(events).toEqual(["tool", "records"]);
+  } finally {
+    release.resolve();
+    await client.close();
+    await pending;
+  }
+});
+
 test("/mcp lists only the core (ten at most); /packs/<family>/mcp adds that family", async () => {
   const cookie = await signUp("sam@example.com", "Sam Example");
   const { access } = await signInAssistant(cookie);

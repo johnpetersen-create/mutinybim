@@ -250,7 +250,12 @@ function routeFlex(model: ModelState, cmd: FlexCommand): ExecuteResult {
   working[linkedPart.id] = linkedPart;
   const touched: ElementId[] = [id, linkedFrom.id, linkedPart.id];
   const summary = [`${sizeLabel({ shape: "round", diameter: neckDia })} flex, ${lengthText(length, unitSystemOf(model))}, from ${runLabel(working, fromEl)} to ${neckName}`];
-  if (length > FLEX_LENGTH_WARNING_MM) summary.push(`Longer than ${lengthText(FLEX_LENGTH_WARNING_MM, unitSystemOf(model), { round: "down" })}: flex runs are usually held to 5 to 6 ft; check the project's specification, or route duct closer`);
+  if (length > FLEX_LENGTH_WARNING_MM) {
+    const units = unitSystemOf(model);
+    const maximum = lengthText(FLEX_LENGTH_WARNING_MM, units, { round: "down" });
+    const usualLimit = units === "metric" ? `${lengthText(5 * MM_PER_FT, units)} to ${maximum}` : "5 to 6 ft";
+    summary.push(`Longer than ${maximum}: flex runs are usually held to ${usualLimit}; check the project's specification, or route duct closer`);
+  }
   return finish(reader, working, touched, [{ elementId: id, field: "size", value: size }], () => [], { summary });
 }
 

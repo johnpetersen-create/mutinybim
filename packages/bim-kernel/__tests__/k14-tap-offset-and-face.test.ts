@@ -64,6 +64,15 @@ describe("k14 tap offset across a face", () => {
     expect(validateModel(m)).toEqual([]);
   });
 
+  it.each([-1, 1])("keeps a round opening inside the trunk at offset sign %i", (sign) => {
+    // On a 24 inch face, an 8 inch opening can move (24 - 8) / 2 inches from centre.
+    const edge = sign * 8 * IN;
+    const valid = topTap(main(), 10 * FT, edge, edge);
+    expect(validateModel(commit(valid.drop, valid.command))).toEqual([]);
+    const over = topTap(main(), 10 * FT, sign * 250, sign * 250);
+    expect(refused(over.drop, over.command)).toMatch(/extends beyond the top face/);
+  });
+
   it("a centre-line tap stores round 13's bytes (no t), whether or not the server reads offsets", () => {
     for (const policy of [both, facesOnly]) {
       const { drop, command } = topTap(main(), 10 * FT, 0, undefined, policy);

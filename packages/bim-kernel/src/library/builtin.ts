@@ -48,6 +48,7 @@ const DUPLEX: LibraryEntry = {
     familyName: "Receptacle, duplex",
     typeName: "20A 125V NEMA 5-20R",
     category: "electrical_device",
+    hosting: "wall_face",
     typeParams: [num("voltage", "Voltage", "v", { min: 0 }), num("rating", "Rating", "a", { min: 0 }), text("nema", "NEMA configuration")],
     typeValues: { voltage: 120, rating: 20, nema: "5-20R" },
     instanceParams: [text("circuit", "Circuit"), num("load", "Load", "va", { min: 0, default: 180 }), { name: "gfci", label: "GFCI", kind: "boolean", default: false }],
@@ -73,6 +74,7 @@ const JBOX: LibraryEntry = {
     familyName: "Junction box",
     typeName: '4" square',
     category: "electrical_device",
+    hosting: "wall_face",
     typeParams: [length("size", "Size"), length("depth", "Depth"), num("voltage", "Voltage", "v", { min: 0 })],
     typeValues: { size: 4 * IN, depth: 2.125 * IN, voltage: 120 },
     instanceParams: [text("circuit", "Circuit"), text("serves", "Serves")],
@@ -93,6 +95,7 @@ const PANEL: LibraryEntry = {
     familyName: "Panelboard, surface",
     typeName: "225A 208Y/120V 42 circuit",
     category: "electrical_equipment",
+    hosting: "wall_face",
     typeParams: [
       length("width", "Width"),
       length("height", "Height"),
@@ -111,7 +114,17 @@ const PANEL: LibraryEntry = {
       num("aic", "Short-circuit rating", "a", { min: 0, default: 10000 }),
     ],
     connectors: [power("feeder", p("height"), p("voltage"), 3, 0)],
-    geometry: [{ kind: "box", center: [0, half("depth"), { param: "height", scale: 0.5, add: 300 }], size: [p("width"), p("depth"), p("height")] }],
+    // The back sits on the wall at y = 0. Reserve the front 12 mm (+Y) for the trim,
+    // door and hardware and 8 mm at each end for hubs inside the nominal envelope.
+    geometry: [
+      { kind: "box", center: [0, { param: "depth", scale: 0.5, add: -6 }, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), { param: "depth", add: -12 }, { param: "height", add: -16 }] },
+      { kind: "box", center: [0, { param: "depth", add: -11 }, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), 2, { param: "height", add: -16 }] },
+      { kind: "box", center: [0, { param: "depth", add: -8 }, { param: "height", scale: 0.5, add: 300 }], size: [{ param: "width", scale: 0.84 }, 4, { param: "height", scale: 0.88 }] },
+      { kind: "box", center: [{ param: "width", scale: 0.36 }, { param: "depth", add: -3 }, { param: "height", scale: 0.5, add: 300 }], size: [16, 6, 64] },
+      { kind: "box", center: [0, { param: "depth", add: -4.5 }, { param: "height", scale: 0.86, add: 300 }], size: [{ param: "width", scale: 0.42 }, 3, 28] },
+      { kind: "cylinder", center: [0, half("depth"), { param: "height", add: 296 }], radius: 24, height: 8, axis: "z" },
+      { kind: "cylinder", center: [0, half("depth"), 304], radius: 24, height: 8, axis: "z" },
+    ],
     symbol: [
       { kind: "rect", center: [0, half("depth")], size: [p("width"), p("depth")], fill: "mask", pen: "medium", minPaperMm: 4.5 },
       { kind: "rect", center: [0, { param: "depth", scale: 0.75 }], size: [p("width"), { param: "depth", scale: 0.5 }], fill: "solid", pen: "medium" },

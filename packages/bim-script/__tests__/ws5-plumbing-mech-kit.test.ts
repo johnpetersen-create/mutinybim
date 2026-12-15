@@ -1155,6 +1155,9 @@ describe("WS-5 reference entries & error hints", () => {
     expect(underSlabHits.some((r) => r.kind === "recipe" && /viewBottom.*viewDepth/i.test(r.name))).toBe(true);
     expect(underSlabHits.some((e) => e.kind === "function" && e.name === "documents.planView" && /viewDepthMm >= 0/i.test(e.summary))).toBe(true);
 
+    for (const term of ["Fahrenheit", "round temperature"]) {
+      expect(searchReference(term).some((hit) => hit.kind === "recipe" && hit.name.startsWith("Schedule column and formula syntax"))).toBe(true);
+    }
     const schedHits = searchReference("schedule formula");
     expect(schedHits.some((r) => r.kind === "recipe" && /schedule/i.test(r.name))).toBe(true);
     expect(schedHits.some((e) => e.kind === "function" && e.name === "documents.schedule" && /curly braces/i.test(e.summary))).toBe(true);

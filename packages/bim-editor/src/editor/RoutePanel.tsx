@@ -408,6 +408,25 @@ export function RoutePanel({ choices, onChange, systems, levels, levelId, onLeve
           {takeoffFamiliesFor(choices).length > 0 && (
             <FamilySelect id="bm-route-takeoff" label="Branch takeoffs" value={choices.takeoffFamily} families={takeoffFamiliesFor(choices)} onChange={(v) => set({ takeoffFamily: v })} testId="route-takeoff" />
           )}
+          {!gravity && (
+            <Field>
+              <FieldLabel>Branch face</FieldLabel>
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                size="sm"
+                value={choices.tapFace ?? 'side'}
+                onValueChange={(v) => (v === 'side' || v === 'top' || v === 'bottom') && set({ tapFace: v })}
+                aria-label="Branch takeoff face"
+                data-testid="route-tap-face"
+              >
+                <ToggleGroupItem value="side" data-testid="route-tap-face-side">Side</ToggleGroupItem>
+                <ToggleGroupItem value="top" data-testid="route-tap-face-top">Top</ToggleGroupItem>
+                <ToggleGroupItem value="bottom" data-testid="route-tap-face-bottom">Bottom</ToggleGroupItem>
+              </ToggleGroup>
+              <FieldDescription>Top or Bottom taps a level trunk straight up or down in 2D plan views.</FieldDescription>
+            </Field>
+          )}
         </div>
       )}
       {typeof size === 'string' && (

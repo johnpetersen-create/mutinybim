@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // Batch 18 (#437 review, Medium): what a script gets back is its own. Editing any nested value a script call returns
-// can't change a later call, for all five entry points. Made-up doors only.
+// can't change a later call, for every entry point. Made-up doors only.
 import type { ModelState } from "@permitzip/bim-kernel";
 import { DOOR_SCHEDULE, openings } from "../src";
 import { apply, emptyModel, level, openingsSet } from "./helpers/model";
@@ -75,6 +75,16 @@ describe("script reads return detached values", () => {
     scribble(openings.records("WT-HM-EXT-NORMAL"));
     expect(openings.records("WT-HM-EXT-NORMAL")).toEqual(before);
     expect(openings.check({ weatheringSet: "WT-HM-EXT-NORMAL", weathering: "yes" })).toEqual(check);
+  });
+
+  it("accessGaps (idea #371): editing its result changes neither a later call nor the model", () => {
+    const model0 = JSON.stringify(model);
+    const levels = [{ name: "Staff", doors: ["op-door-1"] }];
+    const before = copy(openings.accessGaps(model, levels));
+    expect(before.unnamed.length).toBeGreaterThan(0);
+    scribble(openings.accessGaps(model, levels));
+    expect(openings.accessGaps(model, levels)).toEqual(before);
+    expect(JSON.stringify(model)).toBe(model0);
   });
 
   it("showcaseCommands: editing the schedule definition or a citation changes neither the next commands nor DOOR_SCHEDULE", () => {

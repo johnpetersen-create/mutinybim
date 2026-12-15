@@ -3,7 +3,7 @@
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
-import { elementClass, fieldProviderRegistry, quantityText, displayProfileOf, unitSystemOf, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment, type UnitSystem } from '@permitzip/bim-kernel'
+import { elementClass, fieldProviderRegistry, quantityText, displayProfileOf, unitSystemOf, type SheetReference, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment, type UnitSystem } from '@permitzip/bim-kernel'
 import { Button } from '../ui/button'
 import { Field, FieldGroup, FieldLabel } from '../ui/field'
 import { Input } from '../ui/input'
@@ -77,6 +77,7 @@ const MM_PER_INCH = 25.4
  */
 export function SelectionPanel({
   projectId,
+  backgrounds,
   travelViewOpen,
   equipmentParameters,
   selection,
@@ -94,6 +95,7 @@ export function SelectionPanel({
   onPartPositionPreview,
 }: {
   projectId: string
+  backgrounds?: readonly SheetReference[]
   travelViewOpen: boolean
   /** Library fields the part Inspector shows (baseline, firm, project). */
   equipmentParameters: readonly EquipmentParameter[]
@@ -235,7 +237,7 @@ export function SelectionPanel({
                   onApply={async (command) => session.submitCommand(command, command.label)}
                 />
               )}
-              <PartSpaceProperties projectId={projectId} model={view} part={el} type={definition} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />
+              <PartSpaceProperties backgrounds={backgrounds} projectId={projectId} model={view} part={el} type={definition} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />
               <MaterialFinishPanel
                 model={view}
                 el={el}

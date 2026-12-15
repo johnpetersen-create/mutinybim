@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asElementId, asRevision, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { ScriptReadError, checks, defineScript, runScript, sliceModel } from "../src";
 
 const model: ModelState = { modelId: "merge-slice", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -76,6 +76,38 @@ test("checks.mergeBranches: a complete working model and explicit ours agree; a 
   const partialSlice = sliceModel(base, { levels: true }, [], []);
   await expect(previewMerge(false, false, partialSlice)).rejects.toThrow(/cannot use an incomplete model slice for ours/);
   expect(JSON.stringify(base)).toBe(before);
+});
+
+test("checks.mergeBranches finds unchanged sheet tables in working models and nullable snapshots, including during resolution", async () => {
+  const sheet = apply(model, {
+    type: "create_sheet", sheetId: "s-1", number: "M-101", name: "Schedules", titleBlock: "arch_d_mutinybim",
+  });
+  const fork = apply(sheet, {
+    type: "create_text_note", itemId: "old", ownerId: "s-1", at: { x: 180, y: 194 }, width: 80,
+    paragraphs: ["EQUIPMENT SCHEDULE", "MARK | TYPE", "F1 | FAN"].map((text) => ({ runs: [{ text }] })),
+  });
+  const incoming = apply(apply(fork, {
+    type: "create_view", viewId: "v-1", name: "Equipment schedule", viewType: "schedule",
+    props: { schedule: { category: "mechanical_equipment", columns: [{ field: "mark" }, { field: "level" }] } },
+  }), { type: "place_viewport", viewportId: "vp-1", sheetId: "s-1", viewId: "v-1", center: { x: 220, y: 200 } });
+  const reads = { all: true };
+  const def = defineScript({
+    kind: "layout", reads, parameters: {},
+    run(ctx) {
+      const spec = { base: fork, theirs: incoming, changedOnOurs: [], changedOnTheirs: ["v-1", "vp-1", "s-1"] };
+      const ours = { ...fork.elements, removed: null, missing: undefined };
+      const outputs = [
+        checks.mergeBranches(ctx, spec),
+        checks.mergeBranches(ctx, { ...spec, ours: fork }),
+        checks.mergeBranches(ctx, { ...spec, ours, resolutions: [{ elementId: asElementId("vp-1"), choose: "theirs" }] }),
+        checks.mergeBranches(ctx, { ...spec, ours: { ...ours, old: null }, changedOnOurs: ["old"] }),
+      ];
+      ctx.report("previews", outputs.map((out) => out.clean ? "clean" : out.conflicts[0]?.duplicateOfElementId ?? "other"));
+    },
+  });
+  const output = await runScript(def, { slice: sliceModel(fork, reads, [], []), values: {}, scriptHash: "mixed-merge-preview" });
+  const report = "report" in output ? output.report?.find((r) => r.label === "previews")?.value : undefined;
+  expect(report).toEqual(["old", "old", "old", "clean"]);
 });
 
 test("checks.rebaseCommands: refuses partial working model, accepts complete read or explicit head, and propagates slice upgrade features", async () => {

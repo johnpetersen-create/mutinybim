@@ -257,6 +257,7 @@ interface Open {
 
 export class ModelStore {
   private readonly open = new Map<string, Promise<Open>>();
+  private stopping = false;
 
   constructor(
     private readonly dir: string,
@@ -340,6 +341,7 @@ export class ModelStore {
     });
     const opened: Open = { host, saver, stopSaving, copyShares: saved.copyShares, saving: Promise.resolve() };
     started.opened = opened;
+    if (this.stopping) saver.stop("stopping");
     return opened;
   }
 
@@ -477,6 +479,15 @@ export class ModelStore {
     const writing = opened.saving.then(async () => { await this.persist(modelId, opened); });
     opened.saving = writing.catch((err: unknown) => console.error("[mutinybim-web] explicit model save failed", { modelId, err }));
     await writing;
+  }
+
+  /** Wake failed writes even when the socket or request being drained is awaiting one. */
+  beginShutdown(): void {
+    this.stopping = true;
+    for (const pending of this.open.values()) {
+      // A failed open already reports its error and has no active saver.
+      void pending.then(({ saver }) => saver.stop("stopping"), () => {});
+    }
   }
 
   /** Waits until every open model's changes are in its file (shutdown). A write that fails now is not tried again. */

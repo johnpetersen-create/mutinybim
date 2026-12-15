@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+import path from "node:path";
+import { parseBranchModelId } from "@permitzip/bim-kernel";
+import type { ObjectStore } from "@permitzip/bim-object-store";
+import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
+import { valueOrThrow } from "@permitzip/bim-object-store/result";
+import type { SyncHub } from "@permitzip/bim-sync";
+import type { WebConfig } from "./config";
+import type { Db } from "./db";
+import { createJsonFileLibraryAssetRepository, createLibraryAssetStore, type LibraryAssetStore } from "./library-asset-store";
+import { ModelCreator } from "./model-creation";
+import { createModelFileStore, type ModelFileStore } from "./model-file-store";
+import { ModelStore } from "./models";
+import type { NotePublicationModels } from "./note-publication";
+
+/**
+ * The model operations used by the web routes, without requiring a disk store.
+ * A replicated host must route hubFor to its shared model owner; independent
+ * per-process authorities would allow conflicting writes to the same model.
+ */
+export type WebModelHub = Pick<SyncHub, "join" | "handle" | "leave">;
+
+export interface WebModels extends Pick<ModelStore,
+  "head" | "headFor" | "copyAdmission" | "copySharing" | "changeCopyShare" |
+  "filesCanPublishFrom" | "keepExactCopyRevision" | "confirmSavedRevision" | "remove"
+>, NotePublicationModels {
+  hubFor(baseModelId: string, requested: string | null): Promise<WebModelHub | null>;
+}
+
+export type WebModelCreator = Pick<ModelCreator, "create" | "fork" | "forkReceipt" | "recover" | "cancel">;
+
+/** One cohesive backend. A host must supply every member; no local fallback is mixed in. */
+export interface WebStorage<Models extends WebModels = WebModels> {
+  readonly models: Models;
+  readonly creator: WebModelCreator;
+  readonly files: ModelFileStore;
+  readonly library: LibraryAssetStore;
+  /** Signal pending operations to stop retrying. Keep all resources usable until close. */
+  beginShutdown?(): void | Promise<void>;
+  /** Drain writes and release only resources owned by this bundle. The app closes db afterwards. */
+  close(): Promise<void>;
+}
+
+export interface WebStorageContext {
+  readonly config: WebConfig;
+  /** The app owns this records store and its lifetime. */
+  readonly db: Db;
+}
+
+/** Called once during app construction. The host prepares any async connections beforehand. */
+export type WebStorageFactory<Models extends WebModels = WebModels> = (context: WebStorageContext) => WebStorage<Models>;
+
+/** The existing personal/self-hosted storage layout and durability behavior. */
+export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?: ObjectStore): WebStorage<ModelStore> {
+  const touches = new Set<Promise<void>>();
+  const models = new ModelStore(path.join(config.dataDir, "models"), (modelId) => {
+    const touch: Promise<void> = db.touchModel(modelId)
+      .catch((err: unknown) => console.error("[mutinybim-web] touching model updated_at failed", { modelId, err }))
+      .finally(() => touches.delete(touch));
+    touches.add(touch);
+  });
+  const creator = new ModelCreator(db, path.join(config.dataDir, "models"));
+  const filesRoot = path.join(config.dataDir, "assistant-files");
+  const files = createModelFileStore({
+    store: bucket ?? diskObjectStore(filesRoot), files: db.files, origin: config.origin,
+    localFileUrl: bucket ? undefined : (key) => valueOrThrow(diskFileUrl(filesRoot, key)),
+    canPublishFrom: (modelId, legacy) => models.filesCanPublishFrom(modelId, legacy),
+    canExportCopy: async ({ personId, modelId, approvedWrite, revision }) => {
+      const baseId = parseBranchModelId(modelId)?.baseModelId;
+      if (!baseId) return false;
+      const found = await db.accessTo(personId, baseId);
+      const copy = found ? await models.copyAdmission(baseId, modelId, personId, found.access !== "view") : null;
+      if (!copy || (approvedWrite && !copy.canWrite)) return false;
+      return (await models.headFor(baseId, modelId))?.revision === revision;
+    },
+  });
+  const library = createLibraryAssetStore({
+    store: diskObjectStore(path.join(config.dataDir, "library-blobs")),
+    repo: createJsonFileLibraryAssetRepository(path.join(config.dataDir, "library-index.json")),
+  });
+  return {
+    models, creator, files, library,
+    beginShutdown: () => models.beginShutdown(),
+    async close() {
+      try { await models.flush(); }
+      finally { await Promise.all(touches); }
+    },
+  };
+}

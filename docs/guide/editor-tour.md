@@ -88,6 +88,15 @@ parallel 3D view.
 Model tools work in plans, sections and the 3D model. On a sheet,
 double-click a plan or section to edit it there.
 
+In a shaded 3D view, the crop box fills the cut faces of opaque native
+solids such as walls and beams. Openings stay clear. Turn off **Crop to the
+box** to see the full members again. The crop only changes the view.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/crop-box-timber-dark.png">
+  <img alt="Three solid timber members cut by a 3D crop box" src="images/crop-box-timber-light.png" width="420">
+</picture>
+
 ## Levels
 
 Parts and runs sit on a level. A blank model starts with one.
@@ -183,6 +192,18 @@ The **Spaces** panel in the sidebar has **Draw space**, **Add drawing** (an
 architect's PDF or picture to trace over; set its scale first),
 **Make from rooms** and a **Rooms from walls** menu. Spaces are drawn on the
 level of the open floor plan.
+
+## Glazed swing doors
+
+Select a single swing door and turn on **Glazed leaf** beside the hinge
+and swing controls. The moving leaf gets one clear pane and an opaque frame.
+**Reset** restores the door type's setting. In the Showcase model, look for
+D102 in the door schedule on sheet A-103.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/glazed-swing-door-dark.png">
+  <img alt="Opaque and glazed single swing doors side by side" src="images/glazed-swing-door-light.png" width="420">
+</picture>
 
 ## Schedules
 

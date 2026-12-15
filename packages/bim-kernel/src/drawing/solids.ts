@@ -1,5 +1,5 @@
 import type { ViewCategory } from "../documents";
-import { beamDimensions } from "../elements/read";
+import { rectangularBeamPrism } from "../elements/beam-prism";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { kindRowOf } from "../kinds/rows";
 import type { KindSolidShape } from "../registry/kind-row-faces";
@@ -291,28 +291,10 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       };
     }
     case "beam": {
-      const d = sub(el.end, el.start);
-      const len = Math.hypot(d.x, d.y);
-      if (len < 1e-6) return null;
-      const u = { x: d.x / len, y: d.y / len };
-      const n = perp(u);
-      const { widthMm, depthMm: depth } = beamDimensions(model.elements, el);
-      const halfW = widthMm / 2;
-      const p = el.placement?.kind === "line" ? el.placement : null;
-      const startOff = p?.startOffsetMm ?? 0;
-      const endOff = p?.endOffsetMm ?? 0;
-      const vAlign = p?.vertical ?? "top";
-      const zShift = vAlign === "bottom" ? depth : vAlign === "center" ? depth / 2 : 0;
-      const zTopStart = floorMm + startOff + zShift;
-      const dz = endOff - startOff;
-      const tilt = Math.abs(dz) > 1e-6 ? { at: el.start, rise: { x: (dz / len) * u.x, y: (dz / len) * u.y } } : undefined;
-      const outline = [
-        { x: el.start.x + n.x * halfW, y: el.start.y + n.y * halfW },
-        { x: el.end.x + n.x * halfW, y: el.end.y + n.y * halfW },
-        { x: el.end.x - n.x * halfW, y: el.end.y - n.y * halfW },
-        { x: el.start.x - n.x * halfW, y: el.start.y - n.y * halfW },
-      ];
-      return { owner: el.id, category: "structure", role: BUILDING_ROLE, pieces: [prism(outline, zTopStart - depth, zTopStart, tilt, tilt)] };
+      const block = rectangularBeamPrism(el, { elements: model.elements, floorMm });
+      if (!block) return null;
+      const piece = prism(block.outline, block.z0, block.z1, block.tilt0, block.tilt1);
+      return { owner: el.id, category: "structure", role: BUILDING_ROLE, pieces: [piece] };
     }
     case "load_point": {
       // A short octagonal stub at its pipe end ("nub"), so it shows and can be picked in 3D.

@@ -20,8 +20,9 @@ import { noteContentFingerprint } from "../annotation/text-note-commands";
 import { executeCommand, type Command } from "../commands";
 import { compareModels, type ModelDiffSummary } from "../graph/model-diff";
 import { withUpgradePolicy, type UpgradePolicy } from "../schema-version/registry";
+import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, ModelState } from "../types";
-import { threeWayMerge } from "./merge";
+import { findDuplicateOrOverlappingViewport, findDuplicateScheduleView, mixedScheduleConflicts, threeWayMerge } from "./merge";
 import type { MergeFieldConflict } from "./merge-types";
 
 export interface RebaseConflict {
@@ -124,6 +125,51 @@ function fieldConflictsFor(
   return merged.conflicts.flatMap((c) => c.fields ?? []);
 }
 
+function findRebaseDuplicateDocument(
+  before: ModelState,
+  after: ModelState,
+  changedIds: readonly ElementId[],
+): { readonly message: string; readonly elementIds: readonly string[] } | null {
+  const existingViews = elementsOfKind(before.elements, "view");
+  const existingViewports = elementsOfKind(before.elements, "viewport");
+  const lookupBeforeView = (id: ElementId) => {
+    const el = before.elements[id];
+    return el?.kind === "view" && !el.deleted ? el : null;
+  };
+  for (const id of changedIds) {
+    const prev = before.elements[id] ?? null;
+    const next = after.elements[id] ?? null;
+    if (next === null || ("deleted" in next && next.deleted)) continue;
+    const wasNew = prev === null || ("deleted" in prev && prev.deleted);
+    if (!wasNew) continue;
+    if (next.kind === "view" && next.viewType === "schedule") {
+      const dup = findDuplicateScheduleView(next, existingViews);
+      if (dup) {
+        return {
+          message: `Cannot replay schedule "${next.name}" (${next.id}): target head already has matching schedule "${dup.name}" (${dup.id}).`,
+          elementIds: [next.id, dup.id],
+        };
+      }
+    } else if (next.kind === "viewport") {
+      const rawCandView = after.elements[next.viewId];
+      const candView = rawCandView?.kind === "view" && !rawCandView.deleted ? rawCandView : null;
+      const dupVp = findDuplicateOrOverlappingViewport(next, candView, existingViewports, lookupBeforeView);
+      if (dupVp) {
+        const sheetEl = before.elements[next.sheetId] ?? after.elements[next.sheetId];
+        const sheetLabel = sheetEl?.kind === "sheet" ? `sheet ${sheetEl.number}` : `sheet ${next.sheetId}`;
+        const existingView = lookupBeforeView(dupVp.viewport.viewId);
+        const existingName = existingView ? `"${existingView.name}"` : dupVp.viewport.viewId;
+        const candName = candView ? `"${candView.name}"` : next.viewId;
+        return {
+          message: `Cannot replay viewport ${next.id} (${candName}) on ${sheetLabel}: target head already placed ${existingName} (viewport ${dupVp.viewport.id}) at a duplicate or overlapping position.`,
+          elementIds: [next.id, dupVp.viewport.id, next.sheetId],
+        };
+      }
+    }
+  }
+  return null;
+}
+
 export function rebaseCommands(
   baseModel: ModelState,
   headModel: ModelState,
@@ -161,6 +207,7 @@ function rebaseCommandsInner(
   let headCur = headModel;
   const rebasedCommands: Command[] = [];
   const conflicts: RebaseConflict[] = [];
+  const placementSteps = new Map<ElementId, number>();
 
   for (let i = 0; i < commands.length; i++) {
     let cmd = commands[i]!;
@@ -216,8 +263,45 @@ function rebaseCommandsInner(
       break;
     }
 
+    const duplicateDoc = findRebaseDuplicateDocument(headCur, res.model, res.changedIds);
+    if (duplicateDoc) {
+      conflicts.push({
+        stepIndex: i,
+        commandType: cmd.type,
+        code: "duplicate_document",
+        message: duplicateDoc.message,
+        elementIds: duplicateDoc.elementIds,
+        blockingDeterminationIds: [],
+        canResolveWithOverride: false,
+        fieldConflicts: [],
+      });
+      rebasedCommands.push(cmd);
+      break;
+    }
+
+    for (const id of [...res.changedIds, ...res.removedIds]) {
+      const el = res.model.elements[id] ?? headCur.elements[id];
+      if (el?.kind === "viewport" || el?.kind === "drawing_item") placementSteps.set(id, i);
+    }
     rebasedCommands.push(cmd);
     headCur = res.model;
+  }
+
+  // A migration may delete the old table after placing its replacement.
+  if (!conflicts.length && placementSteps.size) {
+    const writes = [...placementSteps.keys()].map((elementId) => ({ elementId, record: headCur.elements[elementId] ?? null }));
+    const mixed = mixedScheduleConflicts(
+      elementsOfKind(headModel.elements, "viewport", "drawing_item"),
+      (id) => headModel.elements[id] ?? null, (id) => headCur.elements[id] ?? null, writes,
+    );
+    for (const c of mixed) {
+      const stepIndex = placementSteps.get(c.elementId)!;
+      conflicts.push({
+        stepIndex, commandType: commands[stepIndex]!.type, code: "duplicate_document", message: c.words,
+        elementIds: [c.elementId, ...(c.duplicateOfElementId ? [c.duplicateOfElementId] : [])],
+        blockingDeterminationIds: [], canResolveWithOverride: false, fieldConflicts: [],
+      });
+    }
   }
 
   const allBlockingDeterminationIds = [...new Set(conflicts.flatMap((c) => c.blockingDeterminationIds))];

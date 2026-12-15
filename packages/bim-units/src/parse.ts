@@ -47,6 +47,8 @@ function lengthSpecial(text: string, profile: DisplayProfile | undefined): numbe
   }
   const inch = INCHES.exec(text);
   if (inch) {
+    // Two components denote a mixed fraction, never two whole inch values.
+    if (inch[2] !== undefined && inch[3] !== undefined) return null;
     const inches = Number(inch[2] ?? 0) + (inch[3] !== undefined ? Number(inch[3]) : fraction(inch[4], inch[5]));
     const si = toSI(inches, "in");
     return inch[1] === "-" ? -si : si;
@@ -59,10 +61,6 @@ export function parseToSI(input: string, kind: Kind, profile?: DisplayProfile): 
   let text = input.trim();
   if (text === "") refuse(input, kind, "Type a number.");
   if (profile?.decimal === ",") text = text.replace(/\./g, "").replace(/,/g, ".");
-  if (kind === "length") {
-    const special = lengthSpecial(text, profile);
-    if (special !== null) return special;
-  }
   let forcedUnit: UnitCode | null = null;
   if (kind === "money" && text.startsWith("$")) {
     text = text.slice(1).trim();
@@ -70,6 +68,17 @@ export function parseToSI(input: string, kind: Kind, profile?: DisplayProfile): 
   } else if (kind === "money" && text.startsWith("-$")) {
     text = `-${text.slice(2).trim()}`;
     forcedUnit = "USD";
+  }
+  // Only ungroup the leading integer. A space can also start a fraction
+  // (1 123/128 in), so leave a three-digit numerator with its denominator.
+  if (profile?.thousands === " ") {
+    text = text.replace(/^[+-]?\d{1,3}(?: \d{3})+(?![\d/])/, (whole) => whole.replaceAll(" ", ""));
+  }
+  if (kind === "length") {
+    // Feet and inches are read before NUMBER gets a chance to handle commas.
+    const length = text.includes(",") ? text.replace(/^[+-]?\d{1,3}(?:,\d{3})+(?!\d)/, (whole) => whole.replaceAll(",", "")) : text;
+    const special = lengthSpecial(length, profile);
+    if (special !== null) return special;
   }
   const m = NUMBER.exec(text);
   if (!m) refuse(input, kind, "Start with a number, like 12.5 or 1,250.");

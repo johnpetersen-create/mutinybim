@@ -1,4 +1,5 @@
 import { elementsOfKind, hostVoidsOf, nextStoryLevel, type BimElement, type ElementKindItem, type FacePair, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
+import { creationOnlyValueRefusal } from "./creation-only";
 import { RAILING_KIND_ROW } from "./railing";
 
 /**
@@ -420,6 +421,7 @@ export const ROOF_KIND_ROW: ElementKindItem = {
   nature: "physical",
   newForOlderPeers: true,
   shape: { fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "thicknessMm", form: "number" }, { name: "baseOffsetMm", form: "number", optional: true }, { name: "form", form: "string", optional: true }, { name: "slope", form: "architecture.slope", optional: true }], points: (el) => asRoof(el)?.outline ?? [] },
+  validateValues: (el, incoming) => creationOnlyValueRefusal(el, incoming, "roof"),
   anchor: (el) => {
     const r = asRoof(el);
     return r ? centroid(r.outline) : null;
@@ -773,6 +775,8 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     points: (el) => { const s = asStair(el); return s ? [s.start, s.end] : []; },
   },
   validateValues(el, incoming, elements) {
+    const creationOnly = creationOnlyValueRefusal(el, incoming, "stair");
+    if (creationOnly) return creationOnly;
     for (const k of Object.keys(incoming)) {
       if (k === "risers") return 'Use "architecture.risers" (not bare "risers") on a stair so geometry updates';
       if (STAIR_FLIGHT1_SHADOW_KEYS.has(k)) return `Use "architecture.flight1_risers" (not "${k}") on a stair to set Flight 1's riser count`;

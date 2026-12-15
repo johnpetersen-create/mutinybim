@@ -22,7 +22,7 @@ import {
   type ModelState,
   type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
-import { activePackSet, modelPackSet, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
+import { activePackSet, modelPackSet, modelStatePackSet, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { agentOnBehalfOf } from "./agent-principal";
 import { messageErrorReply, readClientMessage, type ClientMessage, type Presence, type ServerMessage, type SessionReport } from "./protocol";
 import { peerHas, peerProtocol, PROTOCOL_FEATURES, serverProtocol, type Protocol } from "./protocol-version";
@@ -209,6 +209,9 @@ export class SyncHub {
   private readonly peers = new Map<string, Protocol>();
   /** The model this hub serves, once its head has been read (its add-on set lowers records for older peers). */
   private modelId: string | null = null;
+  /** Resolved from a trusted head. Undefined means the model's setup changed and must be reread. */
+  private wirePacks: PackSet | null | undefined;
+  private wirePackGeneration = 0;
   readonly protocol: Protocol;
 
   constructor(
@@ -239,6 +242,12 @@ export class SyncHub {
     sequencer.onCommit((changeset) => {
       const { revision, actor, idempotencyKey } = changeset;
       this.observedHead = Math.max(this.observedHead, revision);
+      // Only settings or organization records can change a model's active packs.
+      if (changeset.settings !== undefined || changeset.elements.some((el) => el.kind === "organization")
+          || changeset.removedIds?.some((id) => changeset.before?.[id]?.kind === "organization")) {
+        this.wirePacks = undefined;
+        this.wirePackGeneration += 1;
+      }
       if (revision > sequencer.durableRevision(revision)) {
         this.addPending(this.pendingByActor, actor.id, revision);
         const sender = this.origin.get(idempotencyKey);
@@ -384,7 +393,19 @@ export class SyncHub {
   }
 
   private async dispatch(conn: HubConnection, raw: string): Promise<void> {
-    const read = readClientMessage(raw);
+    let wirePacks: PackSet | null | undefined;
+    if (this.principals.has(conn.id) && this.modelId !== null) {
+      // The first welcome already read the scope. Refresh only after a setup edit.
+      // Do not infer a scope from the caller's edit or apply it to unknown callers.
+      while (this.wirePacks === undefined) {
+        const generation = this.wirePackGeneration;
+        const head = await this.sequencer.head();
+        if (!this.principals.has(conn.id)) return;
+        if (generation === this.wirePackGeneration) this.wirePacks = modelStatePackSet(head);
+      }
+      wirePacks = this.wirePacks;
+    }
+    const read = withPackSet(wirePacks, () => readClientMessage(raw));
     if (!read.ok) {
       this.sendTo(conn, messageErrorReply(read));
       return;
@@ -736,6 +757,7 @@ export class SyncHub {
     const interest = this.interests.get(conn.id);
     const sliceStarted = performance.now();
     this.modelId = head.modelId;
+    this.wirePacks = modelStatePackSet(head);
     const model = this.lowerModelFor(conn.id, sliceModel(head, interest));
     const unreadable = this.unreadablePartType(conn.id, elementValues(model.elements));
     if (unreadable) return this.revoke(conn.id, unreadable);

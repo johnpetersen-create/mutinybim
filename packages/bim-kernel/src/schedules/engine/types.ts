@@ -177,3 +177,12 @@ export interface ScheduleProblem {
   readonly message: string;
   readonly columnId?: ColumnId;
 }
+
+export class ScheduleDefinitionError extends Error {
+  readonly problems: readonly ScheduleProblem[];
+  constructor(problems: readonly ScheduleProblem[]) {
+    super(problems.map((p) => p.message).join("\n"));
+    this.name = "ScheduleDefinitionError";
+    this.problems = problems;
+  }
+}

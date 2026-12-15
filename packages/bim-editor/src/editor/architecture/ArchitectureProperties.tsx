@@ -1,6 +1,7 @@
 'use client'
 
 import { boundsRooms, elementsOfKind, elementValueSource, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, unitSystemOf, type BimElement, type ElementTypeElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
+import { GLAZED_LEAF_KEY, resolveDoorOperation } from '@permitzip/bim-pack-architecture'
 import { formatRating, ratingKindRow, ratingOf, ratingSourceOf } from '@permitzip/bim-kernel/rated-routes'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Badge } from '../../ui/badge'
@@ -292,6 +293,12 @@ function DoorFlips({ model, el, submit, editBlocked, notify }: { readonly model:
       notify(err, 'error')
     }
   }
+  const op = resolveDoorOperation(el, model.elements)
+  const glazing = elementValueSource(model.elements, el, GLAZED_LEAF_KEY)
+  const setGlazing = (value: boolean | null) => {
+    const err = submit({ type: 'set_element_values', elementIds: [el.id], values: { [GLAZED_LEAF_KEY]: value } }, 'Change door leaf glazing')
+    if (err) notify(err, 'error')
+  }
   const hingeWhy = typeof doorFlipCommand(model.elements, el, 'hinge') === 'string' ? 'This door has a leaf on each jamb, or slides: no hinge side to flip' : null
   return (
     <Field data-testid="architecture-door-flips">
@@ -304,6 +311,15 @@ function DoorFlips({ model, el, submit, editBlocked, notify }: { readonly model:
           Flip swing
         </Button>
       </div>
+      {op === 'SINGLE_SWING_LEFT' || op === 'SINGLE_SWING_RIGHT' ? (
+        <div className="flex items-center gap-2">
+          <Switch id="architecture-glazed-leaf" disabled={editBlocked !== null} checked={glazing.value === true} onCheckedChange={setGlazing} />
+          <FieldLabel htmlFor="architecture-glazed-leaf">Glazed leaf</FieldLabel>
+          {glazing.from === 'instance' ? (
+            <Button type="button" size="sm" variant="ghost" disabled={editBlocked !== null} onClick={() => setGlazing(null)}>Reset</Button>
+          ) : null}
+        </div>
+      ) : null}
       <FieldDescription>{editBlocked ?? hingeWhy ?? 'Hinge: the jamb it hangs on. Swing: the side of the wall it opens to.'}</FieldDescription>
     </Field>
   )

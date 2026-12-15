@@ -1,6 +1,6 @@
 /**
- * Read a door's editable Architecture add-on field from the same schedule the
- * grid opens. Flip the door using the kit, then check the new published value.
+ * Set a glass pane in a single swing door. Flip its hinge and check that
+ * the schedule still shows one glazed door with the same mark.
  * Run on an empty model, or set `showcase` to true for A-103's Door Schedule.
  */
 import { building, defineScript, documents, units } from "@permitzip/bim-script";
@@ -16,9 +16,10 @@ export default defineScript({
       const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
       const walls = building.walls(ctx, { level, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(14), y: units.ft(0) }],
         thickness: units.in(6), height: units.ft(9) });
-      building.door(ctx, { wall: walls.element(1), along: units.ft(6), width: units.in(36), mark, handing: "LHR" });
+      building.door(ctx, { wall: walls.element(1), along: units.ft(6), width: units.in(36), mark, handing: "LHR", glazedLeaf: true });
       schedule = documents.schedule(ctx, { name: "Door Schedule", classes: ["arch.door"], columns: ["mark",
-        { id: "handing", kind: "field", path: "architecture.door_handing", heading: "HANDING" }], sort: ["mark"] });
+        { id: "handing", kind: "field", path: "architecture.door_handing", heading: "HANDING" },
+        { id: "leaf", kind: "field", path: "architecture.glazed_leaf", heading: "GLAZED LEAF" }], sort: ["mark"] });
       const sheet = documents.sheet(ctx, { number: "A-103", name: "Door schedule demo" });
       documents.place(ctx, sheet, schedule, { x: units.mm(225), y: units.mm(175) });
     }
@@ -27,8 +28,9 @@ export default defineScript({
     building.flipDoor(ctx, before.element, "hinge");
     const after = documents.scheduleRows(ctx, schedule).rows.find((row) => row.key === before.key);
     if (!after || after.cells.handing === before.cells.handing) throw new Error(`The schedule did not show the new handing for ${mark}.`);
+    if (before.cells.leaf !== true || after.cells.leaf !== true) throw new Error(`Check the glazing for ${mark} in the Door Schedule.`);
     if (showcase) ctx.note({ publicNote: "Demonstrate the revised hinge hand on the synthetic A-103 Door Schedule." });
     ctx.label(`Flip ${mark} and verify the Door Schedule handing`);
-    ctx.report("Door handing", { mark, before: before.cells.handing, after: after.cells.handing });
+    ctx.report("Door handing", { mark, before: before.cells.handing, after: after.cells.handing, glazedLeaf: after.cells.leaf });
   },
 });

@@ -20,7 +20,6 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { parseAgentSubject, parseBranchModelId } from "@permitzip/bim-kernel";
 import { createDefaultThermalAnalysisRunner, resolveThermalWorkerEnv, TOOL_FAMILIES } from "@permitzip/bim-mcp";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
 import {
   AnalyticalDesignDaySolver,
   HttpThermalSolver,
@@ -29,9 +28,11 @@ import {
   validateEpJsonDocument,
 } from "@permitzip/bim-pack-thermal";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
-import { principalForAgentKey, readClientMessage, type HubConnection, type SyncHub } from "@permitzip/bim-sync";
+import { principalForAgentKey, readClientMessage, type HubConnection } from "@permitzip/bim-sync";
 import { createEditorDemo, type EditorDemo } from "../../../packages/bim-editor/demo/server";
 import { hostedEditorInputs } from "./editor-inputs";
+import { BODY_LIMIT } from "./body-limit";
+import { parseHostedApprovalDetail, parseHostedApprovalList, parseHostedApprovalSubmission, type HostedApprovalProvider, type HostedApprovalSubmission } from "./hosted-approvals";
 import { ApprovalBook, approvalTitle } from "./assistant-approvals";
 import { approveAuthorize, checkAuthorize, errorRedirect, type AssistantAuthOptions } from "./assistant-auth";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
@@ -43,21 +44,24 @@ import { NotePublication } from "./note-publication";
 import { openSupabaseStore } from "./db-supabase";
 import { createThermalWorkerFetch } from "./thermal-fetch";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
-import { DEFAULT_STARTER, ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
-import { ModelCreator } from "./model-creation";
-import { createModelFileStore } from "./model-file-store";
-import { createJsonFileLibraryAssetRepository, createLibraryAssetStore } from "./library-asset-store";
+import { DEFAULT_STARTER, type ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
+import { createLocalWebStorage, type WebModelHub, type WebModels, type WebStorage, type WebStorageFactory } from "./web-storage";
+import { watchReview } from "./review-watch";
+import { parseReviewPublicationRequest, parseReviewPublicationResponse } from "./model-reviews";
+import { parseReviewAlternativeRequest, parseReviewAlternativeResponse, parseReviewProposal } from "./model-reviews";
+import { comparisonContextAvailable } from "./review-comparison";
+import { parseReviewList, parseReviewListRequest, parseModelReviews, parseReviewDetail, parseReviewDetailRequest, parseReviewContext, parseReviewSelection, ReviewAccessDenied, ReviewContextChanged, type ModelReview, type ModelReviewProvider, type ReviewContext } from "./model-reviews";
 import { createSiteContextHandler } from "./site-context-handler";
 import type { StoredObject } from "@permitzip/bim-object-store";
 import type { ObjectStoreError } from "@permitzip/bim-object-store/errors";
-import { valueOrThrow, type Result } from "@permitzip/bim-object-store/result";
+import type { Result } from "@permitzip/bim-object-store/result";
 import { downloadName } from "./model-files";
 import { finishSignIn, SignInError, startSignIn, type Fetch } from "./oauth";
 import { createLinkedHosts, LINK_STATE_PREFIX, linkedReturnFor, readLinkKeys, type LinkedProvider, type LinkKeys } from "./linked-hosts";
 import { readReviewFeedback, requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { approvalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence } from "./approval-plan";
-import { approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
+import { hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
 import { confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
 import { INVITATION_DAYS, normalizeInviteEmail, type InvitationRole } from "./model-invitations";
 import { bindOAuthState, CONFIRM_LINK_HOURS, digest, hashPassword, issueEmailConfirmation, issuePasswordReset, pkcePair, randomToken, verifyPassword } from "./secrets";
@@ -73,7 +77,6 @@ const SESSION_DAYS = 30;
 const SESSION_TOUCH_MS = 5 * 60_000;
 const PRE_AUTH_WS_BYTES = 64 * 1024;
 const PRE_AUTH_WS_TIMEOUT_MS = 15_000;
-const BODY_LIMIT = 64 * 1024;
 /** After a linked sign-in, a password can be set without the old one for this long (the recovery path). */
 const RECOVERY_WINDOW_MS = 10 * 60_000;
 
@@ -128,7 +131,23 @@ function clientIp(req: IncomingMessage, trustProxy: boolean): string {
   return req.socket.remoteAddress ?? "?";
 }
 
-export interface AppOptions {
+export type { HostedApprovalProvider, HostedApprovalTarget, HostedApprovalCard, HostedApprovalDetail, HostedApprovalSubmission } from "./hosted-approvals";
+export type { ModelReview, ModelReviewProvider, ModelReviewTarget, ReviewDetail, ReviewProposal, ReviewAlternativeRequest, ReviewAlternativeResponse } from "./model-reviews";
+
+/** Identity read from the app's existing native session, never from a request body. */
+export interface VerifiedWebSession { readonly id: string; readonly userId: string }
+
+export interface AppOptions<Models extends WebModels = ModelStore> {
+  /** A prepared records backend, independent of the login provider. The app owns its lifetime. */
+  readonly records?: (config: WebConfig) => Db;
+  /** Run one HTTP request or socket message with its verified native session; null for other authentication. */
+  readonly withVerifiedSession?: <T>(session: VerifiedWebSession | null, action: () => Promise<T>) => Promise<T>;
+  /** A complete host storage bundle. Omit to retain the personal/self-hosted disk stores. */
+  readonly storage?: WebStorageFactory<Models>;
+  /** Optional reader for the signed-in person's published reviews of this exact model head. */
+  readonly reviews?: ModelReviewProvider;
+  /** Optional human checkpoints in the existing Approvals pages; absent in personal deployments. */
+  readonly approvalProvider?: HostedApprovalProvider;
   /** Used by tests to answer the sign-in provider's addresses. */
   readonly fetchImpl?: Fetch;
   /** Skip the editor bundle (tests that only need accounts and sync). */
@@ -156,10 +175,10 @@ function scriptsFor(config: WebConfig): HostedScripts {
   return sealedScripts(new ScriptSandbox({ runnerDir: chosen.runnerDir ?? DEFAULT_RUNNER_DIR, workDir: path.join(os.tmpdir(), "mutinybim-script-requests"), ...(chosen.maxRunning ? { maxRunning: chosen.maxRunning } : {}) }));
 }
 
-export interface App {
+export interface App<Models extends WebModels = ModelStore> {
   readonly server: Server;
   readonly db: Db;
-  readonly models: ModelStore;
+  readonly models: Models;
   listen(): Promise<void>;
   /** Waits for work the app finished after replying, such as sending email. */
   settled(): Promise<void>;
@@ -173,7 +192,7 @@ class Refusal extends Error {
 }
 
 /** An opened stored file, or a refusal saying the file store isn't answering (the failure is logged, never shown). */
-function openedOrRefuse(opened: Result<StoredObject | null, ObjectStoreError>, fileId: string): StoredObject | null {
+function openedOrRefuse<T>(opened: Result<T, ObjectStoreError>, fileId: string): T {
   if (opened.ok) return opened.value;
   const { error } = opened;
   console.error("[mutinybim-web] a stored file couldn't be opened", {
@@ -314,30 +333,40 @@ class Throttle {
   }
 }
 
-export function createApp(config: WebConfig, options: AppOptions = {}): App {
+export function createApp(config: WebConfig, options?: AppOptions): App;
+export function createApp<Models extends WebModels>(config: WebConfig, options: AppOptions<Models> & { readonly storage: WebStorageFactory<Models> }): App<Models>;
+export function createApp(config: WebConfig, options: AppOptions<WebModels> = {}): App<WebModels> {
   installFirstPartyAddOns();
-  const db: Db = config.supabase?.secretKey
+  const db: Db = options.records !== undefined ? options.records(config) : config.supabase?.secretKey
     ? openSupabaseStore({ url: config.supabase.url, secretKey: config.supabase.secretKey, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) })
     : openDb(path.join(config.dataDir, "accounts.sqlite"));
-  const models = new ModelStore(path.join(config.dataDir, "models"), (modelId) => {
-    void db.touchModel(modelId).catch((err: unknown) => console.error("[mutinybim-web] touching model updated_at failed", { modelId, err }));
-  });
-  const creator = new ModelCreator(db, path.join(config.dataDir, "models"));
-  const filesRoot = path.join(config.dataDir, "assistant-files");
-  const fileStore = createModelFileStore({
-    store: diskObjectStore(filesRoot), files: db.files, origin: config.origin,
-    localFileUrl: (key) => valueOrThrow(diskFileUrl(filesRoot, key)),
-    canPublishFrom: (modelId, legacy) => models.filesCanPublishFrom(modelId, legacy),
-    canExportCopy: async ({ personId, modelId, approvedWrite, revision }) => {
-      const copy = await copyExportAccess(personId, modelId);
-      if (!copy || (approvedWrite && !copy.canWrite)) return false;
-      return (await models.headFor(baseModelOf(modelId), modelId))?.revision === revision;
-    },
-  });
-  const libraryAssetStore = createLibraryAssetStore({
-    store: diskObjectStore(path.join(config.dataDir, "library-blobs")),
-    repo: createJsonFileLibraryAssetRepository(path.join(config.dataDir, "library-index.json")),
-  });
+  let storage: WebStorage | undefined;
+  try {
+    storage = (options.storage === undefined ? createLocalWebStorage : options.storage)({ config, db });
+    return buildApp(config, options, db, storage);
+  } catch (err) {
+    void closeStorage(db, storage).catch((problem: unknown) =>
+      console.error("[mutinybim-web] startup cleanup failed", { code: errorCode(problem) }));
+    throw err;
+  }
+}
+
+async function closeStorage(db: Db, storage?: WebStorage): Promise<void> {
+  try { if (storage) await storage.close(); }
+  finally { await db.close(); }
+}
+
+function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, storage: WebStorage): App<WebModels> {
+  const reviews = options.reviews;
+  let closing: Promise<void> | undefined;
+  // Closing a transport cannot cancel work already admitted to the backend.
+  const inFlight = new Set<Promise<unknown>>();
+  function track(work: Promise<unknown>): void {
+    inFlight.add(work);
+    const done = () => { inFlight.delete(work); };
+    void work.then(done, done);
+  }
+  const { models, creator, files: fileStore, library: libraryAssetStore } = storage;
   const siteContextHandler = createSiteContextHandler();
   const throttle = new Throttle(20, 10 * 60_000);
   const mailer = options.mailer !== undefined ? options.mailer : config.mail ? smtpMailer(config.mail) : null;
@@ -405,7 +434,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     if (last !== undefined && nowMs - last < SESSION_TOUCH_MS) return;
     sessionTouchAt.set(tokenHash, nowMs);
     if (sessionTouchAt.size > 4096) sessionTouchAt.clear();
-    void db.touchSession(tokenHash).catch(() => {});
+    track(db.touchSession(tokenHash).catch(() => {}));
   };
 
   const sessionToken = (req: IncomingMessage): string | null => cookies(req).get(SESSION_COOKIE) ?? null;
@@ -499,11 +528,43 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     return found ? models.copyAdmission(baseId, modelId, personId, found.access !== "view") : null;
   }
 
+  /** A share can outlive a signed-out browser. Verify both after storage I/O. */
+  async function liveFileGrant<T>(req: IncomingMessage, user: UserRow, lookup: Promise<T>): Promise<T | null> {
+    const grant = await lookup;
+    return grant && (await sessionUser(req))?.id === user.id ? grant : null;
+  }
+
+  /** Recheck the grant after bucket I/O, immediately before releasing a bearer URL. */
+  async function redirectDownload(res: ServerResponse, fileId: string, key: string, name: string, contentType: string,
+    stillAllowed: () => Promise<boolean>, expectedBytes?: number): Promise<void> {
+    const store = fileStore.remoteDownloads;
+    if (!store?.signReadUrl) throw new Refusal(503, "This store cannot sign download links.");
+    const info = openedOrRefuse(await store.head(key), fileId);
+    if (!info || (expectedBytes !== undefined && info.sizeBytes !== expectedBytes)) throw new Refusal(404, NO_FILE);
+    const url = openedOrRefuse(await store.signReadUrl(key, { expiresInSeconds: 300, downloadName: name, contentType }), fileId);
+    if (!await stillAllowed()) throw new Refusal(404, NO_FILE);
+    res.writeHead(302, { location: url, "cache-control": "private, no-store", "referrer-policy": "no-referrer" });
+    res.end();
+  }
+
   const reachableModel = async (user: UserRow, modelId: string): Promise<{ readonly model: ModelRow; readonly access: ModelAccess }> => {
     const found = await db.accessTo(user.id, modelId);
     if (!found) throw new Refusal(404, NOT_YOURS);
     return found;
   };
+
+  async function reviewRevision(user: UserRow, modelId: string, branch: string | null): Promise<number> {
+    const { model, access } = await reachableModel(user, modelId);
+    const requested = branch === null ? model.id : `${model.id}~${branch}`;
+    if (branch !== null && (!parseBranchModelId(requested) ||
+        !await models.copyAdmission(model.id, requested, user.id, access !== "view"))) {
+      throw new Refusal(404, NOT_YOURS);
+    }
+    const head = await models.headFor(model.id, requested);
+    if (!head) throw new Refusal(404, NOT_YOURS);
+    return head.revision;
+  }
+
   /** Renaming, deleting and sharing are the owner's alone. */
   const ownModel = async (user: UserRow, modelId: string): Promise<ModelRow> => {
     const found = await reachableModel(user, modelId);
@@ -849,7 +910,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     }
 
     // The tool server and its sign-in addresses take requests from assistants (other origins, bearer tokens, no cookies).
-    if (await assistantTools.handle(req, res, url)) return;
+    if (!options.withVerifiedSession && await assistantTools.handle(req, res, url)) return;
 
     if (method === "POST" && !sameOrigin(req)) throw new Refusal(403, "That form came from another site, so it was not accepted. Reload this app and try again.");
 
@@ -1448,18 +1509,21 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
 
     const filesRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files$/);
     if (user && method === "GET" && filesRoute?.[1]) {
-      const { model, access } = await reachableModel(user, filesRoute[1]);
+      const { model } = await reachableModel(user, filesRoute[1]);
       const branchId = url.searchParams.get("branch");
       if (branchId !== null) {
         const scope = `${model.id}~${branchId}`;
-        const copy = await copyExportAccess(user.id, scope);
-        if (!copy) throw new Refusal(404, NO_FILE);
-        const files = await fileStore.copyExports(scope);
         if (!await copyExportAccess(user.id, scope)) throw new Refusal(404, NO_FILE);
+        const files = await fileStore.copyExports(scope);
+        const copy = await liveFileGrant(req, user, copyExportAccess(user.id, scope));
+        if (!copy) throw new Refusal(404, NO_FILE);
         return html(res, 200, filesPage(config, user, model, copy.canWrite ? "edit" : "view", files, new Map(), { id: branchId, name: copy.name }), { "cache-control": "private, no-store" });
       }
       const files = await db.files.of(model.id);
-      return html(res, 200, filesPage(config, user, model, access, files, await fileStore.describe(files)));
+      const details = await fileStore.describe(files);
+      const current = await liveFileGrant(req, user, db.accessTo(user.id, model.id));
+      if (!current) throw new Refusal(404, NO_FILE);
+      return html(res, 200, filesPage(config, user, current.model, current.access, files, details));
     }
     const copyFileRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files\/copy\/([A-Za-z0-9_-]{1,64})\/(f-[0-9a-f]{32})$/);
     if (user && method === "GET" && copyFileRoute?.[1] && copyFileRoute[2] && copyFileRoute[3]) {
@@ -1467,12 +1531,16 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       if (!await copyExportAccess(user.id, scope)) throw new Refusal(404, NO_FILE);
       const file = await fileStore.copyExport(scope, copyFileRoute[3]);
       if (!file) throw new Refusal(404, NO_FILE);
+      const stillAllowed = async () => Boolean(await liveFileGrant(req, user, copyExportAccess(user.id, scope)));
+      if (fileStore.remoteDownloads?.signReadUrl) {
+        return redirectDownload(res, file.id, file.storage_key, file.download_name, file.content_type, stillAllowed, file.size_bytes);
+      }
       const stored = openedOrRefuse(await fileStore.open(file), file.id);
       if (!stored) throw new Refusal(404, NO_FILE);
       let sendable = false;
       try {
         // Checked again after opening: access can change while the file opens.
-        sendable = stored.info.sizeBytes === file.size_bytes && Boolean(await copyExportAccess(user.id, scope));
+        sendable = stored.info.sizeBytes === file.size_bytes && await stillAllowed();
       } finally {
         if (!sendable) await stored.body.cancel().catch(() => undefined);
       }
@@ -1483,19 +1551,37 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         etag: `"${file.sha256}"`,
       });
     }
-    const fileRoute = pathname.match(/^\/files\/(f-[0-9a-f]{32})$/);
+    const fileRoute = pathname.match(/^\/files\/(f-[0-9a-f]{32})(\/manifest)?$/);
     if (user && method === "GET" && fileRoute?.[1]) {
       const file = await db.files.byId(fileRoute[1]);
       const found = file ? await db.accessTo(user.id, file.model_id) : null;
       if (!file || !found) throw new Refusal(404, NO_FILE);
-      const stored = openedOrRefuse(await fileStore.open(file), file.id);
+      const manifest = Boolean(fileRoute[2]);
+      if (manifest && (!fileStore.remoteDownloads || file.kind !== "issued_set" || !/\/issues\/[^/]+\/[^/]+\.pdf$/.test(file.storage_key))) {
+        throw new Refusal(404, NO_FILE);
+      }
+      const key = manifest ? file.storage_key.replace(/[^/]+$/, "manifest.json") : file.storage_key;
+      const name = manifest ? "manifest.json" : downloadName(found.model.name, file);
+      const contentType = manifest ? "application/json" : file.content_type;
+      const stillAllowed = async () => Boolean(await liveFileGrant(req, user, db.accessTo(user.id, file.model_id)));
+      if (fileStore.remoteDownloads?.signReadUrl) {
+        return redirectDownload(res, file.id, key, name, contentType, stillAllowed);
+      }
+      const stored = openedOrRefuse(await fileStore.open({ storage_key: key }), file.id);
       if (!stored) {
-        console.error("[mutinybim-web] a listed file's contents are missing from the data folder", { fileId: file.id, modelId: file.model_id });
+        console.error("[mutinybim-web] a listed file's contents are missing from storage", { fileId: file.id, modelId: file.model_id });
         throw new Refusal(404, "That file's contents are no longer stored on this server. Print or issue the set again.");
       }
+      if (fileStore.remoteDownloads) {
+        // A share may have changed while opening the remote object.
+        let sendable = false;
+        try { sendable = await stillAllowed(); }
+        finally { if (!sendable) await stored.body.cancel().catch(() => undefined); }
+        if (!sendable) throw new Refusal(404, NO_FILE);
+      }
       return sendStored(res, stored, {
-        "content-type": file.content_type,
-        "content-disposition": `attachment; filename="${downloadName(found.model.name, file)}"`,
+        "content-type": contentType,
+        "content-disposition": `attachment; filename="${name}"`,
       });
     }
 
@@ -1694,8 +1780,39 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       return redirect(res, await approveAuthorize(checked.request, user, assistantAuth));
     }
 
-    if (user && pathname === "/approvals" && method === "GET") return html(res, 200, approvalsPage(config, user, await approvals.of(user.id)));
-    const approvalRoute = pathname.match(/^\/approvals\/([0-9a-f-]{36})$/);
+    const checkpointSession = async () => {
+      if (!user || req.headers.authorization) throw new Error("Native sign-in required");
+      const token = sessionToken(req);
+      const loginHash = token ? digest(token) : null;
+      const login = loginHash ? await db.session(loginHash) : null;
+      if (!login || login.user.id !== user.id || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(login.id)) throw new Error("Native sign-in required");
+      return {
+        target: { userId: user.id, sessionId: login.id },
+        recheck: async () => {
+          const current = loginHash ? await db.session(loginHash) : null;
+          if (current?.user.id !== user.id || current.id !== login.id) throw new Error("Sign-in changed");
+        },
+      };
+    };
+    if (user && pathname === "/approvals" && method === "GET") {
+      const pending = await approvals.of(user.id);
+      if (!options.approvalProvider) return html(res, 200, approvalsPage(config, user, pending));
+      try {
+        const login = await checkpointSession();
+        let hosted: ReturnType<typeof parseHostedApprovalList>;
+        try {
+          hosted = parseHostedApprovalList(await options.approvalProvider.list(login.target));
+        } catch {
+          await login.recheck();
+          return html(res, 503, approvalsPage(config, user, pending, [], true), { "cache-control": "no-store" });
+        }
+        await login.recheck();
+        return html(res, 200, approvalsPage(config, user, pending, hosted.filter(item => !pending.some(existing => existing.id === item.id))), { "cache-control": "no-store" });
+      } catch {
+        return html(res, 503, messagePage(config, user, "Approvals unavailable", "Your project checkpoints could not be read. Reload this page to try again.", { href: "/approvals", label: "Reload approvals" }), { "cache-control": "no-store" });
+      }
+    }
+    const approvalRoute = pathname.match(/^\/approvals\/([0-9a-fA-F-]{36})$/);
     if (user && approvalRoute?.[1]) {
       const id = approvalRoute[1];
       const hidden = "That approval request isn't yours, or you no longer have access to review it. Nothing changed.";
@@ -1705,7 +1822,38 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       const notFound = () => wantsJson ? json(res, 404, { error: hidden }) : html(res, 404, messagePage(config, user, "Not found", hidden, { href: "/approvals", label: "Approvals" }), headers);
       if (method === "GET" || method === "POST") {
         const pending = await approvals.get(user.id, id);
-        if (!pending) return notFound();
+        if (!pending) {
+          if (!options.approvalProvider) return notFound();
+          // The host receives only the persisted native identity. It must authorize the exact
+          // action inside its transaction; neither this form nor a prior GET confers authority.
+          let login: Awaited<ReturnType<typeof checkpointSession>> | undefined;
+          let submission: HostedApprovalSubmission | undefined;
+          try {
+            login = await checkpointSession();
+            if (method === "POST" && (req.headers.origin !== config.origin || !sameOrigin(req) || req.headers["content-type"]?.split(";")[0] !== "application/x-www-form-urlencoded")) {
+              return html(res, 403, messagePage(config, user, "Request unavailable", "Open this request in the app before submitting it.", { href: "/approvals", label: "Approvals" }), headers);
+            }
+            if (method === "POST") {
+              const parsed = parseHostedApprovalSubmission(await readForm(req));
+              await login.recheck();
+              submission = parsed;
+            }
+            const detail = submission
+              ? await options.approvalProvider.act(login.target, id, submission)
+              : await options.approvalProvider.read(login.target, id);
+            if (!detail) return html(res, 404, messagePage(config, user, "Request unavailable", "This request is unavailable in your current sign-in.", { href: "/approvals", label: "Approvals" }), headers);
+            const checked = parseHostedApprovalDetail(detail, id);
+            await login.recheck();
+            return html(res, 200, hostedApprovalPage(config, user, checked), headers);
+          } catch {
+            // A transport failure after a decision does not prove that decision rolled back.
+            // Only the original live sign-in may receive the exact retry controls.
+            if (login && submission) {
+              try { await login.recheck(); } catch { submission = undefined; }
+            }
+            return html(res, 409, hostedApprovalUnavailablePage(config, user, id, submission), headers);
+          }
+        }
         const form = method === "POST" ? await readForm(req) : null;
         let stale = false;
         const review = pending.kind === "retry" ? approvalPlanEvidence(pending.landing) : undefined;
@@ -1777,6 +1925,219 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     // What is waiting for this person's answer (the editor's notice and the header count read it every few seconds).
     if (user && method === "GET" && pathname === "/api/hosted/approvals/waiting") return json(res, 200, { waiting: await approvals.waiting(user.id) });
 
+    const reviewRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/reviews(\/detail|\/watch|\/list|\/alternative|\/publication)?$/);
+    if (user && reviewRoute?.[1]) {
+      if (!reviews) return json(res, 404, { error: "Reviews are not enabled." });
+      if (reviews.listWatch && (!reviews.context || !reviews.detail || !reviews.watch ||
+          !reviews.listWatch.read || !reviews.listWatch.watch)) {
+        return json(res, 503, { error: "Live access checks are unavailable." });
+      }
+      const subroute = reviewRoute[2];
+      const publishing = subroute === "/publication";
+      if (publishing && (!reviews.publication || !reviews.context)) return json(res, 404, { error: "Publication is not enabled." });
+      const responding = subroute === "/alternative";
+      if (responding && (!reviews.alternative || !reviews.watch)) return json(res, 404, { error: "Responses are not enabled." });
+      const listing = subroute === "/list";
+      if (listing && !reviews.listWatch) return json(res, 404, { error: "Live access checks are not enabled." });
+      const watching = reviewRoute[2] === "/watch";
+      if (watching && !reviews.watch) return json(res, 404, { error: "Live access checks are not enabled." });
+      if (subroute && !publishing && (!reviews.context || !reviews.detail)) return json(res, 404, { error: "Shared markups are not enabled." });
+      if (subroute ? method !== "POST" : method !== "GET" && !(method === "POST" && reviews.context)) return json(res, 405, { error: "Method not allowed." });
+      // The page ID only detects an account switch. The session owns the identity.
+      if (!sameOrigin(req) || req.headers["x-review-user"] !== user.id) {
+        return json(res, 403, { error: "Reload the editor before reading reviews." });
+      }
+      const modelId = reviewRoute[1];
+      const branch = url.searchParams.get("branch");
+      if (url.searchParams.size !== (branch === null ? 0 : 1)) return json(res, 400, { error: "Invalid review request." });
+      // Two sign-ins for one account may have different review permissions.
+      // Legacy sessions can have a shortened token hash in place of an ID.
+      const token = sessionToken(req);
+      const loginHash = token ? digest(token) : null;
+      const login = loginHash ? await db.session(loginHash) : null;
+      if (!login || login.user.id !== user.id || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(login.id)) {
+        return json(res, 401, { error: "Sign in again to read reviews." });
+      }
+      let selection, requested, responseRequest, publicationRequest;
+      if (method === "POST") {
+        if (!req.headers.origin || req.headers["content-type"]?.split(";")[0] !== "application/json") {
+          return json(res, 400, { error: "Use the review controls in this editor." });
+        }
+        const body = await readBody(req);
+        try {
+          const input: unknown = JSON.parse(body);
+          if (listing || (watching && input && typeof input === "object" && "listKey" in input)) {
+            if (!reviews.listWatch) return json(res, 404, { error: "Live access checks are not enabled." });
+            requested = parseReviewListRequest(input);
+          } else if (publishing) {
+            publicationRequest = parseReviewPublicationRequest(input);
+          } else if (responding) {
+            responseRequest = parseReviewAlternativeRequest(input);
+            requested = responseRequest;
+          } else if (subroute) requested = parseReviewDetailRequest(input);
+          else selection = parseReviewSelection(input);
+        }
+        catch { return json(res, 400, { error: "Refresh and try again." }); }
+      }
+      const revision = await reviewRevision(user, modelId, branch);
+      const target = { userId: user.id, sessionId: login.id, modelId, branch, revision };
+      let context, detail, listKey;
+      let responseFirm: string | undefined;
+      const selectedName = (value: ReviewContext) => value.choices.find(choice => choice.key === value.selected)?.name;
+      let denied = false;
+      let items: readonly ModelReview[] = [];
+      // A provider call may outlast the sign-in, a share, or the revision it described.
+      const recheck = async () => {
+        const current = loginHash ? await db.session(loginHash) : null;
+        if (current?.user.id !== user.id || current.id !== login.id) throw new Refusal(401, "You are signed out. Log in again.");
+        if (await reviewRevision(current.user, modelId, branch) !== revision || items.some(item => item.revision !== revision)) {
+          throw new Refusal(409, "The reviews do not match this revision.");
+        }
+      };
+      // A deferred write can outlive a share. Let the provider check again
+      // inside its transaction, while the write can still be rolled back.
+      const current = async () => {
+        try {
+          await recheck();
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      // The publishing firm may have no recipient access. Do not read its
+      // incoming reviews or infer permission to publish from that list.
+      if (publishing) {
+        if (!publicationRequest || !reviews.publication || !reviews.context) return json(res, 404, { error: "Publication is not enabled." });
+        try {
+          const active = parseReviewContext(await reviews.context(target));
+          // The displayed name may change without a selection change. It
+          // can invalidate a stale screen, never authorize a different firm.
+          const firm = selectedName(active);
+          if (!firm || req.headers["x-review-firm"] !== encodeURIComponent(firm) || active.version !== publicationRequest.version ||
+              (publicationRequest.method !== "list" && publicationRequest.revision !== revision)) throw new ReviewContextChanged();
+          await recheck();
+          const reply = await reviews.publication(target, publicationRequest, current);
+          const result = parseReviewPublicationResponse(reply, publicationRequest);
+          if ("choices" in result && result.choices.some(choice => choice.revision !== revision)) throw new ReviewContextChanged();
+          if ("choice" in result && result.detail.comparison) {
+            const shownId = branch ? `${modelId}~${branch}` : modelId;
+            const shown = await models.headFor(modelId, shownId);
+            if (!shown || shown.modelId !== shownId || shown.revision !== revision ||
+                !comparisonContextAvailable(result.detail.comparison, shown)) throw new ReviewContextChanged();
+          }
+          const latest = parseReviewContext(await reviews.context(target));
+          if (latest.version !== active.version || latest.selected !== active.selected ||
+              selectedName(latest) !== firm) throw new ReviewContextChanged();
+          await recheck();
+          return json(res, 200, result);
+        } catch (error) {
+          if (error instanceof Refusal) throw error;
+          if (error instanceof ReviewContextChanged) return json(res, 409, { error: "Refresh and check the recorded review." });
+          if (error instanceof ReviewAccessDenied) return json(res, 403, { error: "Check your access and reopen the model." });
+          return json(res, 503, { error: "Reopen the model to check the review." });
+        }
+      }
+      try {
+        if (reviews.context) {
+          context = parseReviewContext(await reviews.context(target, selection));
+          if (selection && context.selected !== selection.key) throw new ReviewContextChanged();
+        }
+        // Pin the read to the displayed choice even if another tab changes firms.
+        if (requested && (!context?.selected || context.version !== requested.version || revision !== requested.revision)) {
+          throw new ReviewContextChanged();
+        }
+        if (reviews.listWatch && context?.selected && (!requested || "listKey" in requested)) {
+          const list = parseReviewList(await reviews.listWatch.read(target, context.version));
+          listKey = list.listKey;
+          items = list.reviews;
+          if (requested && requested.listKey !== listKey) throw new ReviewContextChanged();
+        } else if (!context || context.selected) {
+          items = parseModelReviews(await reviews(target, context?.version), !!(context && reviews.detail));
+        }
+        const detailKey = requested && "detailKey" in requested ? requested.detailKey : undefined;
+        const card = detailKey && items.find(item => item.detailKey === detailKey && item.revision === revision);
+        if (detailKey && !card) throw new ReviewContextChanged();
+        if (requested && watching && reviews.watch) {
+          const key = "listKey" in requested ? requested.listKey : requested.detailKey;
+          const watch = "listKey" in requested ? reviews.listWatch?.watch.bind(reviews.listWatch) : reviews.watch.bind(reviews);
+          if (!watch) throw new ReviewContextChanged();
+          const version = requested.version;
+          const controller = new AbortController();
+          if (res.destroyed) return;
+          res.once("close", () => controller.abort());
+          return watchReview(controller, signal => watch(target, version, key, signal), async () => {
+            const current = loginHash ? await db.session(loginHash) : null;
+            if (current?.user.id !== user.id || current.id !== login.id ||
+                await reviewRevision(current.user, modelId, branch) !== revision) throw new ReviewContextChanged();
+            if (controller.signal.aborted) return;
+            if (!res.headersSent) res.writeHead(200, {
+              "content-type": "application/octet-stream", "cache-control": "private, no-store, no-transform",
+              "x-content-type-options": "nosniff", "x-accel-buffering": "no",
+            });
+            if (!res.write(Uint8Array.of(1))) throw new Error("Review connection stalled");
+          }, () => {
+            if (res.headersSent) res.end();
+            else json(res, 403, { error: "Check your access and reopen the model." });
+          });
+        }
+        if (requested && "detailKey" in requested) {
+          if (!card || !reviews.detail || !reviews.context) throw new ReviewContextChanged();
+          detail = parseReviewDetail(await reviews.detail(target, requested.version, requested.detailKey), requested);
+          if (detail.comparison) {
+            // Read only this already-authorized copy. Never hydrate a private
+            // catalog merely to render a provider's selected after geometry.
+            const shownId = branch ? `${modelId}~${branch}` : modelId;
+            const shown = await models.headFor(modelId, shownId);
+            if (!shown || shown.modelId !== shownId || shown.revision !== revision || !comparisonContextAvailable(detail.comparison, shown)) {
+              throw new ReviewContextChanged();
+            }
+          }
+          items = [card];
+          // A label can disqualify a stale choice, never authorize one.
+          if (reviews.alternative && reviews.watch && context && selectedName(context) === card.firm) responseFirm = card.firm;
+        }
+        if (requested && reviews.context) {
+          const latest = parseReviewContext(await reviews.context(target));
+          if (latest.version !== requested.version || latest.selected !== context?.selected) throw new ReviewContextChanged();
+          if (responseFirm !== selectedName(latest)) responseFirm = undefined;
+        }
+      } catch (error) {
+        if (error instanceof ReviewContextChanged) return json(res, 409, { error: "Refresh and check the current firm." });
+        if (!(error instanceof ReviewAccessDenied)) return json(res, 503, { error: "Reviews are unavailable right now." });
+        denied = true;
+      }
+      await recheck();
+      const publication = reviews.publication && context?.selected && (!subroute || listing) ? { publication: true } : {};
+      if (denied) return json(res, 403, { context, ...publication, error: "Check your access and reopen the model." });
+      if (responding) {
+        if (!responseFirm || !responseRequest || !detail || !reviews.alternative || !reviews.context || !reviews.watch) {
+          return json(res, 409, { error: "Reopen the sheet before responding." });
+        }
+        if (responseRequest.method !== "read") {
+          try { parseReviewProposal(responseRequest.proposal, detail.sheet); }
+          catch { return json(res, 400, { error: "Check the marks against this sheet." }); }
+        }
+        try {
+          const result = parseReviewAlternativeResponse(await reviews.alternative(target, responseRequest, current), responseRequest, detail.sheet);
+          const latest = parseReviewContext(await reviews.context(target));
+          if (latest.version !== responseRequest.version || latest.selected !== context?.selected ||
+              selectedName(latest) !== responseFirm) throw new ReviewContextChanged();
+          await recheck();
+          return json(res, 200, result);
+        } catch (error) {
+          if (error instanceof Refusal) throw error;
+          if (error instanceof ReviewContextChanged) return json(res, 409, { error: "Refresh and check the current response." });
+          if (error instanceof ReviewAccessDenied) return json(res, 403, { error: "Check your access and reopen the model." });
+          return json(res, 503, { error: "Reopen the sheet to check the current response." });
+        }
+      }
+      // Start a list subscription with the opaque snapshot only. The browser
+      // reopens that exact list after the provider's first positive pulse.
+      if (listKey) return json(res, 200, { context, ...publication, watch: true, listKey, revision, reviews: listing ? items : [] });
+      return json(res, 200, { context, ...publication, reviews: items, detail,
+        ...(responseFirm && { alternatives: true }),
+        ...(reviews.watch && reviews.detail && reviews.context && { watch: true }) });
+    }
     const summaryRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/summary$/);
     if (user && method === "GET" && summaryRoute?.[1]) {
       const { model } = await reachableModel(user, summaryRoute[1]);
@@ -1870,7 +2231,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       if (!editor) return html(res, 503, messagePage(config, user, "The editor is off", "This server was started without the editor."));
       const owner = access === "owner" ? null : ((await db.userById(model.owner_id))?.display_name ?? "its owner");
       const pageAccess = copy ? (copy.canWrite ? (access === "owner" ? "owner" : "edit") : "view") : access;
-      const pageData = JSON.stringify({ modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, quoteLabel: config.quote?.label ?? null, access: pageAccess, owner, colorScheme: user.color_scheme }).replace(/</g, "\\u003c");
+      const pageData = JSON.stringify({ modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, quoteLabel: config.quote?.label ?? null, access: pageAccess, owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
       return html(res, 200, editorHtml(model.name, pageData, user.color_scheme));
     }
 
@@ -1903,8 +2264,18 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
 <script type="module" src="/dist/app.js"></script></body></html>`;
   }
 
+  async function requestWithSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!options.withVerifiedSession) return handle(req, res);
+    // Let the assistant router claim its own requests before touching any browser account.
+    const url = new URL(req.url ?? "/", config.origin);
+    if (await options.withVerifiedSession(null, () => assistantTools.handle(req, res, url))) return;
+    const token = sessionToken(req);
+    const session = token ? await db.session(digest(token)) : null;
+    return options.withVerifiedSession(session ? { id: session.id, userId: session.user.id } : null, () => handle(req, res));
+  }
   const server = createServer((req, res) => {
-    handle(req, res).catch(async (err: unknown) => {
+    if (closing) { res.destroy(); return; }
+    track(requestWithSession(req, res).catch(async (err: unknown) => {
       if (err instanceof Refusal) {
         const user = await sessionUser(req).catch(() => null);
         if ((req.url ?? "").startsWith("/api/")) return json(res, err.status, { error: err.words });
@@ -1920,7 +2291,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         console.error("[mutinybim-web] the error page itself failed; answering in plain text", { pageErr });
         send(res, 500, "text/plain; charset=utf-8", words);
       }
-    });
+    }));
   });
 
   type ConnectionAuth =
@@ -1931,6 +2302,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
   // The model server: one address for every model and branch; the first hello names the model.
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024, perMessageDeflate: false });
   server.on("upgrade", (req, socket, head) => {
+    if (closing) { socket.destroy(); return; }
     const onPreUpgradeError = () => {
       socket.destroy();
     };
@@ -1941,7 +2313,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       }
       socket.destroy();
     };
-    void (async () => {
+    track((async () => {
       const url = new URL(req.url ?? "/", config.origin);
       if (url.pathname !== "/sync") {
         socket.destroy();
@@ -1979,7 +2351,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         rejectUpgrade(401, "Unauthorized", "Sign in (or use an agent key from Connect an assistant) to open this model.");
         return;
       }
-      if (socket.destroyed) return;
+      if (socket.destroyed || closing) { socket.destroy(); return; }
       socket.off("error", onPreUpgradeError);
       const resolvedPerson = person;
       const resolvedAuth = auth;
@@ -1987,7 +2359,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     })().catch((err: unknown) => {
       console.error("[mutinybim-web] model socket upgrade failed", { err });
       socket.destroy();
-    });
+    }));
   });
 
   /** Open model connections, by base model, so losing access or revoking a session disconnects at once. */
@@ -2120,7 +2492,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         endpoint.send(withoutInternalNotesOnWire(data, entry?.access === "owner"));
       },
     };
-    let joined: SyncHub | null = null;
+    let joined: WebModelHub | null = null;
     async function authStillValid(binding: LiveModelConnection): Promise<boolean> {
       if (binding.auth.kind === "session") {
         if (!(await db.session(binding.auth.tokenHash))) {
@@ -2251,6 +2623,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     fetchImpl: createThermalWorkerFetch(),
   });
   const assistantTools = createAssistantTools({
+    track,
     auth: assistantAuth, db, dataDir: config.dataDir, approvals, landNotePublication: (item, person) => notePublication.land(item, person), attach, scripts: hostedScripts, linked: linkedHosts, clientIp: ipOf,
     canEditCopy: async (personId, modelId, access) => models.copyAdmission(baseModelOf(modelId), modelId, personId, access !== "view"),
     keepCopyExportBasis: (modelId, revision) => models.keepExactCopyRevision(baseModelOf(modelId), modelId, revision),
@@ -2294,17 +2667,58 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       auth,
       clearHelloTimer,
     );
+    const left = Promise.withResolvers<void>();
+    track(left.promise);
+    let sessionFailed = false;
     let queue: Promise<void> = Promise.resolve();
     socket.on("message", (data) => {
       const raw = data.toString();
-      queue = queue.then(() => attachment.receive(raw)).catch((err: unknown) => console.error("[mutinybim-web] model message failed", { err }));
+      queue = queue.then(async () => {
+        if (!options.withVerifiedSession) return attachment.receive(raw);
+        let verified: VerifiedWebSession | null = null;
+        if (auth.kind === "session") {
+          // A failed lookup must end the subscription as well as reject this message.
+          if (sessionFailed) return;
+          let session;
+          try { session = await db.session(auth.tokenHash); }
+          catch (err) {
+            sessionFailed = true;
+            socket.close(1011, "Could not verify this session.");
+            console.error("[mutinybim-web] socket session lookup failed", { code: errorCode(err) });
+            return;
+          }
+          if (!session || session.id !== auth.sessionId || session.user.id !== person.id) {
+            sessionFailed = true;
+            socket.close(4401, "This session was signed out.");
+            return;
+          }
+          verified = { id: session.id, userId: session.user.id };
+        }
+        return options.withVerifiedSession(verified, () => attachment.receive(raw));
+      }).catch((err: unknown) => console.error("[mutinybim-web] model message failed", { err }));
     });
     socket.on("close", () => {
       clearHelloTimer();
       liveSockets.delete(tracked);
-      queue = queue.then(() => attachment.leave()).catch((err: unknown) => console.error("[mutinybim-web] leaving a model failed", { err }));
+      queue = queue.then(() => attachment.leave()).catch((err: unknown) => console.error("[mutinybim-web] leaving a model failed", { err })).finally(left.resolve);
     });
     socket.on("error", (err) => console.error("[mutinybim-web] model socket error", { err }));
+  }
+
+  async function shutdown(): Promise<void> {
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    for (const client of wss.clients) client.terminate();
+    // Disconnect streams before draining their handlers.
+    server.closeAllConnections();
+    try {
+      // A handler may be waiting on a failed write. End retries before draining.
+      try { await storage.beginShutdown?.(); }
+      finally { await assistantTools.close(); }
+    } finally {
+      await closed;
+      while (inFlight.size || afterReply.size) await Promise.allSettled([...inFlight, ...afterReply]);
+      await closeStorage(db, storage);
+    }
   }
 
   return {
@@ -2330,16 +2744,9 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     async settled() {
       while (afterReply.size > 0) await Promise.all(afterReply);
     },
-    async close() {
-      for (const client of wss.clients) client.terminate();
-      await assistantTools.close();
-      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-      // Long-lived assistant streams would hold the close open; they reconnect to the next server.
-      server.closeAllConnections();
-      await closed;
-      while (afterReply.size > 0) await Promise.all(afterReply);
-      await models.flush();
-      await db.close();
+    close() {
+      closing ??= shutdown();
+      return closing;
     },
   };
 }

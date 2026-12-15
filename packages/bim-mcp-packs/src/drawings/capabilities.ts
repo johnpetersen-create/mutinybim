@@ -35,6 +35,8 @@ export const NO_LINKED_BACKGROUNDS: LinkedBackgrounds = { backgrounds: {}, missi
 export const ISSUED_FOLDER = "Issued drawings";
 
 export interface StoredFile {
+  /** For hosts that serve the manifest through the issued PDF's access grant. */
+  readonly manifestUrl?: string;
   readonly existed: boolean;
   readonly downloadUrl: string;
   readonly expiresInSeconds: number;

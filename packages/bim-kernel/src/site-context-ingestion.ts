@@ -1,3 +1,5 @@
+import { sha256HexOf } from "./authorship/canonical";
+import { canonicalJson } from "./canonical";
 import type {
   SiteContextMassing,
   SiteElement,
@@ -75,6 +77,8 @@ export interface SiteContextImageryPayload {
 
 /** Normalized payload returned by an `EditorSiteContextPort` / `/api/site-context` host endpoint. */
 export interface SiteContextProviderBundle {
+  /** True if any layer is simulated. A preview must never become existing site conditions. */
+  readonly previewOnly?: boolean;
   readonly buildingsGeoJson?: unknown;
   readonly demGrid?: DemElevationGrid;
   readonly imagery?: SiteContextImageryPayload;
@@ -82,8 +86,88 @@ export interface SiteContextProviderBundle {
   readonly provider?: string;
 }
 
+/** A mixed provider bundle is preview-only even if its legacy flag says otherwise. */
+export function isSiteContextPreviewOnly(bundle: { readonly provider?: unknown; readonly previewOnly?: unknown }): boolean {
+  const { provider, previewOnly } = bundle;
+  if (previewOnly !== undefined && previewOnly !== false) return true;
+  if (provider === undefined) return false;
+  return typeof provider !== "string" ||
+    provider.split("+").some((layer) => layer.trim().toLowerCase() === "local-synthetic");
+}
+
+const FETCHED_PREFIX = "ctx-mass:fetch:v1:";
+const MAX_SITE_MASSING = 256; // set_site_visual_context.surroundingMassing
+
+/** Only ids explicitly created for a fetched layer can be removed by its next refresh. */
+export function isFetchedSiteMassingId(id: string): boolean {
+  return id.startsWith(FETCHED_PREFIX);
+}
+
+/** Transient GeoJSON identity. Never infer a source from a label or delete a saved footprint. */
+export interface SiteMassingSource {
+  readonly incompatibleIds: readonly string[];
+  readonly partPrefix: string;
+  readonly legacyPartPrefix?: string;
+  readonly overflowPrefix?: string;
+  readonly partCount: number;
+}
+
+/** Re-imported footprints supersede matching ids while unrelated context remains in place. */
+export function mergeSiteMassing(
+  existing: readonly SiteContextMassing[],
+  incoming: readonly SiteContextMassing[],
+  sources: readonly SiteMassingSource[] = [],
+): SiteContextMassing[] {
+  // A single Polygon and the numbered parts of a MultiPolygon do not share
+  // slots. Reject an ambiguous merge before it leaves obsolete parts behind.
+  const counts = new Map<string, number>();
+  for (const source of sources) {
+    const previous = counts.get(source.partPrefix);
+    if (previous !== undefined && previous !== source.partCount) {
+      throw new Error("A building ID has conflicting part counts. Give each feature its own ID before importing.");
+    }
+    counts.set(source.partPrefix, source.partCount);
+    if (source.overflowPrefix) counts.set(source.overflowPrefix, source.partCount);
+    // A numbered legacy slot could also have been a standalone feature.
+    if (source.legacyPartPrefix) counts.set(source.legacyPartPrefix, 1);
+  }
+  const incompatible = new Set(sources.flatMap((source) => source.incompatibleIds));
+  for (const { id } of existing) {
+    const split = id.lastIndexOf("-") + 1;
+    const count = counts.get(id.slice(0, split));
+    const part = id.slice(split);
+    if (incompatible.has(id) || (count && /^[1-9]\d*$/.test(part) && (count === 1 || Number(part) > count))) {
+      throw new Error(`Import would leave an unmatched footprint "${id}". Review the feature's parts and ambiguous legacy IDs before replacing site context.`);
+    }
+  }
+  const slots = new Map(existing.map((item, index) => [item.id, index]));
+  const merged = [...existing];
+  for (const item of incoming) {
+    const slot = slots.get(item.id);
+    if (slot === undefined) merged.push(item);
+    else {
+      // Older imports collapsed punctuation and used the same hyphen for part
+      // numbers. Without provenance a changed building-a or campus-1 could
+      // overwrite building/a or an unrelated single feature named campus-1.
+      if (/^ctx-mass-[A-Za-z0-9_]*-[A-Za-z0-9_-]*$/.test(item.id) &&
+          canonicalJson(existing[slot]) !== canonicalJson(item)) {
+        throw new Error(`Ambiguous legacy building ID "${item.id}". Review the saved footprint and use a distinct feature ID or explicitly replace the layer.`);
+      }
+      merged[slot] = item;
+      slots.delete(item.id); // Keep duplicate incoming ids visible to command validation.
+    }
+  }
+  if (merged.length > MAX_SITE_MASSING) {
+    const available = Math.max(0, MAX_SITE_MASSING - existing.length);
+    throw new Error(`This import would leave ${merged.length} buildings. The site limit is ${MAX_SITE_MASSING}. There is room for ${available} new footprint${available === 1 ? "" : "s"}.`);
+  }
+  return merged;
+}
+
 /** Options controlling GeoJSON footprint ingestion into `SiteContextMassing[]`. */
 export interface IngestMassingGeoJsonOptions {
+  /** Separate managed fetch results and ambiguous manual keys from legacy snapshot IDs. */
+  readonly source?: "fetch" | "manual";
   /** Fallback extrusion height when neither `height` nor `levels` exists (mm, default 9000). */
   readonly defaultHeightMm?: number;
   /** Assumed floor-to-floor height when only `building:levels` / `levels` is present (mm, default 3600). */
@@ -94,7 +178,7 @@ export interface IngestMassingGeoJsonOptions {
   readonly excludeRadiusMm?: number;
   /** Optional default registered material id for ingested massing blocks. */
   readonly defaultMaterialId?: string;
-  /** Optional ID prefix (default `"ctx-bldg"`). */
+  /** Optional ID prefix (default `"ctx-mass"`). */
   readonly idPrefix?: string;
 }
 
@@ -297,7 +381,68 @@ function parseLengthMmFromTag(raw: unknown): number | null {
   return val * 1000;
 }
 
-function extractRingLocalMm(rawRing: unknown, origin: SiteGeoOrigin): Vec2[] | null {
+// Preserve provider keys and ordinary GIS ids, including numbered MultiPolygon parts.
+// Reserve their encodings and old anonymous sequence numbers so a lookalike id
+// cannot silently replace an unrelated building. Colons never occurred in old keys.
+function featureKey(id: string | number, part: number | undefined): string {
+  const suffix = part === undefined ? "" : `-${part}`;
+  if (typeof id === "string") {
+    const osm = /^(way|relation)\/\d+$/.test(id);
+    const key = (osm ? id.replace("/", "-") : id) + suffix;
+    const reserved = /^(way|relation)-\d+(-\d+)?$/.test(key) || /(^|-)[1-9]\d*$/.test(id);
+    if (osm || (/^[a-zA-Z0-9_-]+$/.test(id) && !reserved)) return key;
+  }
+  return `id:${sha256HexOf(JSON.stringify(id))}${suffix}`;
+}
+
+function longFootprintId(prefix: string, key: string): string {
+  const namespace = isFetchedSiteMassingId(prefix) ? FETCHED_PREFIX : "";
+  return `${namespace}ctx-mass-long:${sha256HexOf(JSON.stringify([prefix, key]))}`;
+}
+
+function footprintId(prefix: string, key: string, manual = false): string {
+  const candidate = manual ? `${prefix}:manual:v1:${key}` : `${prefix}-${key}`;
+  return candidate.length <= 120 ? candidate : longFootprintId(prefix, key);
+}
+
+// Compare two cyclic starts at a time. After k matching vertices, the losing
+// start and its next k successors are all dominated. Each cursor advances at
+// most one lap, including for periodic rings with many identical minima.
+function leastRingRotation(vertices: readonly string[]): string {
+  const n = vertices.length;
+  let a = 0;
+  let b = 1;
+  let k = 0;
+  while (a < n && b < n && k < n) {
+    const left = vertices[(a + k) % n]!;
+    const right = vertices[(b + k) % n]!;
+    if (left === right) {
+      k++;
+      continue;
+    }
+    if (left > right) {
+      a += k + 1;
+      if (a === b) a++;
+    } else {
+      b += k + 1;
+      if (a === b) b++;
+    }
+    k = 0;
+  }
+  const start = Math.min(a, b);
+  return vertices.slice(start).concat(vertices.slice(0, start)).join(",");
+}
+
+// Use exact WGS84 vertices so identity is independent of the project transform.
+function ringKey(vertices: readonly string[]): string {
+  const ring = vertices.filter((vertex, i) => vertex !== vertices[i - 1]);
+  if (ring[0] === ring[ring.length - 1]) ring.pop();
+  const forward = leastRingRotation(ring);
+  const reverse = leastRingRotation(ring.reverse());
+  return `ring:${sha256HexOf(forward < reverse ? forward : reverse)}`;
+}
+
+function extractRingLocalMm(rawRing: unknown, origin: SiteGeoOrigin, vertices?: string[]): Vec2[] | null {
   if (!Array.isArray(rawRing) || rawRing.length < 3) return null;
   const pts: Vec2[] = [];
   for (const coord of rawRing) {
@@ -305,6 +450,7 @@ function extractRingLocalMm(rawRing: unknown, origin: SiteGeoOrigin): Vec2[] | n
     const lon = Number(coord[0]);
     const lat = Number(coord[1]);
     if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    vertices?.push(JSON.stringify([lon, lat]));
     const local = wgs84ToLocalSiteMm(lat, lon, origin);
     const prev = pts[pts.length - 1];
     if (prev && Math.hypot(local.x - prev.x, local.y - prev.y) < 10) continue;
@@ -343,11 +489,22 @@ export function ingestSiteMassingGeoJson(
   origin: SiteGeoOrigin,
   opts?: IngestMassingGeoJsonOptions,
 ): readonly SiteContextMassing[] {
+  return prepareSiteMassingImport(geojson, origin, opts).massing;
+}
+
+/** Keep source cardinality separate from the filtered preview and the persisted command. */
+export function prepareSiteMassingImport(
+  geojson: unknown,
+  origin: SiteGeoOrigin,
+  opts?: IngestMassingGeoJsonOptions,
+): { readonly massing: readonly SiteContextMassing[]; readonly sources: readonly SiteMassingSource[] } {
   const defaultHeightMm = opts?.defaultHeightMm ?? 9000;
   const floorHeightMm = opts?.floorHeightMm ?? 3600;
   const maxFootprints = Math.max(1, Math.min(2000, opts?.maxFootprints ?? 250));
   const excludeRadiusMm = Math.max(0, opts?.excludeRadiusMm ?? 0);
-  const idPrefix = opts?.idPrefix ?? "ctx-mass";
+  const prefix = opts?.idPrefix ?? "ctx-mass";
+  if (isFetchedSiteMassingId(prefix)) throw new Error(`The ${FETCHED_PREFIX} prefix is reserved for fetched site context.`);
+  const idPrefix = opts?.source === "fetch" ? FETCHED_PREFIX + prefix : prefix;
 
   const rawFeatures: unknown[] = [];
   if (Array.isArray(geojson)) {
@@ -365,13 +522,13 @@ export function ingestSiteMassingGeoJson(
 
   interface Candidate {
     readonly massing: SiteContextMassing;
+    readonly source?: SiteMassingSource;
     readonly distMm: number;
   }
   const candidates: Candidate[] = [];
   const baseOriginX = origin.basePointMm?.x ?? 0;
   const baseOriginY = origin.basePointMm?.y ?? 0;
 
-  let seq = 0;
   for (const item of rawFeatures) {
     if (!item || typeof item !== "object") continue;
     const feature = item as Record<string, unknown>;
@@ -417,18 +574,46 @@ export function ingestSiteMassingGeoJson(
 
     const rawLabel = props.name ?? props.label ?? props["addr:housenumber"];
     const label = typeof rawLabel === "string" && rawLabel.trim().length > 0 ? rawLabel.trim() : undefined;
-    const baseId = feature.id !== undefined && feature.id !== null
-      ? `${idPrefix}-${String(feature.id).replace(/[^a-zA-Z0-9_-]+/g, "-")}`
-      : `${idPrefix}-${++seq}`;
+    const sourceId = typeof feature.id === "string" || (typeof feature.id === "number" && Number.isFinite(feature.id))
+      ? feature.id : undefined;
 
+    // The part count comes from the original geometry, before distance, radius
+    // and count filters. The encoder also distinguishes OSM and reserved ids.
+    let source: SiteMassingSource | undefined;
+    let singleId: string | undefined;
+    if (sourceId !== undefined) {
+      const key = featureKey(sourceId, undefined);
+      const partKey = featureKey(sourceId, 1).slice(0, -2);
+      // A hyphen can be a lossy legacy separator, including the one before
+      // a part number. New manual imports need proof of identity on reimport.
+      const manual = opts?.source === "manual" && !key.includes(":");
+      singleId = footprintId(idPrefix, key, manual && (key.includes("-") || key === "0"));
+      const legacyPartPrefix = `${idPrefix}-${partKey}-`;
+      const partPrefix = manual ? `${idPrefix}:manual:v1:${partKey}-` : legacyPartPrefix;
+      // Only hash an overflowing base. Keep the part number visible, even when
+      // the only saved part was selected by a radius filter. Reserve 10 digits.
+      const overflowPrefix = partPrefix.length + 10 > 120 ? `${longFootprintId(idPrefix, partKey)}-` : undefined;
+      const incompatibleIds = exteriorRings.length > 1 ? [singleId] : [];
+      const legacyId = footprintId(idPrefix, key);
+      if (legacyId !== singleId) incompatibleIds.push(legacyId);
+      if (partPrefix.length + 1 > 120) incompatibleIds.push(footprintId(idPrefix, `${partKey}-1`));
+      source = {
+        partPrefix, overflowPrefix, partCount: exteriorRings.length, incompatibleIds,
+        ...(manual ? { legacyPartPrefix } : {}),
+      };
+    }
     for (let ri = 0; ri < exteriorRings.length; ri++) {
-      const ring = extractRingLocalMm(exteriorRings[ri], origin);
+      const vertices: string[] | undefined = sourceId === undefined ? [] : undefined;
+      const ring = extractRingLocalMm(exteriorRings[ri], origin, vertices);
       if (!ring) continue;
       const c = polygonCentroid(ring);
       const distMm = Math.hypot(c.x - baseOriginX, c.y - baseOriginY);
       if (excludeRadiusMm > 0 && distMm < excludeRadiusMm) continue;
-      const id = exteriorRings.length > 1 ? `${baseId}-${ri + 1}` : baseId;
+      const id = source && source.partCount > 1
+        ? `${source.partPrefix.length + String(ri + 1).length > 120 ? source.overflowPrefix : source.partPrefix}${ri + 1}`
+        : singleId ?? footprintId(idPrefix, ringKey(vertices!));
       candidates.push({
+        source,
         distMm,
         massing: {
           id,
@@ -443,7 +628,10 @@ export function ingestSiteMassingGeoJson(
   }
 
   candidates.sort((a, b) => a.distMm - b.distMm || a.massing.id.localeCompare(b.massing.id));
-  return candidates.slice(0, maxFootprints).map((c) => c.massing);
+  const selected = candidates.slice(0, maxFootprints);
+  const sources = new Set<SiteMassingSource>();
+  for (const item of selected) if (item.source) sources.add(item.source);
+  return { massing: selected.map((c) => c.massing), sources: [...sources] };
 }
 
 /**
@@ -629,6 +817,7 @@ export function generateSyntheticSiteContextBundle(
     ...(buildingsGeoJson ? { buildingsGeoJson } : {}),
     ...(demGrid ? { demGrid } : {}),
     ...(imagery ? { imagery } : {}),
+    previewOnly: true,
     provider: "local-synthetic",
     attribution: "Synthetic local georeferenced site context (offline fallback)",
   };

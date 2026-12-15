@@ -34,12 +34,21 @@ describe("the add-on reads", () => {
     expect(addOnPack).toBe(OPENINGS_PACK);
     const ids = withPackSet(set, () => activePackSet().items(PACK_READ_POINT).map((r) => r.id)).filter((id) => id.startsWith("openings."));
     expect(ids.sort()).toEqual([...OPENINGS_READ_IDS].sort());
-    expect([...OPENINGS_READ_IDS].sort()).toEqual(["openings.check", "openings.check_door", "openings.read_part", "openings.records", "openings.rule_tiers", "openings.showcase_commands", "openings.sort_findings"]);
+    expect([...OPENINGS_READ_IDS].sort()).toEqual(["openings.access_gaps", "openings.check", "openings.check_door", "openings.closure_label", "openings.door_rating_handover", "openings.read_part", "openings.records", "openings.rule_tiers", "openings.showcase_commands", "openings.sort_findings"]);
   });
 
   it("a model whose pack set doesn't hold the add-on has none of them", () => {
     const without = withPackSet(PackSet.create([]), () => activePackSet().items(PACK_READ_POINT).map((r) => r.id));
     expect(without.filter((id) => id.startsWith("openings."))).toEqual([]);
+  });
+
+  it("reports selected rating annotations and refuses an unknown reading method", () => {
+    const input = { doors: [{ elementId: "op-door-2", readBy: "visual" }, { elementId: "op-door-3" }] };
+    expect(read("openings.door_rating_handover", input)).toMatchObject({ doors: [
+      { mark: "OP-2", readBy: "visual", status: "explicit_not_rated", rating: null },
+      { mark: "OP-3", readBy: "not_recorded", status: "unannotated", rating: null },
+    ] });
+    expect(refusal(read("openings.door_rating_handover", { doors: [{ elementId: "op-door-2", readBy: "guessed" }] }))).toContain("readBy");
   });
 
   describe("openings.check", () => {

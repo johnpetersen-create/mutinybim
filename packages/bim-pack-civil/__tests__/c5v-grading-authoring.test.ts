@@ -493,6 +493,26 @@ describe("Constrained Delaunay TIN builder, compositing, and dirty-region rebuil
     expect(rebuiltEval.elevationAt(ftMm(90), ftMm(90))).toBeCloseTo(ftMm(100), 2);
   });
 
+  it("refuses a terrain import over a level but allows rebuilding the same surface", () => {
+    const id = "dem-existing-ground";
+    const terrain = {
+      type: BUILD_GRADING_SURFACE, id, name: "Existing Ground", role: "existing",
+      spotPoints: [
+        { xMm: 0, yMm: 0, elevationMm: 100 },
+        { xMm: 1000, yMm: 0, elevationMm: 105 },
+        { xMm: 0, yMm: 1000, elevationMm: 110 },
+      ],
+    };
+    const base = makeModel("c5v-import-id", {});
+    const level = commitCmd(base, { type: "create_level", levelId: id, name: "Ground floor", elevationMm: 0 });
+    expect(() => commitCmd(level, terrain)).toThrow("already belongs to");
+    expect(level.elements[id]?.kind).toBe("level");
+
+    const first = commitCmd(base, terrain);
+    const updated = commitCmd(first, { ...terrain, name: "Updated Ground" });
+    expect(readGradingSurfaces(updated.elements).surfaces.map((surface) => surface.name)).toEqual(["Updated Ground"]);
+  });
+
   it("executes civil.build_grading_surface command directly from model feature lines", () => {
     let model = makeModel("c5v-build-tin", {});
     model = commitCmd(model, {

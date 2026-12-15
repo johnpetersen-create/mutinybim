@@ -77,6 +77,16 @@ describe("arch.door operation, swing, and handing", () => {
     expect(keys).toContain(DOOR_HANDING_KEY);
   });
 
+  it.each(["SINGLE_SWING_LEFT", "SINGLE_SWING_RIGHT"])("keeps the %s plan symbol with a framed pane", (op) => {
+    const solid = makeDoorModel({ [DOOR_OPERATION_KEY]: op });
+    const glazed = makeDoorModel({ [DOOR_OPERATION_KEY]: op, "architecture.glazed_leaf": true });
+    expect(planOf(glazed)).toEqual(planOf(solid));
+    expect(arcs(planOf(glazed))).toHaveLength(1);
+    expect(bodyOf(glazed).filter((part) => part.look === "glazing")).toHaveLength(1);
+    const small = makeDoorModel({ [DOOR_OPERATION_KEY]: op, "architecture.glazed_leaf": true }, 1, 200);
+    expect(bodyOf(small).some((part) => part.look === "glazing")).toBe(false);
+  });
+
   it("renders DOUBLE_SWING_LEFT / RIGHT as single-leaf double-acting (2 opposite arcs, 1 centered 3D leaf)", () => {
     const left = makeDoorModel({ [DOOR_OPERATION_KEY]: "DOUBLE_SWING_LEFT" }, 1, 1000);
     const leftArcs = arcs(planOf(left));

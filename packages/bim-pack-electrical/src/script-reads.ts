@@ -14,7 +14,7 @@ import { distributionOf } from "./connections/systems";
 import { planCircuitTemplate } from "./connections/templates";
 import { exportRadianceScene } from "./photometrics/radiance-export";
 import { ELECTRICAL_TOOL_ARGS, type ElectricalPackRead } from "./agent-tools";
-import { CONDUIT_MAX_BENDS_DEG, CONDUIT_PRODUCTS, CONDUIT_TRADE_SIZES, conduitBendRadiusMm, conduitOutsideDiameterMm } from "./conduit/products";
+import { CONDUIT_MAX_BENDS_DEG, CONDUIT_PRODUCTS, CONDUIT_TRADE_SIZES, conduitOutsideDiameterMm, racewayBendCodeCitation, racewayMinBendRadiusMm } from "./conduit/products";
 
 /**
  * The Electrical add-on's whole-panel answers as pack reads, so a script
@@ -290,19 +290,38 @@ function conduitProductsRead(_model: ModelState, input: unknown) {
   const parsed = CONDUIT_INPUT.safeParse(input ?? {});
   if (!parsed.success) return issuesIn(parsed.error);
   const products = CONDUIT_PRODUCTS.filter((p) => !parsed.data.type || p.type === parsed.data.type);
+  const allCables = products.length > 0 && products.every((p) => p.isCable);
+  const anyCables = products.some((p) => p.isCable);
+  const source = allCables
+    ? "NEC 2023 §338.24 applies to Type SER/SEU. The 360° raceway limit does not apply. Bend radii are unknown without a verified cable outside diameter. Check the cable dimensions and product ranges before permit use."
+    : anyCables
+      ? "NEC 2023 raceway articles (.20 sizes, .24 bends, .26 between pull points) and Chapter 9 Table 2 cover raceways. The 360° limit applies only to raceways. For SER/SEU (NEC 2023 §338.24), bend radii are unknown without a verified cable outside diameter. Check all built-in values before permit use."
+      : "NEC 2023 raceway articles (.20 sizes, .24 bends, .26 360° between pull points) and Chapter 9 Table 2; built-in values that need checking for permit work";
   return {
-    maxBendsDeg: CONDUIT_MAX_BENDS_DEG,
+    maxBendsDeg: allCables ? null : CONDUIT_MAX_BENDS_DEG,
     products: products.map((p) => ({
       type: p.type,
       name: p.name,
       article: p.article,
       ductBank: p.ductBank,
+      maxBendsDeg: p.isCable ? null : CONDUIT_MAX_BENDS_DEG,
+      bendRadiusSource: racewayBendCodeCitation(p.type),
       sizes: CONDUIT_TRADE_SIZES.filter((t) => t.inches >= p.minInches && t.inches <= p.maxInches).map((t) => {
         const size = { shape: "conduit" as const, tradeSizeMm: t.inches * 25.4, conduitType: p.type };
-        return { trade: t.label, inches: t.inches, metric: t.metric, tradeSizeMm: size.tradeSizeMm, outsideDiameterMm: conduitOutsideDiameterMm(size), bendRadiusMm: { oneShot: round3(conduitBendRadiusMm(size.tradeSizeMm, "one_shot")), other: round3(conduitBendRadiusMm(size.tradeSizeMm, "other")) } };
+        return {
+          trade: t.label,
+          inches: t.inches,
+          metric: t.metric,
+          tradeSizeMm: size.tradeSizeMm,
+          outsideDiameterMm: conduitOutsideDiameterMm(size),
+          bendRadiusMm: {
+            oneShot: round3(racewayMinBendRadiusMm(size, "one_shot")),
+            other: round3(racewayMinBendRadiusMm(size, "other")),
+          },
+        };
       }),
     })),
-    source: "NEC 2023 raceway articles (.20 sizes, .24 bends, .26 360° between pull points) and Chapter 9 Table 2; built-in values that need checking for permit work",
+    source,
   };
 }
 

@@ -1014,6 +1014,31 @@ describe("bim-script rendering kit", () => {
       expect(uv).toEqual({ scaleU: 2, scaleV: 1.5, offsetU: 0.25, offsetV: -0.1, rotationDeg: 90 });
     });
 
+    it("checks conflicting source part counts even when replacing all existing buildings", async () => {
+      const origin = { latitudeDeg: 37.5407, longitudeDeg: -77.436 };
+      const ring = [[-77.436, 37.541], [-77.435, 37.541], [-77.435, 37.542], [-77.436, 37.541]];
+      const other = ring.map(([x, y]) => [x! + 0.002, y]);
+      const script = defineScript({
+        kind: "layout",
+        reads: { kinds: ["site"] },
+        parameters: {},
+        run(ctx) {
+          rendering.importSiteBuildingsGeoJson(ctx, {
+            type: "FeatureCollection",
+            features: [
+              { type: "Feature", id: "campus", geometry: { type: "Polygon", coordinates: [ring] } },
+              { type: "Feature", id: "campus", geometry: { type: "MultiPolygon", coordinates: [[ring], [other]] } },
+            ],
+          }, { origin, replace: true });
+        },
+      });
+      await expect(runScript(script, {
+        slice: sliceModel(emptyModel(), script.manifest.reads, [], [...FEATURES, ...Object.values(PROTOCOL_FEATURES)]),
+        values: {},
+        scriptHash: "sha256:site-conflicting-parts",
+      })).rejects.toThrow(/conflicting part counts/);
+    });
+
     it("ingests GeoJSON footprints, DEM grids, and georeferenced imagery via rendering site-context helpers", async () => {
       const origin = { latitudeDeg: 37.5407, longitudeDeg: -77.436, elevationMm: 45_000, trueNorthDeg: 15 };
       const bundle = generateSyntheticSiteContextBundle(origin, 100);
@@ -1024,6 +1049,10 @@ describe("bim-script rendering kit", () => {
         parameters: {},
         run(ctx) {
           const bldgs = rendering.importSiteBuildingsGeoJson(ctx, bundle.buildingsGeoJson, { origin });
+          // Reimport the nearest footprint without moving it behind the others.
+          // Staging a redundant edit here would abort the subsequent imports.
+          const repeated = rendering.importSiteBuildingsGeoJson(ctx, bundle.buildingsGeoJson, { origin, maxFootprints: 1 });
+          ctx.report("repeated", repeated);
           const drape = rendering.setSiteImageryGeoBounds(ctx, {
             uri: bundle.imagery!.uri,
             boundsWgs84: bundle.imagery!.boundsWgs84,
@@ -1048,6 +1077,16 @@ describe("bim-script rendering kit", () => {
         dem: { surfaceId: string; pointCount: number };
       };
       expect(summary.bldgs.count).toBeGreaterThanOrEqual(4);
+      expect(site.visualContext?.surroundingMassing?.[0]?.id).toMatch(/^ctx-mass:manual:v1:/);
+      expect(out.report?.find((x) => x.label === "repeated")?.value).toEqual({
+        count: 1, ids: [site.visualContext?.surroundingMassing?.[0]?.id],
+      });
+      if (out.kind !== "edits") throw new Error("Expected site edits");
+      const commands = out.batches.flatMap((batch) => batch.commands);
+      expect(commands.map((cmd) => cmd.type)).toEqual([
+        "set_site_visual_context", "set_site_visual_context", "civil.build_grading_surface",
+      ]);
+      expect(commands[2]).toMatchObject({ featureLineIds: [] });
       expect(summary.dem.surfaceId).toBe("dem-existing-ground");
       expect(summary.dem.pointCount).toBe(64);
     });

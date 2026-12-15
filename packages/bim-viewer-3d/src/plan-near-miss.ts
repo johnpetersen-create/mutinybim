@@ -11,8 +11,9 @@ import type { Solid } from "./native-geometry";
  * Hover is a hot path, so footprints live in a plan grid: `sync` files each
  * element's solids by the cells their footprint covers when the viewer draws
  * a model revision (only what changed moves), and `nearMiss` reads only the
- * cells within reach of the pointer. Boxes and cylinders only: mesh bodies
- * (walls, doors, fittings) are wider than the ray spacing.
+ * cells within reach of the pointer. Boxes and cylinders, and a mesh body that
+ * states its plan footprint (a sloped beam): other mesh bodies (walls, doors,
+ * fittings) are wider than the ray spacing.
  */
 
 /** Cell size, scene metres: a few receptacles across, a long duct a handful of cells. */
@@ -24,6 +25,8 @@ interface Entry {
   readonly solid: Solid;
   readonly hx: number;
   readonly hz: number;
+  /** The footprint's turn about the scene up axis: the solid's own, or the one a mesh body states. */
+  readonly yaw: number;
   readonly cells: readonly number[] | null;
 }
 
@@ -100,11 +103,13 @@ export class PlanFootprintGrid {
   }
 
   private entryOf(s: Solid): Entry | null {
-    if (s.shape === "mesh") return null;
-    const [hx, hz] = halfFootprint(s);
+    const stated = s.shape === "mesh" ? s.planFootprint : undefined;
+    if (s.shape === "mesh" && !stated) return null;
+    const [hx, hz] = stated ? [stated.halfLength, stated.halfWidth] : halfFootprint(s);
+    const yaw = stated ? stated.yaw : s.yaw;
     // The footprint's box in scene x / z, turned by yaw.
-    const c = Math.abs(Math.cos(s.yaw));
-    const n = Math.abs(Math.sin(s.yaw));
+    const c = Math.abs(Math.cos(yaw));
+    const n = Math.abs(Math.sin(yaw));
     const ex = c * hx + n * hz;
     const ez = n * hx + c * hz;
     const i0 = Math.floor((s.center[0] - ex) / CELL_M);
@@ -113,13 +118,13 @@ export class PlanFootprintGrid {
     const j1 = Math.floor((s.center[2] + ez) / CELL_M);
     if (![i0, i1, j0, j1].every(Number.isFinite)) return null;
     if ((i1 - i0 + 1) * (j1 - j0 + 1) > MAX_CELLS) {
-      const e: Entry = { solid: s, hx, hz, cells: null };
+      const e: Entry = { solid: s, hx, hz, yaw, cells: null };
       this.wide.add(e);
       return e;
     }
     const keys: number[] = [];
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) keys.push(cellKey(i, j));
-    const e: Entry = { solid: s, hx, hz, cells: keys };
+    const e: Entry = { solid: s, hx, hz, yaw, cells: keys };
     for (const k of keys) {
       const cell = this.cells.get(k);
       if (cell) cell.add(e);
@@ -147,8 +152,8 @@ function distanceTo(e: Entry, at: { readonly x: number; readonly z: number }): n
   const s = e.solid;
   const dx = at.x - s.center[0];
   const dz = at.z - s.center[2];
-  const c = Math.cos(s.yaw);
-  const n = Math.sin(s.yaw);
+  const c = Math.cos(e.yaw);
+  const n = Math.sin(e.yaw);
   const lx = dx * c - dz * n;
   const lz = dx * n + dz * c;
   return Math.hypot(Math.max(Math.abs(lx) - e.hx, 0), Math.max(Math.abs(lz) - e.hz, 0));
@@ -172,6 +177,9 @@ function sameSolids(a: readonly Solid[], b: readonly Solid[]): boolean {
     if (x.version !== y.version || x.shape !== y.shape || x.group !== y.group || x.yaw !== y.yaw || x.vertical !== y.vertical) return false;
     if (x.center[0] !== y.center[0] || x.center[1] !== y.center[1] || x.center[2] !== y.center[2]) return false;
     if (x.size[0] !== y.size[0] || x.size[1] !== y.size[1] || x.size[2] !== y.size[2]) return false;
+    const p = x.planFootprint;
+    const q = y.planFootprint;
+    if (p !== q && (!p || !q || p.halfLength !== q.halfLength || p.halfWidth !== q.halfWidth || p.yaw !== q.yaw)) return false;
   }
   return true;
 }

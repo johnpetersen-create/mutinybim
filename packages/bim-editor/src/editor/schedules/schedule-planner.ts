@@ -37,7 +37,7 @@ export function scheduleGridProfile(definition: ScheduleDefinitionV2 | null, uni
  * The units the schedule grid formats, heads and parses cells with, on `scheduleGridProfile`. A column the
  * schedule gives a unit shows in that unit. Otherwise a quantity shows in the profile's unit for its kind,
  * and only a kind the profile leaves out shows in the field's own unit (the rule the sheet prints by): the
- * engine also puts a field's own unit, such as `ft` on a gas pipe length or `cfm` on a nameplate airflow,
+ * engine also puts a field's own unit, such as `ft` on a run length or `W` on a nameplate rating,
  * on the column, and on a metric model that is where the value is read from, not how it is shown.
  * On the US feet-and-inches profile the grid keeps showing a field in its own unit, as it always has.
  */

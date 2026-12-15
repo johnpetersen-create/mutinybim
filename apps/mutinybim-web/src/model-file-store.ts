@@ -72,11 +72,8 @@ export interface ModelFileStoreOptions {
   readonly files: ModelFiles;
   /** The app's address, for download links. */
   readonly origin: string;
-  /**
-   * The link for a stored set file that isn't a set PDF (an issue's manifest),
-   * which has no model_files row to download through: a disk store's file:// URL.
-   */
-  readonly localFileUrl: (storageKey: string) => string;
+  /** Disk-only links for set files without model_files rows. */
+  readonly localFileUrl?: (storageKey: string) => string;
   /** Files are listed on Main. Do not write an artifact from a narrower branch audience. */
   readonly canPublishFrom?: (modelId: string, legacy: boolean) => Promise<boolean>;
   readonly canExportCopy?: (input: Pick<SaveModelExportInput, "personId" | "modelId" | "approvedWrite" | "revision">) => Promise<boolean>;
@@ -115,6 +112,8 @@ export interface SavedModelExport {
 
 /** Where the hosted app keeps a model's stored files, and their `model_files` rows. */
 export interface ModelFileStore {
+  /** Remote files use authenticated manifest routes and may support signed downloads. */
+  readonly remoteDownloads?: Pick<ObjectStore, "head" | "signReadUrl">;
   /** The drawing-set store the tool families write through, for one person. */
   setFilesFor(personId: string): DrawingSetFilesFor;
   /** Stores one 3D/BIM export under `<person>/exports/<model>/`, records it in `model_files`, and returns its authenticated download link. */
@@ -246,6 +245,7 @@ export function createModelFileStore(options: ModelFileStoreOptions): ModelFileS
 
   return {
     downloadUrl,
+    remoteDownloads: options.localFileUrl ? undefined : store,
     copyExports: copies.list,
     copyExport: copies.get,
 
@@ -297,12 +297,14 @@ export function createModelFileStore(options: ModelFileStoreOptions): ModelFileS
 
     setFilesFor(personId) {
       // A set PDF's link is its /files/<id> address, checked against the reader's access on each download.
-      // Only set PDFs get a model_files row; any other file is linked where it is stored, as before.
+      // Only PDFs get rows. Bucket manifests download through the issued PDF’s row.
       // Person ids are this app's own (UUIDs); one that can't be a folder name is a defect.
       const sets = valueOrThrow(parseObjectKey(`${personId}/sets`));
       const files = storeDrawingSetFiles(scopedObjectStore(store, sets), (relative) => {
         const key = keyOf(personId, relative);
-        return { downloadUrl: isSetPdf(relative) ? downloadUrl(modelFileId(key)) : options.localFileUrl(key), expiresInSeconds: LINK_SECONDS };
+        const url = isSetPdf(relative) ? downloadUrl(modelFileId(key)) : options.localFileUrl?.(key);
+        // Internal snapshot and index writes have no public download.
+        return { downloadUrl: url ?? "", expiresInSeconds: url ? LINK_SECONDS : 0 };
       });
       const hosted: DrawingSetFiles = {
         ...files,
@@ -310,7 +312,14 @@ export function createModelFileStore(options: ModelFileStoreOptions): ModelFileS
           const folder = SET_MODEL_FOLDER.exec(relative)?.[1];
           if (folder && !await publishable(sourceOfFolder(folder))) throw new Error(NOT_PUBLISHABLE);
           const stored = await files.put(relative, bytes, contentType);
-          await index(personId, relative, bytes);
+          if (!options.localFileUrl && ISSUE_PDF.test(relative)) return { ...stored, manifestUrl: `${stored.downloadUrl}/manifest` };
+          // A retry can repair a failed index, but only from the write-once
+          // record that actually landed, never the losing caller's bytes.
+          if (PRINT_RECORD.test(relative) || ISSUE_SUMMARY.test(relative)) {
+            const record = stored.existed ? await files.read(relative) : bytes;
+            if (!record) throw new Error("Cannot read the saved set record to list it.");
+            await index(personId, relative, record);
+          }
           return stored;
         },
         async fileInProject() {

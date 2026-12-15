@@ -1,4 +1,5 @@
 import { ALLOCATION_POLICY_LABELS, allocationPolicyOf } from "../../requirements/policy";
+import { BUILTIN_CLASSES } from "../../registry/builtin";
 import type { ClassId, FieldProvider, FieldReader, FieldWriter, ObjectClass, Registry, RelationshipResolver } from "../../registry/types";
 import { specOfSize } from "../../routing/pipe/specs";
 import { sizeLabel } from "../../routing/rules";
@@ -127,6 +128,7 @@ const inRoom: RelationshipResolver = (el, ctx) => {
 const markOf = (el: BimElement): string | null => {
   if ("mark" in el && typeof el.mark === "string") return textOrNull(el.mark);
   if (el.kind === "riser_segment") return textOrNull(el.riserId);
+  if (el.kind === "mep_system") return textOrNull(el.name);
   if (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string") return textOrNull(el.values.mark);
   return null;
 };
@@ -162,6 +164,7 @@ function familyOf(elements: Elements, el: BimElement): string | null {
   }
   if (el.kind === "run_segment") return el.domain === "pipe" ? "Pipe" : textOrNull(el.domain.charAt(0).toUpperCase() + el.domain.slice(1));
   if (el.kind === "riser_segment") return "Riser";
+  if (el.kind === "mep_system") return "System";
   if (el.kind === "load_point") return "Load point";
   return null;
 }
@@ -207,8 +210,8 @@ function baseFields(registry: Registry, roots: readonly ClassId[]): ProviderFiel
   return out;
 }
 
-/** Classes base fields never apply to: drawings and the containers other rows read through. */
-const NOT_BASE = new Set<ClassId>(["gen.level", "mep.system"]);
+/** Classes base fields never apply to: drawings and the level datum containers other rows read through. */
+const NOT_BASE = new Set<ClassId>(["gen.level"]);
 
 const isBaseRoot = (cls: ObjectClass): boolean => cls.parent === undefined && cls.discipline !== "documentation" && !NOT_BASE.has(cls.id);
 
@@ -350,14 +353,17 @@ export function spaceText(s: Space): string {
 }
 
 const PIPE_CLASS: readonly ClassId[] = ["mep.pipe"];
+/** Every built-in run-segment class, derived from class recognition rules so the kernel names no trades. */
+const RUN_CLASSES: readonly ClassId[] = BUILTIN_CLASSES.filter((c) => c.recognize?.elementKinds?.includes("run_segment")).map((c) => c.id);
+const SYSTEM_CLASS: readonly ClassId[] = ["mep.system"];
 
-const pipeBaseFields: ProviderField[] = [
+const runBaseFields: ProviderField[] = [
   {
     path: "system",
     label: "System",
-    classes: PIPE_CLASS,
+    classes: RUN_CLASSES,
     valueType: "text",
-    writer: locked("Assigned from the pipe's system."),
+    writer: locked("Assigned from the run's system."),
     deps: { elementKinds: ["mep_system", "run_segment"] },
     group: "Identity",
     read: (el, ctx) => {
@@ -369,7 +375,7 @@ const pipeBaseFields: ProviderField[] = [
   {
     path: "size",
     label: "Size",
-    classes: PIPE_CLASS,
+    classes: RUN_CLASSES,
     valueType: "text",
     writer: command("resize_run", "profile"),
     group: "Dimensions",
@@ -389,13 +395,13 @@ const pipeBaseFields: ProviderField[] = [
   },
   {
     path: "length",
-    label: "Length",
-    classes: PIPE_CLASS,
+    label: "LENGTH",
+    classes: RUN_CLASSES,
     valueType: "quantity",
     kind: "length",
     unit: "mm",
     aggregation: "sum",
-    writer: locked("Measured from the pipe geometry."),
+    writer: locked("Measured from the run geometry."),
     group: "Dimensions",
     read: (el) => {
       if (el.kind !== "run_segment") return null;
@@ -405,17 +411,68 @@ const pipeBaseFields: ProviderField[] = [
   {
     path: "insulation",
     label: "Insulation",
-    classes: PIPE_CLASS,
+    classes: RUN_CLASSES,
     valueType: "text",
-    writer: locked("Set on the pipe's insulation properties."),
+    writer: locked("Set on the run's insulation properties."),
     group: "Identity",
     read: (el) => (el.kind === "run_segment" ? textOrNull(insulationLabel(el.insulation)) : null),
+  },
+  {
+    path: "insulation_thickness",
+    label: "Insulation thickness",
+    classes: RUN_CLASSES,
+    valueType: "quantity",
+    kind: "length",
+    unit: "mm",
+    aggregation: "none",
+    writer: locked("Set on the run's insulation properties."),
+    group: "Identity",
+    read: (el) => (el.kind === "run_segment" && el.insulation ? finite(el.insulation.thicknessMm) : null),
+  },
+  {
+    path: "insulation_material",
+    label: "Insulation material",
+    classes: RUN_CLASSES,
+    valueType: "text",
+    writer: locked("Set on the run's insulation properties."),
+    group: "Identity",
+    read: (el) => (el.kind === "run_segment" && el.insulation ? textOrNull(el.insulation.material) : null),
+  },
+];
+
+const systemBaseFields: ProviderField[] = [
+  {
+    path: "name",
+    label: "System name",
+    classes: SYSTEM_CLASS,
+    valueType: "text",
+    writer: locked("Edit the system to rename it."),
+    group: "Identity",
+    read: (el) => (el.kind === "mep_system" ? textOrNull(el.name) : null),
+  },
+  {
+    path: "system_kind",
+    label: "System kind",
+    classes: SYSTEM_CLASS,
+    valueType: "text",
+    writer: locked("Assigned when the system is created."),
+    group: "Identity",
+    read: (el) => (el.kind === "mep_system" ? textOrNull(el.systemKind) : null),
+  },
+  {
+    path: "domain",
+    label: "Domain",
+    classes: SYSTEM_CLASS,
+    valueType: "text",
+    writer: locked("Assigned when the system is created."),
+    group: "Identity",
+    read: (el) => (el.kind === "mep_system" ? textOrNull(el.domain) : null),
   },
 ];
 
 export const SPATIAL_FIELD_PROVIDER: FieldProvider = {
   id: "base.spatial",
-  fields: [...buildingFields, ...spaceFields, ...pipeBaseFields, ...RISER_FIELDS],
+  fields: [...buildingFields, ...spaceFields, ...runBaseFields, ...systemBaseFields, ...RISER_FIELDS],
   resolvers: {
     on_level: onLevel,
     in_space: inSpace,

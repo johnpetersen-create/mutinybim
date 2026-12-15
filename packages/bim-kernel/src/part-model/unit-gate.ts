@@ -7,6 +7,7 @@ import { carryConnectedRuns, RunPropagator } from "../routing/propagate";
 import {
   lineHostTopMm,
   PARTS_LINE_HOST_FEATURE,
+  PARTS_LINKED_WALL_FACE_FEATURE,
   PARTS_WALL_FACE_HOST_FEATURE,
   partsHostedOnWalls,
   resolveMovedWallFacePart,
@@ -72,6 +73,14 @@ function checkWallFaceHosts(base: ModelState, working: Readonly<Record<string, B
   if (decidingUndo()) return;
   for (const id of touchedIds) {
     const next = working[id];
+    if (next?.kind === "part" && next.host?.kind === "linked_wall_face") {
+      const prior = base.elements[id];
+      if (prior?.kind === "part" && prior.host === next.host) continue;
+      const { start, end } = next.host;
+      if (Math.hypot(end.x - start.x, end.y - start.y) < 0.001) refuse("invalid_value", "A linked wall face needs a nonzero length", [id]);
+      if (!peerReads(PARTS_LINKED_WALL_FACE_FEATURE)) refuse("invalid_value", "Update the model server to mount parts on linked wall faces", [id]);
+      continue;
+    }
     if (next?.kind !== "part" || next.host?.kind !== "wall_face") continue;
     const prior = base.elements[id];
     const was = prior?.kind === "part" ? prior.host : undefined;
@@ -183,7 +192,9 @@ function followWallFaceHosts(base: ModelState, working: Record<string, BimElemen
     if (prev?.kind !== "part") continue;
     const movedPos = prev.position.x !== next.position.x || prev.position.y !== next.position.y;
     if (!movedPos) continue;
-    if (next.host?.kind === "wall_face") {
+    if (next.host?.kind === "linked_wall_face") {
+      if (next.host !== prev.host) continue;
+    } else if (next.host?.kind === "wall_face") {
       if (changedWalls.has(next.host.elementId)) continue;
       if (prev.host?.kind !== "wall_face") continue;
       const sameHost =

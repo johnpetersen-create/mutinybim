@@ -5,6 +5,14 @@ import { canonicalJson, elementsOfKind, isDeterminationRecord, type Changeset, t
 import type { LandingOutcome, PendingApproval } from "./assistant-approvals";
 import type { Db, UserRow } from "./db";
 import type { ModelStore } from "./models";
+import type { Sequencer } from "@permitzip/bim-sync";
+
+/** Only Main's publication operations, not a particular branch-host implementation. */
+export interface NotePublicationModels extends Pick<ModelStore, "saveNow"> {
+  host(modelId: string): Promise<{
+    readonly main: { readonly sequencer: Pick<Sequencer, "head" | "changesSince" | "submit"> };
+  }>;
+}
 
 /** Read only Main. Branch publication needs its own exact audience and delivery review. */
 export interface PublishableNote {
@@ -65,7 +73,7 @@ function authoredNotes(model: ModelState, history: readonly Changeset[], account
 
 /** Verified authorship is necessary, not a bypass of the current hosted audience. */
 export class NotePublication {
-  constructor(private readonly db: Db, private readonly models: ModelStore) {}
+  constructor(private readonly db: Db, private readonly models: NotePublicationModels) {}
 
   async notes(modelId: string, accountId: string): Promise<readonly PublishableNote[]> {
     const found = await this.db.accessTo(accountId, modelId);

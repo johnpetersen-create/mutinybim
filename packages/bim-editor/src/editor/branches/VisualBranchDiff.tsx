@@ -27,7 +27,7 @@ import { ask, type BranchChannel } from './useBranches'
 export type VisualCompareViewer = Pick<
   ModelViewer3D,
   'setRedlineComparison' | 'setRedlineComparisonSide' | 'setHighlight' | 'setFocusIsolation' | 'frameElements'
->
+> & Partial<Pick<ModelViewer3D, 'frameRedlineComparison'>>
 
 type CompareTarget =
   | { readonly kind: 'main'; readonly label: string }

@@ -4,6 +4,7 @@
  * MutinyBIM primitives (packages/bim-ui). Every list has an empty state;
  * every form says what went wrong in words.
  */
+import type { HostedApprovalCard, HostedApprovalDetail, HostedApprovalSubmission } from "./hosted-approvals";
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
@@ -1742,11 +1743,12 @@ function ApprovalButtons({ item, stale = false }: { item: PendingApproval; stale
   );
 }
 
-export function approvalsPage(config: WebConfig, user: UserRow, items: readonly PendingApproval[]): string {
+export function approvalsPage(config: WebConfig, user: UserRow, items: readonly PendingApproval[], hosted: readonly HostedApprovalCard[] = [], unavailable = false): string {
   return page(
     <>
-      <PageTitle lede="Changes your assistants want to make, when they couldn't ask you themselves. Nothing lands until you approve it; a request waits 30 minutes, then it's dropped.">Approvals</PageTitle>
-      {items.length === 0 ? (
+      <PageTitle lede="Review a request and its exact scope before choosing what happens next.">Approvals</PageTitle>
+      {unavailable && <p role="alert">Project checkpoints are unavailable. <a href="/approvals">Reload approvals</a></p>}
+      {items.length === 0 && hosted.length === 0 && !unavailable ? (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>Nothing waiting</EmptyTitle>
@@ -1778,9 +1780,47 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
           ))}
         </ul>
       )}
+      {hosted.length ? <ul className="flex flex-col gap-3" aria-label="Project checkpoints">{hosted.map(item => <li key={item.id}><Card><CardHeader><CardTitle>{item.title}</CardTitle><CardDescription>{item.summary}</CardDescription></CardHeader><CardFooter><Button asChild variant="outline"><a href={`/approvals/${item.id}`}>Review request</a></Button></CardFooter></Card></li>)}</ul> : null}
     </>,
     { title: "Approvals", user: frameUser(user), quote: config.quote, current: "approvals" },
   );
+}
+
+/** Preserve the submitted operation after an uncertain response; never retry automatically. */
+export function hostedApprovalUnavailablePage(config: WebConfig, user: UserRow, id: string, submission?: HostedApprovalSubmission): string {
+  return page(<Card><CardHeader><CardTitle>Request unavailable</CardTitle><CardDescription>The current result could not be confirmed. The request may already have been recorded.</CardDescription></CardHeader>
+    <CardContent className="flex flex-col gap-3">
+      {submission ? <p>Check its status, or explicitly retry the same request. A retry keeps the original operation and cannot choose a different review.</p> : null}
+      {submission ? <form method="post" action={`/approvals/${id}`}>
+        <input type="hidden" name="action" value={submission.action} /><input type="hidden" name="operationId" value={submission.operationId} />
+        <input type="hidden" name="confirmation" value={submission.confirmation} />
+        {submission.selection ? <input type="hidden" name="selection" value={submission.selection} /> : null}
+        <Button type="submit">Retry this exact request</Button>
+      </form> : null}
+    </CardContent><CardFooter><Button asChild variant="outline"><a href={`/approvals/${id}`}>Check request status</a></Button></CardFooter>
+  </Card>, { title: "Request unavailable", user: frameUser(user), quote: config.quote, current: "approvals" });
+}
+
+/** A host supplies plain facts and opaque choices; the app never interprets approval policy. */
+export function hostedApprovalPage(config: WebConfig, user: UserRow, item: HostedApprovalDetail): string {
+  const model = item.model;
+  const modelHref = model ? `/m/${encodeURIComponent(model.id)}${model.branchId ? `?branch=${encodeURIComponent(model.branchId)}` : ""}` : null;
+  return page(<Card>
+    <CardHeader><CardTitle>{item.title}</CardTitle><CardDescription>{item.summary}</CardDescription></CardHeader>
+    <CardContent className="flex flex-col gap-5">
+      {model && modelHref ? <p><a href={modelHref}>{model.name}</a> · Revision {model.revision}{model.branchId ? " · Working copy" : ""}</p> : null}
+      <dl className="grid gap-3">{item.facts.map((fact, index) => <div key={index}><dt className="font-medium">{fact.label}</dt><dd className="whitespace-pre-wrap text-(--mutiny-muted)">{fact.value}</dd></div>)}</dl>
+      {item.outcome ? <p role="status">{item.outcome}</p> : null}
+      {item.actions.map(action => <form key={action.key} method="post" action={`/approvals/${item.id}`} className="flex flex-col gap-3">
+        <input type="hidden" name="action" value={action.key} />
+        <input type="hidden" name="operationId" value={action.operationId} />
+        <input type="hidden" name="confirmation" value={action.confirmation} />
+        {action.choices ? <Field><Label htmlFor={`choice-${action.key}`}>Choose an option</Label><NativeSelect id={`choice-${action.key}`} name="selection" required defaultValue=""><option value="" disabled>Choose an option</option>{action.choices.map(choice => <option key={choice.key} value={choice.key}>{choice.label}</option>)}</NativeSelect></Field> : null}
+        <Button type="submit">{action.label}</Button>
+      </form>)}
+    </CardContent>
+    <CardFooter><Button asChild variant="outline"><a href="/approvals">All approvals</a></Button></CardFooter>
+  </Card>, { title: item.title, user: frameUser(user), quote: config.quote, current: "approvals" });
 }
 
 export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false): string {

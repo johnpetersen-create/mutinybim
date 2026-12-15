@@ -3,13 +3,13 @@
  *
  * Print Proof: a printed sheet checked against the model that printed it.
  * Tiny models, one lie each: two tags printed on top of each other (#718),
- * an L-shaped space whose default label lands outside it (#746, left for its
- * good-first fix: this only detects it), a tag that agrees with its host, a
- * metric model whose dimension still prints feet and inches (#659), notes on
+ * an explicit tag placed outside its L-shaped space, a tag that agrees with
+ * its host, a metric model whose dimension still prints feet and inches
+ * (#659), notes on
  * top of each other on the sheet, feet typed into a note or printed by a live
  * diagram, and a schedule cell that prints a link's label.
  */
-import { DEFAULT_SETTINGS, asElementId, commandSchema, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, imperialUnitIn, isNominalSize, sheetProof, type ModelState, type ScheduleDefinition, type Tag } from "../src";
+import { DEFAULT_SETTINGS, asElementId, buildViewScene, commandSchema, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetProof, type ModelState, type ScheduleDefinition, type Tag } from "../src";
 
 import { referenceBuilding } from "./fixtures/electrical-building";
 
@@ -75,17 +75,21 @@ describe("sheetProof", () => {
     expect(sheetProof(m, "s-1").findings.filter((f) => f.ids.includes("tag-2"))).toEqual([]);
   });
 
-  it("flags an L-shaped space whose default label prints outside it (#746), not the rectangle beside it", () => {
+  it("passes the default L-shaped space label (#746), but flags an explicit tag outside it", () => {
     let m = sheetWithPlan();
     // Vertex average (8 ft, 8 ft) sits in the cutout, where the closet is.
     const hall = [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: 4 * FT }, { x: 4 * FT, y: 4 * FT }, { x: 4 * FT, y: 20 * FT }, { x: 0, y: 20 * FT }];
     const closet = [{ x: 5 * FT, y: 5 * FT }, { x: 11 * FT, y: 5 * FT }, { x: 11 * FT, y: 11 * FT }, { x: 5 * FT, y: 11 * FT }];
     m = run(m, { type: "create_space", spaces: [{ spaceId: "sp-hall", levelId: "L1", number: "100", name: "Hall", outline: hall }, { spaceId: "sp-closet", levelId: "L1", number: "101", name: "Closet", outline: closet }] });
+    expect(kinds(m, "label_off_host")).toEqual([]);
+    expect(kinds(m, "collision")).toEqual([]);
+    // Only automatic placement changes: deliberately reproduce the old position with a placed tag.
+    m = run(m, { type: "add_drawing_item", itemId: "tag-hall", ownerId: "v-plan", shape: "tag",
+      points: [{ x: 8 * FT, y: 8 * FT }], tag: { elementId: "sp-hall", template: "auto", leader: false } });
     const off = kinds(m, "label_off_host");
-    expect(off.map((f) => f.ids)).toEqual([["sp-hall"]]);
+    expect(off.map((f) => f.ids)).toEqual([["tag-hall", "sp-hall"]]);
     expect(off[0]!.message).toMatch(/space Hall \("HALL", "100"\) prints outside its outline/);
-    // The two labels share the same spot: the overlap check sees it too.
-    expect(kinds(m, "collision").some((f) => f.ids.includes("sp-hall") && f.ids.includes("sp-closet"))).toBe(true);
+    expect(kinds(m, "collision").some((f) => f.ids.includes("tag-hall") && f.ids.includes("sp-closet"))).toBe(true);
   });
 
   it("passes a tag whose text is its host's mark, and flags one that prints '?' for a host with no mark", () => {
@@ -210,7 +214,7 @@ describe("sheetProof", () => {
     expect(kinds(metric, "unit_leak").filter((f) => f.ids.includes("v-sched")).map((f) => f.ids)).toEqual([["fd-2", "v-sched"]]);
   });
 
-  it("attributes space labels in a rotated viewport so off-host labels are still caught", () => {
+  it("attributes relocated space labels in a rotated viewport to their host", () => {
     let m: ModelState = { modelId: "proof-rot", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     m = run(m, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
     m = run(m, {
@@ -222,7 +226,16 @@ describe("sheetProof", () => {
     m = run(m, { type: "place_viewport", viewportId: "vp-1", sheetId: "s-1", viewId: "v-plan", center: { x: 300, y: 250 } });
     const hall = [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: 4 * FT }, { x: 4 * FT, y: 4 * FT }, { x: 4 * FT, y: 20 * FT }, { x: 0, y: 20 * FT }];
     m = run(m, { type: "create_space", spaces: [{ spaceId: "sp-hall", levelId: "L1", number: "100", name: "Hall", outline: hall }] });
-    expect(kinds(m, "label_off_host").map((f) => f.ids)).toEqual([["sp-hall"]]);
+    expect(kinds(m, "label_off_host")).toEqual([]);
+    const { scene, frame } = buildViewScene(m, "v-plan");
+    const hallName = scene.primitives.find((p) => p.kind === "text" && p.text === "HALL");
+    const viewport = m.elements["vp-1"];
+    const view = m.elements["v-plan"];
+    if (hallName?.kind !== "text" || viewport?.kind !== "viewport" || view?.kind !== "view") throw new Error("missing hall label or viewport");
+    const at = modelToPaper(frameForViewport(m, viewport, view), paperToModel(frame, hallName.at));
+    m = run(m, { type: "add_drawing_item", itemId: "note-hall", ownerId: "s-1", shape: "text",
+      points: [{ x: at.x - 3, y: at.y }], text: "VERIFY IN FIELD", textSize: 2.5 });
+    expect(kinds(m, "collision").some((f) => f.ids.includes("sp-hall") && f.ids.includes("note-hall"))).toBe(true);
   });
 
   it("flags two distinct tags printing identical text at the exact same position as a collision", () => {

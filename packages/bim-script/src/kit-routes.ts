@@ -236,6 +236,28 @@ const ROUTE_OPTIONS = knownOptionKeys<RouteSpec>({
   slope: true, flow: true, pumped: true, turnAtStart: true, id: true,
 });
 
+export interface TrimExtendRunsOptions {
+  readonly mode: "corner" | "single" | "multiple";
+  readonly primaryId: string;
+  readonly targetIds: readonly string[];
+  readonly keepSide?: "auto" | "start" | "end";
+  readonly id?: string;
+}
+
+const TRIM_EXTEND_OPTIONS = knownOptionKeys<TrimExtendRunsOptions>({
+  mode: true, primaryId: true, targetIds: true, keepSide: true, id: true,
+});
+
+export interface AlignElementsOptions {
+  readonly referenceId: string;
+  readonly elementIds: readonly string[];
+  readonly axis?: "center" | "x" | "y" | "elevation";
+}
+
+const ALIGN_OPTIONS = knownOptionKeys<AlignElementsOptions>({
+  referenceId: true, elementIds: true, axis: true,
+});
+
 export const routes = {
   /**
    * Every part, segment and fitting reachable from `seeds`, and the segments
@@ -286,15 +308,73 @@ export const routes = {
    * The kernel places a tap, tee or wye where the branch leaves the trunk.
    * For a side branch on a level trunk, put the first point on the trunk in plan.
    * The connector tolerance applies at the trunk's edges, or at its centreline
-   * for single-line pipe. `face` top or bottom leaves
-   * a level trunk straight up or down (points may be omitted when dropping or
-   * rising straight to a vertically aligned connector); absent, it leaves from
-   * the side the next point is on.
+   * for single-line pipe. `face` top or bottom leaves a level trunk straight up
+   * or down — pass `height` below/above the face plus horizontal waypoints to
+   * drop/rise and turn with a 90° elbow, or omit `points` when dropping/rising
+   * straight into a vertically aligned connector. Pass `offset` with `face` to
+   * shift the tap across the trunk face from its centreline. On a pipe side
+   * branch, `angleDeg` selects a 45° lateral or a square takeoff. Pass `fittings`
+   * (e.g. `{ branch_rect: { family: "duct.tee.rect_vanes" } }`, `"duct.tee.bullhead"`,
+   * `"duct.wye.pants"`, `"duct.tee.rect"`) to pick a specific SMACNA takeoff family.
    */
-  branch(ctx: ScriptContext, spec: Omit<RouteSpec, "points" | "turnAtStart"> & { readonly trunk: string; readonly face?: "top" | "bottom"; readonly points?: readonly RoutePoint[] }): RouteHandle {
+  branch(
+    ctx: ScriptContext,
+    spec: Omit<RouteSpec, "points" | "turnAtStart"> & {
+      readonly trunk: string;
+      readonly face?: "top" | "bottom";
+      readonly offset?: Measure;
+      readonly angleDeg?: 45 | 90;
+      readonly points?: readonly RoutePoint[];
+    },
+  ): RouteHandle {
     // A branch starts on its trunk, never on a run end, so turnAtStart never applies (a spread RouteSpec may still carry it).
-    const { turnAtStart: _never, ...rest } = spec as typeof spec & { readonly turnAtStart?: boolean };
-    return send(ctx, command(ctx, { ...rest, points: spec.points ?? [] }, { from: { kind: "run_branch", segmentId: spec.trunk, ...(spec.face ? { face: spec.face } : {}) } }));
+    const { turnAtStart: _never, offset, angleDeg, ...rest } = spec as typeof spec & { readonly turnAtStart?: boolean };
+    const t = offset !== undefined ? mm(offset, "Face offset") : undefined;
+    return send(
+      ctx,
+      command(ctx, { ...rest, points: spec.points ?? [] }, {
+        from: {
+          kind: "run_branch",
+          segmentId: spec.trunk,
+          ...(spec.face ? { face: spec.face } : {}),
+          ...(t !== undefined && Math.abs(t) >= 1 ? { t } : {}),
+          ...(angleDeg !== undefined ? { angleDeg } : {}),
+        },
+      }),
+    );
+  },
+
+  /**
+   * Trim or extend runs cleanly:
+   * - `mode: "corner"` joins two segments at their exact 2D centerline intersection with a single elbow (or tee if one hits the interior of the other).
+   * - `mode: "single" | "multiple"` trims/extends target segment open ends to meet `primaryId` (a run segment, wall, or grid line).
+   */
+  trimExtend(ctx: ScriptContext, opts: TrimExtendRunsOptions): void {
+    assertKnownOptions(opts, TRIM_EXTEND_OPTIONS, "routes.trimExtend");
+    ctx.edit({
+      type: "trim_extend_runs",
+      mode: opts.mode,
+      primaryId: opts.primaryId,
+      targetIds: [...opts.targetIds],
+      ...(opts.keepSide !== undefined ? { keepSide: opts.keepSide } : {}),
+      idPrefix: opts.id ?? ctx.id("trim"),
+    });
+  },
+
+  /** Align parallel run segments, parts, or walls to a reference element's centerline, X/Y coordinate, or elevation (`z`). */
+  align(ctx: ScriptContext, opts: AlignElementsOptions): void {
+    assertKnownOptions(opts, ALIGN_OPTIONS, "routes.align");
+    ctx.edit({
+      type: "align_elements",
+      referenceId: opts.referenceId,
+      elementIds: [...opts.elementIds],
+      ...(opts.axis !== undefined ? { axis: opts.axis } : {}),
+    });
+  },
+
+  /** Continue an existing open run end into the side of another run with a takeoff. */
+  continueToSide(ctx: ScriptContext, spec: { readonly segment: string; readonly end: "start" | "end"; readonly trunk: string; readonly id?: string }): void {
+    ctx.edit({ type: "stretch_to_side", from: { elementId: spec.segment, port: spec.end }, onto: spec.trunk, idPrefix: spec.id ?? ctx.id("takeoff") });
   },
 
   /**

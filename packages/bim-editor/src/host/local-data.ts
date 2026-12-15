@@ -465,9 +465,9 @@ function memoryChangeOrders(seedShowcase = false): EditorChangeOrdersPort {
       linkedRecordIds: ['q-campus-busway-clearance', 'sub-campus-26-01', 'det-campus-busway-basis', 'div-campus-crah-plenum'],
       elementIds: ['show-hall-busway-a-dh2-s1', 'show-hall-busway-a-dh2-s2', 'dc-crah-1', 'dc-crah-2'],
       quantityDeltas: [
-        { csiCode: '26 25 00', description: '4000A 2N Overhead Feeder Busway (Data Hall 02)', deltaQty: 184, unit: 'ft', ownerUnitRate: 485, gcUnitRate: 540 },
-        { csiCode: '23 64 26', description: '300 kW Chilled-Water CRAH Units + Plenum', deltaQty: 2, unit: 'ea', ownerUnitRate: 68500, gcUnitRate: 74200 },
-        { csiCode: '23 21 13', description: '4" Insulated CHW Distribution Header Piping', deltaQty: 140, unit: 'lf', ownerUnitRate: 165, gcUnitRate: 192 },
+        { system: 'firm:csi_2018', measure: 'qto.length', csiCode: '26 25 00', description: '4000A 2N Overhead Feeder Busway (Data Hall 02)', deltaQty: 184, unit: 'ft' },
+        { system: 'firm:csi_2018', measure: 'qto.count', csiCode: '23 64 26', description: '300 kW Chilled-Water CRAH Units + Plenum', deltaQty: 2, unit: 'ea' },
+        { system: 'firm:csi_2018', measure: 'qto.length', csiCode: '23 21 13', description: '4" Insulated CHW Distribution Header Piping', deltaQty: 140, unit: 'ft' },
       ],
     },
     {
@@ -500,8 +500,8 @@ function memoryChangeOrders(seedShowcase = false): EditorChangeOrdersPort {
       linkedRecordIds: ['issued-campus-dd-rev1', 'det-campus-busway-basis'],
       elementIds: ['show-hall-busway-a-dh2-s1', 'dc-crah-1'],
       quantityDeltas: [
-        { csiCode: '01 31 00', description: 'Electrical Short-Circuit / Coordination Study Revision', deltaQty: 32, unit: 'hr', ownerUnitRate: 215, gcUnitRate: 215 },
-        { csiCode: '01 31 00', description: 'Mechanical CHW Hydraulic Re-Calc & Sheet Re-Seal', deltaQty: 24, unit: 'hr', ownerUnitRate: 205, gcUnitRate: 205 },
+        { system: 'firm:csi_2018', csiCode: '01 31 00', description: 'Electrical Short-Circuit / Coordination Study Revision', deltaQty: 32, unit: 'h' },
+        { system: 'firm:csi_2018', csiCode: '01 31 00', description: 'Mechanical CHW Hydraulic Re-Calc & Sheet Re-Seal', deltaQty: 24, unit: 'h' },
       ],
     },
   ]

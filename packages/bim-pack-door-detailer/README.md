@@ -45,7 +45,7 @@ exactly as saved). The fields come from two places:
 
 | STR-1 constant | Comes from |
 | --- | --- |
-| `StrikeFailSecure` | Openings set `electrifiedLock` (`fail_secure`, otherwise fail-safe) |
+| `StrikeFailSecure` | Openings set `electrifiedLock`: always `fail_secure` (a fail-safe set isn't checked, see below) |
 | `ElectrifiedInside` | Openings set `egressSide` (`held_when_locked`) |
 | `WrongRexInput` | detailing `exitSwitchInput` (`other_input`) |
 | `OutsideToRex` | detailing `outsidePlate` (`exit_request_input`) |
@@ -58,11 +58,17 @@ Rules:
   AuthorizedRelease (strike released without a card or inside exit) in 2 steps: outside plate, controller releases
   strike; set HW-1.`
 - `door_detailer.model_not_checked` (warning): the set has a detailing, but STR-1 can't be applied, so nothing was
-  checked. The reasons are: no electrified lock, no latch, a powered operator, a lock that needs more than the lever,
-  a pair, an operation STR-1 doesn't model, an unreadable stored operation, an unreadable detailing, or a detailing
+  checked. The reasons are: no electrified lock, a fail-safe lock (STR-1 drives its strike energize-to-release and
+  the detailing has no field for the output's mode), no latch, a powered operator, a lock that needs more than the
+  lever, a pair, an operation STR-1 doesn't model, an unreadable stored operation, an unreadable detailing, or a detailing
   saved under another spelling of the set's id (`hw-1` for `HW-1`: reported with both ids, never attached). It also
   flags a detailing record whose id names no saved set: renaming a set moves its doors but not its detailing, so the
   finding sits on the orphaned record until it is saved under the set's new id.
+
+Every opening models one swinging leaf that closes against a stop. The operations checked are `SINGLE_SWING_LEFT`,
+`SINGLE_SWING_RIGHT`, `SWING_FIXED_LEFT` and `SWING_FIXED_RIGHT`. A door with no operation is read as a single swing,
+as Openings and the drawing read it. A sliding, folding or double-acting leaf (`SLIDING_TO_*`, `FOLDING_TO_*`,
+`DOUBLE_SWING_*`) gets `model_not_checked`, for every opening.
 
 `checkDoor` returns the full verdict, including every broken property and its states step by step, for a later viewer
 that replays the counterexample on the leaf.

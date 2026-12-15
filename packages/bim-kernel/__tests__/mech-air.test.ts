@@ -343,6 +343,21 @@ describe("flex duct (mechanical WS4 T2)", () => {
     expect(m.refused({ type: "route_flex", segmentId: "fx-bad", from: { elementId: "fx-far", port: "start" }, to: { partId: "rg-1", connectorId: "neck" } })).toMatch(/already connected|return air/);
   });
 
+  it("expresses both flex warning lengths in metric without changing the route", () => {
+    const m = withBranch();
+    place(m, "sd-far", DIFFUSER, "lvl-1", 26 * FT, 4 * FT, { offsetMm: 9 * FT, mark: "SD-2" });
+    const command = { type: "route_flex", segmentId: "fx-far", from: openEnd(m), to: { partId: "sd-far", connectorId: "neck" } } as const;
+    const imperial = executeCommand(m.head, command);
+    const metric = executeCommand({ ...m.head, settings: { ...m.head.settings, unitSystem: "metric" } }, command);
+    if (!imperial.ok || !metric.ok) throw new Error("The control flex route must succeed in both display profiles");
+    const warning = metric.summary?.[1];
+    expect(warning).toContain("Longer than 1 828 mm");
+    expect(warning).toContain("1 524 mm to 1 828 mm");
+    expect(warning).not.toContain(" ft");
+    expect(imperial.summary?.[1]).toContain("5 to 6 ft");
+    expect(metric.model.elements["fx-far"]).toEqual(imperial.model.elements["fx-far"]);
+  });
+
   it("draws in plan as two curved edges with ticks across, labelled flex", () => {
     const m = withBranch();
     m.ok({ type: "route_flex", segmentId: "fx-1", from: openEnd(m), to: { partId: "sd-1", connectorId: "neck" } });

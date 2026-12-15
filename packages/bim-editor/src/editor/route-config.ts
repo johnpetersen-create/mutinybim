@@ -38,6 +38,8 @@ export interface RouteChoices extends RouteDuctDesign {
   /** Elbow and takeoff families this route places ('' = the system's default). */
   readonly elbowFamily: string
   readonly takeoffFamily: string
+  /** Which face of a level trunk a branch starts from (`side` / absent: side tap; `top` / `bottom`: straight up or down off the face). */
+  readonly tapFace?: 'side' | 'top' | 'bottom'
   /** The pipe type drawn with (its name; '' or absent: the material picked by hand). */
   readonly pipeType?: string
   /** Drains: inches of fall per foot ('' or absent: the system's rule for the size). */

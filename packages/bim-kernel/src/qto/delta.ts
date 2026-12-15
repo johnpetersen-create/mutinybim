@@ -166,7 +166,16 @@ export function quantityDeltasBetween(before: Readonly<Record<string, BimElement
         existsAfter: Boolean(after[elementId]),
         changedHostedIds: [...(causes?.get(elementId) ?? [])].sort(),
       }));
-    out.push({ measure: def.key, group: group.key, delta, unit: def.unit, label: quantityDeltaLabel(def, group, delta, display), ...(contributors ? { contributors } : {}) });
+    const classification = group.kind === "classification" && group.classification ? { system: group.classification.system, code: group.classification.code } : undefined;
+    out.push({
+      measure: def.key,
+      group: group.key,
+      ...(classification ? { classification } : {}),
+      delta,
+      unit: def.unit,
+      label: quantityDeltaLabel(def, group, delta, display),
+      ...(contributors ? { contributors } : {}),
+    });
   }
   out.sort((x, y) => x.group.localeCompare(y.group) || x.measure.localeCompare(y.measure));
   return out;

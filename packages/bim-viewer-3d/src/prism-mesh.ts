@@ -172,6 +172,8 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
   const [cx, cy, cz] = center;
   const positions = new Float32Array(vertexCount * 3);
   const indices = new Uint32Array(indexCount);
+  const prismEnds = new Array<number>(faced.length);
+  let prism = 0;
   let v = 0;
   let w = 0;
   // Every face has its own corners, so the viewer's normals stay flat (a wall reads as a box, not a pillow).
@@ -221,7 +223,8 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
         indices[w++] = p1;
       }
     }
+    prismEnds[prism++] = w;
   }
   const size: Vec3Tuple = [hiX - loX, hiY - loY, hiZ - loZ];
-  return { elementId, version, group, shape: "mesh", center, size, yaw: 0, mesh: { positions, indices } };
+  return { elementId, version, group, shape: "mesh", center, size, yaw: 0, mesh: { positions, indices, prismEnds } };
 }

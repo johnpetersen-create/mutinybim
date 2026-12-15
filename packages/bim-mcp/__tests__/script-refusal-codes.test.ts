@@ -207,7 +207,9 @@ describe("script-refusal-codes: bim_run_script says what kind of refusal stopped
     const preview = await run(c, script('    ctx.edit({ type: "create_level", levelId: "level-1", name: "Mine", elevationMm: 0 });', "{}"), {});
     expect(preview).toMatchObject({
       status: "has_issues", kernel_code: "already_exists", element_ids: ["level-1"], nothing_changed: true,
-      message: "Step 1 of 1 (create level): level-1 already exists; choose a new id",
+      // The words name the cause: the script read no levels, so it couldn't see level-1 (idea #243).
+      message:
+        `Step 1 of 1 (create level): level-1 already exists; choose a new id. This ID wasn't in the script's reads. Check the ID with reads.ids or set reads.levels to true for the kind you're creating. Then skip or edit the existing element, or choose a new id for a different one.`,
     });
     await c.close();
   }, 180_000);

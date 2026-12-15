@@ -195,9 +195,9 @@ const BODY_FITTINGS: ReadonlySet<RunFitting["fittingType"]> = new Set([ELBOW_FIT
 const TAKEOFFS: ReadonlySet<RunFitting["fittingType"]> = new Set(["tap", "tee", "wye"]);
 
 /** The branch rule: delegated to the shared kernel face-fit contract. */
-function branchTooBig(system: MepSystem, branch: RunSize, trunk: RunSize, face?: string): string | null {
+function branchTooBig(system: MepSystem, branch: RunSize, trunk: RunSize, face?: string, offsetMm?: number): string | null {
   const rules = systemRules(system.systemKind);
-  return branchFitMessage(branch, trunk, face, rules.branchMayEqualTrunk, "its");
+  return branchFitMessage(branch, trunk, face, rules.branchMayEqualTrunk, "its", offsetMm);
 }
 
 /** Point where a segment end sits, and the direction out of the segment there. */
@@ -354,7 +354,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
       if (TAKEOFFS.has(other.fittingType) && other.host) {
         const host = current(ctx, other.host.segmentId);
         if (host.kind === "run_segment") {
-          const issue = branchTooBig(systemOf(ctx, seg), size, host.size, other.host.face);
+          const issue = branchTooBig(systemOf(ctx, seg), size, host.size, other.host.face, other.host.t);
           if (issue) refuse("profile_incompatible", `The ${runLabel(ctx.working, seg)} can't be ${sizeLabel(size)}: ${issue}; make the branch smaller or the trunk bigger`, [seg.id, host.id]);
         }
         put(ctx, follow({ ...other, ports: other.ports.map((p) => (p.id === link.port ? { ...p, size } : p)) }, host.kind === "run_segment" ? host.size : undefined));
@@ -425,7 +425,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
         if (b.kind !== "run_fitting") continue;
         const branchSize = b.ports[0]?.size;
         if (!branchSize) continue;
-        const issue = branchTooBig(systemOf(ctx, seg), branchSize, size, b.host?.face);
+        const issue = branchTooBig(systemOf(ctx, seg), branchSize, size, b.host?.face, b.host?.t);
         if (issue) refuse("profile_incompatible", `The ${runLabel(ctx.working, seg)} can't be ${sizeLabel(size)}: ${issue} (the ${runLabel(ctx.working, b)})`, [seg.id, b.id]);
         const refit = follow(b, size);
         if (refit !== b) put(ctx, refit);

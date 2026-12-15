@@ -278,7 +278,15 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
               setBuilder(null)
               return
             }
-            const refused = steps ? sendSteps(steps, `change ${view.name}`) : submit({ type: 'set_view_properties', viewId: view.id, props: { scheduleV2: next } }, `change ${view.name}`)
+            // When all prior columns were replaced (remove-before-add would hit the 1-column minimum)
+            // or the diff exceeds edit_schedule's 50-step cap, save the combined schedule atomically.
+            const nextColumnIds = new Set(next.columns.map((c) => c.id))
+            const replacesAllColumns =
+              builder.definition.columns.length > 0 && builder.definition.columns.every((c) => !nextColumnIds.has(c.id))
+            const useSteps = steps !== null && !replacesAllColumns && steps.length <= 50
+            const refused = useSteps
+              ? sendSteps(steps, `change ${view.name}`)
+              : submit({ type: 'set_view_properties', viewId: view.id, props: { scheduleV2: next }, keepViewportCenter: true }, `change ${view.name}`)
             if (refused) {
               toast.error(`${view.name} wasn't changed: ${refused}`)
               return

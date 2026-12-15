@@ -98,6 +98,8 @@ jobs:
           cache: npm
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
+      - name: Typecheck the web app
+        run: $REPORT --kind tsc --name "Web typecheck" -- node --max-old-space-size=6144 node_modules/typescript/bin/tsc -p apps/mutinybim-web/tsconfig.json
       - name: Typecheck the packages
         run: $REPORT --kind tsc --name "Typecheck the packages" -- npm run typecheck
       - name: Upload the full log
@@ -121,6 +123,17 @@ jobs:
     env:
       CI_JOB_KEY: test-${{ matrix.shard }}
       CI_JOB_NAME: Unit tests (${{ matrix.shard }}/2)
+      MUTINYBIM_TEST_S3_ENDPOINT: http://127.0.0.1:19000
+      MUTINYBIM_TEST_S3_KEY: &s3key testkey
+      MUTINYBIM_TEST_S3_SECRET: &s3secret testsecret123
+    services:
+      rustfs:
+        image: rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+        ports: ["127.0.0.1:19000:9000"]
+        env:
+          RUSTFS_ACCESS_KEY: *s3key
+          RUSTFS_SECRET_KEY: *s3secret
+        options: --health-cmd "curl -fsS http://localhost:9000/health/ready" --health-interval 2s --health-retries 15
     steps:
       - uses: actions/checkout@v7
         with:

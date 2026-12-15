@@ -630,6 +630,7 @@ export function createSiteContextHandler(opts?: SiteContextHandlerOptions) {
       ...(buildingsGeoJson !== undefined ? { buildingsGeoJson } : {}),
       ...(demGrid !== undefined ? { demGrid } : {}),
       ...(imagery !== undefined ? { imagery } : {}),
+      previewOnly: usedSyntheticFallback,
       provider: usedSyntheticFallback ? `${liveSources.join("+")}+local-synthetic` : liveSources.join("+"),
       attribution: attributions.join("; "),
     };

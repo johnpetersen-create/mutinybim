@@ -18,6 +18,9 @@ import type { ConduitType, RunSize } from "@permitzip/bim-kernel";
  *   against the printed table before relying on it.
  * - 360° of bends between pull points: 342.26, 344.26, 348.26, 352.26,
  *   358.26 (the same rule in each raceway article).
+ * - Service-entrance cable (Type SER / SEU): NEC 2023 §338.24. The nominal
+ *   routing sizes do not establish a cable's physical outside diameter.
+ *   The minimum bend radius remains unknown without that dimension.
  * - Outside diameters: EMT per ANSI C80.3 (cross-checked against
  *   engineeringtoolbox.com); RMC per ANSI C80.1 and PVC schedule 40 per NEMA
  *   TC 2, which share nominal pipe size ODs. IMC is thinner-walled than RMC
@@ -67,13 +70,17 @@ const EMT_OD_IN: Readonly<Record<number, number>> = { 0.5: 0.706, 0.75: 0.922, 1
 export interface ConduitProduct {
   readonly type: ConduitType;
   readonly name: string;
-  /** The raceway article that lists it. */
+  /** The raceway or cable article that lists it. */
   readonly article: string;
   /** Smallest and largest trade size listed, inches. */
   readonly minInches: number;
   readonly maxInches: number;
   /** Rigid enough to be encased in a duct bank. */
   readonly ductBank: boolean;
+  /** True for cable assemblies routed on the conduit domain (Type SER/SEU service-entrance cable, NEC 338) rather than raceways. */
+  readonly isCable?: boolean;
+  /** Centerline bend multiplier for the verified cable outside diameter, pending licensed review. */
+  readonly minBendMultiple?: number;
 }
 
 export const CONDUIT_PRODUCTS: readonly ConduitProduct[] = [
@@ -82,6 +89,8 @@ export const CONDUIT_PRODUCTS: readonly ConduitProduct[] = [
   { type: "imc", name: "Intermediate metal conduit (IMC)", article: "342", minInches: 0.5, maxInches: 4, ductBank: true },
   { type: "pvc", name: "Rigid PVC conduit (PVC)", article: "352", minInches: 0.5, maxInches: 6, ductBank: true },
   { type: "fmc", name: "Flexible metal conduit (FMC)", article: "348", minInches: 0.5, maxInches: 4, ductBank: false },
+  { type: "ser", name: "Service-entrance cable, round (Type SER)", article: "338", minInches: 0.75, maxInches: 3, ductBank: false, isCable: true, minBendMultiple: 5.5 },
+  { type: "seu", name: "Service-entrance cable, unarmored (Type SEU)", article: "338", minInches: 0.75, maxInches: 3, ductBank: false, isCable: true, minBendMultiple: 5.5 },
 ];
 
 const MM_PER_IN = 25.4;
@@ -108,7 +117,10 @@ export function conduitSizeIssue(size: RunSize): string | null {
   const sizes = CONDUIT_TRADE_SIZES.filter((t) => t.inches >= product.minInches && t.inches <= product.maxInches);
   const range = `${tradeLabel(product.minInches)} to ${tradeLabel(product.maxInches)}`;
   if (inches === null) return `${Math.round((size.tradeSizeMm / MM_PER_IN) * 1000) / 1000}" isn't a conduit trade size; ${product.type.toUpperCase()} comes in ${sizes.map((t) => t.label).join(", ")}`;
-  if (inches < product.minInches || inches > product.maxInches) return `${product.type.toUpperCase()} is listed from ${range} (NEC ${product.article}.20), not ${tradeLabel(inches)}`;
+  if (inches < product.minInches || inches > product.maxInches) {
+    if (product.isCable) return `${product.type.toUpperCase()} routing supports nominal sizes from ${range}, not ${tradeLabel(inches)}`;
+    return `${product.type.toUpperCase()} is listed from ${range} (NEC ${product.article}.20), not ${tradeLabel(inches)}`;
+  }
   return null;
 }
 
@@ -120,12 +132,39 @@ export function conduitBendRadiusMm(tradeSizeMm: number, method: ConduitBendMeth
   return (method === "one_shot" ? row[0] : row[1]) * MM_PER_IN;
 }
 
-/** Outside diameter in millimetres (an upper bound for IMC), or null where it isn't tabulated (FMC). */
+/**
+ * Code citation for the minimum bend radius of `conduitType`:
+ * - `ser` / `seu`: NEC 2023 §338.24 (`5×D` inner-edge = `5.5×D` centerline radius `R_cl`)
+ * - raceways (`emt`, `rmc`, `imc`, `pvc`, `fmc`): NEC 2023 Ch. 9 Table 2
+ */
+export function racewayBendCodeCitation(conduitType: ConduitType): string {
+  const product = conduitProduct(conduitType);
+  return product?.isCable ? "NEC 2023 §338.24" : "NEC 2023 Ch. 9 Table 2";
+}
+
+/**
+ * Minimum centerline bend radius in millimetres for any routed raceway or SE cable size:
+ * - Type SER / SEU service-entrance cable: null until the cable outside diameter is known.
+ * - Raceways (EMT, RMC, IMC, PVC, FMC): NEC 2023 Ch. 9 Table 2 via `conduitBendRadiusMm`.
+ */
+export function racewayMinBendRadiusMm(size: RunSize, method: ConduitBendMethod = "other"): number | null {
+  if (size.shape !== "conduit") return null;
+  const product = conduitProduct(size.conduitType);
+  if (product?.isCable) {
+    const diameterMm = conduitOutsideDiameterMm(size);
+    if (diameterMm === null || product.minBendMultiple === undefined) return null;
+    return product.minBendMultiple * diameterMm;
+  }
+  return conduitBendRadiusMm(size.tradeSizeMm, method);
+}
+
+/** Outside diameter in millimetres (an upper bound for IMC), or null where it isn't tabulated (FMC, SER, SEU). */
 export function conduitOutsideDiameterMm(size: RunSize): number | null {
   if (size.shape !== "conduit") return null;
+  if (size.conduitType === "fmc" || size.conduitType === "ser" || size.conduitType === "seu") return null;
   const inches = conduitTradeInches(size.tradeSizeMm);
   if (inches === null) return null;
-  const od = size.conduitType === "emt" ? EMT_OD_IN[inches] : size.conduitType === "fmc" ? undefined : NPS_OD_IN[inches];
+  const od = size.conduitType === "emt" ? EMT_OD_IN[inches] : NPS_OD_IN[inches];
   return od === undefined ? null : Math.round(od * MM_PER_IN * 1000) / 1000;
 }
 

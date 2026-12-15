@@ -285,7 +285,32 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
     await ctx.files.put(`${issueDir}/${files.snapshot.name}`, enc.encode(files.snapshot.text), "application/json");
     const pdfPath = `${issueDir}/${files.pdf.name}`;
     const pdf = await ctx.files.put(pdfPath, files.pdf.bytes, "application/pdf");
-    const stored = await ctx.files.put(`${issueDir}/manifest.json`, enc.encode(JSON.stringify(manifest, null, 2)), "application/json");
+    const manifestPath = `${issueDir}/manifest.json`;
+    const prior = pdf.existed ? await ctx.files.read(manifestPath) : null;
+    // Only a split or interrupted write needs a PDF read. A regular retry
+    // already has the immutable manifest and its digest.
+    if (pdf.existed && !prior) {
+      const bytes = await ctx.files.read(pdfPath);
+      if (!bytes || sha256(bytes) !== manifest.pdfSha256) throw new Error("Cannot confirm the saved PDF for this issue.");
+    }
+    const stored = await ctx.files.put(manifestPath, enc.encode(JSON.stringify(manifest, null, 2)), "application/json");
+    // The first durable manifest owns capture time, even if that writer never
+    // reaches history. Only reuse a clock attached to this exact issue.
+    let issuedAt = manifest.capturedAt;
+    if (stored.existed) {
+      const bytes = prior ?? await ctx.files.read(manifestPath);
+      let record: unknown;
+      try { record = bytes && JSON.parse(dec.decode(bytes)); }
+      catch { record = null; }
+      const saved = z.object({
+        kind: z.literal("drawing_set"), issueId: z.literal(issueId), name: z.literal(manifest.name),
+        modelId: z.literal(manifest.modelId), modelRevision: z.literal(manifest.modelRevision),
+        issuedBy: z.literal(manifest.issuedBy), snapshotSha256: z.literal(manifest.snapshotSha256),
+        pdfFile: z.literal(manifest.pdfFile), pdfSha256: z.literal(manifest.pdfSha256), capturedAt: z.iso.datetime(),
+      }).safeParse(record);
+      if (!saved.success) throw new Error("Cannot confirm the saved manifest for this issue.");
+      issuedAt = saved.data.capturedAt;
+    }
     // V10: each sheet's own PDF (the files Verify recognises), then their fingerprints, before the issue is listed.
     if (ctx.verify && sheetCodes) {
       for (const f of files.sheetFiles) await ctx.files.put(`${issueDir}/sheets/${f.name}`, f.bytes, "application/pdf");
@@ -309,16 +334,17 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
       issueId,
       name: input.name,
       modelRevision: files.manifest.modelRevision,
-      issuedAt: files.manifest.capturedAt,
+      issuedAt,
       issuedBy: ctx.who.userId,
       issuedByName: ctx.byName,
       pdfFile: pdfPath,
       sheets: sheetRows.map(({ number, title, revision }) => ({ number, title, revision })),
     };
-    await ctx.files.put(`${paths(ctx).issues}/${issueId}.json`, enc.encode(JSON.stringify(summary, null, 2)), "application/json");
+    // The summary publishes the issue in history. Concurrent callers may have
+    // created different artifacts, but only one can publish the summary.
+    const { existed: again } = await ctx.files.put(`${paths(ctx).issues}/${issueId}.json`, enc.encode(JSON.stringify(summary, null, 2)), "application/json");
     const revLabel = row ? ` Rev ${row.number}` : "";
     const filed = await ctx.files.fileInProject({ storagePath: pdfPath, name: `${input.name}${revLabel} (model Rev ${files.manifest.modelRevision})`, sizeBytes: files.pdf.bytes.byteLength, sha256: files.pdf.sha256, userId: ctx.who.userId });
-    const again = pdf.existed && stored.existed;
     return {
       status: again ? "already_issued" : "issued",
       message: `${again ? "Already issued" : "Issued"} "${input.name}": ${sheetRows.length} sheet${sheetRows.length === 1 ? "" : "s"} from Rev ${files.manifest.modelRevision}.${blockSnaps.length > 0 ? ` Froze ${blockSnaps.length} live block${blockSnaps.length === 1 ? "" : "s"} as issued.` : ""}${filed.status === "not_filed" ? ` ${filed.reason}` : ` In the project Workspace › ${filed.folder}.`} The link works for ${Math.round(pdf.expiresInSeconds / 60)} minutes.`,
@@ -329,7 +355,7 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
       sheets: sheetRows,
       references: files.manifest.references,
       downloadUrl: pdf.downloadUrl,
-      manifestUrl: stored.downloadUrl,
+      manifestUrl: pdf.manifestUrl ?? stored.downloadUrl,
       filed,
       comparison,
       acceptedChangesSincePrint: accepted,

@@ -49,6 +49,16 @@ function optInPlugin(carried: readonly OptInAddOn[], resolveDir: string): Plugin
 type Common = Parameters<typeof build>[0];
 
 /**
+ * How the script child is bundled on top of the shared options. `keepNames`
+ * keeps each class's `name`: the CAD reader (acad-ts) finds how to read a DXF
+ * header value and entity by class name, and esbuild renames classes whose
+ * names collide even without minifying, so a DXF read in the child lost its
+ * `$INSUNITS` and misread entities. #804 fixed the same thing in the editor
+ * bundle (`EDITOR_MINIFY`).
+ */
+export const SCRIPT_CHILD_BUNDLE = { keepNames: true } as const;
+
+/**
  * Loads each listed module once, in a throwaway process (never the script
  * child), and checks its `addOnPack`: an add-on, not first-party, its id not
  * a first-party one nor repeated. Throws, in words, when the list is wrong.
@@ -97,7 +107,7 @@ export async function buildScriptRunner(outDir: string, repoRoot = process.cwd()
   // The checkout's own path map, so the kit, kernel and add-ons bundled are this checkout's (a worktree's node_modules links can lead to another checkout's packages).
   const rootConfig = join(repoRoot, "tsconfig.json");
   const tsconfig = options.tsconfig === undefined ? (existsSync(rootConfig) ? rootConfig : null) : options.tsconfig;
-  const childCommon = { ...common, ...(tsconfig ? { tsconfig } : {}) };
+  const childCommon = { ...common, ...SCRIPT_CHILD_BUNDLE, ...(tsconfig ? { tsconfig } : {}) };
   // Checked before anything is written: a bad list leaves no half-built runner.
   const optInAddOns = await probeOptInAddOns(listed, childCommon, repoRoot);
   mkdirSync(outDir, { recursive: true });

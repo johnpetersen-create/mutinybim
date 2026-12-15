@@ -145,6 +145,7 @@ export function branchFitsTrunk(
   trunk: RunSize,
   face: string | undefined,
   mayEqual: boolean,
+  offsetMm = 0,
 ): { readonly ok: boolean; readonly axis: "height" | "width"; readonly trunkSpanMm: number } {
   const flatSidedTrunk = trunk.shape === "rect" || trunk.shape === "oval";
   if (flatSidedTrunk && face !== "top" && face !== "bottom") {
@@ -162,7 +163,25 @@ export function branchFitsTrunk(
     mayEqual || (flatSidedTrunk && (branch.shape === "rect" || branch.shape === "oval"))
       ? branchSpanMm <= trunkSpanMm + 0.5
       : branchSpanMm < trunkSpanMm - 0.5;
-  return { ok, axis: "width", trunkSpanMm };
+  // A tap can be narrower than the trunk while its off-centre opening crosses an edge.
+  const withinFace = (face !== "top" && face !== "bottom") || branchSpanMm + 2 * Math.abs(offsetMm) <= trunkSpanMm + 0.5;
+  return { ok: ok && withinFace, axis: "width", trunkSpanMm };
+}
+
+/** Effective host cross-section and face when branching off a vertical flat-sided riser perpendicular to one of its faces. */
+export function riserBranchFitTarget(
+  hostSize: RunSize,
+  branchDir: { readonly x: number; readonly y: number },
+  riserWidthAxis: { readonly x: number; readonly y: number },
+): { readonly trunk: RunSize; readonly face: "top" } | null {
+  if (hostSize.shape !== "rect" && hostSize.shape !== "oval") return null;
+  if (Math.abs(hostSize.width - hostSize.height) <= 0.5) return null;
+  const leavesNarrowFace = Math.abs(branchDir.x * riserWidthAxis.x + branchDir.y * riserWidthAxis.y) > 0.5;
+  const faceSpan = leavesNarrowFace ? hostSize.height : hostSize.width;
+  return {
+    trunk: { shape: "rect", width: faceSpan, height: Math.max(faceSpan, hostSize.width, hostSize.height) },
+    face: "top",
+  };
 }
 
 /** Plain-English reason when `branch` does not fit `trunk` on `face`, or `null` when it fits. */
@@ -172,9 +191,13 @@ export function branchFitMessage(
   face: string | undefined,
   mayEqual: boolean,
   possessive: "the" | "its" = "its",
+  offsetMm = 0,
 ): string | null {
-  const fit = branchFitsTrunk(branch, trunk, face, mayEqual);
+  const fit = branchFitsTrunk(branch, trunk, face, mayEqual, offsetMm);
   if (fit.ok) return null;
+  if (offsetMm !== 0 && (face === "top" || face === "bottom") && branchFitsTrunk(branch, trunk, face, mayEqual).ok) {
+    return `a ${sizeLabel(branch)} branch extends beyond the ${face} face of ${possessive} ${sizeLabel(trunk)} trunk at that offset`;
+  }
   if (fit.axis === "height") {
     if (sizeWidth(branch) >= sizeWidth(trunk) - 0.5 && !mayEqual) {
       return `a ${sizeLabel(branch)} branch is taller than and as wide as ${possessive} ${sizeLabel(trunk)} trunk`;
@@ -215,15 +238,17 @@ const MATERIAL_LABEL: Readonly<Record<string, string>> = {
   pe: "PE",
 };
 
-/** A size as people say it: 12"x8", 10"Ø, 2" copper. */
-export function sizeLabel(size: RunSize): string {
+/** A size as people say it: 12"x8" (or 300x200 mm in metric), 10"Ø, 2" copper. */
+export function sizeLabel(size: RunSize, unitSystem?: "imperial" | "metric"): string {
+  const metric = unitSystem === "metric";
+  const mmInt = (v: number) => `${Math.round(v)}`;
   switch (size.shape) {
     case "rect":
-      return `${inches(size.width)}x${inches(size.height)}`;
+      return metric ? `${mmInt(size.width)}x${mmInt(size.height)}` : `${inches(size.width)}x${inches(size.height)}`;
     case "oval":
-      return `${inches(size.width)}x${inches(size.height)} oval`;
+      return metric ? `${mmInt(size.width)}x${mmInt(size.height)} oval` : `${inches(size.width)}x${inches(size.height)} oval`;
     case "round":
-      return `${inches(size.diameter)}Ø`;
+      return metric ? `${mmInt(size.diameter)}Ø` : `${inches(size.diameter)}Ø`;
     case "pipe": {
       const spec = size.spec ? (pipeRow(size)?.designation ?? pipeSpecLabel(size.spec)) : "";
       // A pack's material prints its own name (kept by id when this host lacks the pack); a built-in its usual word.

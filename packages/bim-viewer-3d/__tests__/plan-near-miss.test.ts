@@ -6,8 +6,9 @@
  * (electrical-ws-c, Nov 2026). The near miss finds it from its footprint, and
  * reads only the plan cells within reach: hover never scans the model.
  */
-import { asElementId } from "@permitzip/bim-kernel";
-import type { Solid } from "../src/native-geometry";
+import { DEFAULT_SETTINGS, asElementId, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { DEFAULT_ELEVATIONS, elementSolids, type Solid } from "../src/native-geometry";
 import { PlanFootprintGrid } from "../src/plan-near-miss";
 
 function box(id: string, cx: number, cz: number, size: [number, number, number], yaw = 0): Solid {
@@ -53,6 +54,29 @@ describe("PlanFootprintGrid near miss", () => {
     const rec = box("rec", 0, 0, RECEPTACLE);
     expect(gridOf([rec]).nearMiss({ x: 0, z: 0 }, 0.5, () => false).hit).toBeNull();
     expect(gridOf([{ ...rec, elementId: asElementId("door"), shape: "mesh" }]).nearMiss({ x: 0, z: 0 }, 0.5, keepAll).hit).toBeNull();
+  });
+
+  it("finds a sloped beam, drawn as a mesh, by the plan footprint it states", () => {
+    installFirstPartyAddOns();
+    const line = { kind: "line", start: { x: 0, y: 0 }, end: { x: 600, y: 800 } } as const;
+    const commands: Command[] = [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "create_element", elementId: "rafter", kind: "beam", levelId: "L1", placement: line, size: { widthMm: 80, depthMm: 160 } },
+      { type: "set_element_placement", elementId: "rafter", placement: { ...line, levelId: "L1", vertical: "top", lateral: "center", startOffsetMm: 0, endOffsetMm: 790 } },
+    ];
+    const model = withUpgradePolicy(() => true, () => commands.reduce<ModelState>((cur, command) => {
+      const res = executeCommand(cur, command);
+      if (!res.ok) throw new Error(`${command.type} failed: ${res.error.message}`);
+      return { ...res.model, revision: (cur.revision + 1) as Revision };
+    }, { modelId: "near-miss-beam", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }));
+    const solids = elementSolids(model.elements.rafter!, DEFAULT_ELEVATIONS, model);
+    expect(solids.map((s) => s.shape)).toEqual(["mesh"]);
+    const grid = gridOf(solids);
+    // The 80 mm beam runs along (0.6, -0.8) in scene x / z: `along` from its start, `off` to its side, metres.
+    const at = (along: number, off: number) => ({ x: 0.6 * along + 0.8 * off, z: -0.8 * along + 0.6 * off });
+    expect(grid.nearMiss(at(0.5, 0.1), 0.07, keepAll).hit?.elementId).toBe("rafter");
+    expect(grid.nearMiss(at(0.5, 0.12), 0.07, keepAll).hit).toBeNull();
+    expect(grid.nearMiss(at(1.1, 0), 0.07, keepAll).hit).toBeNull();
   });
 
   it("follows the model: a moved element is found where it went, a removed one is gone, an unchanged one is not re-filed", () => {

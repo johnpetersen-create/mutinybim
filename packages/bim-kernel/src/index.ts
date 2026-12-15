@@ -76,6 +76,9 @@ export * from "./routing/topology";
 export * from "./routing/commands";
 export * from "./routing/route-height";
 export * from "./routing/connect-commands";
+export * from "./routing/trim-align-commands";
+export * from "./routing/flow-direction";
+export * from "./routing/run-index";
 export * from "./routing/validate";
 export * from "./routing/route-review";
 export * from "./routing/derive";
@@ -119,6 +122,7 @@ export * from "./annotation/detailing";
 export * from "./annotation/detail-modify";
 export * from "./annotation/detail-curves";
 export * from "./annotation/detail-lines";
+export * from "./annotation/detail-assemblies";
 export * from "./annotation/drafting-migrations";
 export * from "./schema-version";
 export * from "./annotation/detail-snaps";
@@ -327,3 +331,6 @@ export { roundBore } from "./placement/area-holes";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
 export * from "./view-atmosphere";
 export * from "./camera-path";
+export * from "./drawing/spec-sheet";
+// Configurable spatial containment and routing-zone policy rules.
+export * from "./policy/routing-zones";

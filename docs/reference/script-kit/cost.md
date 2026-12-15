@@ -14,7 +14,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.convertCurrency`](#costconvertcurrency): Preserve an approved native amount beside a pinned currency view.
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
-- [`cost.priceDelta`](#costpricedelta): Price revision-to-revision quantity deltas privately per party for AIA-style change orders without storing money in the model.
+- [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
 - [`cost.takeoff`](#costtakeoff): Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC).
 - [`cost.reconcile`](#costreconcile): Compare exact approved budget and detailed estimate snapshots with the same scope and currency.
 - [`cost.reportDigest`](#costreportdigest): Pin a retained structured cost report's canonical JSON on the source side.
@@ -354,13 +354,13 @@ export default defineScript({
 
 ## cost.priceDelta
 
-Price revision-to-revision quantity deltas privately per party for AIA-style change orders without storing money in the model.
+Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match.
 
 ```ts
-priceDelta(deltas: readonly QuantityDelta[], set: PackSet, sourceId: string, reader: ReaderParty, extra?: ReaderCostSources): PricedDelta
+priceDelta(ctx: ScriptContext, deltas: readonly QuantityDelta[], sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedDelta
 ```
 
-Topics: cost, change order, delta, quantity delta, 5d
+Topics: cost, change order, delta, quantity delta, price book, no price, 5d, classification, size
 
 <details><summary>Example script</summary>
 
@@ -371,7 +371,33 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    ctx.report("Delta pricing helper ready", typeof cost.priceDelta);
+    const ownerParty = { kind: "owner", id: "owner-1", label: "Campus Owner" };
+    const book = {
+      id: "owner-csi",
+      party: ownerParty,
+      basis: "estimate",
+      basisLevel: "detailed_line",
+      currency: "USD",
+      effectiveDate: "2026-12-01",
+      visibility: { kind: "party_only" as const },
+      rates: () => [
+        {
+          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          unitRate: { minor: 28500, currency: "USD" },
+          breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
+          measure: "qto.length",
+          per: "ft",
+          provenance: { ownedBy: { party: "owner-1" }, source: "Owner CSI Book", date: "2026-12-01" },
+        },
+      ],
+    };
+    // A change order's shared lines: quantities only, never a rate.
+    const deltas = [
+      { group: "code:firm:csi_2018:26 25 00", measure: "qto.length", unit: "ft", delta: 184, label: "+184 ft of 26 25 00" },
+      { group: "code:firm:csi_2018:23 21 13", measure: "qto.length", unit: "ft", delta: 140, label: "+140 ft of 23 21 13" },
+    ];
+    const priced = cost.priceDelta(ctx, deltas, "owner-csi", "owner-1", { sources: [book] });
+    ctx.report("Change order priced", { coverage: priced.coverage.status, total: priced.total, noPrice: priced.noRate.map((l) => l.label) });
   },
 });
 ```

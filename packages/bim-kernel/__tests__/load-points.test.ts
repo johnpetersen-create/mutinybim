@@ -318,6 +318,82 @@ describe("derived state stays consistent", () => {
 });
 
 describe("the network engine, field paths and the Carries line agree", () => {
+  it.each(["a-stub", "z-stub"])("counts towards the lower outfall when the empty branch is %s", (stub) => {
+    const m = new Model();
+    const levelId = "ground";
+    const system = { id: "sys-san", kind: "sanitary", name: "Sanitary" } as const;
+    const pipe = (inches: number) => ({ shape: "pipe", nominalMm: inches * IN, material: "pvc" } as const);
+    const at = (x: number, y: number) => ({ x: x * FT, y: y * FT });
+    m.ok({ type: "create_level", levelId, name: "Ground", elevationMm: 0 });
+    m.ok({ type: "route_run", idPrefix: "main", levelId, system, domain: "pipe", size: pipe(4), elevationMm: -2 * FT, points: [at(0, 0), at(30, 0), at(30, -20)] });
+    m.ok({ type: "route_run", idPrefix: "wc", levelId, system, domain: "pipe", size: pipe(3), points: [at(36, -10), at(30, -10)], to: { kind: "run_branch", segmentId: "main-s2" } });
+    m.ok({ type: "route_run", idPrefix: stub, levelId, system, domain: "pipe", size: pipe(2), points: [at(10, 6), at(10, 0)], to: { kind: "run_branch", segmentId: "main-s1" } });
+    m.ok({ type: "create_load_point", points: [
+      { hostId: "main-s1", port: "start", values: { dfu: 2 }, mark: "FD-1" },
+      { hostId: "wc-s1", port: "start", values: { dfu: 4 }, mark: "WC-1" },
+    ] });
+
+    const legs = ["main-s1", "main-s2", `${stub}-s1`];
+    const engine = new PipeHydraulicsEngine();
+    expect(legs.map((id) => m.seg(id).flow)).toEqual([2, 6, 0]);
+    expect(legs.map((id) => fieldText(m.head.elements, id, "pipe.flow"))).toEqual(["2 DFU", "6 DFU", ""]);
+    expect(legs.map((id) => pipeCarriesLine(engine, m.head, id))).toEqual([
+      expect.stringMatching(/^Carries 2 DFU\b/), expect.stringMatching(/^Carries 6 DFU\b/), "Carries 0 DFU",
+    ]);
+
+    // A quantity-only edit reuses the same flow tree.
+    m.ok({ type: "edit_load_point", loadPointId: loadPointId("main-s1", "start"), values: { dfu: 3 } });
+    expect(legs.map((id) => m.seg(id).flow)).toEqual([3, 7, 0]);
+  });
+
+  it("keeps separate outfalls on one system cached and updates only the edited drain", () => {
+    const m = new Model();
+    const levelId = "ground";
+    const system = { id: "sys-san", kind: "sanitary" } as const;
+    m.ok({ type: "create_level", levelId, name: "Ground", elevationMm: 0 });
+    const reader = new PlumbingNetworkEngine();
+    for (const [idPrefix, dfu] of [["west", 2], ["east", 4]] as const) {
+      const y = idPrefix === "west" ? 0 : 20 * FT;
+      m.ok({ type: "route_run", idPrefix, levelId, system, domain: "pipe", size: { shape: "pipe", nominalMm: 4 * IN, material: "pvc" }, elevationMm: -2 * FT, points: [{ x: 0, y }, { x: 10 * FT, y }] });
+      m.ok({ type: "create_load_point", points: [{ hostId: `${idPrefix}-s1`, port: "start", values: { dfu } }] });
+      expect(reader.systemTotal(m.head, system.id)?.value).toBe(idPrefix === "west" ? 2 : 6);
+    }
+    expect(fieldText(m.head.elements, "east-s1", "system.total.dfu")).toBe("6");
+    const ids = ["west-s1", "east-s1", "west-s1"];
+    expect(ids.map((id) => fieldText(m.head.elements, id, "pipe.carries.dfu"))).toEqual(["2", "4", "2"]);
+    const engine = new PlumbingNetworkEngine();
+    expect(engine.systemTotal(m.head, system.id)?.value).toBe(6);
+    expect(ids.map((id) => engine.carries(m.head, id)?.value)).toEqual([2, 4, 2]);
+    const edit = executeCommand(m.head, { type: "edit_load_point", loadPointId: loadPointId("east-s1", "start"), values: { dfu: 5 } });
+    if (!edit.ok) throw new Error(edit.error.message);
+    expect(engine.advance(edit.model, edit.changedIds)).toEqual(["east-s1"]);
+    expect(engine.systemTotal(edit.model, system.id)?.value).toBe(7);
+    expect(ids.map((id) => engine.carries(edit.model, id)?.value)).toEqual([2, 5, 2]);
+    expect(engine.stats).toEqual({ built: 2, deltas: 1, rebuilds: 0 });
+  });
+
+  it("drops a deleted run from unread systems even if another system reuses its id", () => {
+    const m = new Model();
+    m.ok({ type: "create_level", levelId: "g", name: "Ground", elevationMm: 0 });
+    const route = (idPrefix: string, id: string, y: number) => m.ok({
+      type: "route_run", idPrefix, levelId: "g", system: { id, kind: "sanitary" }, domain: "pipe",
+      size: { shape: "pipe", nominalMm: 4 * IN, material: "pvc" }, elevationMm: -2 * FT, points: [{ x: 0, y }, { x: 10 * FT, y }],
+    });
+    route("west", "sys-a", 0);
+    route("east", "sys-b", 20 * FT);
+    const engine = new PlumbingNetworkEngine();
+    expect(engine.systemTotal(m.head, "sys-a")?.value).toBe(0);
+    const del = executeCommand(m.head, { type: "delete_elements", ids: ["east-s1"], policy: "cascade" });
+    if (!del.ok) throw new Error(del.error.message);
+    engine.advance(del.model, [...del.changedIds, ...del.removedIds]);
+    expect(engine.systemTotal(del.model, "sys-b")).toBeNull();
+    m.ok({ type: "delete_elements", ids: ["east-s1"], policy: "cascade" });
+    route("east", "sys-a", 20 * FT);
+    m.ok({ type: "create_load_point", points: [{ hostId: "east-s1", port: "start", values: { dfu: 9 } }] });
+    expect(engine.systemTotal(m.head, "sys-b")).toBeNull();
+    expect(engine.systemTotal(m.head, "sys-a")?.value).toBe(9);
+  });
+
   it("engine totals equal the pipe flows; advance after one edit moves only that path and matches a fresh engine", () => {
     const { m, build } = sampleMarketModel();
     const engine = new PlumbingNetworkEngine();

@@ -5,6 +5,8 @@ export {
   extractLinkedSpaces,
   extractLinkedWalls,
   snapToLinkedWallFace,
+  linkedWallAtCut,
+  resolveLinkedWallHost,
   type LinkedExtractOptions,
   type LinkedOpening,
   type LinkedOpeningExtractOptions,

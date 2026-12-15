@@ -10,7 +10,7 @@ describe("openings pack manifest", () => {
     const m = OPENINGS_PACK.manifest;
     expect(m.id).toBe(PACK_ID);
     expect(m.id).toBe("openings");
-    expect(m.version).toBe("0.9.0");
+    expect(m.version).toBe("0.10.0");
     expect(m.kernel).toBe("^1.14.0");
     expect(m.requires).toEqual([{ id: "architecture", range: "^1.0.0" }]);
     expect(m.description?.length ?? 0).toBeGreaterThan(0);

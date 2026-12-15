@@ -266,6 +266,7 @@ export function MaterialFinishPanel({
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string>(ALL_CATEGORIES)
   const [facesOpen, setFacesOpen] = useState(false)
+  const [uvOpen, setUvOpen] = useState(false)
 
   const currentAsset = partType?.definition.visualAsset
   const [draftKey, setDraftKey] = useState<string | null>(partType?.id ?? null)
@@ -302,6 +303,8 @@ export function MaterialFinishPanel({
       return hay.includes(q)
     })
   }, [materials, searchQuery, selectedCategory])
+
+  const currentUv = useMemo(() => resolveElementMaterialUvTransform(model, el), [el, model])
 
   if (materials.length === 0 && !partType) return null
 
@@ -374,9 +377,7 @@ export function MaterialFinishPanel({
     if (err) notify(err, 'error')
   }
 
-  const currentUv = useMemo(() => resolveElementMaterialUvTransform(model, el), [el, model])
   const hasCustomUv = !isIdentityMaterialUvTransform(currentUv)
-  const [uvOpen, setUvOpen] = useState(false)
 
   const submitUvPatch = (patch: Readonly<Record<string, number | null>>, label: string) => {
     const err = submit(

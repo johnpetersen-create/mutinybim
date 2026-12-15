@@ -39,13 +39,13 @@ import { elementsOfKind } from "../store";
 import { formatScheduleCell } from "../schedules/cell-links";
 import { scheduleV2Paper } from "../schedules/paper";
 import { scheduleTable, type EvaluatedSchedule } from "../schedules/schedule";
-import { outlineAreaMm2, spaceOutlines } from "../spaces/space-geometry";
+import { spaceOutlines } from "../spaces/space-geometry";
 import { spacesOnLevel } from "../spaces/space-index";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { pointInPolygon } from "./polygon-clip";
 import type { Primitive } from "./sheet";
 import { estimateTextWidthMm } from "./table-blocks";
-import { buildSheetSceneFor, drawView, frameForViewport, modelToPaper, paperToModel, planAutoPartMarks, sheetViewports, spaceLabelLines, type SheetDrawOptions, type ViewFrame } from "./views";
+import { buildSheetSceneFor, drawView, frameForViewport, modelToPaper, paperToModel, planAutoPartMarks, sheetViewports, spaceLabelAnchor, spaceLabelLines, type SheetDrawOptions, type ViewFrame } from "./views";
 
 export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "unit_leak";
 
@@ -448,17 +448,8 @@ function attribute(
     const level = viewModelLevel(model, view.props?.level, view.props?.levelElevationMm);
     if (level) {
       for (const space of spacesOnLevel(model.elements, level.id)) {
-        let best: readonly Vec2[] | null = null;
-        let area = -1;
-        for (const o of spaceOutlines(model.elements, space)) {
-          const a = outlineAreaMm2(o);
-          if (a > area) {
-            best = o;
-            area = a;
-          }
-        }
-        if (!best || best.length < 3) continue;
-        const mid = best.reduce((acc, q) => ({ x: acc.x + q.x / best!.length, y: acc.y + q.y / best!.length }), { x: 0, y: 0 });
+        const mid = spaceLabelAnchor(model, space);
+        if (!mid) continue;
         const lines = spaceLabelLines(model, space, mid, frame.scale).map((l) => ({ up: l.text.trim().toUpperCase(), at: toPaper(l.at) }));
         if (lines.length > 0) spaceAt.push({ id: space.id, lines });
       }

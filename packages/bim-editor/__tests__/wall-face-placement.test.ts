@@ -1,6 +1,9 @@
 /** @jest-environment node */
 import {
   DEFAULT_SETTINGS,
+  buildLinkedReferenceIndex,
+  drawPartSymbol,
+  linkedSnapCandidates,
   PARTS_WALL_FACE_HOST_FEATURE,
   VIEW_SYMBOL_SCALE_FEATURE,
   buildViewScene,
@@ -12,10 +15,12 @@ import {
   type Command,
   type ModelState,
   type Revision,
+  type SheetReference,
 } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { CLIENT_FEATURES, SERVER_FEATURES } from "@permitzip/bim-sync";
-import { drawingPlacementCommand, drawingPlacementTarget, isWallFaceMountable } from "../src/editor/placement";
+import { clearLinkedReference, setLinkedReferenceModels } from "../src/editor/linked-reference/linked-reference-store";
+import { dragWallFace, nearestPlacementFace, drawingPlacementCommand, drawingPlacementTarget, isWallFaceMountable } from "../src/editor/placement";
 
 installFirstPartyAddOns();
 
@@ -39,6 +44,63 @@ describe("editor wall-face placement snapping and protocol feature advertisement
     expect(SERVER_FEATURES).toContain(PARTS_WALL_FACE_HOST_FEATURE);
     expect(CLIENT_FEATURES).toContain(VIEW_SYMBOL_SCALE_FEATURE);
     expect(SERVER_FEATURES).toContain(VIEW_SYMBOL_SCALE_FEATURE);
+  });
+
+  it("places and slides a duplex on the active IFC cut with no native walls", () => {
+    const commands: Command[] = [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "create_view", viewId: "plan", name: "Power", viewType: "floor_plan",
+        crop: { min: { x: -500, y: -500 }, max: { x: 6000, y: 4000 } },
+        props: { level: "Level 1", scale: 96, discipline: "electrical" } },
+    ];
+    const model = runCmds(commands);
+    const view = model.elements.plan;
+    if (view?.kind !== "view") throw new Error("expected plan");
+    const vop = viewOnPaper(model, view, buildViewScene(model, "plan").frame);
+    const models = [{ modelId: "arch", version: "arch-v2", label: "Architect", elements: [
+      { globalId: "below", ifcClass: "IfcWall", name: "Lower", box: [0, 0, -3000, 5000, 170, 0] },
+      { globalId: "above", ifcClass: "IfcWall", name: "Upper", box: [0, 0, 3000, 5000, 170, 6000] },
+      { globalId: "here", ifcClass: "IfcWall", name: "Partition", box: [0, 0, 0, 5000, 140, 3000] },
+    ] }] as const;
+    const index = buildLinkedReferenceIndex(models);
+    const at = { x: 1500, y: 170 };
+    const linked = () => linkedSnapCandidates(index, { at, reachMm: 450, zMm: 1200 });
+    const paper = modelToPaperPoint(vop, { ...at, z: 450 });
+    const result = drawingPlacementTarget(model, vop, paper, 450, undefined, { wallSnap: true, linked });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.target).toMatchObject({ position: { x: 1500, y: 140 }, rotationDeg: 0, host: { globalId: "here" } });
+    const segments = [0, 0, 5000, 0, 0, 123.4, 5000, 123.4];
+    const background: SheetReference = { tone: "ink", pen: "medium", plan: {
+      id: "arch-v2", level: { name: "Level 1", elevationMm: 0 }, cutHeightMm: 1200,
+      source: { file: "test.ifc", sha256: "test" }, wallCuts: { here: segments },
+      layers: [{ id: "cut", kind: "cut", category: "IFCWALL", discipline: "architecture", segments }],
+      bounds: { min: { x: 0, y: 0 }, max: { x: 5000, y: 140 } }, labels: [],
+    } };
+    expect(nearestPlacementFace(model, "L1", at, linked(), vop, [background])?.position).toEqual({ x: 1500, y: 123.4 });
+    const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
+    const place = drawingPlacementCommand({ kind: "new", typeId: duplex.id, definition: duplex.definition, inModel: false, heightMm: 450, rotationDeg: 90 }, result.target, "p");
+    setLinkedReferenceModels(models);
+    const placed = runCmds([...commands, place]);
+    const part = placed.elements.p;
+    if (part?.kind !== "part") throw new Error("missing duplex");
+    const bases: number[] = [];
+    drawPartSymbol(placed, part, (a, b) => {
+      if (a.x === b.x && b.y > a.y) bases.push(a.y);
+    }, () => {}, null, "medium", { scale: 96, circle: () => {} });
+    expect(bases).toEqual([140, 140]);
+    const drag = dragWallFace(placed, ["p"], { x: 250, y: -200 }, vop)!;
+    expect(dragWallFace(placed, ["p"], { x: 250, y: 1 }, vop, [background])?.position).toEqual({ x: 1750, y: 123.4 });
+    clearLinkedReference();
+    expect(drag.rotationDeg).toBe(180);
+    const moved = runCmds([...commands, place, { type: "set_part_host", ids: ["p"], host: drag.host },
+      { type: "move_elements", ids: ["p"], delta: { x: 250, y: -30 } }]);
+    expect(moved.elements.p).toMatchObject({ position: { x: 2000, y: 0 }, rotationDeg: 180, offsetMm: 450,
+      host: { kind: "linked_wall_face", linkedModelId: "arch", globalId: "here", stationMm: 2000, side: -1 } });
+    const mixed = runCmds([...commands, { type: "add_architecture", levelId: "L1",
+      walls: [{ wallId: "w", start: { x: 0, y: 0 }, end: { x: 5000, y: 0 }, thicknessMm: 160, heightMm: 3000 }],
+      rooms: [], openings: [], casework: [] }]);
+    expect(nearestPlacementFace(mixed, "L1", at, linked())?.host.kind).toBe("linked_wall_face");
+    expect(nearestPlacementFace(mixed, "L1", { x: 1500, y: 85 }, linked())?.host.kind).toBe("wall_face");
   });
 
   it("identifies wall-mountable parts and snaps plan placement flush to the wall finish face with wall_face host", () => {

@@ -38,7 +38,7 @@ const NATIVE_DIAGRAM_SOURCE_RE =
   /\bdocuments\.(?:diagram|oneLine)\s*\(|viewType\s*:\s*["']diagram["']/;
 
 const NATIVE_SCHEDULE_SOURCE_RE =
-  /\bdocuments\.(?:schedule|formSchedule|placeLegend)\s*\(|\bcost\.(?:takeoff|price)\s*\(|type\s*:\s*["']add_field_block["']|viewType\s*:\s*["']schedule["']/;
+  /\bdocuments\.(?:schedule|formSchedule|staticTable|placeSpecSheet|placeLegend)\s*\(|\bcost\.(?:takeoff|price)\s*\(|type\s*:\s*["']add_field_block["']|viewType\s*:\s*["']schedule["']/;
 
 const LOOP_SOURCE_RE = /\b(?:for|while)\s*\(|\.(?:forEach|map)\s*\(/;
 
@@ -46,7 +46,7 @@ const HAND_DRAWN_SCHEMATIC_MSG =
   'Detected a hand-drawn schematic/diagram in a detail view. Prefer native live diagrams via documents.diagram(ctx, { kind: "one_line" | "air_schematic" | "hydronic_schematic" | "plumbing_riser" | "plumbing_isometric" | "lighting_controls", ... }) so diagrams stay synced with model edits and calculations (advisory — ignore for genuine custom 2D details).';
 
 const HAND_DRAWN_TABLE_MSG =
-  "Detected a hand-drafted schedule, legend, or takeoff grid built from raw lines/text. Prefer native live objects via documents.schedule, documents.formSchedule, documents.placeLegend, or cost.takeoff / cost.price so schedules, legends, and QTO stay live with the model (advisory — ignore for genuine custom 2D details).";
+  "Detected a hand-drafted schedule, legend, or takeoff grid built from raw lines/text. Prefer native live objects via documents.schedule, documents.formSchedule, documents.staticTable, documents.placeSpecSheet, documents.placeLegend, or cost.takeoff / cost.price so schedules, legends, and QTO stay live with the model (advisory — ignore for genuine custom 2D details).";
 
 function firstMatchingLine(lines: readonly string[], re: RegExp): number {
   const idx = lines.findIndex((l) => !/^\s*(\/\/|\*|\/\*)/.test(l) && re.test(l));

@@ -35,6 +35,8 @@
  * app keeps those passes under is read by linked-hosts.ts, not here.
  */
 import path from "node:path";
+import { z } from "zod";
+import { err, ok } from "@permitzip/bim-object-store/result";
 
 export interface SupabaseConfig {
   /** Project URL, e.g. https://<ref>.supabase.co (no trailing slash). */
@@ -277,6 +279,42 @@ export function parseMail(env: NodeJS.ProcessEnv): MailConfig | null {
   }
   if (!SENDER.test(from)) throw new Error("[mutinybim-web] MUTINYBIM_WEB_MAIL_FROM must be one address, like \"MutinyBIM <no-reply@example.com>\"");
   return { kind: "smtp", url, from };
+}
+
+const bucketSettings = z.object({
+  bucket: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
+  endpoint: z.url().transform((s) => new URL(s)).refine((url) =>
+    !url.username && !url.password && !url.search && !url.hash &&
+    (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname)))),
+  region: z.string().default("us-east-1"),
+  pathStyle: z.stringbool().default(false),
+  accessKeyId: z.string().min(1),
+  secretAccessKey: z.string().min(1),
+  downloads: z.enum(["stream", "signed"]).default("stream"),
+});
+export type BucketSettings = z.infer<typeof bucketSettings>;
+
+class InvalidStorageConfig extends Error {
+  readonly _tag = "InvalidStorageConfig";
+}
+
+/** Disk needs no configuration. Never include credential values in startup errors. */
+export function parseStorage(env: NodeJS.ProcessEnv) {
+  const kind = text(env.MUTINYBIM_WEB_STORAGE)?.toLowerCase() ?? "disk";
+  if (kind === "disk") return ok(null);
+  if (kind !== "s3") return err(new InvalidStorageConfig("MUTINYBIM_WEB_STORAGE must be disk or s3."));
+  const settings = bucketSettings.safeParse({
+    bucket: text(env.MUTINYBIM_WEB_STORAGE_BUCKET),
+    endpoint: text(env.MUTINYBIM_WEB_STORAGE_ENDPOINT),
+    region: text(env.MUTINYBIM_WEB_STORAGE_REGION),
+    pathStyle: text(env.MUTINYBIM_WEB_STORAGE_PATH_STYLE),
+    accessKeyId: text(env.MUTINYBIM_WEB_STORAGE_ACCESS_KEY_ID),
+    secretAccessKey: text(env.MUTINYBIM_WEB_STORAGE_SECRET_ACCESS_KEY),
+    downloads: text(env.MUTINYBIM_WEB_STORAGE_DOWNLOADS),
+  });
+  if (settings.success) return ok(settings.data);
+  const fields = settings.error.issues.map((issue) => issue.path.join(".")).join(", ");
+  return err(new InvalidStorageConfig(`Check the MUTINYBIM_WEB_STORAGE settings for ${fields}.`));
 }
 
 /** The sender's domain, which the startup log may show. */

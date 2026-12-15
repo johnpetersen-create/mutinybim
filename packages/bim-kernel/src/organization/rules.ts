@@ -16,14 +16,24 @@ import { DEFAULT_GROUP_ID, DEFAULT_PHASE_ID, groupOf, isOrganized, organizationO
  *   and still update.
  */
 
-/** Stamp new elements with the active group and phase. Writes into `working`. */
-export function stampNewElements(base: ModelState, working: Record<string, BimElement>, touched: readonly ElementId[]): void {
+/**
+ * Stamp new elements with the active group and phase. Writes into `working`.
+ * `restored` lists elements an undo brings back: they return exactly as they
+ * were, so an implicit group or phase stays implicit rather than taking
+ * whatever happens to be active now.
+ */
+export function stampNewElements(
+  base: ModelState,
+  working: Record<string, BimElement>,
+  touched: readonly ElementId[],
+  restored: ReadonlySet<ElementId> = new Set(),
+): void {
   const org = organizationOf(base);
   const group = org.activeGroupId;
   const phase = org.activePhaseId;
   if (group === DEFAULT_GROUP_ID && phase === DEFAULT_PHASE_ID) return;
   for (const id of touched) {
-    if (base.elements[id]) continue;
+    if (base.elements[id] || restored.has(id)) continue;
     const el = working[id];
     if (!el || !isOrganized(el)) continue;
     const needsGroup = group !== DEFAULT_GROUP_ID && el.groupId === undefined;

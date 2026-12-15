@@ -455,7 +455,9 @@ describe("MCP tool integration: bim_script_reference, bim_run_script, bim_check_
     // Conservative ~4 chars/token estimate across tool names, descriptions, and JSON schemas.
     const serialized = JSON.stringify(tools);
     const estimatedTokens = Math.ceil(serialized.length / 4);
-    expect(estimatedTokens).toBeLessThanOrEqual(4_300);
+    const cap = 4_300;
+    process.stdout.write(`Core schema estimate: ${estimatedTokens} of ${cap} tokens used, ${cap - estimatedTokens} remaining.\n`);
+    expect(estimatedTokens).toBeLessThanOrEqual(cap);
     await c.close();
   });
 });

@@ -6,7 +6,7 @@ const APPROVALS_EVERY_MS = 5000
 const APPROVALS_SHOWN = 2
 
 /** Changes an outside assistant is waiting for this person to approve, shown above the model without a reload. */
-export function ApprovalNotices({ modelId, modelName }: { readonly modelId: string; readonly modelName: string }) {
+export function ApprovalNotices({ modelId, modelName, onSignedOut }: { readonly modelId: string; readonly modelName: string; readonly onSignedOut: () => void }) {
   const [waiting, setWaiting] = useState<readonly WaitingApproval[]>([])
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -20,11 +20,15 @@ export function ApprovalNotices({ modelId, modelName }: { readonly modelId: stri
       setProblem(null)
       return true
     } catch (err) {
+      if (err instanceof ApprovalsError && err.signedOut) {
+        onSignedOut()
+        return false
+      }
       console.error('[mutinybim-web] checking for approval requests failed', err)
       setProblem(err instanceof ApprovalsError ? err.message : 'Checking for approval requests failed. Open Approvals to see what is waiting.')
-      return !(err instanceof ApprovalsError && err.signedOut)
+      return true
     }
-  }, [])
+  }, [onSignedOut])
 
   useEffect(() => {
     let timer = 0
@@ -56,6 +60,10 @@ export function ApprovalNotices({ modelId, modelName }: { readonly modelId: stri
       try {
         setResult(await answerApproval(item.id, decision))
       } catch (err) {
+        if (err instanceof ApprovalsError && err.signedOut) {
+          onSignedOut()
+          return
+        }
         console.error('[mutinybim-web] answering an approval request failed', err)
         setResult({ ok: false, words: err instanceof ApprovalsError ? err.message : "Your answer wasn't sent. Check your connection, then answer it on Approvals." })
       } finally {
@@ -63,7 +71,7 @@ export function ApprovalNotices({ modelId, modelName }: { readonly modelId: stri
         void check()
       }
     },
-    [check],
+    [check, onSignedOut],
   )
 
   if (waiting.length === 0 && !problem && !result) return null

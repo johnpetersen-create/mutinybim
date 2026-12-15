@@ -77,11 +77,12 @@ export function linkedPlanHeight(model: Pick<ModelState, 'elements'> | null, lev
 }
 
 /** The linked snap candidates near a plan point on a level, or null when no linked geometry is loaded. */
-export function linkedSnapNear(model: Pick<ModelState, 'elements'> | null, levelId: string | null, at: Vec2, reachMm: number): ReferenceSnapCandidates | null {
+export function linkedSnapNear(model: Pick<ModelState, 'elements'> | null, levelId: string | null, at: Vec2, reachMm: number, cutHeightMm = REFERENCE_PLAN_HEIGHT_MM): ReferenceSnapCandidates | null {
   const s = state
   if (s.status !== 'ready') return null
-  const zMm = linkedPlanHeight(model, levelId)
-  if (zMm === null) return null
+  const level = levelId && model?.elements[levelId]
+  if (!level || level.kind !== 'level') return null
+  const zMm = level.elevationMm + cutHeightMm
   return linkedSnapCandidates(s.index, { at, reachMm, zMm })
 }
 

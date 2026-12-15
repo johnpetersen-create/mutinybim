@@ -1,4 +1,4 @@
-import { tiltedZ, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { tiltedZ, type ClassSolidPart, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
 import { $, bool, en, int, list, real, str, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
@@ -211,12 +211,50 @@ export class GeometryWriter {
 
   /** An axis-aligned box in the element's own frame, from its lowest corner up. Null when any side is not positive. */
   box(min: Vec3, max: Vec3): StepRef | null {
+    const item = this.boxItem(min, max);
+    return item && this.shape(item);
+  }
+
+  private boxItem(min: Vec3, max: Vec3): StepRef | null {
     const sx = max.x - min.x;
     const sy = max.y - min.y;
     const sz = max.z - min.z;
     if (!(sx > EPS && sy > EPS && sz > EPS)) return null;
     const profile = this.rectangle(sx, sy);
-    return this.shape(this.extrude(profile, this.axis({ x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: min.z }), sz));
+    return this.extrude(profile, this.axis({ x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: min.z }), sz);
+  }
+
+  /** Registered rectangular frame and glass parts in the opening's local coordinates. */
+  glazedOpening(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
+    if (!parts.some((p) => p.look === "glazing")) return null;
+    const a = angleDeg * Math.PI / 180;
+    const c = Math.cos(a), s = Math.sin(a);
+    const boxes = [];
+    for (const { shape, look } of parts) {
+      if (shape.form !== "prism" || shape.outline.length !== 4) return null;
+      const xs = shape.outline.map((p) => (p.x - origin.x) * c + (p.y - origin.y) * s);
+      const ys = shape.outline.map((p) => (p.y - origin.y) * c - (p.x - origin.x) * s);
+      const min = { x: Math.min(...xs), y: Math.min(...ys), z: shape.z0 - origin.z };
+      const max = { x: Math.max(...xs), y: Math.max(...ys), z: shape.z1 - origin.z };
+      if (max.x - min.x <= EPS || max.y - min.y <= EPS || max.z - min.z <= EPS) return null;
+      const between = (v: number, lo: number, hi: number) => v > lo + 1e-5 && v < hi - 1e-5;
+      if (xs.some((x) => between(x, min.x, max.x)) || ys.some((y) => between(y, min.y, max.y))) return null;
+      boxes.push({ min, max, glass: look === "glazing" });
+    }
+    // The native look distinguishes clear and opaque parts. These presentation
+    // styles carry that distinction without inventing optical property values.
+    const style = (rgb: number[], transparency: number) => {
+      const colour = this.g.add("IFCCOLOURRGB", [$, ...rgb.map(real)]);
+      const shade = this.g.add("IFCSURFACESTYLESHADING", [colour, real(transparency)]);
+      return this.g.add("IFCSURFACESTYLE", [$, en("BOTH"), list([shade])]);
+    };
+    const glass = style([0.55, 0.8, 0.92], 0.72);
+    const frame = style([0.12, 0.12, 0.12], 0);
+    return this.shape(...boxes.map((box) => {
+      const item = this.boxItem(box.min, box.max)!;
+      this.g.add("IFCSTYLEDITEM", [item, list([box.glass ? glass : frame]), $]);
+      return item;
+    }));
   }
 
   /** A plan outline's distinct corners, without a repeated closing point. Null for fewer than three. */

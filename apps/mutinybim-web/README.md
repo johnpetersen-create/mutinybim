@@ -174,6 +174,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_MAIL` | `off` | `smtp` enables address confirmation emails and, in local-account mode, password reset emails. |
 | `MUTINYBIM_WEB_MAIL_URL` | none | The SMTP server, with its sign-in: `smtps://user:password@smtp.example.com:465`, or `smtp://…:587`, which must upgrade with STARTTLS unless the server is this computer. It holds a password, so set it as a secret (for example `fly secrets set`), never in a file. Required when mail is on. |
 | `MUTINYBIM_WEB_MAIL_FROM` | none | The sender, such as `MutinyBIM <no-reply@app.example.com>`. Required when mail is on. The startup log shows only its domain. |
+| `MUTINYBIM_WEB_STORAGE` | `disk` | Set to `s3` for a [private bucket](#private-bucket). |
 
 ### Supabase Auth & Google sign-in
 
@@ -244,6 +245,215 @@ the host is copied here but the list. Unlinking, or the host being down,
 never touches the person's own models. A provider account whose email
 already has a password account here is not merged silently: the person logs in
 with the password and links the provider under Settings.
+
+### Shared reviews (optional)
+
+By default there is no Reviews button or outbound request. A deployment
+can connect a trusted review service. A signed-in person opens **Reviews** to see **Shared
+reviews** from a model to read summaries for its current saved revision.
+Switching copies closes the old review. Refresh checks the saved revision
+again. Reading a review never accepts a change or grants model access.
+
+Set both server variables or leave both unset.
+
+- `MUTINYBIM_WEB_REVIEWS_URL` is a fixed HTTPS endpoint on a separate origin.
+  Local tests can use HTTP when both servers are on loopback.
+- `MUTINYBIM_WEB_REVIEWS_KEY` is a dedicated service credential (32–512
+  printable non-space ASCII characters). Keep it in the server secret store.
+  Use a separate key for each deployment.
+
+After checking access, the web server sends the service a JSON POST with
+`Authorization: Bearer <service key>`. The request contains the hosted
+account ID, base model ID, bare copy ID (null on Main) and saved revision.
+The server also sends `X-Review-Session-Id`, the non-secret UUID of the
+current browser sign-in. An embedded provider receives it as `sessionId`.
+Use it to scope a lookup to one sign-in, even when the same account is open
+twice. It grants no access by itself. The server never forwards the browser
+cookie or a token hash. Legacy sessions without a UUID need a fresh sign-in.
+Only configure a service trusted to receive these identifiers.
+
+```json
+{"userId":"example-user","modelId":"m-example","branch":null,"revision":7}
+```
+
+The service must authenticate its caller, resolve those identifiers in that
+deployment and independently check the person's right to each summary.
+Return HTTP 200 with an application/json response such as
+
+```json
+{"reviews":[{"title":"Roof clearance","firm":"River Workshop","summary":"Allow space above the ceiling.","revision":7}]}
+```
+
+Return an empty list only for a successful lookup with no visible reviews.
+Return 403 or 404 when the sign-in cannot read this selection. Both show the
+same access guidance. Use 503 for an outage so the person can try again. The reader allows
+five seconds, 512 KiB and 50 reviews. Titles and firm names are limited to
+160 characters each, summaries to 2,000. Use readable single-line text.
+The app checks access and the saved revision again before displaying results.
+For an embedded deployment, supply a typed `reviews` callback to
+`createApp` instead. It returns the same array.
+
+#### Optional firm choice
+
+Set `MUTINYBIM_WEB_REVIEW_CONTEXT=1` only when the provider supports choosing
+a firm. Leave it unset for a read-only provider. The editor displays names
+and asks people to choose explicitly. A change applies to all tabs sharing
+the same sign-in. It grants no model access.
+
+The server appends `/context` to the review endpoint and posts the same
+target and sign-in headers to list the current person's choices. For example,
+the provider can respond with
+
+```json
+{"version":"v1","selected":null,"choices":[{"key":"east","name":"East Studio"}]}
+```
+
+Choosing a firm adds `"selection":{"key":"east","version":"v1"}` to the
+context request. The provider must verify current membership, reject a stale
+version with 409 and return the updated choices and a new version. Use unique
+readable names. Keys and versions are opaque letters, digits, underscores
+or hyphens up to 128 characters. The editor hides these references.
+
+Until a firm is selected, no summaries are requested. For each read the
+provider must check `X-Review-Context-Version` together with sign-in, model,
+copy, revision and access. Reject a changed choice before returning any
+summary. Embedded providers can implement `reviews.context` and check the
+second argument of `reviews` for the same version.
+
+#### Optional shared sheet marks
+
+With firm choice enabled, set `MUTINYBIM_WEB_REVIEW_DETAILS=1` to offer
+**Open review** on individual reviews. For a sheet, the editor shows only the
+selected marks on a blank page. It never loads the drawing or its other
+markups. Existing summary-only providers need no changes.
+
+When `X-Review-Details: 1` accompanies the versioned list request, a
+provider can include a unique opaque `detailKey` on a card. Use the same
+character limits as firm keys. Bind it to this publication, sheet, person,
+sign-in, firm choice, model, copy and revision. Replace it whenever the
+published content changes. Never treat a key as permission.
+
+On opening the card, the server checks the current firm and list, then
+posts the same target with `detailKey` to the endpoint suffixed by
+`/detail`. The same sign-in, context version and details headers apply.
+The provider must recheck access and the exact publication before
+returning just that projection. For example,
+
+```json
+{"detailKey":"plan-east","revision":7,"sheet":{"name":"Lobby plan","width":1000,"height":600},"markups":[{"shape":"rect","x1":240,"y1":100,"x2":760,"y2":300}]}
+```
+
+Use a readable sheet name of up to 160 characters. Page width and height
+are integers from 1 to 1000. Supply 1 to 32 nonempty lines (`line`) or
+rectangles (`rect`). Each endpoint is an integer measured from the top
+left within the page. Return 403 or 404 for unavailable material and 409
+for a stale selection. The server checks the firm, sign-in and saved
+revision again before display. Embedded providers implement
+`reviews.detail(target, contextVersion, detailKey)`. By default this is
+an on-demand read.
+
+#### Keep a shared sheet open only while access is confirmed
+
+With firm choice and shared sheet marks enabled, set
+`MUTINYBIM_WEB_REVIEW_WATCH=1` to require a live access check. The editor
+first opens a same-origin POST to the review route suffixed by `/watch`.
+The server calls the provider at `/watch` with the same target, detail key
+and sign-in headers as `/detail`. Embedded providers implement
+`reviews.watch(target, contextVersion, detailKey, signal)` and return a
+streaming Response. Stop the stream and release resources on abort.
+
+The provider must confirm the current sign-in, membership, firm choice,
+model, copy, revision and exact publication before each pulse. Send HTTP
+200 and `application/octet-stream`. Flush one byte of value 1 immediately
+and every 15 seconds while access is valid. End the stream as soon as
+access changes or cannot be checked. Disable caching, transformation and
+buffering. The first pulse permits the editor to request the marks,
+which still require a fresh authorization check. A disconnect, invalid
+pulse or 30 seconds of silence (including startup) clears the open sheet.
+The user can refresh to start again. There is no automatic retry.
+
+#### Keep a review list open only while access is confirmed
+
+Set `MUTINYBIM_WEB_REVIEW_LIST_WATCH=1` in addition to all three review
+options above. The server asks the provider for a versioned list with
+`X-Review-List-Watch: 1`. Include an opaque 43-character base64url
+`listKey` beside `reviews` for each nonempty result. Bind it to this
+sign-in, firm version, model, copy, revision and the entire visible list.
+Change the key whenever any visible review or its access changes. A key
+identifies a snapshot and never grants access.
+
+The editor initially receives just the firm context, saved revision and
+list reference. It opens one `/watch` stream for the list. The provider
+receives the same list header and target with `listKey` instead of a
+sheet key. Check the whole snapshot before every pulse and end the stream
+on a change. After the first pulse, the editor posts the same reference,
+version and revision to its own `/list` endpoint for a freshly authorized
+read. A changed snapshot or firm discards the result. Empty lists require
+no stream. Opening a sheet replaces the list watch. Returning to reviews
+starts over with the current list. Embedded hosts implement both
+`reviews.listWatch.read` and `reviews.listWatch.watch`.
+
+#### Publish a recorded review
+
+An embedded host can opt in with `reviews.publication(target, input, current)`
+and `reviews.context`. The HTTP reader cannot enable publication. A selected
+firm may publish even when it receives no reviews. For this reason the
+editor can offer the publication controls when the inbox is unavailable.
+The presence of the controls grants no rights.
+
+The editor posts to `/api/hosted/models/:modelId/reviews/publication` using
+the existing session, current firm version and optional working copy.
+Send `X-Review-Firm` with `encodeURIComponent` of the displayed selected
+name on each request. A renamed firm invalidates the stale screen even if
+the version is unchanged. The provider still resolves the actual signer.
+
+- `list` returns up to 12 distinguishable choices for this revision. Show
+  the project, title and summary. Keep keys out of visible text.
+- `preview` takes the selected key and revision. Return the same choice,
+  its sheet and marks, the named audience of up to 50 firms, who may
+  propose an alternative and a confirmation bound to that session and preview.
+  The confirmation screen cannot display a `comparison`, so previews that
+  include one are rejected. Published review details may still include one.
+- `publish` takes that key, revision and confirmation. Recheck the exact
+  review, signer, firm, permissions, audience and contents under the write
+  lock. Bind the confirmation to all of them and the original session.
+  Await `current()` before commit and roll back unless it returns true.
+  Return `{ published: true }` only after durable success. Make retries safe.
+  If the reply is lost, **Retry publication** sends the identical request
+  only when the person clicks it. Recheck access and the entire confirmation
+  on every attempt. Publish once if the first attempt never arrived, or
+  acknowledge the matching publication without repeating delivery. Reject
+  changed contents or recipients. Closing the dialog discards the retry.
+
+The provider issues 43-character base64url keys and confirmations.
+Never accept the browser’s own recipient list or markup as authority.
+
+#### Invite a firm to propose an alternative
+
+An embedded host can supply `reviews.alternative(target, input, current)` to
+`createApp` alongside firm choice, sheet detail and a live sheet watch.
+The HTTP reader alone cannot enable submissions. Keep its credentials
+read-only. The editor offers **Propose an alternative** only for a watched
+sheet whose firm matches the current selection and whose provider permits
+a response. A sketch leaves the model unchanged.
+
+Each call carries a context version, detail key and revision. The host
+must check the current login, firm, invitation, model, working copy,
+revision and publication on every call, including at commit. Await
+`current()` after any waits inside the transaction, before committing a
+write. Roll back unless it returns true. This callback rechecks the
+original sign-in, model share, working copy and revision. Keep the
+provider’s own firm, invitation and publication checks in place.
+
+- `read` returns the saved alternative or `null` for an invited firm
+  without a submission. Deny an uninvited firm with `ReviewAccessDenied`.
+- `preview` returns the checked proposal and a short-lived, opaque
+  confirmation bound to that exact content and context. Only **Submit
+  alternative** confirms the summary and marks the person reviewed.
+- `submit` must reject stale or altered previews and return the saved
+  alternative. Make retries safe. If the reply is lost, **Check submission**
+  reads the saved result without submitting again. A differing result
+  is shown as a conflict.
 
 ### Quote link (off)
 
@@ -324,7 +534,7 @@ recipient's share ends the offer.
 ## Stored files
 
 When an assistant prints or issues a model's drawing set (`bim_print_set_pdf`,
-`bim_issue_set`), the PDF is stored in the data folder and gets a row in the
+`bim_issue_set`), the app stores the PDF and adds a row to the
 `model_files` table: which model it belongs to, who made it, its kind
 (`printed_set` or `issued_set`), size, SHA-256 and the model revision it was
 drawn from. The model's **Files** page (linked from **My models**) lists those
@@ -337,14 +547,25 @@ gets the same "not here" answer as for a file that doesn't exist. The link the
 tools return (`<this app>/files/<id>`) is that same checked address, so an
 assistant can hand it to the person.
 
-- The contents stay on disk under `<data>/assistant-files/<account>/sets/`, in
-  the folders the tool families use. Only the row is in the database, so a
-  deployment on Postgres still keeps the data folder.
+- By default, PDFs live under `<data>/assistant-files/<account>/sets/`. Only the row goes in the database.
 - Sets stored before the table existed are listed once, at the first start
   with this version. The log line `stored sets listed for their models' Files
   pages` gives the count.
 - Deleting a model deletes its rows and its stored sets. The model's own
   snapshot is still only set aside, as before.
+
+### Private bucket
+
+Before switching, copy `assistant-files/` to the same prefix in the bucket. This moves drawing sets, exports and copy receipts. Models still need disk.
+
+Set `MUTINYBIM_WEB_STORAGE=s3` and configure these variables with the prefix `MUTINYBIM_WEB_STORAGE_`.
+
+| Setting | Value |
+| --- | --- |
+| `BUCKET`, `ENDPOINT` | Private bucket name and HTTPS service URL. The app needs ListObjectsV2, HEAD, GET, PUT and DELETE. Startup verifies conditional writes. |
+| `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` | Set both as secrets. Use a dedicated key limited to the app's bucket and `assistant-files/` prefix. Signed links include the key ID. Disabling the old key during rotation invalidates its outstanding links. |
+| `REGION`, `PATH_STYLE` | Region defaults to `us-east-1`. Set `PATH_STYLE=1` if the bucket name goes in the path. |
+| `DOWNLOADS` | Defaults to `stream` through the app. Use `signed` only if the service honors attachment headers. Anyone with the link can download for five minutes, even after access is revoked. |
 
 ## Getting back in
 
@@ -430,6 +651,56 @@ Always pass `--ha=false`: a second machine would start with an empty volume.
 Operator commands run as the app's user:
 `fly ssh console --app mutinybim-web --user mutinybim -C "sh -c 'cd /app && HOME=/tmp MUTINYBIM_WEB_DATA=/data MUTINYBIM_WEB_ORIGIN=https://app.mutinybim.com npm run web:reset-password -- person@example.com'"`.
 
+## Embedded storage backends
+
+An embedded host can also supply `records: (config) => WebStore` independently
+of its login provider. Prepare an asynchronous backend before `createApp`, then
+return it from this synchronous factory. The app passes that exact store to
+the storage factory and closes it after storage cleanup, including failed
+cleanup. Omitting `records` retains the existing configured Supabase or local
+SQLite choice. The host must enforce the records backend’s identity and access
+contract; this option does not provide shared model authority by itself.
+
+A host that needs the verified native session during backend calls can opt into
+`withVerifiedSession(session, action)`. The app looks up the existing cookie in
+its records store for browser requests, and rechecks the exact bound native
+session before each socket message. The callback receives only its persisted
+session ID and account ID, or `null` for anonymous, agent-key or assistant access;
+it receives no bearer or cookie. Run `action` inside the host's explicit verified
+context and independently check its authorization. Cleanup does not require a
+live session. Assistant requests run without consulting the browser account.
+If the records store cannot verify a native socket session, the app closes the
+connection and discards queued messages. Omitting the callback keeps existing
+request and socket behavior.
+
+An embedded host can pass a `storage` factory to `createApp`. It receives
+`{ config, db }` and returns one complete `WebStorage` bundle: `models`,
+`creator`, `files`, `library`, and `close`. The structural contracts live in
+`src/web-storage.ts`; the model publication capability needs only Main's
+sequencer reads and submit operation, plus confirmation that the model saved.
+
+Omitting the factory keeps the existing local constructors, paths and model
+durability. An injected factory supplies every component; there are no
+per-component local fallbacks. Prepare asynchronous connections before calling
+`createApp`. A backend with open-ended retries should supply `beginShutdown`
+to wake those operations and end retries without releasing resources. Forward
+that hook when wrapping local storage. The app then drains active requests,
+tool calls and background work before calling the
+bundle's `close`, then closes the app-owned records store, including when bundle
+cleanup fails. A bundle must not close that shared records store itself.
+
+This extension point does not make a backend safe for multiple replicas.
+The host must provide shared model ownership, durable creation/fork recovery,
+exact branch access, consistent file/library storage and appropriate metadata
+transactions. In particular, `hubFor` must reach the shared model owner rather
+than create a competing local authority. App authentication and route checks
+still apply; backend methods must preserve their documented scope checks.
+
+The bundle covers these web stores, not every local output in the process.
+Assistant tools still use a local drawing-tools host for some non-set outputs,
+and script work directories and the editor build remain local. Shared storage,
+restart, recovery and replica behavior need their own integration evidence.
+
 ## Limits today
 
 - One machine. Each model is written to disk within a second of each change,
@@ -483,3 +754,33 @@ Operator commands run as the app's user:
 | `client/entry.tsx` | The editor page: the editor plus the hosted bar and Ask AI. |
 | `client/ai.ts`, `client/settings.ts` | Bring-your-own-AI in the browser. |
 | `public/confirm.js` | The confirm-before-delete script. |
+
+A host may additionally include `comparison` in an authorized `ReviewDetail`.
+It is an opt-in, read-only published projection: a title, summary and up to 32
+named part changes with a rationale and selected placement/parameter fields.
+It contains no private branch, commands, documents or type catalog. The host
+must independently authorize these selected fields for that exact publication,
+recipient, sign-in, firm, model/copy and revision, including on every watch pulse.
+Merely supplying a model ID or an element ID does not authorize publication.
+
+Only a native-preview-capable client sends `previewComparison: true`; sheet-only
+preview requests still refuse comparison geometry and its confirmation.
+When a publication preview includes a comparison, the seller opens the same
+native Before/After view, marked **Publication preview — Not yet published**.
+The preview frames the existing and proposed geometry together, including
+new parts outside the saved model. Returning requires a live 3D canvas and
+geometry for every selected part. The preview continues checking its exact
+scope while that view is open. Returning
+to the named audience enables a separate explicit Publish action; it does not
+publish automatically. A changed preview retires the comparison and consent.
+The publish request includes `includeComparison: true` only for this reviewed
+comparison. Providers must require that explicit flag for sealed model changes,
+so an older client that ignores comparison fields cannot confirm unseen geometry.
+
+The existing editor supplies the surrounding model, type definitions, levels,
+phases and sheets from its normal authorized connection. It overlays only the
+published fields using the existing native proposal/sheet renderer; missing
+context, a changed revision/copy, disconnection or a lost review watch closes
+the comparison. Before/After and Open in model do not apply a proposal or grant
+access to a private branch. Unsupported element kinds are withheld. This path
+does not enable the development proposal queue or its apply/rebase endpoints.

@@ -47,7 +47,6 @@ describe("door_detailer.egress_model", () => {
   it.each([
     ["wrong-rex-input", { detailing: { exitSwitchInput: "other_input" } }, "D-1: STR-1 model fails NoFalseForcedDoorAlarm (forced-door alarm on a normal exit) in 1 step: inside exit; set HW-1."],
     ["outside-to-rex", { detailing: { outsidePlate: "exit_request_input" } }, "D-1: STR-1 model fails AuthorizedRelease (strike released without a card or inside exit) in 2 steps: outside plate, controller releases strike; set HW-1."],
-    ["wrong-strike-mode", { set: { electrifiedLock: "fail_safe" } }, "D-1: STR-1 model fails SecureAtRest (strike released at rest) in its starting state; set HW-1 (+2 more)."],
     ["wrong-inside-lock", { set: { egressSide: "held_when_locked" } }, "D-1: STR-1 model fails FreeEgress (no free exit from inside) in its starting state; set HW-1 (+1 more)."],
   ] as const)("%s, wired through the add-on's fields, is named with its shortest steps", (_, build, message) => {
     expect(ours(model(build as Build)).map((f) => f.message)).toEqual([message]);
@@ -93,6 +92,13 @@ describe("door_detailer.model_not_checked", () => {
     ["a lock needing a key", { set: { mechanicalLock: "key_tool_or_knowledge" } }, "STR-1 assumes a free inside lever; the set's lock isn't"],
     ["a separately released bolt", { set: { egressRestraints: [{ label: "bolt", release: "separate" }] } }, `STR-1 doesn't model the set's separately released restraint "bolt"`],
     ["a pair", { values: { "architecture.door_operation": "DOUBLE_DOOR_DOUBLE_SWING" } }, "the door is a pair; STR-1 models one leaf"],
+    // #877 review: STR-1 drives its strike energize-to-release and the detailing can't say the output is fail-safe, so a
+    // set specified fail-safe is not checked; it used to read as the wrong-strike-mode fault (an error on egress).
+    ["a fail-safe lock", { set: { electrifiedLock: "fail_safe" } }, "STR-1 models a fail-secure strike; the set's lock is fail-safe"],
+    // #877 review: one leaf that isn't a swinging leaf on a stop used to be checked as STR-1, and could pass.
+    ...(["SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "FOLDING_TO_LEFT", "FOLDING_TO_RIGHT", "DOUBLE_SWING_LEFT", "DOUBLE_SWING_RIGHT"] as const).map(
+      (op) => [`a ${op} door`, { values: { "architecture.door_operation": op } }, "the door's operation isn't one STR-1 models"] as const,
+    ),
   ] as const)("%s: a warning that names why, never a silent pass", (_, build, reason) => {
     const out = ours(model(build as Build));
     expect(out.map((f) => [f.rule, f.severity, f.message])).toEqual([[RULE_IDS.modelNotChecked, "warning", `D-1: modelled opening not checked: ${reason} (set HW-1).`]]);

@@ -11,6 +11,7 @@ import {
   type UnitSystem,
   type Vec2,
 } from "@permitzip/bim-kernel";
+import { creationOnlyValueRefusal } from "./creation-only";
 import { valueOf } from "./values";
 
 /**
@@ -389,6 +390,7 @@ export const RAILING_KIND_ROW: ElementKindItem = {
       return r ? railingPath(r) : [];
     },
   },
+  validateValues: (el, incoming) => creationOnlyValueRefusal(el, incoming, "railing"),
   create: {
     placements: ["line"],
     make(input, elements) {

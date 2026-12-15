@@ -28,9 +28,6 @@ const levelOrPitched = (d: RunPoint) => Math.abs(d.z) <= MAX_TEE_PITCH * Math.hy
 const isLevel = (d: RunPoint) => Math.abs(d.z) < 1e-6 && Math.hypot(d.x, d.y) > 1e-6
 const isPlumb = (d: RunPoint) => Math.hypot(d.x, d.y) < 1e-6 && Math.abs(d.z) > 1e-6
 
-/** A run with flat sides (not round, not square) can't take a branch off its riser yet: the kernel refuses it in words. */
-const hasFlatSides = (size: RunSegment['size']) => (size.shape === 'rect' || size.shape === 'oval') && Math.abs(size.width - size.height) > 0.5
-
 /** Does this straight piece fall away from the end joined at `port`? */
 function fallsAway(seg: RunSegment, port: string): boolean {
   const here = port === 'start' ? seg.start : seg.end
@@ -84,10 +81,10 @@ export function teeHandleSides(elements: Elements, el: BimElement, kernel: TeeHa
       return [{ port: drop.port.id, direction: drop.port.direction, label: `Add a branch here: the ${name} runs on up through the corner (a stack above) and the level drain joins it` }]
     }
     const out: TeeHandleSide[] = []
-    // A round riser runs on through the corner and the level leg joins its side, on every kind of run.
+    // A vertical riser (round or rectangular) runs on through the corner and the level leg joins its side, on every kind of run.
     const riser = legs.find((l) => l && isPlumb(l.port.direction))
     const flat = el.ports.find((p) => levelOrPitched(p.direction))
-    if (everyRun && riser && flat && !hasFlatSides(riser.seg.size)) {
+    if (everyRun && riser && flat) {
       const name = kernel.runLabel(elements, riser.seg)
       out.push({ port: riser.port.id, direction: riser.port.direction, label: `Add a tee here: the ${name} runs on ${riser.port.direction.z > 0 ? 'down' : 'up'} through the corner and the level leg joins its side` })
     }

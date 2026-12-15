@@ -1,0 +1,237 @@
+/** @jest-environment node */
+// SPDX-License-Identifier: Apache-2.0
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { AgentSession, agentActor, builtinWebSocketFactory } from "@permitzip/bim-sync";
+import { createApp, type App } from "../src/app";
+import type { WebConfig } from "../src/config";
+import { createLocalWebStorage, type WebModels, type WebStorage, type WebStorageFactory } from "../src/web-storage";
+
+let root: string;
+let app: App<WebModels> | undefined;
+const config = (dataDir: string): WebConfig => ({
+  port: 0, host: "127.0.0.1", origin: "http://127.0.0.1:3100", dataDir,
+  modelLimit: 3, signupOpen: true, providers: [], quote: null, secure: false, scripts: { mode: "off" },
+});
+
+beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), "web-storage-")); });
+afterEach(async () => { await app?.close(); app = undefined; await rm(root, { recursive: true, force: true }); });
+
+async function start(settings: WebConfig, storage?: WebStorageFactory) {
+  app = storage ? createApp(settings, { editor: false, storage }) : createApp(settings, { editor: false });
+  await app.listen();
+  const address = app.server.address();
+  if (!address || typeof address === "string") throw new Error("No app listener");
+  const base = `http://127.0.0.1:${address.port}`;
+  const post = (route: string, form: Record<string, string>, cookie = "") => fetch(base + route, {
+    method: "POST", redirect: "manual", headers: { origin: settings.origin, cookie, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form),
+  });
+  const signup = await post("/signup", { name: "Storage Example", email: "storage@example.test", password: "correct-horse" });
+  expect(signup.status).toBe(303);
+  const cookie = signup.headers.get("set-cookie")?.match(/mutinybim_session=[^;]+/)?.[0];
+  if (!cookie) throw new Error("No session");
+  const created = await post("/models", { name: "Storage sample", start: "blank" }, cookie);
+  expect(created.status).toBe(303);
+  const modelId = created.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
+  if (!modelId) throw new Error("No model");
+  return { base, cookie, modelId, post };
+}
+
+test("omitting the factory preserves the local model layout and restart", async () => {
+  const settings = config(root);
+  const { modelId } = await start(settings);
+  const head = await app!.models.head(modelId);
+  expect(head.revision).toBe(0);
+  expect(head.elements["level-1"]).toMatchObject({ name: "Level 1" });
+  await app!.close(); app = undefined;
+  // A newly created, unedited model retains the original bare-head format.
+  expect(JSON.parse(await readFile(path.join(root, "models", `${modelId}.json`), "utf8"))).toEqual(head);
+  app = createApp(settings, { editor: false });
+  expect(await app.models.head(modelId)).toEqual(head);
+});
+
+test("one injected bundle owns model creation, reads, files, library and close", async () => {
+  const settings = config(path.join(root, "app-records"));
+  const backendDir = path.join(root, "chosen-backend");
+  let bundle: WebStorage | undefined;
+  let constructions = 0;
+  const seen: string[] = [];
+  const factory: WebStorageFactory = ({ config: supplied, db }) => {
+    constructions += 1;
+    expect(supplied).toBe(settings);
+    const local = createLocalWebStorage({ config: { ...supplied, dataDir: backendDir }, db });
+    // A structural implementation: no ModelStore subclass or full branch host is needed.
+    const models: WebModels = {
+      head: async (id) => { seen.push("head"); return local.models.head(id); },
+      headFor: local.models.headFor.bind(local.models),
+      hubFor: async (...args) => {
+        const hub = await local.models.hubFor(...args);
+        return hub ? {
+          join: (...input) => { seen.push("join"); hub.join(...input); },
+          handle: async (...input) => { seen.push("handle"); await hub.handle(...input); },
+          leave: (...input) => { seen.push("leave"); hub.leave(...input); },
+        } : null;
+      },
+      copyAdmission: local.models.copyAdmission.bind(local.models), copySharing: local.models.copySharing.bind(local.models),
+      changeCopyShare: local.models.changeCopyShare.bind(local.models), filesCanPublishFrom: local.models.filesCanPublishFrom.bind(local.models),
+      keepExactCopyRevision: local.models.keepExactCopyRevision.bind(local.models), confirmSavedRevision: local.models.confirmSavedRevision.bind(local.models),
+      remove: local.models.remove.bind(local.models), saveNow: local.models.saveNow.bind(local.models),
+      host: async (id) => {
+        seen.push("publication");
+        const { main: { sequencer } } = await local.models.host(id);
+        return { main: { sequencer: {
+          head: sequencer.head.bind(sequencer), changesSince: sequencer.changesSince.bind(sequencer), submit: sequencer.submit.bind(sequencer),
+        } } };
+      },
+    };
+    bundle = {
+      models,
+      creator: {
+        create: async (...args) => { seen.push("create"); return local.creator.create(...args); },
+        recover: local.creator.recover.bind(local.creator), cancel: local.creator.cancel.bind(local.creator),
+        fork: local.creator.fork.bind(local.creator), forkReceipt: local.creator.forkReceipt.bind(local.creator),
+      },
+      files: { ...local.files, open: async (file) => { seen.push("file"); return local.files.open(file); } },
+      library: { ...local.library, handleNodeRequest: async (...args) => { seen.push("library"); return local.library.handleNodeRequest(...args); } },
+      close: async () => { seen.push("close"); await local.close(); },
+    };
+    return bundle;
+  };
+  const { base, cookie, modelId, post } = await start(settings, factory);
+  expect(app!.models).toBe(bundle!.models);
+  const get = (route: string, auth = cookie) => fetch(base + route, { headers: { cookie: auth } });
+  expect(await (await get(`/api/hosted/models/${modelId}/summary`)).json()).toMatchObject({ revision: 0 });
+  const keyPage = await (await post("/connect/keys", { label: "Storage test" }, cookie)).text();
+  const key = keyPage.match(/data-testid="new-agent-key">(mbk_[A-Za-z0-9_-]+)</)?.[1];
+  if (!key) throw new Error("No test agent key");
+  const session = await AgentSession.open({
+    url: `${base.replace(/^http/, "ws")}/sync?key=${key}`, token: "local", modelId,
+    actor: agentActor("local-user", "storage-test", "Storage test"), socketFactory: builtinWebSocketFactory(),
+  });
+  try {
+    expect(await session.edit({ type: "create_level", levelId: "upper", name: "Upper level", elevationMm: 3000 },
+      { idempotencyKey: "storage-upper" })).toMatchObject({ status: "saved" });
+  } finally { session.close(); }
+  expect(await (await get(`/api/hosted/models/${modelId}/summary`)).json()).toMatchObject({ revision: 1, byKind: { level: 2 } });
+  expect((await get(`/models/${modelId}/publish-notes`)).status).toBe(200);
+  expect((await get("/api/library/assets")).status).toBe(200);
+  const owner = await app!.db.userByEmail("storage@example.test");
+  const bytes = new TextEncoder().encode("a synthetic model export");
+  const saved = await bundle!.files.saveExport({
+    personId: owner!.id, modelId, target: "ifc", fileName: "sample.ifc", mime: "application/x-step", bytes,
+    sha256: createHash("sha256").update(bytes).digest("hex"), revision: 1,
+  });
+  const downloaded = await get(`/files/${saved.fileId}`);
+  expect(downloaded.status).toBe(200);
+  expect(new Uint8Array(await downloaded.arrayBuffer())).toEqual(bytes);
+  const fileReads = seen.filter((item) => item === "file").length;
+  expect((await get(`/files/${saved.fileId}`, "")).url).toContain("/login");
+  expect(seen.filter((item) => item === "file")).toHaveLength(fileReads);
+  await app!.close(); app = undefined;
+  expect(seen).toEqual(expect.arrayContaining(["create", "head", "join", "handle", "leave", "publication", "file", "library", "close"]));
+  expect(constructions).toBe(1);
+  expect(seen.filter((item) => item === "close")).toHaveLength(1);
+  const localStores = new Set(["models", "assistant-files", "library-blobs", "library-index.json"]);
+  expect((await readdir(settings.dataDir)).filter((entry) => localStores.has(entry))).toEqual([]);
+  expect(await readdir(path.join(backendDir, "models"))).toContain(`${modelId}.json`);
+});
+
+test("shutdown ends local write retries before draining the waiting socket", async () => {
+  const { base, cookie, modelId, post } = await start(config(root));
+  const keyPage = await (await post("/connect/keys", { label: "Failed disk" }, cookie)).text();
+  const key = keyPage.match(/data-testid="new-agent-key">(mbk_[A-Za-z0-9_-]+)</)?.[1];
+  if (!key) throw new Error("No test agent key");
+  const session = await AgentSession.open({
+    url: `${base.replace(/^http/, "ws")}/sync?key=${key}`, token: "local", modelId, timeoutMs: 2000,
+    actor: agentActor("local-user", "storage-test", "Storage test"), socketFactory: builtinWebSocketFactory(),
+  });
+  const models = path.join(root, "models");
+  const unavailable = path.join(root, "unavailable");
+  const failed = Promise.withResolvers<void>();
+  const retried = Promise.withResolvers<string>();
+  let attempts = 0;
+  const log = jest.spyOn(console, "error").mockImplementation((message: unknown) => {
+    if (typeof message !== "string" || !message.includes("saving a model failed")) return;
+    if (++attempts === 1) failed.resolve();
+    else retried.resolve(message);
+  });
+  try {
+    await rename(models, unavailable);
+    const edit = session.edit({ type: "create_level", levelId: "upper", name: "Upper level", elevationMm: 3000 },
+      { idempotencyKey: "failed-disk" });
+    await failed.promise;
+    const done = app!.close();
+    // Restore the path after the next attempt so a regressed implementation can finish.
+    const next = await retried.promise;
+    await rename(unavailable, models);
+    await done;
+    app = undefined;
+    expect(next).toContain("app is stopping");
+    expect((await edit).status).not.toBe("saved");
+    const stored: unknown = JSON.parse(await readFile(path.join(models, modelId + ".json"), "utf8"));
+    expect(stored).toMatchObject({ revision: 0 });
+  } finally {
+    session.close();
+    log.mockRestore();
+  }
+});
+
+test("the app closes its records store when bundle cleanup fails", async () => {
+  app = createApp(config(root), {
+    editor: false,
+    storage: (context) => {
+      const local = createLocalWebStorage(context);
+      return { ...local, close: async () => { await local.close(); throw new Error("Backend close failed"); } };
+    },
+  });
+  const closeDb = jest.spyOn(app.db, "close");
+  await expect(app.close()).rejects.toThrow("Backend close failed");
+  app = undefined;
+  expect(closeDb).toHaveBeenCalledTimes(1);
+});
+
+test("a rejected factory still releases the app records store", () => {
+  const closed = jest.fn();
+  const storage: WebStorageFactory = ({ db }) => {
+    const close = db.close.bind(db);
+    jest.spyOn(db, "close").mockImplementation(async () => { closed(); await close(); });
+    throw new Error("Factory refused");
+  };
+  expect(() => createApp(config(root), { editor: false, storage })).toThrow("Factory refused");
+  expect(closed).toHaveBeenCalledTimes(1);
+});
+
+test("shutdown waits for a disconnected HTTP handler and releases the bundle once", async () => {
+  const events: string[] = [];
+  const { base, cookie, modelId } = await start(config(root), (context) => {
+    const local = createLocalWebStorage(context);
+    return { ...local, close: async () => { events.push("bundle"); await local.close(); } };
+  });
+  const current = app!;
+  await current.settled();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const head = current.models.head.bind(current.models);
+  jest.spyOn(current.models, "head").mockImplementationOnce(async (id) => {
+    entered.resolve();
+    await release.promise;
+    const model = await head(id);
+    events.push("read");
+    return model;
+  });
+  const request = fetch(base + "/api/hosted/models/" + modelId + "/summary", { headers: { cookie } }).catch(() => null);
+  await entered.promise;
+  const closed = new Promise<void>((resolve) => current.server.once("close", resolve));
+  const done = current.close();
+  app = undefined;
+  await closed;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  release.resolve();
+  await Promise.all([request, done]);
+  expect(events).toEqual(["read", "bundle"]);
+  await current.close();
+  expect(events).toEqual(["read", "bundle"]);
+});

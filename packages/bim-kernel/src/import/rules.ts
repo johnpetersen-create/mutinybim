@@ -1031,7 +1031,7 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
   const off = sub3({ x: here.x, y: here.y, z: here.z - floor }, { x: host.start.x + axis.x * on.s, y: host.start.y + axis.y * on.s, z: host.start.z + axis.z * on.s });
   const hosted = hostedOn(host, on.s, facing ? dir3(facing) : branch.away, off);
   if (typeof hosted === "string") return fail(hosted);
-  if (!branchFitsTrunk(branch.segment.size, host.size, hosted.face, rules.branchMayEqualTrunk).ok) {
+  if (!branchFitsTrunk(branch.segment.size, host.size, hosted.face, rules.branchMayEqualTrunk, hosted.t).ok) {
     return fail(rules.branchMayEqualTrunk ? "its branch is larger than the run it leaves" : "its branch does not fit on the face of the run it leaves");
   }
   const at = hostedPoints(host, hosted.s, hosted.side, hosted.dir, hosted.face, hosted.t);

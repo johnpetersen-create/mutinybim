@@ -225,6 +225,8 @@ export interface StructuralChanges {
   readonly removedConnections?: readonly Connection[];
   readonly addedConnections?: readonly Connection[];
   readonly summary?: readonly string[];
+  /** Elements an undo restores: kept exactly as recorded, never stamped with the active group or phase. */
+  readonly restoredIds?: readonly ElementId[];
 }
 
 /** The connection list after a command's cuts and additions (the same array when there are none). */
@@ -249,7 +251,7 @@ export function finish(
   const removed = new Set<ElementId>(changes.removedIds ?? []);
   const touchedIds = [...new Set<ElementId>([...touched, ...removed])];
   runEditHooks(reader.model, working, touchedIds);
-  stampNewElements(reader.model, working, touchedIds);
+  stampNewElements(reader.model, working, touchedIds, new Set(changes.restoredIds ?? []));
   const locked = lockRefusal(reader.model, working, touchedIds);
   if (locked) return { ok: false, error: { code: "locked", message: locked.message, elementIds: locked.elementIds } };
   const connections = nextConnections(reader.model.connections, changes);

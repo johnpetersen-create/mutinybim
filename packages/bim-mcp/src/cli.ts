@@ -149,6 +149,8 @@ export type LocalPacksFactory = (host: LocalHost, filesDir: string) => readonly 
 export interface GivenModelServer {
   readonly server: LocalModelServer;
   readonly where: string;
+  /** Only the launching host can supply geometry for its own model server. */
+  readonly linkedSurfaces?: LocalHostOptions["linkedSurfaces"];
 }
 
 /** Optional transport overrides for in-process testing without mutating ESM exports. */
@@ -188,7 +190,11 @@ async function serveLocal(
   const server = given ? given.server : options.modelServer ? remoteModelServer(options.modelServer, options.models) : startInMemoryModelServer();
   if (!given && !options.modelServer) for (const id of options.models) await server.seed(starterModel(id));
   const scriptRunner = cliScriptRunner(options);
-  const host = createLocalHost({ server, repoRoot, approve: options.approve, readOnly: options.readOnly, scripts: options.scripts, ...(scriptRunner.runner ? { runner: scriptRunner.runner } : {}) });
+  const host = createLocalHost({
+    server, repoRoot, approve: options.approve, readOnly: options.readOnly, scripts: options.scripts,
+    ...(given?.linkedSurfaces ? { linkedSurfaces: given.linkedSurfaces } : {}),
+    ...(scriptRunner.runner ? { runner: scriptRunner.runner } : {}),
+  });
   const where = given ? given.where : options.modelServer ? `the model server at ${redactAddress(options.modelServer)}` : "an in-memory model server (nothing is kept after it stops)";
   const instructions =
     `Models here: ${options.models.join(", ")} (on ${where}); project_id may be left out. ` +

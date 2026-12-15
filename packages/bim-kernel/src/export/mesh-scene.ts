@@ -1,5 +1,5 @@
 import { asCeiling, ceilingReference, ceilingSlope } from "../ceilings/read";
-import { beamDimensions } from "../elements/read";
+import { rectangularBeamPrism } from "../elements/beam-prism";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
@@ -1012,28 +1012,8 @@ function appendElementGeometry(
       return "handled";
     }
     case "beam": {
-      const d = sub(el.end, el.start);
-      const len = Math.hypot(d.x, d.y);
-      if (len < 1e-6) return "handled";
-      const u = { x: d.x / len, y: d.y / len };
-      const n = perp(u);
-      const { widthMm, depthMm: depth } = beamDimensions(model.elements, el);
-      const halfW = widthMm / 2;
-      const p = el.placement?.kind === "line" ? el.placement : null;
-      const startOff = p?.startOffsetMm ?? 0;
-      const endOff = p?.endOffsetMm ?? 0;
-      const vAlign = p?.vertical ?? "top";
-      const zShift = vAlign === "bottom" ? depth : vAlign === "center" ? depth / 2 : 0;
-      const zTopStart = floorMm + startOff + zShift;
-      const dz = endOff - startOff;
-      const tilt: Tilt | undefined = Math.abs(dz) > 1e-6 ? { at: el.start, rise: { x: (dz / len) * u.x, y: (dz / len) * u.y } } : undefined;
-      const outline = [
-        { x: el.start.x + n.x * halfW, y: el.start.y + n.y * halfW },
-        { x: el.end.x + n.x * halfW, y: el.end.y + n.y * halfW },
-        { x: el.end.x - n.x * halfW, y: el.end.y - n.y * halfW },
-        { x: el.start.x - n.x * halfW, y: el.start.y - n.y * halfW },
-      ];
-      appendPrism(builder, outline, [], zTopStart - depth, zTopStart, tilt, tilt);
+      const block = rectangularBeamPrism(el, { elements: model.elements, floorMm });
+      if (block) appendPrism(builder, block.outline, [], block.z0, block.z1, block.tilt0, block.tilt1);
       return "handled";
     }
     case "run_segment": {

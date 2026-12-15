@@ -16,6 +16,7 @@
  * Fails on round 14's code: `elementSolids` returns [] for the opening and
  * `elementSolid` returns null (no class solids point existed).
  */
+import * as THREE from "three";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { planGapsOf, type ModelState, type Wall } from "@permitzip/bim-kernel";
 import { twoLevels, type Log } from "../../bim-kernel/__tests__/a13a-fixtures";
@@ -71,6 +72,40 @@ describe("a15-door-window-bodies", () => {
     expect(pts.some((p) => p.y === 55 && p.x === 2600 && p.z === 0)).toBe(true);
     // Four boxes (two jambs, head, leaf): six faces of four corners each.
     expect(pts.length).toBe(4 * 24);
+  });
+
+  it.each(["SINGLE_SWING_LEFT", "SINGLE_SWING_RIGHT"])("leaves a transparent pane in the closed %s leaf", (operation) => {
+    const m = wallWith("door", { values: { "architecture.door_operation": operation, "architecture.glazed_leaf": true, "material.id": "architecture.wood_door" } });
+    const hits = (s: Solid, x: number) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(s.mesh!.positions, 3));
+      geometry.setIndex(new THREE.BufferAttribute(s.mesh!.indices, 1));
+      const body = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+      body.position.set(...s.center);
+      body.updateMatrixWorld(true);
+      return new THREE.Raycaster(new THREE.Vector3(x, 1, 1), new THREE.Vector3(0, 0, -1)).intersectObject(body).length > 0;
+    };
+    const solids = solidsOf(m, "o");
+    expect(solids.filter((s) => hits(s, 3)).map((s) => s.group)).toEqual(["glazing"]);
+    expect(solids.filter((s) => hits(s, 2.58))).toMatchObject([{ group: "filler", materialId: "architecture.wood_door" }]);
+    expect(solids.find((s) => s.group === "glazing")!.materialId).toBeUndefined();
+  });
+
+  it("resizes a type's pane, respects an opaque override and restores type glazing on reset", () => {
+    const m = wallWith("door");
+    const key = "architecture.glazed_leaf";
+    m.ok({ type: "create_element_type", typeId: "balcony", name: "Balcony door", forKinds: ["opening"],
+      size: { widthMm: 1100, heightMm: 2300 }, values: { [key]: true } });
+    m.ok({ type: "set_element_type", elementIds: ["o"], typeId: "balcony" });
+    const pane = () => solidsOf(m, "o").find((s) => s.group === "glazing");
+    expect(pane()).toBeDefined();
+    const glass = bounds(corners(pane()!));
+    expect(glass.max.x - glass.min.x).toBe(880);
+    expect(glass.max.z).toBe(2190);
+    m.ok({ type: "set_element_values", elementIds: ["o"], values: { [key]: false } });
+    expect(pane()).toBeUndefined();
+    m.ok({ type: "set_element_values", elementIds: ["o"], values: { [key]: null } });
+    expect(pane()).toBeDefined();
   });
 
   it("a double door has two leaves; flipped, its leaf is on the other face", () => {

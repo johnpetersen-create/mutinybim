@@ -105,13 +105,44 @@ describe("silent passes become model_not_checked", () => {
 });
 
 
+describe("each opening checks only the operations it models (#877 review)", () => {
+  // The as-designed detailing and set for each opening, so a checked door would have no finding at all.
+  const AS_DESIGNED: Record<string, Build> = {
+    "STR-1": {},
+    "MOR-1": { detailing: { opening: "MOR-1", powerTransfer: "ept" } },
+    "STA-1": { hardware: { electrifiedLock: "fail_safe" }, detailing: { opening: "STA-1", powerTransfer: "ept" } },
+    "CLS-1": { detailing: { opening: "CLS-1", powerTransfer: "ept", exitSwitchInput: "other_input" } },
+    "MAG-1": {
+      hardware: { electrifiedLock: "fail_safe", egressSide: "held_when_locked", latching: "none", mechanicalLock: "none" },
+      detailing: { opening: "MAG-1", exitSwitchInput: "lock_power" },
+    },
+  };
+  const NOT_A_SWING_LEAF = ["SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "FOLDING_TO_LEFT", "FOLDING_TO_RIGHT", "DOUBLE_SWING_LEFT", "DOUBLE_SWING_RIGHT"];
+  const cases = Object.keys(AS_DESIGNED).flatMap((opening) => NOT_A_SWING_LEAF.map((op) => [opening, op] as const));
+
+  it.each(cases)("%s on a %s door is not checked", (opening, op) => {
+    const b = AS_DESIGNED[opening]!;
+    expectNotChecked(model({ ...b, values: { "architecture.door_operation": op } }), new RegExp(`operation isn't one ${opening} models`));
+  });
+
+  it.each(Object.keys(AS_DESIGNED).flatMap((opening) => ["SINGLE_SWING_LEFT", "swing_fixed_right", undefined].map((op) => [opening, op] as const)))(
+    "%s on a %s door is still checked",
+    (opening, op) => {
+      const b = AS_DESIGNED[opening]!;
+      const m = model({ ...b, values: op === undefined ? {} : { "architecture.door_operation": op } });
+      expect(check(m)).toMatchObject({ s: "checked", setId: "HW-1" });
+      expect(ours(m)).toEqual([]);
+    },
+  );
+});
+
 describe("refusal and fault paths stay explicit on the mortise openings", () => {
-  it.each(["MOR-1", "CLS-1"])("%s refuses a fail-safe lock", (opening) => {
+  it.each(["STR-1", "MOR-1", "CLS-1"])("%s refuses a fail-safe lock", (opening) => {
     expectNotChecked(model({
       hardware: { electrifiedLock: "fail_safe" },
       detailing: {
         opening,
-        powerTransfer: "ept",
+        ...(opening === "STR-1" ? {} : { powerTransfer: "ept" }),
         exitSwitchInput: opening === "CLS-1" ? "other_input" : "exit_request_input",
       },
     }), /fail-safe/i);

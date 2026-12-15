@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { LINE_WEIGHTS, type LineWeight, type ReferenceCategoryDisplay, type ReferenceDisplay } from "./documents";
 import type { ReferenceStroke, SheetReference, Tone } from "./drawing/sheet";
+import type { ReferenceLayer } from "./reference";
 import type { ViewElement } from "./types";
 
 /**
@@ -214,4 +215,54 @@ export function applyReferenceDisplay(ref: SheetReference, display: ResolvedRefe
   }
   const tone: Tone = display.underlay ? UNDERLAY_TONE : display.halftone ? "halftone" : ref.tone;
   return { ...ref, tone, plan: layers === ref.plan.layers ? ref.plan : { ...ref.plan, layers }, ...(Object.keys(strokes).length > 0 ? { strokes } : {}) };
+}
+
+/** Whether a linked-reference layer holds below-cut floor-underlay linework (emitted for ceiling plans with floor underlay). */
+export function isUnderlayReferenceLayer(layer: Pick<ReferenceLayer, "id">): boolean {
+  return layer.id.includes(":underlay:");
+}
+
+/**
+ * Apply linked-model display for a specific drawing view. On a ceiling plan:
+ * - when `showFloorUnderlay` is off/unset, any below-cut `:underlay:` layers are dropped;
+ * - when `showFloorUnderlay` is true, below-cut `:underlay:` layers split into a
+ *   leading screened `SheetReference` drawn underneath ceiling-level linework,
+ *   matching native floor-underlay styling even when the same IFC category has
+ *   elements both above and below the cut plane.
+ */
+export function applyReferenceDisplayForView(
+  ref: SheetReference,
+  display: ResolvedReferenceDisplay,
+  view: Pick<ViewElement, "viewType" | "props">,
+): SheetReference[] {
+  if (!display.visible) return [];
+  if (view.viewType !== "ceiling_plan") {
+    const single = applyReferenceDisplay(ref, display);
+    return single ? [single] : [];
+  }
+  const underlayLayers: ReferenceLayer[] = [];
+  const mainLayers: ReferenceLayer[] = [];
+  for (const layer of ref.plan.layers) {
+    if (isUnderlayReferenceLayer(layer)) underlayLayers.push(layer);
+    else mainLayers.push(layer);
+  }
+  if (underlayLayers.length === 0) {
+    const single = applyReferenceDisplay(ref, display);
+    return single ? [single] : [];
+  }
+  const showUnderlay = view.props?.showFloorUnderlay === true;
+  const out: SheetReference[] = [];
+  if (showUnderlay) {
+    const underlayRef = applyReferenceDisplay(
+      { ...ref, plan: { ...ref.plan, layers: underlayLayers, labels: [] } },
+      { ...display, underlay: true },
+    );
+    if (underlayRef) out.push(underlayRef);
+  }
+  const mainRef = applyReferenceDisplay(
+    { ...ref, plan: { ...ref.plan, layers: mainLayers } },
+    display,
+  );
+  if (mainRef) out.push(mainRef);
+  return out;
 }

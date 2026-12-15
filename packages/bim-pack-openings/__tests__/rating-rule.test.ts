@@ -58,7 +58,7 @@ describe("door_rating_mismatch", () => {
 
   it("an unrated door says what it needs", () => {
     const [f] = findings(oneDoor({ "arch.fire_resistance": 1 }, null));
-    expect(f?.message).toBe("D-1: unrated, but wall W-1 (1-hour) needs a door rated at least 36-minute (Test-only rating table).");
+    expect(f?.message).toBe("D-1: no fire rating written, but wall W-1 (1-hour) needs a door rated at least 36-minute (Test-only rating table).");
   });
 
   it("a door in an unrated wall is never checked against the table", () => {

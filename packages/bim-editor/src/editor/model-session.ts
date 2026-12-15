@@ -6,7 +6,7 @@
  * so the React surface stays a thin shell; created only after the surface's
  * chunk loads (three.js and That Open never reach first load).
  */
-import { FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, elementEntries, elementsOfKind, hostName, legalRunAngles, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
+import { FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
 import type { CommitOutcome, ConnectionStatus, Presence, SaveState, ScheduleClientPort, ServerMessage, SyncClient } from '@permitzip/bim-sync'
@@ -15,7 +15,7 @@ import type { EditorHostCapabilities, EditorReferencesPort } from '@permitzip/bi
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import type { RevitElementParameters, RevitParametersResponse, UnplacedElementsResponse, UnplacedElementView } from '../contracts/building-model/revit-parameters-contract'
 import { AWAITING_WRITE_ACCESS, MODEL_VIEW_ONLY, connectionProblem, editsPausedMessage, operatorMessage, problemForDenied, type ConnectionProblem } from './operator-messages'
-import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches,  nearestLinkedWallFace,
+import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches, dragWallFace, nearestPlacementFace,
   newElementId, partLabel, snapHint, snapPoint, snapTargets, type SnapTarget } from './placement'
 import { getAngleSnap, getSnapGridMm, snapDragHint, snapToIncrement, type AngleSnapMode } from './snap-grid'
 import { linkedSnapNear } from './linked-reference/linked-reference-store'
@@ -62,6 +62,8 @@ export interface SessionConfig {
   readonly revitParametersUrl?: string
   /** Defer downloading/loading 3D linked Fragments models until the person enters a live 3D/plan view. */
   readonly deferReferences?: boolean
+  /** Initial set of visible linked-model ids (null/omitted means all visible). */
+  readonly visibleReferenceIds?: ReadonlySet<string> | null
 }
 
 /** What the Properties panel knows about the selected element's Revit parameters. */
@@ -117,6 +119,8 @@ export interface SessionEvents {
   onRouteChecks?(checks: readonly RouteCheck[]): void
   /** The 3D WebGL viewer could not start (e.g. GPU process reset or WebGL unavailable); 2D plans, sheets and schedules stay live. */
   onViewerError?(message: string | null): void
+  /** Per-reference background download status (non-blocking alternative to full-screen `onPhase`). */
+  onReferenceLoading?(ids: ReadonlySet<string>, label: string | null): void
 }
 
 /** One place the route being drawn meets a rule: the Route tool's line for it and where its tick goes on plan. */
@@ -304,6 +308,8 @@ export interface RouteSpec {
   readonly riseStyle: RiseStyle
   /** Fittings this route places over the system's defaults (the elbow and takeoff chosen while drawing). */
   readonly fittings?: Partial<Record<FittingSlot, FittingChoice>>
+  /** Which face of a level trunk a branch starts from (`side` / absent: side tap; `top` / `bottom`: straight up or down off the face). */
+  readonly tapFace?: 'side' | 'top' | 'bottom'
   /** Duct wrap or liner for this route; null for bare duct; absent: the system's default. */
   readonly insulation?: DuctInsulation | null
   /** Drains: inches of fall per foot; absent: the system's rule for the size. */
@@ -576,7 +582,7 @@ export class ModelSession {
   /** Idempotency keys submitted by this session so own edits settle onto the undo stack even across socket reconnects. */
   private readonly sentKeys = new Set<string>()
   private placement: PlacementSpec | null = null
-  private moving: { readonly ids: readonly string[]; readonly levelId: string; readonly from: Vec2; readonly elevationMm: number; delta: Vec2 | null } | null = null
+  private moving: { readonly ids: readonly string[]; readonly levelId: string; readonly from: Vec2; readonly elevationMm: number; host?: PartHost; delta: Vec2 | null } | null = null
   private targets: { readonly view: ModelState; readonly levelId: string; readonly exclude: string; readonly list: SnapTarget[] } | null = null
   /** Last point the pointer hit on a linked model, with the pointer position it was asked for. */
   private referenceHit: { readonly x: number; readonly y: number; readonly point: Vec2 } | null = null
@@ -620,6 +626,7 @@ export class ModelSession {
     /** An open end dragged onto another run's side: that run (release taps into it). */
     connectTo: string | null
     readonly label: string
+    faceHost?: PartHost
     /** A run, branch or other group widened with Tab (or selected): it moves rigidly with `move_elements`. */
     readonly group: { readonly ids: readonly string[]; readonly word: string } | null
   } | null = null
@@ -663,8 +670,22 @@ export class ModelSession {
   private desiredReferences: readonly ReferenceInfo[] = []
   /** True while linked 3D Fragments models are parked during pure 2D sheet/schedule work to save RAM. */
   private referencesSuspended = false
-  /** Aborts in-flight linked `.frag` downloads immediately on branch switch, 2D suspend, or unmount. */
+  /** Aborts all in-flight linked `.frag` downloads on branch switch, 2D switch, suspend, or unmount. */
   private referenceAbort: AbortController | null = null
+  /** Per-reference visibility filter (`null` means all linked models are visible). */
+  private visibleReferenceIds: ReadonlySet<string> | null = null
+  /** Per-reference AbortControllers so unchecking one linked model aborts only its download immediately. */
+  private readonly referenceAborts = new Map<string, AbortController>()
+  /** Serializes `syncReferences` passes so concurrent `setVisibleReferences` calls never race. */
+  private syncingReferences = false
+  private resyncReferencesRequested = false
+  /** Linked model ids currently downloading / loading into the 3D viewer. */
+  private readonly loadingRefIds = new Set<string>()
+  private loadingRefLabel: string | null = null
+  /** True while a 2D drawing, sheet, or schedule covers the 3D canvas: route previews skip 3D mesh rebuilds. */
+  private is2dDrawingActive = false
+  /** Element ids touched by the active live preview (`executeCommand`'s `changedIds`), so 2D overlays avoid full-model scans. */
+  private previewChangedIds: readonly string[] | null = null
 
   constructor(
     private readonly container: HTMLElement,
@@ -683,6 +704,101 @@ export class ModelSession {
     return unavailableWords('Linked models', this.capabilities)
   }
 
+  /** Linked model ids currently downloading or loading into the 3D viewer. */
+  loadingReferenceIds(): ReadonlySet<string> {
+    return new Set(this.loadingRefIds)
+  }
+
+  private isReferenceVisible(id: string): boolean {
+    return this.visibleReferenceIds === null || this.visibleReferenceIds.has(id)
+  }
+
+  private emitReferenceLoading(label: string | null = this.loadingRefLabel): void {
+    this.loadingRefLabel = this.loadingRefIds.size > 0 ? label : null
+    this.events.onReferenceLoading?.(new Set(this.loadingRefIds), this.loadingRefLabel)
+  }
+
+  /**
+   * Update which linked models are visible in the current view (`null` means all visible).
+   * Immediately aborts any in-flight download for references no longer visible, and lazily
+   * schedules `syncReferences()` for newly-visible references when 3D is active.
+   */
+  setVisibleReferences(visibleIds: ReadonlySet<string> | null): void {
+    this.visibleReferenceIds = visibleIds ? new Set(visibleIds) : null
+    if (this.visibleReferenceIds !== null) {
+      let abortedAny = false
+      for (const [id, ctrl] of [...this.referenceAborts.entries()]) {
+        if (!this.visibleReferenceIds.has(id)) {
+          this.referenceAborts.delete(id)
+          this.loadingRefIds.delete(id)
+          ctrl.abort()
+          abortedAny = true
+        }
+      }
+      if (abortedAny) {
+        this.emitReferenceLoading(this.loadingRefIds.size > 0 ? this.loadingRefLabel : null)
+      }
+    }
+    if (this.disposed || this.referencesSuspended || this.is2dDrawingActive || !this.viewer || !this.viewerModule) return
+    const needsLoad = this.desiredReferences.some(
+      (r) => this.isReferenceVisible(r.id) && !this.viewer!.hasReference(r.id) && !this.referenceAborts.has(r.id),
+    )
+    if (needsLoad) {
+      if (this.syncingReferences) {
+        this.resyncReferencesRequested = true
+        return
+      }
+      void this.syncReferences(this.desiredReferences).catch((err: unknown) => {
+        console.error('[ModelSession] lazy linked-model load failed', err)
+        this.events.onActivity(err instanceof Error ? err.message : "A linked model couldn't be loaded.")
+      })
+    }
+  }
+
+  /**
+   * Immediately abort all in-flight linked-model `.frag` downloads (e.g. on switching to a
+   * 2D drawing or schedule view). Leaves already-loaded 3D references and the separate idle
+   * `suspend3dReferences()` teardown timer untouched.
+   */
+  abortInFlightReferences(): void {
+    this.referenceAbort?.abort()
+    this.referenceAbort = null
+    for (const ctrl of [...this.referenceAborts.values()]) {
+      ctrl.abort()
+    }
+    this.referenceAborts.clear()
+    if (this.loadingRefIds.size > 0 || this.loadingRefLabel !== null) {
+      this.loadingRefIds.clear()
+      this.emitReferenceLoading(null)
+    }
+  }
+
+  /** Track whether a 2D drawing, sheet, or schedule covers the 3D canvas. */
+  set2dDrawingActive(active: boolean): void {
+    if (this.is2dDrawingActive === active) return
+    this.is2dDrawingActive = active
+    if (!active && !this.disposed) {
+      if (this.accepted && this.view) {
+        this.viewer?.setAuthored(this.accepted, this.preview ?? this.view)
+      }
+      if (!this.referencesSuspended && this.viewer && this.viewerModule) {
+        const needsLoad = this.desiredReferences.some(
+          (r) => this.isReferenceVisible(r.id) && !this.viewer!.hasReference(r.id) && !this.referenceAborts.has(r.id),
+        )
+        if (needsLoad) {
+          void this.syncReferences(this.desiredReferences).catch((err: unknown) => {
+            console.error('[ModelSession] resuming linked models after 2D view failed', err)
+          })
+        }
+      }
+    }
+  }
+
+  /** Element ids touched by the current live route/drag preview (null when none or unknown). */
+  getPreviewChangedIds(): readonly string[] | null {
+    return this.previewChangedIds
+  }
+
   /** The theme's viewer colors (selection, edges, backgrounds, axes). Safe to call before the viewer exists. */
   setViewerColors(colors: Partial<ViewerColors>): void {
     this.viewerColors = colors
@@ -690,6 +806,9 @@ export class ModelSession {
   }
 
   async open(config: SessionConfig): Promise<void> {
+    if (config.visibleReferenceIds !== undefined) {
+      this.visibleReferenceIds = config.visibleReferenceIds ? new Set(config.visibleReferenceIds) : null
+    }
     this.events.onPhase('Starting the 3D view…')
     const [viewerModule, kernel, sync, powerPack, airPack, ratedRoutes]: [ViewerModule, KernelModule, SyncModule, PowerPackModule, AirPackModule, RatedRoutesModule] = await Promise.all([
       import('@permitzip/bim-viewer-3d'),
@@ -771,16 +890,54 @@ export class ModelSession {
   }
 
   /**
-   * Make the view show exactly these references: load the new ones, drop the
-   * ones that are gone. A new version or placement arrives with a new id, so
-   * switching versions is a remove plus an add. Live editing is untouched.
+   * Make the view show exactly these references: load the new visible ones,
+   * drop the ones that are gone. Hidden references (`visibleReferenceIds`) are
+   * skipped until checked ON. Each reference download owns its own
+   * AbortController linked to the session abort so unchecking or switching to
+   * 2D cancels immediately. Live editing is untouched.
    */
   async syncReferences(references: readonly ReferenceInfo[]): Promise<void> {
     this.desiredReferences = references
     const viewer = this.viewer
     const viewerModule = this.viewerModule
     if (!viewer || !viewerModule) return
+    if (this.syncingReferences) {
+      this.resyncReferencesRequested = true
+      return
+    }
+    this.syncingReferences = true
+    try {
+      do {
+        this.resyncReferencesRequested = false
+        await this.runSyncReferencesPass(this.desiredReferences, viewer, viewerModule)
+      } while (
+        this.resyncReferencesRequested &&
+        !this.disposed &&
+        !this.referencesSuspended &&
+        !this.is2dDrawingActive
+      )
+    } finally {
+      this.syncingReferences = false
+    }
+  }
+
+  private async runSyncReferencesPass(
+    references: readonly ReferenceInfo[],
+    viewer: NonNullable<ModelSession['viewer']>,
+    viewerModule: ViewerModule,
+  ): Promise<void> {
     const wanted = new Set(references.map((r) => r.id))
+    let removedInFlight = false
+    for (const [id, ctrl] of [...this.referenceAborts.entries()]) {
+      if (wanted.has(id)) continue
+      this.referenceAborts.delete(id)
+      this.loadingRefIds.delete(id)
+      ctrl.abort()
+      removedInFlight = true
+    }
+    if (removedInFlight) {
+      this.emitReferenceLoading(this.loadingRefIds.size > 0 ? this.loadingRefLabel : null)
+    }
     for (const id of [...this.referenceLabels.keys()]) {
       if (wanted.has(id)) continue
       if (viewer.hasReference(id)) await viewer.removeReference(id)
@@ -789,47 +946,81 @@ export class ModelSession {
       this.unplaced.delete(id)
       this.events.onReferenceRemoved(id)
     }
-    if (this.referencesSuspended) return
-    const toLoad = references.filter((r) => !viewer.hasReference(r.id))
+    if (this.referencesSuspended || this.is2dDrawingActive) return
+    const toLoad = references.filter(
+      (r) => !viewer.hasReference(r.id) && this.isReferenceVisible(r.id) && !this.referenceAborts.has(r.id),
+    )
+    if (toLoad.length === 0) return
     const port = this.references
     if (!port) {
-      if (toLoad.length > 0) this.events.onActivity(this.referencesUnavailable())
+      this.events.onActivity(this.referencesUnavailable())
       return
     }
-    this.referenceAbort?.abort()
-    const abort = new AbortController()
-    this.referenceAbort = abort
+    if (!this.referenceAbort || this.referenceAbort.signal.aborted) {
+      this.referenceAbort = new AbortController()
+    }
+    const sessionAbort = this.referenceAbort
+    let usedBlockingPhase = false
     let index = 0
     for (const ref of toLoad) {
-      if (this.disposed || this.referencesSuspended || abort.signal.aborted) return
+      if (this.disposed || this.referencesSuspended || this.is2dDrawingActive || sessionAbort.signal.aborted) return
+      if (!this.isReferenceVisible(ref.id) || viewer.hasReference(ref.id) || this.referenceAborts.has(ref.id)) continue
       index += 1
-      this.events.onPhase(`Loading ${ref.discipline === 'architecture' ? "the architect's model" : 'existing MEP'} (${index} of ${toLoad.length})…`)
-      let res: Awaited<ReturnType<EditorReferencesPort['bytes']>>
-      let bytes: ArrayBuffer
-      try {
-        res = await port.bytes({ url: ref.url }, { signal: abort.signal })
-        if (!res.ok) throw new Error(`Couldn't load ${ref.label} (HTTP ${res.status})`)
-        bytes = await res.arrayBuffer()
-      } catch (err: unknown) {
-        if (abort.signal.aborted || this.disposed || this.referencesSuspended) return
-        throw err
+      const refAbort = new AbortController()
+      const onSessionAbort = () => refAbort.abort()
+      sessionAbort.signal.addEventListener('abort', onSessionAbort, { once: true })
+      this.referenceAborts.set(ref.id, refAbort)
+      this.loadingRefIds.add(ref.id)
+      const label = `Loading ${ref.discipline === 'architecture' ? "the architect's model" : 'existing MEP'}${toLoad.length > 1 ? ` (${index} of ${toLoad.length})` : ''}…`
+      this.emitReferenceLoading(label)
+      if (!this.referencesReady && this.view === null && !this.is2dDrawingActive) {
+        usedBlockingPhase = true
+        this.events.onPhase(label)
       }
-      const byteLength = bytes.byteLength
-      if (this.disposed || this.referencesSuspended || abort.signal.aborted) return
-      const placement = ref.ifcPlacement && viewerModule.isMat4Rows(ref.ifcPlacement) ? ref.ifcPlacement : undefined
-      let info: LoadedReference
       try {
-        info = await viewer.addReference({ id: ref.id, label: ref.label, discipline: ref.discipline, bytes, ifcPlacement: placement })
-      } catch (err: unknown) {
-        if (abort.signal.aborted || this.disposed || this.referencesSuspended) return
-        throw err
+        let res: Awaited<ReturnType<EditorReferencesPort['bytes']>>
+        let bytes: ArrayBuffer
+        try {
+          res = await port.bytes({ url: ref.url }, { signal: refAbort.signal })
+          if (!res.ok) throw new Error(`Couldn't load ${ref.label} (HTTP ${res.status})`)
+          bytes = await res.arrayBuffer()
+        } catch (err: unknown) {
+          if (this.disposed || this.referencesSuspended || sessionAbort.signal.aborted) return
+          if (refAbort.signal.aborted || !this.isReferenceVisible(ref.id)) continue
+          throw err
+        }
+        const byteLength = bytes.byteLength
+        if (this.disposed || this.referencesSuspended || sessionAbort.signal.aborted) return
+        if (refAbort.signal.aborted || !this.isReferenceVisible(ref.id)) continue
+        const placement = ref.ifcPlacement && viewerModule.isMat4Rows(ref.ifcPlacement) ? ref.ifcPlacement : undefined
+        let info: LoadedReference
+        try {
+          info = await viewer.addReference({ id: ref.id, label: ref.label, discipline: ref.discipline, bytes, ifcPlacement: placement })
+        } catch (err: unknown) {
+          if (this.disposed || this.referencesSuspended || sessionAbort.signal.aborted) return
+          if (refAbort.signal.aborted || !this.isReferenceVisible(ref.id)) continue
+          throw err
+        }
+        if (this.disposed || this.referencesSuspended || sessionAbort.signal.aborted) {
+          if (viewer.hasReference(ref.id)) void viewer.removeReference(ref.id)
+          return
+        }
+        if (refAbort.signal.aborted || !this.isReferenceVisible(ref.id)) {
+          if (viewer.hasReference(ref.id)) void viewer.removeReference(ref.id)
+          continue
+        }
+        this.referenceLabels.set(ref.id, ref.label)
+        this.referenceInfo.set(ref.id, ref)
+        this.events.onReferenceLoaded({ ...info, bytes: byteLength })
+        void this.loadUnplaced(ref)
+      } finally {
+        sessionAbort.signal.removeEventListener('abort', onSessionAbort)
+        if (this.referenceAborts.get(ref.id) === refAbort) this.referenceAborts.delete(ref.id)
+        this.loadingRefIds.delete(ref.id)
+        this.emitReferenceLoading(this.loadingRefIds.size > 0 ? this.loadingRefLabel : null)
       }
-      this.referenceLabels.set(ref.id, ref.label)
-      this.referenceInfo.set(ref.id, ref)
-      this.events.onReferenceLoaded({ ...info, bytes: byteLength })
-      void this.loadUnplaced(ref)
     }
-    if (toLoad.length > 0 && !abort.signal.aborted) this.events.onPhase('')
+    if (usedBlockingPhase && !sessionAbort.signal.aborted && !this.disposed) this.events.onPhase('')
   }
 
   /**
@@ -840,8 +1031,7 @@ export class ModelSession {
   async suspend3dReferences(): Promise<void> {
     if (this.referencesSuspended) return
     this.referencesSuspended = true
-    this.referenceAbort?.abort()
-    this.referenceAbort = null
+    this.abortInFlightReferences()
     this.events.onPhase('')
     const viewer = this.viewer
     if (!viewer) return
@@ -850,12 +1040,22 @@ export class ModelSession {
     }
   }
 
-  /** Reload any parked linked 3D models when returning from 2D sheets/schedules to 3D. */
+  /** Reload any parked (or aborted) visible linked 3D models when returning from 2D sheets/schedules to 3D. */
   async resume3dReferences(): Promise<void> {
-    if (!this.referencesSuspended) return
-    this.referencesSuspended = false
-    if (this.disposed || this.desiredReferences.length === 0) return
-    await this.syncReferences(this.desiredReferences)
+    if (this.disposed) return
+    if (this.referencesSuspended) {
+      this.referencesSuspended = false
+      if (this.desiredReferences.length === 0) return
+      await this.syncReferences(this.desiredReferences)
+      return
+    }
+    if (this.is2dDrawingActive || !this.viewer || this.desiredReferences.length === 0) return
+    const needsLoad = this.desiredReferences.some(
+      (r) => this.isReferenceVisible(r.id) && !this.viewer!.hasReference(r.id) && !this.referenceAborts.has(r.id),
+    )
+    if (needsLoad) {
+      await this.syncReferences(this.desiredReferences)
+    }
   }
 
   private parametersUrl(ref: ReferenceInfo, path: '' | '/unplaced', query: Record<string, string>): string | null {
@@ -956,6 +1156,7 @@ export class ModelSession {
     this.accepted = null
     this.view = null
     this.preview = null
+    this.previewChangedIds = null
     this.emitted = null
     this.endedIds = []
     this.predictedIds.clear()
@@ -1025,8 +1226,10 @@ export class ModelSession {
           this.events.onStatus(this.status)
         },
         onView: (view) => {
+          const firstModel = this.view === null
           this.view = view
           this.accepted = client.confirmedModel()
+          if (firstModel && this.loadingRefIds.size > 0) this.events.onPhase('')
           this.redraw()
           this.askStarterLevel()
         },
@@ -1317,7 +1520,9 @@ export class ModelSession {
   private redraw() {
     if (!this.accepted || !this.view) return
     const shown = this.preview ?? this.view
-    this.viewer?.setAuthored(this.accepted, shown)
+    if (!this.is2dDrawingActive) {
+      this.viewer?.setAuthored(this.accepted, shown)
+    }
     this.events.onModel(this.accepted, shown, this.changedSinceLastModel(shown))
     if (this.selectedId) {
       const element = (this.preview ?? this.view).elements[this.selectedId]
@@ -2146,7 +2351,8 @@ export class ModelSession {
       if (tap?.ok) {
         d.connectTo = onto.id
         this.preview = tap.model
-        if (this.accepted) this.viewer?.setAuthored(this.accepted, this.preview)
+        this.previewChangedIds = tap.changedIds
+        if (this.accepted && !this.is2dDrawingActive) this.viewer?.setAuthored(this.accepted, this.preview)
         const end = view.elements[d.id]
         const endZ = end?.kind === 'run_segment' ? (effectiveGrip === 'start' ? end.start.z : end.end.z) : onto.start.z
         if (isVerticalSegment(onto)) {
@@ -2157,11 +2363,13 @@ export class ModelSession {
         return `Release to tap into the ${kernel.runLabel(view.elements, onto)} at its height and system${height}. Esc to cancel.`
       }
       this.preview = res.model
-      if (this.accepted) this.viewer?.setAuthored(this.accepted, this.preview)
+      this.previewChangedIds = res.changedIds
+      if (this.accepted && !this.is2dDrawingActive) this.viewer?.setAuthored(this.accepted, this.preview)
       return `It can't tap into the ${kernel.runLabel(view.elements, onto)} here: ${tap && !tap.ok ? tap.error.message : 'not aligned'}. Release to just stretch it, Esc to cancel.`
     }
     this.preview = res.model
-    if (this.accepted) this.viewer?.setAuthored(this.accepted, this.preview)
+    this.previewChangedIds = res.changedIds
+    if (this.accepted && !this.is2dDrawingActive) this.viewer?.setAuthored(this.accepted, this.preview)
     const distance = feetInches(Math.hypot(delta.x, delta.y, delta.z))
     if (stopped) {
       const flip = !stopped.canFlip ? '' : strict ? ' Let go of Alt (Option) to flip the elbow and keep going.' : rerouteRefusal ? ` The elbow can't flip here: ${rerouteRefusal}.` : ''
@@ -2191,7 +2399,11 @@ export class ModelSession {
       this.clearRoutePreview()
       return `Dragging ${groupWords(group)}. Release to save, Esc to cancel.`
     }
-    const move = moveCommandFor(view, group.ids, { x: snapped.x, y: snapped.y }, snapped.z)
+    const face = snapped.z === 0 && !freeOverride ? dragWallFace(view, group.ids, raw) : null
+    d.faceHost = face?.host
+    const move: Command | string = face
+      ? { type: 'set_part_host', ids: [...group.ids], host: face.host }
+      : moveCommandFor(view, group.ids, { x: snapped.x, y: snapped.y }, snapped.z)
     if (typeof move === 'string') {
       d.delta = null
       this.clearRoutePreview()
@@ -2205,7 +2417,8 @@ export class ModelSession {
     }
     d.delta = snapped
     this.preview = res.model
-    if (this.accepted) this.viewer?.setAuthored(this.accepted, this.preview)
+    this.previewChangedIds = res.changedIds
+    if (this.accepted && !this.is2dDrawingActive) this.viewer?.setAuthored(this.accepted, this.preview)
     const way = Math.hypot(snapped.x, snapped.y) < 1 ? (snapped.z > 0 ? ' up' : ' down') : ''
     return `${feetInches(Math.hypot(snapped.x, snapped.y, snapped.z))}${way}; ${groupWords(group)} moves together. Release to save, Esc to cancel.${way || d.facing ? '' : ' Hold Shift to drag up or down.'}`
   }
@@ -2239,6 +2452,7 @@ export class ModelSession {
     if (!d.delta) return null
     const paused = this.refusePaused()
     if (paused) return paused
+    if (d.group && d.faceHost) return this.submit({ type: 'set_part_host', ids: [...d.group.ids], host: d.faceHost })
     if (d.group) return this.moveGroupBy(d.group.ids, { x: d.delta.x, y: d.delta.y }, d.delta.z)
     const commitGrip = d.effectiveGrip !== undefined ? d.effectiveGrip : d.grip
     if (d.connectTo && commitGrip) {
@@ -2277,6 +2491,7 @@ export class ModelSession {
     if (this.nudge) clearTimeout(this.nudge.timer)
     this.nudge = { ids: [...ids], delta, command, timer: setTimeout(() => this.flushNudge(), NUDGE_SETTLE_MS) }
     this.preview = res.model
+    this.previewChangedIds = res.changedIds
     this.redraw()
     return `Nudged ${nudgeWords(delta)}. It saves as one move when you pause; Esc puts it back, Ctrl+Z undoes it after.`
   }
@@ -2288,6 +2503,7 @@ export class ModelSession {
     clearTimeout(n.timer)
     this.nudge = null
     this.preview = null
+    this.previewChangedIds = null
     const refused = this.submit(n.command)
     this.redraw()
     return refused
@@ -2300,6 +2516,7 @@ export class ModelSession {
     clearTimeout(n.timer)
     this.nudge = null
     this.preview = null
+    this.previewChangedIds = null
     this.redraw()
     return true
   }
@@ -2702,7 +2919,7 @@ export class ModelSession {
 
   /** A linked model's wall ends, corners and faces round a plan point on a level (Place and Route snap to them); null with none loaded. */
   private linkedNear(levelId: string, at: Vec2): ReferenceSnapCandidates | null {
-    return linkedSnapNear(this.view, levelId, at, Math.max(POINT_SNAP_MM, ALIGN_SNAP_MM))
+    return linkedSnapNear(this.view, levelId, at, Math.max(POINT_SNAP_MM, ALIGN_SNAP_MM, WALL_FACE_SNAP_MM))
   }
 
   private levelElevation(levelId: string): number | null {
@@ -2758,18 +2975,12 @@ export class ModelSession {
     const linkedCandidates = this.linkedNear(target.levelId, target.raw)
     const wallHit =
       !this.shiftHeld && !target.planeId && this.view && kernel.isWallFaceMountable(spec.definition)
-        ? kernel.nearestWallFace(this.view, target.levelId, target.raw, { maxDistanceMm: WALL_FACE_SNAP_MM })
-        : null
-    const linkedWallHit =
-      !wallHit && !this.shiftHeld && !target.planeId && kernel.isWallFaceMountable(spec.definition)
-        ? nearestLinkedWallFace(target.raw, linkedCandidates, WALL_FACE_SNAP_MM)
+        ? nearestPlacementFace(this.view, target.levelId, target.raw, linkedCandidates)
         : null
     const snapped = wallHit
-      ? { point: wallHit.position, kind: 'reference' as const, label: 'wall finish face' }
-      : linkedWallHit
-        ? { point: linkedWallHit.position, kind: 'linked' as const, label: linkedWallHit.label }
-        : snapPoint(target.raw, this.snapTargetsFor(target.levelId, []), target.reference, this.workFrame ?? undefined, linkedCandidates, this.effectiveSnapMm())
-    const placementRot = wallHit ? wallHit.rotationDeg : linkedWallHit ? linkedWallHit.rotationDeg : spec.rotationDeg
+      ? { point: wallHit.position, kind: 'reference' as const, label: wallHit.label }
+      : snapPoint(target.raw, this.snapTargetsFor(target.levelId, []), target.reference, this.workFrame ?? undefined, linkedCandidates, this.effectiveSnapMm())
+    const placementRot = wallHit?.rotationDeg ?? spec.rotationDeg
     const type: PartTypeElement = { id: kernel.asElementId(spec.typeId), kind: 'part_type', version: 0, authoredRev: {}, definition: spec.definition }
     const part: PartInstance = {
       id: kernel.asElementId('placement-preview'),
@@ -2783,11 +2994,11 @@ export class ModelSession {
       rotationDeg: placementRot,
       mark: '',
       values: {},
-      ...(wallHit ? { host: { kind: 'wall_face' as const, elementId: wallHit.wallId, stationMm: wallHit.stationMm, side: wallHit.side } } : {}),
+      ...(wallHit ? { host: wallHit.host } : {}),
     }
     this.ghostFor(part, type, this.levelElevation(target.levelId) ?? elevation)
     const hosted = wallHit
-      ? { host: { kind: 'wall_face' as const, elementId: wallHit.wallId, stationMm: wallHit.stationMm, side: wallHit.side }, curbMm: 0 }
+      ? { host: wallHit.host, curbMm: 0 }
       : !target.planeId && onSurface && hit
         ? hostForPlacement(hit, spec.heightMm, spec.definition.category, (id) => this.view?.elements[id]?.kind === 'slab', (ref) => this.referenceLabels.get(ref) ?? 'Linked model')
         : null
@@ -2815,6 +3026,7 @@ export class ModelSession {
   private hostLabel(host: PartHost): string {
     if (host.kind === 'slab') return 'the slab'
     if (host.kind === 'linked') return host.name
+    if (host.kind === 'linked_wall_face') return host.globalId
     return this.view ? hostName(this.view, host) : host.elementId
   }
 
@@ -2957,9 +3169,12 @@ export class ModelSession {
     const p = viewer.planPointAt(clientX, clientY, moving.elevationMm)
     if (!p) return null
     const raw = { x: part.position.x + p.x - moving.from.x, y: part.position.y + p.y - moving.from.y }
-    const snapped = snapPoint(raw, this.snapTargetsFor(moving.levelId, moving.ids), null, this.workFrame ?? undefined, null, this.effectiveSnapMm())
+    const hit = this.shiftHeld ? null : dragWallFace(view, moving.ids, { x: p.x - moving.from.x, y: p.y - moving.from.y })
+    const snapped = hit ? { point: hit.position, kind: 'reference' as const, label: hit.label }
+      : snapPoint(raw, this.snapTargetsFor(moving.levelId, moving.ids), null, this.workFrame ?? undefined, null, this.effectiveSnapMm())
+    moving.host = hit?.host
     moving.delta = { x: snapped.point.x - part.position.x, y: snapped.point.y - part.position.y }
-    this.ghostFor({ ...part, position: snapped.point }, type, moving.elevationMm)
+    this.ghostFor({ ...part, position: snapped.point, rotationDeg: hit?.rotationDeg ?? part.rotationDeg }, type, moving.elevationMm)
     return `${snapHint(snapped)}, ${feetInches(Math.hypot(moving.delta.x, moving.delta.y))} from where it was. Release to save, Esc to cancel.`
   }
 
@@ -2968,6 +3183,7 @@ export class ModelSession {
     this.moving = null
     this.viewer?.setGhost(null)
     if (!commit || !moving?.delta || (moving.delta.x === 0 && moving.delta.y === 0)) return null
+    if (moving.host) return this.refusePaused() ?? this.submit({ type: 'set_part_host', ids: [...moving.ids], host: moving.host })
     return this.refusePaused() ?? this.submit({ type: 'move_elements', ids: [...moving.ids], delta: moving.delta })
   }
 
@@ -3356,8 +3572,9 @@ export class ModelSession {
 
   private clearRoutePreview() {
     this.showRouteJoin(null)
-    this.viewer?.setGhost(null)
+    if (!this.is2dDrawingActive) this.viewer?.setGhost(null)
     this.publishRouteChecks([])
+    this.previewChangedIds = null
     if (this.preview) {
       this.preview = null
       this.redraw()
@@ -3499,19 +3716,60 @@ export class ModelSession {
     const len = Math.hypot(ax, ay)
     if (len < 1) return null
     const t = Math.min(1, Math.max(0, ((at.x - el.start.x) * ax + (at.y - el.start.y) * ay) / (len * len)))
-    // On a trunk square to the plan, land on the active snap grid (so a branch lines up with parts placed on it).
+    // On a trunk square to the plan, land on the active snap grid (so a branch lines up with parts placed on it),
+    // except when an active route is arriving from an off-grid centerline: preserve incoming run axis alignment
+    // instead of snapping to the 6" grid and introducing sub-minLeg doglegs.
     const step = this.effectiveSnapMm()
     const clampAlong = (val: number, a: number, b: number) => Math.min(Math.max(a, b), Math.max(Math.min(a, b), val))
     const onGrid = (v: number, a: number, b: number) => clampAlong(snapToIncrement(v, step), a, b)
-    const point =
-      Math.abs(ay) < 0.5
-        ? { x: onGrid(el.start.x + ax * t, el.start.x, el.end.x), y: el.start.y }
-        : Math.abs(ax) < 0.5
-          ? { x: el.start.x, y: onGrid(el.start.y + ay * t, el.start.y, el.end.y) }
-          : { x: el.start.x + ax * t, y: el.start.y + ay * t }
-    // The tap goes on the side the pointer is on; the next point decides for good.
+    const activeLast = this.routing ? (this.routing.points[this.routing.points.length - 1] ?? this.routing.from?.point ?? null) : null
+    const alignTol = Math.max(step, ALIGN_SNAP_MM)
+    let point: Vec2
+    if (Math.abs(ay) < 0.5) {
+      const rawX = el.start.x + ax * t
+      const minX = Math.min(el.start.x, el.end.x)
+      const maxX = Math.max(el.start.x, el.end.x)
+      const keepIncoming =
+        activeLast !== null &&
+        activeLast.x >= minX - 0.5 &&
+        activeLast.x <= maxX + 0.5 &&
+        Math.abs(rawX - activeLast.x) <= alignTol
+      point = { x: keepIncoming ? clampAlong(activeLast.x, el.start.x, el.end.x) : onGrid(rawX, el.start.x, el.end.x), y: el.start.y }
+    } else if (Math.abs(ax) < 0.5) {
+      const rawY = el.start.y + ay * t
+      const minY = Math.min(el.start.y, el.end.y)
+      const maxY = Math.max(el.start.y, el.end.y)
+      const keepIncoming =
+        activeLast !== null &&
+        activeLast.y >= minY - 0.5 &&
+        activeLast.y <= maxY + 0.5 &&
+        Math.abs(rawY - activeLast.y) <= alignTol
+      point = { x: el.start.x, y: keepIncoming ? clampAlong(activeLast.y, el.start.y, el.end.y) : onGrid(rawY, el.start.y, el.end.y) }
+    } else {
+      const tLast = activeLast ? ((activeLast.x - el.start.x) * ax + (activeLast.y - el.start.y) * ay) / (len * len) : null
+      const keepIncoming = tLast !== null && tLast >= 0 && tLast <= 1 && Math.abs(t - tLast) * len <= alignTol
+      const useT = keepIncoming ? tLast : t
+      point = { x: el.start.x + ax * useT, y: el.start.y + ay * useT }
+    }
+    // An explicit face takes priority over the side inferred from the pointer.
     const side: 1 | -1 = (at.x - el.start.x) * -ay + (at.y - el.start.y) * ax >= 0 ? 1 : -1
     const s = Math.hypot(point.x - el.start.x, point.y - el.start.y)
+    const tapFace = spec.tapFace === 'top' || spec.tapFace === 'bottom' ? spec.tapFace : undefined
+    if (tapFace && Math.abs(el.start.z - el.end.z) <= 0.5) {
+      const { branch } = kernel.hostedPoints(el, s, 1, undefined, tapFace)
+      const dirZ = tapFace === 'top' ? 1 : -1
+      const typedZ = this.currentRouteElevation(spec)
+      const validSide = dirZ > 0 ? typedZ > branch.z + 1 : typedZ < branch.z - 1
+      const elev = validSide ? typedZ : verticalStubElevationMm(branch.z, dirZ, spec.size, this.minStraight())
+      return {
+        endpoint: { kind: 'run_branch', segmentId: el.id, face: tapFace },
+        point,
+        label: `the ${tapFace} of the ${kernel.runLabel(view.elements, el)} at ${feetInches(elev)} (a new branch)`,
+        systemId: el.systemId,
+        elevationMm: elev,
+        join: { kind: 'run_branch', segmentId: el.id, s, side: 1, size: spec.size, face: tapFace },
+      }
+    }
     const target = this.withHeight({ endpoint: { kind: 'run_branch', segmentId: el.id }, point, label: '', systemId: el.systemId, join: { kind: 'run_branch', segmentId: el.id, s, side, size: spec.size } }, el.levelId)
     const height = target.elevationMm === undefined ? '' : ` at ${feetInches(target.elevationMm)}`
     return { ...target, label: `the ${kernel.runLabel(view.elements, el)}${height} (a new branch)` }
@@ -3537,31 +3795,40 @@ export class ModelSession {
     return { from: target, points: [], ...(target.elevationMm !== undefined ? { startElevationMm: target.elevationMm } : {}) }
   }
 
-  /** The open run end of this route's kind nearest the pointer on screen, within a few pixels; null when none is. Works across all levels in 3D Coordination views. */
+  /** The open run end of this route's kind nearest the pointer on screen, within a few pixels; null when none is. Uses `openEndsNear` spatial index across levels. */
   private nearestOpenEnd(clientX: number, clientY: number, spec: RouteSpec): RouteTarget | null {
     const viewer = this.viewer
     const view = this.view
     const kernel = this.kernel
     if (!viewer || !view || !kernel) return null
-    const defaultFloor = this.levelElevation(spec.levelId) ?? 0
     const rect = this.container.getBoundingClientRect()
-    let best: { d: number; el: RunSegment | RunFitting; port: string; p: Vec2 } | null = null
-    for (const el of elementsOfKind(view.elements, 'run_segment', 'run_fitting')) {
-      if (el.domain !== spec.domain) continue
-      const floor = this.levelElevation(el.levelId) ?? defaultFloor
-      const ends =
-        el.kind === 'run_segment'
-          ? [...(el.links.start ? [] : [{ port: 'start', p: el.start }]), ...(el.links.end ? [] : [{ port: 'end', p: el.end }])]
-          : el.ports.filter((q) => !q.link).map((q) => ({ port: q.id, p: q.position }))
-      for (const e of ends) {
-        const at = viewer.canvasPointOf(e.p.x, e.p.y, floor + e.p.z)
+    const routeElev = this.currentRouteElevation(spec)
+    const levelList = this.levels()
+    const levelEntries: readonly { readonly id: string; readonly floor: number }[] =
+      levelList.length > 0
+        ? levelList.map((l) => ({ id: l.id, floor: l.elevationMm }))
+        : [{ id: spec.levelId, floor: this.levelElevation(spec.levelId) ?? 0 }]
+    let best: { d: number; elementId: ElementId; port: string } | null = null
+    for (const lvl of levelEntries) {
+      const planeZ = lvl.floor + routeElev
+      const pt = viewer.planPointAt(clientX, clientY, planeZ)
+      if (!pt) continue
+      const px = viewer.planPointAt(clientX + RUN_END_PICK_PX, clientY, planeZ)
+      const py = viewer.planPointAt(clientX, clientY + RUN_END_PICK_PX, planeZ)
+      const pxMm = Math.max(
+        px ? Math.hypot(px.x - pt.x, px.y - pt.y) : 0,
+        py ? Math.hypot(py.x - pt.x, py.y - pt.y) : 0,
+      )
+      const radiusMm = Math.min(12_000, Math.max(RUN_END_SNAP_MM * 4, pxMm * 4))
+      for (const end of openEndsNear(view.elements, lvl.id, pt, radiusMm, { domain: spec.domain })) {
+        const at = viewer.canvasPointOf(end.position.x, end.position.y, lvl.floor + end.position.z)
         if (!at) continue
         const d = Math.hypot(rect.left + at.x - clientX, rect.top + at.y - clientY)
-        if (d <= RUN_END_PICK_PX && (!best || d < best.d)) best = { d, el, port: e.port, p: e.p }
+        if (d <= RUN_END_PICK_PX && (!best || d < best.d)) best = { d, elementId: end.elementId, port: end.port }
       }
     }
     if (!best) return null
-    return this.openEndTarget(best.el.id, best.port)
+    return this.openEndTarget(best.elementId, best.port)
   }
 
   /** While routing, mark the face a click would join (or clear it). */
@@ -4016,6 +4283,7 @@ export class ModelSession {
           to: target.point,
           ...(startConstraint.mustLeaveAlongIncoming && startConstraint.incomingDir ? { startDir: startConstraint.incomingDir } : {}),
           ...(endDir ? { endDir } : {}),
+          ...(this.workFrame ? { workFrameDeg: this.workFrame.angleDeg } : {}),
           gridMm: this.effectiveSnapMm(),
           minLegMm: this.minStraight(),
           legal: this.legalAnglesFor(spec),
@@ -4049,6 +4317,7 @@ export class ModelSession {
           from: r.from.point,
           to: singleLegPt,
           startDir: outward,
+          ...(this.workFrame ? { workFrameDeg: this.workFrame.angleDeg } : {}),
           gridMm: this.effectiveSnapMm(),
           minLegMm: this.minStraight(),
           legal: this.legalAnglesFor(spec),
@@ -4115,11 +4384,14 @@ export class ModelSession {
     const { res, worked, auto } = solved
     const lastPt = points && points.length > 0 ? points[points.length - 1]! : null
     this.preview = res.model
-    if (this.accepted) {
-      this.viewer?.setGhost(null)
-      this.viewer?.setAuthored(this.accepted, this.preview)
-    } else {
-      this.showRouteFallbackGhost(spec, lastPt, target)
+    this.previewChangedIds = res.changedIds
+    if (!this.is2dDrawingActive) {
+      if (this.accepted) {
+        this.viewer?.setGhost(null)
+        this.viewer?.setAuthored(this.accepted, this.preview)
+      } else {
+        this.showRouteFallbackGhost(spec, lastPt, target)
+      }
     }
     const what = `${this.routeSummary(res.model, res.changedIds)} at ${feetInches(lastPt?.elevationMm ?? this.currentRouteElevation(spec))}`
     const readout = this.routeReadout(res.model, res.changedIds)
@@ -4508,6 +4780,7 @@ export class ModelSession {
     if (refused) return refused
     this.routing = null
     this.preview = null
+    this.previewChangedIds = null
     this.showRouteJoin(null)
     this.publishRouteChecks([])
     this.redraw()
@@ -4948,8 +5221,7 @@ export class ModelSession {
   dispose() {
     if (this.disposed) return
     this.disposed = true
-    this.referenceAbort?.abort()
-    this.referenceAbort = null
+    this.abortInFlightReferences()
     this.clickHandler = null
     this.container.classList.remove(CLICK_TAKEN_CLASS)
     this.closeLine()

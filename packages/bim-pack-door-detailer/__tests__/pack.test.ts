@@ -8,7 +8,7 @@ import { ALL_RULE_IDS, DOOR_DETAILER_PACK, DOOR_DETAILER_RULES, explore, MAG1_DE
 describe("the Door detailer pack", () => {
   it("declares that it needs Openings >=0.8.0 <1.0.0, and the Openings in this repo satisfies it", () => {
     expect(DOOR_DETAILER_PACK.manifest.requires).toEqual([{ id: "openings", range: ">=0.8.0 <1.0.0" }]);
-    expect(OPENINGS_VERSION).toMatch(/^0\.[89]\.\d+$/);
+    expect(OPENINGS_VERSION).toMatch(/^0\.([89]|[1-9]\d)\.\d+$/);
   });
 
   it("installs beside Openings", () => {

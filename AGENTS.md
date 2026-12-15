@@ -7,8 +7,15 @@ bedrock rule apply to agents exactly as to people.
 
 Use [Kernel Lens](.agents/skills/kernel-lens/SKILL.md) before cross-package
 design, review, bug fixes or performance changes. Report the layer decision
-and planned verification before editing. Use [Feature QC](.agents/skills/feature-qc/SKILL.md)
-before handing off a feature or opening a PR. Report any gates still open.
+and planned verification before editing. Consult the
+[MutinyBIM layer guide](.agents/skills/kernel-lens/references/mutiny-os.md).
+
+Use [Feature QC](.agents/skills/feature-qc/SKILL.md) and its
+[local runbook](.agents/skills/feature-qc/references/mutiny-bim.md)
+before handing off a feature or opening a PR. Link the actual checks in
+the [evidence template](.agents/skills/feature-qc/references/evidence.md).
+Keep earlier results distinct from checks on the current commit. Report
+any gates still open.
 
 In Codex CLI or the IDE, type `$kernel-lens` or `$feature-qc` from this
 checkout. In a browser, mention an installed skill with `@` or ask the
@@ -18,10 +25,11 @@ Keep production models and unrelated processes untouched.
 
 **Start here:** the example scripts in `packages/bim-script/examples`
 (`bim_script_reference({ example: "<name>" })` serves them). Copy the closest
-one rather than starting from nothing; each runs as one
-`bim_run_script` → check → `bim_apply_output`. Run one locally with
+example. Follow `bim_check_output` → `bim_run_script` → inspect preview →
+approved `bim_apply_output` for edits. For a quick example run use
 `npm run example -- <name>`. `packages/bim-mcp/__tests__/examples-run.test.ts`
-runs them all; keep it green when you change the kit.
+runs them all. Keep it green when you change the kit. For live proof,
+exercise the feature through the local development MCP server.
 
 ## Tools: script-first, ten at most
 
@@ -67,7 +75,7 @@ Every feature or user-facing fix pull request in MutinyBIM must ship as one cohe
 
 1. **In the Showcase project (mandatory):** Demonstrate the feature or fixed capability live on a Showcase sheet in `packages/bim-first-party/src/seed/showcase.ts` (served by `npm run demo`) so anyone reviewing the product demo on localhost sees it working immediately.
 2. **Unified with `@permitzip/bim-script`:** Expose every user-facing capability through `@permitzip/bim-script` (`kit-*.ts`, `reference.ts`, `reference-entries.ts`, runnable examples under `packages/bim-script/examples/`, and regenerated `docs/reference/` + `llms.txt` via `npm run docs`), keeping the core MCP pack at ≤ 10 tools.
-3. **Verified live via dev server + live dev MCP:** Before marking work ready, run `bim-devserver` (`BIM_DEV_MODEL=showcase`) and the local MCP server (`node packages/bim-mcp/bin/mutinybim-mcp.mjs --http --model-server ws://127.0.0.1:<port>/sync --model showcase-demo --approve auto`) in dev mode, and exercise the scripting API end-to-end through `bim_script_reference`, `bim_run_script`, `bim_apply_output`, and read/check tools so you prove the live scripting surface behaves as expected.
+3. **Verified live via dev server + live dev MCP:** Follow the [local runbook](.agents/skills/feature-qc/references/mutiny-bim.md) on disposable Showcase. Search `bim_script_reference`, check the script with `bim_check_output`, inspect the `bim_run_script` preview, then use `bim_apply_output` only with the required approval. Read back independently from a fresh client.
 
 ## Every screen uses the shared theme and components
 

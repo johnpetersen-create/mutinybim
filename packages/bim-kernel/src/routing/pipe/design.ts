@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { formatter, PROFILE_METRIC_MM, toSI } from "@permitzip/bim-units";
+import { DEFAULT_UNIT_SYSTEM, type UnitSystem } from "../../display-units";
 import type { SystemKind } from "../../parts";
 import type { PipeService } from "./specs";
 import { pipeFamilyOf } from "../../services/registry";
@@ -175,7 +177,15 @@ export function minSlopeFor(nominalIn: number, design: PipeDesign | undefined): 
   return bands[bands.length - 1]?.inPerFt ?? 0.125;
 }
 
-export function inPerFtLabel(v: number): string {
+const metricSlope = formatter("slope", PROFILE_METRIC_MM, { trimZeros: true });
+const metricSlopeStep = toSI(0.01, "%");
+
+/** Render stored inches per foot without changing the grade. Round a displayed minimum up so it remains safe to follow. */
+export function inPerFtLabel(v: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM, minimum = false): string {
+  if (units === "metric") {
+    const si = toSI(v, "in/ft");
+    return metricSlope(minimum ? Math.ceil(si / metricSlopeStep - 1e-9) * metricSlopeStep : si);
+  }
   const eighths = Math.round(v * 8 * 1000) / 1000;
   const named: Readonly<Record<string, string>> = { "1": "1/8", "2": "1/4", "4": "1/2", "8": "1", "16": "2", "0.5": "1/16", "3": "3/8" };
   return `${named[String(eighths)] ?? String(Math.round(v * 1000) / 1000)}" per ft`;

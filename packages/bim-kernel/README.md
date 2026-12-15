@@ -6,6 +6,23 @@ browser (prediction), on the authority (commit) and in workers. It must not
 import any host app's code; authorization comes from the host through the contract in
 `packages/bim-sync/AUTHORIZATION.md`.
 
+## Flat slab placement
+
+For a flat slab, `vertical` selects which part of the slab sits at the level
+elevation plus `offsetMm`. For example, take a 150 mm slab on the Roof level
+at 3,600 mm. With `offsetMm: 400`, the reference elevation is 4,000 mm in
+all three cases.
+
+| `vertical` | Top (mm) | Center (mm) | Bottom (mm) |
+| --- | ---: | ---: | ---: |
+| `"top"` | 4,000 | 3,925 | 3,850 |
+| `"center"` | 4,075 | 4,000 | 3,925 |
+| `"bottom"` | 4,150 | 4,075 | 4,000 |
+
+With `"top"`, the slab extends 150 mm down from the reference elevation.
+With `"center"`, it extends 75 mm in each direction. With `"bottom"`, it
+extends 150 mm up.
+
 ## Connected routing (duct, pipe; conduit structure only)
 
 Routing is one core for every discipline. A run is straight `run_segment`s

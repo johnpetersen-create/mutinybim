@@ -2,7 +2,8 @@
 // Batch 16: the add-on's opt-in host load. Its Showcase sheet's commands run in a pack set holding the add-on, and its
 // script entry points each have a reference entry whose worked example runs. All values are made up.
 import { runPackLint } from "@permitzip/bim-pack";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { bindModelPacks, unbindModelPacks } from "@permitzip/bim-kernel/packs";
+import { buildSheetSceneFor, scheduleV2Paper, type ModelState } from "@permitzip/bim-kernel";
 import { DOOR_SCHEDULE, OPENINGS_SCRIPT_ENTRIES, OPENINGS_SHOWCASE_DOORS, OPENINGS_SHOWCASE_SHEET, openings, openingsShowcaseCommands } from "../src";
 import { apply, emptyModel, level, openingsSet } from "./helpers/model";
 
@@ -24,10 +25,24 @@ describe("the Showcase sheet", () => {
     expect(el(m, "op-vp-door-hardware")).toMatchObject({ kind: "viewport", sheetId: "op-sheet", viewId: "op-view-door-hardware" });
   });
 
+  it("prints the model's hardware fields without an ambient add-on scope", () => {
+    bindModelPacks(m.modelId, set);
+    try {
+      const paper = scheduleV2Paper(m, DOOR_SCHEDULE.item.definition);
+      if (paper.kind !== "list") throw new Error("Expected a list schedule");
+      expect(paper.table.evaluated.headings).toEqual(expect.arrayContaining(["HARDWARE SET", "EXIT"]));
+      expect(paper.table.evaluated.rows.flat()).toContain("op-hw-stair");
+      const sheet = buildSheetSceneFor(m, "op-sheet", { projectName: "Openings" });
+      expect(JSON.stringify(sheet.primitives)).toContain("op-hw-stair");
+    } finally {
+      unbindModelPacks(m.modelId);
+    }
+  });
+
   it("adds the doors it names: three in one wall, and the plan-overlap door in its own", () => {
     const doors = Object.values(m.elements).filter((e) => e.kind === "opening") as unknown as { mark: string; hostId: string }[];
     expect(doors.map((d) => d.mark).sort()).toStrictEqual(Object.keys(OPENINGS_SHOWCASE_DOORS));
-    expect(Object.fromEntries(doors.map((d) => [d.mark, d.hostId]))).toStrictEqual({ "OP-1": "op-wall", "OP-2": "op-wall", "OP-3": "op-wall", "OP-4": "op-wall-swing" });
+    expect(Object.fromEntries(doors.map((d) => [d.mark, d.hostId]))).toStrictEqual({ "OP-1": "op-wall", "OP-2": "op-wall", "OP-3": "op-wall", "OP-4": "op-wall-swing", "OP-5": "op-wall" });
   });
 
   it("OP-4 shows the plan-overlap warning for the cabinet in its swing, and not for the one past its hinge", () => {

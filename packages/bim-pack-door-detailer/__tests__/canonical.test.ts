@@ -82,6 +82,15 @@ describe("TLC text parsers", () => {
     expect(js.parseTlcTrace(log)).toEqual([{ action: null, state: { cause: "none", exitReq: "none", power: false } }]);
   });
 
+  // #877 review: a Windows checkout with core.autocrlf gives the .cfg files CRLF; the comment then kept its \r and read
+  // as an unsupported line. .gitattributes now checks formal/ out as LF; the parser reads either anyway.
+  it("reads a config with CRLF line endings the same as with LF", () => {
+    const lf = ["\\* STATED model settings; a comment line", "SPECIFICATION Spec", "CONSTANTS", "  StrikeTime = 4 \\* ticks", "  OutsideToRex = FALSE", "INVARIANT TypeOK SecureAtRest", "PROPERTY FreeEgress", ""].join("\n");
+    const crlf = lf.replace(/\n/g, "\r\n");
+    expect(js.parseConfig(crlf)).toEqual(js.parseConfig(lf));
+    expect(js.parseConfig(crlf)).toEqual({ specification: "Spec", constants: { StrikeTime: 4, OutsideToRex: false }, invariants: ["TypeOK", "SecureAtRest"], properties: ["FreeEgress"] });
+  });
+
   it.each(ALL)("parses %s: SPECIFICATION Spec, the opening's constants, TypeOK first", (name, id, c) => {
     expect([name, c.cfg.specification, Object.keys(c.cfg.constants).sort(), c.cfg.invariants[0]]).toEqual([name, "Spec", Object.keys(OPENING_MODELS[id].design).sort(), "TypeOK"]);
     if (c.short === "design") expect(c.cfg.properties).toEqual([...OPENING_MODELS[id].designProperties]);

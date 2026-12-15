@@ -74,6 +74,27 @@ lost states held text that no gate read as a hold, so no rule's `version` moves.
 0.9.0 adds `openings.door_swing_plan_overlap`, version 1. The new rule reads furniture and casework, which no existing
 rule reads, so no existing rule's `version` moves.
 
+0.10.0 collects four Openings changes. No rule is added and no rule's `version` moves:
+- A hardware set that pairs panic or fire exit hardware with `mechanicalLock: key_tool_or_knowledge` is refused when it
+  is saved (idea 324; see the exit-hardware section under "Basis and review"). The set's fields are unchanged, and a
+  set saved before this still reads.
+- `openings.door_rating_handover` (idea 229): selected-door rating handover. It reports the saved rating annotation and
+  whether it came from the instance or its type, with the inspection method supplied by the caller or left unknown.
+  `openings.door_rating_mismatch` now says whether an unrated door was marked not rated or has no rating written
+  (wording only). Existing rating thresholds and rule severities are unchanged.
+- `openings.access_gaps` (idea 371, first step; entry point `openings.accessGaps`): the doors with a card reader
+  that none of the access levels a script names lets anyone through. It saves nothing, so every door is flagged or
+  cleared exactly as before.
+- `openings.closure_label` (idea 358; entry point `openings.closureLabel`): a door's rating label and its door
+  hardware schedule cells in one shape, whatever way it opens (hinged, rolling, sliding or other). The rating is the
+  rating rule's own reading. An operation stored as something other than text (a number or a flag) gives the closure
+  `unreadable` and an `unreadable (...)` operation cell, never `hinged`; a door with no operation is still hinged, as
+  it draws. The Showcase adds OP-5, a 45 min rolling door in the 1-hour wall. The shape lives in this
+  add-on for now; whether it belongs in the add-on contract, so another door add-on can fill it, is an open question.
+
+The read checks supplied level-to-door labels, not live access control. Give it non-personal, non-secret labels, not
+accounts, credential IDs, or schedules. The OP-101 example is linked from the `openings.access_gaps` reference topic.
+
 ## Loading it in a host (opt-in)
 
 The add-on stays a private, opt-in workspace package: no host installs it by default, and no host file names it. It
@@ -87,7 +108,10 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
    made-up doors (`OPENINGS_SHOWCASE_DOORS`: a stair exit, an electrified office door and an exterior door whose
    weathering states are lost), their hardware sets, and sheet OP-101 with the door hardware schedule. 0.9.0 adds
    OP-4 on a short wall 14 m south of the first: a base cabinet in its leaf swing raises the plan-overlap warning,
-   and a second cabinet just past its hinge stays clear. Called
+   and a second cabinet just past its hinge stays clear. 0.10.0 adds OP-5, a 45 min rolling door in the 1-hour wall:
+   the rating rule reads it like the hinged doors, and its only finding says pair hardware and leaf closing aren't
+   checked, since its operation doesn't say how many leaves it has. Sheet OP-101 also gets two notes, one on the rating
+   handover read and one on the access-gaps read. Called
    directly, `openingsShowcaseCommands({ levelId, elements })` takes `origin` and `idPrefix` to keep them clear of
    the host's own content. Batch 18: the example rating and exit tables go in once per model, under fixed ids, and
    only for a table type the model has no table of at all. A second Showcase reuses the first one's tables, and a
@@ -104,6 +128,9 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
 | `openings.records(code)` | every library record with a code, in any table |
 | `openings.ruleTiers(rules?)` | each rule's tier (life safety first), its "not checked" list and citation slot |
 | `openings.sortFindings(findings)` | findings in the safety-first order, each with its tier |
+| `openings.doorRatingHandover(model, doors)` | read-only rating handover for selected doors, with rating field provenance and supplied reading method |
+| `openings.accessGaps(model, levels)` | the doors whose security type has a card reader, and each one no access level given names |
+| `openings.closureLabel(model, doorId)` | a door's rating label and door-schedule cells, the same shape for a hinged or a rolling door; null otherwise |
 | `openings.showcaseCommands(options)` | the Showcase sheet's commands (step 2) |
 
 Each entry has a summary, a signature and a worked example; a test runs every example. All are read only.
@@ -124,6 +151,9 @@ detached values.
 | `openings.records` | `{ code }` | `[{ table, record }]` |
 | `openings.rule_tiers` | `{ rules? }` | `{ tiers, rules: [{ rule, tier, notCheckedFor, citation }] }` |
 | `openings.sort_findings` | `{ findings }` (as `checks.clashes` gives them) | `{ findings }`, sorted, each with `tier` |
+| `openings.door_rating_handover` | `{ doors: [{ elementId, readBy? }] }` (1–200 doors, one row each) | `{ doors }`, with status, annotation, rated duration where known, and reading method |
+| `openings.access_gaps` | `{ levels: [{ name, doors }] }` (door ids) | `{ readerDoors, unnamed, unclear, notes }`; `unnamed` lists the card-reader doors no level names |
+| `openings.closure_label` | `{ elementId }` | `{ elementId, closure, operation, hostId, rating, schedule }`; `label` is null, with `why`, for an element that isn't a door |
 | `openings.showcase_commands` | `{ levelId, idPrefix?, origin?, tables? }` | `{ commands }`, for `ctx.editSteps` or `ctx.edit` |
 
 ```ts
@@ -132,12 +162,22 @@ const door = ctx.read("openings.check_door", { elementId: "op-door-3" });
 ctx.report("op-door-3", door);
 ```
 
+The handover read does not infer a site inspection, issue a compliance verdict, or edit the model. Include
+`opening`, `element_type`, and `part_type` in the script's reads, or read the specific door and its type.
+Supply `readBy: "geometric"`, `"visual"`, or `"held"` only when known. Omission returns `not_recorded`.
+Blank annotation, explicit NR/zero, and held/unreadable are distinct. None is reported as a rated duration.
+
 - A bad input (a misspelt field, a value of the wrong type, a blank id) is refused in words, which fails the run with
   them.
 - A read sees only what the script's reads bring. An element outside them is absent from the model the read gets, and
   a read can't tell that from an element that doesn't exist, so `check_door` refuses an absent id naming both: add
   "opening" to `reads.kinds` (or the id to `reads.ids`), or there's no such element. `showcase_commands` does the same
   for a level (`reads.levels`).
+- `access_gaps` needs every door, since a card-reader door it can't see is exactly what it looks for: a script whose
+  reads leave out "opening" is refused. The access levels are the script's own input; nothing is saved. A door has a
+  card reader when the opening library's "Reader" column for its security type starts with "Yes"; one that starts
+  with "No" has none, and anything else (project-specific, TBD, a code the library doesn't hold) is listed as
+  `unclear`, never guessed. A door that names no security type isn't counted as a reader door.
 - `showcase_commands` keeps the once-per-model rule for the example tables, which reads the model's catalog records.
   When it can see none (the script's reads leave out "service_catalog", or the model has none), it refuses rather
   than guess. `tables: "add"` says the model has no rating or exit table, and adds both; `tables: "never"` adds none.
@@ -216,7 +256,9 @@ Each check, and what it rests on:
 
 - `openings.door_rating_mismatch` (error): the door's fire rating is below the minimum that the one rating table saved
   in this model gives for its host wall's rating. The basis is that table, whoever saved it. The finding names the
-  door, the wall and the table's record.
+  door, the wall and the table's record. An unrated door says which kind it is: marked not rated (a value such as
+  NR, 0 or "non-rated" is written, and the message quotes it) or no fire rating written at all. The first is a
+  decision someone wrote down; the second is a question nobody has answered yet.
 - `openings.rating_not_checked` (info): the rating check couldn't run, and the finding says why: no rating kind
   loaded, a missing host, a wall rating that doesn't read, no table, tables saved only for other stages, a current stage
   that can't be read while a table names stages, more than one table, no row, rows for the wall that disagree, or a
@@ -297,6 +339,12 @@ A hardware set can also record a lock that isn't electrified, as `mechanicalLock
 operation opens it from the egress side even when it's locked), `several_operations` (for example a bolt and a latch
 that aren't interconnected) or `key_tool_or_knowledge` (the egress side needs a key, a tool or special knowledge).
 Such a lock has no fail state, since a fail state belongs only to an electrified lock, and power doesn't change it.
+
+A set that contradicts itself is refused when it is saved: `panic_hardware` or `fire_exit_hardware` latching opens
+the egress side with one push, so it can't be saved with `mechanicalLock: key_tool_or_knowledge`. The refusal says to
+set the lock to `none` or `one_operation`, or to pick another latching. A set stored before this check still reads,
+and `openings.egress_lock_key` still flags the exit doors that name it. Other contradictions (a hold-open with no
+closer, an electrified lock with no power) are not checked when a set is saved yet.
 
 - `openings.egress_lock_operation` (error): flags an exit door whose lock, once locked, takes more than one operation
   to exit.

@@ -50,6 +50,19 @@ async function check() {
   }
 }
 
+// A visible editor in a different window should dismiss the open review
+// immediately. This hint carries no account data and never authorizes a read.
+document.querySelector('form[action="/logout"]')?.addEventListener("submit", () => {
+  if (typeof BroadcastChannel === "undefined") return;
+  try {
+    const channel = new BroadcastChannel("mutinybim:review-firm");
+    channel.postMessage("changed");
+    channel.close();
+  } catch {
+    // The editor also handles a signed-out response from its existing check.
+  }
+});
+
 if (nav) {
   timer = window.setInterval(check, EVERY_MS);
   document.addEventListener("visibilitychange", check);

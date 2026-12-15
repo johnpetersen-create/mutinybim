@@ -1,4 +1,4 @@
-import { DEFAULT_CUT_HEIGHT_MM, anchorOnlyReference, findLevelByName, planBackgroundTopAboveLevelMm, sameFloor, type Level, type LinkedReferenceModel, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
+import { DEFAULT_CUT_HEIGHT_MM, anchorOnlyReference, findLevelByName, planBackgroundTopAboveLevelMm, resolveViewProps, sameFloor, type BimElement, type Level, type LinkedReferenceModel, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
 
 /**
  * What to cut the linked models at for one drawing view, and how the cut is
@@ -12,6 +12,16 @@ export interface ViewBackgroundDetail {
   readonly minObjectMm?: number;
   /** The linked elements the view's dimensions follow (`linkedAnchorKeysOfView`): the answer carries their current outlines, so a print measures to where they are now. */
   readonly linkedAnchors?: readonly string[];
+  /** Sorted linked-model ids explicitly hidden (`visible: false`) in this view, so the server skips cutting them. */
+  readonly excludeReferenceIds?: readonly string[];
+}
+
+/** Optional model/project context for view-template-aware linked-model visibility in background cuts. */
+export interface BackgroundCutContext {
+  /** Model elements, so bound `view_template` locks are resolved via `resolveViewProps`. */
+  readonly elements?: Readonly<Record<string, BimElement>>;
+  /** Known linked-model ids on this project; when every one is explicitly `visible: false`, the cut is skipped (`null`). */
+  readonly projectReferenceIds?: readonly string[];
 }
 
 export type ViewBackgroundCut =
@@ -52,9 +62,47 @@ function hostLevel(levels: readonly Level[], level: string, elevationMm: number 
 }
 
 /** `levels`: the model's levels, so the cut carries the linked storeys a person chose for the view's level. `linkedAnchors`: the linked elements its dimensions follow. */
-export function backgroundCutFor(view: ViewElement, levels: readonly Level[] = [], linkedAnchors: readonly string[] = []): ViewBackgroundCut | null {
-  const cut = backgroundCutOf(view, levels);
-  return cut && linkedAnchors.length > 0 ? { ...cut, linkedAnchors } : cut;
+export function backgroundCutFor(
+  view: ViewElement,
+  levels: readonly Level[] = [],
+  linkedAnchors: readonly string[] = [],
+  context?: BackgroundCutContext,
+): ViewBackgroundCut | null {
+  const effectiveProps = context?.elements
+    ? resolveViewProps(context.elements, view).props
+    : (view.props ?? {});
+  const refDisplay = effectiveProps.references;
+  const hiddenIds: string[] = [];
+  if (refDisplay) {
+    for (const [refId, disp] of Object.entries(refDisplay)) {
+      if (disp && disp.visible === false) hiddenIds.push(refId);
+    }
+  }
+  const projectRefIds = context?.projectReferenceIds;
+  let projectRefSet: ReadonlySet<string> | null = null;
+  if (projectRefIds && projectRefIds.length > 0) {
+    if (hiddenIds.length >= projectRefIds.length) {
+      const hiddenSet = new Set(hiddenIds);
+      if (projectRefIds.every((id) => hiddenSet.has(id))) {
+        return null;
+      }
+    }
+    projectRefSet = new Set(projectRefIds);
+  }
+  const effectiveView: ViewElement =
+    effectiveProps === view.props ? view : { ...view, props: effectiveProps };
+  const cut = backgroundCutOf(effectiveView, levels);
+  if (!cut) return null;
+  const excludeReferenceIds = (
+    projectRefSet
+      ? hiddenIds.filter((id) => projectRefSet.has(id))
+      : hiddenIds
+  ).sort();
+  return {
+    ...cut,
+    ...(linkedAnchors.length > 0 ? { linkedAnchors } : {}),
+    ...(excludeReferenceIds.length > 0 ? { excludeReferenceIds } : {}),
+  };
 }
 
 function backgroundCutOf(view: ViewElement, levels: readonly Level[]): ViewBackgroundCut | null {
@@ -64,12 +112,19 @@ function backgroundCutOf(view: ViewElement, levels: readonly Level[]): ViewBackg
     const isRcp = view.viewType === "ceiling_plan";
     const defaultCutMm = isRcp ? 2743.2 : DEFAULT_CUT_HEIGHT_MM;
     const topAboveLevelMm = planBackgroundTopAboveLevelMm(view, levels);
+    const rawLowest = props.viewBottomMm !== undefined ? props.viewBottomMm - (props.viewDepthMm ?? 0) : undefined;
+    // On a ceiling plan with floor underlay enabled, below-cut floor items (doors, swings, casework) reach
+    // down to the floor datum (-10 mm) even when viewBottomMm sits above the floor (e.g. 7.5 ft).
+    const lowestAboveLevelMm =
+      isRcp && props.showFloorUnderlay && rawLowest !== undefined && rawLowest > -10
+        ? undefined
+        : rawLowest;
     return {
       kind: "plan",
       level: props.level,
       ...(props.levelElevationMm !== undefined ? { levelElevationMm: props.levelElevationMm } : {}),
       cutHeightMm: props.cutHeightMm ?? defaultCutMm,
-      ...(props.viewBottomMm !== undefined ? { lowestAboveLevelMm: props.viewBottomMm - (props.viewDepthMm ?? 0) } : {}),
+      ...(lowestAboveLevelMm !== undefined ? { lowestAboveLevelMm } : {}),
       ...(topAboveLevelMm !== undefined ? { topAboveLevelMm } : {}),
       ...(isRcp ? { lookingUp: true } : {}),
       ...(isRcp && props.showFloorUnderlay ? { underlayBelow: true } : {}),

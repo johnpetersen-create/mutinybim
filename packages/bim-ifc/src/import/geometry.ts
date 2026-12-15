@@ -191,19 +191,28 @@ export class GeometryReader {
     return placed;
   }
 
-  /** Evidence only: check that neither body frame nor profile frame needed a reading fallback. */
-  readsRectangularBody(t: StepToken | undefined): boolean {
+  /** Direct items of a single Body representation, in the order readShape visits them. */
+  bodyItems(t: StepToken | undefined): readonly StepToken[] {
     const shape = this.entity(t);
-    if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || shape.args[2]?.kind !== "list") return false;
+    if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || shape.args[2]?.kind !== "list") return [];
     const bodies = shape.args[2].items.map((rep) => this.entity(rep)).filter((rep) => {
       const label = rep?.args[1];
       return label?.kind === "string" && label.value.toLowerCase() === "body";
     });
     const [rep] = bodies;
-    if (bodies.length !== 1 || rep?.type !== "IFCSHAPEREPRESENTATION") return false;
+    if (bodies.length !== 1 || rep?.type !== "IFCSHAPEREPRESENTATION") return [];
     const items = rep.args[3];
-    if (items?.kind !== "list" || items.items.length !== 1) return false;
-    const solid = this.entity(items.items[0]);
+    return items?.kind === "list" ? items.items : [];
+  }
+
+  /** Evidence only: check that neither body frame nor profile frame needed a reading fallback. */
+  readsRectangularBody(t: StepToken | undefined): boolean {
+    const items = this.bodyItems(t);
+    return items.length === 1 && this.readsRectangularSolid(items[0]);
+  }
+
+  readsRectangularSolid(t: StepToken | undefined): boolean {
+    const solid = this.entity(t);
     if (solid?.type !== "IFCEXTRUDEDAREASOLID" || solid.args.length !== 4) return false;
     if (solid.args[1]?.kind !== "null" && !this.readsAxisPlacement(solid.args[1], 3)) return false;
     if (!this.readsDirection(solid.args[2], 3) || !this.positive(solid.args[3])) return false;

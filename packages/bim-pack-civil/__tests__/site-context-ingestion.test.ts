@@ -17,6 +17,7 @@ import {
 import {
   ingestDemGridToGradingSurface,
   ingestSiteContextBundle,
+  previewSiteContextBundle,
 } from "../src/site-context-dem";
 
 function squareRingWgs84(
@@ -336,7 +337,38 @@ describe("site-context geodetic transforms and civil TIN ingestion", () => {
     expect(ingestDemGridToGradingSurface(degenerate, origin)).toBeNull();
   });
 
-  it("runs generateSyntheticSiteContextBundle + ingestSiteContextBundle end-to-end", () => {
+  it.each([
+    { previewOnly: true },
+    { previewOnly: "false" as unknown as boolean },
+    { provider: 42 as unknown as string },
+    { provider: "local-synthetic" },
+    { provider: "osm-overpass+local-synthetic", previewOnly: false },
+  ])("refuses preview provenance %j before projecting any layers", (provenance) => {
+    const bundle = {
+      ...provenance,
+      get demGrid(): DemElevationGrid {
+        throw new Error("Unexpected DEM read");
+      },
+    };
+    expect(() => ingestSiteContextBundle(bundle, rotatedOrigin)).toThrow(/preview-only/i);
+  });
+
+  it.each([{}, { provider: "open-elevation+esri-world-imagery", previewOnly: false }])(
+    "keeps import-ready geometry for live and unmarked DEMs %j",
+    (provenance) => {
+      const boundsWgs84 = siteBoundingBoxWgs84(rotatedOrigin, 100);
+      const ingested = ingestSiteContextBundle({
+        ...provenance,
+        imagery: { uri: "https://example.org/orthophoto.png", boundsWgs84 },
+        demGrid: { boundsWgs84, cols: 2, rows: 2, elevationsM: [15, 16, 17, 18] },
+      }, rotatedOrigin);
+      expect(ingested.terrainSurface?.role).toBe("existing");
+      expect(ingested.terrainFaceCount).toBe(2);
+      expect(ingested.visualContextPatch.imageryDrape?.uri).toBe("https://example.org/orthophoto.png");
+    },
+  );
+
+  it("previews synthetic geometry without producing import-ready fields", () => {
     const origin: SiteGeoOrigin = {
       latitudeDeg: 38.8977,
       longitudeDeg: -77.0365,
@@ -345,12 +377,14 @@ describe("site-context geodetic transforms and civil TIN ingestion", () => {
 
     const bundle: SiteContextProviderBundle = generateSyntheticSiteContextBundle(origin, 120);
     expect(bundle.provider).toBe("local-synthetic");
+    expect(bundle.previewOnly).toBe(true);
     expect(bundle.attribution).toBeTruthy();
     expect(bundle.buildingsGeoJson).toBeDefined();
     expect(bundle.demGrid).toBeDefined();
     expect(bundle.imagery).toBeDefined();
 
-    const ingested = ingestSiteContextBundle(bundle, origin, {
+    expect(() => ingestSiteContextBundle(bundle, origin)).toThrow(/preview-only/i);
+    const preview = previewSiteContextBundle(bundle, origin, {
       massing: {
         excludeRadiusMm: 10_000,
         defaultMaterialId: "mat-context-mass",
@@ -361,28 +395,34 @@ describe("site-context geodetic transforms and civil TIN ingestion", () => {
       },
     });
 
-    expect(ingested.buildingCount).toBe(8);
-    expect(ingested.visualContextPatch.surroundingMassing).toHaveLength(8);
-    for (const mass of ingested.visualContextPatch.surroundingMassing!) {
+    expect(preview.previewOnly).toBe(true);
+    expect(preview.provider).toBe(bundle.provider);
+    expect(preview.attribution).toBe(bundle.attribution);
+    expect(preview).not.toHaveProperty("visualContextPatch");
+    expect(preview).not.toHaveProperty("terrainSurface");
+    expect(preview.buildingCount).toBe(8);
+    expect(preview.massing).toHaveLength(8);
+    for (const mass of preview.massing!) {
       expect(mass.outline).toHaveLength(4);
       expect(mass.heightMm).toBeGreaterThan(0);
       expect(mass.materialId).toBe("mat-context-mass");
     }
 
-    expect(ingested.visualContextPatch.imageryDrape).toBeDefined();
-    expect(ingested.visualContextPatch.imageryDrape!.uri.startsWith("data:image/png;base64,")).toBe(true);
-    expect(ingested.visualContextPatch.imageryDrape!.boundsMm.maxX).toBeGreaterThan(
-      ingested.visualContextPatch.imageryDrape!.boundsMm.minX,
+    expect(preview.imagery).toBeDefined();
+    expect(preview.imagery!.uri.startsWith("data:image/png;base64,")).toBe(true);
+    expect(preview.imagery!.boundsMm.maxX).toBeGreaterThan(
+      preview.imagery!.boundsMm.minX,
     );
-    expect(ingested.visualContextPatch.imageryDrape!.boundsMm.maxY).toBeGreaterThan(
-      ingested.visualContextPatch.imageryDrape!.boundsMm.minY,
+    expect(preview.imagery!.boundsMm.maxY).toBeGreaterThan(
+      preview.imagery!.boundsMm.minY,
     );
 
-    expect(ingested.terrainSurface).not.toBeNull();
-    expect(ingested.terrainSurface!.id).toBe("ctx-ground");
-    expect(ingested.terrainSurface!.points).toHaveLength(64);
-    expect(ingested.terrainFaceCount).toBe(ingested.terrainSurface!.faces.length);
-    expect(ingested.terrainFaceCount).toBeGreaterThan(0);
+    expect(preview.terrainMesh).not.toBeNull();
+    expect(preview.terrainMesh).not.toHaveProperty("role");
+    expect(preview.terrainMesh).not.toHaveProperty("id");
+    expect(preview.terrainMesh!.points).toHaveLength(64);
+    expect(preview.terrainFaceCount).toBe(preview.terrainMesh!.faces.length);
+    expect(preview.terrainFaceCount).toBeGreaterThan(0);
 
     // Partial layer selection (imagery only)
     const imageryOnly = generateSyntheticSiteContextBundle(origin, 120, {
@@ -390,11 +430,12 @@ describe("site-context geodetic transforms and civil TIN ingestion", () => {
       includeTerrain: false,
       includeImagery: true,
     });
-    const ingestedImageryOnly = ingestSiteContextBundle(imageryOnly, origin);
-    expect(ingestedImageryOnly.buildingCount).toBe(0);
-    expect(ingestedImageryOnly.terrainSurface).toBeNull();
-    expect(ingestedImageryOnly.terrainFaceCount).toBe(0);
-    expect(ingestedImageryOnly.visualContextPatch.surroundingMassing).toBeUndefined();
-    expect(ingestedImageryOnly.visualContextPatch.imageryDrape).toBeDefined();
+    expect(() => ingestSiteContextBundle(imageryOnly, origin)).toThrow(/preview-only/i);
+    const imageryPreview = previewSiteContextBundle(imageryOnly, origin);
+    expect(imageryPreview.buildingCount).toBe(0);
+    expect(imageryPreview.terrainMesh).toBeNull();
+    expect(imageryPreview.terrainFaceCount).toBe(0);
+    expect(imageryPreview.massing).toBeUndefined();
+    expect(imageryPreview.imagery).toBeDefined();
   });
 });

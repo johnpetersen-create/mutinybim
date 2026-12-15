@@ -1216,7 +1216,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       // The host's base is measured from the host's level; the opening is placed in its own level's frame, which
       // can be another storey (a door on Level 2 in a wall standing on Level 1). Move the base into that frame.
       const frameZ = (levelId: string | null): number => (levelId ? (levelElevations.get(levelId) ?? 0) : 0);
-      const hostBase = hostEl ? wallBaseAtMm(hostEl, el.offset) + frameZ(placementLevelOf(hostEl)) - frameZ(placementLevelOf(el)) : 0;
+      const wallBase = hostEl ? wallBaseAtMm(hostEl, el.offset) : 0;
+      const hostBase = hostEl ? wallBase + frameZ(placementLevelOf(hostEl)) - frameZ(placementLevelOf(el)) : 0;
       const angle = line ? (Math.atan2(line.end.y - line.start.y, line.end.x - line.start.x) * 180) / Math.PI : 0;
       const depth = line?.widthMm ?? 0;
       const placement = geo.placement(frame, geo.turned({ x: el.position.x, y: el.position.y, z: hostBase + sill }, angle));
@@ -1230,7 +1231,18 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const mark = el.mark.trim() || null;
       const kindWords = el.openingType.replace(/[_\s]+/g, " ").trim();
       const openingName = mark ?? (cls.entity === PROXY && kindWords ? kindWords.charAt(0).toUpperCase() + kindWords.slice(1) : null);
-      const body = el.width > 0 && el.height > 0 && depth > 0 ? geo.box({ x: -el.width / 2, y: -depth / 2, z: 0 }, { x: el.width / 2, y: depth / 2, z: el.height }) : null;
+      let body: StepRef | null = null;
+      if (el.width > 0 && el.height > 0 && depth > 0) {
+        if (el.openingType === "door" && elementTypeValue(els, el, "architecture.glazed_leaf") === true) {
+          const operation = elementTypeValue(els, el, "architecture.door_operation");
+          // Blank operations fall back to the handing or default swing in Architecture.
+          if (typeof operation !== "string" || !operation.trim() || /^SINGLE_SWING_(LEFT|RIGHT)$/i.test(operation.trim())) {
+            const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
+            if (parts) body = geo.glazedOpening(parts, { ...el.position, z: wallBase + sill }, angle);
+          }
+        }
+        body ??= geo.box({ x: -el.width / 2, y: -depth / 2, z: 0 }, { x: el.width / 2, y: depth / 2, z: el.height });
+      }
       const resolveIfcDoorOp = (): Readonly<Record<string, StepValue>> => {
         const stated = statedEnum("OperationType", elementTypeValue(els, el, "architecture.door_operation"));
         if (stated) return stated;
@@ -1824,7 +1836,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       warn(`${el.id}: the run it branches from is not in the file, so the file does not say where on that run it sits`);
       continue;
     }
-    const where = hostedPoints(trunk, el.host.s, el.host.side, el.host.dir, el.host.face, el.host.t);
+    const where = hostedPoints(trunk, el.host.s, el.host.side, el.host.dir, el.host.face, el.host.t, undefined, el.host);
     push(branchesOn, trunk.id, { fitting: el, at: where.onAxis, outward: where.outward });
     // In the fitting's own coordinates when it is on the trunk's level; otherwise at the fitting's point.
     trunkOf.set(el.id, { trunkId: trunk.id, at: el.levelId === trunk.levelId ? where.onAxis : el.position, outward: where.outward, along: { x: trunk.end.x - trunk.start.x, y: trunk.end.y - trunk.start.y, z: trunk.end.z - trunk.start.z } });

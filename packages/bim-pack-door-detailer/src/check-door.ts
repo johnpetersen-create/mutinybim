@@ -51,6 +51,21 @@ const OPENING_FIELDS: Readonly<Record<OpeningId, readonly OptionalField[]>> = {
   "MAG-1": ["fireRelayCuts", "pushButtonCuts", "sensorRelayMode", "strikeTimeTicks", "sensorHoldTicks", "pushButtonHoldTicks"],
 };
 
+/**
+ * The door operations each opening models. Every model is one swinging leaf that closes against a stop and is held
+ * there by a strike, a mortise or an electromagnetic lock. A sliding, folding or double-acting leaf has no such stop,
+ * so it is not checked (#877 review). A door with no operation draws as a single swing (Openings' convention) and is
+ * read as one. SWING_FIXED_* is a swinging leaf beside a fixed panel.
+ */
+const SWING_LEAF: ReadonlySet<string> = new Set(["SINGLE_SWING_LEFT", "SINGLE_SWING_RIGHT", "SWING_FIXED_LEFT", "SWING_FIXED_RIGHT"]);
+const OPENING_OPERATIONS: Readonly<Record<OpeningId, ReadonlySet<string>>> = {
+  "STR-1": SWING_LEAF,
+  "MOR-1": SWING_LEAF,
+  "STA-1": SWING_LEAF,
+  "CLS-1": SWING_LEAF,
+  "MAG-1": SWING_LEAF,
+};
+
 const timersOf = (d: DetailingEntry) => ({
   StrikeTime: d.strikeTimeTicks ?? DEFAULT_TIMERS.strikeTimeTicks,
   EntryWindow: d.entryWindowTicks ?? DEFAULT_TIMERS.entryWindowTicks,
@@ -68,9 +83,12 @@ export function str1ConstantsFor(set: HardwareSetEntry, detailing: DetailingEntr
   if (set.mechanicalLock === "several_operations" || set.mechanicalLock === "key_tool_or_knowledge") return "STR-1 assumes a free inside lever; the set's lock isn't";
   const sepStr = separateRestraint(set);
   if (sepStr !== undefined) return `STR-1 doesn't model the set's separately released restraint "${sepStr}"`;
+  // STR-1 drives its strike energize-to-release and the detailing has no field for the relay output's mode, so a set
+  // specified fail-safe is a choice the model can't follow, not a fail-safe strike on fail-secure wiring (#877 review).
+  if (set.electrifiedLock !== "fail_secure") return "STR-1 models a fail-secure strike; the set's lock is fail-safe";
   return {
     ...timersOf(detailing),
-    StrikeFailSecure: set.electrifiedLock === "fail_secure",
+    StrikeFailSecure: true,
     WrongRexInput: detailing.exitSwitchInput === "other_input",
     OutsideToRex: detailing.outsidePlate === "exit_request_input",
     ElectrifiedInside: set.egressSide === "held_when_locked",
@@ -230,9 +248,9 @@ export function checkDoor(elements: Elements, el: BimElement): DoorCheck {
   // A stored operation that isn't text is unreadable, not the absent operation's single swing.
   const op = elementTypeValue(elements, door, OPERATION_KEY);
   if (op !== undefined && op !== null && typeof op !== "string") return { s: "not_checked", setId: set.id, reason: "the door's stored operation can't be read" };
-  const leaves = doorOperation(elements, door).leaves;
-  if (leaves === "pair") return { s: "not_checked", setId: set.id, reason: `the door is a pair; ${id} models one leaf` };
-  if (leaves === "not_checked") return { s: "not_checked", setId: set.id, reason: `the door's operation isn't one ${id} models` };
+  const operation = doorOperation(elements, door);
+  if (operation.leaves === "pair") return { s: "not_checked", setId: set.id, reason: `the door is a pair; ${id} models one leaf` };
+  if (operation.leaves !== "single" || (operation.op !== null && !OPENING_OPERATIONS[id].has(operation.op))) return { s: "not_checked", setId: set.id, reason: `the door's operation isn't one ${id} models` };
   const read = constantsFor(set.entry, detailing);
   if (typeof read === "string") return { s: "not_checked", setId: set.id, reason: read };
   try {

@@ -5,6 +5,8 @@
  *
  * The sheet shows three made-up doors in one 1-hour wall: a stair exit, an electrified office door and an exterior
  * door, each wired to the opening library and to a door hardware set, with the door hardware schedule on the sheet.
+ * The office door is marked NR and the exterior door has no fire rating written, so their rating findings show the
+ * two kinds of unrated door apart (idea 229).
  * Every table value is made up and is not compliance guidance. Batch 18: the example tables go into a model once, and
  * never beside a table the model already has (see `ShowcaseOptions.tables`). 0.9.0: a fourth door, on a short wall
  * of its own 14 m south (clear of the Showcase site), shows the plan-overlap warning: a base cabinet in its leaf swing,
@@ -42,9 +44,10 @@ export const OPENINGS_SHOWCASE_SHEET = { number: "OP-101", name: "OPENINGS (OPT-
 /** The doors on the sheet, by mark: what each shows. */
 export const OPENINGS_SHOWCASE_DOORS = {
   "OP-1": "a 60 min stair exit door from the opening library, with a panic set: its holds and reviews",
-  "OP-2": "an electrified acoustic office door with a reader: the electrified and product reviews",
-  "OP-3": "an exterior hollow-metal door whose weathering set's states are lost in the workbook: the not-checked finding",
+  "OP-2": "an electrified acoustic office door with a reader, marked NR: the electrified and product reviews, and a rating finding that says it was marked not rated",
+  "OP-3": "an exterior hollow-metal door whose weathering set's states are lost in the workbook: the not-checked finding, and a rating finding that says no rating is written",
   "OP-4": "a door whose leaf swing overlaps a base cabinet in plan (height not checked); a cabinet just past its hinge stays clear",
+  "OP-5": "a 45 min rolling door in the same 1-hour wall: read by the same rating rule and schedule as the hinged doors (0.10.0)",
 } as const;
 
 const EXAMPLE = { source: "Example values only; not compliance guidance" } as const;
@@ -149,6 +152,7 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
       ...lib({ ...NO, doorType: "DT-HM-FR-60-SYS", frameType: "FT-HM-FR-60-SYS", hardwareSet: "HW-AC-STC46-98-9975-PANIC", securityType: "SEC-NONE", fire: "YES", fireRating: "60 min", egress: "YES" }),
     }),
     door(2, 4500, {
+      "arch.fire_rating": "NR",
       "openings.hardware_set": set("office"),
       ...lib({ ...NO, doorType: "DT-HM-AC-STC46-1.6MM", frameType: "FT-HM-AC-STC46-1.6MM", hardwareSet: "HW-AC-STC46-L9492-EPT", securityType: "SEC-EM-READER", electrified: "YES", securityDevices: "YES" }),
     }),
@@ -162,8 +166,24 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
     door(4, 1500, { "openings.hardware_set": set("exterior") }, swingWall),
     cabinet("in-swing", x + 1300, y - 13500),
     cabinet("clear", x + 2260, y - 13500),
+    // 0.10.0 (#358): a rolling door in the same rated wall, with no library fields: the rating rule reads it like the others.
+    door(5, 3000, { "architecture.door_operation": "ROLLINGUP", "arch.fire_rating": "45 min", "openings.hardware_set": set("exterior") }),
     { type: "create_view", viewId: `${p}-view-door-hardware`, name: `Door Hardware Schedule (Openings)${own}`, viewType: "schedule", props: { discipline: "architecture", scheduleV2: structuredClone(DOOR_SCHEDULE.item.definition) } },
     { type: "create_sheet", sheetId: `${p}-sheet`, number: `${OPENINGS_SHOWCASE_SHEET.number}${own}`, name: `${OPENINGS_SHOWCASE_SHEET.name}${own}`, discipline: "architecture", group: "Openings (add-on)", sortOrder: 901 },
     { type: "place_viewport", viewportId: `${p}-vp-door-hardware`, sheetId: `${p}-sheet`, viewId: `${p}-view-door-hardware`, center: { x: 420, y: 300 } },
+    { type: "create_text_note", itemId: `${p}-rating-handover-note`, ownerId: `${p}-sheet`, at: { x: 24, y: 24 }, width: 270, textSize: 4,
+      paragraphs: [
+        { runs: [{ text: "RATING HANDOVER — SYNTHETIC EXAMPLE", bold: true }] },
+        { runs: [{ text: "OP-2 is marked NR (explicit). OP-3 has no rating annotation. Neither is a rated duration." }] },
+        { runs: [{ text: "The rating handover read reports the annotation source. The reviewer supplies the reading method, if known." }] },
+      ] },
+    {
+      type: "create_text_note", itemId: `${p}-access-gaps-note`, ownerId: `${p}-sheet`, at: { x: 24, y: 72 }, width: 270, textSize: 4,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE EXERCISE: CARD READER REVIEW", bold: true }] },
+        { runs: [{ text: "Without a supplied access level, OP-2 is flagged. Try the openings.access_gaps example to compare the result when a made-up level names it." }] },
+        { runs: [{ text: "A review only. No account, credential or access rule is changed." }] },
+      ],
+    },
   ];
 }

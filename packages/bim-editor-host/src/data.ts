@@ -430,7 +430,8 @@ export type EditorSiteContextLayer = 'buildings' | 'terrain' | 'imagery'
 export interface EditorSiteContextPort {
   /**
    * Fetch georeferenced site context centered on `(latitudeDeg, longitudeDeg)`
-   * within `radiusM`. Body: `{ buildingsGeoJson?, demGrid?, imagery?, attribution?, provider? }`.
+   * within `radiusM`. Body: `{ buildingsGeoJson?, demGrid?, imagery?, attribution?, provider?, previewOnly? }`.
+   * Set previewOnly when any layer is simulated, including partial fallbacks.
    */
   fetchContext(
     input: {

@@ -143,7 +143,7 @@ export interface CNode {
   readonly children: readonly CNode[];
   /** Source text of a literal, printed as written. */
   readonly literal?: string;
-  /** Present on literals whose unit serves several kinds: the same literal tied to one kind (°F as degF or delta_degF). */
+  /** Tie an ambiguous expression to one kind (°F as degF or delta_degF). */
   readonly rebind?: (kind: Kind) => CNode | null;
   readonly display:
     | { readonly as: "leaf" }
@@ -355,6 +355,15 @@ function readColumn(inputs: ColumnarInputs, path: string, want: FormulaType, n: 
 }
 
 function compileUnary(node: Extract<Node, { k: "unary" }>, scope: Scope, src: string): CNode | null {
+  if (node.op === "-") {
+    let operand = node.arg;
+    let sign = -1;
+    while (operand.k === "unary" && operand.op === "-") {
+      sign = -sign;
+      operand = operand.arg;
+    }
+    if (operand.k === "num") return compileNumber({ ...operand, value: sign * operand.value, span: node.span }, scope, src);
+  }
   const arg = compileNode(node.arg, scope, src);
   if (!arg) return null;
   if (node.op === "not") {
@@ -371,12 +380,13 @@ function compileUnary(node: Extract<Node, { k: "unary" }>, scope: Scope, src: st
   }
   if (arg.type.t !== "q") return report(scope, "type_mismatch", `Only numbers can be negated, not ${describeType(arg.type)}`, node.span);
   if (isAffine(arg.type)) return report(scope, "unit_mismatch", `Negate a temperature difference, not ${describeType(arg.type)}`, node.span);
-  return negate(node, arg);
+  return negate(node, preferDelta(arg));
 }
 
 function negate(node: Node, arg: CNode): CNode {
   const rebind = arg.rebind;
   const out = traced({ node, type: arg.type, children: [arg], display: { as: "unary", op: "-" }, ...(rebind ? { rebind: (kind: Kind) => {
+    if (AFFINE_DELTA.has(kind)) return null;
     const a = rebind(kind);
     return a ? negate(node, a) : null;
   } } : {}) }, (ctx) => {
@@ -775,7 +785,7 @@ function compileRounding(node: Extract<Node, { k: "call" }>, scope: Scope, args:
   const x = args[0] as CNode;
   if (x.type.t !== "q") return report(scope, "type_mismatch", `${name}() needs a number, not ${describeType(x.type)}`, node.span);
   const xt = x.type;
-  const mode = name === "round" ? roundHalfAway : name === "ceil" ? Math.ceil : Math.floor;
+  const mode = name === "round" ? roundHalfAway : name === "ceil" ? (v: number) => Math.ceil(snap(v)) : (v: number) => Math.floor(snap(v));
   if (args.length === 1) {
     if (!isScalar(xt)) return report(scope, "unit_mismatch", `Rounding ${describeType(xt)} needs a step, like ${name}({length}, 1 in)`, node.span);
     return traced({ ...base, type: xt }, (ctx) => roundToStep(x.run(ctx) as Float64Array, null, mode, ctx.n));
@@ -785,6 +795,30 @@ function compileRounding(node: Extract<Node, { k: "call" }>, scope: Scope, args:
   const st = step.type;
   if (isScalar(xt) && isScalar(st)) {
     return traced({ ...base, type: xt }, (ctx) => roundToDecimals(x.run(ctx) as Float64Array, step.run(ctx) as Float64Array, mode, ctx.n));
+  }
+  // A rounded degree literal can still be an absolute value or a difference.
+  const absoluteKind = xt.kind ?? (xt.candidates?.includes(TEMPERATURE) ? TEMPERATURE : null);
+  const deltaKind = absoluteKind !== null ? AFFINE_DELTA.get(absoluteKind) : undefined;
+  if (absoluteKind !== null && deltaKind !== undefined) {
+    const preferred = preferDelta(step);
+    const pt = preferred.type as QType;
+    const su = unify(fixed(deltaKind, defaultUnitOf(deltaKind)), pt, "same");
+    // A composite step (for example an if with two degree literals) can
+    // unify as a difference but still evaluate its unresolved branches in kelvin.
+    if (!su.ok || pt.plain || (pt.candidates?.includes(absoluteKind) && pt.kind !== deltaKind)) {
+      return report(scope, "unit_mismatch", `Round ${describeType(xt)} to a temperature difference step, like ${name}({temp}, 1 °F)`, (node.args[1] as Node).span);
+    }
+    const stepNode = bind(preferred, su.right);
+    const stepUnit = (stepNode.type as QType).unit;
+    const scaleUnit = (stepUnit !== null ? unitForKind(unitSymbol(stepUnit), absoluteKind) : null) ?? xt.unit ?? defaultUnitOf(absoluteKind);
+    const zeroSI = toSI(0, scaleUnit);
+    const make = (kind: Kind | null): CNode => {
+      const value = bind(x, kind);
+      const origin = kind === deltaKind ? 0 : zeroSI;
+      return traced({ ...base, type: value.type, children: [value, stepNode], ...(kind === null ? { rebind: make } : {}) }, (ctx) =>
+        roundToStep(value.run(ctx) as Float64Array, stepNode.run(ctx) as Float64Array, mode, ctx.n, origin));
+    };
+    return make(xt.kind);
   }
   const u = unify(xt, st, "same");
   if (!u.ok || st.plain) {
@@ -801,15 +835,31 @@ function snap(q: number): number {
 }
 
 function roundHalfAway(v: number): number {
-  return v < 0 ? -Math.floor(-v + 0.5) : Math.floor(v + 0.5);
+  // Converting to SI and dividing by the step can put a tie a few ulps
+  // below half (6 in / 1 ft). Bound the tolerance for large step counts.
+  const magnitude = Math.abs(v);
+  const whole = Math.floor(magnitude);
+  const tolerance = Math.min(1e-9, 2 * Number.EPSILON * magnitude);
+  return Math.sign(v) * (magnitude - whole >= 0.5 - tolerance ? whole + 1 : whole);
 }
 
-function roundToStep(x: Float64Array, step: Float64Array | null, mode: (v: number) => number, n: number): Float64Array {
+function roundToStep(x: Float64Array, step: Float64Array | null, mode: (v: number) => number, n: number, zeroSI = 0): Float64Array {
   const out = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const s = step ? (step[i] as number) : 1;
-    const v = x[i] as number;
-    out[i] = s > 0 && Number.isFinite(s) ? mode(snap(v / s)) * s : NaN;
+    const v = (x[i] as number) - zeroSI;
+    if (!(s > 0 && Number.isFinite(s))) {
+      out[i] = NaN;
+      continue;
+    }
+    let q = v / s;
+    // Subtracting the scale offset can put an exact half step just below the tie.
+    if (mode === roundHalfAway && zeroSI !== 0) {
+      const half = Math.floor(q) + 0.5;
+      const tolerance = 4 * Number.EPSILON * (Math.abs(v) + zeroSI) / s;
+      if (Math.abs(q - half) <= tolerance) q = half;
+    }
+    out[i] = mode(q) * s + zeroSI;
   }
   return out;
 }
@@ -823,7 +873,7 @@ function roundToDecimals(x: Float64Array, digits: Float64Array, mode: (v: number
       continue;
     }
     const f = Math.pow(10, Math.round(d));
-    out[i] = mode(snap((x[i] as number) * f)) / f;
+    out[i] = mode((x[i] as number) * f) / f;
   }
   return out;
 }

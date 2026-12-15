@@ -2,12 +2,20 @@
 import "@testing-library/jest-dom";
 import { render, screen } from "@testing-library/react";
 import { MutinyThemeProvider } from "@permitzip/bim-ui";
-import type { UnitCode } from "@permitzip/bim-units";
+import { qty, type UnitCode } from "@permitzip/bim-units";
 import { createScheduleUnits } from "../src/units";
 import { ScheduleGrid } from "../src/ScheduleGrid";
 import type { RowSet, ScheduleConnection, ScheduleEvent } from "../src/contracts";
 
 describe("ScheduleGrid and ScheduleUnits resilience", () => {
+  it("can edit or fill down a length cell from its grouped display text", () => {
+    const units = createScheduleUnits();
+    const si = qty("length", 1250.5, "ft");
+    const text = units.format("length", si);
+    expect(text).toBe(`1,250'-6"`);
+    expect(units.parse(text, "length")).toEqual({ ok: true, si: expect.closeTo(si, 9) });
+  });
+
   it("createScheduleUnits falls back to profile unit instead of throwing UnitError on mismatched column unit", () => {
     const units = createScheduleUnits();
     expect(() => units.heading("pressure", { unit: "W" as unknown as UnitCode })).not.toThrow();

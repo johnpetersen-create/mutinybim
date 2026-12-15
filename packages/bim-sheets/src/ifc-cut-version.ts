@@ -9,7 +9,7 @@
  * move together. Kept apart from ./ifc-plan so a cache can read it without
  * loading web-ifc.
  */
-export const IFC_CUT_VERSION = 3;
+export const IFC_CUT_VERSION = 5;
 
 /** The IFC reader the cut runs on; part of the cache key too. Checked against the installed package by the same test. */
 export const IFC_READER = "web-ifc@0.0.81";

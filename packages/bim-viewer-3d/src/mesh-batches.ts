@@ -9,6 +9,8 @@ import type { RenderGroup, Solid } from "./native-geometry";
 
 export interface MeshBatch {
   readonly key: string;
+  /** Source ranges let the crop box section only the walls it intersects. */
+  readonly solids: readonly Solid[];
   readonly group: RenderGroup;
   readonly materialId?: string;
   /** World scene metres (no offset to apply). */
@@ -81,7 +83,7 @@ export function batchMeshSolids(solids: readonly Solid[], keyOf: (s: Solid) => s
       v += p.length / 3;
       t += idx.length / 3;
     }
-    batches.push({ key, group: first.group, ...(first.materialId ? { materialId: first.materialId } : {}), positions, indices, owners, triangleOwner });
+    batches.push({ key, solids: list, group: first.group, ...(first.materialId ? { materialId: first.materialId } : {}), positions, indices, owners, triangleOwner });
   }
   return { batches, rest };
 }

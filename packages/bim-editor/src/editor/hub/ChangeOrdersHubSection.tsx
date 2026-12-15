@@ -18,17 +18,41 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react'
-import type { ModelState } from '@permitzip/bim-kernel'
+import type { ModelState, QuantityDelta } from '@permitzip/bim-kernel'
 import type { EditorChangeOrdersPort } from '@permitzip/bim-editor-host'
 import type { ProjectHubSection } from '../views-sheets/types'
+import { PriceDeltaWith } from '../change-orders/PriceDeltaWith'
 
+/**
+ * One quantity line of a change order. A shared record carries quantities and
+ * scope only, never a rate: each reader prices it with their own book.
+ */
 export interface HubQuantityDeltaRow {
   readonly csiCode: string
   readonly description: string
+  /** The change, in `unit` (negative: less). */
   readonly deltaQty: number
+  /** bim-units code ("ft", "ea", "h"). */
   readonly unit: string
-  readonly ownerUnitRate?: number
-  readonly gcUnitRate?: number
+  /** The classification system `csiCode` belongs to ("firm:csi_2018"); without it the line can't meet a rate. */
+  readonly system?: string
+  /** The `qto.*` measure the quantity is ("qto.length"); without it the line can't meet a rate. */
+  readonly measure?: string
+}
+
+function signed(n: number): string {
+  return n > 0 ? `+${n}` : String(n)
+}
+
+/** The rows as kernel quantity deltas, so `PriceDeltaWith` prices them; a row missing its system or measure is listed as unpriced. */
+export function hubRowsAsQuantityDeltas(rows: readonly HubQuantityDeltaRow[]): QuantityDelta[] {
+  return rows.map((r) => ({
+    group: r.system ? `code:${r.system}:${r.csiCode}` : `uncoded:${r.csiCode}`,
+    measure: r.measure ?? 'unmeasured',
+    unit: r.unit,
+    delta: r.deltaQty,
+    label: `${signed(r.deltaQty)} ${r.unit} of ${r.csiCode} (${r.description})`,
+  }))
 }
 
 export interface HubChangeOrderRow {
@@ -63,12 +87,6 @@ interface ChangeOrderEventRow {
 }
 
 type ActingRole = 'owner' | 'gc' | 'eor'
-type CostBookKey = 'owner_estimate' | 'gc_bid_book'
-
-function fmtUsd(amount: number): string {
-  return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
-}
-
 function stepIndexFor(status: string): number {
   if (status === 'draft') return 0
   if (status === 'sent') return 1
@@ -96,7 +114,6 @@ export function ChangeOrdersHubSection({
 }) {
   const [trackFilter, setTrackFilter] = useState<'all' | 'construction_co' | 'design_asr'>('all')
   const [actingRole, setActingRole] = useState<ActingRole>('owner')
-  const [costBook, setCostBook] = useState<CostBookKey>('owner_estimate')
   const [selectedId, setSelectedId] = useState<string | null>(orders[0]?.id ?? null)
   const [events, setEvents] = useState<readonly ChangeOrderEventRow[]>([])
   const [actionNote, setActionNote] = useState('')
@@ -212,13 +229,7 @@ export function ChangeOrdersHubSection({
     })
   }, [model, selected])
 
-  const privateTotal = useMemo(() => {
-    const rows = selected?.quantityDeltas ?? []
-    return rows.reduce((sum, r) => {
-      const rate = costBook === 'gc_bid_book' ? (r.gcUnitRate ?? r.ownerUnitRate ?? 0) : (r.ownerUnitRate ?? r.gcUnitRate ?? 0)
-      return sum + r.deltaQty * rate
-    }, 0)
-  }, [selected, costBook])
+  const quantityDeltas = useMemo(() => hubRowsAsQuantityDeltas(selected?.quantityDeltas ?? []), [selected])
 
   const activeStep = selected ? stepIndexFor(selected.status) : 0
   const isDesignAsr = (selected?.contractTrack ?? 'construction_co') === 'design_asr'
@@ -471,74 +482,46 @@ export function ChangeOrdersHubSection({
               )}
 
               {/* Quantity Deltas + Private In-Browser Cost Book Pricing */}
-              <div className="flex flex-col gap-2.5 rounded-md border bg-muted/20 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-xs font-semibold">
-                      <DollarSign className="size-3.5 text-primary" aria-hidden />
-                      Quantity Deltas &amp; Private Price Evaluation
-                    </div>
-                    <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                      <Lock className="size-2.5" aria-hidden />
-                      Computed locally in your browser using your selected cost book — never written into the shared BIM model.
-                    </div>
+              <div className="flex flex-col gap-2.5 rounded-md border bg-muted/20 p-3.5" data-testid="co-quantity-pricing">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <DollarSign className="size-3.5 text-primary" aria-hidden />
+                    Quantity Deltas &amp; Private Price Evaluation
                   </div>
-                  <Select value={costBook} onValueChange={(v) => setCostBook(v as CostBookKey)}>
-                    <SelectTrigger className="h-7 w-56 text-xs" data-testid="co-cost-book-select">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="owner_estimate">Owner Independent Estimate</SelectItem>
-                      <SelectItem value="gc_bid_book">GC Contractor Bid Book (+OH&amp;P)</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <Lock className="size-2.5" aria-hidden />
+                    Priced in your browser with a price book you can read — never written into the shared BIM model.
+                  </div>
                 </div>
 
-                {(selected.quantityDeltas?.length ?? 0) === 0 ? (
+                {quantityDeltas.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
                     No itemized quantity deltas attached to this draft yet. Open 5D Pricing &amp; Bids to run a CSI takeoff delta.
                   </p>
                 ) : (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>CSI Code</TableHead>
-                        <TableHead>Scope Item</TableHead>
-                        <TableHead className="text-right">Qty Delta</TableHead>
-                        <TableHead className="text-right">Your Unit Rate</TableHead>
-                        <TableHead className="text-right">Your Private Total</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {selected.quantityDeltas!.map((row, idx) => {
-                        const rate =
-                          costBook === 'gc_bid_book'
-                            ? (row.gcUnitRate ?? row.ownerUnitRate ?? 0)
-                            : (row.ownerUnitRate ?? row.gcUnitRate ?? 0)
-                        return (
+                  <>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>CSI Code</TableHead>
+                          <TableHead>Scope Item</TableHead>
+                          <TableHead className="text-right">Qty Delta</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {selected.quantityDeltas!.map((row, idx) => (
                           <TableRow key={`${row.csiCode}-${idx}`}>
                             <TableCell className="font-mono text-xs">{row.csiCode}</TableCell>
                             <TableCell className="text-xs">{row.description}</TableCell>
                             <TableCell className="text-right font-mono text-xs">
-                              +{row.deltaQty} {row.unit}
-                            </TableCell>
-                            <TableCell className="text-right font-mono text-xs">{fmtUsd(rate)}/{row.unit}</TableCell>
-                            <TableCell className="text-right font-mono text-xs font-semibold">
-                              {fmtUsd(row.deltaQty * rate)}
+                              {signed(row.deltaQty)} {row.unit}
                             </TableCell>
                           </TableRow>
-                        )
-                      })}
-                      <TableRow className="border-t-2">
-                        <TableCell colSpan={4} className="text-right text-xs font-semibold">
-                          Private Estimate ({costBook === 'gc_bid_book' ? 'GC Bid Book' : 'Owner Independent Estimate'})
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-sm font-bold text-primary" data-testid="co-private-total">
-                          {fmtUsd(privateTotal)}
-                        </TableCell>
-                      </TableRow>
-                    </TableBody>
-                  </Table>
+                        ))}
+                      </TableBody>
+                    </Table>
+                    <PriceDeltaWith projectId={projectId} deltas={quantityDeltas} />
+                  </>
                 )}
               </div>
 

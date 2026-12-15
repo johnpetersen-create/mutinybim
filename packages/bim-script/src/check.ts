@@ -10,6 +10,7 @@ import {
   partViewSvg,
   previewEdit,
   withUpgradePolicy,
+  type Command,
   type ModelState,
   type PartTypeDefinition,
   type PartView,
@@ -18,6 +19,7 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { nativeFirstOutputWarnings, type NativeFirstWarning } from "./native-first-check";
 import { parseScriptOutput, type ScriptBranchAction, type ScriptOutput } from "./output";
 import { kernelRefusalFields, type ScriptRefusal } from "./refusal";
+import { sliceHoldsAll, type ModelSlice } from "./slice";
 
 /**
  * The kit's checks (SCRIPTING-PROPOSAL §5.1), the same on a laptop, in a
@@ -45,6 +47,34 @@ export interface CheckOptions {
   readonly features?: readonly string[];
   /** Part types: draw a picture of each view (needs the geometry engine; absent pictures are noted). Default true. */
   readonly pictures?: boolean;
+  /**
+   * The slice the script ran on. For a creation refusal, it can say that the script did not read the requested ID.
+   */
+  readonly slice?: Pick<ModelSlice, "complete" | "reads" | "elements">;
+}
+
+/**
+ * A hint for an explicitly requested creation ID that was not read. The suggested kind is the script's own
+ * requested kind, never the existing element's kind or properties. Check the original model and slice, not
+ * the working model advancing through batches: duplicates introduced by the script aren't missing reads.
+ */
+function unseenExistingWords(model: ModelState, slice: CheckOptions["slice"], refusal: ScriptRefusal, commands: readonly Command[]): string {
+  if (!slice || slice.complete || refusal.kernel_code !== "already_exists") return "";
+  for (const command of commands) {
+    const request = command.type === "create_element" ? { id: command.elementId, kind: command.kind }
+      : command.type === "create_level" ? { id: command.levelId, kind: "level" }
+        : null;
+    if (!request || !refusal.element_ids.includes(request.id) || !Object.hasOwn(model.elements, request.id)
+        || Object.hasOwn(slice.elements, request.id) || sliceHoldsAll(slice, request.kind)) continue;
+    const next = request.kind === "level" ? "set reads.levels to true" : `add "${request.kind}" to reads.kinds`;
+    return ` This ID wasn't in the script's reads. Check the ID with reads.ids or ${next} for the kind you're creating. Then skip or edit the existing element, or choose a new id for a different one.`;
+  }
+  return "";
+}
+
+function refusedWords(model: ModelState, options: CheckOptions, message: string, refusal: ScriptRefusal, commands: readonly Command[]): string {
+  const more = unseenExistingWords(model, options.slice, refusal, commands);
+  return more ? `${message.replace(/[.\s]*$/, ".")}${more}` : message;
 }
 
 export type BatchCheck = {
@@ -107,7 +137,8 @@ function checkIn(model: ModelState, raw: unknown, options: CheckOptions): Output
   for (const [index, batch] of output.batches.entries()) {
     const preview = previewEdit(head, batch, { label: batch.label, context: scriptCheckCtx });
     if (preview.status === "refused") {
-      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: preview.message, ...kernelRefusalFields(preview), reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
+      const refusal = kernelRefusalFields(preview);
+      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: refusedWords(model, options, preview.message, refusal, batch.commands), ...refusal, reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
       return { kind: "edits", ok: false, steps: output.steps, batches, ...warningsPart };
     }
     // The next batch (or lint / post-edit clash check) needs the head after this one; the last batch without them doesn't.
@@ -117,7 +148,8 @@ function checkIn(model: ModelState, raw: unknown, options: CheckOptions): Output
     }
     const applied = executeCommand(head, batch, scriptCheckCtx);
     if (!applied.ok) {
-      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: applied.error.message, ...kernelRefusalFields(applied.error), reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
+      const refusal = kernelRefusalFields(applied.error);
+      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: refusedWords(model, options, applied.error.message, refusal, batch.commands), ...refusal, reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
       return { kind: "edits", ok: false, steps: output.steps, batches, ...warningsPart };
     }
     const affected = [...applied.changedIds, ...applied.removedIds];

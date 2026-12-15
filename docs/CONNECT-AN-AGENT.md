@@ -105,6 +105,23 @@ in-memory update alone do not produce it. If the save is unconfirmed, check
 the model before trying again. The in-memory demo and older authorities do
 not provide this snapshot receipt.
 
+### Try a linked wall on local Showcase
+
+Start `npm run demo` and wait for Showcase to connect. In another terminal
+at the repository root run `node --import tsx scripts/bim/showcase-ifc.mjs`.
+Connect to `http://127.0.0.1:3397/mcp`. This opt-in launcher cuts the synthetic
+studio IFC at 1219.2 mm and supplies it to the local Showcase script host.
+It uses loopback and asks for approval. Set `BIM_DEV_PORT` and `BIM_MCP_PORT`
+to change the default ports of 3095 and 3397.
+
+Find `linked-wall-receptacle` with `bim_script_reference`. Check and preview
+its source on a fresh demo. Expect one duplex at station 533.25 mm on the
+partition west of the building on E-101. The existing R-IFC sits at 1066 mm.
+A script calling `ctx.model.snapToLinkedWall` at R-IFC with `cutZMm: 1219.2`
+should return the same wall and station. Requesting 1300 mm should return
+`null`. This fixture supplies script geometry only. The editor's live link
+refresh requires a loaded reference.
+
 ### Approvals
 
 Every change asks you before it lands. The server asks through your

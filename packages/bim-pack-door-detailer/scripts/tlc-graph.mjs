@@ -150,7 +150,7 @@ export function parseTlcTrace(log) {
 export function parseConfig(text) {
   const out = { specification: null, constants: {}, invariants: [], properties: [] };
   let section = null;
-  for (const raw of text.split("\n")) {
+  for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/\\\*.*$/, "").trim();
     if (!line) continue;
     const head = /^(SPECIFICATION|CONSTANTS?|INVARIANTS?|PROPERTY|PROPERTIES)\b\s*(.*)$/.exec(line);

@@ -443,6 +443,8 @@ export interface OpeningSpec {
 }
 
 export interface DoorSpec extends OpeningSpec {
+  /** A framed glass pane in a single swing leaf. Omit to use the door type, false for a solid leaf. */
+  readonly glazedLeaf?: boolean;
   /** Door operation type (IFC4 enum or alias, e.g. `"SINGLE_SWING_RIGHT"`, `"DOUBLE_DOOR_SINGLE_SWING"`, `"SLIDING_TO_LEFT"`, `"ROLLINGUP"`, `"REVOLVING"`, `"SWING_FIXED_LEFT"`, or `"double"`, `"overhead"`). */
   readonly operation?: DoorOperation;
   /** Convenience hinge side (`"left"` or `"right"`): picks `SINGLE_SWING_LEFT` / `SINGLE_SWING_RIGHT` when `operation` is omitted, or swaps left/right on a handed operation. */
@@ -451,7 +453,7 @@ export interface DoorSpec extends OpeningSpec {
   readonly swing?: DoorSwing;
   /** Standard US hardware handing (`"LH"`, `"RH"`, `"LHR"`, `"RHR"`): sets `architecture.door_handing` and defaults hinge + swing side when `operation` / `side` are omitted. */
   readonly handing?: DoorHanding;
-  /** Optional fire-protection rating (e.g. `"20 min"`, `"45 min"`, `"90 min"`), stored as `arch.fire_rating`. */
+  /** Optional fire-protection rating (e.g. `"20 min"`, `"45 min"`, `"90 min"`), stored as `arch.fire_rating`; a door schedule shows it as the `fire_rating` column. */
   readonly fireRating?: string;
 }
 
@@ -502,6 +504,10 @@ function resolveDoorSpecValues(spec: DoorSpec): { readonly values: Values; reado
     if (!op) op = handing === "RH" || handing === "RHR" ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT";
   }
   if (op) extra["architecture.door_operation"] = op;
+  if (spec.glazedLeaf !== undefined && op && op !== "SINGLE_SWING_LEFT" && op !== "SINGLE_SWING_RIGHT") {
+    throw new Error("Use glazedLeaf on a left or right single swing door, or omit it for other operations.");
+  }
+  if (spec.glazedLeaf !== undefined) extra["architecture.glazed_leaf"] = spec.glazedLeaf;
   const swingUpper = spec.swing ? spec.swing.toUpperCase() : undefined;
   if (swingUpper === "INWARD" || swingUpper === "OUTWARD") extra["architecture.door_swing"] = swingUpper;
   if (spec.fireRating !== undefined) extra["arch.fire_rating"] = spec.fireRating;
@@ -753,7 +759,7 @@ const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
   wall: true, along: true, width: true, height: true, sill: true, side: true,
   typeId: true, mark: true, material: true, frameDepth: true, external: true,
   values: true, id: true, operation: true, hinge: true, swing: true,
-  handing: true, fireRating: true,
+  handing: true, fireRating: true, glazedLeaf: true,
 });
 const WINDOW_OPTIONS = knownOptionKeys<WindowSpec>({
   wall: true, along: true, width: true, height: true, sill: true, side: true,

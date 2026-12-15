@@ -12,6 +12,7 @@ import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../u
 import { ifcEntityName, isInstantiableEntity, ownAttributes, type StatedEnumAttribute } from "../schema-ifc4x3";
 import { specificEntityOf } from "./legacy-entities";
 import { GeometryReader, apply, boundsIn, boundsOf, compose, hostFrame, type Frame } from "./geometry";
+import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
 
 /**
  * Read a linked IFC model into the importer's neutral products (round 9
@@ -369,6 +370,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     byType.set(e.type, list);
   }
   const all = (type: string): readonly ReadEntity[] => byType.get(type) ?? [];
+  let itemStyles: ReturnType<typeof stylesByItem> | undefined;
   const gid = (id: number): string | null => {
     const e = file.entities.get(id);
     return e ? globalIdOf(e) : null;
@@ -1058,6 +1060,13 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const opening: OpeningProperties | undefined = common ? { common, ratios: {}, measured: {} } : undefined;
     const sets = properties(e.id, type, opening);
     const enumAttributes = entity === "IfcDoor" || entity === "IfcWindow" ? openingEnum(entity, e, type, legacyOpenings) : undefined;
+    // Let the normal field mapping consume the visual evidence. An authored choice, including false, wins.
+    const op = enumAttributes?.OperationType?.value;
+    if (entity === "IfcDoor" && !legacyOpenings && (op === "SINGLE_SWING_LEFT" || op === "SINGLE_SWING_RIGHT")
+      && sets.MutinyBIM_Architecture?.GlazedLeaf === undefined && shape.extrusions.length >= 5
+      && byType.has("IFCSTYLEDITEM") && hasGlazedLeaf(geo, e.args[6], frame, shape, itemStyles ??= stylesByItem(all("IFCSTYLEDITEM")))) {
+      (sets.MutinyBIM_Architecture ??= {}).GlazedLeaf = true;
+    }
     const section = entity === "IfcBeam" || general.includes("IfcBeam")
       ? sets[ELEMENT_SET]?.SectionName ?? sets.MutinyBIM_Structural?.Section
       : undefined;

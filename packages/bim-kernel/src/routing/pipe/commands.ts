@@ -123,7 +123,7 @@ export function pitchNodes(nodes: readonly RunPoint[], o: PitchOptions): { nodes
   const dropped = withDropAtEnd(nodes, out, o, otherIdx, want);
   if (dropped) return { nodes: dropped };
   return {
-    refusal: `Sloped at ${inPerFtLabel(o.inPerFt)}, the drain would reach its other end ${lengthText(Math.abs(miss), o.units)} ${miss > 0 ? "below" : "above"} the connection there. Leave that end open, add a rise or drop next to it, or connect into a stack, where the branch finds its own height`,
+    refusal: `Sloped at ${inPerFtLabel(o.inPerFt, o.units)}, the drain would reach its other end ${lengthText(Math.abs(miss), o.units)} ${miss > 0 ? "below" : "above"} the connection there. Leave that end open, add a rise or drop next to it, or connect into a stack, where the branch finds its own height`,
   };
 }
 
@@ -200,7 +200,7 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
   const need = gravity ? minSlopeFor(inches, system.design?.pipe) : 0;
   const target = cmd.inPerFt ?? (gravity ? need : current);
   if (gravity && target + 1e-9 < need) {
-    refuse("invalid_value", `${inPerFtLabel(target)} is flatter than the ${inPerFtLabel(need)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`, [seg.id]);
+    refuse("invalid_value", `${inPerFtLabel(target, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`, [seg.id]);
   }
   if (serviceOf(system.systemKind) === "water" || serviceOf(system.systemKind) === "gas") {
     if (cmd.inPerFt === undefined) refuse("invalid_value", `${system.name} isn't a drain; give the slope you want`, [seg.id]);
@@ -217,7 +217,7 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
   const fixedZ = seg[fixedEnd].z;
   const newZ = movingEnd === downstream ? fixedZ - fall : fixedZ + fall;
   const dz = Math.round((newZ - seg[movingEnd].z) * 1000) / 1000;
-  if (Math.abs(dz) <= model.settings.connectorToleranceMm && Math.abs(current - target) < 1e-3) refuse("invalid_value", `${name} already slopes ${inPerFtLabel(target)}`, [seg.id]);
+  if (Math.abs(dz) <= model.settings.connectorToleranceMm && Math.abs(current - target) < 1e-3) refuse("invalid_value", `${name} already slopes ${inPerFtLabel(target, unitSystemOf(model))}`, [seg.id]);
   const moved: RunSegment = { ...seg, [movingEnd]: round3(p3(seg[movingEnd].x, seg[movingEnd].y, newZ)) };
   working[seg.id] = moved;
   touched.add(seg.id);
@@ -231,7 +231,7 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
     const b = working[id];
     if (b?.kind !== "run_fitting" || !b.host) continue;
     const s = Math.round(((b.host.s * newLen) / oldLen) * 1000) / 1000;
-    const at = hostedPoints(moved, s, b.host.side, b.host.dir, b.host.face, b.host.t);
+    const at = hostedPoints(moved, s, b.host.side, b.host.dir, b.host.face, b.host.t, undefined, b.host);
     const port = b.ports[0];
     const next: RunFitting = { ...b, host: { ...b.host, s }, position: at.onAxis, ports: b.ports.map((p) => ({ ...p, position: at.branch })) };
     working[b.id] = next;
@@ -245,7 +245,7 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
   const beyond = seg.links[movingEnd];
   if (beyond) prop.translateInto(beyond, p3(0, 0, dz));
   const authored: AuthoredWrite[] = [{ elementId: seg.id, field: "size", value: seg.size }];
-  const summary = [`${name} now slopes ${inPerFtLabel(target)} towards its ${downstream}; the ${movingEnd} ${dz < 0 ? "dropped" : "rose"} ${lengthText(Math.abs(dz), unitSystemOf(model))} and what is connected there followed`];
+  const summary = [`${name} now slopes ${inPerFtLabel(target, unitSystemOf(model))} towards its ${downstream}; the ${movingEnd} ${dz < 0 ? "dropped" : "rose"} ${lengthText(Math.abs(dz), unitSystemOf(model))} and what is connected there followed`];
   return finish(reader, working, touched, authored, () => [], { summary });
 }
 

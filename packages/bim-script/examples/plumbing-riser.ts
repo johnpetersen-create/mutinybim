@@ -7,8 +7,8 @@
  * stack and the building drain with the code's drain sizing calc (2021
  * plumbing code tables), and the water demand with the Hunter curve. Then it
  * routes the piping with its fall, connects the fixtures, vents every fixture
- * into a 2 in. vent stack, and tags the drain and
- * branches with their size and slope.
+ * into a 2 in. vent stack, and tags the building drain with its size,
+ * slope and the fixture units it carries towards the outfall.
  *
  * The routes in this script are made in the same run. A later script tapping
  * an existing branch should include "run_segment" and "run_fitting" in
@@ -35,6 +35,7 @@ const SLOPE = { rise: units.in(0.25), per: ft(1) };
 
 export default defineScript({
   kind: "route",
+  notes: { publicNote: "Connect two floors of fixtures and show the load on the building drain." },
   reads: { levels: true },
   parameters: {},
   run(ctx) {

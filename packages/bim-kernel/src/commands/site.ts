@@ -310,6 +310,35 @@ function mergeSiteCrs(before: SiteCrs | undefined, patch: SiteCrsPatch): SiteCrs
   return Object.keys(next).length > 0 ? next : undefined;
 }
 
+/** The stored precision, also used by importers to omit unchanged location steps. */
+export const normalizeSiteLocation = (loc: SiteLocation): SiteLocation => ({
+  latitudeDeg: Math.round(loc.latitudeDeg * 1e6) / 1e6,
+  longitudeDeg: Math.round(loc.longitudeDeg * 1e6) / 1e6,
+  ...(loc.elevationMm !== undefined ? { elevationMm: round(loc.elevationMm) } : {}),
+  ...(loc.timeZoneOffsetHours !== undefined ? { timeZoneOffsetHours: Math.round(loc.timeZoneOffsetHours * 100) / 100 } : {}),
+  ...(loc.label !== undefined ? { label: loc.label } : {}),
+});
+
+export function normalizeSiteDrape(drape: SiteImageryDrape): SiteImageryDrape {
+  const b = drape.boundsMm;
+  return {
+    uri: drape.uri,
+    boundsMm: { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) },
+    ...(drape.opacity !== undefined ? { opacity: Math.round(drape.opacity * 1000) / 1000 } : {}),
+  };
+}
+
+export function normalizeSiteMassing(m: SiteContextMassing): SiteContextMassing {
+  return {
+    id: m.id,
+    ...(m.label !== undefined && m.label.trim() !== "" ? { label: m.label.trim() } : {}),
+    outline: m.outline.map((p) => ({ x: round(p.x), y: round(p.y) })),
+    ...(m.baseElevationMm !== undefined ? { baseElevationMm: round(m.baseElevationMm) } : {}),
+    heightMm: round(m.heightMm),
+    ...(m.materialId !== undefined ? { materialId: m.materialId } : {}),
+  };
+}
+
 export function executeSiteCommand(model: ModelState, command: SiteCommand): ExecuteResult {
   return guard(() => {
     const reader = new TrackedReader(model);
@@ -451,13 +480,6 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
         if (command.location === undefined && command.climate === undefined && command.designConditions === undefined) {
           refuse("invalid_value", "Give a site location, climate reference, or design conditions to set (or null to clear)");
         }
-        const normalizeLocation = (loc: SiteLocation): SiteLocation => ({
-          latitudeDeg: Math.round(loc.latitudeDeg * 1e6) / 1e6,
-          longitudeDeg: Math.round(loc.longitudeDeg * 1e6) / 1e6,
-          ...(loc.elevationMm !== undefined ? { elevationMm: round(loc.elevationMm) } : {}),
-          ...(loc.timeZoneOffsetHours !== undefined ? { timeZoneOffsetHours: Math.round(loc.timeZoneOffsetHours * 100) / 100 } : {}),
-          ...(loc.label !== undefined ? { label: loc.label } : {}),
-        });
         const normalizeClimate = (c: SiteClimateRef): SiteClimateRef => ({
           ...(c.climateZone !== undefined ? { climateZone: c.climateZone } : {}),
           ...(c.weatherAssetRef !== undefined ? { weatherAssetRef: c.weatherAssetRef } : {}),
@@ -495,7 +517,7 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
             };
           });
         };
-        const nextLocation = command.location === undefined ? before.location : command.location === null ? undefined : normalizeLocation(command.location);
+        const nextLocation = command.location === undefined ? before.location : command.location === null ? undefined : normalizeSiteLocation(command.location);
         const nextClimate =
           command.climate === undefined
             ? before.climate
@@ -548,11 +570,7 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
           if (b.maxX <= b.minX || b.maxY <= b.minY) {
             refuse("invalid_value", "Site imagery drape bounds must have maxX > minX and maxY > minY", [id]);
           }
-          nextDrape = {
-            uri: command.imageryDrape.uri,
-            boundsMm: { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) },
-            ...(command.imageryDrape.opacity !== undefined ? { opacity: Math.round(command.imageryDrape.opacity * 1000) / 1000 } : {}),
-          };
+          nextDrape = normalizeSiteDrape(command.imageryDrape);
         }
         let nextMassing: readonly SiteContextMassing[] | undefined = before.visualContext?.surroundingMassing;
         if (command.surroundingMassing === null || (command.surroundingMassing !== undefined && command.surroundingMassing.length === 0)) {
@@ -562,14 +580,7 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
           nextMassing = command.surroundingMassing.map((m) => {
             if (seen.has(m.id)) refuse("invalid_value", `Duplicate context massing id "${m.id}"`, [id]);
             seen.add(m.id);
-            return {
-              id: m.id,
-              ...(m.label !== undefined && m.label.trim() !== "" ? { label: m.label.trim() } : {}),
-              outline: m.outline.map((p) => ({ x: round(p.x), y: round(p.y) })),
-              ...(m.baseElevationMm !== undefined ? { baseElevationMm: round(m.baseElevationMm) } : {}),
-              heightMm: round(m.heightMm),
-              ...(m.materialId !== undefined ? { materialId: m.materialId } : {}),
-            };
+            return normalizeSiteMassing(m);
           });
         }
         let nextScatter: readonly SiteScatterGroup[] | undefined = before.visualContext?.scatterGroups;

@@ -68,7 +68,7 @@ function anchorOf(elements: Elements, el: BimElement): Vec2 | null {
       // Not placed yet: no plan point (its room comes from its space hint, through in_space).
       if (el.planned) return null;
       // Wall-face mounted parts sit right on the finish face; probe 50 mm into the room (+Y) so finish-face room boundaries include them cleanly.
-      return el.host?.kind === "wall_face" ? partToWorld(el, { x: 0, y: 50 }) : el.position;
+      return el.host?.kind === "wall_face" || el.host?.kind === "linked_wall_face" ? partToWorld(el, { x: 0, y: 50 }) : el.position;
     case "opening":
     case "column":
       return el.position;

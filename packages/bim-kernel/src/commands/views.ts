@@ -14,7 +14,7 @@ import { ANNOTATION_LINKED_ANCHORS_FEATURE } from "../reference-geometry/linked-
 import { TAGS_MASK_LEADER_FEATURE } from "../organization/model";
 import { DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEATURE, DIAGRAM_LINK_LOADS_FEATURE, DIAGRAM_SCHEMATIC_HINTS_FEATURE } from "../diagrams/definition";
 import { viewGraphicsHintsRefusal, viewGraphicsRowByKey, type ViewGraphicsHints } from "../layout/view-graphics-point";
-import { normalizeScheduleDefinitionV2 } from "../schedules/definition";
+import { normalizeScheduleDefinitionV2, staticScheduleSourceSchema } from "../schedules/definition";
 import {
   CUT_PATTERNS,
   DEFAULT_CUT_HEIGHT_MM,
@@ -28,6 +28,8 @@ import {
   GRANULAR_HIDE_DRAFTING_CATEGORIES,
   GRANULAR_HIDE_DRAFTING_CATEGORY,
   HIDE_DRAFTING,
+  KNOWN_VIEW_TEMPLATE_KERNEL_KEYS,
+  bakeResolvedTemplateProps,
   partitionHideDrafting,
   sheetPaperSize,
   SCHEDULE_CATEGORIES,
@@ -38,6 +40,7 @@ import {
   VIEW_HIDDEN_ELEMENTS_FEATURE,
   VIEW_PROFILE_FEATURE,
   VIEW_RANGE_AND_BROWSER_FEATURE,
+  VIEW_TEMPLATE_LOCK_GROUP_KEYS,
   VIEW_TEMPLATE_LOCK_KEYS,
   VIEW_TEMPLATES_FEATURE,
   VIEW_TOP_REFS,
@@ -277,6 +280,7 @@ export const scheduleV2ObjectSchema = z
         .strict(),
       z.object({ kind: z.literal("related"), from: id, relationship: z.string().trim().min(1).max(80), depth: z.number().int().min(1).max(8).optional() }).strict(),
       z.object({ kind: z.literal("catalog"), catalog: z.string().trim().min(1).max(80) }).strict(),
+      staticScheduleSourceSchema,
     ]),
     columns: z
       .array(
@@ -395,6 +399,10 @@ const viewPropsPatchObject = z
     detailLevel: z.enum(["coarse", "medium", "fine"]),
     showLineCodes: z.boolean(),
     offsetStackedRuns: z.boolean(),
+    /** Plans: paper-space spacing between visually offset stacked single-line runs (paper mm, 0.6–6.0). */
+    stackedRunSpacingMm: z.number().finite().min(0.6).max(6),
+    /** Plans: emit a combined multi-line callout tag listing each stacked single-line run's service code, size, and elevation. */
+    stackedRunCallout: z.boolean(),
     showReferenceDisciplines: z.array(z.string().min(1).max(64)).max(20),
     /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors (0.5–3.0). */
     symbolScale: z.number().finite().min(0.5).max(3),
@@ -587,7 +595,15 @@ export const viewCommandSchemas = [
     /** refuse (default): a view on a sheet is not removed; remove_from_sheet: its viewport goes too. */
     placed: z.enum(["refuse", "remove_from_sheet"]).optional(),
   }),
-  z.object({ type: z.literal("set_view_properties"), viewId: id, props: viewPropsPatch, crop: crop.optional(), keepViewportCenter: z.boolean().optional() }),
+  z.object({
+    type: z.literal("set_view_properties"),
+    viewId: id,
+    props: viewPropsPatch,
+    crop: crop.optional(),
+    keepViewportCenter: z.boolean().optional(),
+    /** When detaching (`props.viewTemplateId: null`), discard locked template settings instead of baking them into the view. Absent/false: preserve resolved settings. */
+    resetTemplateProps: z.boolean().optional(),
+  }),
   z.object({
     type: z.literal("set_view_crop"),
     viewId: id,
@@ -1110,6 +1126,44 @@ function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPr
   return discipline ? { ...merged, discipline } : merged;
 }
 
+/**
+ * Prop keys written when baking a bound template onto a view on detach or template deletion:
+ * includes `viewTemplateId`, every key whose value changed between `before` and `baked`, and
+ * every key belonging to a locked group on `template` that is present on `before` or `baked`.
+ */
+function bakedTemplatePropKeys(
+  before: ViewProps | undefined,
+  baked: ViewProps,
+  template: ViewTemplateElement | undefined,
+): string[] {
+  const keys = new Set<string>(["viewTemplateId"]);
+  const beforeRec = (before ?? {}) as Readonly<Record<string, unknown>>;
+  const bakedRec = baked as Readonly<Record<string, unknown>>;
+  for (const k of new Set([...Object.keys(beforeRec), ...Object.keys(bakedRec)])) {
+    if (canonicalJson(propValue(before, k)) !== canonicalJson(propValue(baked, k))) {
+      keys.add(k);
+    }
+  }
+  if (template) {
+    for (const group of template.locks) {
+      if (group === "pack_props") {
+        for (const k of Object.keys(template.props)) {
+          if (!KNOWN_VIEW_TEMPLATE_KERNEL_KEYS.has(k) && (bakedRec[k] !== undefined || beforeRec[k] !== undefined)) {
+            keys.add(k);
+          }
+        }
+      } else {
+        for (const k of VIEW_TEMPLATE_LOCK_GROUP_KEYS[group]) {
+          if (bakedRec[k] !== undefined || beforeRec[k] !== undefined) {
+            keys.add(k);
+          }
+        }
+      }
+    }
+  }
+  return [...keys];
+}
+
 /** A view named its level by id (a script's or agent's new level): store the level's name, as every reader of a view's level expects. */
 function withCanonicalLevel(model: ModelState, props: ViewProps): ViewProps {
   const level = canonicalViewLevel(model, props.level);
@@ -1332,18 +1386,24 @@ function followCrop(reader: TrackedReader, docs: DocumentIndex, before: Rect, af
   const d = { x: (a.x - b.x) * Math.cos(r) - (a.y - b.y) * Math.sin(r), y: (a.x - b.x) * Math.sin(r) + (a.y - b.y) * Math.cos(r) };
   const scale = nextScale ?? vp.scale;
   const size = framePaperSize(reader.model, view, after, scale);
-  // A live diagram grows down and right from its top-left corner, as it is drawn (frameForViewport).
-  const center = view.props?.diagram
+  // Schedule frames are paper content, so never apply the spatial crop delta.
+  // Legacy list schedules grow from the printed top-left, like diagrams. If
+  // that would move their centre off the sheet, keep the placed centre instead.
+  const schedule = view.viewType === "schedule";
+  const anchorTopLeft = view.props?.diagram || (schedule && view.props?.schedule && !keepCenter);
+  const proposed = anchorTopLeft
     ? roundVec({ x: vp.center.x - vp.size.x / 2 + size.x / 2, y: vp.center.y - vp.size.y / 2 + size.y / 2 })
-    : keepCenter ? vp.center : roundVec({ x: vp.center.x + d.x / scale, y: vp.center.y - d.y / scale });
-  const next: Viewport = { ...vp, scale, center, size };
+    : keepCenter || schedule ? vp.center : roundVec({ x: vp.center.x + d.x / scale, y: vp.center.y - d.y / scale });
   const paper = paperOf(sheet);
-  if (!keepCenter && (center.x < 0 || center.y < 0 || center.x > paper.x || center.y > paper.y)) {
+  const offSheet = proposed.x < 0 || proposed.y < 0 || proposed.x > paper.x || proposed.y > paper.y;
+  const center = schedule && offSheet ? vp.center : proposed;
+  const next: Viewport = { ...vp, scale, center, size };
+  if (!schedule && !keepCenter && offSheet) {
     const units = unitSystemOf(reader.model);
     const modelMove = `(${lengthText(a.x - b.x, units)}, ${lengthText(a.y - b.y, units)})`;
     const onPaper = (p: Vec2) => `(${paperLengthText(p.x, units)}, ${paperLengthText(p.y, units)})`;
     fail(
-      `The crop centre moves ${modelMove} in the model, so the viewport on sheet ${sheet.number} would follow it from ${onPaper(vp.center)} to ${onPaper(center)} on paper, off the ${paperSizeText(paper.x, paper.y, units)} sheet. Send keepViewportCenter: true to keep the viewport where it is, or check the crop's units (millimetres).`,
+      `The crop centre moves ${modelMove} in the model, so the viewport on sheet ${sheet.number} would follow it from ${onPaper(vp.center)} to ${onPaper(center)} on paper, off the ${paperSizeText(paper.x, paper.y, units)} sheet. Keep the viewport in place on the sheet (keepViewportCenter: true), or check the crop's units (millimetres).`,
       [vp.id, view.id],
     );
   }
@@ -1647,6 +1707,16 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           props: nextProps,
           partition: documentPartition(undefined, nextProps.discipline),
         };
+        if (command.props || command.locks) {
+          // Resolve against the proposed template before publishing it. The
+          // resolver reads only that template, so a one-record map suffices.
+          const proposed = { [tpl.id]: updated };
+          for (const v of docs().views) {
+            if (v.props?.viewTemplateId !== tpl.id) continue;
+            const bound = live(reader, v.id, "view", "The view");
+            checkProps(bound.viewType, bakeResolvedTemplateProps(proposed, bound), bound.id, unitSystemOf(model));
+          }
+        }
         write(updated);
         if (command.name !== undefined) authored.push({ elementId: tpl.id, field: F.name, value: updated.name });
         if (command.locks !== undefined) authored.push({ elementId: tpl.id, field: "doc:locks", value: canonicalJson(updated.locks) });
@@ -1659,14 +1729,17 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       }
       case "delete_view_template": {
         const tpl = live(reader, command.viewTemplateId, "view_template", "The view template");
-        // Detach bound views cleanly so deleting a template never leaves dangling template ids.
+        // Bake resolved template props onto every bound view before detaching so deleting a template preserves view settings.
         for (const v of docs().views) {
           if (v.props?.viewTemplateId !== tpl.id) continue;
           const liveV = live(reader, v.id, "view", "The view");
-          const nextProps = { ...liveV.props };
-          delete (nextProps as Record<string, unknown>).viewTemplateId;
-          write({ ...liveV, props: nextProps });
-          authored.push({ elementId: liveV.id, field: F.prop("viewTemplateId"), value: canonicalJson(undefined) });
+          const nextProps = bakeResolvedTemplateProps(model.elements, liveV);
+          const level = nextProps.level ?? liveV.partition?.level;
+          const partition = documentPartition(level === PROJECT_DOCUMENT_LEVEL ? undefined : level, nextProps.discipline);
+          write({ ...liveV, props: nextProps, partition });
+          for (const key of bakedTemplatePropKeys(liveV.props, nextProps, tpl)) {
+            authored.push({ elementId: liveV.id, field: F.prop(key), value: canonicalJson(propValue(nextProps, key)) });
+          }
         }
         write({ ...tpl, deleted: true });
         authored.push({ elementId: tpl.id, field: F.deleted, value: "true" });
@@ -1685,6 +1758,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         }
         const props = withCanonicalLevel(model, defaultViewProps(command.viewType, command.props));
         checkProps(command.viewType, props, command.viewId, unitSystemOf(model));
+        if (props.viewTemplateId) checkProps(command.viewType, bakeResolvedTemplateProps(model.elements, { viewType: command.viewType, props }), command.viewId, unitSystemOf(model));
         uniqueViewName(docs(), command.name, null);
         // No crop given: derive from cropPolygon when set, else a matching level plan's crop, else fit content.
         const polyCrop = props.cropPolygon && props.cropPolygon.length >= 3 ? polygonBounds(props.cropPolygon) : null;
@@ -1756,12 +1830,20 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             fail(`View template "${tpl.name}" does not apply to ${view.viewType} views.`, [view.id, tpl.id]);
           }
         }
-        const mergedProps = withCanonicalLevel(model, mergeProps(view.props, command.props));
+        const detachingTemplateId =
+          command.props.viewTemplateId === null && view.props?.viewTemplateId && command.resetTemplateProps !== true
+            ? view.props.viewTemplateId
+            : null;
+        const detachingEl = detachingTemplateId ? reader.find(detachingTemplateId) : undefined;
+        const detachingTpl = detachingEl?.kind === "view_template" && !detachingEl.deleted ? detachingEl : undefined;
+        const baseProps = detachingTemplateId ? bakeResolvedTemplateProps(model.elements, view) : view.props;
+        const mergedProps = withCanonicalLevel(model, mergeProps(baseProps, command.props));
         const props =
           view.viewType === "profile" && command.props.profile && command.props.scale === undefined
             ? { ...mergedProps, scale: command.props.profile.horizontalScale }
             : mergedProps;
         checkProps(view.viewType, props, view.id, unitSystemOf(model));
+        if (props.viewTemplateId) checkProps(view.viewType, bakeResolvedTemplateProps(model.elements, { viewType: view.viewType, props }), view.id, unitSystemOf(model));
         const organizationProblem = viewOrganizationProblem(model, command.props);
         if (organizationProblem) fail(organizationProblem, [view.id], "element_not_found");
         let cropMin = view.cropMin;
@@ -1782,6 +1864,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const next = command.crop ? boxOnPlanCrop(cropped, authored) : cropped;
         write(next);
         const writtenPropKeys = new Set([
+          ...(detachingTemplateId && baseProps ? bakedTemplatePropKeys(view.props, baseProps, detachingTpl) : []),
           ...Object.keys(command.props).map((k) => (k === "diagramHints" ? "diagram" : k)),
           ...replacedScheduleKinds(view.props, command.props),
         ]);

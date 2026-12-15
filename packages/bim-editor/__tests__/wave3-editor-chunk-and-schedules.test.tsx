@@ -6,6 +6,8 @@ import type { RowSet } from '@permitzip/bim-kernel/schedules'
 import type { ScheduleConnection as GridScheduleConnection, ScheduleEvent as GridScheduleEvent } from '@permitzip/bim-schedules-ui'
 import { commit, levelRecord, modelOf, openingRecord, wallRecord } from '../../bim-kernel/__tests__/q7-fixtures'
 import { branchRevisionLabel } from '../src/editor/branches/BranchPicker'
+import { SelectionScheduleAction } from '../src/editor/BuildingModelSurface'
+import { ModelStore } from '../src/editor/model-store'
 import { AddonComponent } from '../src/editor/contributions/AddonComponent'
 import { isStaleChunkError, setReloadPageHandlerForTest } from '../src/editor/contributions/chunk-error'
 import { HostedWorkflow, useAddonWorkflows, workflowWaitReason } from '../src/editor/contributions/host-slots'
@@ -14,7 +16,6 @@ import { componentContribution, RAIL_SECTION, WORKFLOW_HOST } from '../src/edito
 import type { ComponentContribution, RailSectionProps, WorkflowHostProps, WorkflowServices } from '../src/editor/contributions/types'
 import { createLocalScheduleConnection, sanitizeRowSet, wrapGridConnectionWithFallback } from '../src/editor/schedules/local-schedule-connection'
 import { KernelCellPlanner } from '../src/editor/schedules/schedule-planner'
-import { schedulesListing } from '../src/editor/schedules/ShowInScheduleButton'
 
 describe('wave3 stale-deploy chunk error detection & collapsed reload UX (65026e77)', () => {
   afterEach(() => {
@@ -223,7 +224,61 @@ describe('wave3 itemize:false groups:[] scheduleV2 resilience (333b31a8)', () =>
     local.dispose()
   })
 
-  it('finds every element behind a combined itemize:false row in schedulesListing and deduplicates duplicate column ids', () => {
+  function selectedDoor() {
+    const model = summaryModel()
+    const element = model.elements['door-b']
+    if (!element) throw new Error('Missing fixture door')
+    const store = new ModelStore()
+    store.publish(model, null)
+    return { store, selection: { kind: 'authored' as const, element } }
+  }
+
+  const group = { kind: 'group', scope: 'box', ids: ['door-a', 'door-b'], anchorId: null } as const
+
+  it('loads the schedule action for an authored selection and opens its combined row schedule', async () => {
+    const door = selectedDoor()
+    const onOpen = jest.fn()
+    const view = render(<SelectionScheduleAction store={door.store} selection={group} onOpen={onOpen} />)
+    expect(screen.queryByRole('button', { name: 'Show in schedule' })).not.toBeInTheDocument()
+    view.rerender(<SelectionScheduleAction {...door} onOpen={onOpen} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show in schedule' }))
+    expect(onOpen).toHaveBeenCalledWith(viewId)
+  })
+
+  it('keeps the editor mounted and offers reload when the schedule download fails', async () => {
+    // React.lazy caches each load. Use a fresh surface with the same React renderer.
+    const react = jest.requireActual<typeof import('react')>('react')
+    const failLoad = jest.fn(() => { throw new TypeError('Failed to fetch dynamically imported module') })
+    const reload = jest.fn()
+    try {
+      await jest.isolateModulesAsync(async () => {
+        jest.doMock('react', () => react)
+        jest.doMock('../src/editor/schedules/ShowInScheduleButton', failLoad)
+        const { SelectionScheduleAction: Action } = await import('../src/editor/BuildingModelSurface')
+        const { setReloadPageHandlerForTest: setReload } = await import('../src/editor/contributions/chunk-error')
+        setReload(reload)
+        const door = selectedDoor()
+        const view = render(<><span>Properties</span><Action store={door.store} selection={group} onOpen={jest.fn()} /></>)
+        const properties = screen.getByText('Properties')
+        await act(async () => {})
+        expect(failLoad).not.toHaveBeenCalled()
+        view.rerender(<><span>Properties</span><Action {...door} onOpen={jest.fn()} /></>)
+        const button = await screen.findByRole('button', { name: 'Reload page' })
+        expect(failLoad).toHaveBeenCalledTimes(1)
+        expect(properties).toBeInTheDocument()
+        expect(reload).not.toHaveBeenCalled()
+        fireEvent.click(button)
+        expect(reload).toHaveBeenCalledTimes(1)
+        view.unmount()
+      })
+    } finally {
+      jest.dontMock('react')
+      jest.dontMock('../src/editor/schedules/ShowInScheduleButton')
+    }
+  })
+
+  it('finds every element behind a combined itemize:false row in schedulesListing and deduplicates duplicate column ids', async () => {
+    const { schedulesListing } = await import('../src/editor/schedules/ShowInScheduleButton')
     const model = summaryModel()
     expect(schedulesListing(model, 'door-a')).toEqual([{ id: viewId, name: summaryDef.name }])
     expect(schedulesListing(model, 'door-b')).toEqual([{ id: viewId, name: summaryDef.name }])

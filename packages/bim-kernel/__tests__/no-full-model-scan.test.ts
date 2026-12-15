@@ -75,6 +75,16 @@ describe("no full-model scans in hot paths", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("routing commands update the element store without spreading the entire record", () => {
+    const spread = /\.\.\.\s*[\w$.?!]+\.elements\s*[,}]/;
+    expect(spread.test("{ ...m.elements, [id]: next }")).toBe(true);
+    expect(spread.test("{ ...m.elements[id], version: 1 }")).toBe(false);
+    const offenders = sourceFiles("packages/bim-kernel/src/routing").filter((file) =>
+      spread.test(readFileSync(path.join(ROOT, file), "utf8")),
+    );
+    expect(offenders).toEqual([]);
+  });
+
   it("the guard catches the shapes it is meant to", () => {
     expect(SCAN.test("for (const el of Object.values(model.elements)) {")).toBe(true);
     expect(SCAN.test("const n = Object.keys(view.elements).length")).toBe(true);

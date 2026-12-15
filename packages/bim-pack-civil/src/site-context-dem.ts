@@ -2,6 +2,7 @@ import {
   buildSiteImageryDrapeFromGeoBounds,
   ingestDemGridToLocalPoints,
   ingestSiteMassingGeoJson,
+  isSiteContextPreviewOnly,
   type DemElevationGrid,
   type IngestDemGridOptions,
   type IngestMassingGeoJsonOptions,
@@ -52,18 +53,56 @@ export interface IngestSiteContextBundleResult {
   readonly terrainFaceCount: number;
 }
 
+interface SiteContextBundleOptions {
+  readonly massing?: IngestMassingGeoJsonOptions;
+  readonly terrain?: IngestDemToGradingSurfaceOptions;
+}
+
 /**
  * Ingest a complete `SiteContextProviderBundle` (GeoJSON building footprints,
  * DEM elevation grid, and georeferenced ortho imagery) into both a
  * `SiteVisualContext` patch and an optional `GradingSurface` TIN.
+ * Throws for simulated layers. Use previewSiteContextBundle to inspect them.
  */
 export function ingestSiteContextBundle(
   bundle: SiteContextProviderBundle,
   origin: SiteGeoOrigin,
-  opts?: {
-    readonly massing?: IngestMassingGeoJsonOptions;
-    readonly terrain?: IngestDemToGradingSurfaceOptions;
-  },
+  opts?: SiteContextBundleOptions,
+): IngestSiteContextBundleResult {
+  if (isSiteContextPreviewOnly(bundle)) {
+    throw new Error("Preview-only site context cannot be imported. Use previewSiteContextBundle to inspect it.");
+  }
+  return projectSiteContextLayers(bundle, origin, opts);
+}
+
+/** Display geometry only. The mesh has no grading role or model identity. */
+export function previewSiteContextBundle(
+  bundle: SiteContextProviderBundle,
+  origin: SiteGeoOrigin,
+  opts?: SiteContextBundleOptions,
+) {
+  const { visualContextPatch, terrainSurface, buildingCount, terrainFaceCount } =
+    projectSiteContextLayers(bundle, origin, opts);
+  return {
+    previewOnly: true,
+    provider: bundle.provider,
+    attribution: bundle.attribution,
+    massing: visualContextPatch.surroundingMassing,
+    imagery: visualContextPatch.imageryDrape,
+    terrainMesh: terrainSurface && {
+      linearUnit: terrainSurface.linearUnit,
+      points: terrainSurface.points,
+      faces: terrainSurface.faces,
+    },
+    buildingCount,
+    terrainFaceCount,
+  } as const;
+}
+
+function projectSiteContextLayers(
+  bundle: SiteContextProviderBundle,
+  origin: SiteGeoOrigin,
+  opts?: SiteContextBundleOptions,
 ): IngestSiteContextBundleResult {
   const massing = bundle.buildingsGeoJson
     ? ingestSiteMassingGeoJson(bundle.buildingsGeoJson, origin, opts?.massing)

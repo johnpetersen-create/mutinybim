@@ -55,7 +55,7 @@ import { serviceLinkName, sourceTradeOf, translateThroughNetworks } from "./conn
 import { catalogEntryName } from "./catalog/model";
 import { adoptPartStarterConnectionType } from "./load-points/adopt-starter";
 import { isKernelElementKind } from "./registry/element-kinds";
-import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partsHostedOn, resolveMovedWallFacePart, wallFaceFrame } from "./spatial";
+import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
 import { peerReads } from "./elements/feature";
 import { documentIndex } from "./commands/views";
 import { fieldText } from "./fields/resolver";
@@ -438,7 +438,9 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
   if (bad) refuse("invalid_value", `${type.definition.typeName}: ${bad.message}`, [partId]);
   let position = roundVec(command.position);
   let rotationDeg = normalizeDeg(command.rotationDeg ?? 0);
-  if (command.host?.kind === "wall_face") {
+  if (command.host?.kind === "linked_wall_face") {
+    ({ position, rotationDeg } = linkedWallFrame(command.host));
+  } else if (command.host?.kind === "wall_face") {
     const wall = reader.find(asElementId(command.host.elementId));
     if (wall?.kind !== "wall") refuse("element_not_found", `There is no wall ${command.host.elementId} to mount ${command.mark || "the part"} on`, [partId]);
     const frame = wallFaceFrame(wall, command.host.stationMm, command.host.side, command.host.faceOffsetMm ?? 0);
@@ -1129,7 +1131,9 @@ function placePlannedPart(model: ModelState, command: Extract<PartCommand, { typ
   const level = requireKind(reader.get(asElementId(command.levelId)), "level");
   let position = roundVec(command.position);
   let rotationDeg = normalizeDeg(command.rotationDeg ?? 0);
-  if (command.host?.kind === "wall_face") {
+  if (command.host?.kind === "linked_wall_face") {
+    ({ position, rotationDeg } = linkedWallFrame(command.host));
+  } else if (command.host?.kind === "wall_face") {
     const wall = reader.find(asElementId(command.host.elementId));
     if (wall?.kind !== "wall") refuse("element_not_found", `There is no wall ${command.host.elementId} to mount ${part.mark || "the part"} on`, [part.id]);
     const frame = wallFaceFrame(wall, command.host.stationMm, command.host.side, command.host.faceOffsetMm ?? 0);
@@ -1319,6 +1323,7 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
   }
   const result = finish(reader, working, restored, authored, fieldIntents(authored), {
     removedIds: removed,
+    restoredIds: restored,
     removedConnections: target.addedConnections ?? [],
     addedConnections: target.removedConnections ?? [],
   });

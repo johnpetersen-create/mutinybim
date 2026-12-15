@@ -1,5 +1,5 @@
 import type { SystemKind } from "../../parts";
-import { packFittingDefault, packFittingFamilies, packFittingFamily, packFittingFamilyRow } from "../../registry/fitting-family-point";
+import { packFittingDefault, packFittingFamilies, packFittingFamily, packFittingFamilyRow, type FittingFitContext } from "../../registry/fitting-family-point";
 import { activePackSet } from "../../packs/scope";
 import { isGravity } from "../pipe/design";
 import { pipeDefaultChoice, pipeSlotFor, type PipeFamilyInfo, type PipeSlotContext } from "../pipe/families";
@@ -33,6 +33,10 @@ export type FittingGeometryKind =
   | "transition"
   | "ogee_offset"
   | "collar_tap"
+  | "tee_tap"
+  | "vaned_tee_tap"
+  | "bullhead_tee"
+  | "pants_wye"
   | "shoe_tap"
   | "conical_tap"
   | "bellmouth_tap"
@@ -239,7 +243,7 @@ export function resolveFitting(system: Pick<MepSystem, "systemKind" | "domain" |
  */
 export function familyMismatch(
   family: FittingFamily,
-  f: { readonly fittingType: FittingType; readonly domain: RunDomain; readonly sizes: readonly RunSize[]; readonly angleDeg?: number; readonly main?: RunSize; readonly systemKind?: SystemKind },
+  f: FittingFitContext,
 ): string | null {
   const isBranch = f.fittingType === "tap" || f.fittingType === "tee" || f.fittingType === "wye";
   const what = isBranch ? "a branch takeoff" : f.fittingType === "elbow" || f.fittingType === "offset" || f.fittingType === "accessory" ? `an ${f.fittingType}` : `a ${f.fittingType === "cap" ? "cap" : "transition"}`;

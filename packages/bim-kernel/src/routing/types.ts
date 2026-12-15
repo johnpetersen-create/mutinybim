@@ -41,7 +41,7 @@ export type PipeMaterial = (typeof PIPE_MATERIALS)[number];
 export const PIPE_SPEC_IDS = ["type_k", "type_l", "type_m", "sch40", "dwv_sch40", "no_hub", "service_weight", "sdr9", "sdr11", "sdr7_4", "csst"] as const;
 export type PipeSpecId = (typeof PIPE_SPEC_IDS)[number];
 
-export const CONDUIT_TYPES = ["emt", "rmc", "imc", "pvc", "fmc"] as const;
+export const CONDUIT_TYPES = ["emt", "rmc", "imc", "pvc", "fmc", "ser", "seu"] as const;
 export type ConduitType = (typeof CONDUIT_TYPES)[number];
 
 const mm = z.number().finite().positive().max(10_000);
@@ -195,10 +195,13 @@ export interface RunSegment extends RunElementBase, ValuedCore {
   readonly insulation?: RunInsulation;
   /** Flexible duct: the curve between `start` and `end` (flex.ts). Absent: straight sheet metal. */
   readonly flex?: FlexPath;
+  /** Plumb flat-sided segments (rectangular/oval risers): preserved horizontal unit width axis when no end-connected elbow supplies it (e.g. after `elbow_to_tee`). Absent: inferred from joined runs/fittings. */
+  readonly widthAxis?: RunPoint;
 }
 
 /** `accessory`: an inline pipe item hosted on a segment (valve, union, cleanout, trap, drip leg); the pipe stays one piece through it. */
-export const FITTING_TYPES = ["elbow", "transition", "tap", "tee", "wye", "cap", "offset", "accessory"] as const;
+export const ELBOW_FITTING = "elbow";
+export const FITTING_TYPES = [ELBOW_FITTING, "transition", "tap", "tee", "wye", "cap", "offset", "accessory"] as const;
 export type FittingType = (typeof FITTING_TYPES)[number];
 
 export interface RunPort {
@@ -222,6 +225,10 @@ export interface HostedOn {
   readonly face?: string;
   /** Level hosts: across the face from its centre line, mm (feature `routing:tap_offset`). Absent: on the centre line, as every tap before it. */
   readonly t?: number;
+  /** Branch entry angle relative to the host centerline in degrees (e.g. 45 for a lateral wye; absent or 90 for a square branch). */
+  readonly angleDeg?: number;
+  /** Host axis sign pointing downstream (+1 along start->end, -1 along end->start) so angled branches tilt upstream into flow. */
+  readonly downstreamSign?: 1 | -1;
 }
 
 /**

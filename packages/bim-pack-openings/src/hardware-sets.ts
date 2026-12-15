@@ -71,6 +71,32 @@ export const HARDWARE_SET_SCHEMA = z
 
 export type HardwareSetEntry = z.infer<typeof HARDWARE_SET_SCHEMA>;
 
+/** Latching that opens the egress side with one push on a bar or pad. */
+const PUSH_TO_EXIT: ReadonlySet<string> = new Set<(typeof LATCHING)[number]>(["panic_hardware", "fire_exit_hardware"]);
+
+/**
+ * Why a set contradicts itself, or null. Mike's idea #324: panic or fire exit hardware opens the egress side with one
+ * push, so a set can't also say its lock needs a key, a tool or special knowledge on that side. Only that pair for now;
+ * other contradictions (a hold-open with no closer, an electrified lock with no power) are not checked here.
+ */
+export function hardwareSetContradiction(s: Pick<HardwareSetEntry, "latching" | "mechanicalLock">): string | null {
+  if (PUSH_TO_EXIT.has(s.latching) && s.mechanicalLock === "key_tool_or_knowledge") {
+    const what = s.latching === "panic_hardware" ? "panic hardware" : "fire exit hardware";
+    return `${what} opens the egress side with one push, but mechanicalLock says that side needs a key, a tool or special knowledge; set mechanicalLock to none or one_operation, or pick another latching`;
+  }
+  return null;
+}
+
+/**
+ * The schema a set is saved with: the record's own schema, and a set that contradicts itself is refused. Doors and
+ * rules read stored sets with `HARDWARE_SET_SCHEMA` alone, so a set saved before this check still reads, and the
+ * egress rules still flag the doors that name it.
+ */
+export const HARDWARE_SET_SAVE_SCHEMA = HARDWARE_SET_SCHEMA.superRefine((s, ctx) => {
+  const why = hardwareSetContradiction(s);
+  if (why !== null) ctx.addIssue({ code: "custom", path: ["mechanicalLock"], message: why });
+});
+
 declare module "@permitzip/bim-kernel" {
   interface CatalogEntryTypes {
     "openings.hardware_set": HardwareSetEntry;
@@ -120,7 +146,7 @@ export const HARDWARE_SET_ROW: CatalogEntryTypeRow = {
   type: HARDWARE_SET_TYPE,
   idPrefix: HARDWARE_SET_PREFIX,
   label: "Hardware set",
-  schema: HARDWARE_SET_SCHEMA,
+  schema: HARDWARE_SET_SAVE_SCHEMA,
   nameOf: (entry) => field(entry, "id"),
   summary: (entry) => `${field(entry, "id")} ${field(entry, "name")}`.trim(),
   references: {

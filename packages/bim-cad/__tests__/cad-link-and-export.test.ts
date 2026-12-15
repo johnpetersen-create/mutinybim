@@ -417,15 +417,27 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(secBatch).toBeDefined();
     expect(secBatch!.segmentCount).toBeGreaterThan(10);
 
-    // Every Level 1 wall in Showcase aligns with the linked architectural floor-plan DWG
+    // Every campus wall on Level 1 aligns with the linked architectural floor-plan DWG. The sill-rule demo
+    // wall sits far outside the DWG, so it is checked on its own below instead of loosening this check.
+    const SILL_DEMO_WALL = "showcase-sill-wall";
+    const campusWallIds = Object.values(showcase.elements)
+      .filter((el) => el.kind === "wall" && el.id !== SILL_DEMO_WALL && !("deleted" in el && el.deleted))
+      .map((el) => asElementId(el.id));
     const align = checkUnderlayAlignment(showcase, asElementId("cad-arch-plan-l1"), {
-      kinds: ["wall"],
+      elementIds: campusWallIds,
       toleranceMm: 30,
       searchRadiusMm: 500,
     });
     expect(align.checkedCount).toBeGreaterThan(5);
     expect(align.alignedCount).toBe(align.checkedCount);
     expect(align.shiftedCount).toBe(0);
+
+    const sillWall = checkUnderlayAlignment(showcase, asElementId("cad-arch-plan-l1"), {
+      elementIds: [asElementId(SILL_DEMO_WALL)],
+      toleranceMm: 30,
+      searchRadiusMm: 500,
+    });
+    expect(sillWall.items.map((i) => [i.elementId, i.status])).toEqual([[SILL_DEMO_WALL, "unmatched"]]);
 
     // Export Showcase Building Section — East-West to binary DWG (AC1018)
     const secDwg = exportDwg(

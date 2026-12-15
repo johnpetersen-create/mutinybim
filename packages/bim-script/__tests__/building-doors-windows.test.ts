@@ -54,6 +54,9 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
           fireRating: "90 min",
           external: true,
         });
+        expect(() => building.door(ctx, {
+          wall: walls.element(1), along: units.ft(14), width: units.ft(4), height: units.ft(7), operation: "double", glazedLeaf: true,
+        })).toThrow(/single swing/);
         const dFlip = building.door(ctx, {
           id: "d-flip",
           wall: walls.element(1),
@@ -62,6 +65,7 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
           height: units.in(84),
           mark: "D2",
           handing: "RHR",
+          glazedLeaf: true,
         });
         building.flipDoor(ctx, dFlip, "both");
         building.door(ctx, {
@@ -126,6 +130,7 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
       "architecture.door_operation": "SINGLE_SWING_LEFT",
       "host.side": 1,
       "architecture.door_handing": "LH",
+      "architecture.glazed_leaf": true,
     });
 
     const dOverhead = model.elements["d-overhead"] as Opening;

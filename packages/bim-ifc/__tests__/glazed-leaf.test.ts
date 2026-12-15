@@ -1,0 +1,134 @@
+/** @jest-environment node */
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { activeClassRegistry, classSolidsOf, landImport, withUpgradePolicy } from "@permitzip/bim-kernel";
+import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { importIfc } from "../src";
+import { exported, num, ofType, ref, refs, text } from "./a13a-ifc-support";
+import { hostModel, IfcText } from "./i9-fixtures";
+
+const KEY = "architecture.glazed_leaf";
+beforeAll(() => installFirstPartyAddOns());
+
+/** #977. Same IFC4 single swing and wall for every case, including the opaque control. */
+function source(transparency: number, variant?: "covered" | "sidelight" | "detached" | "override" | "duplicate" | "unrelated") {
+  const t = IfcText.start();
+  const level = "Level 1", at = [1900, 0, 0] as const;
+  t.storey(level, 0);
+  const wall = t.wall(level, "Wall", [0, 0], 4400, 200, 2700);
+  const solid = (w: number, d: number, h: number, x = 0, z = 0) =>
+    t.extrude(t.rect(w, d, [x, 0]), h, t.axis3([0, 0, z]));
+  // Keep the whole assembly 1,000 mm wide. Even a large sidelight next to an
+  // opaque panel must not be mistaken for a glazed moving leaf.
+  const inset = variant === "sidelight" ? 370 : 0;
+  const frame = [solid(60, 85, 2100, -470), solid(60, 85, 2100, 470 - inset),
+    solid(880 - inset, 85, 60, -inset / 2, 2040), solid(880 - inset, 85, 70, -inset / 2)];
+  if (inset) frame.push(solid(inset, 45, 2100, 500 - inset / 2));
+  if (variant === "covered") frame.push(solid(880, 45, 1970, 0, 70));
+  const pane = solid(variant === "detached" ? 800 : 880 - inset, 16, 1970, -inset / 2, 70);
+  const style = (items: number[], rgb: string, alpha: number) => {
+    const colour = t.add("IFCCOLOURRGB", `$,${rgb}`);
+    const shade = t.add("IFCSURFACESTYLESHADING", `#${colour},${alpha.toFixed(2)}`);
+    const surface = t.add("IFCSURFACESTYLE", `$,.BOTH.,(#${shade})`);
+    for (const id of items) t.add("IFCSTYLEDITEM", `#${id},(#${surface}),$`);
+  };
+  style(frame, "0.12,0.12,0.12", 0);
+  style([variant === "unrelated" ? solid(880, 16, 1970) : pane], "0.55,0.80,0.92", transparency);
+  if (variant === "duplicate") style([pane], "0.12,0.12,0.12", 0);
+  const cut = t.body([solid(1000, 230, 2100)]);
+  const place = t.place(t.storeyPlacements.get(level)!, t.axis3(at));
+  const opening = t.add("IFCOPENINGELEMENT", `${t.guid()},$,$,$,$,#${place},#${cut},$,.OPENING.`);
+  const door = t.product(level, "IFCDOOR", "Door", at, t.body([...frame, pane]),
+    "2100.,1000.,.DOOR.,.SINGLE_SWING_LEFT.,$");
+  t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${opening}`);
+  t.add("IFCRELFILLSELEMENT", `${t.guid()},$,$,$,#${opening},#${door}`);
+  if (variant === "override") t.pset("MutinyBIM_Architecture", [door], { GlazedLeaf: false });
+  return t.text();
+}
+
+function convert(input: string, rotationDeg = 0) {
+  const model = hostModel();
+  const plan = importIfc(input, {
+    model, referenceId: "ref", sourceKey: "test", sourceId: "v1", label: "Swing door", disciplines: ["architecture"],
+    placement: { rotationDeg, dx: 0, dy: 0, dz: 0 },
+  });
+  const landed = withUpgradePolicy(() => true, () => landImport(model, plan.records));
+  expect(landed.dropped).toEqual([]);
+  const { elements } = landed.model;
+  const door = Object.values(elements).find((e) => e.kind === "opening")!;
+  expect(door).toMatchObject({ openingType: "door", width: 1000, height: 2100, offset: 1900 });
+  expect(elements[door.hostId]?.kind).toBe("wall");
+  const parts = classSolidsOf(door, { elements, floorMm: 0 }, activeClassRegistry())!;
+  return { model: landed.model, door, parts };
+}
+
+it.each([0, 90])("keeps a styled pane separate from its opaque frame through IFC export and re-import at %i°", (rotation) => {
+  const { model, door, parts } = convert(source(0.72), rotation);
+  expect(door.values?.[KEY]).toBe(true);
+  expect(parts.filter((p) => p.look === "glazing")).toHaveLength(1);
+  expect(parts.some((p) => p.look !== "glazing")).toBe(true);
+  const { file, text: output } = exported(model);
+  const [product] = ofType(file, "IFCDOOR");
+  expect(text(product, 11)).toBe("SINGLE_SWING_LEFT");
+  const shape = file.entities.get(ref(product!, 6))!;
+  const body = file.entities.get(refs(shape, 2)[0]!)!;
+  const items = refs(body, 3);
+  expect(items).toHaveLength(parts.length);
+  const styles = ofType(file, "IFCSTYLEDITEM");
+  const transparencies = items.map((id) => {
+    const styled = styles.find((s) => ref(s, 0) === id)!;
+    const surface = file.entities.get(refs(styled, 1)[0]!)!;
+    const shade = file.entities.get(refs(surface, 2)[0]!);
+    expect(shade?.type).toBe("IFCSURFACESTYLESHADING");
+    return num(shade, 1);
+  });
+  expect(transparencies).toEqual(parts.map((p) => p.look === "glazing" ? 0.72 : 0));
+  // The direct Body styles must also work in a file stripped of the native property.
+  expect(output).toContain("'GlazedLeaf'");
+  for (const input of [output, output.replaceAll("'GlazedLeaf'", "'Other'")]) {
+    const again = convert(input);
+    expect(again.door.values?.[KEY]).toBe(true);
+    expect(again.door.position).toEqual(door.position);
+  }
+});
+
+it("keeps the opaque control opaque on import and export", () => {
+  const { model, door, parts } = convert(source(0));
+  expect(door.values?.[KEY]).toBeUndefined();
+  expect(parts.some((p) => p.look === "glazing")).toBe(false);
+  const { file, text: output } = exported(model);
+  expect(ofType(file, "IFCSTYLEDITEM")).toHaveLength(0);
+  expect(convert(output).parts.some((p) => p.look === "glazing")).toBe(false);
+});
+
+it.each(["SINGLE_SWING_RIGHT", "   "])("exports inherited glazing with operation %j and leaves an opaque instance on the same type opaque", (operation) => {
+  const m = twoLevels("typed-glazing");
+  m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 },
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  m.ok({ type: "create_element_type", typeId: "type", name: "Glazed", forKinds: ["opening"],
+    values: { [KEY]: true, "architecture.door_operation": operation } });
+  for (const mark of ["Clear", "Opaque"]) {
+    m.ok({ type: "create_hosted", elementId: mark, mark, kind: "opening", openingType: "door", hostId: "wall", typeId: "type",
+      s: mark === "Clear" ? 1900 : 4100, side: -1, size: { widthMm: 900, heightMm: 2100 },
+      ...(mark === "Opaque" ? { values: { [KEY]: false } } : {}) });
+  }
+  const { text: output } = exported(m.head);
+  for (const input of [output, output.replaceAll("'GlazedLeaf'", "'Other'")]) {
+    const plan = importIfc(input, {
+      model: hostModel(), referenceId: "ref", sourceKey: "test", sourceId: "v1", label: "Doors", disciplines: ["architecture"],
+    });
+    const doors = plan.records.filter((row) => row.kind === "opening");
+    const values = Object.fromEntries(doors.map((d) => [d.mark, d.values?.[KEY] === true]));
+    expect(values).toEqual({ Clear: true, Opaque: false });
+  }
+});
+
+it("leaves other operations to their own geometry", () => {
+  const input = source(0.72).replace(".SINGLE_SWING_LEFT.", ".DOUBLE_DOOR_SINGLE_SWING.");
+  expect(convert(input).door.values?.[KEY]).toBeUndefined();
+});
+
+it.each(["covered", "sidelight", "detached", "duplicate", "unrelated", "override"] as const)("does not infer glazing for %s", (variant) => {
+  const { door, parts } = convert(source(0.72, variant));
+  expect(door.values?.[KEY]).toBe(variant === "override" ? false : undefined);
+  expect(parts.some((p) => p.look === "glazing")).toBe(false);
+});

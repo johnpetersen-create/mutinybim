@@ -16,11 +16,14 @@ import {
   exampleRooftopUnit,
   leftOutOfDisciplineView,
   listDisciplines,
+  paperToModel,
+  planAutoPartMarks,
   planCommit,
   withUpgradePolicy,
   type Command,
   type ModelState,
 } from "../src";
+import { pointInPolygon } from "../src/drawing/polygon-clip";
 
 const NOW = () => "2026-11-08T00:00:00.000Z";
 let seq = 0;
@@ -79,5 +82,81 @@ describe("plans drawn for a discipline", () => {
     m = ok(m, { type: "set_view_properties", viewId: "v-all", props: { hiddenCategories: ["rooms"] } });
     expect(texts(m, "v-all")).not.toContain("TOILET ROOM");
     expect(texts(m, "v-all")).not.toContain("101");
+  });
+
+  it("moves a label off a reentrant corner and picks both printed lines when only space labels are on", () => {
+    // This L has its vertex average exactly on the notch at (3000, 3000).
+    let m: ModelState = { modelId: "corner", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    m = ok(m, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    const outline = [
+      { x: 0, y: 0 }, { x: 6000, y: 0 }, { x: 6000, y: 3000 },
+      { x: 3000, y: 3000 }, { x: 3000, y: 6000 }, { x: 0, y: 6000 },
+    ];
+    m = ok(m, { type: "create_space", spaces: [{ spaceId: "lobby", levelId: "L1", name: "Lobby", number: "205", outline }] });
+    m = ok(m, { type: "create_view", viewId: "v-all", name: "Level 1", viewType: "floor_plan",
+      props: { level: "Level 1", scale: 48, hiddenCategories: ["part_marks", "run_labels"] },
+      crop: { min: { x: -500, y: -500 }, max: { x: 6500, y: 6500 } },
+    });
+    const view = m.elements["v-all"];
+    if (view?.kind !== "view") throw new Error("no plan");
+    const { scene, frame } = buildViewScene(m, view.id);
+    const hit = planAutoPartMarks(m, view, frame).find((mark) => mark.partId === "lobby");
+    if (!hit) throw new Error("missing lobby hit");
+    const { x, y } = paperToModel(frame, hit.at);
+    expect(x > 0 && x < 6000 && y > 0 && y < 6000 && Math.min(x, y) < 3000).toBe(true);
+    const baselines = scene.primitives.flatMap((p) => p.kind === "text" && (p.text === "205" || p.text === "LOBBY") ? [p.at] : []);
+    expect(baselines).toHaveLength(2);
+    for (const at of baselines) {
+      expect(at.x).toBeCloseTo(hit.at.x);
+      expect(at.y).toBeGreaterThan(hit.box.min.y);
+      expect(at.y).toBeLessThan(hit.box.max.y);
+    }
+    m = ok(m, { type: "set_view_properties", viewId: "v-all", props: { hiddenCategories: ["space_labels"] } });
+    const hidden = m.elements["v-all"];
+    if (hidden?.kind !== "view") throw new Error("no plan");
+    expect(planAutoPartMarks(m, hidden, frame).some((mark) => mark.partId === "lobby")).toBe(false);
+  });
+
+  it("keeps a concave space's default label inside its outline and leaves convex anchors put", () => {
+    const outline = (pairs: readonly (readonly [number, number])[]) => pairs.map(([x, y]) => ({ x, y }));
+    const hallOutline = outline([[0, 0], [6000, 0], [6000, 1500], [1500, 1500], [1500, 6000], [0, 6000]]);
+    const closetOutline = outline([[2000, 2000], [3000, 2000], [3000, 3000], [2000, 3000]]);
+    const rectHallOutline = outline([[0, 0], [6000, 0], [6000, 1500], [0, 1500]]);
+
+    let m: ModelState = { modelId: "m", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    m = ok(m, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    m = ok(m, { type: "create_space", spaces: [
+      { spaceId: "hall", levelId: "L1", name: "Hall", number: "101", outline: hallOutline },
+      { spaceId: "closet", levelId: "L1", name: "Closet", number: "102", outline: closetOutline },
+    ] });
+    m = ok(m, { type: "create_view", viewId: "plan", name: "Level 1", viewType: "floor_plan", props: { level: "Level 1", scale: 48 }, crop: { min: { x: -500, y: -500 }, max: { x: 6500, y: 6500 } } });
+
+    const { scene, frame } = buildViewScene(m, "plan");
+    const labels = Object.fromEntries(scene.primitives.flatMap((p) =>
+      p.kind === "text" && ["HALL", "CLOSET", "101", "102"].includes(p.text) ? [[p.text, p.at] as const] : [],
+    ));
+    expect(Object.keys(labels).sort()).toEqual(["101", "102", "CLOSET", "HALL"]);
+    expect(labels.HALL).not.toEqual(labels.CLOSET);
+
+    const hallAnchor = paperToModel(frame, { x: labels.HALL!.x, y: (labels.HALL!.y + labels["101"]!.y) / 2 });
+    expect(pointInPolygon(hallAnchor, hallOutline)).toBe(true);
+    expect(pointInPolygon(hallAnchor, closetOutline)).toBe(false);
+
+    const closetAnchor = paperToModel(frame, { x: labels.CLOSET!.x, y: (labels.CLOSET!.y + labels["102"]!.y) / 2 });
+    expect(closetAnchor.x).toBeCloseTo(2500, 6);
+    expect(closetAnchor.y).toBeCloseTo(2500, 6);
+
+    // Rectangle control keeps its existing (centroid) anchor.
+    let r: ModelState = { modelId: "r", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    r = ok(r, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    r = ok(r, { type: "create_space", spaces: [{ spaceId: "hall", levelId: "L1", name: "Hall", number: "101", outline: rectHallOutline }] });
+    r = ok(r, { type: "create_view", viewId: "plan", name: "Level 1", viewType: "floor_plan", props: { level: "Level 1", scale: 48 }, crop: { min: { x: -500, y: -500 }, max: { x: 6500, y: 6500 } } });
+    const rectPlan = buildViewScene(r, "plan");
+    const rect = Object.fromEntries(rectPlan.scene.primitives.flatMap((p) =>
+      p.kind === "text" && ["HALL", "101"].includes(p.text) ? [[p.text, p.at] as const] : [],
+    ));
+    const rectAnchor = paperToModel(rectPlan.frame, { x: rect.HALL!.x, y: (rect.HALL!.y + rect["101"]!.y) / 2 });
+    expect(rectAnchor.x).toBeCloseTo(3000, 6);
+    expect(rectAnchor.y).toBeCloseTo(750, 6);
   });
 });

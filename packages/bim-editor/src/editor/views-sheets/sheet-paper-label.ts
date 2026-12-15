@@ -1,6 +1,6 @@
 import { PAPER_SIZES, type Sheet, type TitleBlockType } from '@permitzip/bim-kernel'
 
-const PAPER_NAMES: Readonly<Record<TitleBlockType, string>> = {
+export const PAPER_NAMES: Readonly<Record<TitleBlockType, string>> = {
   arch_d_mutinybim: 'ARCH D',
   ansi_b_mutinybim: 'ANSI B',
   iso_a0_mutinybim: 'ISO A0',

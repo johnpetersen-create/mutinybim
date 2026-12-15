@@ -4,3 +4,5 @@ export * from "./check";
 export * from "./findings";
 // Contract 1.11.0: firm lookup tables.
 export * from "./lookup-tables";
+// Spatial containment and routing-zone policy rules.
+export * from "./routing-zones";

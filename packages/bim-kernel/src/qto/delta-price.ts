@@ -9,11 +9,10 @@ import type { CostBasis, CostParty, CostRate, Money } from "./types";
  * A quantity change priced with one party's own price list, in the reader's
  * process (round 8b, lane O): "+42 ft of TEST-0100 at that company's rate".
  * Two companies price the same change privately; neither sees the other's
- * rates, and nothing is stored. Only rows grouped by a classification code
- * (`code:<system>:<code>`) can meet a rate; a rate scoped to one stage or
- * type doesn't apply to a change summed across them, so only a list's
- * general rate for the code and measure is used. A code with no rate says
- * so, never $0.
+ * rates, and nothing is stored. A sized row carries the code used for
+ * pricing separately from its display group. Otherwise the whole group
+ * must match a general rate for that measure. Scoped rates cannot apply
+ * to changes summed across scopes. A missing rate is reported in noRate.
  */
 
 export interface PricedDeltaLine {
@@ -66,7 +65,9 @@ export function priceQuantityDeltas(deltas: readonly QuantityDelta[], set: PackS
   const noRate: { group: string; label: string }[] = [];
   let total = zeroMoney(source.currency);
   for (const d of deltas) {
-    const rate = general.get(`${d.group}\u0000${d.measure}`);
+    // A legacy key such as PL|2210 could be a literal code. Never guess a size by splitting it.
+    const group = d.classification ? `code:${d.classification.system}:${d.classification.code}` : d.group;
+    const rate = general.get(`${group}\u0000${d.measure}`);
     const from = asUnit(d.unit);
     const per = rate ? asUnit(rate.per) : null;
     if (!rate || !from || !per) {

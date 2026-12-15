@@ -3,10 +3,11 @@ import type { KernelErrorCode } from "../model";
 import { resolveConnectors } from "../parts";
 import type { BimElement, ElementId, ModelSettings, PartInstance } from "../types";
 import { angleBetween, connectorAccepts, dist3, partConnector, segmentLength3 } from "./geometry";
+import { segmentWidthAxis } from "./fittings/geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
-import { branchFitMessage, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
+import { branchFitMessage, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { orphanedFittingReason } from "./topology";
-import { hasSides, onItsSide } from "./orientation";
+import { onItsSide } from "./orientation";
 import { planHeadingOk } from "./route-angles";
 import { workingAngleOf } from "../work-frame";
 import { isSlopeAt, planStepsFor, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
@@ -192,9 +193,9 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
     return;
   }
   if (el.branches.length === 0) return;
-  // A round riser takes branches along its height, spaced as on a level run; one with flat sides doesn't yet.
-  if (!flat && !(plumb && !hasSides(el.size))) {
-    issues.push({ code: "unsupported_geometry", message: `Branches can only leave a level run or a round riser; ${runLabel(elements, el)} is ${plumb ? "a riser with flat sides" : "sloped"}`, elementIds: [el.id, ...el.branches] });
+  // A level run or vertical riser takes branches along its length.
+  if (!flat && !plumb) {
+    issues.push({ code: "unsupported_geometry", message: `Branches can only leave a level run or a vertical riser; ${runLabel(elements, el)} is sloped`, elementIds: [el.id, ...el.branches] });
     return;
   }
   const clear = branchClearance(el.domain, settings);
@@ -242,7 +243,8 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
     }
     const host = el.host ? elements[el.host.segmentId] : undefined;
     const sizes = el.fittingType === "accessory" && host?.kind === "run_segment" ? [host.size] : el.ports.map((p) => p.size);
-    const why = familyMismatch(family, { fittingType: el.fittingType, domain: el.domain, sizes, systemKind: system.systemKind, ...(el.angleDeg !== undefined ? { angleDeg: el.angleDeg } : {}), ...(host?.kind === "run_segment" ? { main: host.size } : {}) });
+    const angleDeg = el.angleDeg ?? el.host?.angleDeg;
+    const why = familyMismatch(family, { fittingType: el.fittingType, domain: el.domain, sizes, systemKind: system.systemKind, ...(angleDeg !== undefined ? { angleDeg } : {}), ...(host?.kind === "run_segment" ? { main: host.size } : {}) });
     if (why) issues.push({ code: "profile_incompatible", message: why, elementIds: [el.id] });
     const bad = paramIssue(family, el.params);
     if (bad) issues.push({ code: "invalid_value", message: `${family.name}: ${bad}`, elementIds: [el.id] });
@@ -290,7 +292,8 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
         return;
       }
       const rules = systemRules(system.systemKind);
-      const fitProblem = branchFitMessage(a.size, host.size, el.host.face, rules.branchMayEqualTrunk, "its");
+      const riserTarget = el.host.dir ? riserBranchFitTarget(host.size, el.host.dir, segmentWidthAxis(elements, host)) : null;
+      const fitProblem = branchFitMessage(a.size, riserTarget?.trunk ?? host.size, riserTarget?.face ?? el.host.face, rules.branchMayEqualTrunk, "its", el.host.t);
       if (fitProblem) {
         issues.push({
           code: "profile_incompatible",

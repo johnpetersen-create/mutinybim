@@ -1,7 +1,7 @@
 import { lengthText, unitSystemOf } from "../display-units";
 import { refuse } from "../command-core";
 import { asElementId, type ModelState, type Vec2 } from "../types";
-import { isVertical } from "./geometry";
+import { hostHalfHeight, isVertical } from "./geometry";
 import { portInfoIn } from "./levels-across";
 import type { RouteEndpoint } from "./commands";
 import { runLabel } from "./validate";
@@ -35,7 +35,13 @@ export function inheritedRouteHeight(model: ModelState, cmd: RouteHeightInput): 
     const ay = host.end.y - host.start.y;
     const plan2 = ax * ax + ay * ay;
     if (plan2 < 1e-6) refuse("invalid_value", `The ${runLabel(model.elements, host)} runs straight up and down, so a branch can leave it at any height; give the branch its height`, [host.id]);
-    if (!point) refuse("invalid_value", "A branch needs a point on the trunk and at least one point beyond it");
+    if (!point) {
+      if (ep.face === "top" || ep.face === "bottom") {
+        const half = hostHalfHeight(host.size);
+        return Math.round((host.start.z + (ep.face === "top" ? half : -half)) * 1000) / 1000;
+      }
+      refuse("invalid_value", "A branch needs a point on the trunk and at least one point beyond it");
+    }
     const t = Math.min(1, Math.max(0, ((point.x - host.start.x) * ax + (point.y - host.start.y) * ay) / plan2));
     return Math.round((host.start.z + (host.end.z - host.start.z) * t) * 1000) / 1000;
   }

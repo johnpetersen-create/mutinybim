@@ -124,6 +124,24 @@ It is generated from the kernel's own command schemas and the add-ons in
 force, so it stays correct as the kernel changes. `starterScriptItems()`
 returns five worked examples to copy.
 
+### Show fire ratings in a door schedule
+
+With the Architecture add-on enabled, `building.door` stores `fireRating`
+as `arch.fire_rating`. The built-in door schedule reads that value through
+the `fire_rating` column. Import `documents` from `@permitzip/bim-script`
+and call `documents.schedule` inside the layout script's `run(ctx)`.
+
+```ts
+documents.schedule(ctx, {
+  name: "Door ratings",
+  classes: ["arch.door"],
+  columns: ["mark", "fire_rating"],
+});
+```
+
+Use `documents.scheduleFields(ctx, ["arch.door"])` to list the available
+fields. Use each field's `path` in `columns`.
+
 ## What a script may not do
 
 The kit checks the source before anything runs (`checkScriptSource`,

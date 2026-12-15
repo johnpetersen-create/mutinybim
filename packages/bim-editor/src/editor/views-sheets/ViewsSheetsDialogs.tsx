@@ -20,12 +20,13 @@ import { Label } from '../../ui/label'
 import { RadioGroup, RadioGroupItem } from '../../ui/radio-group'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../../ui/select'
 import { Spinner } from '../../ui/spinner'
-import { VIEW_TYPE_LABEL, type CreatableViewType } from './types'
+import { VIEW_TYPE_LABEL, newId, type CreatableViewType } from './types'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { loadTitleBlocksFrom, type TitleBlockChoice } from './title-blocks-client'
 import { ParameterInput } from './ParameterInput'
 import { SHEET_DISCIPLINE_NONE, sheetDisciplineChoices, suggestSheetDiscipline } from './sheet-category'
-import { builtInTitleBlockLabel, isoSheetPaperLabel } from './sheet-paper-label'
+import { PAPER_NAMES, builtInTitleBlockLabel, isoSheetPaperLabel } from './sheet-paper-label'
+import { TitleBlockGraphicDialog, createStarterGraphicTitleBlock } from './TitleBlockGraphicDialog'
 
 const SHEET_FIELDS: ReadonlyArray<{ key: string; label: string; hint?: string }> = [
   { key: 'project_name', label: 'Project' },
@@ -62,6 +63,7 @@ const paperWords = (paper: { readonly x: number; readonly y: number }) => `${Mat
 
 const BUILT_IN = 'builtin:'
 const LIBRARY = 'library:'
+const SHEET_GRAPHIC = 'sheet:graphic'
 
 /** The title blocks a sheet can take: the built-in ones, then the firm library's (default first). */
 function useLibraryTitleBlocks(): { readonly choices: readonly TitleBlockChoice[]; readonly note: string | null; readonly loading: boolean } {
@@ -317,7 +319,10 @@ export function SheetDialog({
   const choice = picked ?? (firmDefault ? `${LIBRARY}${firmDefault.id}` : library.loading ? null : `${BUILT_IN}arch_d_mutinybim`)
   const libraryChoice = choice?.startsWith(LIBRARY) ? library.choices.find((c) => `${LIBRARY}${c.id}` === choice) : undefined
   // The sheet's own copy stays as it was unless another title block is picked.
-  const row: TitleBlockRow | null = choice?.startsWith(LIBRARY) ? (keptRow && choice === `${LIBRARY}${keptRow.id}` ? keptRow : (libraryChoice?.row ?? null)) : null
+  const [graphic, setGraphic] = useState<TitleBlockRow | null>(null)
+  const [editing, setEditing] = useState<Pick<TitleBlockRow, 'name' | 'definition'> | null>(null)
+  const row = choice === SHEET_GRAPHIC ? graphic
+    : choice?.startsWith(LIBRARY) ? (keptRow && choice === `${LIBRARY}${keptRow.id}` ? keptRow : (libraryChoice?.row ?? null)) : null
   const [fields, setFields] = useState<Record<string, string>>(() => ({ ...(sheet?.props?.fields ?? {}) }))
   const { error, busy, run } = useSave(onCancel)
   const onNumber = (value: string) => {
@@ -348,6 +353,21 @@ export function SheetDialog({
     const builtIn = TITLE_BLOCK_TYPES.find((t) => `${BUILT_IN}${t}` === value)
     if (builtIn) setTitleBlock(builtIn)
   }
+  if (editing) return (
+    <TitleBlockGraphicDialog
+      open
+      initialName={editing.name}
+      initialDefinition={editing.definition}
+      canPublish={false}
+      onClose={() => setEditing(null)}
+      onApplyToSheet={(input) => {
+        // Each edit is a sheet-local copy. Never reuse the source library row's identity.
+        setGraphic({ ...input, id: newId('sheet-title-block'), revision: 1 })
+        setPicked(SHEET_GRAPHIC)
+        setEditing(null)
+      }}
+    />
+  )
   const shownFields = row ? [...SHEET_FIELDS.filter((f) => f.key !== 'client' && f.key !== 'status'), ...LIBRARY_SHEET_FIELDS] : SHEET_FIELDS
   return (
     <Dialog open onOpenChange={(open) => !open && onCancel()}>
@@ -409,6 +429,7 @@ export function SheetDialog({
                   <SelectValue placeholder="Loading the firm's title blocks…" />
                 </SelectTrigger>
                 <SelectContent>
+                  {graphic && <SelectItem value={SHEET_GRAPHIC}>{graphic.name} (sheet copy)</SelectItem>}
                   {library.choices.length > 0 && (
                     <SelectGroup>
                       <SelectLabel>Firm library</SelectLabel>
@@ -436,6 +457,21 @@ export function SheetDialog({
                   </SelectGroup>
                 </SelectContent>
               </Select>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={choice === null || busy}
+                onClick={() => setEditing(row ?? {
+                  name: `${PAPER_NAMES[titleBlock]} graphic`,
+                  definition: {
+                    ...createStarterGraphicTitleBlock('right'),
+                    paperName: PAPER_NAMES[titleBlock],
+                    paperMm: sheetPaperSize({ props: { titleBlock } }),
+                  },
+                })}
+              >
+                {row ? 'Edit title block graphics' : 'New graphic title block'}
+              </Button>
               {library.note ? <FieldDescription>{library.note}</FieldDescription> : <FieldDescription>Firm title blocks and the default: Settings › MutinyBIM library › Title blocks.</FieldDescription>}
             </Field>
             <FieldDescription>

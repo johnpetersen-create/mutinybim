@@ -1,8 +1,10 @@
 /**
  * @jest-environment node
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as WebIFC from "web-ifc";
-import type { ReferencePlan } from "@permitzip/bim-kernel";
+import { extractLinkedWalls, linkedWallFrame, resolveLinkedWallHost, snapToLinkedWallFace, type ReferencePlan } from "@permitzip/bim-kernel";
 import { cutIfcPlan, cutIfcSection, deriveModelFrame, indexPolyCurveSegments, listStoreys, storeyLevel } from "../src/ifc-plan";
 import { FIRST_PARTY_LINKED_DISPLAY } from "./fixtures/linked-display";
 import { fromRowMajor, IDENTITY4 } from "../src/plan-geometry";
@@ -245,8 +247,28 @@ describe("IFC -> plan background", () => {
     expect(extent(door)).toEqual({ minX: expect.closeTo(hinge.x, 0), maxX: expect.closeTo(hinge.x + 3 * FT, 0), minY: expect.closeTo(hinge.y, 0), maxY: expect.closeTo(hinge.y + 3 * FT, 0) });
   });
 
+  it("refreshes the Showcase duplex against the studio IFC after a translated recut", () => {
+    const studio = readFileSync(join(__dirname, "../../../scripts/bim/studio.ifc"));
+    const id = api.OpenModel(studio, { COORDINATE_TO_ORIGIN: false });
+    try {
+      const cut = (dx: number) => cutIfcPlan(api, id, {
+        id: "showcase-architecture", file: "studio.ifc", bytes: studio, discipline: "architecture",
+        ifcToHostMetres: fromRowMajor([[1, 0, 0, dx], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
+        storeyName: "Level 1", cutAboveLevelMm: 1219.2, display: FIRST_PARTY_LINKED_DISPLAY,
+      }).wallSource;
+      const original = cut(0);
+      const snap = snapToLinkedWallFace({ x: -2134, y: 6248 }, extractLinkedWalls([original], { cutZMm: 1219.2 }))!;
+      expect(snap.host).toMatchObject({ globalId: "7YvctVUKr0kugbFTf53O9L", stationMm: 1066 });
+      expect(extractLinkedWalls([original], { cutZMm: 1300 })).toEqual([]);
+      const refreshed = resolveLinkedWallHost(snap.host, extractLinkedWalls([cut(0.25)], { cutZMm: 1219.2 }))!;
+      expect(linkedWallFrame(refreshed).position).toEqual({ x: -1884, y: 6248 });
+    } finally {
+      api.CloseModel(id);
+    }
+  });
+
   it("applies the link placement once (180 degrees about Z)", () => {
-    const { plan } = cutIfcPlan(api, modelId, {
+    const { plan, wallSource } = cutIfcPlan(api, modelId, {
       id: "t",
       file: "feet-wall.ifc",
       bytes,
@@ -265,6 +287,18 @@ describe("IFC -> plan background", () => {
     expect(wall.minX).toBeCloseTo(-20 * FT, 1);
     expect(wall.maxX).toBeCloseTo(0, 1);
     expect(wall.minY).toBeCloseTo(-0.5 * FT, 1);
+    const globalId = "7YvctVUKr0kugbFTf53O9L";
+    const segments = plan.wallCuts![globalId]!;
+    const actual = snapToLinkedWallFace({ x: -10 * FT, y: -200 }, extractLinkedWalls([wallSource]));
+    expect(actual?.pointOnFace.y).toEqual(wall.minY);
+    expect(actual?.host.globalId).toEqual(globalId);
+    const walls = extractLinkedWalls([{ modelId: plan.id, label: "Feet", elements: [{
+      kind: "wall", ifcClass: "IFCWALL", name: "Feet wall", globalId,
+      box: [-20 * FT, -170, 0, 0, 20, 10 * FT], wallCuts: [{ zMm: 4 * FT, segments }],
+    }] }], { cutZMm: 4 * FT });
+    const hit = snapToLinkedWallFace({ x: -10 * FT, y: -200 }, walls)!;
+    expect(hit.pointOnFace).toEqual({ x: -10 * FT, y: wall.minY });
+    expect(hit.rotationDeg).toBe(180);
   });
 
   it("refuses an unknown storey with the names it has", () => {

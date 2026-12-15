@@ -1,5 +1,6 @@
 import { hostLineOf, hostVoidRow, wallBaseAtMm, type BimElement, type ClassSolidPart, type ClassSolidsRow, type KindSolidContext, type Vec2 } from "@permitzip/bim-kernel";
 import { resolveDoorOperation, resolveDoorSide, WINDOW_PARTITIONING_KEY } from "./graphics";
+import { GLAZED_LEAF_KEY } from "./parameters";
 import { railingClassParts } from "./railing";
 import { valueOf } from "./values";
 
@@ -93,6 +94,24 @@ function frame(h: Hole, bottom: number, out: ClassSolidPart[]): void {
   out.push(box(h, h.a + f, h.b - f, -d, d, h.hi - f, h.hi));
 }
 
+/** The moving panel, including the rails around the clear opening. Never
+ * leave a solid backing behind the pane or invert the rails on a tiny leaf. */
+function glazedPanel(h: Hole, a: number, b: number, offset: number, top: number, out: ClassSolidPart[]): void {
+  const stile = 60;
+  const bottomRail = 120;
+  const l0 = offset - LEAF_MM / 2;
+  const l1 = offset + LEAF_MM / 2;
+  if (b - a <= 2 * stile + 20 || top - h.lo <= bottomRail + stile + 20) {
+    out.push(box(h, a, b, l0, l1, h.lo, top));
+    return;
+  }
+  out.push(box(h, a, a + stile, l0, l1, h.lo, top));
+  out.push(box(h, b - stile, b, l0, l1, h.lo, top));
+  out.push(box(h, a + stile, b - stile, l0, l1, h.lo, h.lo + bottomRail));
+  out.push(box(h, a + stile, b - stile, l0, l1, top - stile, top));
+  out.push(box(h, a + stile, b - stile, offset - GLASS_MM / 2, offset + GLASS_MM / 2, h.lo + bottomRail, top - stile, "glazing"));
+}
+
 export const DOOR_BODY: ClassSolidsRow = {
   classId: "arch.door",
   label: "Door frame and leaf",
@@ -108,24 +127,12 @@ export const DOOR_BODY: ClassSolidsRow = {
     const s0 = h.a + FRAME_FACE_MM;
     const s1 = h.b - FRAME_FACE_MM;
     const top = h.hi - FRAME_FACE_MM;
-    if (op.includes("SLIDING")) {
-      // Glazed sliding door leaves: framed stiles/rails + clear vision glass
+    if ((op === "SINGLE_SWING_LEFT" || op === "SINGLE_SWING_RIGHT") && valueOf(el, ctx.elements, GLAZED_LEAF_KEY) === true) {
+      glazedPanel(h, s0, s1, (d0 + d1) / 2, top, out);
+    } else if (op.includes("SLIDING")) {
       const mid = (s0 + s1) / 2;
-      const stile = 60;
-      for (const [a, b, off] of [
-        [s0, mid + 20, -LEAF_MM * 0.45],
-        [mid - 20, s1, LEAF_MM * 0.45],
-      ] as const) {
-        const l0 = off - LEAF_MM / 2;
-        const l1 = off + LEAF_MM / 2;
-        out.push(box(h, a, a + stile, l0, l1, h.lo, top));
-        out.push(box(h, b - stile, b, l0, l1, h.lo, top));
-        out.push(box(h, a + stile, b - stile, l0, l1, h.lo, h.lo + 120));
-        out.push(box(h, a + stile, b - stile, l0, l1, top - stile, top));
-        if (b - a > 2 * stile + 20 && top - h.lo > 200) {
-          out.push(box(h, a + stile, b - stile, off - GLASS_MM / 2, off + GLASS_MM / 2, h.lo + 120, top - stile, "glazing"));
-        }
-      }
+      glazedPanel(h, s0, mid + 20, -LEAF_MM * 0.45, top, out);
+      glazedPanel(h, mid - 20, s1, LEAF_MM * 0.45, top, out);
     } else if (op === "ROLLINGUP") {
       // Ribbed sectional overhead / garage door with horizontal panel rails and top vision lites
       const panels = 4;

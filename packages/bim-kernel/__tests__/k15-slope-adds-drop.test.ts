@@ -7,7 +7,7 @@
  * beside the connector ("Sloped at 1/4" per ft, the drain would reach its other
  * end … below the connection there").
  */
-import { pitchNodes } from "../src";
+import { executeCommand, pitchNodes, type Command } from "../src";
 import { FT, IN, K15Model, LAV, PVC, SAN, zAtX } from "./k15-fixtures";
 
 describe("pitchNodes: the drop it adds", () => {
@@ -27,6 +27,12 @@ describe("pitchNodes: the drop it adds", () => {
   it("a connector below where the fall brings it would need water to run uphill: still refused", () => {
     const out = pitchNodes([{ x: 0, y: 0, z: 560 }, { x: 6000, y: 0, z: 500 }], base);
     expect("refusal" in out && out.refusal).toMatch(/the drain would reach its other end \d+'-[\d /]+" above the connection/);
+  });
+
+  it("reports both the pitch and miss in the requested metric display profile", () => {
+    const nodes = [{ x: 0, y: 0, z: 560 }, { x: 6000, y: 0, z: 500 }];
+    const out = pitchNodes(nodes, { ...base, units: "metric" });
+    expect("refusal" in out && out.refusal).toMatch(/Sloped at 2\.08\s?%, the drain would reach its other end 65 mm above the connection/);
   });
 
   it("a miss shorter than the shortest straight piece can't be a drop: refused", () => {
@@ -82,5 +88,30 @@ describe("routing a lavatory's waste to a sloped branch 12 ft away", () => {
   it("the waste sits below where the fall reaches it: refused in words (water would run uphill)", () => {
     const m = site(650);
     expect(m.refused({ type: "route_run", idPrefix: "arm", levelId: "lvl-1", domain: "pipe", size: PVC(1.25), system: SAN, points: [{ x: 0, y: 12 * FT }], from: { kind: "part", partId: "lav", connectorId: "waste" }, to: { kind: "run_branch", segmentId: "main-s1" } })).toMatch(/the drain would reach its other end/);
+  });
+});
+
+describe("drain commands use metric message units without changing slope or geometry", () => {
+  it("uses percent in metric and shows a minimum pitch that is safe to follow", () => {
+    const m = new K15Model();
+    const command = { type: "route_run", idPrefix: "main", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 900, system: SAN, points: [{ x: 0, y: 0 }, { x: 6_000, y: 0 }] } satisfies Command;
+    m.ok(command);
+    const metric = { ...m.head, settings: { ...m.head.settings, unitSystem: "metric" } } as const;
+    for (const edit of [
+      { ...command, idPrefix: "too-flat", slopeInPerFt: 0.125 },
+      { type: "set_slope", segmentId: "main-s1", inPerFt: 0.125 },
+    ] as const) {
+      const bad = executeCommand(metric, edit);
+      if (bad.ok) throw new Error("The same slope below the minimum must still be refused");
+      expect(bad.error.message).toMatch(/1\.04\s?% is flatter than the 2\.09\s?%/);
+      expect(bad.error.message).not.toContain("per ft");
+    }
+    const good = { type: "set_slope", segmentId: "main-s1", inPerFt: 0.5 } as const;
+    const a = executeCommand(m.head, good);
+    const b = executeCommand(metric, good);
+    if (!a.ok || !b.ok) throw new Error("The same slope above the minimum must still be accepted");
+    expect(a.summary?.[0]).toContain('1/2" per ft');
+    expect(b.summary?.[0]).toMatch(/slopes 4\.17\s?%/);
+    expect(b.model.elements["main-s1"]).toEqual(a.model.elements["main-s1"]);
   });
 });

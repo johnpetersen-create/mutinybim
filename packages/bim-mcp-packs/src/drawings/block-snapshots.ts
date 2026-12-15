@@ -128,6 +128,7 @@ function tableInput(spec: FieldBlockSpec): BlockTableInput | null {
       ...(t.monochromeLines !== undefined ? { monochromeLines: t.monochromeLines } : {}),
     };
   }
+  if (t.kind === "spec_sheet") return null;
   const scope = t.scope.kind === "model" ? { kind: "model" as const } : t.scope.kind === "level" ? { kind: "level" as const, levelId: t.scope.levelId } : { kind: "zone" as const, zoneId: t.scope.zoneId };
   return { kind: t.kind, scope };
 }

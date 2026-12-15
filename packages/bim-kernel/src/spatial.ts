@@ -28,9 +28,24 @@ const idSchema = z.string().min(1).max(200);
 export const HOST_SURFACES = ["slab", "roof"] as const;
 export type HostSurface = (typeof HOST_SURFACES)[number];
 
+const facePoint = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
+
 export const partHostSchema = z.discriminatedUnion("kind", [
   /** One of our slabs; its top is its level's floor. */
   z.object({ kind: z.literal("slab"), elementId: idSchema }).strict(),
+  // Snapshot the oriented finish segment so replay and offline moves need no external IFC.
+  z.object({
+    kind: z.literal("linked_wall_face"),
+    linkedModelId: idSchema,
+    globalId: idSchema,
+    start: facePoint,
+    end: facePoint,
+    // A finish segment may start at a doorway. The full axis survives offline moves.
+    wallAxis: z.object({ start: facePoint, end: facePoint }).strict().optional(),
+    stationMm: z.number().finite().min(0).max(10_000_000),
+    side: z.union([z.literal(1), z.literal(-1)]),
+    faceOffsetMm: z.number().finite().min(-1000).max(1000).optional(),
+  }).strict(),
   /** A linked model's slab or roof. */
   z
     .object({
@@ -75,6 +90,13 @@ export type PartHost = z.infer<typeof partHostSchema>;
 
 /** The protocol feature for a part mounted on a wall's finish face (`PartHost` kind `wall_face`). */
 export const PARTS_WALL_FACE_HOST_FEATURE = "parts:wall_face_host";
+
+export const PARTS_LINKED_WALL_FACE_FEATURE = "parts:linked_wall_face";
+export type LinkedWallHost = Extract<PartHost, { kind: "linked_wall_face" }>;
+
+export function linkedWallFrame(host: LinkedWallHost): WallFaceFrame {
+  return wallFaceFrame({ ...host, thickness: 0 }, host.stationMm, host.side, host.faceOffsetMm);
+}
 
 export interface WallFaceFrame {
   readonly position: Vec2;
@@ -451,6 +473,22 @@ export function resolveMovedWallFacePart(
 ): { readonly position: Vec2; readonly rotationDeg: number; readonly host: PartHost | undefined; readonly changed: boolean } {
   const hasLinks = Boolean(prev.links && Object.keys(prev.links).length > 0);
   const maxDistanceMm = opts.maxDistanceMm ?? 450;
+  if (prev.host?.kind === "linked_wall_face") {
+    const host = prev.host;
+    const { stationMm } = wallStationOf({ ...host, thickness: 0 }, candidatePos);
+    const next = { ...host, stationMm };
+    const frame = linkedWallFrame(next);
+    const distance = Math.hypot(candidatePos.x - frame.position.x, candidatePos.y - frame.position.y);
+    const native = nearestWallFace(model, prev.levelId, candidatePos, { ...opts, maxDistanceMm });
+    if (distance <= maxDistanceMm && (!native || distance <= native.distanceMm) && (!hasLinks || frame.rotationDeg === prev.rotationDeg)) {
+      return { position: frame.position, rotationDeg: frame.rotationDeg, host: next, changed: true };
+    }
+    if (native && (!hasLinks || native.rotationDeg === prev.rotationDeg)) {
+      return { position: native.position, rotationDeg: native.rotationDeg,
+        host: { kind: "wall_face", elementId: native.wallId, side: native.side, stationMm: native.stationMm }, changed: true };
+    }
+    return { position: candidatePos, rotationDeg: prev.rotationDeg, host: undefined, changed: true };
+  }
   if (prev.host?.kind === "wall_face") {
     const snap = nearestWallFace(model, prev.levelId, candidatePos, {
       maxDistanceMm,
@@ -629,6 +667,7 @@ export function lineHostTopMm(model: ModelState, elementId: string, stationMm: n
 
 /** Top of the surface a host names, or null when it is gone. */
 export function hostTopMm(model: ModelState, host: PartHost): number | null {
+  if (host.kind === "linked_wall_face") return null;
   if (host.kind === "linked") return host.topMm;
   if (host.kind === "element") return lineHostTopMm(model, host.elementId, host.stationMm);
   if (host.kind === "wall_face") {
@@ -643,6 +682,7 @@ export function hostTopMm(model: ModelState, host: PartHost): number | null {
 }
 
 export function hostName(model: ModelState, host: PartHost): string {
+  if (host.kind === "linked_wall_face") return `linked wall ${host.globalId}`;
   if (host.kind === "linked") return `${host.name} (linked)`;
   if (host.kind === "wall_face") {
     const wall = model.elements[host.elementId];
@@ -666,8 +706,8 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
   if (part.planned !== undefined) return { status: "none", label: "Not placed yet", topMm: null, curbMm, gapMm: null };
   if (!part.host) return { status: "none", label: "No host", topMm: null, curbMm, gapMm: null };
   const name = hostName(model, part.host);
-  if (part.host.kind === "wall_face") {
-    const wall = model.elements[part.host.elementId];
+  if (part.host.kind === "wall_face" || part.host.kind === "linked_wall_face") {
+    const wall = part.host.kind === "wall_face" ? model.elements[part.host.elementId] : { ...part.host, kind: "wall" as const, thickness: 0 };
     if (wall?.kind !== "wall") return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
     const top = hostTopMm(model, part.host);
     const expected = wallFaceFrame(wall, part.host.stationMm, part.host.side, part.host.faceOffsetMm ?? 0);

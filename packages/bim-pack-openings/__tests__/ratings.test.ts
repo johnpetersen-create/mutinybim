@@ -31,8 +31,13 @@ describe("ratingState on doors", () => {
     if (s.s === "rated") expect(s.hours).toBeCloseTo(hours, 9);
   });
 
-  it.each(["", "  ", "NR", "n/a", "None", "non-rated", "unrated", "-", "0", "0 min", "0.0 hr"])("%j is unrated", (text) => {
+  it.each(["", "  "])("%j is unrated, with nothing written", (text) => {
     expect(stateOf(text)).toEqual({ s: "unrated" });
+  });
+
+  // Idea 229: a value that says "no rating" is unrated too, and the state keeps what was written.
+  it.each(["NR", "n/a", "None", "non-rated", "unrated", "-", "0", "0 min", "0.0 hr"])("%j is unrated, marked as written", (text) => {
+    expect(stateOf(text)).toEqual({ s: "unrated", marked: { key: "arch.fire_rating", raw: text } });
   });
 
   it("a door with no rating at all is unrated", () => {

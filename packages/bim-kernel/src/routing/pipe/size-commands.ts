@@ -2,7 +2,7 @@ import { z } from "zod";
 import { refuse, type ExecuteResult } from "../../command-core";
 import type { Command } from "../../commands";
 import { asElementId, type ModelState } from "../../types";
-import { Chain } from "../connect-commands";
+import { Chain } from "../command-chain";
 import { runLabel } from "../validate";
 
 /**

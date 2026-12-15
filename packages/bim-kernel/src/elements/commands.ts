@@ -28,10 +28,10 @@ import { elementTypeSize, starterElementType, starterTypeRecord } from "./starte
 import { WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { executeLineEndCommand, isLineEndCommand, lineEndCommandSchemas } from "../joins/end-commands";
 import { currentSchemaVersion } from "../schema-version/registry";
-import { draftElements } from "../store";
+import { draftElements, elementsOfKind } from "../store";
 import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
-import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingSillProblem } from "../hosting/rows";
+import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingWallFit } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
@@ -442,12 +442,10 @@ function checkResizedOpening(opening: Opening, nextWidth: number, nextHeight: nu
   if (opening.offset - nextWidth / 2 < 0 || opening.offset + nextWidth / 2 > len) {
     refuse("invalid_value", `The ${what} would be ${lengthText(nextWidth, units)} wide and wouldn't fit on its wall (${lengthText(len, units)} long). Move it along the wall or pick a narrower type`, [opening.id, host.id]);
   }
-  const sillVal = opening.values?.[OPENING_SILL_KEY];
-  if (typeof sillVal === "number" && host.kind === "wall") {
-    const why = openingSillProblem(what, sillVal, nextHeight, `wall ${host.id}`, host.height, units);
-    if (why) refuse("invalid_value", why, [opening.id, host.id]);
-  }
-  const newLo = openingSillMm(opening, working);
+  const { sillMm: newLo, problem } = openingWallFit(opening, working, {
+    what, heightMm: nextHeight, hostName: `wall ${host.id}`, hostHeightMm: host.kind === "wall" ? host.height : null, units,
+  });
+  if (host.kind === "wall" && problem) refuse("invalid_value", problem, [opening.id, host.id]);
   const newHi = newLo + nextHeight;
   for (const siblingId of hostedIds(working, host.id)) {
     if (siblingId === opening.id) continue;
@@ -519,12 +517,13 @@ function applyElementType(
       return { next: { ...typed, size: { x, y }, ...(height !== undefined ? { height } : {}) }, resized };
     }
     case "opening": {
-      if (sameType || (size?.widthMm === undefined && size?.heightMm === undefined)) return { next: typed, resized: false };
-      const nextWidth = size.widthMm !== undefined ? roundDim(size.widthMm) : typed.width;
-      const nextHeight = size.heightMm !== undefined ? roundDim(size.heightMm) : typed.height;
-      if (nextWidth !== typed.width || nextHeight !== typed.height) {
+      if (sameType) return { next: typed, resized: false };
+      const nextWidth = size?.widthMm !== undefined ? roundDim(size.widthMm) : typed.width;
+      const nextHeight = size?.heightMm !== undefined ? roundDim(size.heightMm) : typed.height;
+      const resized = nextWidth !== typed.width || nextHeight !== typed.height;
+      if (resized || (base.kind === "opening" && openingSillMm(typed, working) !== openingSillMm(base, working))) {
         checkResizedOpening(typed, nextWidth, nextHeight, working, model);
-        return { next: { ...typed, width: nextWidth, height: nextHeight }, resized: true };
+        return { next: { ...typed, width: nextWidth, height: nextHeight }, resized };
       }
       return { next: typed, resized: false };
     }
@@ -780,7 +779,11 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         for (const el of targets) {
           const base = current(el);
           if (command.typeId === null) {
-            write(el, clearElementType(base));
+            const cleared = clearElementType(base);
+            if (base.kind === "opening" && cleared.kind === "opening" && openingSillMm(cleared, working) !== openingSillMm(base, working)) {
+              checkResizedOpening(cleared, cleared.width, cleared.height, working, model);
+            }
+            write(el, cleared);
             continue;
           }
           const applied = applyElementType(base, asElementId(command.typeId), newType, drawnSize, working, model);
@@ -828,6 +831,8 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           }
           return merged;
         };
+        const openingSillEdits = new Map<ElementId, Opening>();
+        const changedSillTypes = new Set<ElementId>();
         for (const el of targets) {
           if (el.kind === "part") {
             const effValues = resolveChangesFor(el, el.values);
@@ -873,15 +878,38 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             if (v === null) delete values[k];
             else values[k] = v;
           }
-          // A door or window's sill has to leave it inside its wall.
+          const next = Object.keys(values).length === 0 ? without(base, "values") : { ...base, values };
+          write(el, next);
           const sill = effValues[OPENING_SILL_KEY];
-          if (base.kind === "opening" && sill !== undefined && sill !== null) {
-            const host = reader.find(asElementId(base.hostId));
-            const what = `${base.openingType.replace(/_/g, " ")}${base.mark ? ` ${base.mark}` : ""}`;
-            const why = typeof sill === "number" ? openingSillProblem(what, sill, base.height, host && (isCoreElement(host) || isClassifiedElement(host)) ? elementName(host) : "its wall", host?.kind === "wall" ? host.height : null, unitSystemOf(model)) : `The ${what}'s sill height is a length in mm`;
-            if (why) refuse("invalid_value", why, [base.id]);
+          if (next.kind === "opening" && sill !== undefined) {
+            if (sill === null && next.typeId !== undefined) reader.find(next.typeId);
+            openingSillEdits.set(next.id, next);
+          } else if (next.kind === "element_type" && sill !== undefined && next.values?.[OPENING_SILL_KEY] !== base.values?.[OPENING_SILL_KEY]) {
+            changedSillTypes.add(next.id);
           }
-          write(el, Object.keys(values).length === 0 ? without(base, "values") : { ...base, values });
+        }
+        // A clear may inherit from a type also edited by this command. Check
+        // wall fit against the complete draft before returning any writes.
+        if (changedSillTypes.size > 0) {
+          // Query the kind index once for the batch. An explicit sill masks the type.
+          for (const opening of elementsOfKind(working, "opening")) {
+            if (opening.typeId === undefined || !changedSillTypes.has(opening.typeId) || opening.values?.[OPENING_SILL_KEY] !== undefined) continue;
+            reader.find(opening.id);
+            openingSillEdits.set(opening.id, opening);
+          }
+        }
+        for (const opening of openingSillEdits.values()) {
+          const host = reader.find(asElementId(opening.hostId));
+          const what = `${opening.openingType.replace(/_/g, " ")}${opening.mark ? ` ${opening.mark}` : ""}`;
+          const { problem } = openingWallFit(opening, working, {
+            what,
+            heightMm: opening.height,
+            hostName: host && (isCoreElement(host) || isClassifiedElement(host)) ? elementName(host) : "its wall",
+            hostHeightMm: host?.kind === "wall" ? host.height : null,
+            units: unitSystemOf(model),
+            rejectNonLengthSill: true,
+          });
+          if (problem) refuse("invalid_value", problem, [opening.id]);
         }
         summary = `Set ${plural(totalKeys, "value")} on ${plural(targets.length, "element")}`;
         break;

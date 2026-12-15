@@ -7,7 +7,18 @@ import { scriptItemSchema, type ScriptItem } from "./items/script";
 import { designLimitItemSchema, type DesignLimitItem } from "./items/design-limit";
 import { lookupTableItemSchema, type LookupTableItem } from "./items/lookup-table";
 import { elementTypeItemSchema, type ElementTypeItem } from "./items/element-type";
-import { keynoteTableItemSchema, titleBlockItemSchema, type KeynoteTableItem, type TitleBlockItem } from "./items/sheet-items";
+import {
+  detailAssemblyItemSchema,
+  keynoteTableItemSchema,
+  specSheetItemSchema,
+  standardLegendItemSchema,
+  titleBlockItemSchema,
+  type DetailAssemblyItem,
+  type KeynoteTableItem,
+  type SpecSheetItem,
+  type StandardLegendItem,
+  type TitleBlockItem,
+} from "./items/sheet-items";
 import {
   decisionTemplateItemSchema,
   stageProgramTemplateItemSchema,
@@ -264,6 +275,12 @@ export const libraryBundleSchema = z.object({
   titleBlocks: z.array(titleBlockItemSchema).max(200).default([]),
   /** Keynote tables (round 15): a firm's keynotes by key. */
   keynoteTables: z.array(keynoteTableItemSchema).max(500).default([]),
+  /** Reusable CSI / discipline specification sheets for sheet placement. */
+  specSheets: z.array(specSheetItemSchema).max(500).default([]),
+  /** Reusable 2D detail assembly references or inline firm definitions. */
+  detailAssemblies: z.array(detailAssemblyItemSchema).max(1000).default([]),
+  /** Reusable live-legend sheet presets (`LegendTableSpec`). */
+  standardLegends: z.array(standardLegendItemSchema).max(500).default([]),
   /** View templates: reusable view range, V/G override, and pack-graphics presets for firms and add-ons. */
   viewTemplates: z.array(viewTemplateItemSchema).max(500).default([]),
   /** Reusable Firm Decision Library templates (Basis-of-Design determinations + public/firm-private rationale). */
@@ -314,6 +331,9 @@ export const ITEM_SECTIONS = {
   element_type: "elementTypes",
   title_block: "titleBlocks",
   keynote_table: "keynoteTables",
+  spec_sheet: "specSheets",
+  detail_assembly: "detailAssemblies",
+  standard_legend: "standardLegends",
   view_template: "viewTemplates",
   decision_template: "decisionTemplates",
   stage_program_template: "stageProgramTemplates",
@@ -342,6 +362,9 @@ export interface ItemBodyByType {
   readonly element_type: ElementTypeItem;
   readonly title_block: TitleBlockItem;
   readonly keynote_table: KeynoteTableItem;
+  readonly spec_sheet: SpecSheetItem;
+  readonly detail_assembly: DetailAssemblyItem;
+  readonly standard_legend: StandardLegendItem;
   readonly view_template: ViewTemplateItem;
   readonly decision_template: DecisionTemplateItem;
   readonly stage_program_template: StageProgramTemplateItem;
@@ -370,6 +393,9 @@ export const ITEM_TYPE_LABELS: Readonly<Record<LibraryItemType, string>> = {
   element_type: "Element type",
   title_block: "Title block",
   keynote_table: "Keynote table",
+  spec_sheet: "Specification sheet",
+  detail_assembly: "Detail assembly",
+  standard_legend: "Standard legend",
   view_template: "View template",
   decision_template: "Decision template",
   stage_program_template: "4D stage program template",
@@ -395,6 +421,9 @@ const ITEM_SCHEMAS = {
   element_type: elementTypeItemSchema,
   title_block: titleBlockItemSchema,
   keynote_table: keynoteTableItemSchema,
+  spec_sheet: specSheetItemSchema,
+  detail_assembly: detailAssemblyItemSchema,
+  standard_legend: standardLegendItemSchema,
   view_template: viewTemplateItemSchema,
   decision_template: decisionTemplateItemSchema,
   stage_program_template: stageProgramTemplateItemSchema,

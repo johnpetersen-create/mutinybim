@@ -19,6 +19,7 @@ import {
   asElementId,
   assemblyThermalSummary,
   boxOf,
+  canonicalJson,
   containsPoint,
   dayOfYearFromMonthDay,
   elementsOfKind,
@@ -31,7 +32,9 @@ import {
   siteOriginFromElement,
   buildSiteImageryDrapeFromGeoBounds,
   ingestDemGridToLocalPoints,
-  ingestSiteMassingGeoJson,
+  prepareSiteMassingImport,
+  mergeSiteMassing,
+  normalizeSiteMassing,
   solarPositionForSite,
   spaceOutlines,
   viewAtmosphereSchema,
@@ -1667,7 +1670,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     opts?: ImportSiteBuildingsGeoJsonOptions,
   ): { readonly count: number; readonly ids: readonly string[] } {
     const origin = resolveGeoOrigin(opts?.origin, "rendering.importSiteBuildingsGeoJson");
-    const ingested = ingestSiteMassingGeoJson(geojson, origin, {
+    const { massing: ingested, sources } = prepareSiteMassingImport(geojson, origin, {
+      source: "manual",
       ...(opts?.defaultHeight ? { defaultHeightMm: measureIn(opts.defaultHeight, "mm") } : {}),
       ...(opts?.floorHeight ? { floorHeightMm: measureIn(opts.floorHeight, "mm") } : {}),
       ...(opts?.excludeRadius ? { excludeRadiusMm: measureIn(opts.excludeRadius, "mm") } : {}),
@@ -1679,20 +1683,14 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       "rendering.importSiteBuildingsGeoJson",
       (model) => siteOf(model).visualContext ?? {},
     );
-    const mergedMassing = opts?.replace
-      ? ingested
-      : [
-          ...(existing.surroundingMassing ?? []).filter((m) => !ingested.some((n) => n.id === m.id)),
-          ...ingested,
-        ];
-    ctx.edit({
-      type: "set_site_visual_context",
-      imageryDrape: existing.imageryDrape ?? null,
-      surroundingMassing: mergedMassing.map((m) => ({ ...m, outline: [...m.outline] })),
-      scatterGroups: existing.scatterGroups
-        ? existing.scatterGroups.map((g) => ({ ...g, instances: [...g.instances] }))
-        : [],
-    });
+    const saved = existing.surroundingMassing ?? [];
+    const mergedMassing = mergeSiteMassing(opts?.replace ? [] : saved, ingested, sources);
+    if (canonicalJson(mergedMassing.map(normalizeSiteMassing)) !== canonicalJson(saved)) {
+      ctx.edit({
+        type: "set_site_visual_context",
+        surroundingMassing: mergedMassing.map((m) => ({ ...m, outline: [...m.outline] })),
+      });
+    }
     return { count: ingested.length, ids: ingested.map((m) => m.id) };
   }
 
@@ -1713,6 +1711,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       id: surfaceId,
       name: opts?.name ?? "Existing Ground (DEM)",
       role: opts?.role ?? "existing",
+      featureLineIds: [],
       spotPoints: sampled.points.map((p) => ({
         id: p.id,
         xMm: p.xMm,

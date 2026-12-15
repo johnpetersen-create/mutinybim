@@ -4,16 +4,27 @@ import { elementsOfKind, kindsWrittenSince } from "../store";
 import { viewLevelNames } from "../levels";
 import { siteOf } from "../site";
 import { sheetFieldValues } from "../project-parameters";
-import { DEFAULT_PARTITION, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
+import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asElementId, asRevision, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
 import { drawNorthArrow } from "./north";
-import type { Primitive, SceneFont } from "./sheet";
-import { titleBlockStripFrame, type TitleBlockDefinition, type TitleBlockFont, type TitleBlockLogo, type TitleBlockSlot } from "./title-block-definition";
+import type { Primitive, SceneFont, SheetScene } from "./sheet";
+import {
+  titleBlockDrawingArea,
+  titleBlockOrientationOf,
+  titleBlockStripFrame,
+  type TitleBlockDefinition,
+  type TitleBlockFont,
+  type TitleBlockGraphicSlot,
+  type TitleBlockGraphicText,
+  type TitleBlockLogo,
+  type TitleBlockSlot,
+} from "./title-block-definition";
 
 /**
  * Draws a library title block (`title-block-definition.ts`): the border with
- * its binding margin and the vertical strip of slots on the right edge. One
- * drawer for every firm's row; the values come from the sheet's fields, then
- * the project's (the host passes them), then the model (key plan, scale).
+ * its binding margin and the strip of slots along the right edge (default) or
+ * bottom edge. One drawer for every firm's row; the values come from the
+ * sheet's fields, then the project's (the host passes them), then the model
+ * (key plan, scale).
  */
 
 export interface TitleBlockInputs {
@@ -119,6 +130,61 @@ export function titleBlockRowValues(model: ModelState, sheet: Sheet, def: TitleB
     sheetNumber: sheet.number,
     footer: footer?.text ?? "",
   };
+}
+
+/**
+ * Resolves every standard and custom sheet/project field key into one flat
+ * lookup map for `"graphic"` slot bindings and `{field}` interpolation.
+ * Sheet fields win over project parameters, which win over host inputs.
+ */
+export function titleBlockFieldMap(
+  model: ModelState,
+  sheet: Sheet,
+  def: TitleBlockDefinition,
+  inputs: TitleBlockInputs,
+  values?: TitleBlockValues,
+): Readonly<Record<string, string>> {
+  const fields = sheetFieldValues(model, sheet);
+  const v = values ?? titleBlockRowValues(model, sheet, def, inputs);
+  const out: Record<string, string> = {};
+  for (const [k, raw] of Object.entries(fields)) {
+    out[k] = plain(raw);
+  }
+  if (inputs.consultants) {
+    for (const [k, raw] of Object.entries(inputs.consultants)) {
+      if (!out[k]) out[k] = plain(raw);
+    }
+  }
+  const latestRev = v.revisions[0];
+  const state = upper(fieldOr(fields, "project_state", inputs.projectState));
+  const resolved: Record<string, string> = {
+    sheet_number: v.sheetNumber,
+    sheet_title: v.sheetTitle,
+    project_name: v.projectName,
+    project_number: v.projectNumber,
+    project_address: v.projectAddress,
+    address: v.projectAddress,
+    project_state: state,
+    contract_number: v.contractNumber,
+    firm_name: v.firmLines[0] ?? plain(fieldOr(fields, "firm_name", inputs.firmName)),
+    registration: v.registration,
+    engineer_name: v.engineerName,
+    engineer_license: v.engineerLicense,
+    seal_statement: v.sealStatement,
+    issue_purpose: v.issuePurpose,
+    drawn_by: v.drawnBy,
+    checked_by: v.checkedBy,
+    date: v.date,
+    scale: v.scale,
+    footer: v.footer,
+    latest_revision: latestRev?.number ?? "",
+    latest_revision_date: latestRev?.date ?? "",
+    latest_revision_description: latestRev?.description ?? "",
+  };
+  for (const [k, val] of Object.entries(resolved)) {
+    if (val || !(k in out)) out[k] = val;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -294,50 +360,253 @@ function wrap(text: string, size: number, room: number, maxLines: number): strin
   return kept;
 }
 
+/** Perceptual luminance (0 = black, 1 = white) for monochrome-safe fill shading of `#rrggbb` fills. */
+function hexToMonochromeGrey(hexColor: string): number {
+  const r = Number.parseInt(hexColor.slice(1, 3), 16) / 255;
+  const g = Number.parseInt(hexColor.slice(3, 5), 16) / 255;
+  const b = Number.parseInt(hexColor.slice(5, 7), 16) / 255;
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return 0.9;
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return Math.round(Math.min(1, Math.max(0, luma)) * 1000) / 1000;
+}
+
+const FIELD_TOKEN = /\{([a-z][a-z0-9_]*)\}/g;
+
+function interpolateFields(raw: string, fieldMap: Readonly<Record<string, string>>): string {
+  return raw.replace(FIELD_TOKEN, (_match, key: string) => fieldMap[key] ?? "");
+}
+
+function resolveGraphicText(spec: TitleBlockGraphicText, fieldMap: Readonly<Record<string, string>>): { readonly text: string; readonly size: number } {
+  let value = "";
+  if (spec.template !== undefined) {
+    value = interpolateFields(spec.template, fieldMap);
+  } else if (spec.field !== undefined) {
+    const resolved = fieldMap[spec.field] ?? "";
+    value = resolved || (spec.text !== undefined ? interpolateFields(spec.text, fieldMap) : "");
+  } else if (spec.text !== undefined) {
+    value = interpolateFields(spec.text, fieldMap);
+  }
+  value = value.trim();
+  if (spec.uppercase) value = value.toUpperCase();
+  let size = spec.capMm;
+  if (value && spec.maxWidthMm !== undefined) {
+    const estWidth = value.length * size * CAPS_WIDTH_PER_CAP;
+    if (estWidth > spec.maxWidthMm) {
+      size = Math.max(0.8, Math.min(spec.capMm, spec.maxWidthMm / Math.max(1, value.length * CAPS_WIDTH_PER_CAP)));
+      const maxChars = Math.max(1, Math.floor(spec.maxWidthMm / (size * CAPS_WIDTH_PER_CAP)));
+      if (value.length > maxChars) {
+        value = maxChars > 1 ? `${value.slice(0, maxChars - 1)}…` : "…";
+      }
+    }
+  }
+  return { text: value, size };
+}
+
+function drawGraphicSlot(
+  prims: Primitive[],
+  slot: TitleBlockGraphicSlot,
+  origin: Vec2,
+  def: TitleBlockDefinition,
+  fonts: Record<FontKey, TitleBlockFont>,
+  fieldMap: Readonly<Record<string, string>>,
+): void {
+  const ink = def.colors.ink;
+  const ox = origin.x;
+  const oy = origin.y;
+
+  // Painter's order: fills first, then stroked rects/polygons/lines, then text on top.
+  for (const rect of slot.rects ?? []) {
+    if (!rect.fill || rect.width <= 0 || rect.height <= 0) continue;
+    const x0 = ox + rect.x;
+    const y0 = oy + rect.y;
+    const x1 = x0 + rect.width;
+    const y1 = y0 + rect.height;
+    prims.push({
+      kind: "fill",
+      points: [
+        { x: x0, y: y0 },
+        { x: x1, y: y0 },
+        { x: x1, y: y1 },
+        { x: x0, y: y1 },
+      ],
+      grey: hexToMonochromeGrey(rect.fill),
+      color: rect.fill,
+    });
+  }
+
+  for (const poly of slot.polygons ?? []) {
+    if (!poly.fill || poly.points.length < 3) continue;
+    prims.push({
+      kind: "fill",
+      points: poly.points.map((pt) => ({ x: ox + pt.x, y: oy + pt.y })),
+      grey: hexToMonochromeGrey(poly.fill),
+      color: poly.fill,
+    });
+  }
+
+  for (const rect of slot.rects ?? []) {
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    const shouldStroke = rect.stroke !== undefined || rect.weightMm !== undefined || rect.fill === undefined;
+    if (!shouldStroke) continue;
+    prims.push({
+      kind: "rect",
+      at: { x: ox + rect.x, y: oy + rect.y },
+      size: { x: rect.width, y: rect.height },
+      pen: "thin",
+      widthMm: rect.weightMm ?? def.lines.ruleMm,
+      color: rect.stroke ?? ink,
+    });
+  }
+
+  for (const poly of slot.polygons ?? []) {
+    if (poly.points.length < 3) continue;
+    const shouldStroke = poly.stroke !== undefined || poly.weightMm !== undefined || poly.fill === undefined;
+    if (!shouldStroke) continue;
+    const strokeColor = poly.stroke ?? ink;
+    const widthMm = poly.weightMm ?? def.lines.ruleMm;
+    for (let i = 0; i < poly.points.length; i++) {
+      const a = poly.points[i]!;
+      const b = poly.points[(i + 1) % poly.points.length]!;
+      prims.push({
+        kind: "line",
+        a: { x: ox + a.x, y: oy + a.y },
+        b: { x: ox + b.x, y: oy + b.y },
+        pen: "thin",
+        widthMm,
+        color: strokeColor,
+      });
+    }
+  }
+
+  for (const line of slot.lines ?? []) {
+    prims.push({
+      kind: "line",
+      a: { x: ox + line.x1, y: oy + line.y1 },
+      b: { x: ox + line.x2, y: oy + line.y2 },
+      pen: "thin",
+      widthMm: line.weightMm ?? def.lines.ruleMm,
+      color: line.color ?? ink,
+      ...(line.dashed ? { dash: [2, 1.5] } : {}),
+    });
+  }
+
+  for (const t of slot.texts ?? []) {
+    const resolved = resolveGraphicText(t, fieldMap);
+    if (!resolved.text) continue;
+    const fontKey: FontKey = t.font ?? "body";
+    const bold = t.bold !== undefined ? t.bold : fontKey !== "body";
+    prims.push({
+      kind: "text",
+      at: { x: ox + t.x, y: oy + t.y },
+      text: resolved.text,
+      size: resolved.size,
+      anchor: t.anchor ?? "start",
+      font: fontId(fonts[fontKey]),
+      color: t.color ?? ink,
+      ...(bold ? { bold: true } : {}),
+    });
+  }
+}
+
+export interface DrawnTitleBlockSlotFrame {
+  readonly kind: TitleBlockSlot["kind"];
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
 export interface DrawnTitleBlock {
   readonly primitives: Primitive[];
   readonly fonts: SceneFont[];
   /** Where the issued sheet's Verify code goes (the QR slot), mm. Absent: the definition has no QR slot. */
   readonly codeSlot?: { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number };
-  /** Each slot's frame on paper, top to bottom (checks and the Settings preview). */
-  readonly slots: ReadonlyArray<{ readonly kind: TitleBlockSlot["kind"]; readonly top: number; readonly bottom: number }>;
+  /** Each slot's frame on paper (top to bottom on right-edge strips, left to right on bottom-edge strips). */
+  readonly slots: ReadonlyArray<DrawnTitleBlockSlotFrame>;
 }
 
 export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockDefinition, inputs: TitleBlockInputs): DrawnTitleBlock {
   const v = titleBlockRowValues(model, sheet, def, inputs);
+  const fieldMap = titleBlockFieldMap(model, sheet, def, inputs, v);
   const prims: Primitive[] = [];
   const ink = def.colors.ink;
   const labelInk = def.colors.label;
   const fonts: Record<FontKey, TitleBlockFont> = def.fonts;
+  const orientation = titleBlockOrientationOf(def);
   const strip = titleBlockStripFrame(def);
   const pad = 4;
-  const x0 = strip.left + pad;
-  const x1 = strip.right - pad;
-  const w = x1 - x0;
   const text = (at: Vec2, value: string, size: number, font: FontKey, color: string, anchor: "start" | "middle" | "end" = "start") => {
     if (value) prims.push({ kind: "text", at, text: value, size, anchor, font: fontId(fonts[font]), color, ...(font !== "body" ? { bold: true } : {}) });
   };
   const rule = (a: Vec2, b: Vec2, widthMm: number, color = ink) => prims.push({ kind: "line", a, b, pen: "thin", widthMm, color });
-  const labelAt = (y: number, value: string, x = x0) => text({ x, y }, value, 1.8, "body", labelInk);
-  const heading = (y: number, value: string) => {
-    if (def.colors.tint) prims.push({ kind: "fill", points: [{ x: strip.left, y: y - 3.6 }, { x: strip.right, y: y - 3.6 }, { x: strip.right, y: y + 1.6 }, { x: strip.left, y: y + 1.6 }], grey: 0.95, color: def.colors.tint });
-    text({ x: x0, y }, value, 2.5, "display", ink);
-  };
 
-  // Border, binding margin on the left, and the strip's left edge.
-  prims.push({ kind: "rect", at: { x: def.marginsMm.left, y: def.marginsMm.top }, size: { x: strip.right - def.marginsMm.left, y: strip.bottom - strip.top }, pen: "heavy", widthMm: def.lines.borderMm, color: ink });
-  rule({ x: strip.left, y: strip.top }, { x: strip.left, y: strip.bottom }, def.lines.borderMm);
+  // Outer border (with binding margin on the left) and the strip boundary rule.
+  const borderLeft = def.marginsMm.left;
+  const borderTop = def.marginsMm.top;
+  const borderRight = def.paperMm.x - def.marginsMm.right;
+  const borderBottom = def.paperMm.y - def.marginsMm.bottom;
+  prims.push({
+    kind: "rect",
+    at: { x: borderLeft, y: borderTop },
+    size: { x: borderRight - borderLeft, y: borderBottom - borderTop },
+    pen: "heavy",
+    widthMm: def.lines.borderMm,
+    color: ink,
+  });
+  if (orientation === "bottom") {
+    rule({ x: strip.left, y: strip.top }, { x: strip.right, y: strip.top }, def.lines.borderMm);
+  } else {
+    rule({ x: strip.left, y: strip.top }, { x: strip.left, y: strip.bottom }, def.lines.borderMm);
+  }
 
-  const fixed = def.slots.reduce((sum, s) => sum + (s.kind === "revisions" ? (s.heightMm ?? 0) : s.heightMm), 0);
-  const flex = Math.max(0, strip.bottom - strip.top - fixed);
-  const frames: Array<{ kind: TitleBlockSlot["kind"]; top: number; bottom: number }> = [];
+  // Compute slot frames along the primary strip axis.
+  const frames: DrawnTitleBlockSlotFrame[] = [];
   let codeSlot: DrawnTitleBlock["codeSlot"];
-  let y = strip.top;
+
+  const isBottom = orientation === "bottom";
+  const rightFixed = isBottom ? 0 : def.slots.reduce((sum, s) => sum + (s.heightMm ?? 0), 0);
+  const rightFlexCount = isBottom ? 0 : def.slots.filter((s) => s.kind === "revisions" || (s.kind === "graphic" && s.heightMm === undefined)).length;
+  const rightFlexEach = rightFlexCount > 0 ? Math.max(0, strip.bottom - strip.top - rightFixed) / rightFlexCount : 0;
+
+  const bottomFixed = isBottom ? def.slots.reduce((sum, s) => sum + (s.widthMm ?? 0), 0) : 0;
+  const bottomFlexCount = isBottom ? def.slots.filter((s) => s.widthMm === undefined).length : 0;
+  const bottomFlexEach = bottomFlexCount > 0 ? Math.max(0, strip.right - strip.left - bottomFixed) / bottomFlexCount : 0;
+
+  let cursor = isBottom ? strip.left : strip.top;
+
   def.slots.forEach((slot, i) => {
-    const height = slot.kind === "revisions" ? (slot.heightMm ?? 0) + flex : slot.heightMm;
-    const top = y;
-    const bottom = y + height;
-    frames.push({ kind: slot.kind, top, bottom });
+    const left = isBottom ? cursor : strip.left;
+    const width = isBottom ? (slot.widthMm !== undefined ? slot.widthMm : bottomFlexEach) : strip.right - strip.left;
+    const right = isBottom ? left + width : strip.right;
+
+    const top = isBottom ? strip.top : cursor;
+    const isRightFlex = !isBottom && (slot.kind === "revisions" || (slot.kind === "graphic" && slot.heightMm === undefined));
+    const height = isBottom ? strip.bottom - strip.top : (slot.heightMm ?? 0) + (isRightFlex ? rightFlexEach : 0);
+    const bottom = isBottom ? strip.bottom : top + height;
+
+    frames.push({ kind: slot.kind, left, right, top, bottom });
+
+    const x0 = left + pad;
+    const x1 = right - pad;
+    const w = Math.max(1, x1 - x0);
+    const labelAt = (ly: number, value: string, lx = x0) => text({ x: lx, y: ly }, value, 1.8, "body", labelInk);
+    const heading = (hy: number, value: string) => {
+      if (def.colors.tint) {
+        prims.push({
+          kind: "fill",
+          points: [
+            { x: left, y: hy - 3.6 },
+            { x: right, y: hy - 3.6 },
+            { x: right, y: hy + 1.6 },
+            { x: left, y: hy + 1.6 },
+          ],
+          grey: 0.95,
+          color: def.colors.tint,
+        });
+      }
+      text({ x: x0, y: hy }, value, 2.5, "display", ink);
+    };
+
     switch (slot.kind) {
       case "firm": {
         let cy = top + pad;
@@ -351,7 +620,7 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
           else text({ x: x0, y: cy }, line, 2.0, "body", ink);
         });
         if (v.registration) text({ x: x0, y: cy + 4 }, v.registration, 2.0, "body", ink);
-        // Red, once: a rule under the firm block (accent only; the strip reads without it).
+        // Accent rule under the firm block (ink-only accent; the strip reads without it).
         if (def.lines.accentRuleMm) rule({ x: x0, y: bottom - 2 }, { x: x1, y: bottom - 2 }, def.lines.accentRuleMm, def.colors.accent);
         break;
       }
@@ -455,7 +724,7 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
         cell(x0, top, "DRAWN BY", v.drawnBy);
         cell(x0 + col, top, "CHECKED BY", v.checkedBy);
         cell(x0 + col * 2, top, "DATE", v.date);
-        rule({ x: strip.left, y: top + rowH }, { x: strip.right, y: top + rowH }, def.lines.ruleMm);
+        rule({ x: left, y: top + rowH }, { x: right, y: top + rowH }, def.lines.ruleMm);
         cell(x0, top + rowH, "SCALE", v.scale);
         if (v.contractNumber) {
           const contractSize = Math.min(2.5, Math.max(0.8, (col - 3) / Math.max(1, v.contractNumber.length * 0.8)));
@@ -468,8 +737,8 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
       }
       case "qr": {
         labelAt(top + 5, "VERIFY");
-        const side = height - pad * 2;
-        codeSlot = { left: x1 - side, right: x1, top: top + pad, bottom: bottom - pad };
+        const side = Math.max(4, Math.min(height - pad * 2, right - left - pad * 2));
+        codeSlot = { left: x1 - side, right: x1, top: top + pad, bottom: top + pad + side };
         break;
       }
       case "sheet_id": {
@@ -491,16 +760,120 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
         }
         break;
       }
+      case "graphic": {
+        drawGraphicSlot(prims, slot, { x: left, y: top }, def, fonts, fieldMap);
+        break;
+      }
     }
-    y = bottom;
+
+    cursor = isBottom ? right : bottom;
     // Dividers between slots (the firm block's rule is its own).
-    if (i < def.slots.length - 1) rule({ x: strip.left, y: bottom }, { x: strip.right, y: bottom }, def.lines.dividerMm);
+    if (i < def.slots.length - 1) {
+      if (isBottom) {
+        rule({ x: right, y: strip.top }, { x: right, y: strip.bottom }, def.lines.dividerMm);
+      } else {
+        rule({ x: strip.left, y: bottom }, { x: strip.right, y: bottom }, def.lines.dividerMm);
+      }
+    }
   });
   return { primitives: prims, fonts: titleBlockSceneFonts(def), ...(codeSlot ? { codeSlot } : {}), slots: frames };
 }
 
 function drawLogo(prims: Primitive[], logo: TitleBlockLogo, at: Vec2, fonts: Record<FontKey, TitleBlockFont>): void {
   const p = (q: { readonly x: number; readonly y: number }): Vec2 => ({ x: at.x + q.x * logo.widthMm, y: at.y + q.y * logo.heightMm });
-  for (const shape of logo.shapes) prims.push({ kind: "fill", points: shape.points.map(p), grey: 0, color: shape.color });
+  for (const shape of logo.shapes) prims.push({ kind: "fill", points: shape.points.map(p), grey: hexToMonochromeGrey(shape.color), color: shape.color });
   for (const word of logo.words) prims.push({ kind: "text", at: p(word), text: word.text, size: word.cap * logo.heightMm, anchor: word.anchor, font: fontId(fonts[word.font]), color: word.color, bold: true });
+}
+
+export interface TitleBlockPreviewSample extends Partial<TitleBlockInputs> {
+  readonly sheetNumber?: string;
+  readonly sheetTitle?: string;
+  readonly fields?: Readonly<Record<string, string>>;
+  readonly revisions?: ReadonlyArray<{ readonly number: string; readonly description: string; readonly date: string }>;
+  /** When true, adds a screened dashed outline illustrating `titleBlockDrawingArea(def)`. */
+  readonly showDrawingArea?: boolean;
+}
+
+/**
+ * Builds a complete `SheetScene` preview of a `TitleBlockDefinition` using the
+ * exact `drawTitleBlock` + `titleBlockDrawingArea` kernel pipeline so library
+ * previews and title-block editors never duplicate drawing logic.
+ */
+export function buildTitleBlockPreviewScene(def: TitleBlockDefinition, sample: TitleBlockPreviewSample = {}): SheetScene {
+  const sheetId = asElementId("preview-sheet");
+  const fields: Record<string, string> = {
+    drawn_by: "AB",
+    checked_by: "CD",
+    date: "2026-12-14",
+    issue_purpose: "FOR REVIEW",
+    ...(sample.fields ?? {}),
+  };
+  const revisions = sample.revisions ?? [{ number: "1", description: "ISSUE FOR REVIEW", date: "2026-12-14" }];
+  const sheet: Sheet = {
+    id: sheetId,
+    version: 1,
+    authoredRev: {},
+    kind: "sheet",
+    number: sample.sheetNumber ?? "G-101",
+    title: sample.sheetTitle ?? "GENERAL PLAN",
+    viewIds: [],
+    props: {
+      titleBlockRow: { id: "preview:title_block", revision: 1, name: def.paperName, definition: def },
+      fields,
+      revisions: [...revisions],
+    },
+  };
+  const model: ModelState = {
+    modelId: "title-block-preview",
+    revision: asRevision(0),
+    elements: { [sheetId]: sheet },
+    connections: [],
+    settings: DEFAULT_SETTINGS,
+  };
+  const inputs: TitleBlockInputs = {
+    projectName: sample.projectName ?? "SAMPLE PROJECT",
+    projectNumber: sample.projectNumber ?? "2026-001",
+    projectAddress: sample.projectAddress ?? "100 MAIN STREET",
+    firmName: sample.firmName ?? "DESIGN STUDIO",
+    ...(sample.projectState ? { projectState: sample.projectState } : {}),
+    ...(sample.consultants ? { consultants: sample.consultants } : {}),
+    ...(sample.sealStatement ? { sealStatement: sample.sealStatement } : {}),
+  };
+  const drawn = drawTitleBlock(model, sheet, def, inputs);
+  const primitives: Primitive[] = [];
+  if (sample.showDrawingArea) {
+    const area = titleBlockDrawingArea(def);
+    const x0 = area.min.x;
+    const y0 = area.min.y;
+    const x1 = area.max.x;
+    const y1 = area.max.y;
+    const dash = [6, 4];
+    primitives.push(
+      { kind: "line", a: { x: x0, y: y0 }, b: { x: x1, y: y0 }, pen: "thin", widthMm: 0.35, tone: "screened", dash },
+      { kind: "line", a: { x: x1, y: y0 }, b: { x: x1, y: y1 }, pen: "thin", widthMm: 0.35, tone: "screened", dash },
+      { kind: "line", a: { x: x1, y: y1 }, b: { x: x0, y: y1 }, pen: "thin", widthMm: 0.35, tone: "screened", dash },
+      { kind: "line", a: { x: x0, y: y1 }, b: { x: x0, y: y0 }, pen: "thin", widthMm: 0.35, tone: "screened", dash },
+      {
+        kind: "text",
+        at: { x: (x0 + x1) / 2, y: (y0 + y1) / 2 },
+        text: "DRAWING AREA",
+        size: Math.max(6, Math.min(18, Math.min(x1 - x0, y1 - y0) * 0.04)),
+        anchor: "middle",
+        tone: "screened",
+        vAlign: "middle",
+      },
+    );
+  }
+  primitives.push(...drawn.primitives);
+  return {
+    paper: def.paperMm,
+    revision: 0,
+    primitives,
+    tags: [],
+    dimensions: [],
+    details: [],
+    schedule: [],
+    fonts: drawn.fonts,
+    ...(drawn.codeSlot ? { codeSlot: drawn.codeSlot } : {}),
+  };
 }

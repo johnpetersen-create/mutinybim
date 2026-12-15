@@ -4,18 +4,20 @@
  * worked example, in the shape of the script reference's kit entries. All read only: none edits a model.
  *
  * A sealed script never imports this module. It reaches the same functions as the add-on's reads (`src/reads.ts`):
- * `ctx.read("openings.check" | "openings.check_door" | "openings.read_part" | "openings.records" |
- * "openings.showcase_commands", input)` on a model that pins the add-on, listed by `bim_script_reference` with
- * `target_add_ons: ["openings"]`.
+ * `ctx.read(id, input)` with an id from `OPENINGS_READ_IDS` on a model that pins the add-on, listed by
+ * `bim_script_reference` with `target_add_ons: ["openings"]`.
  */
 import type { BimElement, ModelState } from "@permitzip/bim-kernel";
+import { accessGaps, type AccessGaps, type AccessLevelInput } from "./access";
 import { doorOf } from "./door-facts";
+import { doorRatingHandover } from "./rating-handover";
 import { checkOpening, libraryCode, type OpeningCheck, type OpeningInput } from "./library/opening";
 import { readPart, type PartReading } from "./library/part-number";
 import * as data from "./library/data";
 import { openingInputOf, usesLibrary } from "./rules/library";
 import { openingsShowcaseCommands, type ShowcaseOptions } from "./showcase";
 import { RULE_BASIS, TIERS, sortFindings, tierOf, type Citation, type Tier } from "./tiers";
+import { CLOSURE_KINDS, closureLabelOf, type ClosureRatingLabel } from "./closure-label";
 
 /** A library record found by its code, with the table it came from. */
 /** A rule's tier, the rules its "not checked" stands for (null when it isn't one), and its citation slot. */
@@ -79,8 +81,17 @@ export const openings = {
   /** Findings in the add-on's safety-first order (worst tier; then errors, "not checked", warnings; then id), each with its tier (null for another add-on's rule). */
   sortFindings: <F extends FindingLike>(findings: readonly F[]): readonly (F & { readonly tier: Tier | null })[] =>
     detached(sortFindings(findings as never) as unknown as F[]).map((f) => ({ ...f, tier: tierOf(f.rule) ?? null })),
+  /** The exact rating annotation and supplied reading method for the selected doors. */
+  doorRatingHandover,
+  /** The model's card-reader doors against the access levels given, with each reader door no level names. */
+  accessGaps: (model: ModelState, levels: readonly AccessLevelInput[]): AccessGaps => detached(accessGaps(model, levels)),
   /** The commands that add the add-on's Showcase sheet on a level. */
   showcaseCommands: (options: ShowcaseOptions): readonly Record<string, unknown>[] => detached(openingsShowcaseCommands(options)),
+  /** 0.10.0 (#358): a door's rating label and door-schedule cells, the same shape for a hinged or a rolling door; null otherwise. */
+  closureLabel: (model: Pick<ModelState, "elements">, doorId: string): ClosureRatingLabel | null => {
+    const el = model.elements[doorId];
+    return el ? detached(closureLabelOf(model.elements, el)) : null;
+  },
 } as const;
 
 export type OpeningsScriptName = keyof typeof openings;
@@ -139,10 +150,31 @@ export const OPENINGS_SCRIPT_ENTRIES: readonly OpeningsScriptEntry[] = [
     topics: ["tier", "life safety", "triage", "finding order"],
   },
   {
+    name: "openings.doorRatingHandover",
+    summary: "Lists the selected doors' rating annotations for handover. Keeps an explicit not-rated value apart from a blank, gives the source as instance or type, and reports the reading method only if supplied.",
+    signature: "doorRatingHandover(model: ModelState, doors: readonly DoorRatingSelection[]): { doors: readonly DoorRatingHandoverRow[] } | PackRefusal",
+    example: 'const r = openings.doorRatingHandover(model, [{ elementId: "op-door-2", readBy: "visual" }, { elementId: "op-door-3", readBy: "held" }]);\nreturn "doors" in r ? r.doors.map(d => d.status) : r.refused;',
+    topics: ["door rating", "handover", "annotation", "provenance"],
+  },
+  {
+    name: "openings.accessGaps",
+    summary: "Lists the doors whose security type has a card reader and flags each one that none of the access levels given names. The levels are the caller's own (a name and the doors it lets through); nothing is saved. A door whose security type doesn't say whether it has a reader is listed as unclear.",
+    signature: "accessGaps(model: ModelState, levels: readonly { name: string; doors: readonly string[] }[]): { readerDoors, unnamed, unclear, notes }",
+    example: 'const r = openings.accessGaps(model, [{ name: "Staff", doors: ["op-door-1"] }]);\nreturn r.unnamed.map((d) => d.mark + " has a card reader but no access level");',
+    topics: ["access control", "access level", "card reader", "credentials", "handover"],
+  },
+  {
     name: "openings.showcaseCommands",
     summary: "The commands that add the add-on's Showcase sheet: three made-up doors in a 1-hour wall, wired to the library and to hardware sets, with the door hardware schedule on sheet OP-101. Run them in a pack set holding the add-on and Architecture. Pass the model's elements: the example rating and exit tables go in only for a table type the model has none of.",
     signature: 'showcaseCommands(options: { levelId: string; origin?: { x: number; y: number }; idPrefix?: string; tables?: "if_missing" | "never"; elements?: Record<string, BimElement> }): readonly Record<string, unknown>[]',
     example: 'const cmds = openings.showcaseCommands({ levelId: "L1", elements: model.elements });\nreturn cmds.map((c) => String(c.type));',
     topics: ["showcase", "sheet", "door hardware schedule"],
+  },
+  {
+    name: "openings.closureLabel",
+    summary: "Returns a door's rating label and hardware schedule cells. The closure is hinged, rolling, sliding or other. An operation stored as a non-text value is unreadable. Returns null for an element that isn't a door.",
+    signature: `closureLabel(model: ModelState, doorId: string): { elementId; closure: ${CLOSURE_KINDS.map((kind) => JSON.stringify(kind)).join(" | ")}; operation; hostId; rating; schedule } | null`,
+    example: 'const l = openings.closureLabel(model, "op-door-5");\nreturn l ? l.closure + " " + l.schedule.mark + ": " + l.schedule.fire_rating : null;',
+    topics: ["fire rating", "rolling door", "door schedule"],
   },
 ];

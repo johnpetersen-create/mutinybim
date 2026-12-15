@@ -1,3 +1,4 @@
+import { DEFAULT_UNIT_SYSTEM, fineLengthText, lengthText, type UnitSystem } from "../display-units";
 import type { SystemKind } from "../parts";
 import type { Vec2 } from "../types";
 import { normalizeWorkingAngleDeg } from "../work-frame";
@@ -36,8 +37,12 @@ export function routeSnapHeadings(): number[] {
   return [...out].sort((a, b) => a - b);
 }
 
-/** Why leg `i` (vector `v`, not plumb) can't head that way in plan, or null. `angles`: the pipe's turns (45° and 90° when absent). `workFrameDeg`: active working angle (0 when absent). */
-export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: readonly number[] = DEFAULT_PIPE_TURN_ANGLES, workFrameDeg = 0): string | null {
+/**
+ * Why leg `i` (vector `v`, not plumb) can't head that way in plan, or null. `angles`: the pipe's turns (45° and 90° when absent).
+ * `workFrameDeg`: active working angle (0 when absent). `units`: how the sideways miss of a nearly-square leg and a suggested
+ * offset's lengths are written. `minStraightMm`: the shortest straight piece, below which no offset is suggested.
+ */
+export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: readonly number[] = DEFAULT_PIPE_TURN_ANGLES, workFrameDeg = 0, units: UnitSystem = DEFAULT_UNIT_SYSTEM, minStraightMm = 0): string | null {
   if (!pipe) return null;
   const deg = (((Math.atan2(v.y, v.x) * 180) / Math.PI) + 360) % 360;
   const steps = planStepsFor(angles);
@@ -50,8 +55,14 @@ export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: 
   const off = Math.abs(relDeg - nearRel);
   const nearWorld = (((nearRel + frame) % 360) + 360) % 360;
   const nearLabel = Math.abs(frame) > 1e-6 ? `${(Math.round(nearWorld * 100) / 100)}°` : `${(nearWorld % 360).toFixed(0)}°`;
-  const at = off < 1 ? `${deg.toFixed(2)}°, ${off.toFixed(2)}° off ${nearLabel}` : `${deg.toFixed(0)}°`;
-  const fix = off < 1 ? `; line its points up on ${nearLabel}` : "";
+  // How far the leg's far end sits off the square line, over the leg's plan length: the number a person moves the point by.
+  const planLen = Math.hypot(v.x, v.y);
+  const miss = planLen * Math.sin((off * Math.PI) / 180);
+  const by = `its end is ${fineLengthText(miss, units)} off that line over ${lengthText(planLen, units)}`;
+  const at = off < 1 ? `${deg.toFixed(2)}°, ${off.toFixed(2)}° off ${nearLabel} (${by})` : `${deg.toFixed(0)}°`;
+  // The offset is worked out from east-west, so it is only suggested when no working angle is set.
+  const offset = Math.abs(frame) > 1e-6 ? "" : offsetWords(v, deg, steps, angles, units, minStraightMm);
+  const fix = off < 1 ? `; line its points up on ${nearLabel}` : offset;
   if (Math.abs(frame) > 1e-6) {
     const shownFrame = Math.round(frame * 100) / 100;
     if (steps.length === 1 && steps[0] === 45) return `Leg ${i + 1} runs at ${at}; draw pipe square to the working angle (${shownFrame}°) or at 45°${fix}`;
@@ -59,6 +70,39 @@ export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: 
   }
   if (steps.length === 1 && steps[0] === 45) return `Leg ${i + 1} runs at ${at}; draw pipe east-west, north-south or at 45°${fix}`;
   return `Leg ${i + 1} runs at ${at}; this run's pipe elbows turn ${turnAnglesWords(angles)}, so draw it at a multiple of ${turnAnglesWords(steps)} from east-west${fix}`;
+}
+
+/**
+ * The offset that gets an off-angle leg (plan heading `deg`) from its start to its end: a piece on the legal heading
+ * just below `deg` and one on the heading just above, joined by the elbow that turns between them. "" when that
+ * turn isn't one of the pipe's elbows. Headings in degrees counterclockwise from east, as the refusal prints them.
+ */
+export function offAngleOffset(v: RunPoint, deg: number, steps: readonly number[], angles: readonly number[]): { readonly fromDeg: number; readonly toDeg: number; readonly elbowDeg: number; readonly firstMm: number; readonly secondMm: number } | null {
+  let lower = -Infinity;
+  let upper = Infinity;
+  for (const step of steps) {
+    if (!(step > 0)) continue;
+    lower = Math.max(lower, Math.floor(deg / step) * step);
+    upper = Math.min(upper, Math.ceil(deg / step) * step);
+  }
+  const elbowDeg = upper - lower;
+  if (!Number.isFinite(elbowDeg) || elbowDeg <= 0 || !angles.some((a) => Math.abs(a - elbowDeg) < 0.01)) return null;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const [cl, sl, cu, su] = [Math.cos(rad(lower)), Math.sin(rad(lower)), Math.cos(rad(upper)), Math.sin(rad(upper))];
+  const det = Math.sin(rad(elbowDeg));
+  const firstMm = (v.x * su - v.y * cu) / det;
+  const secondMm = (cl * v.y - sl * v.x) / det;
+  if (!(firstMm > 0 && secondMm > 0)) return null;
+  return { fromDeg: lower % 360, toDeg: upper % 360, elbowDeg, firstMm, secondMm };
+}
+
+function offsetWords(v: RunPoint, deg: number, steps: readonly number[], angles: readonly number[], units: UnitSystem, minStraightMm: number): string {
+  // This is a planar construction, not a validation of pitch, fitting take-up, or adjacent legs.
+  if (Math.abs(v.z) >= 0.01) return "";
+  const o = offAngleOffset(v, deg, steps, angles);
+  if (!o || Math.min(o.firstMm, o.secondMm) < minStraightMm) return "";
+  const piece = (mm: number, heading: number) => `${lengthText(mm, units)} at ${heading.toFixed(heading % 1 === 0 ? 0 : 1)}°`;
+  return `. For this leg, try a ${turnAnglesWords([o.elbowDeg])} elbow with plan legs about ${piece(o.firstMm, o.fromDeg)} and ${piece(o.secondMm, o.toDeg)}; add a point at the turn and check the whole route`;
 }
 
 /** The heading on `steps` nearest `deg` (0 to 360°). */
@@ -303,6 +347,15 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
   const v = input.endDir ? unitVec2(input.endDir) : null;
   const rPt = (p: Vec2): Vec2 => ({ x: round3Mm(p.x), y: round3Mm(p.y) });
 
+  const dedupe = (raw: readonly Vec2[]): Vec2[] => {
+    const out: Vec2[] = [];
+    for (const p of raw) {
+      const prev = out.length > 0 ? out[out.length - 1]! : from;
+      if (Math.hypot(p.x - prev.x, p.y - prev.y) > 1) out.push(p);
+    }
+    return out;
+  };
+
   if (u && v) {
     const dx = to.x - from.x;
     const dy = to.y - from.y;
@@ -310,9 +363,11 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
     if (Math.abs(det) > 0.1) {
       const a = (dx * v.y - dy * v.x) / det;
       const b = (dx * u.y - dy * u.x) / det;
-      if (a >= minLeg - 0.5 && b >= minLeg - 0.5) {
-        const corner = rPt({ x: from.x + u.x * a, y: from.y + u.y * a });
-        return [corner, rPt(to)];
+      // Converging rays ahead of both ends: prefer the direct single-corner intersection instead of overshooting into a hook/loop.
+      if (a >= -0.5 && b >= -0.5) {
+        const corner = rPt({ x: from.x + u.x * Math.max(0, a), y: from.y + u.y * Math.max(0, a) });
+        const pts = dedupe([corner, rPt(to)]);
+        return pts.length > 0 ? pts : null;
       }
       // Behind one of the connectors: leave straight out by minLeg, jog to clear, arrive along -v.
       const clearA = Math.max(minLeg, a);
@@ -321,26 +376,50 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
       const p2 = rPt({ x: to.x + v.x * clearB, y: to.y + v.y * clearB });
       const left = { x: -u.y, y: u.x };
       const corner = rPt({ x: p1.x + left.x * ((p2.x - p1.x) * left.x + (p2.y - p1.y) * left.y), y: p1.y + left.y * ((p2.x - p1.x) * left.x + (p2.y - p1.y) * left.y) });
-      const pts = [p1, corner, p2, rPt(to)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1]!.x, p.y - arr[i - 1]!.y) > 1);
+      const pts = dedupe([p1, corner, p2, rPt(to)]);
       return pts.length > 0 ? pts : null;
     }
-    // Parallel or opposite startDir and endDir: straight if colinear, else 3-leg Z-jog.
+    // Parallel or opposite startDir and endDir: straight if colinear, clean 45° offset or strictly orthogonal step (never a diagonal).
     const left = { x: -u.y, y: u.x };
     const along = dx * u.x + dy * u.y;
     const perp = dx * left.x + dy * left.y;
     const facing = u.x * v.x + u.y * v.y < -0.9;
-    if (facing && Math.abs(perp) < 1 && along >= minLeg - 0.5) return [rPt(to)];
-    if (facing && along >= 2 * minLeg && Math.abs(perp) >= minLeg) {
-      const mid = along / 2;
-      const c1 = rPt({ x: from.x + u.x * mid, y: from.y + u.y * mid });
-      const c2 = rPt({ x: c1.x + left.x * perp, y: c1.y + left.y * perp });
-      return [c1, c2, rPt(to)];
+    const allow45 = input.legal ? isLegalTurnAngle(input.legal, 45) : true;
+    const ptAt = (uu: number, ll: number): Vec2 => rPt({ x: from.x + u.x * uu + left.x * ll, y: from.y + u.y * uu + left.y * ll });
+    if (facing && Math.abs(perp) < 1 && along >= -0.5) return dedupe([rPt(to)]);
+    if (facing && allow45 && Math.abs(perp) >= 1 && Math.abs(perp) * Math.SQRT2 >= minLeg - 0.5 && along >= Math.abs(perp) + 2 * minLeg - 0.5) {
+      const lead = (along - Math.abs(perp)) / 2;
+      const c1 = ptAt(lead, 0);
+      const c2 = ptAt(lead + Math.abs(perp), perp);
+      return dedupe([c1, c2, rPt(to)]);
     }
-    const p1 = rPt({ x: from.x + u.x * minLeg, y: from.y + u.y * minLeg });
-    const p2 = rPt({ x: to.x + v.x * minLeg, y: to.y + v.y * minLeg });
-    const jogSide = Math.abs(perp) >= minLeg ? 0 : minLeg;
-    const c1 = rPt({ x: p1.x + left.x * (perp + jogSide), y: p1.y + left.y * (perp + jogSide) });
-    const pts = [p1, c1, p2, rPt(to)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1]!.x, p.y - arr[i - 1]!.y) > 1);
+    if (facing && along >= 2 * minLeg - 0.5 && Math.abs(perp) >= minLeg - 0.5) {
+      const mid = along / 2;
+      return dedupe([ptAt(mid, 0), ptAt(mid, perp), rPt(to)]);
+    }
+    const sideSign = perp >= 0 ? 1 : -1;
+    if (facing) {
+      const jogPerp = Math.abs(perp) >= minLeg - 0.5 ? perp : perp + sideSign * minLeg;
+      if (along >= 3 * minLeg - 0.5) {
+        const u1 = minLeg;
+        const u2 = along - minLeg;
+        const pts = dedupe([ptAt(u1, 0), ptAt(u1, jogPerp), ptAt(u2, jogPerp), ptAt(u2, perp), rPt(to)]);
+        return pts.length > 0 ? pts : null;
+      }
+      const u1 = Math.max(minLeg, along);
+      const u2 = Math.min(along - minLeg, u1 - minLeg);
+      const pts = dedupe([ptAt(u1, 0), ptAt(u1, jogPerp), ptAt(u2, jogPerp), ptAt(u2, perp), rPt(to)]);
+      return pts.length > 0 ? pts : null;
+    }
+    // Same-direction parallel ends: clean orthogonal U-bend (never a diagonal).
+    const uOut = Math.max(minLeg, along + minLeg);
+    if (Math.abs(perp) >= minLeg - 0.5) {
+      const pts = dedupe([ptAt(uOut, 0), ptAt(uOut, perp), rPt(to)]);
+      return pts.length > 0 ? pts : null;
+    }
+    const jogPerp = perp + sideSign * minLeg;
+    const u2 = uOut + minLeg;
+    const pts = dedupe([ptAt(uOut, 0), ptAt(uOut, jogPerp), ptAt(u2, jogPerp), ptAt(u2, perp), rPt(to)]);
     return pts.length > 0 ? pts : null;
   }
 
@@ -368,15 +447,24 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
     const dy = from.y - to.y;
     const out = dx * v.x + dy * v.y;
     const side = dx * left.x + dy * left.y;
-    if (Math.abs(side) < 1 && out >= minLeg - 0.5) return [rPt(to)];
-    if (out >= minLeg - 0.5 && Math.abs(side) >= minLeg - 0.5) {
+    if (Math.abs(side) < 1 && out >= 1) return [rPt(to)];
+    // Ahead of target: take the direct single-corner elbow rather than backing up into a U-turn when out < minLeg.
+    if (out >= 1 && Math.abs(side) >= 1) {
       const corner = rPt({ x: to.x + v.x * out, y: to.y + v.y * out });
       return [corner, rPt(to)];
     }
-    const clearOut = Math.max(minLeg, out);
+    const clearOut = Math.max(minLeg, out + minLeg);
+    if (Math.abs(side) >= minLeg - 0.5) {
+      const c2 = rPt({ x: to.x + v.x * clearOut, y: to.y + v.y * clearOut });
+      const c1 = rPt({ x: from.x + v.x * (clearOut - out), y: from.y + v.y * (clearOut - out) });
+      const pts = dedupe([c1, c2, rPt(to)]);
+      return pts.length > 0 ? pts : null;
+    }
+    const jog = (side >= 0 ? 1 : -1) * minLeg;
+    const s1 = rPt({ x: from.x + left.x * jog, y: from.y + left.y * jog });
+    const c1 = rPt({ x: s1.x + v.x * (clearOut - out), y: s1.y + v.y * (clearOut - out) });
     const c2 = rPt({ x: to.x + v.x * clearOut, y: to.y + v.y * clearOut });
-    const c1 = rPt({ x: from.x + v.x * (clearOut - out), y: from.y + v.y * (clearOut - out) });
-    const pts = [c1, c2, rPt(to)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1]!.x, p.y - arr[i - 1]!.y) > 1);
+    const pts = dedupe([s1, c1, c2, rPt(to)]);
     return pts.length > 0 ? pts : null;
   }
 

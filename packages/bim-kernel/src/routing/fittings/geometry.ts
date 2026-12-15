@@ -1,5 +1,5 @@
 import { asElementId, type BimElement } from "../../types";
-import { add3, dot3, hostedPoints, len3, p3, portInfo, scale3, segmentAxis, sub3, unit3 } from "../geometry";
+import { add3, dir3, dot3, hostedPoints, len3, p3, portInfo, scale3, segmentAxis, sub3, unit3 } from "../geometry";
 import type { RunFitting, RunPoint, RunSegment, RunSize } from "../types";
 import { pipeFittingBody } from "../pipe/geometry";
 import { pipeDims } from "../pipe/specs";
@@ -104,6 +104,10 @@ export const RISER_DEFAULT_WIDTH_AXIS: RunPoint = p3(0, 1, 0);
 export function riserWidthAxis(elements: Elements, seg: RunSegment, seen: Set<string> = new Set()): RunPoint | null {
   const u = unit3(sub3(seg.end, seg.start));
   if (!isPlumb(u)) return unit3(cross3(Z, u));
+  if (seg.widthAxis) {
+    const h = Math.hypot(seg.widthAxis.x, seg.widthAxis.y);
+    if (h > 1e-6) return dir3({ x: seg.widthAxis.x / h, y: seg.widthAxis.y / h, z: 0 });
+  }
   if (seen.has(seg.id)) return null;
   seen.add(seg.id);
   for (const port of ["start", "end"] as const) {
@@ -153,12 +157,12 @@ function linkedWidthAxisOf(elements: Elements, f: Pick<RunFitting, "id">, port: 
   return el?.kind === "run_segment" ? riserWidthAxis(elements, el, new Set([f.id])) : null;
 }
 
-/** Where a route being drawn would join a run: an open end, or a branch of `size` cut into a trunk's side at `s` from its start. */
+/** Where a route being drawn would join a run: an open end, or a branch of `size` cut into a trunk's face or side at `s` from its start. */
 export type RouteJoin =
   | { readonly kind: "run_end"; readonly elementId: string; readonly port: string }
-  | { readonly kind: "run_branch"; readonly segmentId: string; readonly s: number; readonly side: 1 | -1; readonly size: RunSize };
+  | { readonly kind: "run_branch"; readonly segmentId: string; readonly s: number; readonly side: 1 | -1; readonly size: RunSize; readonly face?: "top" | "bottom"; readonly t?: number };
 
-/** The face a route would meet (an open end's face, or the patch on a trunk's side a branch is cut into) and which way out of it the route leaves. */
+/** The face a route would meet (an open end's face, or the patch on a trunk's side/top/bottom a branch is cut into) and which way out of it the route leaves. */
 export function routeJoinFace(elements: Elements, join: RouteJoin): { ring: Ring; normal: RunPoint } | null {
   if (join.kind === "run_end") {
     const info = portInfo(elements, { elementId: asElementId(join.elementId), port: join.port });
@@ -168,7 +172,7 @@ export function routeJoinFace(elements: Elements, join: RouteJoin): { ring: Ring
   }
   const host = elements[join.segmentId];
   if (host?.kind !== "run_segment") return null;
-  const at = hostedPoints(host, join.s, join.side);
+  const at = hostedPoints(host, join.s, join.side, undefined, join.face, join.t ?? 0, segmentWidthAxis(elements, host));
   return { ring: ring(at.branch, at.outward, widthAxisFor(at.outward, segmentAxis(host)), join.size), normal: at.outward };
 }
 
@@ -466,6 +470,14 @@ export function takeoffDepth(rf: ResolvedFitting, branch: RunSize): number {
   switch (rf.family.geometry) {
     case "collar_tap":
       return num(rf.params, "collar_mm", 50.8);
+    case "tee_tap":
+      return num(rf.params, "collar_mm", 101.6);
+    case "vaned_tee_tap":
+      return Math.max(num(rf.params, "collar_mm", 101.6), d.w * 0.5);
+    case "bullhead_tee":
+      return Math.max(num(rf.params, "collar_mm", 101.6), d.w * 0.5);
+    case "pants_wye":
+      return Math.max(101.6, num(rf.params, "r_over_w", 1) * d.w * 0.75);
     case "shoe_tap":
       return Math.max(101.6, d.w / 4);
     case "conical_tap":
@@ -481,13 +493,50 @@ export function takeoffDepth(rf: ResolvedFitting, branch: RunSize): number {
   }
 }
 
+/** Curved internal turning vanes across a rectangular takeoff throat, guiding trunk flow into the branch. */
+function teeVanePlates(
+  face: RunPoint,
+  n: RunPoint,
+  trunk: RunPoint,
+  alongIsA: boolean,
+  L: number,
+  d: { readonly w: number; readonly h: number },
+  rf: ResolvedFitting,
+): Plate[] {
+  const kRaw = cross3(trunk, n);
+  if (len3(kRaw) < 1e-6) return [];
+  const k = unit3(kRaw);
+  const planeDim = alongIsA ? d.w : d.h;
+  const depthDim = alongIsA ? d.h : d.w;
+  const rv = Math.min(num(rf.params, "vane_radius_mm", 50.8), Math.max(25, L * 0.65));
+  const count = Math.max(2, Math.min(6, Math.floor(planeDim / (rv * 1.4))));
+  const turn = Math.PI / 2;
+  const startRadial = neg3(cross3(k, trunk));
+  const midRadial = rotate(startRadial, k, turn / 2);
+  const plates: Plate[] = [];
+  for (let i = 1; i <= count; i++) {
+    const frac = i / (count + 1);
+    const alongOffset = -planeDim / 2 + planeDim * frac;
+    const outOffset = L * (0.18 + 0.55 * frac);
+    const onDiag = add3(add3(face, scale3(trunk, alongOffset)), scale3(n, outOffset));
+    const centre = sub3(onDiag, scale3(midRadial, rv));
+    const points: RunPoint[] = [];
+    const steps = 6;
+    for (let s = 0; s <= steps; s++) {
+      points.push(sub3(add3(centre, scale3(rotate(startRadial, k, (turn * s) / steps), rv)), scale3(k, depthDim / 2)));
+    }
+    plates.push({ kind: "sheet", points, extrude: scale3(k, depthDim) });
+  }
+  return plates;
+}
+
 function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): FittingBody {
   const port = f.ports[0];
   const host = f.host ? elements[f.host.segmentId] : undefined;
   if (!port || host?.kind !== "run_segment") return emptyBody(f, rf.family);
   const n = unit3(port.direction);
   const trunk = unit3(sub3(host.end, host.start));
-  const w = widthAxisFor(n, trunk);
+  const w = widthAxisFor(n, linkedWidthAxisOf(elements, f, port) ?? trunk);
   const L = takeoffDepth(rf, port.size);
   const face = port.position;
   const out = add3(face, scale3(n, L));
@@ -504,7 +553,52 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
     const withShape = shape ? { ...r, shape } : r;
     return alongIsA ? { ...withShape, a: grow(r.a, d.w) } : { ...withShape, b: grow(r.b, d.h) };
   };
+  const wantsVanes = rf.params.vanes === "single" || rf.params.vanes === "double";
   switch (rf.family.geometry) {
+    case "tee_tap": {
+      const flare = Math.min(50.8, (alongIsA ? d.w : d.h) * 0.16);
+      const plates = wantsVanes ? teeVanePlates(face, n, trunk, alongIsA, L, d, rf) : [];
+      return {
+        ...base,
+        plates,
+        tubes: [{ rings: [opening(flare, 0, port.size), ring(add3(face, scale3(n, L * 0.35)), n, w, port.size), ring(out, n, w, port.size)], faceted: true }],
+      };
+    }
+    case "vaned_tee_tap": {
+      const e = Math.min(L * 0.6, (alongIsA ? d.w : d.h) * 0.35);
+      const plates = teeVanePlates(face, n, trunk, alongIsA, L, d, rf);
+      return {
+        ...base,
+        plates,
+        tubes: [{ rings: [opening(e, e / 2, port.size), ring(add3(face, scale3(n, L * 0.55)), n, w, port.size), ring(out, n, w, port.size)], faceted: true }],
+      };
+    }
+    case "bullhead_tee": {
+      const e = Math.min(L * 0.8, (alongIsA ? d.w : d.h) * 0.45);
+      const plates = wantsVanes ? teeVanePlates(face, n, trunk, alongIsA, L, d, rf) : [];
+      return {
+        ...base,
+        plates,
+        tubes: [{ rings: [opening(e, 0, port.size), ring(add3(face, scale3(n, L * 0.5)), n, w, port.size), ring(out, n, w, port.size)], faceted: true }],
+      };
+    }
+    case "pants_wye": {
+      const alongDim = alongIsA ? d.w : d.h;
+      const maxExtra = Math.min(L * 1.15, alongDim * 0.7);
+      const steps = 6;
+      const rings: Ring[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const frac = i / steps;
+        const ease = 1 - Math.sin((Math.PI / 2) * frac);
+        const extra = maxExtra * ease;
+        const shift = extra * 0.5;
+        const c = add3(add3(face, scale3(n, L * frac)), scale3(upstream, shift));
+        const r = ring(c, n, w, port.size);
+        const grow = (v: RunPoint, base0: number) => scale3(unit3(v), base0 / 2 + extra / 2);
+        rings.push(alongIsA ? { ...r, a: grow(r.a, d.w) } : { ...r, b: grow(r.b, d.h) });
+      }
+      return { ...base, tubes: [{ rings, faceted: false }] };
+    }
     case "shoe_tap": {
       const e = L;
       return { ...base, tubes: [{ rings: [opening(e, e / 2, port.size), ring(out, n, w, port.size)], faceted: true }] };
