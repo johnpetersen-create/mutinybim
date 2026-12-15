@@ -182,7 +182,7 @@ export interface BuildingModelRibbonContext {
   readonly crop: { readonly on: boolean; readonly shown: boolean; readonly set: (change: { cropView?: boolean; showCropBox?: boolean }) => void } | null
   /** The 3D crop box of the 3D picture in the canvas (a 3D view, or your working 3D view in the 3D model); null when none is. */
   readonly crop3d: Crop3dRibbon | null
-  readonly sheet: { readonly number: string; readonly editTitleBlock: () => void; readonly print: () => void; readonly arrange: () => void; readonly revisions: () => void; readonly chart?: () => void; readonly picture?: () => void; readonly calculation?: () => void; readonly loadSummary?: () => void; readonly placeTable?: (place: TablePlacer) => void } | null
+  readonly sheet: { readonly number: string; readonly editTitleBlock: () => void; readonly print: () => void; readonly arrange: () => void; readonly revisions: () => void; readonly chart?: () => void; readonly picture?: () => void; readonly contentLibrary?: () => void; readonly calculation?: () => void; readonly loadSummary?: () => void; readonly placeTable?: (place: TablePlacer) => void } | null
   /** The model has at least one sheet (Print set / Issue set). */
   readonly hasSheets: boolean
   /** Sheets print black only (the project's choice); false: colour. */
@@ -647,6 +647,7 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
           commands: [
             { id: 'sheet-chart', label: 'Chart', icon: ChartLine, description: 'Put a live chart on the sheet (the Hunter curve): drawn from the model every time it shows or prints', keywords: ['hunter curve', 'graph', 'demand curve', 'figure'], disabledReason: ctx.sheet?.chart ? ctx.editBlocked : 'Open a sheet to place a chart: Views and sheets › a sheet.', run: ctx.sheet?.chart, testId: 'ribbon-sheet-chart' },
             { id: 'sheet-picture', label: 'Picture', icon: ImagePlus, description: 'Put a PNG or JPEG on the sheet (a logo, a photo, a key plan); it is kept in the project workspace and prints in the PDF', keywords: ['image', 'logo', 'photo', 'png', 'jpeg', 'figure'], disabledReason: ctx.sheet?.picture ? ctx.editBlocked : 'Open a sheet to place a picture: Views and sheets › a sheet.', run: ctx.sheet?.picture, testId: 'ribbon-sheet-picture' },
+            { id: 'sheet-content-library', label: 'Sheet library', icon: Layers, description: 'Insert reusable specification sheets, live discipline legends, and standard 2D detail assemblies onto the sheet', keywords: ['library', 'insert from library', 'spec sheet', 'legend', 'detail assembly', 'specifications', 'details'], disabledReason: ctx.sheet?.contentLibrary ? ctx.editBlocked : 'Open a sheet to insert from the library: Views and sheets › a sheet.', run: ctx.sheet?.contentLibrary, testId: 'ribbon-sheet-content-library' },
             {
               id: 'sheet-live-table',
               label: 'Live table',

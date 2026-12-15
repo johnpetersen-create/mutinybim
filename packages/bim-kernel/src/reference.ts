@@ -3,7 +3,7 @@ import type { Vec2 } from "./types";
 /**
  * A read-only linked reference (architecture, existing MEP) reduced to plan
  * linework. Never part of ModelState: references are drawn under native
- * elements and are not editable, snapped to, or validated.
+ * elements. Their cut lines also locate snap faces on indexed IFC walls.
  *
  * Coordinates are millimetres in the host model's plan frame (x east, y north),
  * after the link placement recorded in the fixture manifest has been applied.
@@ -32,6 +32,8 @@ export interface ReferencePlan {
   readonly level: { readonly name: string; readonly elevationMm: number };
   readonly cutHeightMm: number;
   readonly bounds: { readonly min: Vec2; readonly max: Vec2 };
+  /** Exterior mesh cuts in host mm, keyed by IFC GlobalId before layers merge across walls. */
+  readonly wallCuts?: Readonly<Record<string, readonly number[]>>;
   readonly layers: readonly ReferenceLayer[];
   readonly labels: readonly ReferenceLabel[];
 }

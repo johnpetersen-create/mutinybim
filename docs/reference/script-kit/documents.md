@@ -11,8 +11,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.deliverableMatrix`](#documentsdeliverablematrix): Expand the declared deliveries by phase and discipline.
 - [`documents.issuedDeliverableReceipt`](#documentsissueddeliverablereceipt): Use a retained drawing-set manifest and the digest from its exact issued page to cite receipt of the sheet.
 - [`documents.technicalRoomFit`](#documentstechnicalroomfit): Compares two named native plan regions against the same placed equipment, orientation, named inlets, service clearance geometry and pinned drawing basis.
-- [`documents.sheet`](#documentssheet): A new sheet (number, name, title block, optional `discipline`, `group`, and `sortOrder` for Views & Sheets discipline grouping/ordering); returns its id.
-- [`documents.setSheet`](#documentssetsheet): Changes a sheet's number, name, title block, fields, or sidebar `discipline` / `group` / `sortOrder`.
+- [`documents.titleBlockDefinition`](#documentstitleblockdefinition): Validates a right- or bottom-edge graphic `TitleBlockDefinition` (accepts `Measure` or mm) with composable vector `graphic` slots and `{field}` bindings for `documents.sheet` / `documents.setSheet`.
+- [`documents.sheet`](#documentssheet): Creates a sheet (number, name, `titleBlock` or `titleBlockRow`, optional `discipline`, `group`, `sortOrder`); returns its id.
+- [`documents.setSheet`](#documentssetsheet): Updates a sheet's number, name, `titleBlock`, `titleBlockRow` (`null` clears custom row), fields, revisions, or `discipline` / `group` / `sortOrder`.
 - [`documents.inspectSheet`](#documentsinspectsheet): Returns normalized `SheetSummary` metadata for one sheet looked up by id, number, or title, reading `sheet.props` cleanly (`id`, `number`, `title`, `discipline`, `group`, `sortOrder`, `titleBlock`, `fields`, `viewportCount`).
 - [`documents.sheets`](#documentssheets): Lists normalized `SheetSummary` metadata (`id`, `number`, `title`, `discipline`, `group`, `sortOrder`, `titleBlock`, `fields`, `viewportCount`) for every live sheet in the model, sorted by `sortOrder` then numeric sheet number.
 - [`documents.planView`](#documentsplanview): A floor plan of one level (discipline, scale, `viewTopRef`: "level_above" | "associated_level" | "unlimited", `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detailLevel, symbolScale, showLineCodes, `offsetStackedRuns`/`stackedRunSpacingMm`/`stackedRunCallout` (wall-clear stacked-run offsets & chase tags), `showReferenceDisciplines`, per-category/service overrides incl. singleLineBelow, `hideDrafting`); returns the view id. `hideDrafting: ["tags"]` hides equipment labels & automatic marks; granular toggles (`"run_labels"`/`"pipe_labels"`, `"run_insulation"`, `"part_marks"`, `"space_labels"`/`"room_labels"`, `"explicit_tags"`) hide classes independently while keeping insulation in model/schedules; enlarged-plan callouts stay until `"callouts"` is listed.
@@ -37,7 +38,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.setViewportTitle`](#documentssetviewporttitle): Moves a placed viewport's title on its sheet (`offset`), changes the underline length (`ruleLength`, or `null` to reset), or chooses the title (`title`). `with_line` is the usual title (number, name, scale, and the line). `no_scale` drops the scale, `no_line` drops the line, `number_only` keeps the detail number and the line, and `none` prints no title.
 - [`documents.setViewportNorthArrow`](#documentssetviewportnortharrow): Shows, hides, or repositions a placed viewport's north arrow on its sheet (`offset`, or `null` to reset to the default corner).
 - [`documents.editSchedule`](#documentseditschedule): Edits a list or form schedule view in one undo step: add, move, remove, rename or `patch_column_heading`, `rename_title`/`patch_title`, filter, sort, group, totals; on form/panel schedules: `rename_title`, `patch_title`, `upsert_form_note`, `remove_form_note`, `patch_form_note`, `patch_form_header`, `patch_form_column_heading`.
-- [`documents.schedule`](#documentsschedule): A schedule view; returns its id.
+- [`documents.schedule`](#documentsschedule): Creates a schedule view and returns its id.
 - [`documents.takeoffSchedule`](#documentstakeoffschedule): Creates the standard takeoff schedule and returns its view id.
 - [`documents.recordReferenceMeasurement`](#documentsrecordreferencemeasurement): Records source points from a calibrated PDF as pending evidence.
 - [`documents.reviewReferenceMeasurement`](#documentsreviewreferencemeasurement): Accept, omit, or reopen a reference PDF measurement with a reason.
@@ -68,6 +69,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.updateKeynoteList`](#documentsupdatekeynotelist): Updates an existing live sheet Keynote List's `title`, `tableName`, `keynotes`, `keyBadge` (`"box" | "hex" | "circle" | "plain"`), `showGroups`, `showColumnHeaders`, or shared `graphics` (`SheetTableGraphics`, or `null` to reset) in place.
 - [`documents.listStandardNoteSets`](#documentsliststandardnotesets): Lists reusable discipline general-notes and specification sets (electrical-general, electrical-demolition, mechanical-general, plumbing-general, fire-protection-general, architectural-general, structural-steel-concrete) so scripts pull standard notes instead of regenerating boilerplate.
 - [`documents.placeStandardNotes`](#documentsplacestandardnotes): Places a formatted, numbered standard general-notes block from the reusable library onto a sheet or view, with optional custom title, extra project-specific notes, or excluded starter note numbers.
+- [`documents.staticTable`](#documentsstatictable): Creates a static custom-rows schedule view (`source.kind: "static"`) that places on sheets like any schedule.
+- [`documents.placeSpecSheet`](#documentsplacespecsheet): Places a 2–4 column CSI specification block with auto-flow column breaks.
 - [`documents.placeLegend`](#documentsplacelegend): Places a discipline-neutral, live, model-driven legend onto a sheet with configurable `discipline`, `includeSystems`, `includeRiseDrop` (auto-detects pipe/duct/conduit elbow up/down, tee up/down, and through-riser symbols, or accepts an explicit symbol list), `riseDropDetail` (`"auto" | "single_line" | "double_line"`), `includeParts`, `includeCategories`, `excludeCategories`, `showQuantities` (default false), `groupBy`, `sortBy`, `showDescriptions`, `lineSeparator`, `columns`, `monochromeLines`, and shared `graphics` (`SheetTableGraphics`: `border`, `rowDivider`, `columnDivider`, `headerFill`, `zebraStripe`, `titleAlign`, `textSizeMm`, `maxWidthMm`, `columns`, `cellPaddingMm`).
 - [`documents.updateLegend`](#documentsupdatelegend): Updates an existing live legend block's filters (`discipline`, `includeSystems`, `includeRiseDrop`, `riseDropDetail`, `includeCategories`, `excludeCategories`), `showQuantities`, `groupBy`, `sortBy`, `showDescriptions`, `lineSeparator`, `columns`, `monochromeLines`, or shared `graphics` (`SheetTableGraphics`, or `null` to reset) in place.
 - [`documents.placeCalcBlock`](#documentsplacecalcblock): Places a live calculation sheet table block (e.g. `water_pressure_loss` with `hunterCurve`/`supplyPsi`/`maxVelocityFps`/`maxFrictionPsi`, or `gas_sizing` with `useBuiltinFallback` and per-zone pressure breakdown) rendered identically in browser and PDF, with optional shared `graphics` (`SheetTableGraphics`).
@@ -124,7 +127,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.audienceWithheld`](#documentsaudiencewithheld): Before sharing, issuing or exporting, counts the private notes a reader would not see: every legacy `privateNote` and every other firm's `privateNotes`, across all record kinds.
 - [`documents.impactedSheets`](#documentsimpactedsheets): Lists every drawing sheet impacted by the script's staged edits (or a specific list of element ids), with paper-space highlight boxes (mm) for affected viewports, schedules, and sheet notes.
 - [`documents.codeReferences`](#documentscodereferences): List project Code References / Studies from both local `rule` records and any bound external `kernel.requirements_source` code library snapshots, optionally filtered by discipline or element id.
-- [`documents.scheduleFields`](#documentsschedulefields): What a schedule can list and show: pass no argument for every registered class (including `mep.pipe`, `mep.riser`, `mep.load_point`), a single class id string, or a list of class ids; always returns each class's populated `fields` (path, label, valueType, kind, unit, totals) and `relationships` for aggregate columns.
+- [`documents.scheduleFields`](#documentsschedulefields): Lists registered schedule classes (`mep.system`, `mep.pipe`, `mep.riser`, `mep.load_point`) with populated `fields` (incl. `stack.level_range`, `stack.wsfu`, `stack.dfu`) and `relationships`.
 - [`documents.autoTag`](#documentsautotag): Tag every untagged element of `categories` (`duct`, `pipe`, `air_terminal`, `equipment`, `fixture`, `part`, `room`, `space`, `opening`) in a view as movable `DrawingItem` tags placed clear of linework, section cuts and other tags.
 - [`documents.autoDimension`](#documentsautodimension): Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them).
 - [`documents.packSheet`](#documentspacksheet): Arranges a sheet's viewports in its drawing area (the editor's Arrange): packed or a grid, optionally shrinking views to a standard scale that fits, as one edit.
@@ -132,8 +135,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.diagram`](#documentsdiagram): Creates a live diagram view derived from the model by any active pack (`"one_line"`, `"electrical_riser"`, `"controls_diagram"`, `"air_schematic"`, `"plumbing_riser"`, `"plumbing_isometric"`, …; `documents.diagramKinds(ctx)` lists all available kinds).
 - [`documents.setDiagram`](#documentssetdiagram): Updates an existing live diagram view in place: merges partial `hints` into `view.props.diagram.hints` (e.g. `{ compact: true, maxWidthMm: 760 }` to fit wide risers on paper without replacing other hints) and optionally updates `name`, `discipline`, `browserGroup`, or `sortOrder`.
 - [`documents.setDiagramLabel`](#documentssetdiagramlabel): Repositions a live diagram callout label (`textKey`) and/or customizes its leader `elbow` (with horizontal/vertical/45° snapping) and host-constrained `anchor` point (slides along the labeled pipe or equipment perimeter, in drawing mm).
-- [`documents.oneLine`](#documentsoneline): A one-line, riser, or pack-contributed live diagram in a new drafting view: drawn from a distribution you describe (diagram), or live from the model (live: "one_line", "electrical_riser", "controls_diagram", "plumbing_riser"…).
+- [`documents.oneLine`](#documentsoneline): Creates a static (`diagram`) or live (`live`) one-line/riser diagram view; live mode forwards `compact`, `maxWidthMm`, `sheetIndex`, `sheetCount`, and `sheetNumbers` hints.
 - [`documents.detailLibrary`](#documentsdetaillibrary): The 2D detail library: components (id, name, category, default size in mm, whether it stretches), hatch and line patterns, line styles and weights.
+- [`documents.detailAssemblies`](#documentsdetailassemblies): Lists registered 2D detail assemblies from active packs.
+- [`documents.placeDetailAssembly`](#documentsplacedetailassembly): Expands a registered 2D detail assembly onto a detail view or sheet; returns item ids.
+- [`documents.sheetContentLibrary`](#documentssheetcontentlibrary): Lists built-in and pack specification sheets, discipline legends, and detail assemblies.
 - [`documents.formKinds`](#documentsformkinds): The form schedule kinds the model's add-ons offer (panel, switchboard, feeder, connection_types, equipment_connections, lighting_controls…) and whether each is the schedule of one element.
 - [`documents.formSchedule`](#documentsformschedule): A form schedule view (panel, switchboard, feeder, lighting_controls, pipe_insulation, gas_equipment, gas_connections…) with the add-on's built-in form, filled live from the model; pass `element` or `elementId` (an element id string or `{ id }` handle) for bound schedules, optional `rules` (a load read's rules.id) for code demand factors, and optional `graphics` (`SheetTableGraphics`) for border, dividers, headerFill, zebraStripe, and titleAlign.
 - [`documents.detailView`](#documentsdetailview): Creates a 2D CAD drafting detail view (default scale 16 = 3/4" = 1'-0").
@@ -411,12 +417,39 @@ export default defineScript({
 
 </details>
 
-## documents.sheet
+## documents.titleBlockDefinition
 
-A new sheet (number, name, title block, optional `discipline`, `group`, and `sortOrder` for Views & Sheets discipline grouping/ordering); returns its id. Built-in title blocks include ARCH D (default), ANSI B, and landscape ISO A0 through A4 (iso_a0_mutinybim through iso_a4_mutinybim).
+Validates a right- or bottom-edge graphic `TitleBlockDefinition` (accepts `Measure` or mm) with composable vector `graphic` slots and `{field}` bindings for `documents.sheet` / `documents.setSheet`.
 
 ```ts
-sheet(ctx: ScriptContext, spec: { number: string; name: string; titleBlock?: TitleBlock; fields?: Record<string, string>; discipline?: string; group?: string; sortOrder?: number; id?: string }): string
+titleBlockDefinition(spec: TitleBlockDefinitionSpec): TitleBlockDefinitionRef
+```
+
+Topics: title block, graphic title block, bottom title block, sheet border
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const tb = documents.titleBlockDefinition({ orientation: "bottom", stripHeight: units.mm(55), slots: [{ kind: "graphic", texts: [{ field: "sheet_number", x: 10, y: 34, capMm: 10 }] }] });
+    documents.sheet(ctx, { number: "A-101", name: "Plan", titleBlockRow: tb });
+  },
+});
+```
+
+</details>
+
+## documents.sheet
+
+Creates a sheet (number, name, `titleBlock` or `titleBlockRow`, optional `discipline`, `group`, `sortOrder`); returns its id. Built-ins: ARCH D (default), ANSI B, ISO A0–A4 (`iso_a0_mutinybim`..`iso_a4_mutinybim`).
+
+```ts
+sheet(ctx: ScriptContext, spec: { number: string; name: string; titleBlock?: TitleBlock; titleBlockRow?: TitleBlockDefinitionRef; fields?: Record<string, string>; discipline?: string; group?: string; sortOrder?: number; id?: string }): string
 ```
 
 Topics: sheet, drawing, title block, sheets, sheet group, sheet discipline, sort order, ISO 216, DIN A
@@ -439,10 +472,10 @@ export default defineScript({
 
 ## documents.setSheet
 
-Changes a sheet's number, name, title block, fields, or sidebar `discipline` / `group` / `sortOrder`. Omit a field to leave it. `null` clears `discipline`, `group`, or `sortOrder`.
+Updates a sheet's number, name, `titleBlock`, `titleBlockRow` (`null` clears custom row), fields, revisions, or `discipline` / `group` / `sortOrder`.
 
 ```ts
-setSheet(ctx: ScriptContext, sheetId: string, changes: { number?: string; name?: string; titleBlock?: TitleBlock; fields?: Record<string, string>; fieldReplace?: Record<string, readonly TextReplaceOp[]>; revisions?: readonly { number: string; date: string; description: string }[]; revisionPatch?: { upsert?: readonly { number: string; date: string; description: string }[]; remove?: readonly string[]; replace?: readonly { number: string; replace: readonly TextReplaceOp[] }[] }; discipline?: string | null; group?: string | null; sortOrder?: number | null }): void
+setSheet(ctx: ScriptContext, sheetId: string, changes: { number?: string; name?: string; titleBlock?: TitleBlock; titleBlockRow?: TitleBlockDefinitionRef | null; fields?: Record<string, string>; fieldReplace?: Record<string, readonly TextReplaceOp[]>; revisions?: readonly { number: string; date: string; description: string }[]; revisionPatch?: { upsert?: readonly { number: string; date: string; description: string }[]; remove?: readonly string[]; replace?: readonly { number: string; replace: readonly TextReplaceOp[] }[] }; discipline?: string | null; group?: string | null; sortOrder?: number | null }): void
 ```
 
 Topics: sheet, rename, title block fields, sheet group, sort order
@@ -1161,13 +1194,13 @@ export default defineScript({
 
 ## documents.schedule
 
-A schedule view; returns its id. Give `classes` (any class `documents.scheduleFields(ctx)` lists, including `mep.load_point` and `mep.pipe` with provider fields) with `columns` as plain field-path strings (`["number", "name", "area"]`) OR full `ScheduleColumn` objects (`{ id, kind: "field" | "parameter" | "formula" | "aggregate", path?, expression?, fn?, relationship?, heading?, total? }` — formula expressions MUST wrap field paths in curly braces like `"{area} * 1"` with optional `unit`, never bare identifiers or `{ field: "..." }`), OR pass `category` + string `columns` (`["mark", "type_name", "level"]`) for a one-category list. Supports optional `graphics` (`SheetTableGraphics`: `border`, `rowDivider`, `columnDivider`, `headerFill`, `zebraStripe`, `titleAlign`, `textSizeMm`, `maxWidthMm`, `cellPaddingMm`) and optional `footerNotes` printed below the table / grand totals. For a formula column, `round({width}, 1 ft)` rounds half steps away from zero (42 in becomes 4 ft). Place the schedule with `documents.place` and edit it with `documents.editSchedule`.
+Creates a schedule view and returns its id. Pass `classes` (any class from `documents.scheduleFields(ctx)`, e.g. `mep.system`, `mep.riser`, `mep.pipe`, `mep.load_point`) with `columns` as field paths or `ScheduleColumn` objects (wrap formula paths in curly braces `{field}`), OR `category` + string `columns`. Supports `graphics` (`SheetTableGraphics`) and `footerNotes`. Place with `documents.place`; edit with `documents.editSchedule`.
 
 ```ts
 schedule(ctx: ScriptContext, spec: { name: string; category: ScheduleCategory; columns: readonly string[]; title?: string; itemize?: boolean; graphics?: { readonly border?: "box" | "header_only" | "none"; readonly rowDivider?: "solid" | "hairline" | "none"; readonly columnDivider?: "solid" | "hairline" | "none"; readonly headerFill?: "none" | "light" | "solid"; readonly zebraStripe?: boolean; readonly titleAlign?: "left" | "center"; readonly textSizeMm?: number; readonly maxWidthMm?: number; readonly columns?: 1 | 2; readonly cellPaddingMm?: number }; footerNotes?: readonly string[]; id?: string } | { name: string; classes: readonly string[]; columns: readonly (string | ScheduleColumn)[]; levels?: readonly string[]; filters?: readonly ScheduleFilter[]; sort?: readonly (string | { path: string; direction: "asc" | "desc" })[]; groups?: readonly (string | { path: string; header?: boolean; footer?: boolean; totals?: boolean })[]; totals?: boolean; itemize?: boolean; includeSubclasses?: boolean; graphics?: { readonly border?: "box" | "header_only" | "none"; readonly rowDivider?: "solid" | "hairline" | "none"; readonly columnDivider?: "solid" | "hairline" | "none"; readonly headerFill?: "none" | "light" | "solid"; readonly zebraStripe?: boolean; readonly titleAlign?: "left" | "center"; readonly textSizeMm?: number; readonly maxWidthMm?: number; readonly columns?: 1 | 2; readonly cellPaddingMm?: number }; footerNotes?: readonly string[]; id?: string }): string
 ```
 
-Topics: schedule, make a schedule, schedule columns, schedule formula, formula column, curly braces, room schedule, space schedule, equipment schedule, table, classes, table graphics, zebra stripe, header fill, border
+Topics: schedule, make a schedule, schedule columns, schedule formula, formula column, curly braces, room schedule, space schedule, equipment schedule, table, classes, mep.system, table graphics, zebra stripe, header fill, border
 
 <details><summary>Example script</summary>
 
@@ -2045,6 +2078,61 @@ export default defineScript({
   run(ctx) {
     const sh = documents.sheet(ctx, { number: "E-001", name: "Electrical Notes" });
     documents.placeStandardNotes(ctx, sh, "electrical-general", { x: units.mm(650), y: units.mm(500) }, { extraNotes: ["COORDINATE FLOOR BOXES WITH FURNITURE LAYOUT."] });
+  },
+});
+```
+
+</details>
+
+## documents.staticTable
+
+Creates a static custom-rows schedule view (`source.kind: "static"`) that places on sheets like any schedule.
+
+```ts
+staticTable(ctx: ScriptContext, spec: StaticTableSpec): string
+```
+
+Topics: static table, custom table, schedule, design criteria, code summary, sheet table
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: [] },
+  parameters: {},
+  run(ctx) {
+    const tbl = documents.staticTable(ctx, { name: "DESIGN CRITERIA", columns: [{ key: "item", label: "PARAMETER", widthMm: 50 }, { key: "value", label: "BASIS", widthMm: 70 }], rows: [{ item: "Climate Zone", value: "ASHRAE 4A" }, { item: "Energy Code", value: "IECC 2021" }] });
+    const sh = documents.sheet(ctx, { number: "G-010", name: "Design Basis" });
+    documents.place(ctx, sh, tbl, { x: units.mm(180), y: units.mm(160) });
+  },
+});
+```
+
+</details>
+
+## documents.placeSpecSheet
+
+Places a 2–4 column CSI specification block with auto-flow column breaks.
+
+```ts
+placeSpecSheet(ctx: ScriptContext, sheetRef: string, at: { x: Measure; y: Measure }, opts: PlaceSpecSheetOptions): string
+```
+
+Topics: spec sheet, specifications, csi, multi-column, spec block
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: [] },
+  parameters: {},
+  run(ctx) {
+    const sh = documents.sheet(ctx, { number: "M-002", name: "Mechanical Specifications" });
+    documents.placeSpecSheet(ctx, sh, { x: units.mm(30), y: units.mm(30) }, { title: "MECHANICAL SPECIFICATIONS", columns: 3, widthMm: 760, maxHeightMm: 460, sections: [{ code: "23 05 00", heading: "COMMON WORK RESULTS FOR HVAC", paragraphs: ["1.01 Furnish and install complete operating systems per ASHRAE and SMACNA standards."] }] });
   },
 });
 ```
@@ -3998,13 +4086,13 @@ export default defineScript({
 
 ## documents.scheduleFields
 
-What a schedule can list and show: pass no argument for every registered class (including `mep.pipe`, `mep.riser`, `mep.load_point`), a single class id string, or a list of class ids; always returns each class's populated `fields` (path, label, valueType, kind, unit, totals) and `relationships` for aggregate columns.
+Lists registered schedule classes (`mep.system`, `mep.pipe`, `mep.riser`, `mep.load_point`) with populated `fields` (incl. `stack.level_range`, `stack.wsfu`, `stack.dfu`) and `relationships`.
 
 ```ts
 scheduleFields(ctx: ScriptContext, classes?: string | readonly string[]): readonly ScheduleClassFields[]
 ```
 
-Topics: schedule fields, schedule classes, what can a schedule show, columns, mep.pipe, mep.riser, mep.load_point
+Topics: schedule fields, schedule classes, what can a schedule show, columns, mep.system, mep.pipe, mep.riser, mep.load_point, stack.level_range, stack.wsfu, stack.dfu
 
 <details><summary>Example script</summary>
 
@@ -4144,13 +4232,13 @@ export default defineScript({
 
 ## documents.diagram
 
-Creates a live diagram view derived from the model by any active pack (`"one_line"`, `"electrical_riser"`, `"controls_diagram"`, `"air_schematic"`, `"plumbing_riser"`, `"plumbing_isometric"`, …; `documents.diagramKinds(ctx)` lists all available kinds). For `one_line`, pass `hints: { faultCurrent: true, lengthMode: "shortest" | "manhattan" | "explicit", showLoads: true, minLoadRatingA: 60, phaseScope: "all" | "new" | "existing" | "demolition" }`. For `plumbing_riser` / `plumbing_isometric`, pass `hints: { systemKinds, pipeLabels: ["load", "length", "slope", "invert"], showCapacity: true, highlightCriticalPath: true, compact: true, maxWidthMm: 760 }`. Returns the view id.
+Creates a live diagram view derived from the model by any active pack (`"one_line"`, `"electrical_riser"`, `"controls_diagram"`, `"air_schematic"`, `"plumbing_riser"`, `"plumbing_isometric"`, …; `documents.diagramKinds(ctx)` lists all available kinds). Supports `compact`, `maxWidthMm`, `sheetIndex`, `sheetCount`, and `sheetNumbers` (top-level or inside `hints`), plus `faultCurrent`, `lengthMode`, `showLoads`, `minLoadRatingA`, `phaseScope`, `systemKinds`, and `pipeLabels`. Returns the view id.
 
 ```ts
-diagram(ctx: ScriptContext, spec: { name: string; kind: string; hints?: DiagramHints; id?: string }): string
+diagram(ctx: ScriptContext, spec: { name: string; kind: string; hints?: DiagramHints; id?: string } & DiagramPaginationHints): string
 ```
 
-Topics: diagram, live diagram, controls diagram, lighting controls diagram, one-line, fault current, afc, feeder length, riser, isometric, air schematic
+Topics: diagram, live diagram, controls diagram, lighting controls diagram, one-line, fault current, afc, feeder length, riser, isometric, air schematic, multi-sheet
 
 <details><summary>Example script</summary>
 
@@ -4161,7 +4249,7 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
-    const sld = documents.diagram(ctx, { name: "E-201 One-Line Diagram", kind: "one_line", hints: { faultCurrent: true, lengthMode: "shortest", showLoads: true } });
+    const sld = documents.diagram(ctx, { name: "E-201 One-Line Diagram", kind: "one_line", compact: true, maxWidthMm: 780, hints: { faultCurrent: true, lengthMode: "shortest", showLoads: true } });
     const sheet = documents.sheet(ctx, { number: "E-201", name: "Electrical Diagrams", discipline: "electrical", sortOrder: 502 });
     documents.place(ctx, sheet, sld, { x: units.mm(300), y: units.mm(300) }, 1);
   },
@@ -4227,13 +4315,13 @@ export default defineScript({
 
 ## documents.oneLine
 
-A one-line, riser, or pack-contributed live diagram in a new drafting view: drawn from a distribution you describe (diagram), or live from the model (live: "one_line", "electrical_riser", "controls_diagram", "plumbing_riser"…). Returns the view's id.
+Creates a static (`diagram`) or live (`live`) one-line/riser diagram view; live mode forwards `compact`, `maxWidthMm`, `sheetIndex`, `sheetCount`, and `sheetNumbers` hints. Returns the view id.
 
 ```ts
-oneLine(ctx: ScriptContext, spec: { name: string; diagram: { title?: string; roots: readonly OneLineNode[]; notes?: readonly string[] }; id?: string } | { name: string; live: string; hints?: Record<string, unknown>; id?: string }): string
+oneLine(ctx: ScriptContext, spec: { name: string; diagram: { title?: string; roots: readonly OneLineNode[]; notes?: readonly string[] }; id?: string } | ({ name: string; live: string; hints?: DiagramHints; id?: string } & DiagramPaginationHints)): string
 ```
 
-Topics: one-line, single line, riser diagram, electrical diagram, distribution diagram, controls diagram
+Topics: one-line, single line, riser diagram, electrical diagram, distribution diagram, controls diagram, multi-sheet
 
 <details><summary>Example script</summary>
 
@@ -4274,6 +4362,90 @@ export default defineScript({
   run(ctx) {
     const library = documents.detailLibrary(ctx);
     ctx.label(`${library.components.length} detail components`);
+    ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: 9000 });
+  },
+});
+```
+
+</details>
+
+## documents.detailAssemblies
+
+Lists registered 2D detail assemblies from active packs.
+
+```ts
+detailAssemblies(ctx: ScriptContext, filter?: DetailAssemblyFilterSpec): readonly DetailAssemblySummary[]
+```
+
+Topics: detail assemblies, standard details, smacna
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const rows = documents.detailAssemblies(ctx, { discipline: "mechanical" });
+    ctx.label(`${rows.length} detail assemblies`);
+    ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: 9000 });
+  },
+});
+```
+
+</details>
+
+## documents.placeDetailAssembly
+
+Expands a registered 2D detail assembly onto a detail view or sheet; returns item ids.
+
+```ts
+placeDetailAssembly(ctx: ScriptContext, ownerRef: string, assemblyId: string, opts?: PlaceDetailAssemblyOptions): readonly string[]
+```
+
+Topics: place detail assembly, detail assembly, standard detail
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const view = documents.detailView(ctx, { name: "Duct Takeoff Detail", scale: 12 });
+    const first = documents.detailAssemblies(ctx)[0];
+    if (first) documents.placeDetailAssembly(ctx, view, first.id, { origin: { x: units.mm(0), y: units.mm(0) } });
+  },
+});
+```
+
+</details>
+
+## documents.sheetContentLibrary
+
+Lists built-in and pack specification sheets, discipline legends, and detail assemblies.
+
+```ts
+sheetContentLibrary(ctx: ScriptContext, filter?: SheetContentLibraryFilter): readonly SheetContentLibrarySummary[]
+```
+
+Topics: content library, spec sheet, standard legend, detail assembly
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const items = documents.sheetContentLibrary(ctx, { discipline: "mechanical" });
+    ctx.label(`${items.length} library items`);
     ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: 9000 });
   },
 });

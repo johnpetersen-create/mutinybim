@@ -640,6 +640,7 @@ Used to test, lint and typecheck; not needed to run MutinyBIM.
 | anymatch | 3.1.3 | ISC | https://github.com/micromatch/anymatch |
 | argparse | 1.0.10 | MIT | https://github.com/nodeca/argparse |
 | aria-query | 5.3.0 | Apache-2.0 | https://github.com/A11yance/aria-query |
+| aws4fetch | 1.0.20 | MIT | https://github.com/mhart/aws4fetch |
 | babel-jest | 30.5.2 | MIT | https://github.com/jestjs/jest |
 | babel-plugin-istanbul | 8.0.0 | BSD-3-Clause | https://github.com/istanbuljs/babel-plugin-istanbul |
 | babel-plugin-jest-hoist | 30.5.0 | MIT | https://github.com/jestjs/jest |

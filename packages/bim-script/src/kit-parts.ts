@@ -1587,7 +1587,7 @@ export const parts = {
   },
   /**
    * Upgrade stale built-in `part_type` definitions pinned in an existing model to
-   * the current library symbols (`mode: "symbols"`, default) or full definitions
+   * the current library symbols and missing wall hosting (`mode: "symbols"`, default) or full definitions
    * (`mode: "full"`), as one atomic edit. Returns the refreshed types.
    */
   refreshBuiltins(ctx: ScriptContext, opts: RefreshBuiltinPartTypesOptions = {}): RefreshBuiltinPartTypesResult["updated"] {

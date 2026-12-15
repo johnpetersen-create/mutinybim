@@ -1638,3 +1638,404 @@ test("createThermalWorkerFetch refuses cleartext http:// credentials to non-loop
 
   await expect(secureFetch("ftp://thermal.example.com/v1/run")).rejects.toThrow(/must use https:\/\//i);
 });
+
+test("hosted reviews open only the selected card at the active sign-in, firm and revision", async () => {
+  const row = { title: "Stair", firm: "East Studio", summary: "Check the landing.", revision: 0 };
+  const cards = [{ ...row, detailKey: "first" }, { ...row, detailKey: "second" }];
+  const sheet = { name: "Stair plan", width: 1000, height: 600 };
+  const mark = { shape: "rect" as const, x1: 240, y1: 100, x2: 760, y2: 300 };
+  const chosen = { detailKey: "second", revision: 0, version: "active" };
+  let comparison: import("../src/model-reviews").ReviewDetail["comparison"];
+  let version = chosen.version;
+  let during: (() => Promise<unknown>) | undefined;
+  const calls: string[] = [];
+  const reviews: ModelReviewProvider = async () => cards;
+  reviews.context = async () => ({ version, selected: "east", choices: [{ key: "east", name: "East Studio" }] });
+  await start({}, undefined, { editor: true, reviews });
+  const cookie = await signUp("detail-reader@example.test");
+  const model = await makeModel(cookie, "Stair");
+  const user = (await app!.db.userByEmail("detail-reader@example.test"))!.id;
+  const read = (body: unknown = chosen, query = "") => fetch(base + "/api/hosted/models/" + model + "/reviews/detail" + query, {
+    method: "POST", headers: { cookie, origin: base, "content-type": "application/json", "x-review-user": user },
+    body: JSON.stringify(body),
+  });
+  expect((await read()).status).toBe(404);
+  expect(await (await reviewsFor(model, cookie, user)).json()).toMatchObject({ reviews: [row, row] });
+  expect(await (await reviewsFor(model, cookie, user)).text()).not.toContain("detailKey");
+  reviews.detail = async (target, contextVersion, detailKey) => {
+    calls.push(detailKey);
+    expect(target).toMatchObject({ userId: user, modelId: model, branch: null, revision: 0 });
+    expect(contextVersion).toEqual(chosen.version);
+    await during?.();
+    return { detailKey, revision: target.revision, sheet: { ...sheet, url: "discard" }, markups: [{ ...mark, extra: "discard" }], ...(comparison && { comparison }) };
+  };
+  expect(await (await reviewsFor(model, cookie, user)).json()).toMatchObject({ reviews: cards });
+  expect((await read({ ...chosen, userId: user })).status).toBe(400);
+  expect((await read(chosen, "?branch=missing")).status).toBe(404);
+  for (const stale of [{ version: "old" }, { revision: 1 }, { detailKey: "absent" }]) {
+    expect((await read({ ...chosen, ...stale })).status).toBe(409);
+  }
+  expect(calls).toEqual([]);
+  const result = await read();
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual({ context: expect.anything(), reviews: [cards[1]], detail: { detailKey: "second", revision: 0, sheet, markups: [mark] } });
+  expect(calls).toEqual(["second"]);
+  comparison = { title: "Equipment option", summary: "Selected proposed geometry", changes: [{ id: "new-part", label: "New unit",
+    rationale: "Check access", after: { kind: "part", typeId: "private-type-must-not-leak", levelId: "level-1",
+      position: { x: 1, y: 2 }, offsetMm: 0, rotationDeg: 0, mark: "Unit", values: {},
+      partition: { level: "Level 1", zone: "Z1", discipline: "mechanical" } } }] };
+  const hiddenCatalog = await read();
+  expect(hiddenCatalog.status).toBe(409);
+  expect(await hiddenCatalog.text()).not.toMatch(/private-type-must-not-leak|new-part|Equipment option/);
+  comparison = undefined;
+  expect((await read()).status).toBe(200);
+
+  during = async () => { throw new ReviewAccessDenied("provider detail"); };
+  const denied = await read();
+  expect(denied.status).toBe(403);
+  expect(await denied.text()).not.toMatch(/provider detail|Stair plan/);
+  during = async () => { version = "changed"; };
+  expect((await read()).status).toBe(409);
+  version = chosen.version;
+  const key = await makeAgentKey(cookie);
+  during = () => agentEdit(key, model, "detail-level");
+  const advanced = await read();
+  expect(advanced.status).toBe(409);
+  expect(await advanced.text()).not.toContain(sheet.name);
+}, 60_000);
+
+test("hosted reviews preserve both watch receivers and abort their streams on shutdown", async () => {
+  const card = { title: "Roof", firm: "East Studio", summary: "Check the parapet.", revision: 0, detailKey: "roof" };
+  const listKey = "T".repeat(43);
+  const reviews: ModelReviewProvider = async () => [card];
+  reviews.context = async () => ({ selected: "east", version: "active", choices: [{ key: "east", name: card.firm }] });
+  reviews.detail = async () => { throw new Error("Unexpected sheet read"); };
+  const aborted = jest.fn();
+  const stream = (key: string, signal: AbortSignal) => {
+    signal.addEventListener("abort", () => aborted(key), { once: true });
+    return new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(Uint8Array.of(1)); } }),
+      { headers: { "content-type": "application/octet-stream" } });
+  };
+  reviews.watch = async function (this: ModelReviewProvider, _target, _version, key, signal) {
+    if (this !== reviews) throw new Error("Missing review provider");
+    return stream(key, signal);
+  };
+  reviews.listWatch = {
+    read: async () => ({ listKey, reviews: [card] }),
+    async watch(_target, _version, key, signal) {
+      if (this !== reviews.listWatch) throw new Error("Missing list provider");
+      return stream(key, signal);
+    },
+  };
+  await start({}, undefined, { editor: true, reviews });
+  const cookie = await signUp("watch-reader@example.test");
+  const modelId = await makeModel(cookie, "Roof");
+  const userId = (await app!.db.userByEmail("watch-reader@example.test"))!.id;
+  for (const key of [{ listKey }, { detailKey: card.detailKey }]) {
+    const response = await fetch(base + "/api/hosted/models/" + modelId + "/reviews/watch", {
+      method: "POST", headers: { cookie, origin: base, "content-type": "application/json", "x-review-user": userId },
+      body: JSON.stringify({ ...key, version: "active", revision: 0 }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.body!.getReader().read()).toEqual({ done: false, value: Uint8Array.of(1) });
+  }
+  expect(aborted).not.toHaveBeenCalled();
+  await app!.close();
+  expect(aborted).toHaveBeenCalledWith(listKey);
+  expect(aborted).toHaveBeenCalledWith(card.detailKey);
+}, 60_000);
+
+test("hosted reviews require a live list reference and recheck the active firm after reading", async () => {
+  const card = { title: "Roof", firm: "East Studio", summary: "Check the parapet.", revision: 0 };
+  const listKey = "T".repeat(43);
+  let version = "active", changed = false;
+  const choices = [{ key: "east", name: "East Studio" }];
+  const reviews: ModelReviewProvider = async () => { throw new Error("Unexpected summary fallback"); };
+  reviews.listWatch = {
+    read: async () => {
+      if (changed) version = "new";
+      return { listKey, reviews: [card] };
+    },
+    watch: async () => { throw new Error("Unexpected subscription"); },
+  };
+  await start({}, undefined, { editor: true, reviews });
+  const cookie = await signUp("list-reader@example.test");
+  const model = await makeModel(cookie, "Roof");
+  const user = (await app!.db.userByEmail("list-reader@example.test"))!.id;
+  expect((await reviewsFor(model, cookie, user)).status).toBe(503);
+  reviews.context = async () => ({ choices, version, selected: "east" });
+  reviews.watch = reviews.listWatch.watch;
+  reviews.detail = async () => { throw new Error("Unexpected sheet read"); };
+  const bootstrap = await reviewsFor(model, cookie, user);
+  expect(await bootstrap.json()).toEqual({ reviews: [], listKey, revision: 0, watch: true, context: { version, selected: "east", choices } });
+  const read = (key = listKey) => fetch(base + "/api/hosted/models/" + model + "/reviews/list", {
+    method: "POST", headers: { cookie, origin: base, "content-type": "application/json", "x-review-user": user },
+    body: JSON.stringify({ listKey: key, version: "active", revision: 0 }),
+  });
+  expect((await read("bad")).status).toBe(400);
+  expect((await read("U".repeat(43))).status).toBe(409);
+  expect(await (await read()).json()).toMatchObject({ reviews: [card], revision: 0, listKey });
+  changed = true;
+  const stale = await read();
+  expect(stale.status).toBe(409);
+  expect(await stale.text()).not.toContain(card.summary);
+});
+
+test("hosted reviews authorize an exact alternative only on an explicitly enabled live sheet", async () => {
+  const chosen = { detailKey: "landing", revision: 0, version: "east" };
+  const sheet = { name: "Stair plan", width: 800, height: 600 };
+  const mark = { shape: "line" as const, x1: 240, y1: 100, x2: 760, y2: 100 };
+  const proposal = { summary: "Raise the landing.", markups: [mark] };
+  const confirmation = "K".repeat(43);
+  const read = { ...chosen, method: "read" };
+  const preview = { ...chosen, method: "preview", proposal };
+  const submit = { ...chosen, method: "submit", proposal, confirmation };
+  let version = chosen.version;
+  let during: (() => Promise<unknown>) | undefined;
+  const calls: unknown[] = [];
+  let firm = "East Studio";
+  const reviews: ModelReviewProvider = async () => [{ title: "Landing", firm, summary: "Check this.", revision: 0, detailKey: chosen.detailKey }];
+  reviews.context = async () => ({ version, selected: "east", choices: [{ key: "east", name: "East Studio" }] });
+  reviews.detail = async () => {
+    await during?.();
+    return { ...chosen, sheet, markups: [mark] };
+  };
+  await start({}, undefined, { editor: true, reviews });
+  const cookie = await signUp("response@example.test");
+  const modelId = await makeModel(cookie, "Stair");
+  const userId = (await app!.db.userByEmail("response@example.test"))!.id;
+  const [session] = await app!.db.sessionsOf(userId);
+  const target = { userId, sessionId: session!.id, modelId, revision: 0, branch: null };
+  const url = base + "/api/hosted/models/" + modelId + "/reviews/";
+  const headers = { cookie, origin: base, "content-type": "application/json", "x-review-user": userId, "x-review-session-id": "spoof" };
+  const send = (body: unknown, path = "alternative", extra = {}) => fetch(url + path, {
+    method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(body),
+  });
+  expect((await send(read)).status).toBe(404);
+  reviews.alternative = async (subject, input) => {
+    calls.push([subject, input]);
+    if (input.method === "preview") return { proposal, confirmation, secret: "omit" };
+    return { alternative: input.method === "submit" ? proposal : null, secret: "omit" };
+  };
+  expect((await send(read)).status).toBe(404);
+  expect(await (await send(chosen, "detail")).json()).not.toHaveProperty("alternatives");
+  reviews.watch = async () => { throw new Error("Unexpected subscription"); };
+  firm = "West Studio";
+  expect((await send(submit)).status).toBe(409);
+  expect(await (await send(chosen, "detail")).json()).not.toHaveProperty("alternatives");
+  firm = "East Studio";
+  expect(await (await send(chosen, "detail")).json()).toMatchObject({ alternatives: true });
+  expect(await (await reviewsFor(modelId, cookie, userId)).json()).not.toHaveProperty("alternatives");
+  expect((await fetch(url + "alternative", { headers })).status).toBe(405);
+  expect((await send(read, "alternative", { origin: "https://other.test" })).status).toBe(403);
+  expect((await send(read, "alternative", { "x-review-user": "other" })).status).toBe(403);
+  expect((await send(read, "alternative?branch=other")).status).toBe(404);
+  for (const stale of [{ version: "old" }, { revision: 1 }, { detailKey: "absent" }]) {
+    expect((await send({ ...submit, ...stale })).status).toBe(409);
+  }
+  for (const invalid of [
+    { ...read, userId }, { ...read, proposal }, { ...preview, confirmation }, { ...submit, confirmation: "bad" },
+    { ...submit, proposal: { ...proposal, summary: "test\u202e" } }, { ...preview, proposal: { ...proposal, id: "hidden" } },
+    ...[[], Array(33).fill(mark), [{ ...mark, x2: 801 }], [{ ...mark, shape: "rect" }], [{ ...mark, token: "bad" }]]
+      .map(markups => ({ ...submit, proposal: { ...proposal, markups } })),
+  ]) expect((await send(invalid)).status).toBe(400);
+  during = async () => { version = "changed"; };
+  expect((await send(submit)).status).toBe(409);
+  during = undefined;
+  version = chosen.version;
+  expect(calls).toEqual([]);
+  expect(await (await send(read)).json()).toEqual({ alternative: null });
+  expect(await (await send(preview)).json()).toEqual({ proposal, confirmation });
+  const saved = await send(submit);
+  expect(saved.headers.get("cache-control")).toBe("no-store");
+  expect(await saved.json()).toEqual({ alternative: proposal });
+  expect(calls).toEqual([read, preview, submit].map(input => [target, input]));
+  reviews.alternative = async () => ({ alternative: { ...proposal, summary: "Changed" } });
+  expect((await send(submit)).status).toBe(409);
+  reviews.alternative = async () => ({ alternative: null });
+  expect((await send(submit)).status).toBe(503);
+  reviews.alternative = async () => { throw new ReviewAccessDenied("private"); };
+  const denied = await send(read);
+  expect(denied.status).toBe(403);
+  expect(await denied.text()).not.toContain("private");
+  reviews.alternative = async () => { version = "changed"; return { alternative: proposal }; };
+  const stale = await send(read);
+  expect(stale.status).toBe(409);
+  expect(await stale.text()).not.toContain(proposal.summary);
+  version = chosen.version;
+  during = () => post("/logout", {}, cookie);
+  expect((await send(submit)).status).toBe(401);
+  expect(version).toBe(chosen.version);
+}, 60_000);
+
+test("hosted reviews can recheck access before committing a deferred alternative", async () => {
+  const sheet = { name: "Floor plan", width: 800, height: 600 };
+  const mark = { shape: "line" as const, x1: 100, y1: 100, x2: 500, y2: 100 };
+  const proposal = { summary: "Move the landing.", markups: [mark] };
+  const chosen = { detailKey: "landing", revision: 0, version: "east" };
+  const firm = "East Studio";
+  const reviews: ModelReviewProvider = async () => [{ title: "Landing", firm, summary: "Check this.", revision: 0, detailKey: chosen.detailKey }];
+  reviews.context = async () => ({ version: chosen.version, selected: "east", choices: [{ key: "east", name: firm }] });
+  reviews.detail = async () => ({ ...chosen, sheet, markups: [mark] });
+  reviews.watch = async () => { throw new Error("Unexpected subscription"); };
+  let beforeCommit: () => Promise<unknown> = async () => {};
+  const checks: boolean[] = [];
+  let writes = 0;
+  reviews.alternative = async (_target, _input, current) => {
+    checks.push(await current());
+    await beforeCommit();
+    const allowed = await current();
+    checks.push(allowed);
+    if (!allowed) throw new ReviewAccessDenied();
+    writes++;
+    return { alternative: proposal };
+  };
+  await start({}, undefined, { editor: true, reviews });
+  const owner = await signUp("owner@example.test");
+  const viewer = await signUp("viewer@example.test");
+  const modelId = await makeModel(owner, "Landing");
+  const ownerId = (await app!.db.userByEmail("owner@example.test"))!.id;
+  const viewerId = (await app!.db.userByEmail("viewer@example.test"))!.id;
+  const share = () => app!.db.share({ modelId, userId: viewerId, role: "view", invitedBy: ownerId });
+  const submit = (cookie: string, userId: string) => fetch(base + "/api/hosted/models/" + modelId + "/reviews/alternative", {
+    method: "POST", headers: { cookie, origin: base, "content-type": "application/json", "x-review-user": userId },
+    body: JSON.stringify({ ...chosen, method: "submit", proposal, confirmation: "K".repeat(43) }),
+  });
+  expect(await share()).toBe(true);
+  expect((await submit(viewer, viewerId)).status).toBe(200);
+  beforeCommit = () => app!.db.unshare(modelId, viewerId, ownerId);
+  expect((await submit(viewer, viewerId)).status).toBe(403);
+  expect(await share()).toBe(true);
+  beforeCommit = () => post("/logout", {}, viewer);
+  expect((await submit(viewer, viewerId)).status).toBe(403);
+  const key = await makeAgentKey(owner);
+  beforeCommit = () => agentEdit(key, modelId, "new-level");
+  expect((await submit(owner, ownerId)).status).toBe(403);
+  expect((await app!.models.head(modelId)).revision).toBe(1);
+  expect(checks).toEqual([true, true, true, false, true, false, true, false]);
+  expect(writes).toBe(1);
+}, 60_000);
+
+test("hosted reviews publish the exact recorded choice independently of recipient access", async () => {
+  const choice = { key: "R".repeat(43), project: "Civic hall", title: "Stair", revision: 0, summary: "Raise the landing." };
+  const detail = {
+    detailKey: choice.key, revision: 0, sheet: { name: "Stair", width: 800, height: 600 },
+    markups: [{ shape: "rect" as const, x1: 10, y1: 20, x2: 500, y2: 300 }],
+  };
+  const audience = [{ name: "West Studio", invited: true }];
+  const confirmation = "P".repeat(43);
+  const list = { method: "list", version: "east" };
+  const preview = { ...list, method: "preview", key: choice.key, revision: 0 };
+  const publish = { ...preview, method: "publish", confirmation };
+  const calls: unknown[] = [];
+  let reads = 0;
+  let recipient = false;
+  let selected: string | null = null;
+  let version = list.version;
+  let displayedFirm = "Atelier du Carré";
+  const reviews: ModelReviewProvider = async () => {
+    reads++;
+    if (!recipient) throw new ReviewAccessDenied();
+    return [];
+  };
+  reviews.context = async (_target, selection) => {
+    if (selection) selected = selection.key;
+    return { version, selected, choices: [{ key: "east", name: displayedFirm }] };
+  };
+  await start({}, undefined, { editor: true, reviews });
+  const owner = await signUp("review-author@example.test");
+  const viewer = await signUp("review-publisher@example.test");
+  const modelId = await makeModel(owner, "Civic hall");
+  const ownerId = (await app!.db.userByEmail("review-author@example.test"))!.id;
+  const userId = (await app!.db.userByEmail("review-publisher@example.test"))!.id;
+  const url = base + "/api/hosted/models/" + modelId + "/reviews";
+  const headers = { cookie: viewer, origin: base, "content-type": "application/json", "x-review-user": userId };
+  const firm = encodeURIComponent(displayedFirm);
+  const send = (body: unknown, path = "/publication", extra = {}) => fetch(url + path, {
+    method: "POST", headers: { ...headers, "x-review-firm": firm, ...extra }, body: JSON.stringify(body),
+  });
+  expect((await send(list)).status).toBe(404);
+  let beforeCommit: () => Promise<unknown> = async () => {};
+  let writes = 0;
+  reviews.publication = async (target, input, current) => {
+    calls.push([target, input]);
+    if (input.method === "list") return { choices: [{ ...choice, privateNote: "omit" }] };
+    if (input.method === "preview") return { choice, detail, confirmation, audience, privateNote: "omit" };
+    await beforeCommit();
+    if (!await current()) throw new ReviewAccessDenied();
+    writes++;
+    return { published: true, privateNote: "omit" };
+  };
+  expect((await send(list)).status).toBe(404);
+  expect(await app!.db.share({ modelId, userId, role: "view", invitedBy: ownerId })).toBe(true);
+  expect((await send(list)).status).toBe(409);
+  expect(await (await reviewsFor(modelId, viewer, userId)).json()).not.toHaveProperty("publication");
+  const chosen = await send({ key: "east", version }, "");
+  expect(chosen.status).toBe(403);
+  expect(await chosen.json()).toMatchObject({ publication: true, context: { selected: "east" } });
+  recipient = true;
+  expect(await (await reviewsFor(modelId, viewer, userId)).json()).toMatchObject({ publication: true, reviews: [] });
+  recipient = false;
+  expect((await fetch(url + "/publication", { headers })).status).toBe(405);
+  expect((await send(list, "/publication", { cookie: "" })).status).toBe(401);
+  expect((await send(list, "/publication", { "x-review-user": ownerId })).status).toBe(403);
+  expect((await send(list, "/publication", { origin: "https://other.test" })).status).toBe(403);
+  expect((await send(list, "/publication?branch=other")).status).toBe(404);
+  for (const invalid of [{ ...list, userId }, { ...preview, key: "bad" }, { ...publish, confirmation: "bad" },
+    { ...publish, audience }, { ...preview, confirmation }, { ...publish, method: "submit" }]) {
+    expect((await send(invalid)).status).toBe(400);
+  }
+  expect((await send({ ...publish, version: "other" })).status).toBe(409);
+  expect((await send({ ...preview, revision: 1 })).status).toBe(409);
+  expect((await fetch(url + "/publication", { method: "POST", headers, body: JSON.stringify(list) })).status).toBe(409);
+  displayedFirm = "Renamed Studio";
+  for (const request of [list, preview, publish]) expect((await send(request)).status).toBe(409);
+  displayedFirm = decodeURIComponent(firm);
+  expect(calls).toEqual([]);
+  expect(await (await send(list)).json()).toEqual({ choices: [choice] });
+  expect(await (await send(preview)).json()).toEqual({ choice, detail, audience, confirmation });
+  const saved = await send(publish);
+  expect(saved.headers.get("cache-control")).toBe("no-store");
+  expect(await saved.json()).toEqual({ published: true });
+  const [session] = await app!.db.sessionsOf(userId);
+  const target = { userId, sessionId: session!.id, modelId, revision: 0, branch: null };
+  expect(calls).toEqual([list, preview, publish].map(input => [target, input]));
+  expect(reads).toBe(2);
+  beforeCommit = () => app!.db.unshare(modelId, userId, ownerId);
+  expect((await send(publish)).status).toBe(403);
+  expect(calls).toHaveLength(4);
+  expect(writes).toBe(1);
+  expect(await app!.db.share({ modelId, userId, role: "view", invitedBy: ownerId })).toBe(true);
+  reviews.publication = async () => ({ choices: [{ ...choice, revision: 1 }] });
+  expect((await send(list)).status).toBe(409);
+  const comparison: import("../src/model-reviews").ReviewDetail["comparison"] = {
+    title: "Equipment option", summary: "Selected proposed geometry", changes: [{ id: "new-part", label: "New unit",
+      rationale: "Check access", after: { kind: "part", typeId: "private-type-must-not-leak", levelId: "level-1",
+        position: { x: 1, y: 2 }, offsetMm: 0, rotationDeg: 0, mark: "Unit", values: {},
+        partition: { level: "Level 1", zone: "Z1", discipline: "mechanical" } } }],
+  };
+  reviews.publication = async () => ({ choice, detail: { ...detail, comparison }, audience, confirmation });
+  const withheld = await send(preview);
+  expect(withheld.status).toBe(409);
+  const withheldBody = await withheld.text();
+  expect(withheldBody).not.toMatch(/private-type-must-not-leak|new-part|Equipment option/);
+  expect(withheldBody).not.toContain(confirmation);
+  reviews.publication = async () => ({ choice, detail: { ...detail, revision: 1 }, audience, confirmation });
+  expect((await send(preview)).status).toBe(409);
+  reviews.publication = async () => ({ choice, detail, audience: [...audience, { name: " WEST  studio ", invited: false }], confirmation });
+  expect((await send(preview)).status).toBe(503);
+  reviews.publication = async () => ({ choices: [{ ...choice, project: userId }] });
+  expect((await send(list)).status).toBe(503);
+  reviews.publication = async () => ({ choice, detail: { ...detail, comparison: {
+    title: "Hidden catalog option", summary: "Must remain unavailable.", changes: [{ id: "private-part", label: "Unit",
+      rationale: "Review access", after: { kind: "part", typeId: "private-type", levelId: "private-level",
+        position: { x: 1, y: 2 }, offsetMm: 0, rotationDeg: 0, mark: "Unit", values: {} } }],
+  } }, audience, confirmation });
+  const privateContext = await send({ ...preview, previewComparison: true });
+  expect(privateContext.status).toBe(409);
+  expect(await privateContext.text()).not.toMatch(/private-part|private-type|private-level|Hidden catalog/);
+  reviews.publication = async () => { version = "changed"; return { choices: [choice] }; };
+  const stale = await send(list);
+  expect(stale.status).toBe(409);
+  expect(await stale.text()).not.toContain(choice.summary);
+}, 60_000);

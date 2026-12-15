@@ -272,7 +272,7 @@ export function BranchHistoryGraph({
       }
       refresh()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not rebase branch from Main.')
+      toast.error(err instanceof Error ? err.message : 'Could not update branch from Main.')
     } finally {
       setRebasing(false)
     }
@@ -614,7 +614,7 @@ export function BranchHistoryGraph({
                           className="inline-flex shrink-0 items-center rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
                           data-testid={`graph-rebased-badge-${node.id}`}
                         >
-                          rebased
+                          updated
                         </span>
                       ) : null}
                       <span className={`truncate ${node.commit.synthetic ? 'text-muted-foreground italic' : 'font-medium'}`}>
@@ -727,7 +727,7 @@ export function BranchHistoryGraph({
                     data-testid="graph-inspect-rebase"
                   >
                     {rebasing ? <Spinner /> : <GitPullRequestArrow className="mr-1.5 size-3.5" aria-hidden />}
-                    {rebasing ? 'Rebasing…' : `Rebase from Main (-${selectedLane.behindCount} behind)`}
+                    {rebasing ? 'Updating from Main…' : `Update from Main (-${selectedLane.behindCount} behind)`}
                   </Button>
                 ) : null}
 

@@ -306,6 +306,16 @@ describe("layout engine", () => {
     for (const line of l.lines) expect(line.top + line.height).toBeLessThanOrEqual(8 + 1e-3);
   });
 
+  test("tab and fallback glyphs preserve their printed advance in a differently sized run", () => {
+    const opts = { width: 100, height: null, size: SIZE, lineSpacing: 1.4 };
+    const withFallback = [{ runs: [{ text: "A" }, { text: "\t\u{1f642}B", bold: true, underline: true, size: 5 }] }];
+    const literalGlyphs = [{ runs: [{ text: "A" }, { text: " ?B", bold: true, underline: true, size: 5 }] }];
+    const laid = layoutNote(withFallback, opts);
+    expect(laid).toEqual(layoutNote(literalGlyphs, opts));
+    expect(laid.lines[0]?.pieces[1]?.width).toBe(textWidth("bold", " ?B", emForCapHeight(5)));
+    expect(laid.lines[0]?.height).toBeCloseTo(emForCapHeight(5) * 1.2 * 1.4, 9);
+  });
+
   test("a 500-word note lays out in well under a frame (16 ms)", () => {
     const words = Array.from({ length: 500 }, (_, i) => ["duct", "SEAL", "coordinate", "fabrication", "1/2\"", "ALL"][i % 6]).join(" ");
     const paragraphs: NoteParagraph[] = [{ runs: [{ text: words.slice(0, 900) }, { text: words.slice(900, 1400), bold: true }, { text: words.slice(1400) }] }];

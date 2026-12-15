@@ -10,7 +10,7 @@ export interface RefreshBuiltinPartTypesOptions {
   /** Optional allow-list of built-in type IDs to refresh. Omit to check every built-in part type present in the model. */
   readonly typeIds?: readonly string[];
   /**
-   * "symbols" (default): updates only the plan symbol primitives (and schema-2
+   * "symbols" (default): fills missing wall hosting and updates the plan symbol primitives (and schema-2
    * model symbols when present) so existing parameters, defaults, geometry, and
    * connected runs are guaranteed untouched.
    * "full": replaces the entire type definition with the latest built-in entry.
@@ -35,6 +35,7 @@ function refreshedDefinition(
       : stored.model;
   return {
     ...stored,
+    ...(stored.hosting == null && latest.hosting === "wall_face" ? { hosting: latest.hosting } : {}),
     symbol: latest.symbol,
     ...(nextModel !== undefined ? { model: nextModel } : {}),
   };
@@ -43,7 +44,7 @@ function refreshedDefinition(
 /**
  * Inspect built-in `part_type` records pinned in `model` and emit one atomic
  * `save_part_types` command upgrading stale entries to the current library
- * definitions (by default symbols only, so older saved models gain upgraded
+ * definitions (by default symbols and missing wall hosting, so older saved models gain upgraded
  * annotative graphics without altering parameters, geometry, or connectors).
  */
 export function refreshBuiltinPartTypes(

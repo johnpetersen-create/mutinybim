@@ -9,6 +9,7 @@ import {
   paramValue,
   elementValues,
   evaluateEquipmentSchedule,
+  evaluateRoutingZones,
   partitionKey,
   partitionOf,
   GLOBAL_LEVEL,
@@ -689,11 +690,23 @@ export function validationIssues(model: ModelState, limit = 50): {
   readonly total: number;
   readonly issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[];
 } {
-  const issues = validateModel(model);
+  const invariantIssues = validateModel(model);
+  const routingZoneReport = evaluateRoutingZones(model);
+  const issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[] =
+    routingZoneReport.violations.length === 0
+      ? invariantIssues
+      : [
+          ...invariantIssues,
+          ...routingZoneReport.violations.map((v) => ({
+            code: v.code,
+            message: v.message,
+            elementIds: [...v.elementIds],
+          })),
+        ];
   return {
     revision: model.revision,
     scope: "model_invariants",
-    note: 'Covers broken links and invalid geometry/values only; unconnected part connectors and open run ends are checked via checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }).',
+    note: 'Covers broken links, invalid geometry/values, and active routing-zone policy rules; unconnected part connectors and open run ends are checked via checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }).',
     total: issues.length,
     issues: issues.slice(0, Math.max(1, Math.min(limit, 500))),
   };

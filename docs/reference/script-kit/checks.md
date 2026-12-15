@@ -7,9 +7,11 @@ Checks a script runs on its own output before a person sees it.
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`checks.stairArrival`](#checksstairarrival): Read a native stair by ID.
-- [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings.
-- [`checks.clashReport`](#checksclashreport): Structured clash and clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full').
+- [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the working model and attached linked IFC obstacles (enabled by default; pass includeLinked: false to skip linked models): filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings.
+- [`checks.clashReport`](#checksclashreport): Structured clash and clearance report with severity/rule totals, linked-model coverage (include_linked, linked_models, and finding linked refs; includeLinked: false disables linked IFC checks), and configurable verbosity (detail: 'summary' | 'compact' | 'full').
 - [`checks.openEnds`](#checksopenends): Unified inventory of open duct/pipe run ends and unconnected placed-part connectors (duct, pipe, electrical), omitting ports marked `open_as_designed` / `capped` / `future` or hooded intakes unless `includeIntentional: true`.
+- [`checks.routingZones`](#checksroutingzones): Evaluates active layered (`addon -> firm -> project`) and ad-hoc spatial containment & routing-zone rules (`wall_cavity`, `ceiling_plenum`, `under_slab`, `shaft`, `service_space`, `disallowedWallTags`, `exemptSpacePatterns`) via an O(N) 2D spatial grid.
+- [`checks.setRoutingZoneRules`](#checkssetroutingzonerules): Persists project-level spatial containment & routing-zone policy rules via `set_routing_zone_rules` (pass `[]` to clear) so rules round-trip across undo/redo/sync and feed `FINDING_SOURCE_POINT`.
 - [`checks.mergeBranches`](#checksmergebranches): Field-level 3-way merge of two branch snapshots against a common base: auto-merges disjoint field edits on the same element (and optional `baseSettings` / `oursSettings` / `theirsSettings` via `threeWayMergeSettings`, returned on `settings`), reports structured per-field conflicts (base / ours / theirs), and accepts explicit `resolutions` (`ours` | `theirs` | `custom`) so agents can inspect and resolve merge conflicts deterministically.
 - [`checks.rebaseCommands`](#checksrebasecommands): Replay a command batch authored against an earlier `base` snapshot onto the live model head (or an explicit `head` snapshot): auto-refreshes targeted text-note fingerprints, preserves `originalDiff` even on conflict, and returns structured `conflicts` + `blockingDeterminationIds` (resolvable via `overrideDeterminationIds`).
 - [`checks.historyGraph`](#checkshistorygraph): Build a deterministic Git-style branch, commit and saved-version DAG (`lanes`, `nodes`, `edges` including fork and full/partial merge curves, ahead/behind counts) from Main and branch commits.
@@ -84,13 +86,13 @@ export default defineScript({
 
 ## checks.clashes
 
-Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings. The junctions filter reports invalid, missing or uncheckable bound stair arrivals, wall ends that no longer meet their named wall end or face, missing named wall-top targets (a roof or other structure), missing wall-base targets, uncovered wall-top spans in roof plan, and differences between the modelled wall edge and its intended height at a named roof or slab. The height checks use the saved offset and the named element's authored footprint. A wall attached to a slab uses the selected face (by default, the slab top for a wall base and the slab underside for a wall top). Wall-to-slab checks cover native horizontal slabs at their standard level placement, account for authored holes, and treat slabs hosting a registered slab-cutting kind as unmeasurable.
+Configurable coordination & clash check on the working model and attached linked IFC obstacles (enabled by default; pass includeLinked: false to skip linked models): filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings. The junctions filter reports invalid, missing or uncheckable bound stair arrivals, wall ends that no longer meet their named wall end or face, missing named wall-top targets (a roof or other structure), missing wall-base targets, uncovered wall-top spans in roof plan, and differences between the modelled wall edge and its intended height at a named roof or slab. The height checks use the saved offset and the named element's authored footprint. A wall attached to a slab uses the selected face (by default, the slab top for a wall base and the slab underside for a wall top). Wall-to-slab checks cover native horizontal slabs at their standard level placement, account for authored holes, and treat slabs hosting a registered slab-cutting kind as unmeasurable.
 
 ```ts
-clashes(ctx: ScriptContext, spec?: { ruleset?: "default" | "coordination" | "documents" | "issue"; types?: readonly ClashType[]; minSeverity?: "error" | "warning" | "info"; scope?: "touched" | "level" | "all"; level?: string; ids?: readonly string[]; tolerance?: Measure; softClearance?: Measure; structureClearance?: Measure; maxFindings?: number; skipRules?: readonly string[] }): readonly Finding[]
+clashes(ctx: ScriptContext, spec?: ClashCheckSpec): readonly Finding[]
 ```
 
-Topics: clash, clash check, overlap, service overlap, coordination, lint, interference, clearance, dedicated space, wall junction, roof attachment, vertical roof clearance, wall base, wall top, slab underside, slab attachment
+Topics: clash, clash check, linked ifc, linked clash, ifc clash, overlap, service overlap, coordination, lint, interference, clearance, dedicated space, wall junction, roof attachment, vertical roof clearance, wall base, wall top, slab underside, slab attachment
 
 <details><summary>Example script</summary>
 
@@ -114,13 +116,13 @@ export default defineScript({
 
 ## checks.clashReport
 
-Structured clash and clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full'). Use types: ['junctions'] and detail: 'full' for stair arrivals and wall junctions with marker coordinates in feet. The architecture.stair_arrival warning names the stair and slab. For bim_run_script edit previews request clashes: { types: ['junctions'], detail: 'full' } (scope defaults to 'touched'). Unbound stairs emit no warning. Use checks.stairArrival for positive evidence.
+Structured clash and clearance report with severity/rule totals, linked-model coverage (include_linked, linked_models, and finding linked refs; includeLinked: false disables linked IFC checks), and configurable verbosity (detail: 'summary' | 'compact' | 'full'). Use types: ['junctions'] and detail: 'full' for stair arrivals and wall junctions with marker coordinates in feet. The architecture.stair_arrival warning names the stair and slab. For bim_run_script previews request clashes: { types: ['junctions'], detail: 'full' } (scope defaults to 'touched'; read-only runs support scope 'all' or 'level'). Unbound stairs emit no warning. Use checks.stairArrival for positive evidence.
 
 ```ts
 clashReport(ctx: ScriptContext, spec?: ClashCheckSpec & { detail?: "summary" | "compact" | "full" }): ClashReport
 ```
 
-Topics: clash, clash report, coordination, bim_run_script, clearance, summary, wall junction, vertical roof clearance, wall base, wall top, slab underside, slab attachment
+Topics: clash, clash report, linked ifc, linked clash, ifc clash, coordination, bim_run_script, clearance, summary, wall junction, vertical roof clearance, wall base, wall top, slab underside, slab attachment
 
 <details><summary>Example script</summary>
 
@@ -166,6 +168,62 @@ export default defineScript({
     routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "ra-1", kind: "return_air" }, height: units.ft(9), points: [{ x: units.ft(15), y: units.ft(2) }, { x: units.ft(15), y: units.ft(18) }] });
     const open = checks.openEnds(ctx, { domains: ["duct", "pipe", "electrical"] });
     ctx.report("open_ends", open);
+  },
+});
+```
+
+</details>
+
+## checks.routingZones
+
+Evaluates active layered (`addon -> firm -> project`) and ad-hoc spatial containment & routing-zone rules (`wall_cavity`, `ceiling_plenum`, `under_slab`, `shaft`, `service_space`, `disallowedWallTags`, `exemptSpacePatterns`) via an O(N) 2D spatial grid.
+
+```ts
+routingZones(ctx: ScriptContext, options?: RoutingZonesSpec): RoutingZoneReport
+```
+
+Topics: routing zones, spatial containment, wall cavity, ceiling plenum, under slab, shaft, cmu, exposed piping, policy rules, lint
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Mechanical", scale: 48, cutHeight: units.ft(10) });
+    routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(9), points: [{ x: units.ft(2), y: units.ft(10) }, { x: units.ft(28), y: units.ft(10) }] });
+    routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "ra-1", kind: "return_air" }, height: units.ft(9), points: [{ x: units.ft(15), y: units.ft(2) }, { x: units.ft(15), y: units.ft(18) }] });
+    const rz = checks.routingZones(ctx, { domains: ["pipe"] });
+    ctx.report("routing_zones", rz);
+  },
+});
+```
+
+</details>
+
+## checks.setRoutingZoneRules
+
+Persists project-level spatial containment & routing-zone policy rules via `set_routing_zone_rules` (pass `[]` to clear) so rules round-trip across undo/redo/sync and feed `FINDING_SOURCE_POINT`.
+
+```ts
+setRoutingZoneRules(ctx: ScriptContext, rules: readonly RoutingZoneRule[]): SetRoutingZoneRulesResult
+```
+
+Topics: routing zones, set_routing_zone_rules, policy rules, wall cavity, ceiling plenum, disallowedWallTags, exemptSpacePatterns
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    checks.setRoutingZoneRules(ctx, [{ id: "project.conceal_pipes", label: "Conceal water piping", severity: "warning", citation: { source: "Project Spec §22 05 00" }, appliesTo: { domains: ["pipe"] }, allowedZones: ["wall_cavity", "ceiling_plenum"], disallowedWallTags: ["cmu", "concrete"], exemptSpacePatterns: ["mechanical", "utility", "riser", "shaft"] }]);
   },
 });
 ```

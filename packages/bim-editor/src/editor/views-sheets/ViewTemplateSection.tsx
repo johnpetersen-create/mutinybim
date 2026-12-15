@@ -1182,14 +1182,15 @@ function ManageViewTemplatesDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto" data-testid="manage-view-templates-dialog">
-        <DialogHeader>
+      <DialogContent className="flex flex-col sm:max-w-3xl max-h-[85vh] overflow-hidden" data-testid="manage-view-templates-dialog">
+        <DialogHeader className="shrink-0">
           <DialogTitle>Manage view templates</DialogTitle>
           <DialogDescription>
             Edit template properties directly across all bound views, adjust locked property groups, capture updates from the active view, or remove unused templates.
           </DialogDescription>
         </DialogHeader>
 
+        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
         {templates.length === 0 ? (
           <div className="flex flex-col items-start gap-3 rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground" data-testid="vt-manage-empty">
             <p>This model has no view templates yet.</p>
@@ -1333,18 +1334,20 @@ function ManageViewTemplatesDialog({
                             isFocused ? 'border-foreground/40 bg-muted/20' : 'border-border/70 bg-background'
                           }`}
                         >
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="sm"
                             data-testid={`vt-prop-group-toggle-${key}`}
                             aria-expanded={isOpen}
                             onClick={() => toggleGroupOpen(key)}
-                            className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs hover:bg-muted/40"
+                            className="flex h-auto w-full items-center justify-between gap-2 rounded-none px-2.5 py-2 text-left text-xs hover:bg-muted/40"
                           >
                             <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
                               {isOpen ? (
-                                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                                <ChevronDown data-icon="inline-start" className="shrink-0 text-muted-foreground" aria-hidden />
                               ) : (
-                                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                                <ChevronRight data-icon="inline-start" className="shrink-0 text-muted-foreground" aria-hidden />
                               )}
                               <span className="truncate">{TEMPLATE_LOCK_LABELS[key]}</span>
                             </span>
@@ -1359,7 +1362,7 @@ function ManageViewTemplatesDialog({
                                 {isLocked ? 'Locked' : 'Unlocked'}
                               </Badge>
                             </span>
-                          </button>
+                          </Button>
                           {isOpen && (
                             <div
                               className="flex flex-col gap-2.5 border-t border-border/60 px-3 py-2.5"
@@ -1516,8 +1519,9 @@ function ManageViewTemplatesDialog({
             )}
           </div>
         )}
+        </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0 border-t border-border pt-3">
           <Button type="button" variant="outline" size="sm" onClick={onClose}>
             Done
           </Button>

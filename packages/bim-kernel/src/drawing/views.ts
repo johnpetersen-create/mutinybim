@@ -45,7 +45,7 @@ import { markupBounds, markupToPrimitives } from "../annotation/markups";
 import { forEachPartitionMember, partitionMembers } from "../partition";
 import { displayContextOf, displayResolver, resolveTextStyle, type DisplayResolver } from "../organization/model";
 import { clipSegment } from "../reference";
-import { applyReferenceDisplay, resolveReferenceDisplay } from "../reference-display";
+import { applyReferenceDisplayForView, resolveReferenceDisplay } from "../reference-display";
 import { elementValues, elementsOfKind, recordsOfKinds } from "../store";
 import { DEFAULT_PARTITION, type BimElement, type Level, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
 import { FaceIndex, cellFor, isoProjector, planProjector, projectSolid, projectSolidFaces, sectionProjector, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
@@ -72,6 +72,7 @@ import { buildStackedRunCalloutLines, computePlanRunLayout, type StackedRunGroup
 import { expandStructuredTableBlocks, type SheetObstacleRect } from "./table-blocks";
 import { renderLegendBlockPrimitives } from "./legend-block";
 import { renderKeynotesBlockPrimitives } from "./keynote-block";
+import { renderSpecSheetBlock, renderSpecSheetBlockPrimitives } from "./spec-sheet";
 import type { SheetTableGraphics } from "./table-graphics";
 import { drawProfileView } from "./profile-view";
 
@@ -1174,7 +1175,7 @@ function drawPlan(
     if (topZ !== undefined && Number.isFinite(maxRunNear)) {
       return topZ < maxRunNear - 1;
     }
-    if (el.host?.kind === "wall_face") return false;
+    if (el.host?.kind === "wall_face" || el.host?.kind === "linked_wall_face") return false;
     return (el.offsetMm ?? 0) < 2000 && (topZ === undefined || topZ < floor + 2200);
   };
   const drawPartList = (list: typeof deferredParts, occlude?: { readonly index: FaceIndex; readonly top: ReadonlyMap<string, number> }): number => {
@@ -2935,7 +2936,7 @@ function drawViewBody(
   const clipRegion = clipId ? modelClipRegionFor(p, frame) : undefined;
   const refStart = prims.length;
   if (view.viewType === "floor_plan" || view.viewType === "ceiling_plan" || view.viewType === "section" || view.viewType === "elevation") {
-    const refs = backgrounds.flatMap((r) => applyReferenceDisplay(r, resolveReferenceDisplay(view.props?.references?.[r.plan.id], "drawing", "architecture")) ?? []);
+    const refs = backgrounds.flatMap((r) => applyReferenceDisplayForView(r, resolveReferenceDisplay(view.props?.references?.[r.plan.id], "drawing", "architecture"), view));
     if (refs.length > 0) drawReferenceLayers(prims, refs, p.min, p.max, p.toPaper);
   }
   const refEnd = prims.length;
@@ -3768,6 +3769,25 @@ function drawSheetItems(
           const rendered = renderKeynotesBlockPrimitives(model, item, item.block.table, {
             maxRightXMm,
             ...(frozenEntry ? { frozenText: frozenEntry.text } : {}),
+          });
+          prims.push(...rendered.primitives);
+          itemBounds[item.id] = { x: a.x, y: a.y, w: rendered.widthMm, h: rendered.heightMm };
+          break;
+        }
+        // A snapshot stores text only. Keep the structured layout when its
+        // content still matches, otherwise draw the issued wording below.
+        const issuedSpec = frozen?.[item.id];
+        if (item.block?.table?.kind === "spec_sheet" && (!issuedSpec || issuedSpec.text === renderSpecSheetBlock(item.block.table).text)) {
+          let maxRightXMm = sheetMaxRightX;
+          const specMaxY = a.y + (item.block.table.maxHeightMm ?? 260);
+          for (const obs of obstacles) {
+            if (obs.minX > a.x + 80 && obs.minY < specMaxY && obs.maxY > a.y - 5) {
+              maxRightXMm = Math.min(maxRightXMm, obs.minX - 6);
+            }
+          }
+          const rendered = renderSpecSheetBlockPrimitives(item, item.block.table, {
+            maxRightXMm,
+            ...(item.textSize !== undefined ? { textSizeMm: item.textSize } : {}),
           });
           prims.push(...rendered.primitives);
           itemBounds[item.id] = { x: a.x, y: a.y, w: rendered.widthMm, h: rendered.heightMm };

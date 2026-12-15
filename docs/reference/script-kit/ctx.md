@@ -12,7 +12,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.model.linkedOpenings`](#ctxmodellinkedopenings): Lists doors, windows, and wall openings extracted from linked IFC/architectural models attached to the run.
 - [`ctx.model.linkedSpaces`](#ctxmodellinkedspaces): Lists rooms/spaces (bounding box, plan polygon, elevation span, and area in m²) extracted from linked IFC/architectural models attached to the run.
 - [`ctx.model.linkedElements`](#ctxmodellinkedelements): Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`.
-- [`ctx.model.snapToLinkedWall`](#ctxmodelsnaptolinkedwall): Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }` where local `+Y` points outward into the room along `normal` (matching native `wall_face` hosting).
+- [`ctx.model.snapToLinkedWall`](#ctxmodelsnaptolinkedwall): Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, host, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }`.
 - [`ctx.id`](#ctxid): A new id, the same on every run with the same script, values and model revision.
 - [`ctx.random`](#ctxrandom): Seeded randomness in [0, 1): use it, never Math.random, so every run gives the same result.
 - [`ctx.edit`](#ctxedit): One kernel command, applied at once to the script's working copy (later steps see it).
@@ -97,7 +97,7 @@ export default defineScript({
 
 ## ctx.model.linkedWalls
 
-Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run. Filter by `levelId` (level id or exact name), `elevationMm`, `toleranceMm`, or `modelId`.
+Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run. Use `cutZMm` to require an exact mesh cut. Filter by `levelId` (level id or exact name), `elevationMm`, `toleranceMm`, or `modelId`.
 
 ```ts
 model.linkedWalls(filter?: LinkedWallsFilter): readonly LinkedWallSegment[]
@@ -205,7 +205,7 @@ export default defineScript({
 
 ## ctx.model.snapToLinkedWall
 
-Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }` where local `+Y` points outward into the room along `normal` (matching native `wall_face` hosting).
+Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, host, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }`. Pass `host` to place_part or set_part_host to lock to the IFC GlobalId and station. An explicit cutZMm requires a matching mesh cut at that absolute elevation. Without one the snap returns null. The result gives the face frame where local `+Y` points outward into the room along `normal` (matching native `wall_face` hosting).
 
 ```ts
 model.snapToLinkedWall(point: { readonly x: number; readonly y: number }, opts?: LinkedWallSnapScriptOptions): LinkedWallSnap | null
@@ -223,7 +223,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const snap = ctx.model.snapToLinkedWall({ x: 1000, y: 200 }, { levelId: "L1", maxDistanceMm: 600 });
-    ctx.report("Linked wall snap", snap ? { pointOnFace: snap.pointOnFace, rotationDeg: snap.rotationDeg, distanceMm: snap.distanceMm } : null);
+    ctx.report("Linked wall snap", snap ? { host: snap.host, pointOnFace: snap.pointOnFace, rotationDeg: snap.rotationDeg, distanceMm: snap.distanceMm } : null);
   },
 });
 ```

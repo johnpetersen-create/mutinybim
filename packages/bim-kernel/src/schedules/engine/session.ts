@@ -36,7 +36,10 @@ import type { ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter, ScheduleP
 import { planFieldEdit, type CellEditPlan, type ScheduleCellEdit } from "./edit";
 import { V1_SCHEDULE_PROFILE_ID } from "./v1";
 import { FieldReaders, resolveStep, type Elements, type FieldType, type PathReader } from "./fields";
-import type { CellValue, ColumnId, ColumnValues, RowGroup, RowHighlight, RowKey, RowPatch, RowSet, RowSetColumn, RowUpsert, ScheduleChange, ScheduleProblem } from "./types";
+import { isStaticScheduleDefinition, openStaticSchedule, validateStaticScheduleDefinition } from "./static-rows";
+import { ScheduleDefinitionError, type CellValue, type ColumnId, type ColumnValues, type RowGroup, type RowHighlight, type RowKey, type RowPatch, type RowSet, type RowSetColumn, type RowUpsert, type ScheduleChange, type ScheduleProblem } from "./types";
+
+export { ScheduleDefinitionError };
 
 /**
  * The v2 row engine (SCHEDULES-PLAN §6).
@@ -66,15 +69,6 @@ export interface ScheduleEngineContext {
   readonly revision: number;
   /** Classes, fields and relationships. Absent: the kernel's built-in registry. */
   readonly registry?: Registry;
-}
-
-export class ScheduleDefinitionError extends Error {
-  readonly problems: readonly ScheduleProblem[];
-  constructor(problems: readonly ScheduleProblem[]) {
-    super(problems.map((p) => p.message).join("\n"));
-    this.name = "ScheduleDefinitionError";
-    this.problems = problems;
-  }
 }
 
 /** Relationships whose loads are already counted at the other end: a total over them would count twice. */
@@ -627,7 +621,7 @@ class Session implements ScheduleSession {
       const rel = registry.relationship(src.relationship);
       if (!rel?.resolve) problems.push({ code: "unknown_relationship", message: rel ? `"${rel.label}" can't be listed yet: no provider resolves it.` : `There is no relationship "${src.relationship}".` });
       else classes = rel.to === "any" ? [] : [...rel.to];
-    } else if (!CATALOGS[src.catalog]) {
+    } else if (src.kind === "catalog" && !CATALOGS[src.catalog]) {
       problems.push({ code: "unsupported_source", message: `There is no catalog "${src.catalog}". Catalogs: ${Object.keys(CATALOGS).join(", ")}.` });
     }
 
@@ -741,7 +735,8 @@ class Session implements ScheduleSession {
       }
       return all;
     }
-    return CATALOGS[src.catalog]?.(this.elements) ?? [];
+    if (src.kind === "catalog") return CATALOGS[src.catalog]?.(this.elements) ?? [];
+    return [];
   }
 
   // ------------------------------------------------------------ reading a row
@@ -1371,6 +1366,7 @@ const CATALOGS: Readonly<Record<string, (elements: Elements) => BimElement[]>> =
 
 /** Open a schedule: build every row once and keep what each row read, for `apply`. Throws `ScheduleDefinitionError` naming every problem. */
 export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
+  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx);
   return new Session(model, definition, ctx.viewId, ctx.revision, ctx.registry ?? builtinRegistry());
 }
 
@@ -1385,6 +1381,7 @@ export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitio
  * keep their v1 reading.
  */
 export function openScheduleWithFallback(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
+  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx);
   if (!ctx.registry && definition.display.profile !== V1_SCHEDULE_PROFILE_ID) {
     return openSchedule(model, definition, { ...ctx, registry: fieldProviderRegistry() });
   }
@@ -1398,6 +1395,7 @@ export function buildRowSet(model: ScheduleModel, definition: ScheduleDefinition
 
 /** Every problem with a definition, in plain words (empty: it builds). */
 export function validateScheduleDefinition(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): readonly ScheduleProblem[] {
+  if (isStaticScheduleDefinition(definition)) return validateStaticScheduleDefinition(definition);
   try {
     openScheduleWithFallback(model, definition, ctx);
     return [];

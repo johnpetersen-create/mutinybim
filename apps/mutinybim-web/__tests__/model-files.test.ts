@@ -16,11 +16,19 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { drawings } from "@permitzip/bim-mcp-packs";
 import { toolFamily } from "@permitzip/bim-mcp";
 import { shareByInvitation } from "../__fixtures__/invitation";
 import { createApp, type App } from "../src/app";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
-import type { WebConfig } from "../src/config";
+import { AwsClient } from "aws4fetch";
+import { createLocalWebStorage, type WebStorageContext } from "../src/web-storage";
+import type { ObjectStore } from "@permitzip/bim-object-store";
+import { scopedObjectStore } from "@permitzip/bim-object-store/scoped";
+import { parseObjectKey } from "@permitzip/bim-object-store/object-key";
+import { describeObjectStore } from "../../../packages/bim-object-store/__tests__/contract";
+import { parseStorage, type WebConfig } from "../src/config";
+import { openBucket } from "../src/s3-object-store";
 import { openDb, type WebStore } from "../src/db";
 import { openSupabaseStore } from "../src/db-supabase";
 import { createModelFileStore } from "../src/model-file-store";
@@ -41,13 +49,14 @@ const BUILDING = `projects/${HOSTED_PROJECT_ID}/building-model`;
 /** A model file store's disk folder, linked as the app links it. */
 const onDisk = (root: string) => ({ store: diskObjectStore(root), localFileUrl: (key: string) => valueOrThrow(diskFileUrl(root, key)) });
 
-async function start(): Promise<App> {
+async function start(bucket?: ObjectStore): Promise<App> {
   const config = (port: number): WebConfig => ({ port, host: "127.0.0.1", origin: `http://127.0.0.1:${port}`, dataDir, modelLimit: 5, signupOpen: true, providers: [], quote: null, secure: false });
-  const probe = createApp(config(0), { editor: false });
+  const storage = (context: WebStorageContext) => createLocalWebStorage(context, bucket);
+  const probe = createApp(config(0), { editor: false, storage });
   await probe.listen();
   const port = (probe.server.address() as AddressInfo).port;
   await probe.close();
-  app = createApp(config(port), { editor: false, approvalWaitMs: 4_000 });
+  app = createApp(config(port), { editor: false, approvalWaitMs: 4_000, storage });
   await app.listen();
   base = `http://127.0.0.1:${port}`;
   return app;
@@ -161,8 +170,8 @@ afterEach(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
-test("a set an assistant prints and issues is on the model's Files page, and downloads as the stored bytes for everyone the model is shared with", async () => {
-  await start();
+async function checkSetDownloads(bucket?: ObjectStore) {
+  await start(bucket);
   const owner = await signUp("owner@example.com", "Olive Owner");
   const viewer = await signUp("viewer@example.com", "Vic Viewer");
   const stranger = await signUp("stranger@example.com", "Sid Stranger");
@@ -181,16 +190,25 @@ test("a set an assistant prints and issues is on the model's Files page, and dow
   const assistant = await connectAssistant(owner, SETS_FAMILY);
   const printed = answerOf(await assistant.callTool({ name: "bim_print_set_pdf", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, sheets: ["M-501"] } }));
   expect(printed).toMatchObject({ status: "printed", sheets: [expect.objectContaining({ number: "M-501" })] });
-  const issued = answerOf(await assistant.callTool({ name: "bim_issue_set", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Issued for permit", expected_revision: printed.revision, sheets: ["M-501"] } }));
+  const issue = () => assistant.callTool({ name: "bim_issue_set", arguments: {
+    project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Issued for permit", expected_revision: printed.revision, sheets: ["M-501"],
+  } }).then(answerOf);
+  const [first, second] = await Promise.all([issue(), issue()]).finally(() => assistant.close());
+  const [issued, retry] = first.status === "issued" ? [first, second] : [second, first];
   expect(issued).toMatchObject({ status: "issued", filed: { status: "not_filed", reason: expect.stringContaining("Files page") } });
-  await assistant.close();
+  expect(retry).toMatchObject({ status: "already_issued", pdf_sha256: issued.pdf_sha256, manifest_url: issued.manifest_url });
 
   // The links the tools hand back are this app's own, not paths on the server's disk.
   expect(printed.download_url).toMatch(new RegExp(`^${base}/files/f-[0-9a-f]{32}$`));
   expect(issued.download_url).toMatch(new RegExp(`^${base}/files/f-[0-9a-f]{32}$`));
-  // An issue's manifest has no row to download through; it is linked where it is stored, as before.
-  expect(issued.manifest_url).toMatch(/^file:\/\/.*\/manifest\.json$/);
-  expect(JSON.parse(await readFile(fileURLToPath(String(issued.manifest_url)), "utf8"))).toEqual(expect.any(Object));
+  if (bucket) {
+    const record = new URL(String(issued.manifest_url)).pathname;
+    expect(await (await get(record, viewer)).json()).toMatchObject({ issueId: issued.issue_id, pdfSha256: issued.pdf_sha256 });
+    expect((await get(record, stranger)).status).toBe(404);
+  } else {
+    expect(issued.manifest_url).toMatch(/^file:\/\/.*\/manifest\.json$/);
+    expect(JSON.parse(await readFile(fileURLToPath(String(issued.manifest_url)), "utf8"))).toEqual(expect.any(Object));
+  }
 
   const saved = rows("SELECT kind, name, revision, sha256, size_bytes, content_type, created_by FROM model_files WHERE model_id = ? ORDER BY kind", modelId);
   expect(saved).toEqual([
@@ -255,6 +273,78 @@ test("a set an assistant prints and issues is on the model's Files page, and dow
   expect(await (await get("/models", owner)).text()).toContain(`href="/models/${modelId}/files"`);
   expect(await (await get("/models", viewer)).text()).toContain(`href="/models/${modelId}/files"`);
   expect(await (await get("/models", teammate)).text()).toContain(`href="/models/${modelId}/files"`);
+  return { owner, stranger, file: new URL(String(issued.download_url)).pathname, digest: issued.pdf_sha256 };
+}
+
+/** The manifest can outlive a failed history write. Retry the same issue on another clock. */
+async function checkIssueRecovery(store: ObjectStore) {
+  const capturedAt = "2026-11-30T10:00:00.000Z";
+  let interrupted = false;
+  let manifestKey = "";
+  let truncateManifest = false;
+  const running = await start({
+    ...store,
+    async getBytes(key, options) {
+      const result = await store.getBytes(key, options);
+      if (truncateManifest && key === manifestKey && result.ok && result.value) return ok(result.value.slice(0, 12));
+      return result;
+    },
+    async put(key, body, options) {
+      if (!interrupted && key.endsWith("/manifest.json") && body instanceof Uint8Array) {
+        manifestKey = key;
+        // Model a capture on another writer's clock without changing the clock used for bucket signing.
+        body = Buffer.from(JSON.stringify({ ...JSON.parse(new TextDecoder().decode(body)), capturedAt }));
+      }
+      if (!interrupted && key.includes(`${BUILDING}/sets/`) && key.includes("/issues/") && key.endsWith(".json")) {
+        interrupted = true;
+        throw new Error("interrupted before history");
+      }
+      return store.put(key, body, options);
+    },
+  });
+  const owner = await signUp("owner@example.com", "Olive Owner");
+  const modelId = await makeModel(owner, "Studio", "sample");
+  const assistant = await connectAssistant(owner, SETS_FAMILY);
+  const args = { project_id: HOSTED_PROJECT_ID, model_id: modelId, sheets: ["M-501"] };
+  const rowsForIssue = () => rows("SELECT created_at, sha256 FROM model_files WHERE model_id = ? AND kind = 'issued_set'", modelId);
+  const issueAndRetry = async () => {
+    const printed = answerOf(await assistant.callTool({ name: "bim_print_set_pdf", arguments: args }));
+    const issue = () => assistant.callTool({ name: "bim_issue_set", arguments: { ...args, name: "Permit", expected_revision: printed.revision } });
+    expect((await issue()).isError).toBe(true);
+    expect(interrupted).toBe(true);
+    expect(rowsForIssue()).toEqual([]);
+    const firstManifest = valueOrThrow(await store.getBytes(manifestKey));
+    if (!firstManifest) throw new Error("missing manifest");
+    truncateManifest = true;
+    expect(await issue()).toMatchObject({ isError: true, content: [{ text: "Cannot confirm the saved manifest for this issue." }] });
+    expect(rowsForIssue()).toEqual([]);
+    truncateManifest = false;
+    const issued = answerOf(await issue());
+    expect(issued.status).toBe("issued");
+    const retry = answerOf(await issue());
+    expect(retry).toMatchObject({ status: "already_issued", issue_id: issued.issue_id, pdf_sha256: issued.pdf_sha256, download_url: issued.download_url });
+    expect(valueOrThrow(await store.getBytes(manifestKey))).toEqual(firstManifest);
+    expect(JSON.parse(new TextDecoder().decode(firstManifest))).toMatchObject({ capturedAt, issueId: issued.issue_id, pdfSha256: issued.pdf_sha256 });
+    const files = createModelFileStore({ store, files: running.db.files, origin: base }).setFilesFor(userId("owner@example.com"))({} as never, HOSTED_PROJECT_ID);
+    const history = await drawings.drawingSetHistory({ files, projectId: HOSTED_PROJECT_ID, modelId });
+    expect(history.issues).toEqual([expect.objectContaining({ issueId: issued.issue_id, issuedAt: capturedAt, downloadUrl: issued.download_url })]);
+    expect(rowsForIssue()).toEqual([{ created_at: capturedAt, sha256: issued.pdf_sha256 }]);
+    return issued;
+  };
+  const issued = await issueAndRetry().finally(() => assistant.close());
+  await stop();
+  await start(store);
+  const reopened = await get(new URL(String(issued.download_url)).pathname, owner);
+  expect(sha(new Uint8Array(await reopened.arrayBuffer()))).toBe(issued.pdf_sha256);
+  expect(rowsForIssue()).toEqual([{ created_at: capturedAt, sha256: issued.pdf_sha256 }]);
+}
+
+test("an interrupted issue retains its original capture on disk", async () => {
+  await checkIssueRecovery(diskObjectStore(path.join(dataDir, "assistant-files")));
+}, 120_000);
+
+test("simultaneous calls issue one set on disk and only model readers can download it", async () => {
+  await checkSetDownloads();
 }, 120_000);
 
 test("sets stored before the table existed are listed once at start, for the model each belongs to", async () => {
@@ -384,6 +474,27 @@ describe("the hosted set store", () => {
       expect(opened ? Buffer.from(await readAll(opened.body)).equals(Buffer.from(bytes)) : false).toBe(true);
       expect(await files.open({ storage_key: "../accounts.sqlite" })).toEqual(ok(null));
       expect(await files.open({ storage_key: "alex/sets/nothing.pdf" })).toEqual(ok(null));
+    } finally { await db.close(); }
+  });
+
+  test("a retry after a failed index uses the published summary, not the attempted replacement", async () => {
+    const { db, sets } = await store();
+    try {
+      const issueId = "11111111-2222-4333-8444-555555555555";
+      const pdfFile = `${BUILDING}/issues/${issueId}/set.pdf`;
+      const record = `${BUILDING}/sets/m-plantroom/issues/${issueId}.json`;
+      const issuedAt = "2026-11-30T10:00:00.000Z";
+      const bytes = pdf("one issue");
+      const summary = (at: string) => Buffer.from(JSON.stringify({
+        issueId, name: "Permit", modelRevision: 2, issuedAt: at, issuedBy: "alex", pdfFile, sheets: [],
+      }));
+      await sets.put(pdfFile, bytes, "application/pdf");
+      jest.spyOn(db.files, "record").mockRejectedValueOnce(new Error("interrupted index"));
+      await expect(sets.put(record, summary(issuedAt), "application/json")).rejects.toThrow("interrupted index");
+      expect(await db.files.of("m-plantroom")).toEqual([]);
+      expect((await sets.put(record, summary("2026-11-30T10:00:02.000Z"), "application/json")).existed).toBe(true);
+      expect(await sets.read(record)).toEqual(new Uint8Array(summary(issuedAt)));
+      expect(await db.files.of("m-plantroom")).toEqual([expect.objectContaining({ created_at: issuedAt, sha256: sha(bytes) })]);
     } finally { await db.close(); }
   });
 
@@ -599,4 +710,127 @@ test("withdrawing a live-model share denies an existing issued PDF link without 
   const retained = await get(file, owner);
   expect(retained.status).toBe(200);
   expect(sha(new Uint8Array(await retained.arrayBuffer()))).toBe(sha(bytes));
+});
+
+test.each([
+  { suffix: "", revoke: "share" },
+  { suffix: "/manifest", revoke: "share" },
+  { suffix: "", revoke: "session" },
+  { suffix: "/manifest", revoke: "session" },
+  { suffix: "", revoke: "signing" },
+  { suffix: "", revoke: "listing" },
+])("rechecks access to remote issued file$suffix after revocation ($revoke)", async ({ suffix, revoke }) => {
+  const bucket: ObjectStore = memoryObjectStore();
+  const running = await start(bucket);
+  const ownerEmail = "owner@example.test";
+  const reviewerEmail = "reviewer@example.test";
+  const owner = await signUp(ownerEmail, "Olive Owner");
+  const reviewer = await signUp(reviewerEmail, "Rae Reviewer");
+  const modelId = await makeModel(owner, "Studio");
+  const files = createModelFileStore({ store: bucket, files: running.db.files, origin: base });
+  const sets = files.setFilesFor(userId(ownerEmail))({} as never, HOSTED_PROJECT_ID);
+  const issueId = "11111111-2222-4333-8444-555555555555";
+  const folder = `${BUILDING}/issues/${issueId}`;
+  const pdfFile = folder + "/set.pdf";
+  const { downloadUrl } = await sets.put(pdfFile, pdf("studio"), "application/pdf");
+  await sets.put(folder + "/manifest.json", Buffer.from(JSON.stringify({ issueId })), "application/json");
+  await sets.put(`${BUILDING}/sets/${modelId}/issues/${issueId}.json`, Buffer.from(JSON.stringify({
+    issueId, name: "Studio issue", modelRevision: 0, issuedAt: "2026-11-23T09:00:00Z", pdfFile,
+  })), "application/json");
+  const file = new URL(downloadUrl).pathname + suffix;
+  await shareByInvitation(base, dataDir, { owner, recipient: reviewer, modelId, email: reviewerEmail, role: "view" });
+  const before = await get(file, reviewer);
+  expect(before.status).toBe(200);
+  const bytes = new Uint8Array(await before.arrayBuffer());
+
+  const logout = async () => { expect((await post("/logout", {}, reviewer)).status).toBe(303); };
+  if (revoke === "signing") {
+    const signed = "https://example.invalid/synthetic";
+    bucket.signReadUrl = async () => { await logout(); return ok(signed); };
+    const denied = await get(file, reviewer);
+    expect(denied.status).toBe(404);
+    expect(denied.headers.get("location")).toBeNull();
+    bucket.signReadUrl = async () => ok(signed);
+    expect((await get(file, owner)).headers.get("location")).toBe(signed);
+    return;
+  }
+  if (revoke === "listing") {
+    const page = `/models/${modelId}/files`;
+    expect((await get(page, reviewer)).status).toBe(200);
+    const read = bucket.getBytes.bind(bucket);
+    jest.spyOn(bucket, "getBytes").mockImplementationOnce(async (key, options) => {
+      const record = await read(key, options);
+      await logout();
+      return record;
+    });
+    const denied = await get(page, reviewer);
+    expect(denied.status).toBe(404);
+    expect(await denied.text()).not.toContain("Studio issue");
+    expect(await (await get(page, owner)).text()).toContain("Studio issue");
+    return;
+  }
+
+  const open = bucket.get.bind(bucket);
+  const cancelled = jest.fn();
+  jest.spyOn(bucket, "get").mockImplementationOnce(async (key) => {
+    const stored = await open(key);
+    if (!stored.ok || !stored.value) throw new Error("Missing stored fixture");
+    const body = stored.value.body;
+    const cancel = body.cancel.bind(body);
+    jest.spyOn(body, "cancel").mockImplementation(async () => { cancelled(); await cancel(); });
+    if (revoke === "session") await logout();
+    else {
+      const removed = await post(`/models/${modelId}/share/${userId(reviewerEmail)}/delete`, {}, owner);
+      expect(removed.status).toBe(200);
+    }
+    return stored;
+  });
+  expect((await get(file, reviewer)).status).toBe(404);
+  expect(cancelled).toHaveBeenCalledTimes(1);
+  expect(new Uint8Array(await (await get(file, owner)).arrayBuffer())).toEqual(bytes);
+});
+
+const endpoint = process.env.MUTINYBIM_TEST_S3_ENDPOINT;
+if (endpoint) describe("private S3 bucket", () => {
+  const settings = valueOrThrow(parseStorage({
+    MUTINYBIM_WEB_STORAGE: "s3", MUTINYBIM_WEB_STORAGE_ENDPOINT: endpoint, MUTINYBIM_WEB_STORAGE_PATH_STYLE: "1",
+    MUTINYBIM_WEB_STORAGE_BUCKET: `test-${randomBytes(6).toString("hex")}`,
+    MUTINYBIM_WEB_STORAGE_ACCESS_KEY_ID: process.env.MUTINYBIM_TEST_S3_KEY,
+    MUTINYBIM_WEB_STORAGE_SECRET_ACCESS_KEY: process.env.MUTINYBIM_TEST_S3_SECRET,
+  }));
+  if (!settings) throw new Error("Expected bucket storage");
+  let store: ObjectStore;
+  beforeAll(async () => {
+    const { bucket, accessKeyId, secretAccessKey, region } = settings;
+    const aws = new AwsClient({ accessKeyId, secretAccessKey, region, service: "s3" });
+    expect((await aws.fetch(`${endpoint}/${bucket}`, { method: "PUT" })).ok).toBe(true);
+    store = valueOrThrow(await openBucket(settings));
+  });
+  describeObjectStore("S3", () => scopedObjectStore(store, valueOrThrow(parseObjectKey(randomBytes(8).toString("hex")))));
+
+  test("an interrupted issue retains its original capture in a bucket", () => checkIssueRecovery(store), 120_000);
+
+  test("two simultaneous calls publish one set and only authorized readers get its bytes or signed link", async () => {
+    // Force different calls to win the PDF and manifest writes on the real bucket.
+    const manifest = Promise.withResolvers<void>();
+    const { owner, stranger, file, digest } = await checkSetDownloads({
+      ...store,
+      async put(key, body, options) {
+        const result = await store.put(key, body, options);
+        if (key.endsWith("/manifest.json")) manifest.resolve();
+        if (result.ok && !result.value.existed && key.includes("/issues/") && key.endsWith(".pdf")) await manifest.promise;
+        return result;
+      },
+    });
+    await stop();
+    await start(valueOrThrow(await openBucket({ ...settings, downloads: "signed" })));
+    expect((await get(file, stranger)).status).toBe(404);
+    const redirect = await get(file, owner);
+    expect(redirect.status).toBe(302);
+    const url = new URL(redirect.headers.get("location") ?? "");
+    expect(url.searchParams.get("X-Amz-Expires")).toBe("300");
+    const signed = await fetch(url);
+    expect(signed.headers.get("content-disposition")).toMatch(/^attachment/);
+    expect(sha(new Uint8Array(await signed.arrayBuffer()))).toBe(digest);
+  }, 120_000);
 });

@@ -1,4 +1,5 @@
 import {
+  isWallFaceMountable,
   clipSegment,
   copyPoint,
   copyText,
@@ -736,7 +737,7 @@ function squarePath(a: Node, b: Node, corners: readonly Vec2[]): Vec2[] {
 
 /** Outward room unit normal for a wall-hosted part (`+Y` in part local space), or null for free-standing parts. */
 function wallRoomNormal(node: Node): Vec2 | null {
-  if (node.part.host?.kind !== "wall_face") return null;
+  if (node.part.host?.kind !== "wall_face" && node.part.host?.kind !== "linked_wall_face") return null;
   const rad = (node.part.rotationDeg * Math.PI) / 180;
   return { x: -Math.sin(rad), y: Math.cos(rad) };
 }
@@ -1005,7 +1006,7 @@ function joinPath(style: CircuitGraphicStyle, a: Node, b: Node, waypoints: reado
   let roomX = 0;
   let roomY = 0;
   for (const node of [a, b]) {
-    if (node.part.host?.kind !== "wall_face") continue;
+    if (node.part.host?.kind !== "wall_face" && node.part.host?.kind !== "linked_wall_face") continue;
     const rad = (node.part.rotationDeg * Math.PI) / 180;
     roomX += -Math.sin(rad);
     roomY += Math.cos(rad);
@@ -1100,7 +1101,7 @@ function joinPairs(style: CircuitGraphicStyle, start: Node, rest: readonly Node[
  * and home runs should radiate from the symbol's circle / body center rather
  * than the wall-face prong tip so trimmed wires stop cleanly at the symbol rim.
  */
-function wireAnchorPoint(base: Vec2, part: PartInstance, outline: readonly Outline[], bounds: { readonly min: Vec2; readonly max: Vec2 } | null): Vec2 {
+function wireAnchorPoint(model: ModelState, base: Vec2, part: PartInstance, outline: readonly Outline[], bounds: { readonly min: Vec2; readonly max: Vec2 } | null): Vec2 {
   let circleCount = 0;
   let allOutside = true;
   let sx = 0;
@@ -1122,7 +1123,9 @@ function wireAnchorPoint(base: Vec2, part: PartInstance, outline: readonly Outli
   if (circleCount > 0 && allOutside) {
     return { x: sx / circleCount, y: sy / circleCount };
   }
-  if (part.host?.kind === "wall_face" && bounds) {
+  const type = model.elements[part.typeId];
+  if (bounds && (part.host?.kind === "wall_face" || part.host?.kind === "linked_wall_face" ||
+      (type?.kind === "part_type" && isWallFaceMountable(type.definition)))) {
     const cx = (bounds.min.x + bounds.max.x) * 0.5;
     const cy = (bounds.min.y + bounds.max.y) * 0.5;
     if (
@@ -1141,7 +1144,7 @@ function wireAnchorPoint(base: Vec2, part: PartInstance, outline: readonly Outli
 function nodeOf(model: ModelState, part: PartInstance, connector: string, scale: number, detail: DetailLevel = "medium", symbolScale = 1): Node {
   const base = connectionPoint(model, part, connector);
   const { outline, bounds } = symbolOutline(model, part, scale, detail, symbolScale);
-  return { id: part.id, part, point: wireAnchorPoint(base, part, outline, bounds), outline };
+  return { id: part.id, part, point: wireAnchorPoint(model, base, part, outline, bounds), outline };
 }
 
 export function isLocalDisconnectPart(model: Pick<ModelState, "elements">, part: PartInstance): boolean {

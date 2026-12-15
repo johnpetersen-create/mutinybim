@@ -180,7 +180,7 @@ function vecEq(a: Vec2 | undefined, b: Vec2 | undefined): boolean {
  *
  * - Floor plans: enabled unless `offsetStackedRuns === false`.
  * - Ceiling plans: enabled when `offsetStackedRuns === true`.
- * - Uses a uniform 2D spatial grid for `O(N)` expected grouping and wall-cavity lookup.
+ * - Uses uniform 2D spatial grids for `O(N + G)` expected grouping, wall-cavity, and part-clearance lookup.
  * - Supports both cross-system and same-system runs stacked at distinct elevations (`|dz| >= 15 mm`).
  * - When a stacked group sits inside a parallel wall cavity, fans the runs out cleanly past the
  *   clearer wall face so wall cut lines never hide the primary run.
@@ -200,7 +200,7 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
   const singleRuns: SingleRunInfo[] = [];
   const runGrid = new Map<string, number[]>();
   const wallGrid = new Map<string, WallInfo[]>();
-  const partPoints: Vec2[] = [];
+  const partGrid = new Map<string, Vec2[]>();
 
   for (const el of candidates) {
     if (!isIncluded(el)) continue;
@@ -232,7 +232,8 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
     }
 
     if (el.kind === "part") {
-      partPoints.push({ x: el.position.x, y: el.position.y });
+      const pt: Vec2 = { x: el.position.x, y: el.position.y };
+      addToGrid(partGrid, pt.x, pt.y, pt.x, pt.y, cellSize, pt);
       continue;
     }
 
@@ -376,11 +377,18 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
     if (hostWall) {
       // Pick the clearer side of the host wall (fewer nearby parts/walls within the fan-out band).
       const bandReach = hostWall.halfThickness + group.length * offsetStepMm + 400;
+      const halfSpan = (sharedHi - sharedLo) / 2 + 300;
+      const midWallPerp = (midPt.x - hostWall.el.start.x) * r0.n.x + (midPt.y - hostWall.el.start.y) * r0.n.y;
+      const centerX = midPt.x - r0.n.x * midWallPerp;
+      const centerY = midPt.y - r0.n.y * midWallPerp;
+      const extX = halfSpan * Math.abs(r0.u.x) + bandReach * Math.abs(r0.n.x) + 1;
+      const extY = halfSpan * Math.abs(r0.u.y) + bandReach * Math.abs(r0.n.y) + 1;
+      const nearParts = queryGrid(partGrid, centerX - extX, centerY - extY, centerX + extX, centerY + extY, cellSize);
       let plusScore = 0;
       let minusScore = 0;
-      for (const pt of partPoints) {
+      for (const pt of nearParts) {
         const along = (pt.x - midPt.x) * r0.u.x + (pt.y - midPt.y) * r0.u.y;
-        if (Math.abs(along) > (sharedHi - sharedLo) / 2 + 300) continue;
+        if (Math.abs(along) > halfSpan) continue;
         const perpFromWall = (pt.x - hostWall.el.start.x) * r0.n.x + (pt.y - hostWall.el.start.y) * r0.n.y;
         if (perpFromWall > hostWall.halfThickness + 10 && perpFromWall < bandReach) plusScore++;
         else if (perpFromWall < -(hostWall.halfThickness + 10) && perpFromWall > -bandReach) minusScore++;

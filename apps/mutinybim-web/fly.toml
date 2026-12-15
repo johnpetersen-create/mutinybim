@@ -7,6 +7,7 @@
 # providers are public clients. Nothing below is secret. Fly secrets on the app: MUTINYBIM_WEB_PROVIDERS
 # (configuration), and MUTINYBIM_WEB_LINK_KEY (+ _PREVIOUS while a new one rolls in), the key linked-host
 # passes are kept under; it is written by the operator's secret rotation, never by hand.
+# For S3 storage, see "Private bucket" in the web app README.
 app = "mutinybim-web"
 primary_region = "iad"
 kill_signal = "SIGTERM"

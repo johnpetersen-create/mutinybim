@@ -41,7 +41,7 @@ function reports(engine: ElectricalLoadEngine, model: Pick<ModelState, "elements
 }
 
 /**
- * Strip post-round-6 CABINET plan-symbol upgrades (opaque white mask + solid
+ * Strip post-round-6 CABINET wall hosting and plan-symbol upgrades (opaque white mask + solid
  * half-fill + pen weight) back to the pre-round-6 rectangle+slash so the
  * immutable pre-round-6 baseline in `c6e-goldens.json` stays untouched while
  * still proving every other field in the command and model is byte-identical.
@@ -52,8 +52,50 @@ function stripUpgradedCabinetSymbol(value: unknown): unknown {
     const rec = value as Record<string, unknown>;
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rec)) {
+      if (k === "hosting" && rec.category === "electrical_equipment" && Array.isArray(rec.symbol) && rec.symbol[0]?.fill === "mask") {
+        expect(v).toBe("wall_face");
+        continue;
+      }
       if (k === "clearances" && Array.isArray(v) && v.every((z) => (z as Record<string, unknown>)?.id === "working_space")) {
         // Post-round-6 built-in NEC 110.26 working-space clearances added to starter panels/switchboards.
+        continue;
+      }
+      if (
+        k === "geometry" &&
+        Array.isArray(v) &&
+        v.length === 7 &&
+        (v[0] as Record<string, unknown>)?.kind === "box" &&
+        (v[1] as Record<string, unknown>)?.kind === "box" &&
+        (v[5] as Record<string, unknown>)?.kind === "cylinder" &&
+        (v[6] as Record<string, unknown>)?.kind === "cylinder"
+      ) {
+        // Post-round-6 multi-primitive CABINET / PANEL enclosure upgrade (outer tub + front bezel/door/latch/nameplate/hubs).
+        out[k] = [
+          {
+            kind: "box",
+            center: [0, { param: "depth", scale: 0.5 }, { param: "height", scale: 0.5, add: 300 }],
+            size: [{ param: "width" }, { param: "depth" }, { param: "height" }],
+          },
+        ];
+        continue;
+      }
+      if (
+        k === "geometry" &&
+        Array.isArray(v) &&
+        v.length === 12 &&
+        (v[0] as Record<string, unknown>)?.kind === "box" &&
+        (v[1] as Record<string, unknown>)?.kind === "box" &&
+        (v[10] as Record<string, unknown>)?.kind === "cylinder" &&
+        (v[11] as Record<string, unknown>)?.kind === "cylinder"
+      ) {
+        // Post-round-6 multi-primitive SWBD_SECTIONS enclosure upgrade (plinth + outer tub + bezel/3 doors/3 latches/nameplate/2 hubs).
+        out[k] = [
+          {
+            kind: "box",
+            center: [0, { param: "depth", scale: 0.5 }, { param: "height", scale: 0.5 }],
+            size: [{ param: "width" }, { param: "depth" }, { param: "height" }],
+          },
+        ];
         continue;
       }
       if (k === "symbol" && Array.isArray(v) && v.length >= 2 && (v[0] as Record<string, unknown>)?.fill === "mask" && (v[1] as Record<string, unknown>)?.fill === "solid") {

@@ -34,8 +34,10 @@ export interface BranchHeaderProps {
   readonly onBranchesLoaded?: (branches: readonly BranchRef[]) => void
   /** Always-visible actions beside the branch picker (on both Main and branches), e.g. Compare and Review Queue. */
   readonly actions?: ReactNode
-  /** Beside the picker on a branch: Propose merge to Main. */
+  /** Primary merge action surfaced side-by-side with Update from Main inside the branch banner. */
   readonly trailing?: ReactNode
+  /** Optional direct callback to propose merging the active branch into Main (used when `trailing` is not provided). */
+  readonly onProposeMerge?: () => void
   /** Width of the browser under this band, so the picker lines up with it. Omit while that browser is collapsed to a strip. */
   readonly projectName?: string
   readonly railWidth?: number
@@ -59,7 +61,7 @@ export function addressHere(pathname: string, search: URLSearchParams): string {
  * a branch writes `?branch=` into the page address, which the Building Model
  * reads to connect, and which the thread's workspace bookmark keeps for its agent.
  */
-export function BranchHeader({ channel, connected, canEdit, revision, versions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, projectName, railWidth, children }: BranchHeaderProps) {
+export function BranchHeader({ channel, connected, canEdit, revision, versions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, projectName, railWidth, children }: BranchHeaderProps) {
   const { router, pathname, searchParams: search } = useEditorNavigation()
   const { state, reload, create, close, rebaseFromMain } = useBranches(channel, connected)
   useEffect(() => {
@@ -130,10 +132,7 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
           />
         </div>
         {children}
-        <div className="ml-auto flex max-w-[46%] items-center gap-1 overflow-x-auto px-2">
-          {actions}
-          {current ? trailing : null}
-        </div>
+        {actions ? <div className="ml-auto flex shrink-0 items-center gap-1 px-2">{actions}</div> : null}
       </div>
       {current ? (
         <div className="border-t border-border px-3 py-1.5">
@@ -142,6 +141,8 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
             onBackToMain={() => open(null)}
             {...(canEdit ? { onClose: () => setClosing(current) } : {})}
             {...(canEdit && connected ? { onUpdateFromMain: handleUpdateFromMain, updatingFromMain } : {})}
+            {...(trailing ? { proposeMergeAction: trailing } : {})}
+            {...(onProposeMerge ? { onProposeMerge } : {})}
             rebaseConflict={rebaseConflict}
             onDismissConflict={() => setRebaseConflict(null)}
           />

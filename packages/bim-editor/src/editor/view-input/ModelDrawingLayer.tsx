@@ -11,10 +11,9 @@ import {
   editableLinePlacement,
   hostLineOf,
   inlineCodeGapsOnSegment,
-  isWallFaceMountable,
   joinedEndFollowers,
   modelToPaperPoint,
-  nearestWallFace,
+  type SheetReference,
   paperToDrawing,
   planAutoPartMarks,
   unitSystemOf,
@@ -74,7 +73,7 @@ import {
 import { AlignSession, TrimExtendSession } from '../trim-align-chord'
 import { drawingCursorClass } from '../place-planned-live'
 import { gripFor, submitGripDrop, type GripDrop } from '../connect-grip/grip-controller'
-import { newElementId } from '../placement'
+import { dragWallFace, newElementId } from '../placement'
 import { ROUTE_CHECK_COLOUR, routeTicksAcross } from './route-ticks'
 import { drawingEscapeStep, escapeLeavesField, leftFieldHint, stoppedToolHint } from '../escape-step'
 import { DrawingPlusSpots } from './DrawingPlusSpots'
@@ -300,6 +299,7 @@ function insertWaypointOrdered(a: Vec2, b: Vec2, existing: readonly Vec2[], pt: 
 }
 
 interface Props {
+  readonly backgrounds?: readonly SheetReference[]
   readonly model: ModelState
   /** The view on paper: by itself, or the viewport opened on the sheet. */
   readonly view: ViewOnPaper
@@ -490,7 +490,7 @@ export function prioritizePickIds(model: Pick<ModelState, 'elements'>, ids: read
     .map((x) => x.id)
 }
 
-export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, onPicked, onSelectAutoMark }: Props) {
+export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, paperMmPerPx, onPicked, onSelectAutoMark }: Props) {
   const [cache] = useState(() => new PickIndexCache())
   const index = useMemo(() => cache.get(model, view.view), [cache, model, view.view])
   const locks = useSelectionLocks()
@@ -1423,7 +1423,10 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
     }
     const delta = dragToModel(view, d.from, d.to, d.free)
     if (!delta || (delta.x === 0 && delta.y === 0 && delta.z === 0)) return
-    const refused = bridge.moveBy(d.ids, delta)
+    const snap = !d.free && isPlanView ? dragWallFace(model, d.ids, delta, view, backgrounds) : null
+    const refused = snap
+      ? bridge.submit({ type: 'set_part_host', ids: [...d.ids], host: snap.host }, 'move along wall face')
+      : bridge.moveBy(d.ids, delta)
     if (refused) toast.error(refused)
   }
 
@@ -1438,25 +1441,18 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
   const routeTicks = routing && runStrokes.length > 0 ? routeTicksAcross((bridge.tools.routeTicks?.() ?? []).map((q) => modelToPaperPoint(view, q)), runStrokes, TICK_HALF_MM) : []
   const moveDelta: RunPoint | null = drag?.kind === 'move' ? dragToModel(view, drag.from, drag.to, drag.free) : null
   const moveOffset = drag?.kind === 'move' ? paperOffsetFor(view, drag.from, drag.to, drag.free) : null
-  // Live wall-face snap & rotated symbol preview when dragging a single wall-mountable part near a wall.
   const moveWallPreview = useMemo(() => {
-    if (drag?.kind !== 'move' || drag.free || !isPlanView || !moveDelta || drag.ids.length !== 1) return null
-    const id = drag.ids[0]
-    if (!id) return null
-    const el = model.elements[id]
-    if (el?.kind !== 'part' || el.planned !== undefined) return null
-    const typeEl = model.elements[el.typeId]
-    if (typeEl?.kind !== 'part_type' || !isWallFaceMountable(typeEl.definition)) return null
-    const targetPt = { x: el.position.x + moveDelta.x, y: el.position.y + moveDelta.y }
-    const snap = nearestWallFace(model, el.levelId, targetPt, { maxDistanceMm: 450 })
-    if (!snap) return null
+    if (drag?.kind !== 'move' || drag.free || !isPlanView || !moveDelta || !drag.ids[0]) return null
+    const el = model.elements[drag.ids[0]]
+    const snap = dragWallFace(model, drag.ids, moveDelta, view, backgrounds)
+    if (!snap || el?.kind !== 'part') return null
     const level = model.elements[el.levelId]
     const z = (level?.kind === 'level' ? level.elevationMm : 0) + el.offsetMm
     const previewPart: PartInstance = {
       ...el,
       position: snap.position,
       rotationDeg: snap.rotationDeg,
-      host: { kind: 'wall_face', elementId: snap.wallId, stationMm: snap.stationMm, side: snap.side },
+      host: snap.host,
     }
     const previewModel: ModelState = { ...model, elements: { ...model.elements, [el.id]: previewPart } }
     const lines: Array<{ readonly a: Vec2; readonly b: Vec2 }> = []
@@ -1485,7 +1481,7 @@ export function ModelDrawingLayer({ model, view, bridge, paperOf, paperMmPerPx, 
       },
     )
     return { center: toPaper(snap.position), lines, circles, texts }
-  }, [drag, isPlanView, moveDelta, model, view])
+  }, [drag, isPlanView, moveDelta, model, view, backgrounds])
   const selectedOutlines = useMemo(
     () => bridge.selectedIds.slice(0, MAX_OUTLINES).flatMap((id) => {
       const poly = outlineOnPaper(index, view, id)

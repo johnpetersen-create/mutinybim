@@ -8,6 +8,7 @@ import type { BlockTableKind, BlockTableSpec } from "./table-spec";
 import type { RenderedBlock } from "./types";
 import { renderKeynotesTable } from "../annotation/keynotes";
 import { renderLegendTable } from "../drawing/legend-block";
+import { renderSpecSheetBlock } from "../drawing/spec-sheet";
 
 /**
  * Optional metadata linking a computed sheet table block to the editable
@@ -43,9 +44,10 @@ function tableDef(kind: string): BlockTableDef | null {
 
 /** A computed table's value (table-spec.ts): its kind's renderer in the set in force; with none, it says which add-on is missing. */
 export function renderTableBlock(model: Pick<ModelState, "elements">, table: BlockTableSpec): RenderedBlock {
-  // Keynotes and live legends are the kernel's own (every trade's); the other kinds belong to their add-ons.
+  // Keynotes, live legends, and multi-column spec sheets are the kernel's own (every trade's); the other kinds belong to their add-ons.
   if (table.kind === "keynotes") return renderKeynotesTable(model, table);
   if (table.kind === "legend") return renderLegendTable(model, table);
+  if (table.kind === "spec_sheet") return renderSpecSheetBlock(table);
   const def = tableDef(table.kind);
   if (def) return def.render(model, table);
   const owner = firstPartyStoredOwner("table", table.kind);
@@ -57,6 +59,7 @@ export function renderTableBlock(model: Pick<ModelState, "elements">, table: Blo
 export function blockTableTitle(kind: BlockTableKind): string {
   if (kind === "keynotes") return "KEYNOTES";
   if (kind === "legend") return "LEGEND";
+  if (kind === "spec_sheet") return "SPECIFICATIONS";
   return tableDef(kind)?.title ?? kind.toUpperCase();
 }
 

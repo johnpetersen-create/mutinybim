@@ -16,6 +16,7 @@ import { pipeInsulationRValue, scheduledPipeInsulation } from "../../routing/pip
 /** Things with plumbing loads: a load point, and the fixture or equipment attached to one (a water heater is mep.equipment); an in-line pump's flow (round 15, the pump schedule). */
 const LOADED = ["mep.load_point", "mep.plumbing_fixture", "mep.equipment", "mep.pipe_accessory"];
 const PIPE = ["mep.pipe", "mep.run_fitting"];
+const STACK_CLASSES = ["mep.pipe", "mep.run_fitting", "mep.riser"];
 const RUN = ["mep.pipe", "mep.duct", "mep.run_fitting"];
 
 const FT = 304.8;
@@ -132,13 +133,50 @@ const pipeFields: ProviderField[] = [
 ];
 
 const STACK_WRITER = locked("Name and number stacks in Plumbing › Stacks; size and fixture units come from the drawn pipe.");
+const STACK_ELEMENT_KINDS = [
+  "run_segment",
+  "run_fitting",
+  "riser_segment",
+  "level",
+  "load_point",
+  "part",
+  "mep_system",
+  "service_catalog",
+  "space",
+] as const;
 
-/** A stack's fields on each of its pipes and joints (plumbing/stack-fields.ts). */
+/** A stack's fields on each of its pipes, joints, and plumbing risers (plumbing/stack-fields.ts). */
 const stackFields: ProviderField[] = STACK_FIELD_PATHS.map((p): ProviderField => {
-  const quantity = p.path === "stack.size" || p.path === "stack.dfu";
-  return quantity
-    ? { path: p.path, label: p.label, classes: PIPE, valueType: "quantity", kind: p.path === "stack.size" ? "length" : QUANTITY_BINDINGS.dfu.kind, unit: p.path === "stack.size" ? "in" : QUANTITY_BINDINGS.dfu.unit, aggregation: "none", writer: STACK_WRITER, group: "Stack", read: (el, ctx) => finite(resolveStackField(ctx.elements, el.id, p.path)?.value) }
-    : { path: p.path, label: p.label, classes: PIPE, valueType: "text", writer: STACK_WRITER, group: "Stack", read: (el, ctx) => textOrNull(resolveStackField(ctx.elements, el.id, p.path)?.text) };
+  const isSize = p.path === "stack.size";
+  const isDfu = p.path === "stack.dfu";
+  const isWsfu = p.path === "stack.wsfu";
+  if (isSize || isDfu || isWsfu) {
+    const kind = isSize ? "length" : isDfu ? QUANTITY_BINDINGS.dfu.kind : QUANTITY_BINDINGS.wsfu_total.kind;
+    const unit = isSize ? "in" : isDfu ? QUANTITY_BINDINGS.dfu.unit : QUANTITY_BINDINGS.wsfu_total.unit;
+    return {
+      path: p.path,
+      label: p.label,
+      classes: STACK_CLASSES,
+      valueType: "quantity",
+      kind,
+      unit,
+      aggregation: "none",
+      writer: STACK_WRITER,
+      deps: { connections: true, elementKinds: STACK_ELEMENT_KINDS },
+      group: "Stack",
+      read: (el, ctx) => finite(resolveStackField(ctx.elements, el.id, p.path)?.value),
+    };
+  }
+  return {
+    path: p.path,
+    label: p.label,
+    classes: STACK_CLASSES,
+    valueType: "text",
+    writer: STACK_WRITER,
+    deps: { elementKinds: STACK_ELEMENT_KINDS },
+    group: "Stack",
+    read: (el, ctx) => textOrNull(resolveStackField(ctx.elements, el.id, p.path)?.text),
+  };
 });
 
 /** The water pressure loss numbers on a water pipe (`fields/water.ts`), read from the pressure solve so a schedule cell matches the sheet and the hydraulics panel. */

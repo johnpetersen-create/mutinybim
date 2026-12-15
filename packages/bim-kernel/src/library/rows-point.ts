@@ -27,6 +27,9 @@ export const LIBRARY_ROW_SECTIONS = [
   "designLimits",
   "titleBlocks",
   "keynoteTables",
+  "specSheets",
+  "detailAssemblies",
+  "standardLegends",
 ] as const;
 
 export type LibraryRowSection = (typeof LIBRARY_ROW_SECTIONS)[number];

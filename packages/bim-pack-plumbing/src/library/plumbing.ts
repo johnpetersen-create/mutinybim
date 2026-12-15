@@ -215,6 +215,7 @@ function fixture(spec: FixtureSpec, version: string): LibraryEntry {
     familyName: spec.familyName,
     typeName: spec.typeName,
     category: spec.category,
+    ...(spec.typeName === "Wall hung" || spec.slug === "cleanout-wall" ? { hosting: "wall_face" as const } : {}),
     description: `Starter part; its loads come from connection type ${spec.starter} (verify for permit work).`,
     typeParams,
     typeValues,
@@ -398,6 +399,7 @@ function legacyPlumbingStarterTypes(version: string): readonly LibraryEntry[] {
     id: "builtin:lavatory-wall@1",
     definition: {
       familyName: "Lavatory, wall hung",
+      hosting: "wall_face",
       typeName: '20" x 18"',
       category: "plumbing_fixture",
       typeParams: [len("width", "Width"), len("depth", "Depth"), num("fixture_units", "Drainage fixture units", "count"), len("waste_size", "Waste connection"), len("supply_size", "Water connections")],

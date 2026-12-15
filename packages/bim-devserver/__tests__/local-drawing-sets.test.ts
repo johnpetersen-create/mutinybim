@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rename, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { IssueSetResult, PrintSetResult } from '@permitzip/bim-editor/contracts/bim/drawing-set-results';
@@ -101,6 +101,11 @@ it('prints and issues from the saved model, keeping the first issue after a late
     expect(Buffer.from(await (await server.get(printed.downloadUrl)).arrayBuffer())).toEqual(printedBytes);
 
     await server.stop();
+    // Existing installations can keep the configured sets directory on a separate volume.
+    const sets = path.join(dir, 'sets');
+    const volume = path.join(dir, 'archive');
+    await rename(sets, volume);
+    await symlink(volume, sets, 'junction');
     server = await start(dir);
     const reopened = await (await server.drawingSets.status(target)).json();
     expect(reopened).toMatchObject({ history: { lastPrint: { downloadUrl: printed.downloadUrl, sheets }, issues: expect.arrayContaining([

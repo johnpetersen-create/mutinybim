@@ -1,4 +1,6 @@
-import { MODEL_FRAME, elementsOfKind, fromWorkFrame, isWallFaceMountable, mountingPlaneUnder, nearestWallFace, paperToModelPoint, toWorkFrame, viewModelLevel, type BimElement, type Command, type Level, type ModelState, type PartCategory, type PartHost, type PartInstance, type PartTypeDefinition, type ReferenceSnapCandidates, type Vec2, type ViewOnPaper, type WorkFrame, lengthText, type UnitSystem } from '@permitzip/bim-kernel'
+import { linkedSnapNear } from './linked-reference/linked-reference-store'
+import { DEFAULT_CUT_HEIGHT_MM, extractLinkedWalls, linkedWallAtCut, resolveReferenceDisplay, snapToLinkedWallFace,
+  type LinkedWallSegment, type ReferenceItem, type SheetReference, MODEL_FRAME, elementsOfKind, fromWorkFrame, isWallFaceMountable, mountingPlaneUnder, nearestWallFace, paperToModelPoint, toWorkFrame, viewModelLevel, type BimElement, type Command, type Level, type ModelState, type PartCategory, type PartHost, type PartInstance, type PartTypeDefinition, type ReferenceSnapCandidates, type Vec2, type ViewOnPaper, type WorkFrame, lengthText, type UnitSystem } from '@permitzip/bim-kernel'
 import { DEFAULT_SNAP_GRID_MM, snapGridLabel, snapToIncrement } from './snap-grid'
 
 /**
@@ -114,45 +116,75 @@ export function snapPoint(
   return { point, kind: 'grid', label: frame.angleDeg === 0 ? `${stepLabel} grid` : `${stepLabel} grid along the working angle` }
 }
 
-/** A linked model's wall finish face within `maxDistanceMm`, with outward room-facing `rotationDeg` so wall-hosted parts auto-orient onto IFC walls just like native walls. */
-export function nearestLinkedWallFace(
-  raw: Vec2,
-  linked: ReferenceSnapCandidates | null | undefined,
-  maxDistanceMm = WALL_FACE_SNAP_MM,
-): { readonly position: Vec2; readonly rotationDeg: number; readonly label: string } | null {
-  if (!linked || linked.lines.length === 0) return null
-  // Prefer explicit wall face lines (`kind === 'face'`); fall back to outline segments if none are nearby.
-  let best: { readonly position: Vec2; readonly rotationDeg: number; readonly label: string; readonly d: number; readonly priority: number } | null = null
-  for (const l of linked.lines) {
-    const priority = l.kind === 'face' ? 0 : l.kind === 'edge' ? 1 : 2
-    if (priority > 1) continue
-    const dx = l.end.x - l.start.x
-    const dy = l.end.y - l.start.y
-    const len2 = dx * dx + dy * dy
-    if (len2 < 1e-3) continue
-    const t = Math.max(0, Math.min(1, ((raw.x - l.start.x) * dx + (raw.y - l.start.y) * dy) / len2))
-    const q = { x: l.start.x + dx * t, y: l.start.y + dy * t }
-    const d = Math.hypot(raw.x - q.x, raw.y - q.y)
-    if (d > maxDistanceMm) continue
-    if (best && (priority > best.priority || (priority === best.priority && d >= best.d))) continue
-    // Wall local +X runs along the wall; local +Y points outward into the room (towards the pointer side).
-    const len = Math.sqrt(len2)
-    const tx = dx / len
-    const ty = dy / len
-    // Left normal (-ty, tx); if pointer lies on the opposite side, flip wall direction 180° so +Y faces the pointer.
-    const cross = -ty * (raw.x - q.x) + tx * (raw.y - q.y)
-    const dirX = cross >= 0 ? tx : -tx
-    const dirY = cross >= 0 ? ty : -ty
-    const angleDeg = ((Math.atan2(dirY, dirX) * 180) / Math.PI + 360) % 360
-    best = {
-      position: { x: Math.round(q.x), y: Math.round(q.y) },
-      rotationDeg: Math.round(angleDeg * 10) / 10,
-      label: l.label || 'linked IFC wall face',
-      d,
-      priority,
-    }
+// The index is rebuilt on link updates. Cache only the walls in queried cells,
+// separately for each cut layer (a new view cut has a new segments array).
+const wallByItem = new WeakMap<ReferenceItem, LinkedWallSegment | null>()
+const cutWalls = new WeakMap<readonly number[], WeakMap<ReferenceItem, LinkedWallSegment | null>>()
+
+export function indexedWall(item: ReferenceItem, backgrounds?: readonly SheetReference[]): LinkedWallSegment | null {
+  const plan = backgrounds?.find(r => r.plan.id === item.ref.sourceId || r.plan.id === item.sourceVersion)?.plan
+  const layer = plan?.layers.find(l => l.kind === 'cut' && l.category.toUpperCase() === item.ifcClass)?.segments
+  if (plan && !layer) return null
+  const cut = plan?.wallCuts?.[item.ref.globalId]
+  if (plan?.wallCuts && !Array.isArray(cut)) return null
+  const cutZMm = plan && plan.level.elevationMm + plan.cutHeightMm
+  const segments = cut ?? layer
+  let cache = wallByItem
+  if (segments) {
+    cache = cutWalls.get(segments) ?? new WeakMap()
+    cutWalls.set(segments, cache)
   }
-  return best ? { position: best.position, rotationDeg: best.rotationDeg, label: best.label } : null
+  if (cache.has(item)) return cache.get(item) ?? null
+  const hull = item.outline.flatMap(p => [p.x, p.y])
+  const [wall] = extractLinkedWalls([{ modelId: item.ref.sourceId, label: item.sourceLabel, elements: [{
+    globalId: item.ref.globalId, ifcClass: item.ifcClass, name: item.name, kind: '',
+    box: item.box, hull,
+    ...(cut && cutZMm !== undefined ? { wallCuts: [{ zMm: cutZMm, segments: cut }] } : {}),
+  }] }])
+  // Older cached plans carry only category layers. Clip these to the indexed footprint.
+  const result = wall && !cut && layer ? linkedWallAtCut(wall, layer) : wall ?? null
+  cache.set(item, result)
+  return result
+}
+
+export function wallCutHeight(view: ViewOnPaper): number {
+  return view.view.props?.cutHeightMm ?? (view.view.viewType === 'ceiling_plan' ? 2743.2 : DEFAULT_CUT_HEIGHT_MM)
+}
+
+export function dragWallFace(model: ModelState, ids: readonly string[], delta: Vec2, view?: ViewOnPaper, backgrounds?: readonly SheetReference[]) {
+  const part = ids.length === 1 && ids[0] ? model.elements[ids[0]] : null
+  if (part?.kind !== 'part' || part.planned !== undefined || part.planeId) return null
+  const type = model.elements[part.typeId]
+  if (type?.kind !== 'part_type' || !isWallFaceMountable(type.definition)) return null
+  const at = { x: part.position.x + delta.x, y: part.position.y + delta.y }
+  const linked = linkedSnapNear(model, part.levelId, at, WALL_FACE_SNAP_MM, view && wallCutHeight(view))
+  const hit = nearestPlacementFace(model, part.levelId, at, linked, view, backgrounds)
+  if (!hit || (part.links && Object.keys(part.links).length && hit.rotationDeg !== part.rotationDeg)) return null
+  const offset = part.host?.kind === 'wall_face' || part.host?.kind === 'linked_wall_face' ? part.host.faceOffsetMm : undefined
+  if (!offset) return hit
+  const angle = hit.rotationDeg * Math.PI / 180
+  return { ...hit, host: { ...hit.host, faceOffsetMm: offset },
+    position: { x: hit.position.x - Math.sin(angle) * offset, y: hit.position.y + Math.cos(angle) * offset } }
+}
+
+export function nearestPlacementFace(model: ModelState, levelId: string, raw: Vec2, linked?: ReferenceSnapCandidates | null,
+  view?: ViewOnPaper, backgrounds?: readonly SheetReference[]) {
+  const native = nearestWallFace(model, levelId, raw, { maxDistanceMm: WALL_FACE_SNAP_MM })
+  const walls: LinkedWallSegment[] = []
+  for (const item of linked?.items ?? []) {
+    if (!item.rule.snap) continue
+    const display = resolveReferenceDisplay(view?.view.props?.references?.[item.ref.sourceId], 'drawing', 'architecture')
+    if (!display.visible || display.categories[item.ifcClass]?.visible === false) continue
+    const wall = indexedWall(item, backgrounds)
+    if (wall) walls.push(wall)
+  }
+  const hit = snapToLinkedWallFace(raw, walls, { maxDistanceMm: WALL_FACE_SNAP_MM })
+  if (hit && (!native || hit.distanceMm < native.distanceMm)) {
+    return { position: hit.pointOnFace, rotationDeg: hit.rotationDeg, host: hit.host, label: 'linked IFC wall face' }
+  }
+  if (!native) return null
+  return { position: native.position, rotationDeg: native.rotationDeg, label: 'wall face',
+    host: { kind: 'wall_face' as const, elementId: native.wallId, stationMm: native.stationMm, side: native.side } }
 }
 
 /** A linked model's end or corner within the point reach, else the nearest face or centre line within the line-up reach. */
@@ -338,6 +370,7 @@ export function drawingPlacementTarget(
     readonly ignorePlanes?: boolean
     /** Snap flush onto a nearby wall's finish face (with `wall_face` host + outward room rotation). */
     readonly wallSnap?: boolean
+    readonly backgrounds?: readonly SheetReference[]
     /** A linked model's snap candidates near a plan point on a level. */
     readonly linked?: (levelId: string, at: Vec2) => ReferenceSnapCandidates | null
     /** Active snap grid increment in mm (`0` = Free 1 mm; absent: default 6"). */
@@ -354,32 +387,13 @@ export function drawingPlacementTarget(
     const at = paperToModelPoint(vop, paper, { elevationMm: level.elevationMm + heightMm })
     if (!at) return { ok: false, reason: 'Point inside the view to place it.' }
     if (opts.wallSnap) {
-      const wallHit = nearestWallFace(model, level.id, { x: at.x, y: at.y }, { maxDistanceMm: WALL_FACE_SNAP_MM })
-      if (wallHit) {
-        return {
-          ok: true,
-          target: {
-            levelId: level.id,
-            position: wallHit.position,
-            offsetMm: Math.round(heightMm),
-            rotationDeg: wallHit.rotationDeg,
-            host: { kind: 'wall_face', elementId: wallHit.wallId, stationMm: wallHit.stationMm, side: wallHit.side },
-            where: `On ${level.name}, ${feetInches(heightMm)} up, flush on wall face (Shift: free placement)`,
-          },
-        }
-      }
-      const linkedWall = nearestLinkedWallFace({ x: at.x, y: at.y }, opts.linked?.(level.id, { x: at.x, y: at.y }), WALL_FACE_SNAP_MM)
-      if (linkedWall) {
-        return {
-          ok: true,
-          target: {
-            levelId: level.id,
-            position: linkedWall.position,
-            offsetMm: Math.round(heightMm),
-            rotationDeg: linkedWall.rotationDeg,
-            where: `On ${level.name}, ${feetInches(heightMm)} up, flush on ${linkedWall.label} (Shift: free placement)`,
-          },
-        }
+      const hit = nearestPlacementFace(model, level.id, at, opts.linked?.(level.id, at), vop, opts.backgrounds)
+      if (hit) {
+        return { ok: true, target: {
+          levelId: level.id, position: hit.position, offsetMm: Math.round(heightMm),
+          rotationDeg: hit.rotationDeg, host: hit.host,
+          where: `On ${level.name}, ${feetInches(heightMm)} up, flush on ${hit.label} (Shift: free placement)`,
+        } }
       }
     }
     // A mounting plane on this level under the pointer is where the part goes (Shift: the level instead).

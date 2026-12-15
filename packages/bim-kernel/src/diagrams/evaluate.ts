@@ -908,7 +908,18 @@ function layoutFor(elements: Elements, def: DiagramDefinition, graph: DiagramGra
   if (def.kind === "one_line") {
     const showLoads = hints.showLoads === true;
     const spec: OneLineSpec = { roots: roots.map((r) => toSpecNode(r, showLoads)), ...(hints.title ? { title: hints.title } : {}), ...(hints.notes?.length ? { notes: [...hints.notes] } : {}) };
-    return { layout: layoutOneLine(spec, { orientation: hints.orientation ?? "vertical" }), pieces: {}, serviceSections: true };
+    return {
+      layout: layoutOneLine(spec, {
+        orientation: hints.orientation ?? "vertical",
+        ...(hints.compact !== undefined ? { compact: hints.compact } : {}),
+        ...(hints.maxWidthMm !== undefined ? { maxWidthMm: hints.maxWidthMm } : {}),
+        ...(hints.sheetIndex !== undefined ? { sheetIndex: hints.sheetIndex } : {}),
+        ...(hints.sheetCount !== undefined ? { sheetCount: hints.sheetCount } : {}),
+        ...(hints.sheetNumbers !== undefined ? { sheetNumbers: hints.sheetNumbers } : {}),
+      }),
+      pieces: {},
+      serviceSections: true,
+    };
   }
   return { layout: layoutRiser(roots, riserLevels(elements)), pieces: {}, serviceSections: true };
 }

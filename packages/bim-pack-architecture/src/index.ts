@@ -7,7 +7,15 @@
 export { checkStairArrival, type StairArrivalResult } from "./stair-arrival";
 export { STAIR_ARRIVAL_RULE } from "./stair-arrival-rule";
 export { ARCHITECTURE_PACK, ARCHITECTURE_CONTRIBUTIONS } from "./pack";
-export { ARCHITECTURE_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
+export {
+  ARCHITECTURE_LINKED_PLAN_DISPLAY,
+  DEFAULT_DOOR_OPERATION_SYMBOL_MAP,
+  DEFAULT_LINKED_DOOR_SYMBOL_CONFIG,
+  createArchitectureDoorDisplayRow,
+  synthesizeLinkedDoorPlanSymbol,
+  type LinkedDoorPlanSymbolConfig,
+  type LinkedDoorSymbolKind,
+} from "./linked-plan-display";
 export { ARCHITECTURE_CLASSES } from "./classes";
 export { ARCHITECTURE_PARAMETER_SET, GLAZED_LEAF_KEY, DOOR_HANDINGS, DOOR_HANDING_KEY, DOOR_OPERATIONS, DOOR_SWING_DIRECTIONS, DOOR_SWING_KEY, RAILING_STYLES, ROOM_BOUNDING_KEY, SMOKE_BARRIER_KEY, WINDOW_PARTITIONING, WINDOW_PARTITIONING_KEY } from "./parameters";
 export { ARCHITECTURE_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, flipDoorOperation, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";

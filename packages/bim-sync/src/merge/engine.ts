@@ -4,6 +4,7 @@ import {
   approvalEvaluator,
   coveringResponsibilities,
   disciplineLabel,
+  elementsOfKind,
   mergeDependencies,
   mergeElementName,
   mergeParts,
@@ -175,7 +176,25 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
     resolveSettings(sides, base, mainHead, mainChanges, branchChanges),
   ]);
   const read = (rec: Record<string, BimElement | null>) => (id: ElementId) => rec[id] ?? null;
-  const merged = threeWayMerge(read(atBase), read(atMain), read(atBranch), onBranch, onMain, { branch: netConnectionChanges(branchChanges, base, branchHead), main: netConnectionChanges(mainChanges, base, mainHead) });
+  // Unchanged ids have the same value in both heads. Use the held branch
+  // kind index for those only, and Main's exact history for every touched id.
+  const docs: BimElement[] = [];
+  if (onBranch.some((id) => {
+    const el = atBranch[id];
+    return el?.kind === "view" || el?.kind === "viewport" || el?.kind === "drawing_item";
+  })) {
+    const changed = new Set(both);
+    for (const el of elementsOfKind(sides.branchHead.elements, "view", "viewport", "drawing_item")) {
+      if (!changed.has(el.id)) docs.push(el);
+    }
+    for (const id of both) {
+      const el = atMain[id];
+      if (el && (el.kind === "view" || el.kind === "viewport" || el.kind === "drawing_item")) docs.push(el);
+    }
+  }
+  const merged = threeWayMerge(read(atBase), read(atMain), read(atBranch), onBranch, onMain, {
+    branch: netConnectionChanges(branchChanges, base, branchHead), main: netConnectionChanges(mainChanges, base, mainHead),
+  }, docs);
   const branchSettings = sides.branchHead.settings;
   const settingsMerged = threeWayMergeSettings(baseSettings, mainSettings, branchSettings);
   const allConflicts = settingsMerged.conflict ? [...merged.conflicts, settingsMerged.conflict] : merged.conflicts;

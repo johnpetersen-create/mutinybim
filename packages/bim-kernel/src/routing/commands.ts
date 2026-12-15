@@ -1012,7 +1012,10 @@ function runTurnLimitIssue(fittings: readonly RunFitting[]): string | null {
     if (f.fittingType !== ELBOW) continue;
     total += f.angleDeg ?? 90;
     const own = f.family ? packFittingFamilyRow(f.family)?.runTurnLimit : undefined;
-    if (own && (!limit || own.maxDeg < limit.maxDeg)) limit = own;
+    const size = f.ports[0]?.size;
+    if (own && (!own.appliesTo || (size !== undefined && own.appliesTo(size)))) {
+      if (!limit || own.maxDeg < limit.maxDeg) limit = own;
+    }
   }
   if (!limit || total <= limit.maxDeg + 0.5) return null;
   return `This run turns ${Math.round(total * 10) / 10}° in all, more than ${limit.maxDeg}°: ${limit.reason}`;

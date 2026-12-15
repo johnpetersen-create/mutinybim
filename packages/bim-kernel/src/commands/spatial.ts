@@ -7,7 +7,7 @@ import { draftElements } from "../store";
 import { instanceValueIssues, partTypeIssues, type PartTypeDefinition } from "../parts";
 import { PARTS_POSITION_VALUES_FEATURE, clearanceOverrideIssues, clearanceOverrideSchema, clearanceZoneSchema, type ClearanceOverride } from "../part-model/clearance";
 import { peerReads } from "../elements/feature";
-import { MAX_CURB_MM, hostName, hostTopMm, partHostSchema, wallFaceFrame } from "../spatial";
+import { MAX_CURB_MM, hostName, hostTopMm, partHostSchema, linkedWallFrame, wallFaceFrame } from "../spatial";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { RunPropagator, carryConnectedRuns } from "../routing/propagate";
 import { partLabelOf } from "../routing/validate";
@@ -116,13 +116,13 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
     let position = part.position;
     let rotationDeg = part.rotationDeg;
     if (host && command.seat !== false) {
-      if (host.kind === "wall_face" && hostWall) {
-        const frame = wallFaceFrame(hostWall, host.stationMm, host.side, host.faceOffsetMm ?? 0);
+      if (host.kind === "linked_wall_face" || (host.kind === "wall_face" && hostWall)) {
+        const frame = host.kind === "linked_wall_face" ? linkedWallFrame(host) : wallFaceFrame(hostWall!, host.stationMm, host.side, host.faceOffsetMm);
         if (frame.rotationDeg !== part.rotationDeg && part.links && Object.keys(part.links).length > 0) {
           refuse(
             "anchored_would_move",
             `${part.mark || part.id} has runs connected to it; disconnect them before turning it onto a different wall orientation`,
-            [part.id, hostWall.id],
+            hostWall ? [part.id, hostWall.id] : [part.id],
           );
         }
         position = frame.position;

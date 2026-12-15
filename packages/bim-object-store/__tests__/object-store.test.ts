@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 // SPDX-License-Identifier: Apache-2.0
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import fs, { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -184,6 +184,34 @@ describe("disk store", () => {
     expect(await readdir(outside)).toEqual(["secret.txt"]);
     expect(valueOrThrow(await store.list("")).folders).toEqual(["alex", "sam"]);
     expect(valueOrThrow(await store.list("")).objects).toEqual([]);
+  });
+
+  it("can distinguish a missing key from a malformed path before a fallback read", async () => {
+    const regular = diskObjectStore(dir);
+    const strict = diskObjectStore(dir, { rejectNonFileReads: true });
+    await mkdir(path.join(dir, "folder"));
+    await writeFile(path.join(dir, "file"), "bytes");
+    for (const operation of ["head", "get", "getBytes"] as const) {
+      expect(await strict[operation]("missing/child")).toEqual(ok(null));
+      for (const key of ["folder", "file/child"]) {
+        expect(await regular[operation](key)).toEqual(ok(null));
+        expect(await strict[operation](key)).toMatchObject({ ok: false, error: { _tag: "ObjectStoreUnavailable", key } });
+      }
+    }
+  });
+
+  it("stops strict reads at a regular file before looking up its child", async () => {
+    const store = diskObjectStore(dir, { rejectNonFileReads: true });
+    await writeFile(path.join(dir, "file"), "bytes");
+    // A child lookup can return ENOENT on Windows, indistinguishable from a missing PDF.
+    const stat = jest.spyOn(fs, "lstat");
+    const open = jest.spyOn(fs, "open");
+    for (const operation of ["head", "get", "getBytes"] as const) {
+      expect(await store[operation]("file/child")).toMatchObject({ ok: false, error: { _tag: "ObjectStoreUnavailable" } });
+    }
+    const child = path.join(dir, "file", "child");
+    expect(stat.mock.calls.map(([file]) => file)).not.toContain(child);
+    expect(open.mock.calls.map(([file]) => file)).not.toContain(child);
   });
 
   it("works when its own folder is reached through a symbolic link", async () => {

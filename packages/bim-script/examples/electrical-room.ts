@@ -45,6 +45,10 @@ export default defineScript({
     ctx.editSteps(circuits.command);
 
     // The panel's loads with the code's demand factors, and its schedule on a sheet printed by the same rules.
+    // Two numbers come back for the same loads. `connectedVa` is the panel's total connected load, the plain
+    // sum of what is on it. `demand.demandVa` is what the selected rules (`loads.rules.id`, the NEC 220 demand
+    // factors for the edition asked for) make of those same loads. Both are VA, and the demand figure is not a
+    // second circuit or an extra load to add on top: it is the connected load after the factors.
     const loads = ctx.read<{ connectedVa: number; demand: { demandVa: number }; rules: { id: string } }>("electrical.loads", { panel: "LP-1", nec_edition: NEC });
     const schedule = documents.formSchedule(ctx, { kind: "panel", name: "Panel LP-1 schedule", element: panel.id, rules: loads.rules.id });
     const sheet = documents.sheet(ctx, { number: "E-601", name: "Panel schedules" });

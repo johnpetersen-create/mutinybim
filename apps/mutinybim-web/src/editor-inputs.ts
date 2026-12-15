@@ -6,5 +6,7 @@ export const hostedEditorInputs = {
   cssSources: [
     fileURLToPath(new URL("../client/ApprovalNotices.tsx", import.meta.url)),
     fileURLToPath(new URL("../client/Reviews.tsx", import.meta.url)),
+    fileURLToPath(new URL("../client/SharedSheet.tsx", import.meta.url)),
+    fileURLToPath(new URL("../client/PublishReview.tsx", import.meta.url)),
   ],
 };

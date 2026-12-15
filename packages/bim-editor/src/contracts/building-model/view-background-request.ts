@@ -112,12 +112,19 @@ function backgroundCutOf(view: ViewElement, levels: readonly Level[]): ViewBackg
     const isRcp = view.viewType === "ceiling_plan";
     const defaultCutMm = isRcp ? 2743.2 : DEFAULT_CUT_HEIGHT_MM;
     const topAboveLevelMm = planBackgroundTopAboveLevelMm(view, levels);
+    const rawLowest = props.viewBottomMm !== undefined ? props.viewBottomMm - (props.viewDepthMm ?? 0) : undefined;
+    // On a ceiling plan with floor underlay enabled, below-cut floor items (doors, swings, casework) reach
+    // down to the floor datum (-10 mm) even when viewBottomMm sits above the floor (e.g. 7.5 ft).
+    const lowestAboveLevelMm =
+      isRcp && props.showFloorUnderlay && rawLowest !== undefined && rawLowest > -10
+        ? undefined
+        : rawLowest;
     return {
       kind: "plan",
       level: props.level,
       ...(props.levelElevationMm !== undefined ? { levelElevationMm: props.levelElevationMm } : {}),
       cutHeightMm: props.cutHeightMm ?? defaultCutMm,
-      ...(props.viewBottomMm !== undefined ? { lowestAboveLevelMm: props.viewBottomMm - (props.viewDepthMm ?? 0) } : {}),
+      ...(lowestAboveLevelMm !== undefined ? { lowestAboveLevelMm } : {}),
       ...(topAboveLevelMm !== undefined ? { topAboveLevelMm } : {}),
       ...(isRcp ? { lookingUp: true } : {}),
       ...(isRcp && props.showFloorUnderlay ? { underlayBelow: true } : {}),

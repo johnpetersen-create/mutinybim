@@ -15,7 +15,21 @@
  */
 import { createHash } from "node:crypto";
 import * as WebIFC from "web-ifc";
-import { linkedPlanPlacement, type LinkedPlanDisplay, type LinkedPlanRange, type ReferenceDiscipline, type ReferenceLabel, type ReferenceLayer, type ReferencePlan } from "@permitzip/bim-kernel";
+import {
+  convexHullCcw,
+  linkedPlanPlacement,
+  type LinkedPlanDisplay,
+  type LinkedPlanLocalBoundsMm,
+  type LinkedPlanRange,
+  type LinkedPlanRule,
+  type LinkedPlanSymbolInput,
+  type LinkedSurfaceElement,
+  type LinkedSurfaceSource,
+  type ReferenceDiscipline,
+  type ReferenceLabel,
+  type ReferenceLayer,
+  type ReferencePlan,
+} from "@permitzip/bim-kernel";
 import {
   apply,
   arcThrough,
@@ -120,6 +134,8 @@ export interface PlanCutStats {
 }
 
 export interface PlanCutResult {
+  /** Same exterior segments as the drawing, ready for the script host's linkedSurfaces provider. */
+  readonly wallSource: LinkedSurfaceSource;
   readonly plan: ReferencePlan;
   readonly stats: PlanCutStats;
   readonly frame: IfcModelFrame;
@@ -631,8 +647,91 @@ function footprintSegments(ctx: SymbolContext, elementId: number, footprintOnly 
   };
   const primary = collectForIds(new Set(["footprint"]));
   if (footprintOnly || (primary.found && primary.segments.length > 0)) return primary;
-  const secondary = collectForIds(new Set(["plan", "annotation"]));
+  const secondary = collectForIds(new Set(["plan", "annotation", "symbol"]));
   return secondary.found && secondary.segments.length > 0 ? secondary : primary;
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic 2D symbol metadata extraction (for pack-contributed `synthesizeSymbol`).
+
+function enumToken(value: unknown): string | undefined {
+  const raw = typeof value === "string" ? value.trim() : stringOf(value);
+  if (!raw) return undefined;
+  const cleaned = raw.replace(/^\.+|\.+$/g, "").trim().toUpperCase();
+  return cleaned.length > 0 && cleaned !== "NOTDEFINED" ? cleaned : undefined;
+}
+
+function buildTypeByElement(api: IfcApi, modelId: number): Map<number, number> {
+  const map = new Map<number, number>();
+  const relIds = api.GetLineIDsWithType(modelId, WebIFC.IFCRELDEFINESBYTYPE);
+  for (let i = 0; i < relIds.size(); i++) {
+    const rel = line(api, modelId, relIds.get(i));
+    const typeId = refOf(field(rel, "RelatingType"));
+    if (typeId === undefined) continue;
+    for (const obj of listOf(field(rel, "RelatedObjects"))) {
+      const objId = refOf(obj);
+      if (objId !== undefined && !map.has(objId)) map.set(objId, typeId);
+    }
+  }
+  return map;
+}
+
+function readEnumWithUserDefined(entityLine: unknown, attr: string, userAttr: string, fallbackAttr?: string): string | undefined {
+  const token = enumToken(field(entityLine, attr));
+  if (!token) return undefined;
+  if (token === "USERDEFINED") {
+    const custom = stringOf(field(entityLine, userAttr)) ?? (fallbackAttr ? stringOf(field(entityLine, fallbackAttr)) : undefined);
+    return custom ? custom.toUpperCase() : token;
+  }
+  return token;
+}
+
+function resolveOperationType(elLine: unknown, typeLine: unknown): string | undefined {
+  return (
+    readEnumWithUserDefined(elLine, "OperationType", "UserDefinedOperationType", "ObjectType") ??
+    readEnumWithUserDefined(elLine, "PartitioningType", "UserDefinedPartitioningType", "ObjectType") ??
+    (typeLine !== undefined ? readEnumWithUserDefined(typeLine, "OperationType", "UserDefinedOperationType", "ElementType") : undefined) ??
+    (typeLine !== undefined ? readEnumWithUserDefined(typeLine, "PartitioningType", "UserDefinedPartitioningType", "ElementType") : undefined)
+  );
+}
+
+function resolvePredefinedType(elLine: unknown, typeLine: unknown): string | undefined {
+  return (
+    enumToken(field(elLine, "PredefinedType")) ??
+    (typeLine !== undefined ? enumToken(field(typeLine, "PredefinedType")) : undefined)
+  );
+}
+
+function localBoundsFromTris(
+  tris: readonly Tri[],
+  hostMmToLocalMm: Mat4,
+  fallbackWidthMm: number,
+  fallbackHeightMm: number,
+): LinkedPlanLocalBoundsMm {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  const visit = (p: Vec3) => {
+    const q = apply(hostMmToLocalMm, p[0], p[1], p[2]);
+    if (q[0] < minX) minX = q[0];
+    if (q[0] > maxX) maxX = q[0];
+    if (q[1] < minY) minY = q[1];
+    if (q[1] > maxY) maxY = q[1];
+    if (q[2] < minZ) minZ = q[2];
+    if (q[2] > maxZ) maxZ = q[2];
+  };
+  for (const t of tris) {
+    visit(t.a);
+    visit(t.b);
+    visit(t.c);
+  }
+  if (!Number.isFinite(minX)) {
+    return { minX: 0, maxX: fallbackWidthMm, minY: 0, maxY: 0, minZ: 0, maxZ: fallbackHeightMm };
+  }
+  return { minX, maxX, minY, maxY, minZ, maxZ };
 }
 
 // ---------------------------------------------------------------------------
@@ -677,13 +776,14 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
   // Host plan millimetres from web-ifc mesh world, and from raw object frames.
   const meshToHostMm = multiply(scaleMat(1000), multiply(opts.ifcToHostMetres, frame.meshToIfcMetres));
   const rawToHostMm = multiply(scaleMat(1000), multiply(opts.ifcToHostMetres, scaleMat(frame.lengthUnitMetres)));
+  const unitMm = frame.lengthUnitMetres * 1000;
   const levelZ = apply(multiply(scaleMat(1000), opts.ifcToHostMetres), 0, 0, level.elevationMetres)[2];
   const cutZ = levelZ + opts.cutAboveLevelMm;
 
   const layers = new Map<string, { kind: "cut" | "projection"; category: string; segments: number[] }>();
-  const push = (kind: "cut" | "projection", category: string, segs: readonly number[]) => {
+  const push = (kind: "cut" | "projection", category: string, segs: readonly number[], underlay = false) => {
     if (!segs.length) return;
-    const key = `${kind}:${category}`;
+    const key = underlay ? `underlay:${category}` : `${kind}:${category}`;
     const layer = layers.get(key) ?? { kind, category, segments: [] };
     for (const v of segs) layer.segments.push(v);
     layers.set(key, layer);
@@ -697,7 +797,7 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
   let notShownThere = 0;
   let otherCategory = 0;
   let small = 0;
-  const deferred = new Map<number, { category: string; tris: Tri[]; minZ: number; maxZ: number }>();
+  const deferred = new Map<number, { category: string; rule: LinkedPlanRule; tris: Tri[]; minZ: number; maxZ: number; underlay: boolean }>();
   /** Body-drawn elements whose active rule requests a secondary FootPrint overlay (e.g. ceiling grid lines). */
   const footprintOverlays = new Map<number, string>();
   // Looking up, nearer is lower: the hidden-line engine looks down, so a ceiling plan draws outlines as they are.
@@ -712,7 +812,7 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
     lowMm: lowestZ,
     highMm: opts.topAboveLevelMm === undefined ? Infinity : levelZ + opts.topAboveLevelMm,
     lookingUp: opts.lookingUp === true,
-    ...(opts.underlayBelow ? { underlayBelow: true } : {}),
+    ...(opts.underlayBelow ? { underlayBelow: true, underlayLowMm: levelZ - 10 } : {}),
     detail: opts.detail ?? "medium",
   };
 
@@ -726,7 +826,9 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
     }
   };
 
-  const drawFromMesh = (id: number, category: string, tris: readonly Tri[], minZ: number, maxZ: number): void => {
+  const wallCuts: Record<string, number[]> = Object.create(null);
+  const cutWalls: LinkedSurfaceElement[] = [];
+  const drawFromMesh = (id: number, category: string, tris: readonly Tri[], minZ: number, maxZ: number, underlay = false): void => {
     if (minZ < cutZ && maxZ > cutZ) {
       const parts: number[][] = [];
       for (const t of tris) {
@@ -736,6 +838,31 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
         part.push(...s);
       }
       const { outline, shared } = splitSharedBoundaries(parts.filter((p) => p.length > 0), 1);
+      if (/^IFC(WALL(STANDARDCASE|ELEMENTEDCASE)?|CURTAINWALL)$/.test(category)) {
+        const record = line(api, modelId, id);
+        const globalId = stringOf(field(record, "GlobalId"));
+        if (globalId && outline.length) {
+          const segments = mergeCollinear(outline, 1).map(n => Math.round(n * 10) / 10);
+          wallCuts[globalId] = segments;
+          let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity;
+          // The full mesh retains the wall above end openings. A cut alone
+          // would move the station origin to the first jamb on every refresh.
+          const vertices = new Set<Vec3>();
+          for (const t of tris) vertices.add(t.a).add(t.b).add(t.c);
+          const hull = convexHullCcw(Array.from(vertices, ([x, y]) => ({ x, y })));
+          for (const { x, y } of hull) {
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+            bottom = Math.min(bottom, y);
+            top = Math.max(top, y);
+          }
+          if (segments.length) cutWalls.push({
+            globalId, name: stringOf(field(record, "Name")) ?? category, ifcClass: category, kind: "wall",
+            box: [left, bottom, minZ, right, top, maxZ], hull: hull.flatMap(p => [p.x, p.y]),
+            wallCuts: [{ zMm: cutZ, segments }],
+          });
+        }
+      }
       push("cut", category, outline);
       push("cut", `${category}${LAYER_JOINT}`, shared);
       cut += 1;
@@ -744,7 +871,7 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
       for (const [a, b] of facingOutline3d(tris.map((t) => [t.a, t.b, t.c] as const), 0.5)) hidden.addEdge({ owner: id, a, b, ignoreOwn: false });
       beyond += 1;
     } else {
-      push("projection", category, upFacingOutline(tris.map((t) => [t.a, t.b, t.c] as const), 0.5));
+      push("projection", category, upFacingOutline(tris.map((t) => [t.a, t.b, t.c] as const), 0.5), underlay);
       beyond += 1;
     }
   };
@@ -805,12 +932,13 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
     }
     // What everything stands on (slabs) doesn't occlude: it would hide door swings drawn at the floor.
     if (rule.occludes) addOccluders(mesh.expressID, tris);
+    const isUnderlay = range.lookingUp && range.underlayBelow === true && placement === "below";
     if (rule.drawAs === "symbol") {
-      deferred.set(mesh.expressID, { category, tris, minZ, maxZ });
+      deferred.set(mesh.expressID, { category, rule, tris, minZ, maxZ, underlay: isUnderlay });
       return;
     }
     if (rule.footprintOverlay) footprintOverlays.set(mesh.expressID, category);
-    drawFromMesh(mesh.expressID, category, tris, minZ, maxZ);
+    drawFromMesh(mesh.expressID, category, tris, minZ, maxZ, isUnderlay);
   });
   const tStream = performance.now();
 
@@ -824,28 +952,80 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
   };
   let symbols = 0;
   let symbolFallbacks = 0;
+  let typeByElement: Map<number, number> | null = null;
   for (const [id, d] of deferred) {
     const { segments, found } = footprintSegments(ctx, id);
-    if (!found || !segments.length) {
-      symbolFallbacks += 1;
-      drawFromMesh(id, d.category, d.tris, d.minZ, d.maxZ);
+    const elLine = line(api, modelId, id);
+    const placement = refOf(field(elLine, "ObjectPlacement"));
+    const world: Mat4 = placement === undefined ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] : mat4(api.GetWorldTransformMatrix(modelId, placement));
+    const m = multiply(rawToHostMm, world);
+
+    if (found && segments.length > 0) {
+      // A symbol is flat: it sits at the height of the element's main top (a chair's seat), so a table top above it covers it.
+      const depth = symbolDepth(d.tris.map((t) => [t.a, t.b, t.c] as const)) ?? d.maxZ;
+      const host: number[] = [];
+      for (let i = 0; i + 3 < segments.length; i += 4) {
+        const a = apply(m, segments[i] ?? 0, segments[i + 1] ?? 0, 0);
+        const b = apply(m, segments[i + 2] ?? 0, segments[i + 3] ?? 0, 0);
+        if (useHidden) hidden.addEdge({ owner: id, a: [a[0], a[1], depth], b: [b[0], b[1], depth], ignoreOwn: true });
+        else host.push(a[0], a[1], b[0], b[1]);
+      }
+      if (useHidden) heldCategory.set(id, d.category);
+      else push("projection", d.category, host, d.underlay);
+      symbols += 1;
       continue;
     }
-    const placement = refOf(field(line(api, modelId, id), "ObjectPlacement"));
-    const world = placement === undefined ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] : mat4(api.GetWorldTransformMatrix(modelId, placement));
-    const m = multiply(rawToHostMm, world);
-    // A symbol is flat: it sits at the height of the element's main top (a chair's seat), so a table top above it covers it.
-    const depth = symbolDepth(d.tris.map((t) => [t.a, t.b, t.c] as const)) ?? d.maxZ;
-    const host: number[] = [];
-    for (let i = 0; i + 3 < segments.length; i += 4) {
-      const a = apply(m, segments[i] ?? 0, segments[i + 1] ?? 0, 0);
-      const b = apply(m, segments[i + 2] ?? 0, segments[i + 3] ?? 0, 0);
-      if (useHidden) hidden.addEdge({ owner: id, a: [a[0], a[1], depth], b: [b[0], b[1], depth], ignoreOwn: true });
-      else host.push(a[0], a[1], b[0], b[1]);
+
+    if (d.rule.synthesizeSymbol) {
+      const localMmToHostMm = multiply(m, scaleMat(1 / unitMm));
+      let hostMmToLocalMm: Mat4 | null = null;
+      try {
+        hostMmToLocalMm = invertAffine(localMmToHostMm);
+      } catch {
+        hostMmToLocalMm = null;
+      }
+      if (hostMmToLocalMm) {
+        typeByElement ??= buildTypeByElement(api, modelId);
+        const typeId = typeByElement.get(id);
+        const typeLine = typeId !== undefined ? line(api, modelId, typeId) : undefined;
+        const widthAttr = numberOf(field(elLine, "OverallWidth"));
+        const heightAttr = numberOf(field(elLine, "OverallHeight"));
+        const attrWidthMm = widthAttr !== undefined && widthAttr > 0 ? widthAttr * unitMm : 0;
+        const attrHeightMm = heightAttr !== undefined && heightAttr > 0 ? heightAttr * unitMm : 0;
+        const localBoundsMm = localBoundsFromTris(d.tris, hostMmToLocalMm, attrWidthMm, attrHeightMm);
+        const operationType = resolveOperationType(elLine, typeLine);
+        const predefinedType = resolvePredefinedType(elLine, typeLine);
+        const symbolInput: LinkedPlanSymbolInput = {
+          ifcEntity: d.category,
+          ...(operationType !== undefined ? { operationType } : {}),
+          ...(predefinedType !== undefined ? { predefinedType } : {}),
+          widthMm: attrWidthMm > 0 ? attrWidthMm : Math.max(0, localBoundsMm.maxX - localBoundsMm.minX),
+          depthMm: Math.max(0, localBoundsMm.maxY - localBoundsMm.minY),
+          heightMm: attrHeightMm > 0 ? attrHeightMm : Math.max(0, localBoundsMm.maxZ - localBoundsMm.minZ),
+          localBoundsMm,
+          chordErrorMm: opts.chordErrorMm ?? 5,
+          ...(d.rule.symbolConfig !== undefined ? { config: d.rule.symbolConfig } : {}),
+        };
+        const synthesized = d.rule.synthesizeSymbol(symbolInput);
+        if (synthesized && synthesized.length >= 4) {
+          const depth = symbolDepth(d.tris.map((t) => [t.a, t.b, t.c] as const)) ?? d.maxZ;
+          const host: number[] = [];
+          for (let i = 0; i + 3 < synthesized.length; i += 4) {
+            const a = apply(localMmToHostMm, synthesized[i] ?? 0, synthesized[i + 1] ?? 0, 0);
+            const b = apply(localMmToHostMm, synthesized[i + 2] ?? 0, synthesized[i + 3] ?? 0, 0);
+            if (useHidden) hidden.addEdge({ owner: id, a: [a[0], a[1], depth], b: [b[0], b[1], depth], ignoreOwn: true });
+            else host.push(a[0], a[1], b[0], b[1]);
+          }
+          if (useHidden) heldCategory.set(id, d.category);
+          else push("projection", d.category, host, d.underlay);
+          symbols += 1;
+          continue;
+        }
+      }
     }
-    if (useHidden) heldCategory.set(id, d.category);
-    else push("projection", d.category, host);
-    symbols += 1;
+
+    symbolFallbacks += 1;
+    drawFromMesh(id, d.category, d.tris, d.minZ, d.maxZ, d.underlay);
   }
   for (const [id, category] of footprintOverlays) {
     const { segments, found } = footprintSegments(ctx, id, true);
@@ -905,12 +1085,14 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
     source: { file: opts.file, sha256: createHash("sha256").update(opts.bytes).digest("hex") },
     level: { name: level.name, elevationMm: Math.round(levelZ * 10) / 10 },
     cutHeightMm: opts.cutAboveLevelMm,
+    ...(Object.keys(wallCuts).length ? { wallCuts } : {}),
     bounds: { min: { x: minX, y: minY }, max: { x: maxX, y: maxY } },
     layers: out,
     labels: [],
   };
   const r = (n: number) => Math.round(n);
   return {
+    wallSource: { modelId: opts.id, label: opts.file, elements: cutWalls },
     plan,
     frame,
     level,

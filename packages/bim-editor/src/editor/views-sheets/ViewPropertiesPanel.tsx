@@ -182,7 +182,8 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
   const disabledHint = canEdit ? undefined : blockedReason
   const lockHint = (group: ViewTemplateLockKey) =>
     locked.has(group) && boundTemplate ? `Controlled by view template "${boundTemplate.name}". Edit template or detach to change here.` : disabledHint
-  const send = (patch: ViewPropsPatch, label: string): string | null => submit({ type: 'set_view_properties', viewId: view.id, props: patch }, label)
+  const send = (patch: ViewPropsPatch, label: string): string | null =>
+    submit({ type: 'set_view_properties', viewId: view.id, props: patch, ...(view.viewType === 'schedule' ? { keepViewportCenter: true } : {}) }, label)
   const set = (patch: ViewPropsPatch, label: string) => setError(send(patch, label))
   const applyTemplate = (templateId: string | null) =>
     set({ viewTemplateId: templateId }, templateId === null ? 'detach view template' : 'apply view template')

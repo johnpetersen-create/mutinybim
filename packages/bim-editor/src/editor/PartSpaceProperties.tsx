@@ -6,6 +6,8 @@ import {
   CLEARANCE_FACES,
   CLEARANCE_PURPOSE_LABELS,
   hostState,
+  linkedReferenceItem,
+  resolveLinkedWallHost,
   localBounds,
   partClearances,
   resolveGeometry,
@@ -16,6 +18,7 @@ import {
   type Command,
   type ModelState,
   type PartInstance,
+  type SheetReference,
   type PartTypeDefinition,
 } from '@permitzip/bim-kernel'
 import { Badge } from '../ui/badge'
@@ -26,7 +29,8 @@ import { Input } from '../ui/input'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../ui/item'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
-import { MM_PER_FT, MM_PER_IN, feetInches } from './placement'
+import { useLinkedReferenceState } from './linked-reference/use-linked-reference'
+import { indexedWall, MM_PER_FT, MM_PER_IN, feetInches } from './placement'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { NEC_EDITIONS, useNecRulesFrom } from './electrical/use-nec-rules'
 
@@ -40,6 +44,7 @@ import { NEC_EDITIONS, useNecRulesFrom } from './electrical/use-nec-rules'
 
 interface Props {
   projectId: string
+  backgrounds?: readonly SheetReference[]
   model: ModelState
   part: PartInstance
   type: PartTypeDefinition | null
@@ -53,7 +58,14 @@ const NO_EDIT = "Live editing isn't connected, so changes can't be saved"
 
 const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places
 
-export function PartSpaceProperties({ projectId, model, part, type, canEdit, onCommand }: Props) {
+export function PartSpaceProperties({ projectId, backgrounds, model, part, type, canEdit, onCommand }: Props) {
+  const linked = useLinkedReferenceState()
+  const wallHost = part.host?.kind === 'linked_wall_face' ? part.host : null
+  const item = wallHost && linked.status === 'ready'
+    ? linkedReferenceItem(linked.index, { sourceId: wallHost.linkedModelId, globalId: wallHost.globalId })
+    : null
+  const wall = item && indexedWall(item, backgrounds)
+  const updated = wall && wallHost ? resolveLinkedWallHost(wallHost, [wall]) : null
   const host = hostState(model, part)
   const zones = partClearances(model, part)
   const decks = slabsUnder(model, part.position)
@@ -70,17 +82,21 @@ export function PartSpaceProperties({ projectId, model, part, type, canEdit, onC
     return n === 0 ? null : round(n * MM_PER_IN, 1)
   }
   const sitOn = () => {
+    if (wallHost) {
+      if (updated) send({ type: 'set_part_host', ids: [part.id], host: updated })
+      return
+    }
     const c = curbMm()
     if (c === undefined) return
     if (part.host && host.status !== 'missing') send({ type: 'set_part_host', ids: [part.id], host: part.host, curbMm: c })
     else if (deck) send({ type: 'set_part_host', ids: [part.id], host: { kind: 'slab', elementId: deck }, curbMm: c })
   }
-  const sitDisabled = !canEdit ? NO_EDIT : !part.host && !deck ? 'None of our slabs is under it; place it again by pointing at the roof or floor in 3D' : null
+  const sitDisabled = !canEdit ? NO_EDIT : wallHost && !updated ? (wall ? 'No finish face remains at this station. Choose a new mounting point.' : 'The linked wall is unavailable') : !part.host && !deck ? 'None of our slabs is under it; place it again by pointing at the roof or floor in 3D' : null
 
   return (
     <div className="flex flex-col gap-3" data-testid="part-space-properties">
       <FieldSet>
-        <FieldLegend variant="label">Stands on</FieldLegend>
+        <FieldLegend variant="label">{wallHost ? 'Mounted on' : 'Stands on'}</FieldLegend>
         <div className="flex items-start justify-between gap-2">
           <span className="text-xs" data-testid="part-host-label">
             {host.label}
@@ -108,20 +124,20 @@ export function PartSpaceProperties({ projectId, model, part, type, canEdit, onC
             </Select>
           </Field>
         )}
-        <Field>
+        {!wallHost && <Field>
           <FieldLabel htmlFor="bm-part-curb">Curb or rail (in)</FieldLabel>
           <Input id="bm-part-curb" inputMode="decimal" value={curbIn} onChange={(e) => setCurbIn(e.target.value)} disabled={!canEdit} />
-        </Field>
+        </Field>}
         <div className="flex gap-2">
           <Tooltip>
             <TooltipTrigger asChild>
               <span className="flex-1">
                 <Button type="button" size="sm" className="w-full" onClick={sitOn} disabled={sitDisabled !== null} data-testid="part-host-seat">
-                  Sit on it
+                  {wallHost ? 'Refresh wall face' : 'Sit on it'}
                 </Button>
               </span>
             </TooltipTrigger>
-            <TooltipContent>{sitDisabled ?? 'Moves the part onto its host plus the curb'}</TooltipContent>
+            <TooltipContent>{sitDisabled ?? (wallHost ? 'Reapply this station on the current IFC wall' : 'Moves the part onto its host plus the curb')}</TooltipContent>
           </Tooltip>
           <Button type="button" size="sm" variant="outline" onClick={() => send({ type: 'set_part_host', ids: [part.id], host: null, curbMm: null })} disabled={!canEdit || !part.host}>
             Remove host

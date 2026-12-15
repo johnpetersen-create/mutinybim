@@ -15,7 +15,7 @@ import type { EditorHostCapabilities, EditorReferencesPort } from '@permitzip/bi
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import type { RevitElementParameters, RevitParametersResponse, UnplacedElementsResponse, UnplacedElementView } from '../contracts/building-model/revit-parameters-contract'
 import { AWAITING_WRITE_ACCESS, MODEL_VIEW_ONLY, connectionProblem, editsPausedMessage, operatorMessage, problemForDenied, type ConnectionProblem } from './operator-messages'
-import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches,  nearestLinkedWallFace,
+import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches, dragWallFace, nearestPlacementFace,
   newElementId, partLabel, snapHint, snapPoint, snapTargets, type SnapTarget } from './placement'
 import { getAngleSnap, getSnapGridMm, snapDragHint, snapToIncrement, type AngleSnapMode } from './snap-grid'
 import { linkedSnapNear } from './linked-reference/linked-reference-store'
@@ -582,7 +582,7 @@ export class ModelSession {
   /** Idempotency keys submitted by this session so own edits settle onto the undo stack even across socket reconnects. */
   private readonly sentKeys = new Set<string>()
   private placement: PlacementSpec | null = null
-  private moving: { readonly ids: readonly string[]; readonly levelId: string; readonly from: Vec2; readonly elevationMm: number; delta: Vec2 | null } | null = null
+  private moving: { readonly ids: readonly string[]; readonly levelId: string; readonly from: Vec2; readonly elevationMm: number; host?: PartHost; delta: Vec2 | null } | null = null
   private targets: { readonly view: ModelState; readonly levelId: string; readonly exclude: string; readonly list: SnapTarget[] } | null = null
   /** Last point the pointer hit on a linked model, with the pointer position it was asked for. */
   private referenceHit: { readonly x: number; readonly y: number; readonly point: Vec2 } | null = null
@@ -626,6 +626,7 @@ export class ModelSession {
     /** An open end dragged onto another run's side: that run (release taps into it). */
     connectTo: string | null
     readonly label: string
+    faceHost?: PartHost
     /** A run, branch or other group widened with Tab (or selected): it moves rigidly with `move_elements`. */
     readonly group: { readonly ids: readonly string[]; readonly word: string } | null
   } | null = null
@@ -2398,7 +2399,11 @@ export class ModelSession {
       this.clearRoutePreview()
       return `Dragging ${groupWords(group)}. Release to save, Esc to cancel.`
     }
-    const move = moveCommandFor(view, group.ids, { x: snapped.x, y: snapped.y }, snapped.z)
+    const face = snapped.z === 0 && !freeOverride ? dragWallFace(view, group.ids, raw) : null
+    d.faceHost = face?.host
+    const move: Command | string = face
+      ? { type: 'set_part_host', ids: [...group.ids], host: face.host }
+      : moveCommandFor(view, group.ids, { x: snapped.x, y: snapped.y }, snapped.z)
     if (typeof move === 'string') {
       d.delta = null
       this.clearRoutePreview()
@@ -2447,6 +2452,7 @@ export class ModelSession {
     if (!d.delta) return null
     const paused = this.refusePaused()
     if (paused) return paused
+    if (d.group && d.faceHost) return this.submit({ type: 'set_part_host', ids: [...d.group.ids], host: d.faceHost })
     if (d.group) return this.moveGroupBy(d.group.ids, { x: d.delta.x, y: d.delta.y }, d.delta.z)
     const commitGrip = d.effectiveGrip !== undefined ? d.effectiveGrip : d.grip
     if (d.connectTo && commitGrip) {
@@ -2913,7 +2919,7 @@ export class ModelSession {
 
   /** A linked model's wall ends, corners and faces round a plan point on a level (Place and Route snap to them); null with none loaded. */
   private linkedNear(levelId: string, at: Vec2): ReferenceSnapCandidates | null {
-    return linkedSnapNear(this.view, levelId, at, Math.max(POINT_SNAP_MM, ALIGN_SNAP_MM))
+    return linkedSnapNear(this.view, levelId, at, Math.max(POINT_SNAP_MM, ALIGN_SNAP_MM, WALL_FACE_SNAP_MM))
   }
 
   private levelElevation(levelId: string): number | null {
@@ -2969,18 +2975,12 @@ export class ModelSession {
     const linkedCandidates = this.linkedNear(target.levelId, target.raw)
     const wallHit =
       !this.shiftHeld && !target.planeId && this.view && kernel.isWallFaceMountable(spec.definition)
-        ? kernel.nearestWallFace(this.view, target.levelId, target.raw, { maxDistanceMm: WALL_FACE_SNAP_MM })
-        : null
-    const linkedWallHit =
-      !wallHit && !this.shiftHeld && !target.planeId && kernel.isWallFaceMountable(spec.definition)
-        ? nearestLinkedWallFace(target.raw, linkedCandidates, WALL_FACE_SNAP_MM)
+        ? nearestPlacementFace(this.view, target.levelId, target.raw, linkedCandidates)
         : null
     const snapped = wallHit
-      ? { point: wallHit.position, kind: 'reference' as const, label: 'wall finish face' }
-      : linkedWallHit
-        ? { point: linkedWallHit.position, kind: 'linked' as const, label: linkedWallHit.label }
-        : snapPoint(target.raw, this.snapTargetsFor(target.levelId, []), target.reference, this.workFrame ?? undefined, linkedCandidates, this.effectiveSnapMm())
-    const placementRot = wallHit ? wallHit.rotationDeg : linkedWallHit ? linkedWallHit.rotationDeg : spec.rotationDeg
+      ? { point: wallHit.position, kind: 'reference' as const, label: wallHit.label }
+      : snapPoint(target.raw, this.snapTargetsFor(target.levelId, []), target.reference, this.workFrame ?? undefined, linkedCandidates, this.effectiveSnapMm())
+    const placementRot = wallHit?.rotationDeg ?? spec.rotationDeg
     const type: PartTypeElement = { id: kernel.asElementId(spec.typeId), kind: 'part_type', version: 0, authoredRev: {}, definition: spec.definition }
     const part: PartInstance = {
       id: kernel.asElementId('placement-preview'),
@@ -2994,11 +2994,11 @@ export class ModelSession {
       rotationDeg: placementRot,
       mark: '',
       values: {},
-      ...(wallHit ? { host: { kind: 'wall_face' as const, elementId: wallHit.wallId, stationMm: wallHit.stationMm, side: wallHit.side } } : {}),
+      ...(wallHit ? { host: wallHit.host } : {}),
     }
     this.ghostFor(part, type, this.levelElevation(target.levelId) ?? elevation)
     const hosted = wallHit
-      ? { host: { kind: 'wall_face' as const, elementId: wallHit.wallId, stationMm: wallHit.stationMm, side: wallHit.side }, curbMm: 0 }
+      ? { host: wallHit.host, curbMm: 0 }
       : !target.planeId && onSurface && hit
         ? hostForPlacement(hit, spec.heightMm, spec.definition.category, (id) => this.view?.elements[id]?.kind === 'slab', (ref) => this.referenceLabels.get(ref) ?? 'Linked model')
         : null
@@ -3026,6 +3026,7 @@ export class ModelSession {
   private hostLabel(host: PartHost): string {
     if (host.kind === 'slab') return 'the slab'
     if (host.kind === 'linked') return host.name
+    if (host.kind === 'linked_wall_face') return host.globalId
     return this.view ? hostName(this.view, host) : host.elementId
   }
 
@@ -3168,9 +3169,12 @@ export class ModelSession {
     const p = viewer.planPointAt(clientX, clientY, moving.elevationMm)
     if (!p) return null
     const raw = { x: part.position.x + p.x - moving.from.x, y: part.position.y + p.y - moving.from.y }
-    const snapped = snapPoint(raw, this.snapTargetsFor(moving.levelId, moving.ids), null, this.workFrame ?? undefined, null, this.effectiveSnapMm())
+    const hit = this.shiftHeld ? null : dragWallFace(view, moving.ids, { x: p.x - moving.from.x, y: p.y - moving.from.y })
+    const snapped = hit ? { point: hit.position, kind: 'reference' as const, label: hit.label }
+      : snapPoint(raw, this.snapTargetsFor(moving.levelId, moving.ids), null, this.workFrame ?? undefined, null, this.effectiveSnapMm())
+    moving.host = hit?.host
     moving.delta = { x: snapped.point.x - part.position.x, y: snapped.point.y - part.position.y }
-    this.ghostFor({ ...part, position: snapped.point }, type, moving.elevationMm)
+    this.ghostFor({ ...part, position: snapped.point, rotationDeg: hit?.rotationDeg ?? part.rotationDeg }, type, moving.elevationMm)
     return `${snapHint(snapped)}, ${feetInches(Math.hypot(moving.delta.x, moving.delta.y))} from where it was. Release to save, Esc to cancel.`
   }
 
@@ -3179,6 +3183,7 @@ export class ModelSession {
     this.moving = null
     this.viewer?.setGhost(null)
     if (!commit || !moving?.delta || (moving.delta.x === 0 && moving.delta.y === 0)) return null
+    if (moving.host) return this.refusePaused() ?? this.submit({ type: 'set_part_host', ids: [...moving.ids], host: moving.host })
     return this.refusePaused() ?? this.submit({ type: 'move_elements', ids: [...moving.ids], delta: moving.delta })
   }
 

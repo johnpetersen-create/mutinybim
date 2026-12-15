@@ -1,6 +1,6 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { valueOrThrow } from "@permitzip/bim-object-store/result";
+import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
 import { builtinRegistry, type Registry } from "@permitzip/bim-kernel";
 import type { LinkedModelIndex } from "@permitzip/bim-lint";
 import type { SheetTitle } from "@permitzip/bim-editor/contracts/building-model/sheet-title";
@@ -8,23 +8,21 @@ import type { FirmClassesSource, LinkedModelsForFit, SheetImagesFor, StoreSheetP
 import type { ResolveSheetTitle } from "./sheet-title";
 
 /** A local file link does not expire; the tool still says how long it lasts, so a day is what it reports. */
-const LOCAL_LINK_SECONDS = 24 * 60 * 60;
+export const LOCAL_LINK_SECONDS = 24 * 60 * 60;
 
-/** Within `root`, or null when `relative` would leave it. */
-function inside(root: string, relative: string): string | null {
-  const base = path.resolve(root);
-  const full = path.resolve(base, relative);
-  return full.startsWith(base + path.sep) ? full : null;
+/** Local downloads use file URLs and report a one-day lifetime. */
+export function localFileLink(dir: string) {
+  return (key: string) => ({ downloadUrl: valueOrThrow(diskFileUrl(dir, key)), expiresInSeconds: LOCAL_LINK_SECONDS });
 }
 
-/** Printed PDFs written under `dir` (the tool's own project/model path below it), linked as file URLs. */
+/** A sheet print must use a new key, even when the bytes are identical. */
 export function localSheetPdfStore(dir: string): StoreSheetPdf {
-  return async (_extra, _projectId, relative, bytes) => {
-    const full = inside(dir, relative);
-    if (!full) throw new Error(`The PDF was drawn but couldn't be stored: "${relative}" is outside the output folder.`);
-    await mkdir(path.dirname(full), { recursive: true });
-    await writeFile(full, bytes, { flag: "wx" });
-    return { downloadUrl: pathToFileURL(full).href, expiresInSeconds: LOCAL_LINK_SECONDS };
+  const store = diskObjectStore(dir);
+  const link = localFileLink(dir);
+  return async (_extra, _projectId, key, bytes) => {
+    const { existed } = valueOrThrow(await store.put(key, bytes, { contentType: "application/pdf", ifAbsent: true }));
+    if (existed) throw new Error(`The PDF was drawn but "${key}" is already stored.`);
+    return link(key);
   };
 }
 
@@ -38,13 +36,14 @@ export function localFirmClasses(registry: Registry = builtinRegistry()): FirmCl
   return async () => ({ registry });
 }
 
-/** Sheet pictures read from files named by their file id under `dir`. */
+/** Load sheet pictures by file id from the host's image folder. */
 export function localSheetImages(dir: string): SheetImagesFor {
+  const store = diskObjectStore(dir);
   return () => ({
-    load: async (fileId) => {
-      const full = inside(dir, fileId);
-      if (!full) throw new Error(`"${fileId}" isn't a picture in this folder`);
-      return new Uint8Array(await readFile(full));
+    async load(fileId) {
+      const bytes = valueOrThrow(await store.getBytes(fileId));
+      if (!bytes) throw new Error(`No picture "${fileId}" is stored here.`);
+      return bytes;
     },
   });
 }

@@ -86,6 +86,12 @@ import { ToolHintBar } from '../ToolHintBar'
 import { CLOSES_AT_ONCE } from '../menu-close'
 import { CreateSimilarChord } from '../create-similar'
 import { ScheduleColumnGrips } from './ScheduleColumnGrips'
+import {
+  SheetScheduleInlineEditor,
+  hitTestSheetScheduleCell,
+  resolveSheetScheduleGrid,
+  type SheetScheduleGridLayout,
+} from './SheetScheduleInlineEditor'
 import { SheetTableGraphicsSection } from './SheetTableGraphicsSection'
 import { doubleClickOpensView } from './placed-view-actions'
 import { keyTakenByModelTool, planPointerFor, type PlanPointer } from '../view-input/plan-pointer'
@@ -116,7 +122,7 @@ type Target = DrawingTarget
 type Selection = { readonly kind: 'viewport'; readonly id: string } | { readonly kind: 'item'; readonly id: string } | null
 
 type Drag =
-  | { readonly kind: 'move'; readonly id: string; readonly from: Vec2; readonly origin: Vec2; readonly to: Vec2; readonly extras?: readonly { readonly id: string; readonly origin: Vec2 }[] }
+  | { readonly kind: 'move'; readonly id: string; readonly from: Vec2; readonly origin: Vec2; readonly to: Vec2; readonly wasSelected?: boolean; readonly extras?: readonly { readonly id: string; readonly origin: Vec2 }[] }
   /** A viewport frame's edge or corner on a sheet: the view's crop follows. */
   | { readonly kind: 'frame'; readonly id: string; readonly handle: CropHandle; readonly from: Vec2; readonly start: Rect; readonly rect: Rect }
   /** The crop box of the open view's drawing. */
@@ -716,6 +722,32 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
   /** A schedule picked on the sheet shows grips on its column edges. */
   const selectedSchedule = selection?.kind === 'viewport' ? (placed.find((p) => p.viewport.id === selection.id && p.view.viewType === 'schedule') ?? null) : null
   const scheduleColumns = useMemo(() => (selectedSchedule ? scheduleViewColumns(model, selectedSchedule.view.props) : null), [model, selectedSchedule])
+  /** Active inline cell edit on a placed list schedule viewport (#838.2). */
+  const [scheduleCellEdit, setScheduleCellEdit] = useState<{ readonly viewportId: string; readonly rowIndex: number; readonly colIndex: number } | null>(null)
+  const scheduleInlineEntry = useMemo(
+    () => (scheduleCellEdit ? (placed.find((p) => p.viewport.id === scheduleCellEdit.viewportId && p.view.viewType === 'schedule') ?? null) : null),
+    [placed, scheduleCellEdit],
+  )
+  const scheduleInlineGrid = useMemo<SheetScheduleGridLayout | null>(
+    () => (scheduleInlineEntry ? resolveSheetScheduleGrid(model, scheduleInlineEntry.view, scheduleInlineEntry.rect) : null),
+    [model, scheduleInlineEntry],
+  )
+  const scheduleInlineActiveCell = useMemo(
+    () =>
+      scheduleInlineGrid && scheduleCellEdit
+        ? (scheduleInlineGrid.cells.find((c) => c.rowIndex === scheduleCellEdit.rowIndex && c.colIndex === scheduleCellEdit.colIndex) ??
+          scheduleInlineGrid.cells.find((c) => c.editable) ??
+          scheduleInlineGrid.cells[0] ??
+          null)
+        : null,
+    [scheduleInlineGrid, scheduleCellEdit],
+  )
+  useEffect(() => {
+    if (!scheduleCellEdit) return
+    if (tool !== 'select' || active !== null || selection?.kind !== 'viewport' || selection.id !== scheduleCellEdit.viewportId) {
+      setScheduleCellEdit(null)
+    }
+  }, [scheduleCellEdit, tool, active, selection])
   const { setSelectedIds, setPending, pending: draftPending } = draft
   useEffect(() => setSelectedIds(selectedIds), [selectedIds, setSelectedIds])
   // A modify or leader pick waits on Select; picking a drawing tool drops it, and so does leaving this drawing.
@@ -774,21 +806,42 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
     setNoteEdit(null)
   }, [setTool])
 
+  const openScheduleCellInline = useCallback(
+    (viewportId: string, at: Vec2 | null): boolean => {
+      const entry = placed.find((p) => p.viewport.id === viewportId && p.view.viewType === 'schedule')
+      if (!entry) return false
+      const grid = resolveSheetScheduleGrid(model, entry.view, entry.rect)
+      if (!grid) return false
+      const hit = hitTestSheetScheduleCell(grid, at)
+      if (!hit) return false
+      setSelection({ kind: 'viewport', id: entry.viewport.id })
+      setAlsoViewports([])
+      setNoteEdit(null)
+      setScheduleCellEdit({ viewportId: entry.viewport.id, rowIndex: hit.rowIndex, colIndex: hit.colIndex })
+      return true
+    },
+    [placed, model],
+  )
+
   /**
    * Double-click on a placed view: it opens for editing in place on the sheet,
    * the rest of the sheet dimmed. A plan or section takes the model tools there
    * (select, Tab, box, move; the ribbon's other tools open it by itself and
-   * come back); a detail view takes the drafting tools. A schedule has nothing
-   * to draw in place, so it opens as itself (its grid), as a sheet's schedule
-   * does in Revit.
+   * come back); a detail view takes the drafting tools. A placed list schedule
+   * opens an inline cell editor anchored over the clicked cell (with an "Open
+   * full schedule" fallback); form schedules open their view directly.
    */
   const openPlaced = useCallback(
-    (viewportId: string) => {
+    (viewportId: string, at?: Vec2 | null) => {
       const entry = placed.find((p) => p.viewport.id === viewportId)
-      if (entry && doubleClickOpensView(entry.view)) onOpenView(entry.view.id)
-      else activate(viewportId)
+      if (entry && doubleClickOpensView(entry.view)) {
+        if (openScheduleCellInline(viewportId, at ?? null)) return
+        onOpenView(entry.view.id)
+        return
+      }
+      activate(viewportId)
     },
-    [placed, activate, onOpenView],
+    [placed, openScheduleCellInline, activate, onOpenView],
   )
 
   const finishEditing = useCallback(() => {
@@ -2042,7 +2095,12 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
     }
     const dx = d.to.x - d.from.x
     const dy = d.to.y - d.from.y
-    if (Math.hypot(dx, dy) < 0.3) return
+    if (Math.hypot(dx, dy) < 0.3) {
+      if (d.wasSelected && canEdit && tool === 'select') {
+        openScheduleCellInline(d.id, d.from)
+      }
+      return
+    }
     if (d.extras && d.extras.length > 0) {
       const commands = [
         { type: 'move_viewport' as const, viewportId: d.id, center: { x: d.origin.x + dx, y: d.origin.y + dy } },
@@ -2308,7 +2366,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
         e.stopPropagation()
         // Handle double-click directly on pointerdown before startDrag calls root.setPointerCapture(), which retargets dblclick to the parent <svg>.
         if (e.detail >= 2 && !e.shiftKey) {
-          openPlaced(entry.viewport.id)
+          openPlaced(entry.viewport.id, paperOf(e))
           return
         }
         if (e.shiftKey && selection?.kind === 'viewport') {
@@ -2322,6 +2380,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
           }
           return
         }
+        const wasSelected = selection?.kind === 'viewport' && selection.id === entry.viewport.id && alsoViewports.length === 0
         const keepMulti = selectedViewportIds.length > 1 && selectedViewportIds.includes(entry.viewport.id)
         if (!keepMulti) {
           setAlsoViewports([])
@@ -2337,9 +2396,9 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
               .filter((p): p is PlacedFrame => p !== undefined)
               .map((p) => ({ id: p.viewport.id, origin: p.viewport.center }))
           : undefined
-        startDrag(e, { kind: 'move', id: entry.viewport.id, from: at, origin: entry.viewport.center, to: at, ...(extras && extras.length > 0 ? { extras } : {}) })
+        startDrag(e, { kind: 'move', id: entry.viewport.id, from: at, origin: entry.viewport.center, to: at, wasSelected, ...(extras && extras.length > 0 ? { extras } : {}) })
       }}
-      onActivate={() => openPlaced(entry.viewport.id)}
+      onActivate={(e) => openPlaced(entry.viewport.id, paperAt(e.clientX, e.clientY))}
       onGrab={(handle, e) => {
         if (e.button !== 0) return
         if (!canEdit) {
@@ -2667,7 +2726,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                 if (e.target !== e.currentTarget || tool !== 'select') return
                 const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.hasAttribute('data-viewport-id'))
                 const id = hit?.getAttribute('data-viewport-id')
-                if (id && id !== active?.viewport.id) openPlaced(id)
+                if (id && id !== active?.viewport.id) openPlaced(id, paperAt(e.clientX, e.clientY))
               }}
               role="application"
               aria-label={active ? `Editing ${active.view.name} on the sheet` : target.kind === 'sheet' ? 'Sheet. Drop views here.' : 'Detail view drawing area'}
@@ -2712,6 +2771,20 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                   onResize={({ columnId, widthMm }) => send({ type: 'edit_schedule', viewId: selectedSchedule.view.id, steps: [{ op: 'resize_column', columnId, widthMm }] }, 'change the column width')}
                 />
               )}
+              {scheduleInlineActiveCell && tool === 'select' && (
+                <rect
+                  x={scheduleInlineActiveCell.rect.min.x}
+                  y={scheduleInlineActiveCell.rect.min.y}
+                  width={Math.max(0.5, scheduleInlineActiveCell.rect.max.x - scheduleInlineActiveCell.rect.min.x)}
+                  height={Math.max(0.5, scheduleInlineActiveCell.rect.max.y - scheduleInlineActiveCell.rect.min.y)}
+                  fill="var(--mutiny-selection)"
+                  fillOpacity={0.12}
+                  stroke="var(--mutiny-selection)"
+                  strokeWidth={0.5}
+                  pointerEvents="none"
+                  data-testid="sheet-schedule-active-cell-highlight"
+                />
+              )}
               {!active && tool === 'select' && linkHotspots.length > 0 && (
                 <g data-testid="sheet-link-hotspots">
                   {linkHotspots.map((spot) => (
@@ -2750,6 +2823,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
               {questions && floorPlanView && <QuestionPinsLayer model={model} view={floorPlanView} onOpen={questions.onOpen} focusedQuestionId={questions.focusedQuestionId ?? null} />}
               {modelEdit && modelView && placing && !tracing && (
                 <PlaceOnDrawingLayer
+                  backgrounds={backgrounds?.[modelView.view.id]}
                   model={model}
                   view={modelView}
                   spec={placing}
@@ -2762,6 +2836,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
               )}
               {modelEdit && modelView && tool === 'select' && !noteEdit && !placing && !tracing && (
                 <ModelDrawingLayer
+                  backgrounds={backgrounds?.[modelView.view.id]}
                   model={model}
                   view={modelView}
                   bridge={modelEdit}
@@ -3621,6 +3696,28 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
               />
             )}
           </div>
+          {scheduleInlineGrid && scheduleCellEdit && (
+            <SheetScheduleInlineEditor
+              model={model}
+              grid={scheduleInlineGrid}
+              activeCell={{ rowIndex: scheduleCellEdit.rowIndex, colIndex: scheduleCellEdit.colIndex }}
+              canEdit={canEdit}
+              blockedReason={blockedReason}
+              paper={paper}
+              paperElement={paperRef.current}
+              viewportElement={scrollRef.current}
+              zoom={zoom}
+              onActiveCellChange={(next) =>
+                setScheduleCellEdit((cur) => (cur ? { ...cur, rowIndex: next.rowIndex, colIndex: next.colIndex } : cur))
+              }
+              onSubmitCommand={submit}
+              onOpenFullSchedule={(viewId) => {
+                setScheduleCellEdit(null)
+                onOpenView(viewId)
+              }}
+              onClose={() => setScheduleCellEdit(null)}
+            />
+          )}
         </div>
         </div>
         {tool === 'keynote' ? <KeynotePicker value={keynoteKey} onChange={setKeynoteKey} /> : null}
@@ -3880,7 +3977,7 @@ function ViewportFrame({
   canEdit: boolean
   blockedReason: string
   onSelect: (e: React.PointerEvent<SVGRectElement>) => void
-  onActivate: () => void
+  onActivate: (e: React.MouseEvent<SVGRectElement>) => void
   onGrab: (handle: CropHandle, e: React.PointerEvent<SVGRectElement>) => void
 }) {
   const { viewport, view } = entry
@@ -3924,7 +4021,7 @@ function ViewportFrame({
           data-viewport-id={viewport.id}
           data-testid={`viewport-hit-${view.name}`}
         >
-          <title>{doubleClickOpensView(view) ? `${view.name}. Double-click to open it; click it to drag its column edges.` : `${view.name}. Double-click to edit it on the sheet.`}</title>
+          <title>{doubleClickOpensView(view) ? `${view.name}. Double-click a cell to edit inline on the sheet; click to drag column edges.` : `${view.name}. Double-click to edit it on the sheet.`}</title>
         </rect>
       )}
       {isActive && <rect x={rect.min.x} y={rect.min.y} width={w} height={h} fill="none" stroke={PRIMARY} strokeWidth={0.6} pointerEvents="none" />}

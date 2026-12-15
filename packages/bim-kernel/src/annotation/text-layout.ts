@@ -29,6 +29,17 @@ const EPS = 1e-6;
 
 const INDEX: ReadonlyMap<number, number> = new Map(NOTE_FONT_CODEPOINTS.map((cp, i) => [cp, i]));
 const QUESTION = INDEX.get(0x3f) ?? 0;
+/** Font tables describe fixed fractions of an em. Keep those fractions once per face. */
+function fractionsOf(face: NoteFace): readonly number[] {
+  const metrics = NOTE_FONT_FACES[face];
+  return Array.from(metrics.widths, (width) => width / metrics.unitsPerEm);
+}
+const FRACTIONS: Readonly<Record<NoteFace, readonly number[]>> = {
+  regular: fractionsOf("regular"),
+  bold: fractionsOf("bold"),
+  italic: fractionsOf("italic"),
+  boldItalic: fractionsOf("boldItalic"),
+};
 const REGULAR = NOTE_FONT_FACES.regular;
 /** Cap height as a fraction of the em, from the regular face; every face of a family sizes from it. */
 const CAP_RATIO = REGULAR.capHeight / REGULAR.unitsPerEm;
@@ -51,9 +62,8 @@ export function printable(ch: string): string {
 
 /** Advance of one character in paper mm. */
 export function advance(face: NoteFace, ch: string, em: number): number {
-  const m = NOTE_FONT_FACES[face];
   const i = INDEX.get(ch.codePointAt(0) ?? -1) ?? QUESTION;
-  return ((m.widths[i] ?? 0) / m.unitsPerEm) * em;
+  return (FRACTIONS[face][i] ?? 0) * em;
 }
 
 export function textWidth(face: NoteFace, text: string, em: number): number {
@@ -126,6 +136,7 @@ interface Glyph {
 interface StyledRun {
   readonly face: NoteFace;
   readonly em: number;
+  readonly vertical: { readonly above: number; readonly below: number };
   readonly color: string | null;
   readonly underline: boolean;
 }
@@ -142,19 +153,22 @@ function tokenize(text: { run: number; text: string }[], styles: readonly Styled
   for (const part of text) {
     const style = styles[part.run];
     if (!style) continue;
+    const fractions = FRACTIONS[style.face];
     for (const raw of part.text) {
       if (raw === LINE_BREAK) {
         flush();
         tokens.push({ kind: "break" });
         continue;
       }
-      const ch = raw === "\t" ? " " : printable(raw);
+      const printed = raw === "\t" ? " " : raw;
+      const index = INDEX.get(printed.codePointAt(0) ?? -1);
+      const ch = index === undefined ? "?" : printed;
       const kind = ch === " " ? "space" : "word";
       if (!current || current.kind !== kind) {
         flush();
         current = { kind, glyphs: [], width: 0 };
       }
-      const w = advance(style.face, ch, style.em);
+      const w = (fractions[index ?? QUESTION] ?? 0) * style.em;
       current.glyphs.push({ ch, run: part.run, w });
       current.width += w;
     }
@@ -239,11 +253,14 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
   const width = opts.width;
   const markers = listMarkers(paragraphs);
   const lines: LaidOutLine[] = [];
+  const strut = extent(emForCapHeight(noteSize), spacing);
   let y = 0;
 
   paragraphs.forEach((paragraph, pi) => {
-    const styles: StyledRun[] = paragraph.runs.map((r) => ({ face: faceOf(r), em: emForCapHeight(r.size ?? noteSize), color: r.color ?? null, underline: Boolean(r.underline) }));
-    const strutEm = emForCapHeight(noteSize);
+    const styles: StyledRun[] = paragraph.runs.map((r) => {
+      const em = emForCapHeight(r.size ?? noteSize);
+      return { face: faceOf(r), em, vertical: extent(em, spacing), color: r.color ?? null, underline: Boolean(r.underline) };
+    });
     const indent = paragraphIndent(paragraph, noteSize);
     const avail = Math.max(width - indent, 0);
     const align: NoteAlign = paragraph.align ?? "left";
@@ -259,7 +276,8 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
     let pending: Glyph[] = [];
     let pendingWidth = 0;
     const commit = (hard: boolean) => {
-      built.push({ glyphs: [...line, ...pending], hard });
+      if (pending.length > 0) line.push(...pending);
+      built.push({ glyphs: line, hard });
       line = [];
       lineWidth = 0;
       pending = [];
@@ -301,21 +319,28 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
       let end = glyphs.length;
       while (end > 0 && glyphs[end - 1]?.ch === " ") end--;
       let natural = 0;
-      for (let i = 0; i < end; i++) natural += glyphs[i]?.w ?? 0;
-      const spaces = glyphs.slice(0, end).filter((g) => g.ch === " ").length;
+      let spaces = 0;
+      for (let i = 0; i < end; i++) {
+        const g = glyphs[i]!;
+        natural += g.w;
+        if (g.ch === " ") spaces++;
+      }
       const lastOfParagraph = li === built.length - 1 || entry.hard;
       const slack = Math.max(avail - natural, 0);
       const offset = align === "center" ? slack / 2 : align === "right" ? slack : 0;
       const stretch = align === "justify" && !lastOfParagraph && spaces > 0 && natural <= avail ? slack / spaces : 0;
 
-      let above = extent(strutEm, spacing).above;
-      let below = extent(strutEm, spacing).below;
+      let above = strut.above;
+      let below = strut.below;
+      let prevRun = -1;
       for (let i = 0; i < glyphs.length; i++) {
-        const s = styles[glyphs[i]?.run ?? 0];
-        if (!s) continue;
-        const e = extent(s.em, spacing);
-        above = Math.max(above, e.above);
-        below = Math.max(below, e.below);
+        const run = glyphs[i]!.run;
+        if (run !== prevRun) {
+          prevRun = run;
+          const e = styles[run]!.vertical;
+          above = Math.max(above, e.above);
+          below = Math.max(below, e.below);
+        }
       }
       const top = y;
       const baseline = top + above;

@@ -96,6 +96,30 @@ export interface LegendTableSpec {
   readonly graphics?: SheetTableGraphics;
 }
 
+/** One CSI or general-notes section in a multi-column specification sheet block. */
+export interface SpecSheetSection {
+  /** Optional CSI or note section code prefix (e.g. "01 10 00" or "PART 1"). */
+  readonly code?: string;
+  readonly heading: string;
+  readonly paragraphs: readonly string[];
+}
+
+/** Multi-column CSI specification / general notes sheet block (trade-neutral). */
+export interface SpecSheetTableSpec {
+  readonly kind: "spec_sheet";
+  readonly title: string;
+  readonly columns: 2 | 3 | 4;
+  /** Horizontal gap between adjacent columns, paper mm (default 6). */
+  readonly columnGapMm?: number;
+  /** Maximum total block height before overflow, paper mm (absent: auto-balanced across columns). */
+  readonly maxHeightMm?: number;
+  /** Total outer width of the spec sheet block, paper mm (default 760). */
+  readonly widthMm?: number;
+  readonly sections: readonly SpecSheetSection[];
+  /** Optional shared sheet table graphics overrides. */
+  readonly graphics?: SheetTableGraphics;
+}
+
 export type BlockTableSpec =
   | VentilationTableSpec
   | PressurizationTableSpec
@@ -105,7 +129,8 @@ export type BlockTableSpec =
   | LoadAssumptionsTableSpec
   | GasTableSpec
   | KeynotesTableSpec
-  | LegendTableSpec;
+  | LegendTableSpec
+  | SpecSheetTableSpec;
 export type BlockTableKind = BlockTableSpec["kind"];
 
 /** Gas loads standing on devices have no zone to read, so a gas schedule lists the model or a level. */
@@ -135,7 +160,28 @@ const scopedTableKind = z.enum([
 ]);
 
 /** Every computed table kind a field block may hold. */
-export const blockTableKindSchema = z.enum([...scopedTableKind.options, "keynotes", "legend"]);
+export const blockTableKindSchema = z.enum([...scopedTableKind.options, "keynotes", "legend", "spec_sheet"]);
+
+const specSheetSectionSchema = z
+  .object({
+    code: z.string().trim().min(1).max(40).optional(),
+    heading: z.string().trim().min(1).max(200),
+    paragraphs: z.array(z.string().trim().min(1).max(4000)).min(1).max(200).readonly(),
+  })
+  .strict();
+
+export const specSheetTableInputSchema = z
+  .object({
+    kind: z.literal("spec_sheet"),
+    title: z.string().trim().min(1).max(200),
+    columns: z.union([z.literal(2), z.literal(3), z.literal(4)]),
+    columnGapMm: z.number().finite().min(2).max(40).optional(),
+    maxHeightMm: z.number().finite().min(40).max(1200).optional(),
+    widthMm: z.number().finite().min(80).max(1200).optional(),
+    sections: z.array(specSheetSectionSchema).min(1).max(100).readonly(),
+    graphics: sheetTableGraphicsSchema.optional(),
+  })
+  .strict();
 
 export const blockTableInputSchema = z.union([
   z.object({ kind: scopedTableKind, scope }).strict(),
@@ -174,6 +220,7 @@ export const blockTableInputSchema = z.union([
       graphics: sheetTableGraphicsSchema.optional(),
     })
     .strict(),
+  specSheetTableInputSchema,
 ]);
 export type BlockTableInput = z.infer<typeof blockTableInputSchema>;
 
@@ -213,6 +260,23 @@ export function blockTableSpec(input: BlockTableInput): BlockTableSpec {
       ...(graphics ? { graphics } : {}),
     };
   }
+  if (input.kind === "spec_sheet") {
+    const graphics = cleanSheetTableGraphics(input.graphics);
+    return {
+      kind: "spec_sheet",
+      title: input.title,
+      columns: input.columns,
+      ...(input.columnGapMm !== undefined ? { columnGapMm: input.columnGapMm } : {}),
+      ...(input.maxHeightMm !== undefined ? { maxHeightMm: input.maxHeightMm } : {}),
+      ...(input.widthMm !== undefined ? { widthMm: input.widthMm } : {}),
+      sections: input.sections.map((s) => ({
+        ...(s.code !== undefined ? { code: s.code } : {}),
+        heading: s.heading,
+        paragraphs: [...s.paragraphs],
+      })),
+      ...(graphics ? { graphics } : {}),
+    };
+  }
   const s = input.scope;
   const typed = s.kind === "model" ? ({ kind: "model" } as const) : s.kind === "level" ? ({ kind: "level", levelId: asElementId(s.levelId) } as const) : ({ kind: "zone", zoneId: asElementId(s.zoneId) } as const);
   switch (input.kind) {
@@ -235,13 +299,13 @@ export function blockTableSpec(input: BlockTableInput): BlockTableSpec {
 
 /** The element a table's scope names, if any (a level or a zone). */
 export function blockTableScopeId(table: BlockTableSpec): ElementId | null {
-  if (table.kind === "keynotes" || table.kind === "legend") return null;
+  if (table.kind === "keynotes" || table.kind === "legend" || table.kind === "spec_sheet") return null;
   return table.scope.kind === "level" ? table.scope.levelId : table.scope.kind === "zone" ? table.scope.zoneId : null;
 }
 
 /** Why a table can't be placed, in words, or null. */
 export function blockTableProblem(reader: Pick<TrackedReader, "find">, table: BlockTableSpec): string | null {
-  if (table.kind === "legend") return null;
+  if (table.kind === "legend" || table.kind === "spec_sheet") return null;
   if (table.kind === "keynotes") {
     const sheet = reader.find(table.sheetId);
     return sheet?.kind === "sheet" && !sheet.deleted ? null : "A keynote list reads the sheet it is placed on. Place it on a sheet.";

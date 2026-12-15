@@ -1,4 +1,5 @@
-import type { ClearanceZone, Dim, ParamDef, PartConnector, PartTypeDefinition, SymbolPrimitive, LibraryEntry } from "@permitzip/bim-kernel";
+import type { ClearanceZone, Dim, ParamDef, PartConnector, PartPrimitive, PartTypeDefinition, SymbolPrimitive, LibraryEntry } from "@permitzip/bim-kernel";
+import { ELECTRICAL_MATERIAL } from "../materials";
 
 /**
  * Starter electrical types beyond the receptacle, junction box, 208 V panel and
@@ -42,9 +43,22 @@ function letter(t: string, size = 90): SymbolPrimitive {
   return { kind: "text", at: [0, 0], text: t, heightMm: size };
 }
 
-/** A wall-mounted cabinet sitting 300 mm up, front face on the insertion line (like the 208 V panelboard). */
-const CABINET: Pick<PartTypeDefinition, "geometry" | "symbol"> = {
-  geometry: [{ kind: "box", center: [0, half("depth"), { param: "height", scale: 0.5, add: 300 }], size: [p("width"), p("depth"), p("height")] }],
+/**
+ * Wall-mounted cabinet 300 mm up, back at y = 0. As on the 208 V panelboard,
+ * the front 12 mm (+Y) hold the trim, door and hardware. The two 8 mm hubs
+ * count toward the nominal height so IFC and wall placement keep the same bounds.
+ */
+const CABINET: Pick<PartTypeDefinition, "geometry" | "symbol" | "hosting"> = {
+  hosting: "wall_face",
+  geometry: [
+    { kind: "box", center: [0, { param: "depth", scale: 0.5, add: -6 }, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), { param: "depth", add: -12 }, { param: "height", add: -16 }], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+    { kind: "box", center: [0, { param: "depth", add: -11 }, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), 2, { param: "height", add: -16 }], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+    { kind: "box", center: [0, { param: "depth", add: -8 }, { param: "height", scale: 0.5, add: 300 }], size: [{ param: "width", scale: 0.84 }, 4, { param: "height", scale: 0.88 }], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+    { kind: "box", center: [{ param: "width", scale: 0.36 }, { param: "depth", add: -3 }, { param: "height", scale: 0.5, add: 300 }], size: [16, 6, 64], material: ELECTRICAL_MATERIAL.emtConduit },
+    { kind: "box", center: [0, { param: "depth", add: -4.5 }, { param: "height", scale: 0.86, add: 300 }], size: [{ param: "width", scale: 0.42 }, 3, 28] },
+    { kind: "cylinder", center: [0, half("depth"), { param: "height", add: 296 }], radius: 24, height: 8, axis: "z", material: ELECTRICAL_MATERIAL.emtConduit },
+    { kind: "cylinder", center: [0, half("depth"), 304], radius: 24, height: 8, axis: "z", material: ELECTRICAL_MATERIAL.emtConduit },
+  ],
   symbol: [
     { kind: "rect", center: [0, half("depth")], size: [p("width"), p("depth")], fill: "mask", pen: "medium", minPaperMm: 4.5 },
     { kind: "rect", center: [0, { param: "depth", scale: 0.75 }], size: [p("width"), { param: "depth", scale: 0.5 }], fill: "solid", pen: "medium" },
@@ -233,6 +247,7 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
       familyName: "Equipment connection, hardwired",
       typeName: poles === 1 ? `${voltage} V, 1 pole` : poles === 2 ? `${voltage} V, 2 poles` : `${voltage} V 3-phase`,
       category: "electrical_device",
+      hosting: "wall_face",
       description: "A hardwired connection to equipment: set its voltage, load and breaker size to the equipment's nameplate.",
       typeParams: [length("size", "Size")],
       typeValues: { size: 4 * IN },
@@ -427,7 +442,21 @@ function distributionTypes(version: string): LibraryEntry[] {
       typeValues: { sections: 3, section_width: 40 * IN, height: 90 * IN, depth: 36 * IN, bus_rating: 1600, voltage: 480, phases: "3", circuits: 42, mains: "1600A MCB", enclosure: "NEMA 1" },
       instanceParams: [text("panel_name", "Panel name"), num("aic", "Short-circuit rating", "a", 65000), yesNo("spd", "Surge protective device", true), yesNo("service_entrance", "Service entrance rated", true)],
       connectors: [power("feeder", p("height"), p("voltage"), 3, 0)],
-      geometry: [{ kind: "box", center: [0, half("depth"), half("height")], size: [p("width"), p("depth"), p("height")] }],
+      geometry: [
+        // Base kick plinth, outer sheet-metal tub, front trim bezel, 3 recessed section doors on y = 0, latches, phenolic nameplate, and top entry hub bosses (AABB delta <= 10 mm).
+        { kind: "box", center: [0, half("depth"), 38], size: [p("width"), p("depth"), 76], material: ELECTRICAL_MATERIAL.rmcConduit },
+        { kind: "box", center: [0, { param: "depth", scale: 0.5, add: 6 }, { param: "height", scale: 0.5, add: 38 }], size: [p("width"), { param: "depth", add: -12 }, { param: "height", add: -76 }], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+        { kind: "box", center: [0, 8, { param: "height", scale: 0.5, add: 38 }], size: [p("width"), 8, { param: "height", add: -76 }], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+        { kind: "box", center: [{ param: "width", scale: -0.32 }, 2, { param: "height", scale: 0.5, add: 38 }], size: [{ param: "width", scale: 0.28 }, 4, { param: "height", scale: 0.84 }], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+        { kind: "box", center: [0, 2, { param: "height", scale: 0.5, add: 38 }], size: [{ param: "width", scale: 0.28 }, 4, { param: "height", scale: 0.84 }], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+        { kind: "box", center: [{ param: "width", scale: 0.32 }, 2, { param: "height", scale: 0.5, add: 38 }], size: [{ param: "width", scale: 0.28 }, 4, { param: "height", scale: 0.84 }], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+        { kind: "box", center: [{ param: "width", scale: -0.21 }, -3, { param: "height", scale: 0.5, add: 38 }], size: [18, 6, 80], material: ELECTRICAL_MATERIAL.emtConduit },
+        { kind: "box", center: [{ param: "width", scale: 0.11 }, -3, { param: "height", scale: 0.5, add: 38 }], size: [18, 6, 80], material: ELECTRICAL_MATERIAL.emtConduit },
+        { kind: "box", center: [{ param: "width", scale: 0.43 }, -3, { param: "height", scale: 0.5, add: 38 }], size: [18, 6, 80], material: ELECTRICAL_MATERIAL.emtConduit },
+        { kind: "box", center: [0, -1.5, { param: "height", scale: 0.92 }], size: [260, 3, 42] },
+        { kind: "cylinder", center: [{ param: "width", scale: -0.25 }, half("depth"), { param: "height", add: 4 }], radius: 45, height: 8, axis: "z", material: ELECTRICAL_MATERIAL.emtConduit },
+        { kind: "cylinder", center: [{ param: "width", scale: 0.25 }, half("depth"), { param: "height", add: 4 }], radius: 45, height: 8, axis: "z", material: ELECTRICAL_MATERIAL.emtConduit },
+      ],
       symbol: [{ kind: "rect", center: [0, half("depth")], size: [p("width"), p("depth")] }, { kind: "text", at: [0, half("depth")], text: "SWBD", heightMm: 200 }],
       tagFields: ["panel_name"],
       source: source(version),
@@ -523,11 +552,11 @@ function distributionTypes(version: string): LibraryEntry[] {
       familyName: fused ? "Disconnect switch, fused" : "Disconnect switch, non-fused",
       typeName: `${amps}A 600V 3P${fused ? `, ${fuseA}A fuses` : ""}, ${enclosure}`,
       category: "electrical_equipment",
-      hosting: "wall_face",
       typeParams: [length("width", "Width"), length("height", "Height"), length("depth", "Depth"), num("bus_rating", "Switch rating", "a"), num("voltage", "System voltage", "v"), choice("phases", "Phases", ["1", "3"]), choice("enclosure", "Enclosure", ["NEMA 1", "NEMA 3R", "NEMA 4X"]), ...(fused ? [num("fuse_rating", "Fuses", "a")] : [])],
       typeValues: { width: 8 * IN, height: 14 * IN, depth: 5 * IN, bus_rating: amps, voltage: 480, phases: "3", enclosure, ...(fused && fuseA !== null ? { fuse_rating: fuseA } : {}) },
       instanceParams: [text("panel_name", "Name"), text("serves", "Serves")],
       connectors: [{ ...power("line", { param: "height", add: 300 }, p("voltage"), 3, 0), label: "Line", position: [0, half("depth"), { param: "height", add: 300 }] }],
+      hosting: "wall_face",
       geometry: CABINET.geometry,
       symbol: disconnectSymbol(fused),
       tagFields: ["panel_name"],
@@ -535,11 +564,84 @@ function distributionTypes(version: string): LibraryEntry[] {
     },
   });
 
+  const meterStack = (gangs: 4 | 6, busA: number, size: readonly [number, number, number]): LibraryEntry => {
+    const gangPrimitives: PartPrimitive[] = [];
+    const doorHeightScale = Number((0.72 / gangs).toFixed(4));
+    for (let i = 0; i < gangs; i++) {
+      const zScale = Number((0.08 + ((i + 0.5) / gangs) * 0.8).toFixed(4));
+      // Cylindrical ringless utility meter socket on the left half of the front face (y = 0).
+      gangPrimitives.push({
+        kind: "cylinder",
+        center: [{ param: "width", scale: -0.22 }, -16, { param: "height", scale: zScale, add: 300 }],
+        radius: 68,
+        height: 36,
+        axis: "y",
+        material: ELECTRICAL_MATERIAL.emtConduit,
+      });
+      // Tenant main breaker door on the right half of the front face (y = 0..4).
+      gangPrimitives.push({
+        kind: "box",
+        center: [{ param: "width", scale: 0.24 }, 2, { param: "height", scale: zScale, add: 300 }],
+        size: [{ param: "width", scale: 0.36 }, 4, { param: "height", scale: doorHeightScale }],
+        material: ELECTRICAL_MATERIAL.switchgearAnsi61,
+      });
+    }
+    return {
+      id: `builtin:meter-stack-${gangs}gang-208@1`,
+      definition: {
+        familyName: "Meter stack",
+        typeName: `${gangs}-gang ${busA}A 208Y/120V, 125A tenant breakers`,
+        category: "electrical_equipment",
+        description: `Multi-metering ${gangs}-gang stack with cylindrical utility meter sockets and integral tenant main breaker compartments.`,
+        typeParams: [
+          length("width", "Width"),
+          length("height", "Height"),
+          length("depth", "Depth"),
+          num("bus_rating", "Bus rating", "a"),
+          num("voltage", "Voltage", "v"),
+          choice("phases", "Phases", ["1", "3"]),
+          num("circuits", "Feeder positions", "count"),
+          num("meter_sockets", "Meter sockets", "count"),
+          text("mains", "Mains"),
+          choice("enclosure", "Enclosure", ENCLOSURES),
+        ],
+        typeValues: {
+          width: size[0] * IN,
+          height: size[1] * IN,
+          depth: size[2] * IN,
+          bus_rating: busA,
+          voltage: 208,
+          phases: "3",
+          circuits: gangs * 3,
+          meter_sockets: gangs,
+          mains: "MLO",
+          enclosure: "NEMA 3R",
+        },
+        instanceParams: [text("panel_name", "Panel name"), num("aic", "Short-circuit rating", "a", 22000), text("mounting", "Mounting")],
+        connectors: [power("feeder", p("height"), p("voltage"), 3, 0)],
+        geometry: [
+          { kind: "box", center: [0, { param: "depth", scale: 0.5, add: 6 }, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), { param: "depth", add: -12 }, p("height")], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+          { kind: "box", center: [0, 8, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), 8, p("height")], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+          { kind: "box", center: [0, -1.5, { param: "height", scale: 0.94, add: 300 }], size: [{ param: "width", scale: 0.55 }, 3, 28] },
+          { kind: "cylinder", center: [0, half("depth"), { param: "height", add: 304 }], radius: 28, height: 8, axis: "z", material: ELECTRICAL_MATERIAL.emtConduit },
+          { kind: "cylinder", center: [0, half("depth"), 296], radius: 28, height: 8, axis: "z", material: ELECTRICAL_MATERIAL.emtConduit },
+          ...gangPrimitives,
+        ],
+        symbol: [...(CABINET.symbol ?? []), { kind: "text", at: [0, half("depth")], text: `MS${gangs}`, heightMm: 110 }],
+        clearances: [workingSpace(208, size[0])],
+        tagFields: ["panel_name"],
+        source: source(version),
+      },
+    };
+  };
+
   return [
     panel("builtin:panelboard-225-mcb@1", "Panelboard, surface", "225A 208Y/120V 42 circuit, main breaker", 208, "3", 42, 225, "225A MCB", [20, 60, 5.75]),
     panel("builtin:panelboard-225-480-mcb@1", "Panelboard, surface", "225A 480Y/277V 42 circuit, main breaker", 480, "3", 42, 225, "225A MCB", [20, 60, 5.75]),
     panel("builtin:panelboard-125-208-1ph@1", "Panelboard, load center", "125A 120/208V 1-phase 3-wire 30 circuit, main breaker", 208, "1", 30, 125, "125A MCB", [14.25, 30, 4]),
     SWBD_SECTIONS,
+    meterStack(4, 400, [18, 64, 8]),
+    meterStack(6, 600, [20, 80, 8]),
     transformer(45, [24, 30, 20]),
     transformer(112.5, [36, 42, 30]),
     GENERATOR,
@@ -602,6 +704,7 @@ function deviceTypes(version: string): LibraryEntry[] {
       familyName,
       typeName,
       category: "lighting_fixture",
+      ...(id.includes("wall-pack") ? { hosting: "wall_face" as const } : {}),
       typeParams: [length("length", "Length"), length("width", "Width"), num("watts", "Input power", "w"), num("voltage", "Voltage", "v")],
       typeValues: { length: size[0], width: size[1], watts, voltage },
       instanceParams: [

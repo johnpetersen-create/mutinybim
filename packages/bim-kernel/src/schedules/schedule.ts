@@ -16,7 +16,7 @@ import {
 } from "../drawing/table-graphics";
 import { isRelationshipField } from "../fields/resolver";
 import type { ScheduleCategory, ScheduleColumn, ScheduleDefinition } from "../documents";
-import { SCHEDULE_CATEGORY_LABELS } from "./definition";
+import { SCHEDULE_CATEGORY_LABELS, type StaticScheduleAlign } from "./definition";
 import { BASE_FIELDS, DUCT_FIELDS, elementRecord, isDeleted, lastRevision, PANEL_FIELDS, PIPE_FIELDS, POWERED_FIELDS, SHEET_FIELDS, withRelationshipFields, type RecordModel, type Record_ } from "./records";
 import { formatScheduleCell, isCutSheetColumn, parseScheduleCellLink, type DocumentUrlResolver, type ScheduleCellLinkOptions } from "./cell-links";
 
@@ -69,6 +69,8 @@ export interface EvaluatedSchedule {
   readonly rowStyles?: readonly ScheduleRowStyle[];
   /** Field path or column key per printed column (used to recognize explicit cut-sheet / document link columns). */
   readonly columnKeys?: readonly (string | null)[];
+  /** Body cell alignment in printed column order. Defaults to centered. */
+  readonly columnAlignments?: readonly StaticScheduleAlign[];
 }
 
 /** What every schedule of an element record reads, each category listed from the kind index on first read. */
@@ -589,6 +591,9 @@ export function drawScheduleTable(prims: Primitive[], table: ScheduleTable, topL
     let x = x0;
     cells.forEach((cell, j) => {
       const w = columnWidths[j] ?? MIN_COL_MM;
+      const align = evaluated.columnAlignments?.[j];
+      const anchor = align === "left" ? "start" : align === "right" ? "end" : "middle";
+      const textX = align === "left" ? x + padMm : align === "right" ? x + w - padMm : x + w / 2;
       const href = cellHrefs ? cellHrefs[r]?.[j] : parseScheduleCellLink(cell, { columnKey: evaluated.columnKeys?.[j], heading: evaluated.headings[j] })?.href;
       const lines = cellLines[r]?.[j] ?? [formatScheduleCell(cell, { columnKey: evaluated.columnKeys?.[j], heading: evaluated.headings[j] }).text];
       const first = y + rh / 2 + textSize / 2 - ((lines.length - 1) * lead) / 2;
@@ -596,10 +601,10 @@ export function drawScheduleTable(prims: Primitive[], table: ScheduleTable, topL
         if (!line) return;
         prims.push({
           kind: "text",
-          at: { x: x + w / 2, y: first + k * lead },
+          at: { x: textX, y: first + k * lead },
           text: fit(line, w, textSize, bold, padMm),
           size: textSize,
-          anchor: "middle",
+          anchor,
           bold,
           ...(href ? { href } : {}),
         });

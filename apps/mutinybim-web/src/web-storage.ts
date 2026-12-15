@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import path from "node:path";
 import { parseBranchModelId } from "@permitzip/bim-kernel";
+import type { ObjectStore } from "@permitzip/bim-object-store";
 import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import type { SyncHub } from "@permitzip/bim-sync";
@@ -50,7 +51,7 @@ export interface WebStorageContext {
 export type WebStorageFactory<Models extends WebModels = WebModels> = (context: WebStorageContext) => WebStorage<Models>;
 
 /** The existing personal/self-hosted storage layout and durability behavior. */
-export function createLocalWebStorage({ config, db }: WebStorageContext): WebStorage<ModelStore> {
+export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?: ObjectStore): WebStorage<ModelStore> {
   const touches = new Set<Promise<void>>();
   const models = new ModelStore(path.join(config.dataDir, "models"), (modelId) => {
     const touch: Promise<void> = db.touchModel(modelId)
@@ -61,8 +62,8 @@ export function createLocalWebStorage({ config, db }: WebStorageContext): WebSto
   const creator = new ModelCreator(db, path.join(config.dataDir, "models"));
   const filesRoot = path.join(config.dataDir, "assistant-files");
   const files = createModelFileStore({
-    store: diskObjectStore(filesRoot), files: db.files, origin: config.origin,
-    localFileUrl: (key) => valueOrThrow(diskFileUrl(filesRoot, key)),
+    store: bucket ?? diskObjectStore(filesRoot), files: db.files, origin: config.origin,
+    localFileUrl: bucket ? undefined : (key) => valueOrThrow(diskFileUrl(filesRoot, key)),
     canPublishFrom: (modelId, legacy) => models.filesCanPublishFrom(modelId, legacy),
     canExportCopy: async ({ personId, modelId, approvedWrite, revision }) => {
       const baseId = parseBranchModelId(modelId)?.baseModelId;

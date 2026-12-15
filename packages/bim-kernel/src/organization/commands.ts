@@ -8,6 +8,7 @@ import { organizationMembersOf } from "./members";
 import { phaseName, phaseOrderProblem } from "./phase-order";
 import { isLockableCategory, LOCKABLE_CATEGORIES, nearestLockableCategory } from "../categories/locks";
 import { operatingScheduleIssues, operatingScheduleSchema, performanceCurveIssues, performanceCurveSchema } from "../performance";
+import { routingZoneRuleProblems, routingZoneRuleSchema } from "../policy/routing-zones";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import {
   ANNOTATION_TEXT_STYLES_FEATURE,
@@ -27,6 +28,7 @@ import {
   TEXT_STYLE_BACKGROUNDS,
   TEXT_STYLE_ROLES,
   ORGANIZATION_PARTITION,
+  ORGANIZATION_ROUTING_ZONES_ID,
   ORGANIZATION_SETTINGS_ID,
   PHASE_DISPLAYS,
   PHASE_STATUSES,
@@ -330,6 +332,11 @@ export const organizationCommandSchemas = [
     type: z.literal("delete_performance_curve"),
     key: z.string().trim().min(1).max(120),
   }),
+  /** Set or replace the project's spatial containment and routing-zone policy rules (empty list clears them). */
+  z.object({
+    type: z.literal("set_routing_zone_rules"),
+    rules: z.array(routingZoneRuleSchema).max(200),
+  }),
 ] as const;
 
 export type OrganizationCommand = z.infer<(typeof organizationCommandSchemas)[number]>;
@@ -462,7 +469,12 @@ function liveFilter(org: Organization, filterId: string): Resolved<PhaseFilterEn
 }
 
 function mustBeNewId(edit: Edit, elementId: string): void {
-  if (edit.model.elements[elementId] || [...DEFAULT_GROUPS, ...DEFAULT_PHASES, ...DEFAULT_PHASE_FILTERS, ...DEFAULT_TAG_STYLES].some((d) => d.id === elementId) || elementId === ORGANIZATION_SETTINGS_ID) {
+  if (
+    edit.model.elements[elementId] ||
+    [...DEFAULT_GROUPS, ...DEFAULT_PHASES, ...DEFAULT_PHASE_FILTERS, ...DEFAULT_TAG_STYLES].some((d) => d.id === elementId) ||
+    elementId === ORGANIZATION_SETTINGS_ID ||
+    elementId === ORGANIZATION_ROUTING_ZONES_ID
+  ) {
     refuse("already_exists", `${elementId} is already used; choose a new id`, [asElementId(elementId)]);
   }
 }
@@ -885,8 +897,23 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         return upsertPerformanceCurve(edit, command);
       case "delete_performance_curve":
         return deletePerformanceCurve(edit, command);
+      case "set_routing_zone_rules":
+        return setRoutingZoneRules(edit, command);
     }
   });
+}
+
+function setRoutingZoneRules(edit: Edit, command: Extract<OrganizationCommand, { type: "set_routing_zone_rules" }>): ExecuteResult {
+  const problems = routingZoneRuleProblems(command.rules);
+  if (problems.length > 0) refuse("invalid_value", problems[0] ?? "Invalid routing-zone rule", []);
+  const existing = edit.org.stored.get(ORGANIZATION_ROUTING_ZONES_ID);
+  if (command.rules.length === 0) {
+    if (!existing || existing.deleted) return edit.done(["No routing-zone rules configured"]);
+    edit.putEntry(ORGANIZATION_ROUTING_ZONES_ID, { type: "routing_zone_rules", rules: [] }, true);
+    return edit.done(["Project routing-zone rules cleared"]);
+  }
+  edit.putEntry(ORGANIZATION_ROUTING_ZONES_ID, { type: "routing_zone_rules", rules: [...command.rules] });
+  return edit.done([`${plural(command.rules.length, "routing-zone rule")} saved`]);
 }
 
 function fnv1aHex(raw: string): string {

@@ -35,6 +35,8 @@ export interface FittingFitContext {
   /** Branch takeoffs: the run it is cut into. */
   readonly main?: RunSize;
   readonly systemKind?: SystemKind;
+  /** Resolved parameter values to check against the family's own fit rules (when known). */
+  readonly params?: Readonly<Record<string, number | string | boolean>>;
 }
 
 export interface FittingFamilyRow {
@@ -66,9 +68,10 @@ export interface FittingFamilyRow {
   /**
    * Contract 1.14.0 (additive): the most a run made with this family may turn
    * in all, counting every one of its turns, and why, in words that end in
-   * what to do instead. Absent: no limit.
+   * what to do instead. Absent: no limit. When `appliesTo` is supplied, the
+   * limit applies only to fittings whose run size satisfies the predicate.
    */
-  readonly runTurnLimit?: { readonly maxDeg: number; readonly reason: string };
+  readonly runTurnLimit?: { readonly maxDeg: number; readonly reason: string; readonly appliesTo?: (size: RunSize) => boolean };
 }
 
 export const FITTING_FAMILY_POINT = defineExtensionPoint<FittingFamilyRow>({

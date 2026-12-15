@@ -10,6 +10,14 @@
  * into a 2 in. vent stack, and tags the building drain with its size,
  * slope and the fixture units it carries towards the outfall.
  *
+ * Reading the numbers: each row in FIXTURES carries two figures that never
+ * cross over. `dfu` is the drainage fixture unit count, and the drain sizing
+ * calc (`plumbing.size_drain`) reads it to pick the floor branch, the stack
+ * and the building drain, in nominal inches. `wsfu` is the water supply
+ * fixture unit count, and it feeds the separate `plumbing.hunter_demand`
+ * calc, whose answer is a water demand in gpm. The two totals are not
+ * interchangeable, and the demand result is in gpm, not fixture units.
+ *
  * The routes in this script are made in the same run. A later script tapping
  * an existing branch should include "run_segment" and "run_fitting" in
  * reads.kinds. Read the branch's level fact, not its area, when interpreting

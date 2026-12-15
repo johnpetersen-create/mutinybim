@@ -4,6 +4,7 @@ import type { FileLibrarySource } from "../file-provider";
 import { libraryBundleSchema, type LibraryBundleInput } from "../schema";
 import { EQUIPMENT_LIST_TEMPLATE } from "./equipment-list";
 import { baselineParameterFields } from "./parameter-sets";
+import { builtinSpecSheetItems, builtinStandardLegendItems } from "./sheet-content";
 import { mutinybimTitleBlockItems } from "./title-blocks";
 
 /**
@@ -73,6 +74,8 @@ export const AEC_LIBRARY: LibraryBundleInput = {
   ],
   scheduleTemplates: [EQUIPMENT_LIST_TEMPLATE],
   titleBlocks: mutinybimTitleBlockItems(),
+  specSheets: builtinSpecSheetItems(),
+  standardLegends: builtinStandardLegendItems(),
 };
 
 /** The built-in bundle with add-on rows joined: each row section may carry items the provider parses (an add-on's rows are plain JSON). */
@@ -119,3 +122,4 @@ export function builtinLibrarySource(): FileLibrarySource {
 export * from "./parameter-sets";
 export * from "./equipment-list";
 export * from "./title-blocks";
+export * from "./sheet-content";

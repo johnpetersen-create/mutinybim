@@ -20,7 +20,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Agent tools | 17 |
 | Block dependencies | 1 |
 | Block hops | 1 |
-| Built-in part types | 44 |
+| Built-in part types | 46 |
 | Calculations | 11 |
 | Catalog record types | 4 |
 | Commands | 1 |
@@ -34,10 +34,10 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Element classes | 2 |
 | Field providers | 1 |
 | Field resolvers | 1 |
-| Fitting families | 4 |
+| Fitting families | 5 |
 | Form schedules | 10 |
 | Link-type catalogs | 1 |
-| Lint rules | 11 |
+| Lint rules | 13 |
 | Load sections | 1 |
 | Materials | 9 |
 | Measure rules | 1 |
@@ -120,6 +120,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Connector end types | 4 |
 | Connector faces | 1 |
 | Design limit defaults | 1 |
+| Detail assemblies | 6 |
 | Diagram graphs | 3 |
 | Diagram layouts | 3 |
 | Disciplines | 1 |

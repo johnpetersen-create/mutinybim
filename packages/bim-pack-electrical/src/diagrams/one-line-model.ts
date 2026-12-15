@@ -24,6 +24,7 @@ export interface OneLineFromModel {
 
 const KIND_WORDS: ReadonlyArray<readonly [RegExp, OneLineEquipmentKind]> = [
   [/switchboard|swbd/i, "switchboard"],
+  [/meter[\s_-]*(stack|center|bank)|multi-?meter/i, "switchboard"],
   [/motor control|\bmcc\b/i, "mcc"],
   [/transfer switch|\bats\b/i, "ats"],
   [/transformer|xfmr/i, "transformer"],
@@ -97,7 +98,12 @@ export function oneLineSpecFromModel(model: ModelState): OneLineFromModel {
   const node = (e: Entry): ElectricalOneLineNode => {
     seen.add(e.part.id);
     const kids = (children.get(e.part.id) ?? []).filter((k) => !seen.has(k.part.id));
-    const kind: OneLineEquipmentKind = (e.kind === "motor" || e.kind === "equipment") && kids.length > 0 ? "panelboard" : e.kind;
+    const kind: OneLineEquipmentKind =
+      (e.kind === "motor" || e.kind === "equipment") && kids.length > 0
+        ? "panelboard"
+        : e.kind === "meter" && kids.length > 1
+          ? "switchboard"
+          : e.kind;
     return {
       id: ids.get(e.part.id) ?? e.part.id,
       kind,

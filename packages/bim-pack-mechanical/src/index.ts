@@ -63,6 +63,7 @@ export * from "./routing/size-system";
 export * from "./schedules/templates";
 export * from "./fields/vendor";
 export * from "./detail-symbols";
+export { MECHANICAL_DETAIL_ASSEMBLIES } from "./annotation/detail-assemblies";
 export * from "./loads/thermal-channels";
 export * from "./blocks/thermal-loads-table";
 export { thermalDesignDayLoadsCalc, THERMAL_DESIGN_DAY_CALCS, type DesignDayLoadsDetail, type DesignDaySpaceLoadRow } from "./calc/thermal-loads-plugin";

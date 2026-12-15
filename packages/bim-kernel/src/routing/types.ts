@@ -41,7 +41,7 @@ export type PipeMaterial = (typeof PIPE_MATERIALS)[number];
 export const PIPE_SPEC_IDS = ["type_k", "type_l", "type_m", "sch40", "dwv_sch40", "no_hub", "service_weight", "sdr9", "sdr11", "sdr7_4", "csst"] as const;
 export type PipeSpecId = (typeof PIPE_SPEC_IDS)[number];
 
-export const CONDUIT_TYPES = ["emt", "rmc", "imc", "pvc", "fmc"] as const;
+export const CONDUIT_TYPES = ["emt", "rmc", "imc", "pvc", "fmc", "ser", "seu"] as const;
 export type ConduitType = (typeof CONDUIT_TYPES)[number];
 
 const mm = z.number().finite().positive().max(10_000);

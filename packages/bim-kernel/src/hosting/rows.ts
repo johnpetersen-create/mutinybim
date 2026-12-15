@@ -23,16 +23,16 @@ export function hostLineOf(host: BimElement, elements: Elements): { readonly sta
   return lineJoinRow(host.kind)?.line(host, elements) ?? null;
 }
 
-/** Effective sill height above the host's base in mm (instance, else its type, else 0 for doors / 900 for windows and other openings). */
-export function openingSillMm(el: { readonly kind: string; readonly openingType: string; readonly typeId?: string; readonly values?: Readonly<Record<string, unknown>> }, elements: Elements): number {
+type OpeningSillSource = { readonly kind: string; readonly openingType: string; readonly typeId?: string; readonly values?: Readonly<Record<string, unknown>> };
+
+/** Effective sill above the host's base: instance, else type, else the door (0) or other opening (900 mm) default. */
+function effectiveSillMm(el: OpeningSillSource, elements: Elements): number {
   const v = elementTypeValue(elements, el as BimElement, OPENING_SILL_KEY);
   if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v;
   return el.openingType === "door" ? 0 : DEFAULT_SILL_MM;
 }
 
-function sillOf(el: BimElement & { readonly openingType: string }, elements: Elements): number {
-  return openingSillMm(el, elements);
-}
+export { effectiveSillMm as openingSillMm };
 
 /**
  * Why an opening can't take this sill, or null: below the host's base, or
@@ -48,6 +48,28 @@ export function openingSillProblem(what: string, sillMm: number, heightMm: numbe
   return null;
 }
 
+/**
+ * The sill the host void will use, and why the resulting opening would not
+ * fit. Always refuse an invalid explicit number. Create and sill-edit also
+ * refuse newly authored non-length values; resize can read legacy values.
+ */
+export function openingWallFit(opening: OpeningSillSource, elements: Elements, options: {
+  readonly what: string;
+  readonly heightMm: number;
+  readonly hostName: string;
+  readonly hostHeightMm: number | null;
+  readonly units: UnitSystem;
+  readonly rejectNonLengthSill?: boolean;
+}): { readonly sillMm: number; readonly problem: string | null } {
+  const sillMm = effectiveSillMm(opening, elements);
+  const authored = opening.values?.[OPENING_SILL_KEY];
+  const { what, heightMm, hostName, hostHeightMm, units, rejectNonLengthSill } = options;
+  const problem = rejectNonLengthSill && authored !== undefined && typeof authored !== "number"
+    ? `The ${what}'s sill height is a length in mm`
+    : openingSillProblem(what, typeof authored === "number" ? authored : sillMm, heightMm, hostName, hostHeightMm, units);
+  return { sillMm, problem };
+}
+
 /** Walls, and any kind with a line join row (a curtain wall), host openings. */
 export const OPENING_VOID_ROW: HostVoidRow = {
   kind: "opening",
@@ -60,7 +82,7 @@ export const OPENING_VOID_ROW: HostVoidRow = {
     if (w === 0 || h === 0) return null;
     const a = el.offset - w / 2;
     const b = el.offset + w / 2;
-    const sill = sillOf(el, elements);
+    const sill = effectiveSillMm(el, elements);
     if (el.openingType === "opening" && elementTypeValue(elements, el, OPENING_SHAPE_KEY) === "round") {
       const profile = roundBore({ x: el.offset, y: sill + h / 2 }, Math.min(w, h));
       return { elementId: el.id, hostId: host.id, profile, role: "open" };

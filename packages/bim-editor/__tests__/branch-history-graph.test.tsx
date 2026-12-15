@@ -411,9 +411,9 @@ describe('ProjectHubSurface lineage pill & BranchHistoryGraph live branch commit
     await waitFor(() => {
       expect(screen.getByTestId('graph-inspect-rebase')).toBeInTheDocument()
     })
-    expect(screen.getByTestId('graph-inspect-rebase')).toHaveTextContent('Rebase from Main (-5 behind)')
+    expect(screen.getByTestId('graph-inspect-rebase')).toHaveTextContent('Update from Main (-5 behind)')
     expect(screen.getByTestId('graph-inspect-merge')).toHaveTextContent('Merge into Main')
-    expect(screen.getByTestId('graph-rebased-badge-br-4d@11')).toHaveTextContent('rebased')
+    expect(screen.getByTestId('graph-rebased-badge-br-4d@11')).toHaveTextContent('updated')
 
     fireEvent.click(screen.getByTestId('graph-inspect-merge'))
     expect(onProposeMerge).toHaveBeenCalledTimes(1)

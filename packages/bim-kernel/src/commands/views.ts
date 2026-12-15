@@ -14,7 +14,7 @@ import { ANNOTATION_LINKED_ANCHORS_FEATURE } from "../reference-geometry/linked-
 import { TAGS_MASK_LEADER_FEATURE } from "../organization/model";
 import { DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEATURE, DIAGRAM_LINK_LOADS_FEATURE, DIAGRAM_SCHEMATIC_HINTS_FEATURE } from "../diagrams/definition";
 import { viewGraphicsHintsRefusal, viewGraphicsRowByKey, type ViewGraphicsHints } from "../layout/view-graphics-point";
-import { normalizeScheduleDefinitionV2 } from "../schedules/definition";
+import { normalizeScheduleDefinitionV2, staticScheduleSourceSchema } from "../schedules/definition";
 import {
   CUT_PATTERNS,
   DEFAULT_CUT_HEIGHT_MM,
@@ -280,6 +280,7 @@ export const scheduleV2ObjectSchema = z
         .strict(),
       z.object({ kind: z.literal("related"), from: id, relationship: z.string().trim().min(1).max(80), depth: z.number().int().min(1).max(8).optional() }).strict(),
       z.object({ kind: z.literal("catalog"), catalog: z.string().trim().min(1).max(80) }).strict(),
+      staticScheduleSourceSchema,
     ]),
     columns: z
       .array(
@@ -1385,18 +1386,24 @@ function followCrop(reader: TrackedReader, docs: DocumentIndex, before: Rect, af
   const d = { x: (a.x - b.x) * Math.cos(r) - (a.y - b.y) * Math.sin(r), y: (a.x - b.x) * Math.sin(r) + (a.y - b.y) * Math.cos(r) };
   const scale = nextScale ?? vp.scale;
   const size = framePaperSize(reader.model, view, after, scale);
-  // A live diagram grows down and right from its top-left corner, as it is drawn (frameForViewport).
-  const center = view.props?.diagram
+  // Schedule frames are paper content, so never apply the spatial crop delta.
+  // Legacy list schedules grow from the printed top-left, like diagrams. If
+  // that would move their centre off the sheet, keep the placed centre instead.
+  const schedule = view.viewType === "schedule";
+  const anchorTopLeft = view.props?.diagram || (schedule && view.props?.schedule && !keepCenter);
+  const proposed = anchorTopLeft
     ? roundVec({ x: vp.center.x - vp.size.x / 2 + size.x / 2, y: vp.center.y - vp.size.y / 2 + size.y / 2 })
-    : keepCenter ? vp.center : roundVec({ x: vp.center.x + d.x / scale, y: vp.center.y - d.y / scale });
-  const next: Viewport = { ...vp, scale, center, size };
+    : keepCenter || schedule ? vp.center : roundVec({ x: vp.center.x + d.x / scale, y: vp.center.y - d.y / scale });
   const paper = paperOf(sheet);
-  if (!keepCenter && (center.x < 0 || center.y < 0 || center.x > paper.x || center.y > paper.y)) {
+  const offSheet = proposed.x < 0 || proposed.y < 0 || proposed.x > paper.x || proposed.y > paper.y;
+  const center = schedule && offSheet ? vp.center : proposed;
+  const next: Viewport = { ...vp, scale, center, size };
+  if (!schedule && !keepCenter && offSheet) {
     const units = unitSystemOf(reader.model);
     const modelMove = `(${lengthText(a.x - b.x, units)}, ${lengthText(a.y - b.y, units)})`;
     const onPaper = (p: Vec2) => `(${paperLengthText(p.x, units)}, ${paperLengthText(p.y, units)})`;
     fail(
-      `The crop centre moves ${modelMove} in the model, so the viewport on sheet ${sheet.number} would follow it from ${onPaper(vp.center)} to ${onPaper(center)} on paper, off the ${paperSizeText(paper.x, paper.y, units)} sheet. Send keepViewportCenter: true to keep the viewport where it is, or check the crop's units (millimetres).`,
+      `The crop centre moves ${modelMove} in the model, so the viewport on sheet ${sheet.number} would follow it from ${onPaper(vp.center)} to ${onPaper(center)} on paper, off the ${paperSizeText(paper.x, paper.y, units)} sheet. Keep the viewport in place on the sheet (keepViewportCenter: true), or check the crop's units (millimetres).`,
       [vp.id, view.id],
     );
   }

@@ -7,7 +7,7 @@ import { lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import type { TrackedReader } from "../model";
-import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingSillProblem } from "../hosting/rows";
+import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingWallFit } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { SURFACE_BIND_TARGETS, type GeometricPlacement, type LinePlacement, type PointPlacement, type SurfaceBinding } from "../placement/geometric";
 import { surfaceFaceRow } from "../surfaces/faces";
@@ -566,14 +566,14 @@ function createHosted(d: Draft, c: CreateHosted): string {
   const values: Record<string, ParamValue> = { ...(c.values ?? {}) };
   if (c.side === -1) values["host.side"] = -1;
   const height = c.size?.heightMm ?? typeSize?.heightMm ?? (openingType === "window" ? 1219 : 2134);
-  // A sill given on the command (the opening's `opening.sill_mm` value) has to leave the opening inside its wall.
-  const sill = values[OPENING_SILL_KEY];
-  if (sill !== undefined) {
-    const hostName = `${words(host.kind).toLowerCase()} ${host.id}`;
-    const why = typeof sill === "number" ? openingSillProblem(what, sill, height, hostName, host.kind === "wall" ? host.height : null, units) : `The ${what}'s sill height is a length in mm`;
-    if (why) refuse("invalid_value", why, [host.id]);
-  }
-  const newLo = openingSillMm({ kind: "opening", openingType, ...(type ? { typeId: type.id } : {}), values }, d.working);
+  // If it inherits a sill, include that type in the command's read set.
+  if (type && values[OPENING_SILL_KEY] === undefined) d.reader.find(type.id);
+  const { sillMm: newLo, problem } = openingWallFit(
+    { kind: "opening", openingType, ...(type ? { typeId: type.id } : {}), values },
+    d.working,
+    { what, heightMm: height, hostName: `${words(host.kind).toLowerCase()} ${host.id}`, hostHeightMm: host.kind === "wall" ? host.height : null, units, rejectNonLengthSill: true },
+  );
+  if (problem) refuse("invalid_value", problem, [host.id]);
   const newHi = newLo + height;
   for (const id of hostedIds(d.reader.model.elements, host.id)) {
     const other = d.reader.model.elements[id];

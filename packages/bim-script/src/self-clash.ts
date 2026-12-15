@@ -96,6 +96,7 @@ export function evaluateSelfClashesOnModel(
         ruleset: "coordination",
         types: ["hard", "self"],
         scope: "touched",
+        includeLinked: false,
         ...(options.toleranceIn !== undefined ? { toleranceIn: options.toleranceIn } : {}),
       },
       checkedIds,

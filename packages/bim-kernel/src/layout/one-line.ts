@@ -82,6 +82,16 @@ export interface OneLineLayoutOptions {
   readonly orientation?: OneLineOrientation;
   /** The model the diagram reads live values from; absent: the description carries everything it draws. */
   readonly model?: ModelState;
+  /** Tighten column and label spacing for dense multi-branch diagrams. */
+  readonly compact?: boolean;
+  /** Target maximum diagram width on paper (mm); layout may auto-compact when exceeded. */
+  readonly maxWidthMm?: number;
+  /** 1-based sheet index when partitioning a wide diagram across multiple sheets. */
+  readonly sheetIndex?: number;
+  /** Total sheet count when partitioning a wide diagram across multiple sheets. */
+  readonly sheetCount?: number;
+  /** Optional display labels for each sheet in 1-based order, used on continuation callouts. */
+  readonly sheetNumbers?: readonly string[];
 }
 
 export interface OneLineLayout {
@@ -186,7 +196,17 @@ function notDrawnHere(): string {
 export function layoutOneLine(spec: OneLineSpec, options: OneLineLayoutOptions = {}): OneLineLayout {
   const row = diagramLayoutRow(ONE_LINE_KIND);
   if (!row) throw new Error(notDrawnHere());
-  const out = row.layout(spec, { model: options.model ?? NO_MODEL, ...(options.orientation ? { orientation: options.orientation } : {}) });
+  const layoutOptions: Record<string, unknown> = {};
+  if (options.compact !== undefined) layoutOptions["compact"] = options.compact;
+  if (options.maxWidthMm !== undefined) layoutOptions["maxWidthMm"] = options.maxWidthMm;
+  if (options.sheetIndex !== undefined) layoutOptions["sheetIndex"] = options.sheetIndex;
+  if (options.sheetCount !== undefined) layoutOptions["sheetCount"] = options.sheetCount;
+  if (options.sheetNumbers !== undefined) layoutOptions["sheetNumbers"] = options.sheetNumbers;
+  const out = row.layout(spec, {
+    model: options.model ?? NO_MODEL,
+    ...(options.orientation ? { orientation: options.orientation } : {}),
+    ...(Object.keys(layoutOptions).length > 0 ? { options: layoutOptions } : {}),
+  });
   if (isPackRefusal(out)) throw new Error(out.refused);
   return out;
 }

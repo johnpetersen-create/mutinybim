@@ -1,4 +1,4 @@
-import { parseModelReviews, parseReviewContext, ReviewAccessDenied, ReviewContextChanged, type ModelReviewProvider, type ModelReviewTarget, type ReviewSelection } from "./model-reviews";
+import { parseModelReviews, parseReviewList, parseReviewContext, parseReviewDetail, ReviewAccessDenied, ReviewContextChanged, type ModelReviewProvider, type ModelReviewTarget, type ReviewSelection } from "./model-reviews";
 
 const MAX_RESPONSE = 512 * 1024;
 
@@ -7,6 +7,11 @@ const MAX_RESPONSE = 512 * 1024;
 export function configuredReviews(origin: string, env: NodeJS.ProcessEnv = process.env): ModelReviewProvider | undefined {
   const endpoint = env.MUTINYBIM_WEB_REVIEWS_URL;
   const key = env.MUTINYBIM_WEB_REVIEWS_KEY;
+  const liveLists = env.MUTINYBIM_WEB_REVIEW_LIST_WATCH === "1";
+  if (liveLists && (!endpoint || !key || env.MUTINYBIM_WEB_REVIEW_CONTEXT !== "1" ||
+      env.MUTINYBIM_WEB_REVIEW_DETAILS !== "1" || env.MUTINYBIM_WEB_REVIEW_WATCH !== "1")) {
+    throw new Error("[mutinybim-web] Live review lists require a review service, firm choices and live shared sheets");
+  }
   if (endpoint === undefined && key === undefined) return undefined;
   const invalid = () => new Error("[mutinybim-web] Check the review service URL and dedicated key");
   if (!endpoint || !key || !/^[\x21-\x7e]{32,512}$/.test(key)) throw invalid();
@@ -19,14 +24,29 @@ export function configuredReviews(origin: string, env: NodeJS.ProcessEnv = proce
 
   const contextUrl = new URL(url);
   contextUrl.pathname = url.pathname.replace(/\/$/, "") + "/context";
-  const request = async (endpoint: URL, { userId, sessionId, modelId, branch, revision }: ModelReviewTarget,
-    selection?: ReviewSelection, contextVersion?: string): Promise<unknown> => {
-    const response = await fetch(endpoint, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
+  const detailUrl = new URL(url);
+  detailUrl.pathname = url.pathname.replace(/\/$/, "") + "/detail";
+  const details = env.MUTINYBIM_WEB_REVIEW_CONTEXT === "1" && env.MUTINYBIM_WEB_REVIEW_DETAILS === "1";
+  type Query = {
+    selection?: ReviewSelection;
+    contextVersion?: string;
+    detailKey?: string;
+    watchSignal?: AbortSignal;
+    list?: { listKey?: string };
+  };
+  const send = (endpoint: URL, { userId, sessionId, modelId, branch, revision }: ModelReviewTarget,
+    { selection, contextVersion, detailKey, watchSignal, list }: Query) =>
+    fetch(endpoint, {
+      method: "POST", redirect: "error", signal: watchSignal ?? AbortSignal.timeout(5000),
       headers: { "content-type": "application/json", authorization: "Bearer " + key, "x-review-session-id": sessionId,
+        ...(list ? { "x-review-list-watch": "1" } : {}),
+        ...(watchSignal ? { accept: "application/octet-stream" } : {}),
+        ...(details && contextVersion ? { "x-review-details": "1" } : {}),
         ...(contextVersion ? { "x-review-context-version": contextVersion } : {}) },
-      body: JSON.stringify({ userId, modelId, branch, revision, selection }),
+      body: JSON.stringify({ userId, modelId, branch, revision, selection, detailKey, listKey: list?.listKey }),
     });
+  const request = async (endpoint: URL, target: ModelReviewTarget, query: Query): Promise<unknown> => {
+    const response = await send(endpoint, target, query);
     if (response.status !== 200 || !response.body || response.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") {
       await response.body?.cancel();
       if (response.status === 403 || response.status === 404) throw new ReviewAccessDenied();
@@ -50,12 +70,27 @@ export function configuredReviews(origin: string, env: NodeJS.ProcessEnv = proce
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
   };
   const read: ModelReviewProvider = async (target, version) => {
-    const body = await request(url, target, undefined, version);
+    const body = await request(url, target, { contextVersion: version });
     if (!body || typeof body !== "object" || !("reviews" in body)) throw new Error("Invalid review response");
-    return parseModelReviews(body.reviews);
+    return parseModelReviews(body.reviews, details && !!version);
   };
   if (env.MUTINYBIM_WEB_REVIEW_CONTEXT === "1") {
-    read.context = async (target, selection) => parseReviewContext(await request(contextUrl, target, selection));
+    read.context = async (target, selection) => parseReviewContext(await request(contextUrl, target, { selection }));
+  }
+  if (details) {
+    read.detail = async (target, version, detailKey) =>
+      parseReviewDetail(await request(detailUrl, target, { contextVersion: version, detailKey }), { detailKey, revision: target.revision });
+  }
+  if (details && env.MUTINYBIM_WEB_REVIEW_WATCH === "1") {
+    const watchUrl = new URL(url);
+    watchUrl.pathname = url.pathname.replace(/\/$/, "") + "/watch";
+    read.watch = (target, version, detailKey, signal) => send(watchUrl, target, { contextVersion: version, detailKey, watchSignal: signal });
+    if (liveLists) {
+      read.listWatch = {
+        read: async (target, version) => parseReviewList(await request(url, target, { contextVersion: version, list: {} })),
+        watch: (target, version, listKey, signal) => send(watchUrl, target, { contextVersion: version, watchSignal: signal, list: { listKey } }),
+      };
+    }
   }
   return read;
 }

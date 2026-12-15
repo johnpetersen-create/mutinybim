@@ -1571,6 +1571,7 @@ export class ModelViewer3D {
         const body = solidGeometry(solid);
         const mesh = new THREE.Mesh(body, fillMat);
         placeSolid(mesh, solid);
+        mesh.userData.redlineElementId = solid.elementId;
         mesh.renderOrder = order - 2;
         root.add(mesh);
         const line = new THREE.LineSegments(new THREE.EdgesGeometry(body, 30), lineMat);
@@ -1580,6 +1581,24 @@ export class ModelViewer3D {
         root.add(line);
       }
     }
+  }
+
+  /** Fit both sides of the displayed comparison, including additions outside the saved model.
+   * A partial overlay cannot confirm a request to review every proposed part. */
+  async frameRedlineComparison(proposedIds: readonly string[]): Promise<boolean> {
+    const canvas = this.renderer.domElement;
+    const ready = () => canvas.isConnected && canvas.clientWidth > 0 && canvas.clientHeight > 0 && !this.renderer.getContext().isContextLost();
+    if (!ready() || !proposedIds.length) return false;
+    const missing = new Set(proposedIds);
+    for (const child of this.redlineAfterRoot.children) {
+      const id: unknown = child.userData.redlineElementId;
+      if (typeof id === "string") missing.delete(id);
+    }
+    if (missing.size) return false;
+    const box = new THREE.Box3().setFromObject(this.redlineAfterRoot).expandByObject(this.redlineBeforeRoot);
+    if (box.isEmpty() || ![...box.min.toArray(), ...box.max.toArray()].every(Number.isFinite)) return false;
+    await this.frame(box.expandByScalar(1.5), false);
+    return ready();
   }
 
   /** Showing another side only changes outline visibility, not model geometry or the camera. */

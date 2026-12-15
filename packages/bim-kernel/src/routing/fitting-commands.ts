@@ -147,13 +147,16 @@ function swapFitting(model: ModelState, cmd: Extract<FittingCommand, { type: "sw
   const main = mainSizeOf(working, f);
   const system = systemOf(working, f);
   const sizes = f.fittingType === "accessory" && main ? [main] : f.ports.map((p) => p.size);
-  const why = familyMismatch(family, { fittingType: f.fittingType, domain: f.domain, sizes, systemKind: system.systemKind, ...(f.angleDeg !== undefined ? { angleDeg: f.angleDeg } : {}), ...(main ? { main } : {}) });
+  const baseFit = { fittingType: f.fittingType, domain: f.domain, sizes, systemKind: system.systemKind, ...(f.angleDeg !== undefined ? { angleDeg: f.angleDeg } : {}), ...(main ? { main } : {}) };
+  const why = familyMismatch(family, baseFit);
   if (why) refuse("profile_incompatible", `The ${name} can't be a ${family.name}: ${why}`, [f.id]);
   const bad = paramIssue(family, cmd.params);
   if (bad) refuse("invalid_value", `${family.name}: ${bad}`, [f.id]);
   // Same type: the parameters given change, the rest stay (Mirror changes only the flat side).
   const given = f.family === family.id ? { ...(f.params ?? {}), ...(cmd.params ?? {}) } : cmd.params;
   const params = resolveParams(family, f.domain === "pipe" ? pipeParams(family, sizes[0], given) : given);
+  const paramWhy = familyMismatch(family, { ...baseFit, params });
+  if (paramWhy) refuse("profile_incompatible", `The ${name} can't be a ${family.name}: ${paramWhy}`, [f.id]);
   const joint = jointIssue(family, params, sizes[0]);
   if (joint) refuse("profile_incompatible", `The ${name} can't be a ${family.name}: ${joint}`, [f.id]);
   if (f.family === family.id && JSON.stringify(resolveParams(family, f.params)) === JSON.stringify(params)) refuse("invalid_value", `The ${name} is already a ${family.name} with those settings`, [f.id]);

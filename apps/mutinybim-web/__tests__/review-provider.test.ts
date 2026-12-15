@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { createServer, type RequestListener } from "node:http";
 import { once } from "node:events";
-import { parseReviewContext, ReviewAccessDenied } from "../src/model-reviews";
+import { parseModelReviews, parseReviewDetail, parseReviewContext, ReviewAccessDenied } from "../src/model-reviews";
 import { configuredReviews } from "../src/review-provider";
 
 const origin = "http://127.0.0.1:3100";
@@ -103,4 +103,88 @@ test("hosted reviews opt in to firm selection and pass the resulting version to 
       ["/shared", sessionId, "second", target],
     ]);
   } finally { server.close(); server.closeAllConnections(); }
+});
+
+test("review sheets are an explicit opt-in and send only the exact review and context", async () => {
+  const card = { title: "Plan", summary: "Check this area.", firm: "Studio", revision: 4, detailKey: "shared-one" };
+  const mark = { shape: "line", x1: 0, y1: 100, x2: 1000, y2: 600 };
+  const detail = { detailKey: card.detailKey, revision: 4, sheet: { name: "Lobby", width: 1000, height: 600 }, markups: [mark] };
+  const calls: unknown[] = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const part of req) body += part;
+    calls.push([req.url, req.headers["x-review-session-id"], req.headers["x-review-context-version"], req.headers["x-review-details"], JSON.parse(body)]);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(req.url === "/shared/detail" ? detail : { reviews: [card] }));
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected HTTP server");
+    const env = { MUTINYBIM_WEB_REVIEWS_URL: "http://127.0.0.1:" + address.port + "/shared", MUTINYBIM_WEB_REVIEWS_KEY: key };
+    expect(configuredReviews(origin, { ...env, MUTINYBIM_WEB_REVIEW_CONTEXT: "1" })?.detail).toBeUndefined();
+    expect(configuredReviews(origin, { ...env, MUTINYBIM_WEB_REVIEW_DETAILS: "1" })?.detail).toBeUndefined();
+    const reader = configuredReviews(origin, { ...env, MUTINYBIM_WEB_REVIEW_CONTEXT: "1", MUTINYBIM_WEB_REVIEW_DETAILS: "1" })!;
+    const subject = { ...target, sessionId };
+    expect(await reader(subject, "current")).toEqual([card]);
+    expect(await reader.detail!(subject, "current", card.detailKey)).toEqual(detail);
+    expect(calls).toEqual([
+      ["/shared", sessionId, "current", "1", target],
+      ["/shared/detail", sessionId, "current", "1", { ...target, detailKey: card.detailKey }],
+    ]);
+  } finally { server.close(); server.closeAllConnections(); }
+  expect(() => parseModelReviews([card, card], true)).toThrow();
+  for (const invalid of [
+    { detailKey: "other" }, { revision: 3 }, { markups: [] }, { markups: Array(33).fill(mark) },
+    { sheet: { ...detail.sheet, width: 1001 } }, { sheet: { ...detail.sheet, name: sessionId } },
+    ...[{ x1: -1 }, { x2: 1001 }, { y1: 1.5 }, { y2: 601 }, { shape: "svg" }, { x1: 1000, y1: 600 }, { shape: "rect", y1: 600 }]
+      .map(change => ({ markups: [{ ...mark, ...change }] })),
+  ]) expect(() => parseReviewDetail({ ...detail, ...invalid }, card)).toThrow();
+});
+
+test("watch requires both optional features and cancels stalled response headers and silent streams", async () => {
+  const { watchReview } = await import("../src/review-watch");
+  const env = { MUTINYBIM_WEB_REVIEWS_URL: "http://127.0.0.1:4111/shared", MUTINYBIM_WEB_REVIEWS_KEY: key, MUTINYBIM_WEB_REVIEW_WATCH: "1" };
+  expect(configuredReviews(origin, env)?.watch).toBeUndefined();
+  expect(configuredReviews(origin, { ...env, MUTINYBIM_WEB_REVIEW_CONTEXT: "1" })?.watch).toBeUndefined();
+  const controller = new AbortController();
+  const pulse = jest.fn(), lost = jest.fn();
+  jest.useFakeTimers();
+  try {
+    const headers = Promise.withResolvers<Response>();
+    const ended = jest.fn();
+    const opening = watchReview(controller, () => headers.promise, pulse, lost).then(ended);
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(controller.signal.aborted).toBe(true);
+    expect(lost).toHaveBeenCalledTimes(1);
+    expect(ended).toHaveBeenCalledTimes(1);
+    const cancel = jest.fn();
+    headers.resolve(new Response(new ReadableStream<Uint8Array>({ cancel })));
+    await opening;
+    await jest.advanceTimersByTimeAsync(0);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(pulse).not.toHaveBeenCalled();
+    const watch = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(Uint8Array.of(1)); } });
+    const pending = watchReview(watch, async () => new Response(stream, { headers: { "content-type": "application/octet-stream" } }), pulse, lost);
+    await jest.advanceTimersByTimeAsync(29_999);
+    expect(pulse).toHaveBeenCalledTimes(1);
+    expect(watch.signal.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(watch.signal.aborted).toBe(true);
+    expect(lost).toHaveBeenCalledTimes(2);
+  } finally { jest.useRealTimers(); }
+});
+
+test("enabling live lists never silently falls back to summaries without a watch", () => {
+  const env = {
+    MUTINYBIM_WEB_REVIEWS_URL: "http://127.0.0.1:4111/shared", MUTINYBIM_WEB_REVIEWS_KEY: key,
+    MUTINYBIM_WEB_REVIEW_CONTEXT: "1", MUTINYBIM_WEB_REVIEW_DETAILS: "1", MUTINYBIM_WEB_REVIEW_WATCH: "1",
+    MUTINYBIM_WEB_REVIEW_LIST_WATCH: "1",
+  };
+  expect(configuredReviews(origin, env)?.listWatch).toBeDefined();
+  for (const name of Object.keys(env).filter(name => name !== "MUTINYBIM_WEB_REVIEW_LIST_WATCH")) {
+    expect(() => configuredReviews(origin, { ...env, [name]: undefined })).toThrow("Live review lists require");
+  }
 });

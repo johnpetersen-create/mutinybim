@@ -31,7 +31,7 @@ export interface MergeFieldConflict {
   readonly theirs: unknown;
 }
 
-export type MergeConflictKind = "both_modified" | "deleted_on_main" | "deleted_on_branch" | "both_added" | "connection";
+export type MergeConflictKind = "both_modified" | "deleted_on_main" | "deleted_on_branch" | "both_added" | "connection" | "duplicate_document";
 
 /** An element both sides changed differently, with both plain words and structured field-level details for agents & UIs. */
 export interface MergeConflict {
@@ -40,6 +40,8 @@ export interface MergeConflict {
   readonly kind?: MergeConflictKind;
   /** Structured per-field differences when both sides modified or added the element. */
   readonly fields?: readonly MergeFieldConflict[];
+  /** On `duplicate_document` conflicts, the existing Main element id that this branch element duplicates or overlaps. */
+  readonly duplicateOfElementId?: ElementId;
 }
 
 /** One explicit resolution supplied by a person or AI agent to settle a merge conflict. */

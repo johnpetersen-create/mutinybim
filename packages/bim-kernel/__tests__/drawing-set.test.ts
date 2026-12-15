@@ -182,6 +182,24 @@ describe("schedules", () => {
     expect(after.center.y - after.size.y / 2).toBeCloseTo(before.center.y - before.size.y / 2, 1);
   });
 
+  it.each([
+    { x: 914, keep: false },
+    { x: 200, keep: true },
+  ])("keeps a legacy schedule centre at x=$x when top-left growth would leave the paper or keep is explicit", ({ x, keep }) => {
+    const center = { x, y: 150 };
+    let m = createDemoModel();
+    m = run(m, { type: "create_sheet", sheetId: "s1", number: "M-601", name: "Schedules", titleBlock: "arch_d_mutinybim" });
+    m = run(m, { type: "create_view", viewId: "sch", name: "Terminals", viewType: "schedule", props: { schedule: { ...terminals, itemize: false, columns: [{ field: "type" }] } } });
+    m = run(m, { type: "place_viewport", viewportId: "vp", sheetId: "s1", viewId: "sch", center });
+    const before = documentIndex(m).viewportByView.get("sch");
+    m = run(m, { type: "set_view_properties", viewId: "sch", props: { schedule: terminals }, ...(keep ? { keepViewportCenter: true } : {}) });
+    const after = documentIndex(m).viewportByView.get("sch");
+    if (!before || !after) throw new Error("not placed");
+    expect(after.size.x).toBeGreaterThan(before.size.x);
+    if (!keep) expect(x + (after.size.x - before.size.x) / 2).toBeGreaterThan(36 * 25.4);
+    expect(after.center).toEqual(center);
+  });
+
   it("the sheet list shows each sheet's latest revision", () => {
     let m = createDemoModel();
     m = run(m, { type: "create_sheet", sheetId: "s1", number: "M-001", name: "Legend", revisions: [{ number: "1", date: "2026-10-01", description: "Permit" }] });

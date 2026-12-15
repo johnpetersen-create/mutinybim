@@ -7,10 +7,16 @@ import {
   commandSchema,
   createTagStyleFromPreset,
   DEFAULT_SETTINGS,
+  detailAssemblyById,
+  detailAssemblyCommands,
   elementValues,
   exampleFoldingLeaves,
   END_INVERT_KEY,
   executeCommand,
+  extractLinkedWalls,
+  lineStyleFor,
+  rectangleLines,
+  snapToLinkedWallFace,
   installModelSetupHost,
   HANDOFF_FROM_SYSTEM_KEY,
   HANDOFF_TARGET_ID_KEY,
@@ -22,6 +28,7 @@ import {
   takeoffScheduleDefinition,
   TILE_2FT_MM,
   TILE_4FT_MM,
+  titleBlockRowSchema,
   unitSystemOf,
   withUpgradePolicy,
   type Command,
@@ -154,6 +161,7 @@ import { SHOWCASE_SHEET_MARKUPS } from "./showcase-markups";
 import { appendShowcaseDetails } from "./showcase-details";
 import { showcaseTechnicalRoomPlate } from "./showcase-technical-room";
 import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
+import { showcaseOpeningSills } from "./showcase-opening-sills";
 import { SHORT_TAKEOFF_SYSTEM, showcaseShortTakeoffRuns, showcaseShortTakeoffSheet } from "./showcase-short-takeoff";
 
 /**
@@ -1181,6 +1189,15 @@ function buildShowcase(modelId: string): ModelState {
   const discFused = mustBuiltin("builtin:disconnect-fused-100-480@1");
   const discNf30 = mustBuiltin("builtin:disconnect-nf-30-480@1");
   const rec = mustBuiltin("builtin:duplex-receptacle@1");
+  // A standalone IFC cut detail to the west of the building on E-101.
+  const studioMin = pt(-7 * FT, 17 * FT);
+  const studioMax = pt(studioMin.x + INT_T, 24 * FT);
+  const studioWalls = extractLinkedWalls([{ modelId: "showcase-architecture", label: "Studio IFC", elements: [{
+    globalId: "7YvctVUKr0kugbFTf53O9L", name: "Studio divider", ifcClass: "IFCWALL", kind: "wall",
+    box: [studioMin.x, studioMin.y, 0, studioMax.x, studioMax.y, H1],
+  }] }]);
+  const studioSnap = snapToLinkedWallFace(pt(studioMin.x - FT, 20.5 * FT), studioWalls);
+  if (!studioSnap) throw new Error("Missing studio partition face");
   const gfci = mustBuiltin("builtin:gfci-receptacle@1");
   const quad = mustBuiltin("builtin:quad-receptacle@1");
   const floorRec = mustBuiltin("builtin:floor-receptacle@1");
@@ -2547,6 +2564,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "rec-104", typeId: gfci.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-core", stationMm: Math.round(17.8 * FT), side: -1 }, offsetMm: Math.round(44 * IN), mark: "GFCI-K2" },
     { type: "place_part", partId: "rec-105", typeId: rec.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-core", stationMm: Math.round(3.0 * FT), side: -1 }, offsetMm: Math.round(18 * IN), mark: "R-01" },
     { type: "place_part", partId: "rec-106", typeId: rec.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-studio-div", stationMm: Math.round(5.5 * FT), side: 1 }, offsetMm: Math.round(18 * IN), mark: "R-02" },
+    { type: "place_part", partId: "rec-ifc", typeId: rec.id, levelId: "L1", position: studioSnap.pointOnFace, host: studioSnap.host, offsetMm: Math.round(18 * IN), mark: "R-IFC" },
     { type: "place_part", partId: "rec-107", typeId: rec.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-studio-div", stationMm: Math.round(17.5 * FT), side: 1 }, offsetMm: Math.round(18 * IN), mark: "R-03" },
     // Stagger Q-01 to station 8.2' on east face so it never collides with R-02 (5.5' on west face)!
     { type: "place_part", partId: "rec-108", typeId: quad.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-studio-div", stationMm: Math.round(8.2 * FT), side: -1 }, offsetMm: Math.round(18 * IN), mark: "Q-01" },
@@ -4014,6 +4032,8 @@ function buildShowcase(modelId: string): ModelState {
             showLinkLoads: true,
             showWarnings: true,
             faultCurrent: true,
+            compact: true,
+            maxWidthMm: 780,
             minLoadRatingA: 60,
             phaseScope: "new",
             includeEquipmentIds: ["rtu-1"],
@@ -4447,6 +4467,15 @@ function buildShowcase(modelId: string): ModelState {
       },
     },
 
+    ...rectangleLines(studioMin, studioMax).map(([a, b], i): Command => ({
+      type: "add_drawing_item", itemId: `studio-ifc-face-${i}`, ownerId: "view-elec-power",
+      shape: "line", points: [a, b], lineStyle: lineStyleFor("medium"),
+    })),
+    {
+      type: "create_text_note", itemId: "studio-ifc-label", ownerId: "view-elec-power",
+      at: pt(-13 * FT, 26 * FT), width: 32, textSize: 1.8,
+      paragraphs: [{ runs: [{ text: "IFC WALL MOUNT", bold: true }] }],
+    },
     // ---- New-feature annotations & locks showcase ----
     // Multi-line leader callouts (auto-snapped leader landing + always-draggable elbow grip)
     {
@@ -4543,6 +4572,62 @@ function buildShowcase(modelId: string): ModelState {
 
   // Append CAD-standard Mechanical & Plumbing Drafting Details sheets (M-501 & P-501 + live P-001 Plumbing Legend)
   m = appendShowcaseDetails(m);
+
+  // Expand two registered SMACNA 2D detail assemblies onto Mechanical Details sheet M-501 via `detailAssemblyCommands`
+  const smacnaDetailCmds = withModelStatePacks(m, (): Command[] => {
+    const takeoff = detailAssemblyById("mechanical.duct_branch_takeoff_45");
+    const trapeze = detailAssemblyById("mechanical.duct_trapeze_hanger");
+    if (!takeoff || !trapeze) {
+      throw new Error("showcase: missing registered SMACNA mechanical detail assemblies");
+    }
+    const takeoffScale = takeoff.defaultScale ?? 12;
+    const trapezeScale = trapeze.defaultScale ?? 8;
+    return [
+      {
+        type: "create_view",
+        viewId: "view-detail-smacna-takeoff",
+        name: takeoff.name,
+        viewType: "detail",
+        props: { scale: takeoffScale, discipline: "mechanical" },
+      },
+      ...detailAssemblyCommands(takeoff, {
+        ownerId: "view-detail-smacna-takeoff",
+        idPrefix: "dtl-smacna-takeoff",
+        origin: { x: 0, y: 0 },
+        detailGroup: takeoff.id,
+      }),
+      { type: "set_view_crop", viewId: "view-detail-smacna-takeoff", fit: true },
+      {
+        type: "place_viewport",
+        viewportId: "vp-detail-smacna-takeoff",
+        sheetId: "sheet-m501",
+        viewId: "view-detail-smacna-takeoff",
+        center: { x: 670, y: 425 },
+      },
+      {
+        type: "create_view",
+        viewId: "view-detail-smacna-trapeze",
+        name: trapeze.name,
+        viewType: "detail",
+        props: { scale: trapezeScale, discipline: "mechanical" },
+      },
+      ...detailAssemblyCommands(trapeze, {
+        ownerId: "view-detail-smacna-trapeze",
+        idPrefix: "dtl-smacna-trapeze",
+        origin: { x: 0, y: 0 },
+        detailGroup: trapeze.id,
+      }),
+      { type: "set_view_crop", viewId: "view-detail-smacna-trapeze", fit: true },
+      {
+        type: "place_viewport",
+        viewportId: "vp-detail-smacna-trapeze",
+        sheetId: "sheet-m501",
+        viewId: "view-detail-smacna-trapeze",
+        center: { x: 670, y: 185 },
+      },
+    ];
+  });
+  m = runCmds(m, smacnaDetailCmds);
 
   // =========================================================================
   // 8. CIVIL SITE GRADING (LandXML TINs) & EXTERIOR STORM DRAINAGE PACKAGE
@@ -6264,9 +6349,82 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  // #1063: Custom graphic TitleBlockDefinition wired onto G-025 (ANSI B right-edge strip) combining
+  // composable vector graphic slots (rects, lines, polygon accent badge, {field} bindings) with
+  // standard revisions and sheet_data slots so reviewed identifiers print with zero value mismatches.
+  const g025GraphicTitleBlockRow = titleBlockRowSchema.parse({
+    id: "showcase:title_block:ansi_b_graphic",
+    revision: 1,
+    name: "MutinyBIM Graphic ANSI B",
+    definition: {
+      schema: 1,
+      paperName: "ANSI B",
+      paperMm: { x: 17 * 25.4, y: 11 * 25.4 },
+      marginsMm: { top: 10, right: 10, bottom: 10, left: 12.7 },
+      orientation: "right",
+      stripWidthMm: 76,
+      colors: { ink: "#1C1E1B", label: "#5B6157", accent: "#9DB01C", tint: "#F4F7E1" },
+      fonts: {
+        display: { family: "Liberation Sans", weight: 700, file: "/mutinybim/fonts/LiberationSans-Bold.ttf", capHeight: 0.716 },
+        displayBold: { family: "Liberation Sans", weight: 700, file: "/mutinybim/fonts/LiberationSans-Bold.ttf", capHeight: 0.716 },
+        body: { family: "Liberation Sans", weight: 400, file: "/mutinybim/fonts/LiberationSans-Regular.ttf", capHeight: 0.716 },
+      },
+      lines: { borderMm: 0.7, dividerMm: 0.35, ruleMm: 0.18, accentRuleMm: 0.55 },
+      slots: [
+        {
+          kind: "graphic",
+          heightMm: 62,
+          label: "Graphic cover banner",
+          rects: [
+            { x: 0, y: 0, width: 76, height: 12, fill: "#F4F7E1" },
+            { x: 4, y: 17, width: 68, height: 41, stroke: "#1C1E1B", weightMm: 0.25 },
+          ],
+          polygons: [
+            {
+              points: [
+                { x: 4, y: 2.5 },
+                { x: 11, y: 2.5 },
+                { x: 7.5, y: 9.5 },
+              ],
+              fill: "#9DB01C",
+              stroke: "#1C1E1B",
+              weightMm: 0.25,
+            },
+          ],
+          lines: [
+            { x1: 4, y1: 12, x2: 72, y2: 12, weightMm: 0.55, color: "#9DB01C" },
+            { x1: 6, y1: 37, x2: 70, y2: 37, weightMm: 0.18, dashed: true, color: "#5B6157" },
+          ],
+          texts: [
+            { text: "GRAPHIC COVER", x: 14, y: 8.5, capMm: 2.8, font: "displayBold", color: "#1C1E1B", maxWidthMm: 58 },
+            { text: "PROJECT", x: 6, y: 22.5, capMm: 1.8, font: "body", color: "#5B6157" },
+            { field: "project_name", x: 6, y: 31, capMm: 2.8, font: "displayBold", uppercase: true, maxWidthMm: 64 },
+            { template: "STATUS: {issue_purpose}", x: 6, y: 44.5, capMm: 2.1, font: "display", color: "#1C1E1B", maxWidthMm: 64 },
+            { field: "date", text: "DRAFT ISSUE", x: 6, y: 53, capMm: 2.0, font: "body", color: "#5B6157", maxWidthMm: 64 },
+          ],
+        },
+        { kind: "revisions" },
+        { kind: "sheet_data", heightMm: 30 },
+        {
+          kind: "graphic",
+          heightMm: 50,
+          label: "Graphic sheet ID badge",
+          rects: [{ x: 4, y: 20, width: 68, height: 24, fill: "#F4F7E1", stroke: "#1C1E1B", weightMm: 0.45 }],
+          lines: [{ x1: 4, y1: 17, x2: 72, y2: 17, weightMm: 0.25, color: "#9DB01C" }],
+          texts: [
+            { text: "SHEET TITLE", x: 4, y: 6, capMm: 1.8, font: "body", color: "#5B6157" },
+            { field: "sheet_title", x: 4, y: 13.5, capMm: 2.7, font: "display", uppercase: true, maxWidthMm: 68 },
+            { template: "{sheet_number}", x: 38, y: 37, capMm: 10.5, anchor: "middle", font: "displayBold", color: "#1C1E1B", maxWidthMm: 60 },
+          ],
+        },
+      ],
+    },
+  });
+
   m = runCmds(m, [
     { type: "create_sheet", sheetId: "sheet-g025-title", number: "G-025", name: "COVER AND DRAWING INDEX",
       discipline: "general", group: "Coordination", sortOrder: 812, titleBlock: "ansi_b_mutinybim",
+      titleBlockRow: g025GraphicTitleBlockRow,
       fields: { project_name: "Synthetic title review", project_number: "P-SYN-025", contract_number: "AG-SYN-462" } },
     { type: "add_drawing_item", itemId: "g025-frame", ownerId: "sheet-g025-title", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
     { type: "add_drawing_item", itemId: "g025-hdr-rule", ownerId: "sheet-g025-title", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
@@ -6826,6 +6984,7 @@ function buildShowcase(modelId: string): ModelState {
   ]);
 
   m = runCmds(m, showcaseInverseTrigAngleSheet());
+  m = runCmds(m, showcaseOpeningSills());
   m = runCmds(m, showcaseShortTakeoffRuns());
   m = runCmds(m, showcaseShortTakeoffSheet(m));
   const foldingDoor = exampleFoldingLeaves();
@@ -6961,6 +7120,182 @@ function buildShowcase(modelId: string): ModelState {
           roughness: 0.8,
         },
       ],
+    },
+  ]);
+
+  // Wave 8 showcase sheet G-026: multi-column CSI spec sheet (#835.3), static custom table (#835.1),
+  // generalized mep.system schedule (#835.1), and mep.riser plumbing stack schedule (#836.2).
+  m = runCmds(m, [
+    {
+      type: "create_sheet",
+      sheetId: "sheet-g026",
+      number: "G-026",
+      name: "STANDARDS, SPECS & STATIC TABLES",
+      discipline: "general",
+      group: "Coordination",
+      sortOrder: 813,
+    },
+    {
+      type: "add_field_block",
+      itemId: "blk-g026-spec-sheet",
+      sheetId: "sheet-g026",
+      at: { x: 45, y: 28 },
+      textSize: 2.0,
+      block: {
+        template: "MEP GENERAL SPECIFICATIONS",
+        title: "MEP GENERAL SPECIFICATIONS",
+        table: {
+          kind: "spec_sheet",
+          title: "MEP GENERAL SPECIFICATIONS",
+          columns: 3,
+          columnGapMm: 8,
+          widthMm: 740,
+          maxHeightMm: 78,
+          sections: [
+            {
+              code: "22 05 00",
+              heading: "COMMON WORK RESULTS FOR PLUMBING",
+              paragraphs: [
+                "1.01 Furnish all labor, materials, and equipment required for complete domestic water, sanitary DWV, storm, and condensate piping systems per IPC 2021.",
+                "1.02 Pressure-test domestic water piping at 100 psig minimum for 4 hours with zero pressure drop prior to concealing or insulating; hydro-test DWV stacks to 10 ft head.",
+                "1.03 Insulate domestic hot water supply, recirculation, and exposed cold water mains per IECC Table C403.12.3 with vapor-retarder jacketing.",
+              ],
+            },
+            {
+              code: "23 05 00",
+              heading: "COMMON WORK RESULTS FOR HVAC",
+              paragraphs: [
+                "1.01 Construct and seal sheet-metal ductwork in accordance with SMACNA HVAC Duct Construction Standards (2 in. w.g. static pressure class minimum, Seal Class A).",
+                "1.02 Insulate concealed supply and outdoor-air ductwork per IECC R-6 minimum; balance all air terminals and RTU supply/return trunks within +/-10% of scheduled CFM.",
+                "1.03 Provide seismic/vibration isolation curbs, flexible duct connectors, and accessible fire/smoke or balancing dampers at all shaft and branch transitions.",
+              ],
+            },
+            {
+              code: "26 05 00",
+              heading: "COMMON WORK RESULTS FOR ELECTRICAL",
+              paragraphs: [
+                "1.01 Install all raceways, feeders, branch circuits, and grounding electrode conductors in strict accordance with NFPA 70 (NEC 2023) and local amendments.",
+                "1.02 Label all panelboards, transformers, disconnects, and feeders with engraved phenolic nameplates matching the Single-Line Diagram and circuit directories.",
+                "1.03 Perform insulation-resistance (megger) testing on all feeders 100A and above and verify ground-fault protection and arc-flash warning labels prior to energization.",
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      type: "create_view",
+      viewId: "sched-design-basis-static",
+      name: "Design Basis & Applicable Codes",
+      viewType: "schedule",
+      props: {
+        discipline: "general",
+        scheduleV2: {
+          name: "DESIGN BASIS & APPLICABLE CODES",
+          source: {
+            kind: "static",
+            columns: [
+              { key: "discipline", label: "DISCIPLINE", widthMm: 36 },
+              { key: "code", label: "GOVERNING CODE", widthMm: 62 },
+              { key: "criteria", label: "DESIGN BASIS", widthMm: 92 },
+            ],
+            rows: [
+              { discipline: "Plumbing", code: "IPC 2021", criteria: "Domestic 65 psi static, copper Type L, cast-iron / PVC DWV" },
+              { discipline: "Mechanical", code: "IMC 2021 / ASHRAE 62.1", criteria: "Climate Zone 4A (95F DB / 14F DB), 2 in. w.g. SMACNA" },
+              { discipline: "Electrical", code: "NFPA 70 (NEC 2023)", criteria: "208Y/120V 3-phase 4-wire, EMT raceways, copper feeders" },
+              { discipline: "Energy", code: "IECC 2021 / ASHRAE 90.1", criteria: "Pipe & duct thermal insulation per Tables C403.12.1 / C403.12.3" },
+            ],
+          },
+          columns: [
+            { id: "discipline", kind: "field", path: "discipline", heading: "DISCIPLINE", widthMm: 36 },
+            { id: "code", kind: "field", path: "code", heading: "GOVERNING CODE", widthMm: 62 },
+            { id: "criteria", kind: "field", path: "criteria", heading: "DESIGN BASIS", widthMm: 92 },
+          ],
+          filters: [],
+          sort: [],
+          groups: [],
+          grandTotals: false,
+          itemize: true,
+          presentation: { kind: "list" },
+          display: { textSizeMm: 2.3, emptyText: "—" },
+        },
+      },
+    },
+    {
+      type: "place_viewport",
+      viewportId: "vp-g026-design-basis",
+      sheetId: "sheet-g026",
+      viewId: "sched-design-basis-static",
+      center: { x: 145, y: 315 },
+    },
+    {
+      type: "create_view",
+      viewId: "sched-plumbing-riser-loads",
+      name: "Plumbing Riser & Stack Loads",
+      viewType: "schedule",
+      props: {
+        discipline: "plumbing",
+        scheduleV2: {
+          name: "PLUMBING RISER & STACK LOADS",
+          source: { kind: "classes", classes: ["mep.pipe"], includeSubclasses: true },
+          columns: [
+            { id: "system", kind: "field", path: "system", heading: "SYSTEM", widthMm: 46 },
+            { id: "size", kind: "field", path: "size", heading: "SIZE", widthMm: 22 },
+            { id: "level_range", kind: "field", path: "stack.level_range", heading: "LEVELS", widthMm: 42 },
+            { id: "dfu", kind: "field", path: "stack.dfu", heading: "DFU", widthMm: 20 },
+            { id: "wsfu", kind: "field", path: "stack.wsfu", heading: "WSFU", widthMm: 20 },
+          ],
+          filters: [{ path: "stack.level_range", op: "present" }],
+          sort: [{ path: "system", direction: "asc" }, { path: "stack.level_range", direction: "asc" }],
+          groups: [
+            { path: "system", header: false, footer: false, totals: false },
+            { path: "stack.level_range", header: false, footer: false, totals: false },
+          ],
+          grandTotals: false,
+          itemize: false,
+          presentation: { kind: "list" },
+          display: { textSizeMm: 2.3, emptyText: "—" },
+        },
+      },
+    },
+    {
+      type: "place_viewport",
+      viewportId: "vp-g026-riser-loads",
+      sheetId: "sheet-g026",
+      viewId: "sched-plumbing-riser-loads",
+      center: { x: 355, y: 350 },
+    },
+    {
+      type: "create_view",
+      viewId: "sched-mep-systems-summary",
+      name: "MEP Systems Schedule",
+      viewType: "schedule",
+      props: {
+        discipline: "general",
+        scheduleV2: {
+          name: "MEP SYSTEMS SCHEDULE",
+          source: { kind: "classes", classes: ["mep.system"], includeSubclasses: true },
+          columns: [
+            { id: "name", kind: "field", path: "name", heading: "SYSTEM NAME", widthMm: 62 },
+            { id: "system_kind", kind: "field", path: "system_kind", heading: "SYSTEM KIND", widthMm: 48 },
+            { id: "domain", kind: "field", path: "domain", heading: "DOMAIN", widthMm: 26 },
+          ],
+          filters: [],
+          sort: [{ path: "domain", direction: "asc" }, { path: "name", direction: "asc" }],
+          groups: [],
+          grandTotals: false,
+          itemize: true,
+          presentation: { kind: "list" },
+          display: { textSizeMm: 2.3, emptyText: "—" },
+        },
+      },
+    },
+    {
+      type: "place_viewport",
+      viewportId: "vp-g026-systems",
+      sheetId: "sheet-g026",
+      viewId: "sched-mep-systems-summary",
+      center: { x: 565, y: 390 },
     },
   ]);
 

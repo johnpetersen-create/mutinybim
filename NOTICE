@@ -15,6 +15,14 @@ fflate (the command-line quantity package and workbook ZIP writer)
   Copyright (c) 2026 Arjun Barrett. MIT License.
   https://github.com/101arrowz/fflate (license included in the installed package).
 
+aws4fetch (signs the web app's requests to an S3-compatible bucket)
+  Copyright 2018 Michael Hart. MIT License.
+  https://github.com/mhart/aws4fetch (license included in the installed package).
+
+fast-xml-parser (reads the bucket's listings)
+  Copyright (c) 2017 Amit Kumar Gupta. MIT License.
+  https://github.com/NaturalIntelligence/fast-xml-parser (license included in the installed package).
+
 Liberation Sans fonts
   Files: packages/bim-sheets/fonts/LiberationSans-Regular.ttf,
          LiberationSans-Bold.ttf, LiberationSans-Italic.ttf,
