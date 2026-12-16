@@ -37,12 +37,14 @@ async function settle(): Promise<void> {
 
 interface Page {
   readonly client: SyncClient;
+  drain(): Promise<void>;
   readonly outcomes: CommitOutcome[];
   readonly messages: ServerMessage[];
 }
 
 /** A page on an in-process link to a hub, as the app's socket is after sign-in. */
 function page(hub: SyncHub, modelId: string, actor: Actor = sam): Page {
+  const requests: Promise<void>[] = [];
   const outcomes: CommitOutcome[] = [];
   const messages: ServerMessage[] = [];
   const id = `page-${(seq += 1)}`;
@@ -54,7 +56,7 @@ function page(hub: SyncHub, modelId: string, actor: Actor = sam): Page {
     },
   };
   const client: SyncClient = new SyncClient(
-    { send: (data) => void hub.handle(conn, data), close: () => hub.leave(conn) },
+    { send: (data) => void requests.push(hub.handle(conn, data)), close: () => hub.leave(conn) },
     actor,
     { onOutcome: (_req, outcome) => outcomes.push(outcome) },
     60_000,
@@ -62,7 +64,12 @@ function page(hub: SyncHub, modelId: string, actor: Actor = sam): Page {
   );
   hub.join(conn, { actorId: actor.id, canWrite: true });
   client.opened();
-  return { client, outcomes, messages };
+  // Each handler finishes after delivering its reply. A fixed number of event
+  // loop turns can elapse before the filesystem finishes even one rename.
+  async function drain(): Promise<void> {
+    while (requests.length) await Promise.all(requests.splice(0));
+  }
+  return { client, outcomes, messages, drain };
 }
 
 function welcomeOf(p: Page): Extract<ServerMessage, { type: "welcome" }> {
@@ -108,7 +115,7 @@ test("an edit's author is answered only once the file has the edit, and a second
   await settle();
 
   a.client.submit(level("level-2", 3000));
-  for (let i = 0; i < 200 && a.outcomes.length === 0; i++) await settle();
+  await a.drain();
   expect(a.outcomes.map((o) => o.status)).toEqual(["committed"]);
   // The author has been told it is saved: a process starting now must have it.
   expect(await onDisk("m-durable-1")).toBe(1);
@@ -151,12 +158,12 @@ test("a new page for the same actor waits for disk; a different actor sees the e
   expect(a.outcomes).toEqual([]);
 
   writer.release();
-  for (let i = 0; i < 200 && a.outcomes.length < 3; i++) await settle();
+  await a.drain();
   expect(a.outcomes.map((o) => o.status)).toEqual(["committed", "committed", "committed"]);
   expect(await onDisk("m-durable-2")).toBe(3);
   expect(writer.state.writes).toBeLessThanOrEqual(2);
   await store.flush();
-  for (let i = 0; i < 200 && !sameActor.messages.some((m) => m.type === "welcome"); i++) await settle();
+  await sameActor.drain();
   const welcome = welcomeOf(sameActor);
   expect(Object.keys(welcome.model.elements)).toContain("level-2");
   expect(welcome.durableRevision).toBeGreaterThanOrEqual(1);
@@ -210,7 +217,7 @@ test("an edit on a branch is answered only once the file has it", async () => {
   expect(a.outcomes).toEqual([]);
 
   writer.release();
-  for (let i = 0; i < 200 && a.outcomes.length === 0; i++) await settle();
+  await a.drain();
   expect(a.outcomes.map((o) => o.status)).toEqual(["committed"]);
 
   const again = await new ModelStore(dir).host("m-durable-4");
@@ -279,7 +286,7 @@ test("browser saves and confirmSavedRevision share one write queue without colli
 
     writer.release();
     const [agentCommit, confirmed] = await Promise.all([agentCommitPromise, confirmedPromise]);
-    for (let i = 0; i < 200 && a.outcomes.length === 0; i++) await settle();
+    await a.drain();
 
     expect(agentCommit.status).toBe("committed");
     expect(confirmed).toBe(true);

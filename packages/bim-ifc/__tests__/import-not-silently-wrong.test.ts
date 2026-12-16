@@ -138,6 +138,25 @@ describe("wall features after a top cut", () => {
     expect(wall?.bodyProfile?.map((s) => s.topMm).sort()).toEqual([2600, 3000]);
   });
 
+  it.each([2000, 3000])("uses both cut edges for the opening allowance under a %i mm top", (height) => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    // Foot rises from 500 to 1500 mm. A 0.09 m² void takes 2.25% of the shorter wall, 1.125% of the taller.
+    const plane = t.add("IFCPLANE", `#${t.axis3([0, 0, 500], [0.25, 0, -1], [0, 1, 0])}`);
+    const below = t.add("IFCHALFSPACESOLID", `#${plane},.F.`);
+    const body = t.add("IFCBOOLEANCLIPPINGRESULT", `.DIFFERENCE.,#${cut(t, 4000, height, 0)},#${below}`);
+    const wall = t.product("Level 1", "IFCWALL", "W", [0, 0, 0], t.body([body], "Body", "Clipping"), ".STANDARD.");
+    const p = t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([2000, 0, 1300]));
+    const hole = t.body([t.extrude(t.rect(300, 400), 300)]);
+    const o = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Void',$,$,#${p},#${hole},$,.OPENING.`);
+    t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${o}`);
+    const plan = importIfc(t.text(), opts);
+    const walls = ofKind(plan.records, "wall");
+    expect(walls).toHaveLength(height === 2000 ? 0 : 1);
+    if (height === 2000) expect(Object.keys(linked(plan)).join()).toMatch(/1 opening with nothing in it/);
+    else expect(walls[0]?.bodyProfile?.map((s) => s.baseMm).sort((a, b) => a - b)).toEqual([500, 1500]);
+  });
+
   it.each([750, 3000])("uses the resolved %i mm height for the wall allowance", (height) => {
     const t = IfcText.start();
     t.storey("Level 1", 0);

@@ -61,8 +61,10 @@ describe("a wall cut by a half-space", () => {
     expect(importIfc(text, opts).records.find((r) => r.kind === "wall")).toMatchObject({ height: 2500 });
   });
 
-  it("stays linked when the cut trims an end", () => {
-    expect(walls(cutWall({ planeX: 5900 }, "F"))).toMatchObject({ converted: 0, linked: [{ reason: "its shape is cut by another shape", count: 1 }] });
+  it("converts as a shorter wall when the cut trims an end (see import-wall-trims-and-feet.test.ts)", () => {
+    const text = cutWall({ planeX: 5900 }, "F");
+    expect(walls(text)).toMatchObject({ converted: 1, linked: [] });
+    expect(importIfc(text, opts).records.find((r) => r.kind === "wall")).toMatchObject({ start: { x: 0 }, end: { x: 5900 } });
   });
 
   it("brings in a door in a wall whose cut removes nothing", () => {
@@ -81,6 +83,6 @@ describe("a wall cut by a half-space", () => {
   });
 
   it("reads the agreement flag: the same plane with the material below it removes the whole wall, so it stays linked", () => {
-    expect(walls(cutWall({ planeZ: 3000 }, "T"))).toMatchObject({ converted: 0, linked: [{ reason: "its shape is cut by another shape", count: 1 }] });
+    expect(walls(cutWall({ planeZ: 3000 }, "T"))).toMatchObject({ converted: 0, linked: [{ reason: "a cut takes it up to its top", count: 1 }] });
   });
 });

@@ -53,7 +53,7 @@ const settingsInput = {
   max_findings: z.number().int().min(1).max(8).optional(),
   snapshot: z.enum(SNAPSHOT_MODES).optional(),
   disabled_rules: z.array(z.string().min(1).max(60)).max(40).optional(),
-  rule_overrides: checkRuleOverridesSchema.optional().describe("This thread's own per-rule settings: { <rule id>: { enabled?, severity?, params? } }. Replaces the thread's earlier ones. The model's firm and project settings sit under them."),
+  rule_overrides: checkRuleOverridesSchema.optional().describe("Per-rule settings replace this thread's overrides over firm/project defaults: { <rule id>: { enabled?, severity?, params? } }."),
 };
 
 /**
@@ -132,7 +132,7 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
     {
       title: "Set up the coordination lint",
       description:
-        "Once per session: how each saved edit's `lint` block checks (defaults: tolerance 0.5 in., clearances 1 in. services / 2 in. structure, radius 10 ft; snapshot after_edit adds a picture). Saved per thread (for=me: your model default). Returns settings and rules not available.",
+        "Set saved-edit lint once per session. Defaults: 0.5 in. tolerance, clearances 1 in. services / 2 in. structure, 10 ft radius; after_edit adds a picture. Per thread (for=me: your model default). Returns settings and unavailable rules.",
       inputSchema: { ...target, ...settingsInput, for: z.enum(["thread", "me"]).optional(), reset: z.boolean().optional() },
     },
     async (args, extra) => {
@@ -167,7 +167,7 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
     {
       title: "Check the model for clashes and coordination issues",
       description:
-        "Every finding on the model, a level, or around ids, with the ruleset and tolerance used. Required (include_linked) before calling anything clash-free; ruleset issue before issuing. 25 a page.",
+        "Findings for model, level or ids, with ruleset/tolerance; 25/page. Require include_linked before claiming clash-free, ruleset issue before issuing.",
       inputSchema: {
         ...target,
         ids: z.array(z.string().min(1).max(200)).max(200).optional(),
@@ -238,7 +238,7 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
     {
       title: "Status with pictures",
       description:
-        "End of a batch: counts, findings by rule, this thread's last edits, up to 3 small pictures (last-edited plan, sheet, a 3D view, or those named). Say what you see.",
+        "End a batch: counts, findings by rule, thread's last edits; up to 3 pictures (last-edited plan, sheet, 3D or named views). Say what you see.",
       inputSchema: { ...target, views: z.array(z.string().min(1).max(200)).max(3).optional(), sheets: z.array(z.string().min(1).max(200)).max(3).optional(), max_images: z.number().int().min(0).max(3).optional() },
     },
     async (args, extra) => {

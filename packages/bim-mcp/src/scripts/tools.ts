@@ -2061,9 +2061,46 @@ export interface ScriptToolOptions {
 
 const MAX_LANDED_PREVIEWS = 256;
 
+interface LandingAccess {
+  readonly modelId: string;
+  readonly branch: string | null;
+  readonly callerId: string;
+  readonly script: boolean;
+  readonly privateNotes: boolean;
+}
+
+interface AnalysisBase {
+  readonly scope: string;
+  readonly revision: number;
+}
+
 interface LandedPreviewLedger {
-  get(key: string): ToolResult | undefined;
-  record(key: string, result: ToolResult): void;
+  get(key: string): { result: ToolResult; access: LandingAccess } | undefined;
+  record(key: string, result: ToolResult, access: LandingAccess, analysis?: AnalysisBase): void;
+  readonly analysisOverflow: symbol | undefined;
+  needsAnalysisPreview(key: string, base: AnalysisBase, advanced: boolean, overflowAtStart: symbol | undefined): boolean;
+}
+
+function scriptLandingAccess(run: RunOnModel, callerId: string): LandingAccess {
+  return { modelId: run.head.modelId, branch: run.branch ?? null, callerId, script: true, privateNotes: run.slice.includePrivateNotes === true };
+}
+
+// A hit prevents a second write. Only return the saved details after checking current read access.
+async function replayLanding(helpers: ScriptToolHost, extra: unknown, args: ModelArgs, callerId: string,
+  saved: { result: ToolResult; access: LandingAccess }): Promise<ToolResult> {
+  const { access } = saved;
+  const refused = () => json({ status: "refused", message: "Cannot verify access to the original result. Check the model and your permissions.", nothing_changed: true });
+  if (callerId !== access.callerId) return refused();
+  try {
+    const allowed = await helpers.withModel(extra, args, async session => {
+      if (session.model().modelId !== access.modelId || (session.branch?.()?.branchId ?? null) !== access.branch) return false;
+      if (access.script && !(await helpers.authorize(extra, { action: "script.run", projectId: args.project_id })).ok) return false;
+      return !access.privateNotes || (await helpers.includePrivateNotes?.(extra, args.project_id, access.modelId)) === true;
+    });
+    return allowed === true ? saved.result : refused();
+  } catch {
+    return refused();
+  }
 }
 
 function isSavedToolResult(result: ToolResult): boolean {
@@ -2079,8 +2116,22 @@ function isSavedToolResult(result: ToolResult): boolean {
 }
 
 function createLandedPreviewLedger(): LandedPreviewLedger {
-  const landed = new Map<string, ToolResult>();
+  const landed = new Map<string, { result: ToolResult; access: LandingAccess; analysis?: AnalysisBase }>();
+  // Zero-step analyses have no edit targets to detect their own previous saves.
+  // Keep their digests, then compact older bases by project, model and branch.
+  // An old analysis in one model must not prevent fresh rebases in another.
+  const evictedAnalyses = new Map<string, AnalysisBase>();
+  const forgottenThrough = new Map<string, number>();
+  let fallbackThrough = -1;
+  let overflow: symbol | undefined;
   return {
+    get analysisOverflow() { return overflow; },
+    needsAnalysisPreview(key, base, advanced, overflowAtStart) {
+      if (evictedAnalyses.has(key)) return true;
+      // A receipt may have been compacted while this caller checked the script.
+      const through = Math.max(fallbackThrough, forgottenThrough.get(base.scope) ?? -1);
+      return base.revision <= through && (advanced || overflow !== overflowAtStart);
+    },
     get(key) {
       const hit = landed.get(key);
       if (!hit) return undefined;
@@ -2088,13 +2139,28 @@ function createLandedPreviewLedger(): LandedPreviewLedger {
       landed.set(key, hit);
       return hit;
     },
-    record(key, result) {
+    record(key, result, access, analysis) {
       if (!isSavedToolResult(result)) return;
       landed.delete(key);
-      landed.set(key, result);
-      if (landed.size > MAX_LANDED_PREVIEWS) {
-        const oldest = landed.keys().next().value;
-        if (oldest !== undefined) landed.delete(oldest);
+      landed.set(key, { result, access, analysis });
+      if (landed.size <= MAX_LANDED_PREVIEWS) return;
+      const oldest = landed.keys().next().value;
+      if (oldest === undefined) return;
+      const evicted = landed.get(oldest)?.analysis;
+      landed.delete(oldest);
+      if (!evicted) return;
+      evictedAnalyses.set(oldest, evicted);
+      if (evictedAnalyses.size <= MAX_LANDED_PREVIEWS) return;
+      const [digest, base] = evictedAnalyses.entries().next().value!;
+      evictedAnalyses.delete(digest);
+      overflow = Symbol();
+      forgottenThrough.set(base.scope, Math.max(base.revision, forgottenThrough.get(base.scope) ?? -1));
+      if (forgottenThrough.size > MAX_LANDED_PREVIEWS) {
+        // Bound even the number of distinct scopes. Keep a conservative floor
+        // for discarded scopes rather than ever guessing a retry is safe.
+        const [scope, through] = forgottenThrough.entries().next().value!;
+        forgottenThrough.delete(scope);
+        fallbackThrough = Math.max(fallbackThrough, through);
       }
     },
   };
@@ -2136,6 +2202,7 @@ function conflictingElementsSinceBase(
 export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptToolHelpers, options: ScriptToolOptions = {}): void {
   const helpers = withBranchRouting(rawHelpers);
   const landedPreviews = createLandedPreviewLedger();
+  const pendingWritebacks = new Map<string, Promise<void>>();
   const target = { project_id: (options.schemas ?? PROJECT_SCHEMAS).scripts.project_id, model_id: MODEL_ID };
   server.registerTool(
     "bim_script_reference",
@@ -2902,6 +2969,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
     async (args, extra) => {
       const unattempted = args.action_receipt_id ? { action_receipt: { id: args.action_receipt_id, status: "unattempted", actual: { model: "unattempted", file_writes: [] } } } : {};
       let sendingReviewedAction = false;
+      let finishWriteback: (() => void) | undefined;
       try {
         if (args.output && args.selection_context) return json({ status: "refused", message: "An attached selection must use the script preview's apply_with.args. Nothing changed.", nothing_changed: true });
         if (args.output && args.action_receipt_id) return json({
@@ -2922,12 +2990,15 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const bound = landingRun(resolved.script, pinnedArgs);
         if (!bound.ok) return json({ status: "refused", message: bound.message, nothing_changed: true, ...unattempted });
         const scope = helpers.scope(extra, normArgs.project_id);
-        const landingKey = createHash("sha256").update(canonicalJson({
-          kind: "script",
+        const landingScope = {
           conversationId: scope.conversationId,
           projectId: normArgs.project_id,
           modelId: normArgs.model_id,
           branch: normArgs.branch ?? null,
+        };
+        const landingKey = createHash("sha256").update(canonicalJson({
+          kind: "script",
+          ...landingScope,
           level: normArgs.level ?? null,
           zone: normArgs.zone ?? null,
           scriptSeed: resolved.script.seed,
@@ -2940,7 +3011,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         })).digest("hex");
         const strictRevision = Boolean(pin || args.action_receipt_id || helpers.approvals.pinBaseRevision);
         const alreadyLanded = strictRevision ? undefined : landedPreviews.get(landingKey);
-        if (alreadyLanded) return alreadyLanded;
+        if (alreadyLanded) return await replayLanding(helpers, extra, normArgs, lib.callerId, alreadyLanded);
+        const overflowAtStart = landedPreviews.analysisOverflow;
         const target = { ...pinnedArgs, selection: bound.selection, baseRevision: args.base_revision, ...(!strictRevision ? { seedRevision: args.base_revision } : {}) };
         const run = await runScriptFor(helpers, extra, target, resolved.script, bound.values);
         if (pin && !run.slice.features.includes(PROTOCOL_FEATURES.exactBatchRevision))
@@ -3093,6 +3165,34 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           if (!helpers.runAnalyses) {
             return json({ status: "refused", message: NO_ANALYSIS_RUNNER_WORDS, nothing_changed: true, ...unattempted });
           }
+          const analysisBase = {
+            scope: createHash("sha256").update(canonicalJson(landingScope)).digest("hex"),
+            revision: args.base_revision,
+          };
+          if (!strictRevision) {
+            // Another apply may have started or landed while we checked the script.
+            // Wait for its receipt, never share the first caller's raw response.
+            const pending = pendingWritebacks.get(landingKey);
+            if (pending) await pending;
+            const saved = landedPreviews.get(landingKey);
+            if (saved) return await replayLanding(helpers, extra, normArgs, lib.callerId, saved);
+            if (landedPreviews.needsAnalysisPreview(landingKey, analysisBase, revision > args.base_revision, overflowAtStart)) {
+              return json({
+                status: "stale_preview",
+                message: "This analysis may already have been saved. Its original result is no longer available.",
+                next: "Check the model. If another analysis is needed, run bim_run_script again and review the new preview.",
+                nothing_changed: true,
+              });
+            }
+            if (pending) return json({ status: "not_saved_yet", message: "No saved result was confirmed for the other analysis. Check the model before retrying." });
+            if (pendingWritebacks.size >= MAX_LANDED_PREVIEWS) return json({ status: "refused", message: "Too many analysis writebacks in progress. Try again later.", nothing_changed: true });
+            const { promise, resolve } = Promise.withResolvers<void>();
+            pendingWritebacks.set(landingKey, promise);
+            finishWriteback = () => {
+              pendingWritebacks.delete(landingKey);
+              resolve();
+            };
+          }
           const previewHash = hashApprovalPreview({
             kind: "verified-script-run", scriptId: resolved.script.kept?.id ?? null, sourceHash: resolved.script.seed,
             level: normArgs.level ?? null, zone: normArgs.zone ?? null, values: bound.values, selection: bound.selection ?? [],
@@ -3123,7 +3223,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           const lastRev = [...applied.results].reverse().find((r) => r.writtenBackRevision !== undefined)?.writtenBackRevision;
           const totalWritten = applied.results.reduce((sum, r) => sum + (r.writtenBackCount ?? 0), 0);
           if (applied.anyWritebackSaved) {
-            return json({
+            const result = json({
               status: "saved",
               ...(lastRev !== undefined ? { revision: lastRev } : {}),
               written_back_count: totalWritten,
@@ -3131,6 +3231,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               message: `Saved ${totalWritten} external analysis writeback command${totalWritten === 1 ? "" : "s"}${lastRev !== undefined ? ` at Rev ${lastRev}` : ""}.`,
               ...(rebasedFrom !== undefined ? { rebased_from_revision: rebasedFrom } : {}),
             });
+            if (!strictRevision) landedPreviews.record(landingKey, result, scriptLandingAccess(run, lib.callerId), analysisBase);
+            return result;
           }
           return json({
             status: "has_issues",
@@ -3301,7 +3403,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         }
 
         const finalResult = receipt ? withActionResult(result, receipt) : withRebasedField(result, effectiveRebasedFrom);
-        if (!strictRevision && activeExports.length === 0) landedPreviews.record(landingKey, finalResult);
+        if (!strictRevision && activeExports.length === 0) landedPreviews.record(landingKey, finalResult, scriptLandingAccess(activeRun, lib.callerId));
         return finalResult;
       } catch (err) {
         if (!sendingReviewedAction && (err instanceof ScriptToolRefusal || err instanceof ScriptOutputError)) {
@@ -3312,6 +3414,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           action_receipt: { id: args.action_receipt_id, status: "unconfirmed", actual: { model: "unconfirmed", file_writes: [] } },
         });
         return failure(`Not applied: ${err instanceof Error ? err.message : String(err)}. Nothing changed.`);
+      } finally {
+        finishWriteback?.();
       }
     },
   );
@@ -3543,7 +3647,8 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     baseRevision: args.base_revision,
   })).digest("hex");
   const alreadyLanded = helpers.approvals.pinBaseRevision ? undefined : landedPreviews?.get(outsideLandingKey);
-  if (alreadyLanded) return alreadyLanded;
+  const callerId = landedPreviews && !helpers.approvals.pinBaseRevision ? (await helpers.library(extra)).callerId : undefined;
+  if (alreadyLanded && callerId !== undefined) return replayLanding(helpers, extra, args, callerId, alreadyLanded);
   const evaluateOutside = async (expectedModelId?: string) =>
     helpers.withModel(extra, args, async (session) => {
       const head = session.model();
@@ -3586,7 +3691,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
           } as const;
         }
       }
-      return { head, output, batch, check, change } as const;
+      return { head, output, batch, check, change, branch: session.branch?.()?.branchId ?? null } as const;
     });
   const verdict = await evaluateOutside();
   if ("refuse" in verdict) return json({ status: "refused", message: verdict.refuse, nothing_changed: true });
@@ -3611,6 +3716,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
   const differs = differingFields(args, output.label, output.steps, s);
   if (differs.length > 0) return json({ status: "refused", message: `What this call says it does isn't what the output does: ${differs.join("; ")}.`, nothing_changed: true });
   let activeHead = verdict.head;
+  let activeBranch = verdict.branch;
   let activeRevision = verdict.head.revision;
   let effectiveRebasedFrom = activeRevision > args.base_revision ? args.base_revision : undefined;
   const previewHash = hashApprovalPreview({ kind: "outside-output", provenance: args.provenance, level: args.level ?? null, zone: args.zone ?? null });
@@ -3667,6 +3773,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       });
     }
     activeHead = retryVerdict.head;
+    activeBranch = retryVerdict.branch;
     activeRevision = retryVerdict.head.revision;
     effectiveRebasedFrom = args.base_revision;
     const secondAttempt = await attemptOutsideEdit(activeHead, activeRevision);
@@ -3678,7 +3785,9 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     saved = secondAttempt.savedResult;
   }
   const finalResult = withRebasedField(saved, effectiveRebasedFrom);
-  if (!helpers.approvals.pinBaseRevision && exports.length === 0) landedPreviews?.record(outsideLandingKey, finalResult);
+  if (callerId !== undefined && exports.length === 0) landedPreviews?.record(outsideLandingKey, finalResult, {
+    modelId: activeHead.modelId, branch: activeBranch, callerId, script: false, privateNotes: false,
+  });
   return finalResult;
 }
 
@@ -3804,7 +3913,7 @@ function mismatch(args: { output_hash: string; label: string; steps: number; cha
   }
   if (got.output.kind !== "edits") return null;
   if (advanced) {
-    const explicitReads = Array.isArray(reads?.ids) ? reads.ids : [];
+    const explicitReads = reads?.ids === "selection" ? run.slice.selection : (reads?.ids ?? []);
     const conflicts = conflictingElementsSinceBase(
       run.head,
       args.base_revision,

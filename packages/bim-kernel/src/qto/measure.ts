@@ -3,12 +3,12 @@ import { elementTypeValue } from "../elements/types";
 import { elementsOfKind } from "../store";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import { polygonAreaAndCentroid } from "../placement/geometric-math";
+import { polygonAreaAndCentroid, profileAreaMm2 } from "../placement/geometric-math";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
 import { spaceAreaM2 } from "../spaces/space-geometry";
-import type { BimElement } from "../types";
-import { hostVoidsOf, voidAreaM2 } from "../hosting/voids";
+import type { BimElement, Wall } from "../types";
+import { hostVoidsOf, netWallFaceM2 } from "../hosting/voids";
 import { BOUNDARY_MEASURES, boundaryQuantities, boundaryQuantityReads } from "./boundary";
 import { hostedIds } from "./hosted";
 import { MEASURE_RULE_POINT, type MeasureDef, type MeasureRuleDef } from "./types";
@@ -63,14 +63,29 @@ function withLinearMass(out: Record<string, number>, elements: Elements, el: Bim
   if (m !== null) out["qto.mass"] = m * lengthM;
 }
 
+/** Wall.height is only the maximum on a profiled wall. Each station pair
+ * encloses a trapezoid in elevation. Equal stations form a zero-area step. */
+function wallFaceAreaM2(wall: Wall, lengthM: number): number | null {
+  const profile = wall.bodyProfile;
+  if (!profile || profile.length < 2) {
+    const height = num(wall.height);
+    return height !== null && height > 0 ? (lengthM * height) / MM_PER_M : null;
+  }
+  // Imported plan endpoints and station distances round independently to
+  // mm. A larger discrepancy means the profile no longer fits the line.
+  if (profile[0]!.atMm !== 0 || Math.abs(profile[profile.length - 1]!.atMm - lengthM * MM_PER_M) > 2) return null;
+  const areaMm2 = profileAreaMm2(profile, (s) => s.topMm - s.baseMm);
+  return areaMm2 === null ? null : areaMm2 / MM2_PER_M2;
+}
+
 const WALL_RULE: MeasureRuleDef = {
   id: "kernel.wall",
   label: "Walls",
   kinds: ["wall"],
   measures: [
     primary(LENGTH),
-    { key: "qto.area_gross", kind: "area", unit: "m2", from: "length × height, one face", label: "Face area" },
-    { key: "qto.area_net", kind: "area", unit: "m2", from: "length × height, one face, less hosted doors and windows", label: "Net face area" },
+    { key: "qto.area_gross", kind: "area", unit: "m2", from: "one wall face between the base and top profiles", label: "Face area" },
+    { key: "qto.area_net", kind: "area", unit: "m2", from: "one wall face between the base and top profiles, less hosted doors and windows", label: "Net face area" },
     { key: "qto.volume", kind: "volume", unit: "m3", from: "net face area × thickness", label: "Volume" },
     COUNT,
     MASS_UNIT,
@@ -80,12 +95,9 @@ const WALL_RULE: MeasureRuleDef = {
     if (el.kind !== "wall") return {};
     const length = planLength(el.start, el.end);
     const out: Record<string, number> = { "qto.length": length, "qto.count": 1 };
-    const height = num(el.height);
-    if (height !== null && height > 0) {
-      const gross = (length * height) / MM_PER_M;
-      let openings = 0;
-      for (const v of hostVoidsOf(elements, el.id)) openings += voidAreaM2(v);
-      const net = Math.max(0, gross - openings);
+    const gross = wallFaceAreaM2(el, length);
+    if (gross !== null) {
+      const net = netWallFaceM2(el, hostVoidsOf(elements, el.id), gross);
       out["qto.area_gross"] = gross;
       out["qto.area_net"] = net;
       const t = num(el.thickness);

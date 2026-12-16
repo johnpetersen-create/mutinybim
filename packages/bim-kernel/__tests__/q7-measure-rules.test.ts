@@ -14,7 +14,7 @@
  *
  * Fails on the old code: no measure rules, no `qto.*` field provider.
  */
-import { asElementId, fieldProviderRegistry, measuredValue, measureRuleFor, type BimElement, type ScheduleDefinitionV2 } from "../src";
+import { asElementId, fieldProviderRegistry, measuredValue, measureRuleFor, takeoffTotals, type BimElement, type ScheduleDefinitionV2 } from "../src";
 import { buildRowSet } from "../src/schedules/engine";
 import { FT, modelOf, openingRecord, rect, typeRecord, wallRecord } from "./q7-fixtures";
 
@@ -28,6 +28,56 @@ function record(fields: Record<string, unknown>): BimElement {
 }
 
 describe("q7 kernel measure rules", () => {
+  it.each([
+    { name: "rising foot", points: [[0, 0, 3000], [6000, 600, 3000]], area: 16.2 },
+    { name: "falling foot", points: [[0, 600, 3000], [6000, 0, 3000]], area: 16.2 },
+    { name: "gable", points: [[0, 0, 2000], [2000, 0, 3000], [6000, 0, 2000]], area: 15 },
+    { name: "stepped foot and sloping head", points: [[0, 0, 3000], [2000, 0, 2800], [2000, 500, 2800], [6000, 500, 2400]], area: 14.2 },
+  ])("measures one face between the wall's actual profiles ($name)", ({ points, area }) => {
+    const bodyProfile = points.map(([atMm, baseMm, topMm]) => ({ atMm, baseMm, topMm }));
+    const wall = wallRecord("w1", { x: 0, y: 0 }, { x: 6000, y: 0 }, { bodyProfile, thickness: 200, height: 3000 });
+    const m = modelOf([wall]);
+    expect(measuredValue(m.elements, "w1", "qto.length")).toBe(6);
+    expect(measuredValue(m.elements, "w1", "qto.area_gross")).toBeCloseTo(area, 6);
+    expect(measuredValue(m.elements, "w1", "qto.volume")).toBeCloseTo(area * 0.2, 6);
+    const volume = takeoffTotals(m.elements).find((row) => row.measure.key === "qto.volume");
+    expect(volume?.measure.unit).toBe("m3");
+    expect(volume?.value).toBeCloseTo(area * 0.2, 6);
+  });
+
+  it.each([-1, 1])("deducts only the door above a sloping wall foot (%i)", (direction) => {
+    const bodyProfile = [
+      { atMm: 0, baseMm: 600 - direction * 600, topMm: 3000 },
+      { atMm: 6000, baseMm: 600 + direction * 600, topMm: 3000 },
+    ];
+    const m = modelOf([
+      wallRecord("w1", { x: 0, y: 0 }, { x: 6000, y: 0 }, { bodyProfile, thickness: 200 }),
+      openingRecord("d1", "w1", "door", 1000, 2000, 3000),
+    ]);
+    // The door stands level at 600 mm. A 500 × 100 mm triangle at one jamb is below the foot.
+    expect(measuredValue(m.elements, "w1", "qto.area_net")).toBeCloseTo(14.4 - 2 + 0.025, 6);
+    expect(measuredValue(m.elements, "w1", "qto.volume")).toBeCloseTo(2.485, 6);
+  });
+
+  it("clips one opening across a step without counting the zero-width station", () => {
+    const bodyProfile = [
+      { atMm: 0, baseMm: 0, topMm: 3000 }, { atMm: 3000, baseMm: 0, topMm: 3000 },
+      { atMm: 3000, baseMm: 0, topMm: 1500 }, { atMm: 6000, baseMm: 0, topMm: 1500 },
+    ];
+    const m = modelOf([
+      wallRecord("w1", { x: 0, y: 0 }, { x: 6000, y: 0 }, { bodyProfile }),
+      openingRecord("d1", "w1", "door", 1000, 2100, 3200),
+    ]);
+    expect(measuredValue(m.elements, "w1", "qto.area_net")).toBeCloseTo(13.5 - 0.3 * 2.1 - 0.7 * 1.5, 6);
+  });
+
+  it("keeps the length but withholds areas and volume for a profile that doubles back", () => {
+    const bodyProfile = [0, 3000, 2000, 6000].map((atMm) => ({ atMm, baseMm: 0, topMm: 3000 }));
+    const m = modelOf([wallRecord("w1", { x: 0, y: 0 }, { x: 6000, y: 0 }, { bodyProfile })]);
+    expect(measuredValue(m.elements, "w1", "qto.length")).toBe(6);
+    for (const key of ["qto.area_gross", "qto.area_net", "qto.volume"]) expect(measuredValue(m.elements, "w1", key)).toBeNull();
+  });
+
   it("a slab's area is net of its holes, and its volume is area × thickness", () => {
     const outline = rect(0, 0, 30 * FT, 20 * FT);
     const hole = rect(5 * FT, 5 * FT, 10 * FT, 10 * FT).reverse();
@@ -88,5 +138,20 @@ describe("q7 kernel measure rules", () => {
     expect(rows.elementIds).toEqual(["w1"]);
     expect(rows.columns[0]).toMatchObject({ valueType: "quantity", quantityKind: "area", unit: "m2", source: { label: "Net face area" } });
     expect(rows.columns[1]).toMatchObject({ valueType: "text", source: { label: "Measured from" } });
+    expect(rows.values.get("qto.area_net")?.values[0]).toBeCloseTo(net, 6);
+
+    // A 6 m wall steps up 0.5 m after 2 m. A 1 × 2 m door and 1 m² window each cut one stretch.
+    const bodyProfile = [
+      { atMm: 0, baseMm: 0, topMm: 3000 }, { atMm: 2000, baseMm: 0, topMm: 3000 },
+      { atMm: 2000, baseMm: 500, topMm: 3000 }, { atMm: 6000, baseMm: 500, topMm: 3000 },
+    ];
+    const stepped = modelOf([
+      wallRecord("w1", { x: 0, y: 0 }, { x: 6000, y: 0 }, { bodyProfile, height: 3000, thickness: 200 }),
+      openingRecord("d1", "w1", "door", 1000, 2000, 1000),
+      openingRecord("w2", "w1", "window", 1000, 1000, 4000),
+    ]);
+    const schedule = buildRowSet(stepped, def, { viewId: "q7-walls", revision: 0, registry: fieldProviderRegistry() });
+    expect(schedule.values.get("qto.area_net")?.values[0]).toBeCloseTo(13, 6);
+    expect(measuredValue(stepped.elements, "w1", "qto.volume")).toBeCloseTo(2.6, 6);
   });
 });
