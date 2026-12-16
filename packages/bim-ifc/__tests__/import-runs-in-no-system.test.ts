@@ -57,6 +57,23 @@ describe("runs the file puts in no system", () => {
     expect(p.report.notes).toContain('Runs the file puts in no system came in in "Sanitary 1", the one system of what they join; check them');
   });
 
+  it.each([true, false])("keeps a run linked when one neighbour belongs to two systems (reverse %s)", (reverse) => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Pipe A", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });
+    const b = segment(t, "IFCPIPESEGMENT", "Pipe B", [3000, 0, 3000], [6000, 0, 3000], { r: 24.13 });
+    join(t, a.ports[1]!, b.ports[0]!);
+    material(t, "PVC", [a.id, b.id]);
+    const names = ["Sanitary 1", "Sanitary 2"];
+    for (const name of reverse ? names.reverse() : names) {
+      const system = t.add("IFCSYSTEM", `${t.guid()},$,'${name}',$,$`);
+      t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(#${a.id}),$,#${system}`);
+    }
+    const p = plan(t);
+    expect(linkedReasons(p)).toEqual(["the file doesn't put it in a system, and what it joins is in more than one"]);
+    expect(runs(p)).toHaveLength(1);
+    expect(runs(p)[0]?.start.x).toBe(0);
+  });
+
   it("a pipe joined to nothing in a system comes in in one catch-all system; a duct stays linked and says why", () => {
     const t = start();
     const a = segment(t, "IFCPIPESEGMENT", "Pipe A", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });

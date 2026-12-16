@@ -686,11 +686,17 @@ function systemRowOf(group: ImportGroup, connector: string | null): ServiceRow |
 /** The group entities that are systems, in lower case (a reader may not spell them in IFC's case); a plain group, a Revit model group, holds no system. */
 const SYSTEM_GROUPS = new Set(["ifcsystem", "ifcdistributionsystem", "ifcdistributioncircuit", "ifcbuildingsystem"]);
 
+/** A plain group is not evidence of system membership. */
+function systemGroup(ctx: ImportRuleContext, id: string): ImportGroup | null {
+  const group = ctx.group(id);
+  return group && SYSTEM_GROUPS.has(group.entity.toLowerCase()) ? group : null;
+}
+
 /** The first system the file puts a product in that this import can read, by its id. */
 function groupOf(ctx: ImportRuleContext, p: ImportProduct): { readonly id: string; readonly group: ImportGroup } | null {
   for (const id of p.groupIds) {
-    const group = ctx.group(id);
-    if (group && SYSTEM_GROUPS.has(group.entity.toLowerCase())) return { id, group };
+    const group = systemGroup(ctx, id);
+    if (group) return { id, group };
   }
   return null;
 }
@@ -707,8 +713,10 @@ function systemOfNeighbours(ctx: ImportRuleContext, p: ImportProduct, domain: Ru
   const near = new Map<string, ImportProduct>();
   for (const port of p.ports) {
     for (const far of ctx.joinedTo(port)) {
-      const held = groupOf(ctx, far.product);
-      if (held) near.set(held.id, far.product);
+      // A single adjacent product may belong to multiple systems.
+      for (const id of far.product.groupIds) {
+        if (systemGroup(ctx, id)) near.set(id, far.product);
+      }
     }
   }
   const [only, ...more] = [...near.values()];
