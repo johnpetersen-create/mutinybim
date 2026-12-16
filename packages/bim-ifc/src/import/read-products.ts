@@ -1,4 +1,4 @@
-import { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
 import { parameterUnit, fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { boxClass, generalEntitiesOf, isPhysicalEntity } from "../mapping";
@@ -1259,7 +1259,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
       groupIds: [...(groupsOf.get(e.id) ?? []), ...(madeSystem ? [revitSystemKey(madeSystem)] : [])],
-      geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null), ...(evidence ? { boxEvidence: evidence } : {}) },
+      geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null), ...(evidence ? { boxEvidence: evidence } : {}) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),

@@ -21,6 +21,7 @@ import {
   ceilingSlope,
   columnVerticalSpan,
   wallBaseAtMm,
+  wallBodyProfile,
   flatSlabTopOffsetMm,
   fittingBody,
   fittingMesh,
@@ -1234,8 +1235,17 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     } else if (el.kind === "wall") {
       const dx = el.end.x - el.start.x;
       const dy = el.end.y - el.start.y;
-      const placement = geo.placement(frame, geo.turned({ x: el.start.x, y: el.start.y, z: wallBaseAtMm(el, 0) }, (Math.atan2(dy, dx) * 180) / Math.PI));
-      product = writeElement(el, cls, el.wallType || null, null, placement, geo.strip(Math.hypot(dx, dy), el.thickness, el.height));
+      const base = wallBaseAtMm(el, 0);
+      const placement = geo.placement(frame, geo.turned({ x: el.start.x, y: el.start.y, z: base }, (Math.atan2(dy, dx) * 180) / Math.PI));
+      // Stations are above the level. The product placement already includes the first base offset.
+      const profile = wallBodyProfile(el);
+      const body = profile && profile.some(p => p.baseMm !== base || p.topMm !== base + el.height)
+        ? geo.elevationPrism([
+          ...profile.map(p => ({ x: p.atMm, y: p.baseMm - base })),
+          ...profile.map(p => ({ x: p.atMm, y: p.topMm - base })).reverse(),
+        ], el.thickness)
+        : geo.strip(Math.hypot(dx, dy), el.thickness, el.height);
+      product = writeElement(el, cls, el.wallType || null, null, placement, body);
       if (cls.typeEntity && el.wallType && !elementTypeOf(els, el)) writeType(`wall:${el.wallType}|${cls.entity}`, cls.typeEntity, cls.predefinedType, el.wallType, null, null, {}, cls.objectType).members.push(product.ref);
     } else if (el.kind === "slab") {
       const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: flatSlabTopOffsetMm(el) }));

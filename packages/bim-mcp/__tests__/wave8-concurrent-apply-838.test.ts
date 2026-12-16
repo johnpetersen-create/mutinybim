@@ -81,11 +81,11 @@ describe("Wave 8 (#838.4): concurrent MCP bim_apply_output ergonomics", () => {
     await models.close();
   });
 
-  async function concurrentCommit(levelId: string, elevationMm: number, key: string) {
+  async function concurrentCommit(levelId: string, elevationMm: number, key: string, modelId = "demo") {
     const session = await AgentSession.open({
       url: models.url,
       token: "local",
-      modelId: "demo",
+      modelId,
       actor: agentActor("other-user", "concurrent-run", "Other agent"),
       socketFactory: models.socketFactory,
     });
@@ -140,6 +140,59 @@ describe("Wave 8 (#838.4): concurrent MCP bim_apply_output ergonomics", () => {
     };
     return { call, runCount };
   }
+
+  it("requires a fresh analysis preview after its saved receipt leaves the session cache (#1186)", async () => {
+    let executions = 0;
+    const { call } = await connect({
+      output: { kind: "edits", label: "Analyze", steps: 0, batches: [], analyses: [{ engine: "mock-energy", writeback: true }] },
+      wrapHost: () => ({
+        runAnalyses: async ({ dryRun }) => [{
+          engine: "mock-energy", status: "completed",
+          writebackCommands: [{ type: "update_level", levelId: "level-1", name: `Analyzed-${dryRun ? 1 : ++executions}` }],
+        }],
+      }),
+    });
+    const source = `import { defineScript } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {
+        ctx.analyze({ engine: "mock-energy", writeback: true });
+      } });`;
+    const preview = async (model_id = "demo") => argsOf(await call("bim_run_script", { model_id, script: { source } }));
+    const first = await preview();
+    const apply = (args: Body) => call("bim_apply_output", args);
+    expect(await apply(first)).toMatchObject({ status: "saved", revision: 1 });
+
+    // Fill the 256-result cache, then overflow the bounded history of evicted analysis keys.
+    for (const count of [257, 513]) {
+      for (let revision = executions + 1; revision <= count; revision++) {
+        expect(await apply(await preview())).toMatchObject({ status: "saved", revision });
+      }
+      const retries = await Promise.all([apply(first), apply(first)]);
+      for (const result of retries) {
+        expect(result).toMatchObject({ status: "stale_preview", nothing_changed: true });
+        expect(result.next).toContain("bim_run_script");
+      }
+      expect(executions).toBe(count);
+      expect((await models.head("demo"))?.revision).toBe(count);
+    }
+    const fresh = await preview();
+    const saved = await apply(fresh);
+    expect(saved).toMatchObject({ status: "saved", revision: 514 });
+    expect(await apply(fresh)).toEqual(saved);
+    expect(executions).toBe(514);
+
+    // The discarded digest only covered an old base in demo. Unrelated
+    // edits cannot turn unused previews here or in a second model into retries.
+    await models.seed(starterModel("other"));
+    for (const [modelId, revision] of [["demo", 514], ["other", 0]] as const) {
+      const pending = await preview(modelId);
+      await concurrentCommit("peer", 4200, "after-overflow-" + modelId, modelId);
+      const landed = await apply(pending);
+      expect(landed).toMatchObject({ status: "saved", rebased_from_revision: revision, revision: revision + 2 });
+      expect(await apply(pending)).toEqual(landed);
+    }
+    expect(await apply(first)).toMatchObject({ status: "stale_preview", nothing_changed: true });
+    expect(executions).toBe(516);
+  }, 120_000);
 
   it("(a) auto-retries once cleanly when non-strict head advances between runScriptFor and helpers.edit", async () => {
     const { call, runCount } = await connect({ output: DISJOINT_OUTPUT });

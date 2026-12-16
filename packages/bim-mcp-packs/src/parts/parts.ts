@@ -578,7 +578,7 @@ const DESCRIPTIONS: Readonly<Record<BimPartEditToolName, { title: string; descri
   bim_place_part: {
     title: "Place a part",
     description:
-      "Place any part (equipment, air terminal, receptacle, panel, light, plumbing fixture…) on a level at a plan position in feet. No location: the part is planned (exists for circuits, schedules and the one-line, waits in Not placed yet). part_id draws a planned part, or with unplace takes one off the drawing. A starter-library or firm-library type (from_firm_library) is added to the model with the part. Values are checked against the type's parameters; a bad value is refused with the reason.",
+      "Place any part on a level at plan coordinates in feet. Without a location it stays in Not placed yet, available to circuits, schedules and one-lines. part_id places a planned part; unplace removes it from the drawing. Starter or firm-library types (from_firm_library) join the model. Parameter values are validated; refusals explain why.",
   },
   bim_move_elements: { title: "Move parts", description: "Move parts (and equipment with its connected ducts) by an offset in feet; parts can also move up or down. Tags follow." },
   bim_rotate_elements: { title: "Rotate parts", description: "Rotate parts about their insertion point (one part) or a pivot / their centre (several)." },
@@ -586,11 +586,11 @@ const DESCRIPTIONS: Readonly<Record<BimPartEditToolName, { title: string; descri
   bim_delete_elements: {
     title: "Delete elements",
     description:
-      "Delete parts, levels or other elements. If anything depends on them (tags, connections, parts on a level), the default refuses and lists them; choose disconnect or cascade to say what happens. The result says exactly what was removed.",
+      "Delete elements. Dependencies (tags, connections, level's parts) cause refusal and a list by default; choose disconnect or cascade to proceed. Returns exactly what was removed.",
   },
   bim_set_parameters: {
     title: "Set part parameters",
-    description: "Set a part's own values (scope instance) or its type's values, shared by every part of that type (scope type). Values are validated; type values can't be set at instance scope.",
+    description: "Set validated values: scope instance for this part, scope type for all parts of its type. Type values require type scope.",
   },
   bim_create_level: { title: "Add a level", description: "Add a level (storey) with a name and floor elevation in feet. Parts are placed on levels." },
   bim_set_element: {
@@ -651,7 +651,7 @@ export function registerBimPartTools(server: McpServer, helpers: PartToolHelpers
     {
       title: "List part types and levels",
       description:
-        "Part types you can place, in every discipline: the model's own types first, then the starter library's. Each lists its type values, the instance parameters you can set (with units and choices) and its connectors. Also returns the model's levels. Read this before bim_place_part.",
+        "Read before bim_place_part. All disciplines: model types then starter types, with type values, editable instance parameters (units/choices), connectors and model levels.",
       inputSchema: {
         ...target,
         category: z.enum(PART_CATEGORIES).optional(),

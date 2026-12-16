@@ -37,6 +37,12 @@ export interface ImportExtrusion {
   readonly outerBound?: true;
   /** Planes cutting the top off, set with `TOP_CUTS` (see `ImportTopCut`). Set only when every cut was read. */
   readonly topCuts?: readonly ImportTopCut[];
+  /**
+   * Planes cutting the foot off, set with `FOOT_CUTS` (or with `TOP_CUTS` when its top is cut too): as `topCuts`
+   * upside down, each normal pointing down into the part that is cut off (its z below zero). Set only when every cut
+   * was read.
+   */
+  readonly footCuts?: readonly ImportTopCut[];
 }
 
 /**
@@ -59,6 +65,13 @@ export interface ImportTopCut {
  * that can keep a top that isn't level (a wall's body profile) may take them; every other rule refuses the shape.
  */
 export const TOP_CUTS = "cut along its top";
+
+/**
+ * `ImportGeometry.unread` for a shape that was read exactly except that planes cut its foot off (a wall standing on
+ * a stair or a ramp, or raised off its floor), and its top isn't cut: as `TOP_CUTS`, the cuts kept on the extrusion
+ * (`footCuts`) for a rule that can keep a base that isn't level (a wall's body profile).
+ */
+export const FOOT_CUTS = "cut along its foot";
 
 /**
  * `ImportGeometry.unread` for a shape that was read exactly except that its outline has holes. A reader gives this

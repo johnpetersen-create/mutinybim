@@ -195,7 +195,7 @@ describe("a wall whose top a wall record can't say stays linked", () => {
     expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason, count: 1 }] });
   });
 
-  it("a cut from below stays linked as cut", () => {
+  it("a level cut from below raises its foot (see import-wall-trims-and-feet)", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     // AgreementFlag TRUE with the normal up: the removed part is below the plane.
@@ -203,7 +203,8 @@ describe("a wall whose top a wall record can't say stays linked", () => {
     const half = t.add("IFCHALFSPACESOLID", `#${t.add("IFCPLANE", `#${t.axis3([0, 0, 500], [0, 0, 1])}`)},.T.`);
     t.product("Level 1", "IFCWALL", "Under", [0, 0, 0], t.body([t.add("IFCBOOLEANCLIPPINGRESULT", `.DIFFERENCE.,#${solid},#${half}`)], "Body", "Clipping"), ".STANDARD.", { axis: [1, 0, 0] });
     const plan = importIfc(t.text(), opts);
-    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason: "its shape is cut by another shape", count: 1 }] });
+    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 1, linked: [] });
+    expect(wallsOf(plan)[0]).toMatchObject({ height: 2500, placement: { startOffsetMm: 500, endOffsetMm: 500 } });
   });
 
   it("a slab under a sloped cut still stays linked as cut", () => {
