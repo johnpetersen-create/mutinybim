@@ -306,6 +306,27 @@ describe("importIfc: the box is the last resort", () => {
     expect(ofKind(records, "part_type")).toHaveLength(layers);
   });
 
+  it.each([
+    ["Reference", "Tessellation", true], ["Reference", "Tessellation", false],
+    ["Clearance", "Tessellation", true], ["Clearance", "Tessellation", false],
+    ["Box", "BoundingBox", true], ["Box", "BoundingBox", false],
+    ["Reference", "BoundingBox", true], ["Reference", "BoundingBox", false],
+    ["Axis", "Curve2D", true], ["Axis", "Curve2D", false],
+  ] as const)("only imports one part for a proxy and layer (%s, %s, child first=%s)", (label, kind, childFirst) => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const item = kind === "Tessellation" ? faceSet(t, true, ".T.")
+      : kind === "BoundingBox" ? t.add("IFCBOUNDINGBOX", `#${t.pt(0, 0, 0)},200.,100.,3000.`)
+        : t.add("IFCPOLYLINE", `(#${t.pt(0, 0)},#${t.pt(200, 0)})`);
+    const layer = () => t.product("Level 1", "IFCBUILDINGELEMENTPART", "Layer", [100, 25, 0], t.body([t.extrude(t.rect(200, 50), 3000)]), ".NOTDEFINED.", { tag: "Layer" });
+    const first = childFirst ? layer() : null;
+    const proxy = t.product("Level 1", "IFCBUILDINGELEMENTPROXY", "Parent", [0, 0, 0], t.body([item], label, kind), "$", { tag: "Parent" });
+    const child = first ?? layer();
+    t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${proxy},(#${child})`);
+    const { part } = onlyBox(importIfc(t.text(), opts));
+    expect(part.mark).toBe(kind === "Curve2D" ? "Layer" : "Parent");
+  });
+
   it("a part its whole already draws isn't drawn again as a box", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);

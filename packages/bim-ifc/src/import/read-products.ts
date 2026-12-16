@@ -1156,9 +1156,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(typeof storedRun?.materialId === "string" ? { materialId: storedRun.materialId } : {}),
       ...(typeof storedRun?.spec === "string" ? { spec: storedRun.spec } : {}),
     } : undefined;
-    // A representation without a Body label can still have yielded a solid. Use the
-    // actual reading, including mapped fallback, instead of predicting it from item counts.
-    if (wholes.has(e.id) && isPhysicalEntity(entity) && shape.extrusions.length) drawnWholes.add(e.id);
+    // Dedicated rules can place a whole from mesh or box points alone. Use the same
+    // shape reading, including mapped fallback, even when no representation is named Body.
+    if (hasShape && wholes.has(e.id) && isPhysicalEntity(entity)) drawnWholes.add(e.id);
     const physical = isPhysicalEntity(entity) && !wholes.has(e.id);
     if (physical && parent.has(e.id)) layers.set(products.length, e.id);
     // A separate IfcRelVoidsElement removes material even when the body alone is rectangular.
