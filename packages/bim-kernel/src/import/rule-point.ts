@@ -34,6 +34,8 @@ export interface ImportRuleContext {
   level(product: ImportProduct): Level | null;
   /** The mapped level of a stated storey, without a fallback to the product's own level. */
   levelForStorey?(sourceId: string): Level | null;
+  /** The level (the model's, or one this import adds) nearest a height, within `withinMm` of it; null: none. Absent: the rule can't ask. */
+  levelAt?(elevationMm: number, withinMm: number): Level | null;
   /** Where a record of this class on that level lives. */
   partition(level: Level): Partition;
   /** A record another product already became in this import (a door's host wall), or an element of the model. */

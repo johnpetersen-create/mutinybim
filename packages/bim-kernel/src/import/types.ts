@@ -265,8 +265,8 @@ export interface ImportProduct {
   };
   readonly ports: readonly ImportPort[];
   /**
-   * The products the file makes it of (`IfcRelAggregates`), by `sourceId`, in the file's order: a roof's slabs.
-   * Set only on a roof that has no shape of its own. Absent: none.
+   * The products the file makes it of (`IfcRelAggregates`), by `sourceId`, in the file's order: a roof's slabs, a
+   * stair's flights and landings. Set only on a roof or a stair that has no shape of its own. Absent: none.
    */
   readonly parts?: readonly string[];
   /**

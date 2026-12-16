@@ -1,5 +1,5 @@
 import { IFC_IMPORT_RULE_POINT, rectangleAxis, roundPlan, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
-import { ROOF_KIND, roofFacets, STAIR_KIND, type RoofFacet, type RoofRecord, type StairRecord } from "./kinds";
+import { ROOF_KIND, roofFacets, STAIR_KIND, stairGeometry, stairLayout, type RoofFacet, type RoofRecord, type StairRecord } from "./kinds";
 
 /**
  * Roofs and stairs from a linked model (`kernel.ifc_import_rule`): an
@@ -9,7 +9,10 @@ import { ROOF_KIND, roofFacets, STAIR_KIND, type RoofFacet, type RoofRecord, typ
  * plumb edges become one shed, gable or hip roof when together they are
  * exactly one, else a roof per plate; its slabs come in with it. An
  * `IfcStair` becomes one straight run from its steps (its flight's risers
- * and treads), rising to the level above. Anything else stays linked with
+ * and treads), rising to the level above. A stair written as its flights
+ * (no shape of its own) becomes one stair from them: one flight a straight
+ * run; two flights at one going and rise a straight run with a landing, an
+ * L or a U, as the second sits to the first. Anything else stays linked with
  * its reason.
  */
 
@@ -307,6 +310,210 @@ function numberIn(p: ImportProduct, set: string, key: string): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
+/** A block's narrowest width in plan, across any side of its outline's hull. */
+function narrowest(outline: readonly Vec2[]): number {
+  const h = hull(outline);
+  let best = Infinity;
+  for (let i = 0; i < h.length; i++) {
+    const a = h[i] as Vec2;
+    const b = h[(i + 1) % h.length] as Vec2;
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (l < 1e-6) continue;
+    const n = { x: -(b.y - a.y) / l, y: (b.x - a.x) / l };
+    const d = h.map((q) => (q.x - a.x) * n.x + (q.y - a.y) * n.y);
+    best = Math.min(best, Math.max(...d) - Math.min(...d));
+  }
+  return h.length < 3 ? 0 : best;
+}
+
+/** A tread is at least this deep in plan; a thinner block is a riser plate or a nosing. */
+const TREAD_MIN_MM = 100;
+/** Steps of one flight agree in going and rise, and flights in width, to this much. */
+const STEP_MM = 2;
+
+/** One straight flight read from its treads: foot and top in plan, width, going and rise, and its heights. */
+interface Flight {
+  readonly start: Vec2;
+  readonly end: Vec2;
+  readonly u: Vec2;
+  readonly widthMm: number;
+  readonly goingMm: number;
+  readonly riseMm: number;
+  readonly risers: number;
+  /** Floor under its first riser, and the floor its last riser reaches. */
+  readonly z0: number;
+  readonly z1: number;
+}
+
+/** The middle of a block's plan: its hull's centroid by area (a repeated corner doesn't pull it). */
+function centre(o: readonly Vec2[]): Vec2 {
+  const h = hull(o);
+  let a = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < h.length; i++) {
+    const p = h[i] as Vec2;
+    const q = h[(i + 1) % h.length] as Vec2;
+    const c = p.x * q.y - q.x * p.y;
+    a += c;
+    cx += (p.x + q.x) * c;
+    cy += (p.y + q.y) * c;
+  }
+  if (Math.abs(a) < 1e-9) return { x: h.reduce((s, q) => s + q.x, 0) / Math.max(1, h.length), y: h.reduce((s, q) => s + q.y, 0) / Math.max(1, h.length) };
+  return { x: cx / (3 * a), y: cy / (3 * a) };
+}
+const dot = (a: Vec2, b: Vec2): number => a.x * b.x + a.y * b.y;
+const minus = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, y: a.y - b.y });
+
+/** A flight from its treads (one per rise, climbing in one straight line at one going), or why it can't be read so. */
+function flightOf(f: ImportProduct): Flight | string {
+  if ((f.openings ?? 0) > 0) return "a flight of it has openings cut through it";
+  if (f.geometry.unread) return `a flight's shape is ${f.geometry.unread}`;
+  const blocks = f.geometry.extrusions.map(blockOf);
+  if (blocks.length === 0) return "a flight of it has no shape to read";
+  if (!blocks.every((b): b is Block => b !== null)) return "a flight of it isn't made of flat pieces (a sloped or curved surface)";
+  const treads = blocks.filter((b) => narrowest(b.outline) >= TREAD_MIN_MM).sort((a, b) => a.top - b.top);
+  if (treads.length < 2) return "a flight of it has fewer than two treads to read";
+  for (let i = 1; i < treads.length; i++) if ((treads[i] as Block).top - (treads[i - 1] as Block).top < STEP_MM) return "a flight of it has more than one tread at one height";
+  const mids = treads.map((t) => centre(t.outline));
+  const lo = mids[0] as Vec2;
+  const hi = mids[mids.length - 1] as Vec2;
+  const d = Math.hypot(hi.x - lo.x, hi.y - lo.y);
+  if (d < FLAT_MM) return "a flight of it doesn't climb in plan";
+  const u = { x: (hi.x - lo.x) / d, y: (hi.y - lo.y) / d };
+  const n = { x: -u.y, y: u.x };
+  const goingMm = d / (treads.length - 1);
+  const riseMm = ((treads[treads.length - 1] as Block).top - (treads[0] as Block).top) / (treads.length - 1);
+  for (let i = 0; i < treads.length; i++) {
+    const m = minus(mids[i] as Vec2, lo);
+    const off = (treads[i] as Block).top - (treads[0] as Block).top - i * riseMm;
+    if (Math.abs(dot(m, n)) > STEP_MM || Math.abs(dot(m, u) - i * goingMm) > STEP_MM || Math.abs(off) > STEP_MM) {
+      return "a flight of it doesn't climb in one straight line at one going and rise (winders or a curve)";
+    }
+  }
+  const across = treads.flatMap((t) => t.outline.map((q) => dot(q, n)));
+  const c0 = Math.min(...across);
+  const c1 = Math.max(...across);
+  // Every tread the whole flight wide: a wider first step would widen the stair drawn here from foot to top.
+  for (const t of treads) {
+    const own = t.outline.map((q) => dot(q, n));
+    if (Math.min(...own) - c0 > STEP_MM || c1 - Math.max(...own) > STEP_MM) return "a flight of it has treads of different widths";
+  }
+  const risers = treads.length + 1;
+  const stated = numberIn(f, "Pset_StairFlightCommon", "NumberOfRiser");
+  if (stated !== null && Math.round(stated) !== risers) return `a flight of it says ${Math.round(stated)} risers but has ${treads.length} treads`;
+  // Centred across the treads, from the first riser to the last.
+  const side = { x: n.x * ((c0 + c1) / 2 - dot(lo, n)), y: n.y * ((c0 + c1) / 2 - dot(lo, n)) };
+  const at = (k: number): Vec2 => ({ x: lo.x + side.x + u.x * k, y: lo.y + side.y + u.y * k });
+  const z0 = (treads[0] as Block).top - riseMm;
+  return { start: at(-goingMm / 2), end: at(d + goingMm / 2), u, widthMm: c1 - c0, goingMm, riseMm, risers, z0, z1: z0 + risers * riseMm };
+}
+
+/** How far the stair drawn here may stand from the file's flights and landing, mm. */
+const DRAWN_MM = 10;
+
+const NO_LANDING = "the file gives no landing it can read between its flights";
+
+/** A stair from its flights: the stair, with the landing depth still to take from the file's landing (a U), or why it stays linked. */
+function stairFromFlights(read: readonly Flight[], landings: readonly ImportProduct[], level: Level, top: Level, id: StairRecord["id"]): StairRecord | string {
+  const [f1, f2] = read as [Flight, Flight | undefined];
+  const stair: StairRecord = { id, kind: STAIR_KIND, levelId: level.id, topLevelId: top.id, start: roundPlan(f1.start), end: roundPlan(f1.end), widthMm: round(f1.widthMm) };
+  if (!f2) return { ...stair, risers: f1.risers };
+  if (Math.abs(f2.widthMm - f1.widthMm) > STEP_MM) return "its flights aren't one width";
+  if (Math.abs(f2.goingMm - f1.goingMm) > STEP_MM || Math.abs(f2.riseMm - f1.riseMm) > STEP_MM) return "its flights aren't at one going and rise";
+  if (Math.abs(f2.z0 - f1.z1) > STEP_MM) return "its second flight doesn't start where its first one ends";
+  const both = { risers: f1.risers + f2.risers, flight1Risers: f1.risers };
+  const turn = dot(f1.u, f2.u);
+  const n = { x: -f1.u.y, y: f1.u.x };
+  const gap = minus(f2.start, f1.end);
+  // Straight on, past a landing.
+  if (turn > 0.999) return { ...stair, end: roundPlan(f2.end), ...both, landingDepthMm: round(dot(gap, f1.u)) };
+  // A quarter turn: the second flight leaves the landing's middle, square to the first.
+  if (Math.abs(turn) < 0.001) return { ...stair, ...both, form: "l_shape", turn: dot(f2.u, n) > 0 ? "left" : "right", landingDepthMm: round(2 * dot(gap, f1.u)) };
+  if (turn > -0.999) return "its flights turn at an angle other than a quarter or a half turn";
+  // A half turn: the second flight comes back beside the first. How deep the landing is, only the file's landing says.
+  const side = dot(gap, n);
+  if (landings.length === 0) return NO_LANDING;
+  const far = Math.max(...landings.flatMap((q) => q.geometry.extrusions.flatMap((x) => x.base)).map((q) => dot(minus(q, f1.end), f1.u)));
+  if (Math.abs(side) < f1.widthMm - STEP_MM) return "its flights overlap in plan";
+  return { ...stair, ...both, form: "u_shape", turn: side > 0 ? "left" : "right", wellGapMm: round(Math.max(0, Math.abs(side) - f1.widthMm)), landingDepthMm: round(far) };
+}
+
+const apart = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
+
+/** Why the stair as it is drawn here isn't the file's flights and landing, or null when it is, within `DRAWN_MM`. */
+function notAsDrawn(stair: StairRecord, read: readonly Flight[], landing: Block | null, level: Level, top: Level): string | null {
+  const g = stairGeometry(stair, { [level.id]: level, [top.id]: top });
+  if (!g) return "it doesn't rise to a level above its own";
+  const drawn = stairLayout(stair, g, level.elevationMm);
+  for (const [i, f] of read.entries()) {
+    const d = drawn.flights[i];
+    if (!d || d.risers !== f.risers || apart(d.start, f.start) > DRAWN_MM || apart(d.end, f.end) > DRAWN_MM || Math.abs(d.z0 - f.z0) > DRAWN_MM || Math.abs(d.z1 - f.z1) > DRAWN_MM) {
+      return "a stair here can't be drawn with its flights where the file has them (its going, its landing or its turn differs)";
+    }
+  }
+  const at = drawn.landings[0];
+  if (!landing || !at) return null;
+  // The same outline: every corner of each on the other's edge.
+  const file = hull(landing.outline);
+  const same = Math.abs(landing.top - at.zTop) <= DRAWN_MM && file.every((q) => within(at.outline, q, DRAWN_MM)) && at.outline.every((q) => within(file, q, DRAWN_MM))
+    && Math.abs(planArea(file) - planArea(at.outline)) <= perimeter(at.outline) * DRAWN_MM;
+  return same ? null : "its landing isn't the plain rectangle a stair here draws between its flights";
+}
+
+/** A stair with no body of its own, from the flights it is made of and the landing between them. */
+function stairFromParts(p: ImportProduct, parts: readonly string[], level: Level, ctx: ImportRuleContext): { readonly stair: StairRecord; readonly madeOf: readonly string[] } | string {
+  const flights: { readonly id: string; readonly at: Flight }[] = [];
+  const slabs: ImportProduct[] = [];
+  for (const id of parts) {
+    const part = ctx.product?.(id) ?? null;
+    if (!part) return "a part it is made of wasn't read from the file";
+    if (ctx.converted(id)) return "a part it is made of came in on its own";
+    if (part.entity !== "IfcStairFlight") {
+      slabs.push(part);
+      continue;
+    }
+    const f = flightOf(part);
+    if (typeof f === "string") return f;
+    flights.push({ id, at: f });
+  }
+  if (flights.length === 0) return "it has no flights to read";
+  if (flights.length > 2) return `it has ${flights.length} flights, and a stair here has one or two`;
+  flights.sort((a, b) => a.at.z0 - b.at.z0);
+  const read = flights.map((f) => f.at);
+  const first = read[0] as Flight;
+  const last = read[read.length - 1] as Flight;
+  if (Math.abs(first.z0 - level.elevationMm) > DRAWN_MM) return "its first flight doesn't start on its level's floor";
+  const top = ctx.levelAt?.(last.z1, DRAWN_MM) ?? null;
+  if (!top || top.elevationMm <= level.elevationMm) return "its last flight doesn't end at the height of a level, and a stair here rises from one level to another";
+  // The landing between its flights is drawn by the stair. One at its top or foot comes in on its own.
+  const between = read.length < 2 ? [] : slabs.filter((s) => {
+    const b = s.geometry.bounds;
+    return !b || (b.max.z < last.z1 - last.riseMm && b.max.z > first.z0 + first.riseMm);
+  });
+  if (between.length > 1) return "it has more than one landing between its flights";
+  const [slab] = between;
+  let landing: Block | null = null;
+  if (slab) {
+    if (slab.geometry.unread) return `the shape of its landing is ${slab.geometry.unread}`;
+    if ((slab.openings ?? 0) > 0) return "its landing has openings cut through it";
+    const [only] = slab.geometry.extrusions;
+    landing = only && slab.geometry.extrusions.length === 1 && !only.outerBound && !only.holes?.length && !only.topCuts?.length ? blockOf(only) : null;
+    if (!landing) return "its landing isn't one flat piece";
+  }
+  const stair = stairFromFlights(read, between, level, top, ctx.idFor(p.sourceId));
+  if (typeof stair === "string") return stair;
+  // The stair here draws a landing between two flights: one the file doesn't give would be made up.
+  if (read.length === 2 && !landing) return NO_LANDING;
+  const off = notAsDrawn(stair, read, landing, level, top);
+  if (off) return off;
+  return { stair, madeOf: [...flights.map((f) => f.id), ...between.map((s) => s.sourceId)] };
+}
+
+/** The forms a stair here is drawn in, by the predefined type a file says for each. */
+const FORM_OF: Readonly<Record<string, string>> = { STRAIGHT_RUN_STAIR: "straight", TWO_STRAIGHT_RUN_STAIR: "straight_landing", QUARTER_TURN_STAIR: "l_shape", HALF_TURN_STAIR: "u_shape" };
+const FORM_WORDS: Readonly<Record<string, string>> = { straight: "one straight run", straight_landing: "a straight run with a landing", l_shape: "an L", u_shape: "a U" };
+
 export const STAIR_IMPORT_RULE: ImportRuleDef = {
   id: "architecture.stair",
   label: "Straight stairs",
@@ -314,6 +521,19 @@ export const STAIR_IMPORT_RULE: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    const said = p.predefinedType && !["NOTDEFINED", "USERDEFINED"].includes(p.predefinedType) ? p.predefinedType : null;
+    if (said !== null && !(said in FORM_OF)) return fail(`the file calls it ${said}, and a stair here is a straight run, an L or a U`);
+    if (p.parts && p.parts.length > 0 && p.geometry.extrusions.length === 0 && !p.geometry.unread) {
+      const made = stairFromParts(p, p.parts, level, ctx);
+      if (typeof made === "string") return fail(made);
+      const { stair, madeOf } = made;
+      const form = stair.form ?? (stair.landingDepthMm ? "straight_landing" : "straight");
+      if (said !== null && FORM_OF[said] !== form) return fail(`the file calls it ${said}, but its flights make ${FORM_WORDS[form]}`);
+      return { ok: true, records: [{ ...base(ctx, p, level), ...stair } as unknown as BimElement], madeOf };
+    }
+    if (p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
+    // A body of steps reads as one straight run only.
+    if (said !== null && said !== "STRAIGHT_RUN_STAIR") return fail(`the file calls it ${said}, and a stair here is read from its body only as one straight run`);
     const blocks = blocksOf(p, "stair");
     if (typeof blocks === "string") return fail(blocks);
     const name = p.name?.trim() || p.sourceId;

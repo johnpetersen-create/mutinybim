@@ -310,6 +310,9 @@ function statedClassOf(set: Readonly<Record<string, ParamValue>> | undefined): s
   return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
 }
 
+/** What a stair is drawn from: its flights, and its slabs (landings, whatever type the file gives them). */
+const isFlightOrLanding = (e: ReadEntity | undefined): boolean => e?.type === "IFCSTAIRFLIGHT" || e?.type === "IFCSLAB" || e?.type === "IFCSLABSTANDARDCASE";
+
 /** A predefined type that says nothing: left out, or NOTDEFINED. */
 const unset = (predefined: string | null): boolean => predefined === null || predefined === "NOTDEFINED";
 
@@ -409,24 +412,28 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   });
   const storeyIds = new Set(all("IFCBUILDINGSTOREY").map((s) => s.id));
   const parent = new Map<number, number>();
-  const roofParts = new Map<number, Set<string>>();
-  const incompleteRoofs = new Set<number>();
+  // The parts of a roof or a stair, by id: its rule reads one with no shape of its own from them.
+  const madeParts = new Map<number, Set<string>>();
+  const incompleteWholes = new Set<number>();
   for (const r of all("IFCRELAGGREGATES")) {
     const whole = refs(r.args[4])[0] ?? -1;
     const related = r.args[5];
     const ids = refs(related);
     for (const child of ids) parent.set(child, whole);
-    if (file.entities.get(whole)?.type !== "IFCROOF") continue;
-    // A partial list can turn the remaining half of a gable into a complete shed.
-    const parts = roofParts.get(whole) ?? new Set<string>();
-    roofParts.set(whole, parts);
-    if (related?.kind !== "list" || !ids.length || related.items.length !== ids.length) incompleteRoofs.add(whole);
+    const made = file.entities.get(whole)?.type;
+    if (made !== "IFCROOF" && made !== "IFCSTAIR") continue;
+    // A partial list can turn the remaining half of a gable into a complete shed, or of a stair into a shorter one.
+    const parts = madeParts.get(whole) ?? new Set<string>();
+    madeParts.set(whole, parts);
+    if (related?.kind !== "list" || !ids.length || related.items.length !== ids.length) incompleteWholes.add(whole);
     for (const id of ids) {
       const part = gid(id);
-      if (!part?.trim() || parts.has(part)) incompleteRoofs.add(whole);
-      else parts.add(part);
+      if (!part?.trim() || parts.has(part)) incompleteWholes.add(whole);
+      else if (made === "IFCROOF" || isFlightOrLanding(file.entities.get(id))) parts.add(part);
     }
   }
+  const stairsOfFlights = new Set<number>();
+  for (const [child, whole] of parent) if (madeParts.has(whole) && file.entities.get(child)?.type === "IFCSTAIRFLIGHT") stairsOfFlights.add(whole);
   // An element other elements are aggregated into (a curtain wall, a ramp, a roof of slabs) is what they make up.
   const wholes = new Set(parent.values());
   const drawnWholes = new Set<number>();
@@ -1103,10 +1110,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const local = placement.type === "IFCLOCALPLACEMENT";
     if (!local) shape.unread ??= "placed on a grid or alignment";
     const hasShape = shape.extrusions.length > 0 || shape.points.length > 0;
-    // A roof with no shape of its own is made of its parts (its slabs): the roof rule reads them.
-    const incomplete = !hasShape && incompleteRoofs.has(e.id);
-    if (incomplete) shape.unread ??= "a roof with incomplete or repeated parts";
-    const parts = !hasShape && !incomplete && e.type === "IFCROOF" ? [...(roofParts.get(e.id) ?? [])] : [];
+    // A roof with no shape of its own is made of its parts (its slabs), and a stair of its flights and landings: the rule reads them.
+    const made = !hasShape && (e.type === "IFCROOF" || (e.type === "IFCSTAIR" && stairsOfFlights.has(e.id))) ? madeParts.get(e.id) : undefined;
+    const incomplete = made !== undefined && incompleteWholes.has(e.id);
+    if (incomplete) shape.unread ??= `a ${e.type === "IFCROOF" ? "roof" : "stair"} with incomplete or repeated parts`;
+    const parts = made && !incomplete ? [...made] : [];
     if (!hasShape && e.args[6]?.kind !== "ref" && !incomplete && parts.length === 0) {
       shapeless.set(entity, (shapeless.get(entity) ?? 0) + 1);
       if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(unreadableObjects, { sourceId, entity, name }, { outcome: "unreadable", reason: noShape });

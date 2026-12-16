@@ -388,13 +388,21 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   };
 
   const chosen: Array<{ product: ImportProduct; choice: Extract<ReturnType<typeof map.choose>, { ok: true }>["choice"] }> = [];
+  // Parts no class takes on their own (a stair's flights): they come in with their whole, or stay with the reason given here.
+  const partIds = new Set(source.products.flatMap((p) => p.parts ?? []));
+  const unhomed: Array<{ product: ImportProduct; leave: () => void }> = [];
   for (const product of source.products) {
     const answer = map.choose(product);
-    if (answer.ok) chosen.push({ product, choice: answer.choice });
-    else {
+    if (answer.ok) {
+      chosen.push({ product, choice: answer.choice });
+      continue;
+    }
+    const leave = () => {
       stay(answer.cls?.id ?? product.entity, answer.cls?.id ?? null, answer.cls?.label ?? entityWords(product.entity), answer.reason);
       linkedEvidence(product, answer.reason);
-    }
+    };
+    if (partIds.has(product.sourceId)) unhomed.push({ product, leave });
+    else leave();
   }
   // A product's parts (a roof's slabs) go after it, so they can come in with it.
   const wholeOrder = new Map<string, number>();
@@ -463,6 +471,10 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       idFor: (sourceId, suffix) => importElementId(opts.sourceKey, sourceId, suffix),
       level: levelFor,
       levelForStorey: (id) => storeyLevel.get(id) ?? null,
+      levelAt: (z, withinMm) => byElevation.reduce<Level | null>((best, l) => {
+        const off = Math.abs(l.elevationMm - z);
+        return off <= withinMm && (!best || off < Math.abs(best.elevationMm - z)) ? l : best;
+      }, null),
       partition: (level) => ({ level: level.name, zone: "Z1", discipline: cls.discipline }),
       converted: convertedRecord,
       product: (sourceId) => (productOf ??= new Map(source.products.map((p) => [p.sourceId, p]))).get(sourceId) ?? null,
@@ -514,6 +526,18 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     if (!own && linkedRows) linkedEvidence(product, "its conversion did not create an editable element");
     line(landed.id, landed.id, landed.label).converted += 1;
+  }
+  for (const { product, leave } of unhomed) {
+    const whole = cameWith.get(product.sourceId);
+    const id = whole === undefined ? undefined : converted.get(whole);
+    if (!id) {
+      leave();
+      continue;
+    }
+    converted.set(product.sourceId, id);
+    const label = entityWords(product.entity);
+    if (convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: id, classLabel: evidenceText(label, 120) });
+    line(product.entity, null, label).converted += 1;
   }
   const inferred = [...hostedByShape].filter((id) => converted.has(id)).length;
   if (inferred > 0) note(`${inferred === 1 ? "1 door or window" : `${inferred} doors or windows`}: the file doesn't say which wall ${inferred === 1 ? "it is" : "each is"} in, so it was put in the one wall it sits inside; check ${inferred === 1 ? "it" : "them"}`);
