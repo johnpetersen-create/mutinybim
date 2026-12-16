@@ -45,6 +45,16 @@ describe("a footprint with a stepped end", () => {
     expect(Math.hypot(a.end.x - a.start.x, a.end.y - a.start.y) * a.thickness).toBeCloseTo(outlineArea(furring), 6);
   });
 
+  it("keeps the 125 mm limit inclusive after rotation and translation", () => {
+    for (const off of [124.999, 125, 125.001]) {
+      const outline = [P(0, -120), P(6000, -120), P(6000, 0), P(6000 + 2 * off, 0), P(6000 + 2 * off, 120), P(0, 120)];
+      for (const angle of [0, 1, 31, 91, 127]) {
+        const turned = turn(outline, angle).map((p) => P(p.x + 50000, p.y - 60000));
+        for (const start of everyStart(turned)) expect(steppedEndsAxis(start) !== null).toBe(off <= 125);
+      }
+    }
+  });
+
   it("reads both ends stepped, and a wall turned off the axes whose other end is cut north-south", () => {
     // The lower half of the start runs 70 mm back too: from x = -70 on the lower face, the step at x = 0.
     const twoSteps = [P(-70, -27), P(6000, -27), P(6000, 0), P(6070, 0), P(6070, 27), P(0, 27), P(0, 0), P(-70, 0)];

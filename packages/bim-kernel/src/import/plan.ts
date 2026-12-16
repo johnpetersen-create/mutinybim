@@ -1,6 +1,6 @@
 import { fromSI } from "@permitzip/bim-units";
-import { distanceToOutline } from "../geometry";
-import { lengthText } from "../display-units";
+import { distanceToOutline, dot, sub } from "../geometry";
+import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { lineJoinsOf, type LineJoins } from "../joins/solve";
 import { activeClassRegistry } from "../registry";
 import type { ObjectClass, Registry } from "../registry/types";
@@ -529,7 +529,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     for (const [sourceId, wall] of angled) {
       const id = converted.get(sourceId);
       const joins = id ? lineJoinsOf(elements, id) : null;
-      const text = joins ? angledEndNote(wall.label, wall.footprint, joins, wall.stepped === true) : null;
+      const text = joins ? angledEndNote(wall.label, wall.footprint, joins, unitSystemOf(opts.model), wall.stepped === true) : null;
       if (text) note(text);
     }
   }
@@ -656,23 +656,26 @@ const ANGLED_END_MM = 1;
  * with no wall meeting it on the same level is drawn square; one where other walls meet it too is drawn as they
  * meet. `stepped`: an end is more than one cut in the file (a step, or two angles), which is never drawn as the file has it.
  */
-function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoins, stepped = false): string | null {
+function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoins, units: UnitSystem, stepped: boolean): string | null {
   // A corner halfway across a stepped end can be far from either drawn
   // corner even when it lies on the drawn edge. Measure to the outline.
   const nearest = (p: Vec2, of: readonly Vec2[]) => stepped ? distanceToOutline(p, of) : Math.min(...of.map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
   const [startLeft, endLeft, endRight, startRight] = joins.outline as [Vec2, Vec2, Vec2, Vec2];
-  const ends = [
-    { off: Math.max(nearest(startLeft, footprint), nearest(startRight, footprint)), style: joins.cleanups[0].style },
-    { off: Math.max(nearest(endLeft, footprint), nearest(endRight, footprint)), style: joins.cleanups[1].style },
-  ];
-  const back = Math.max(...footprint.map((p) => nearest(p, joins.outline)));
-  const worst = Math.max(back, ...ends.map((e) => e.off));
+  const start = { off: Math.max(nearest(startLeft, footprint), nearest(startRight, footprint)), style: joins.cleanups[0].style };
+  const end = { off: Math.max(nearest(endLeft, footprint), nearest(endRight, footprint)), style: joins.cleanups[1].style };
+  // A recessed cut can leave both drawn corners on the file's long sides.
+  // Include the reverse distances at the corresponding end of the wall axis.
+  for (const p of footprint) {
+    const side = dot(sub(p, joins.start), joins.u) <= joins.length / 2 ? start : end;
+    side.off = Math.max(side.off, nearest(p, joins.outline));
+  }
+  const worst = Math.max(start.off, end.off);
   if (worst <= ANGLED_END_MM) return null;
-  const off = ends.filter((e) => e.off > ANGLED_END_MM);
+  const off = [start, end].filter((e) => e.off > ANGLED_END_MM);
   const both = off.length === 2;
   const why = [...new Set(off.map((e) => (e.style === "free" ? "no wall meeting it there came in on the same level, so that end is drawn square" : "the walls meeting it there don't make the file's corner")))];
   const cut = stepped ? "the file ends it in more than one cut (a step, or two angles) where it meets other walls, and" : "the file cuts it at an angle where it meets another wall, but";
-  return `${label}: ${cut} ${both ? "both ends are" : "one end is"} drawn up to ${lengthText(worst)} off the file's outline (${why.join("; ") || "its outline differs from the file's"}); check ${both ? "those corners" : "that corner"}`;
+  return `${label}: ${cut} ${both ? "both ends are" : "one end is"} drawn up to ${lengthText(worst, units)} off the file's outline (${why.join("; ")}); check ${both ? "those corners" : "that corner"}`;
 }
 
 /**

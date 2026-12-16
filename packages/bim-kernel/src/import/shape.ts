@@ -319,6 +319,8 @@ export function straightPieceAxis(outline: readonly Vec2[]): { readonly axis: Pl
 const STEPPED_MAX_POINTS = 16;
 /** The furthest a corner of such an end may lie from the square end drawn for it: a thick wall's long step stays linked. */
 const STEPPED_OFF_MAX_MM = 125;
+/** Absorb floating-point roundoff when projecting a rotated footprint exactly at the 125 mm limit. */
+const STEPPED_ROUNDOFF_MM = 1e-7;
 
 /**
  * A footprint of one thickness whose ends aren't each one straight cut (Revit writes a wall whose join cut back half
@@ -380,7 +382,7 @@ export function steppedEndsAxis(outline: readonly Vec2[]): PlanAxis | null {
         sum += (((ts[k] as number) + (ts[k - 1] as number)) / 2) * dc;
       }
       const square = sum / (c1 - c0);
-      return ts.some((t) => Math.abs(t - square) > STEPPED_OFF_MAX_MM) ? null : square;
+      return ts.some((t) => Math.abs(t - square) > STEPPED_OFF_MAX_MM + STEPPED_ROUNDOFF_MM) ? null : square;
     };
     const tEnd = end((i + 1) % n, j);
     const tStart = end((j + 1) % n, i);

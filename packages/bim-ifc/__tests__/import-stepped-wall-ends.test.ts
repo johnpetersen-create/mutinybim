@@ -24,9 +24,8 @@ function wallOf(f: IfcText, name: string, pts: readonly Pt[], height = 4468): nu
   return f.product("Level 1", "IFCWALL", name, [0, 0, 0], f.body([f.extrude(f.polygon(pts), height)]), ".STANDARD.");
 }
 
-function plan(f: IfcText) {
+function plan(f: IfcText, model = hostModel()) {
   const text = f.text();
-  const model = hostModel();
   const opts = { model, referenceId: "ref", sourceKey: "v1", sourceId: "v1", label: "Steps", disciplines: ["architecture"] };
   const planned = importIfc(text, opts);
   const products = readIfcSource(text, opts).products;
@@ -84,6 +83,30 @@ describe("walls with a stepped end on import", () => {
     const { notes, byName } = plan(f);
     expect(byName.get("Wide")).toMatchObject({ kind: "wall", thickness: 300 });
     expect(notes).toEqual([expect.stringContaining(`drawn up to ${lengthText(10)} off`)]);
+  });
+
+  it("reports the asymmetric departure in the host model's metric units", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    wallOf(f, "Unequal", [[0, -120], [5200, -120], [5200, 60], [5280, 60], [5280, 120], [0, 120]], 3100);
+    const host = hostModel();
+    const { byName, notes } = plan(f, { ...host, settings: { ...host.settings, unitSystem: "metric" } });
+    // Three quarters end at 5200, the rest at 5280. The equal-area end at 5220 misses by 20 and 60 mm.
+    expect(byName.get("Unequal")).toMatchObject({ kind: "wall", end: { x: 5220, y: 0 }, thickness: 240, height: 3100 });
+    expect(notes).toEqual([expect.stringContaining("one end is drawn up to 60 mm off")]);
+  });
+
+  it("counts recesses at both ends even when every drawn corner is on a source side", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    wallOf(f, "Recesses", [
+      [0, -120], [6000, -120], [6000, -60], [5940, -60], [5940, 60], [6000, 60],
+      [6000, 120], [0, 120], [0, 60], [60, 60], [60, -60], [0, -60],
+    ]);
+    const { byName, notes } = plan(f);
+    expect(byName.get("Recesses")).toMatchObject({ kind: "wall", start: { x: 30, y: 0 }, end: { x: 5970, y: 0 } });
+    expect(notes).toEqual([expect.stringContaining(`both ends are drawn up to ${lengthText(30)} off`)]);
+    expect(notes[0]).toContain("check those corners");
   });
 
   it("a step reaching further than a 30-degree cut would stays linked", () => {
