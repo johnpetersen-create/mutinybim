@@ -127,6 +127,11 @@ describe("a stair written as its flights", () => {
     expect(reasons(stairFile("HALF_TURN_STAIR", [{ ...F1, insetMm: 70 }, F2], LANDING))).toEqual(["Stairs: a tread isn't the rectangle a stair here draws"]);
   });
 
+  it("uses the same 10 mm drawing tolerance on the tread edges as on the flight endpoints", () => {
+    expect(importStair(stairFile("HALF_TURN_STAIR", [{ ...F1, insetMm: 10 }, F2], LANDING)).records).toHaveLength(1);
+    expect(reasons(stairFile("HALF_TURN_STAIR", [{ ...F1, insetMm: 11 }, F2], LANDING))).toEqual(["Stairs: a tread isn't the rectangle a stair here draws"]);
+  });
+
   it("respects an explicit winding flight even when the parent says straight", () => {
     const file = stairFile("STRAIGHT_RUN_STAIR", [{ ...F1, risers: 26 }], null).replace(".STRAIGHT.", ".WINDER.");
     expect(reasons(file)).toEqual(["Stairs: the file calls a flight WINDER, and a stair here has straight flights"]);

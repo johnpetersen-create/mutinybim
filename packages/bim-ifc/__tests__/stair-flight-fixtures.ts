@@ -60,4 +60,3 @@ export function stairFile(predefined: string, flights: readonly FlightSpec[], la
 export const F1: FlightSpec = { foot: [0, 0], u: [0, 1], risers: 12, z0: 0 };
 export const F2: FlightSpec = { foot: [WIDTH + 385, 11 * GOING], u: [0, -1], risers: 14, z0: 12 * RISE };
 export const LANDING: (readonly [number, number])[] = [[-WIDTH / 2, 11 * GOING], [WIDTH * 1.5 + 385, 11 * GOING], [WIDTH * 1.5 + 385, 11 * GOING + 1150], [-WIDTH / 2, 11 * GOING + 1150]];
-
