@@ -97,10 +97,10 @@ export interface ImportGeometry {
   readonly boxEvidence?: "extrusion" | { readonly faces: readonly (readonly ImportPoint[])[] };
 }
 
-/** An opening nothing fills, a recess or a projection the file gives a product (`ImportProduct.features`). */
+/** An opening without a usable fill, a recess or a projection the file gives a product (`ImportProduct.features`). */
 export interface ImportFeature {
-  /** `empty`: an opening with no door or window in it; `recess`: one that stops inside its host; `projection`: added to it. */
-  readonly kind: "empty" | "recess" | "projection";
+  /** `empty`: an opening with no fill; `unplaced`: the fill has no readable position; `recess`: one that stops inside its host; `projection`: added to it. */
+  readonly kind: "empty" | "unplaced" | "recess" | "projection";
   /** Its body's corners, in world coordinates (mm). Empty: it has no body the reader could read. */
   readonly points: readonly ImportPoint[];
   /** Its body's volume when that is one closed solid the reader measured, mm³. */
@@ -241,7 +241,7 @@ export interface ImportProduct {
   /** How many openings the file cuts through it as separate elements (not as holes in its own outline). Absent: none. */
   readonly openings?: number;
   /**
-   * What the file cuts from it or adds to it that a door or window doesn't fill: openings nothing fills, recesses and
+   * What the file cuts from it or adds to it that a placed door or window cannot fill: openings, recesses and
    * projections, as separate elements. Absent: none. A model element here only holds a hole a door or window fills,
    * so these say how its body differs from the file's.
    */

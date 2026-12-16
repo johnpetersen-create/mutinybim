@@ -518,21 +518,23 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     openingsIn.set(host, (openingsIn.get(host) ?? 0) + 1);
   }
   const filledHost = new Map<number, number>();
+  // A fill rejected for its placement will never cut a host. Account for the exposed void even without a receipt.
+  const placeableFill = new Map<number, boolean>();
   // The conversion keeps its existing tolerant host choice. The receipt only attests an explicit, unambiguous chain.
   const fillingOpening = opts.collectObjectEvidence ? new Map<number, number | null>() : undefined;
-  const seenFills = opts.collectObjectEvidence ? new Set<number>() : undefined;
   for (const r of all("IFCRELFILLSELEMENT")) {
     const opening = refs(r.args[4])[0] ?? -1;
     const hostId = voidHost.get(opening);
-    if (seenFills?.has(opening)) ambiguousOpenings?.add(opening);
-    seenFills?.add(opening);
+    if (placeableFill.has(opening)) ambiguousOpenings?.add(opening);
+    else placeableFill.set(opening, false);
     for (const el of refs(r.args[5])) {
+      const placement = file.entities.get(el)?.args[5];
+      if (placement?.kind === "ref" && geo.placementUnread(placement) === null) placeableFill.set(opening, true);
       if (fillingOpening) fillingOpening.set(el, !fillingOpening.has(el) && r.args[4]?.kind === "ref" && r.args[5]?.kind === "ref" ? opening : null);
       if (hostId !== undefined) filledHost.set(el, hostId);
     }
   }
-  // Openings nothing fills, recesses and projections, by host: a model element can't hold these, so a host with any is told apart.
-  const filled = new Set(all("IFCRELFILLSELEMENT").flatMap((r) => refs(r.args[4])));
+  // Openings with no usable fill, recesses and projections, by host: a model element can't hold these, so a host with any is told apart.
   // Each with its body's corners and volume: a few small ones can still leave the host within 2% of the file's.
   const featuresIn = new Map<number, ImportFeature[]>();
   const addFeature = (host: number, kind: ImportFeature["kind"], feature: ReadEntity | undefined) => {
@@ -548,7 +550,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const e = file.entities.get(opening);
     const recess = e !== undefined && (enumOf(e.args[8]) === "RECESS" || /recess/i.test(str(e.args[4]) ?? ""));
     if (recess) addFeature(host, "recess", e);
-    else if (!filled.has(opening)) addFeature(host, "empty", e);
+    else if (!placeableFill.get(opening)) addFeature(host, placeableFill.has(opening) ? "unplaced" : "empty", e);
   }
   for (const r of all("IFCRELPROJECTSELEMENT")) {
     const host = refs(r.args[4])[0];

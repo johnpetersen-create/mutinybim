@@ -166,7 +166,7 @@ function featuresNotHeld(p: ImportProduct, axis: PlanAxis, trimmedVolume?: numbe
     const n = features.filter((f) => f.kind === kind).length;
     return n === 0 ? null : `${n} ${n === 1 ? one : many}`;
   };
-  const parts = [count("empty", "opening with nothing in it", "openings with nothing in them"), count("recess", "recess", "recesses"), count("projection", "projection", "projections")]
+  const parts = [count("empty", "opening with nothing in it", "openings with nothing in them"), count("unplaced", "opening whose fill cannot be placed", "openings whose fills cannot be placed"), count("recess", "recess", "recesses"), count("projection", "projection", "projections")]
     .filter((x): x is string => x !== null);
   const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
   const own = Math.min(trimmedVolume ?? Infinity, p.geometry.extrusions.reduce((sum, x) => sum + extrusionVolume(x), 0));
@@ -1428,7 +1428,7 @@ const SEAT_REACH_MM = 1;
  * roomed by its point). Otherwise the middle of the world box, not turned,
  * as the box around the product.
  */
-function partSeat(p: ImportProduct, world: { readonly min: ImportPoint; readonly max: ImportPoint }, mode: "unclassed" | "generic" | "equipment"): PartSeat {
+function partSeat(p: ImportProduct, world: { readonly min: ImportPoint; readonly max: ImportPoint }, mode: "unclassed" | "generic" | "approximate"): PartSeat {
   const boxed = (why: string | null): PartSeat => {
     const origin = { x: (world.min.x + world.max.x) / 2, y: (world.min.y + world.max.y) / 2, z: world.min.z };
     return { origin, rotationDeg: 0, own: false, why, axes: HOST_AXES, box: { min: { x: world.min.x - origin.x, y: world.min.y - origin.y, z: 0 }, max: { x: world.max.x - origin.x, y: world.max.y - origin.y, z: world.max.z - origin.z } } };
@@ -1439,7 +1439,7 @@ function partSeat(p: ImportProduct, world: { readonly min: ImportPoint; readonly
   const { min, max } = own.bounds;
   if (mode !== "unclassed" && (min.x > SEAT_REACH_MM || max.x < -SEAT_REACH_MM || min.y > SEAT_REACH_MM || max.y < -SEAT_REACH_MM)) return boxed("its insertion point is away from its shape in the file, so it sits at the middle of its box, not turned");
   const angle = (Math.atan2(own.xAxis.y, own.xAxis.x) * 180) / Math.PI;
-  const deg = mode === "equipment" ? Math.round(angle * 1000) / 1000 : angle;
+  const deg = mode === "approximate" ? Math.round(angle * 1000) / 1000 : angle;
   const { xAxis: x, zAxis: z } = own;
   const y = { x: z.y * x.z - z.z * x.y, y: z.z * x.x - z.x * x.z, z: z.x * x.y - z.y * x.x };
   return { origin: own.origin, rotationDeg: ((deg % 360) + 360) % 360, box: own.bounds, own: true, why: null, axes: { x, y, z } };
@@ -1815,8 +1815,8 @@ const part: ImportRuleDef = {
     if (!b) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : SIZE_UNREAD);
     const unclassed = ctx.options[UNCLASSED_OPTION] === true;
     // A box of no class is re-seated at its own middle, so it keeps the file's turn wherever its insertion point is.
-    const mode = unclassed ? "unclassed" : category === "generic" ? "generic" : "equipment";
-    const exact = mode !== "equipment";
+    const mode = unclassed ? "unclassed" : category === "generic" ? "generic" : "approximate";
+    const exact = mode !== "approximate";
     const placed = partSeat(p, b, mode);
     const seat = unclassed ? boxSeat(placed) : placed;
     // The box is what products of one file type are matched on, so it is rounded steadily: the same box must give the same numbers at any turn.
