@@ -6,6 +6,8 @@ Views, sheets, schedules, tags, notes, dimensions and the rest of a drawing set.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`documents.componentCatalogDigest`](#documentscomponentcatalogdigest): Pin one retained component catalog.
+- [`documents.reviewComponentRatings`](#documentsreviewcomponentratings): Compare exactly matching variant and measured conditions.
 - [`documents.reviewAudienceDates`](#documentsreviewaudiencedates): Preview dates explicitly scoped for one receiving audience.
 - [`documents.issueVariantPlan`](#documentsissuevariantplan): Preview the named inclusion list of native plan walls and static paper notes on the working model.
 - [`documents.deliverableMatrix`](#documentsdeliverablematrix): Expand the declared deliveries by phase and discipline.
@@ -144,6 +146,104 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.formSchedule`](#documentsformschedule): A form schedule view (panel, switchboard, feeder, lighting_controls, pipe_insulation, gas_equipment, gas_connections…) with the add-on's built-in form, filled live from the model; pass `element` or `elementId` (an element id string or `{ id }` handle) for bound schedules, optional `rules` (a load read's rules.id) for code demand factors, and optional `graphics` (`SheetTableGraphics`) for border, dividers, headerFill, zebraStripe, and titleAlign.
 - [`documents.detailView`](#documentsdetailview): Creates a 2D CAD drafting detail view (default scale 16 = 3/4" = 1'-0").
 - [`documents.profileView`](#documentsprofileview): Creates a station-elevation profile view with differential horizontal and vertical scales (e.g. `horizontalScale: 600, verticalScale: 60` for `1" = 50' H, 1" = 5' V`), ground/HGL series, multi-invert structure shafts, sloped pipe runs, projected crossing ellipses, and bottom data bands.
+
+## documents.componentCatalogDigest
+
+Pin one retained component catalog. Unit kinds, each reported bound and its exact conditions are checked; a digest does not verify certification.
+
+```ts
+componentCatalogDigest(catalog: ComponentCatalog): string
+```
+
+Topics: catalog, component, performance, rating, source pin
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents, type ComponentCatalog } from "@permitzip/bim-script";
+
+const source = { id: "synthetic-datasheet", revision: "01", digest: "sha256:" + "1".repeat(64), sourceLine: "Example!6" };
+const conditions = { mode: "heating", ambient: { value: 7, unit: "degC" }, inletTemperature: null, pressure: null,
+  installation: { environment: "exterior", orientation: "horizontal", mounting: "freestanding" } } as const;
+const catalog: ComponentCatalog = { format: "mutiny-component-catalog/v1", id: "synthetic-catalog", revision: "01", variants: [
+  { id: "small-variant", componentId: "example-source", modelVariant: "small", family: "heat_provider", ratings: [
+    { id: "small-tested-output", source, metric: "heating_output", basis: "test", conditions,
+      range: { unit: "kW", minimum: 8, typical: 9, maximum: 10 }, uncertainty: { value: 250, unit: "W" },
+      testedExtent: { ambient: { lower: { value: -7, unit: "degC" }, upper: { value: 12, unit: "degC" } } } },
+    { id: "small-nameplate", source: { ...source, sourceLine: "Example!7" }, metric: "real_power_input", basis: "nameplate", conditions,
+      range: { unit: "kW", minimum: null, typical: 4, maximum: null } },
+  ] },
+] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const result = documents.reviewComponentRatings({ catalog, digest: documents.componentCatalogDigest(catalog) }, {
+      variantId: "small-variant", purpose: "design_comparison", conditions, metrics: ["heating_output", "real_power_input"],
+    });
+    ctx.report("Component measured conditions", result);
+    const colder = documents.reviewComponentRatings({ catalog, digest: documents.componentCatalogDigest(catalog) }, {
+      variantId: "small-variant", purpose: "design_comparison",
+      conditions: { ...conditions, ambient: { value: -20, unit: "degC" } }, metrics: ["heating_output"],
+    });
+    ctx.report("Outside the tested extent", colder);
+  },
+});
+```
+
+</details>
+
+## documents.reviewComponentRatings
+
+Compare exactly matching variant and measured conditions. Preserve the measured bounds with uncertainty, exact installation and tested extent. A missing sample stays unresolved, even inside that extent. No model edits or suitability conclusion.
+
+```ts
+reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery): ComponentRatingReview
+```
+
+Topics: catalog evidence, component ratings, performance, range, operating conditions, design comparison, nameplate lookup, manufacturer ratings, sample pressure
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents, type ComponentCatalog } from "@permitzip/bim-script";
+
+const source = { id: "synthetic-datasheet", revision: "01", digest: "sha256:" + "1".repeat(64), sourceLine: "Example!6" };
+const conditions = { mode: "heating", ambient: { value: 7, unit: "degC" }, inletTemperature: null, pressure: null,
+  installation: { environment: "exterior", orientation: "horizontal", mounting: "freestanding" } } as const;
+const catalog: ComponentCatalog = { format: "mutiny-component-catalog/v1", id: "synthetic-catalog", revision: "01", variants: [
+  { id: "small-variant", componentId: "example-source", modelVariant: "small", family: "heat_provider", ratings: [
+    { id: "small-tested-output", source, metric: "heating_output", basis: "test", conditions,
+      range: { unit: "kW", minimum: 8, typical: 9, maximum: 10 }, uncertainty: { value: 250, unit: "W" },
+      testedExtent: { ambient: { lower: { value: -7, unit: "degC" }, upper: { value: 12, unit: "degC" } } } },
+    { id: "small-nameplate", source: { ...source, sourceLine: "Example!7" }, metric: "real_power_input", basis: "nameplate", conditions,
+      range: { unit: "kW", minimum: null, typical: 4, maximum: null } },
+  ] },
+] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const result = documents.reviewComponentRatings({ catalog, digest: documents.componentCatalogDigest(catalog) }, {
+      variantId: "small-variant", purpose: "design_comparison", conditions, metrics: ["heating_output", "real_power_input"],
+    });
+    ctx.report("Component measured conditions", result);
+    const colder = documents.reviewComponentRatings({ catalog, digest: documents.componentCatalogDigest(catalog) }, {
+      variantId: "small-variant", purpose: "design_comparison",
+      conditions: { ...conditions, ambient: { value: -20, unit: "degC" } }, metrics: ["heating_output"],
+    });
+    ctx.report("Outside the tested extent", colder);
+  },
+});
+```
+
+</details>
 
 ## documents.reviewAudienceDates
 

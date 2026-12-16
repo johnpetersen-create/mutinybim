@@ -29,6 +29,16 @@ describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
 
+  it("keeps both M-303 schedules visible below the design-day evidence note", () => {
+    const scene = buildSheetSceneFor(model, "sheet-m303", { projectName: "Showcase" });
+    expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("DESIGN-DAY EVIDENCE");
+    const envelope = scene.itemBounds?.["blk-m303-envelope"];
+    const loads = scene.itemBounds?.["blk-m303-assumptions"];
+    if (!envelope || !loads) throw new Error("Missing M-303 schedule bounds");
+    expect(envelope.y + envelope.h).toBeLessThan(loads.y);
+    expect(loads.y + loads.h).toBeLessThan(scene.paper.y);
+  });
+
   it("checks ground contact and the specified finish grade on the south face of the north lawn wall on C-101", () => {
     const sheet = buildSheetSceneFor(model, "sheet-c101", { projectName: "Showcase" });
     expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("along the middle 8 ft of its south face");
@@ -877,6 +887,7 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("EARTHWORK CUT &amp; FILL SUMMARY");
         expect(plainSvg).toContain("Existing Grade");
         expect(plainSvg).toContain("Proposed Pad");
+        expect(plainSvg).toContain("SITE CONSTRAINT REVIEW: 1 meets supplied criteria, 1 unresolved. Not a design approval.");
         expect(plainSvg).toContain("C-1 South Apron &amp; Roof");
         expect(plainSvg).toContain("CI-1");
         expect(plainSvg).toContain("SMH-1");

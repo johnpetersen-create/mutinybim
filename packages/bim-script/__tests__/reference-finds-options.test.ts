@@ -20,6 +20,12 @@ const optionsOf =(hits: readonly ReferenceHit[], name: string) => {
 describe("reference-finds-options", () => {
   beforeAll(() => installFirstPartyAddOns());
 
+  it.each(["manufacturer ratings", "design comparison", "catalog evidence", "sample pressure"])(
+    "finds the component comparison by %s",
+    (query) => {
+      expect(names(searchReference(query, 3))).toContain("documents.reviewComponentRatings");
+    },
+  );
   it.each([
     ["edit feeder type", "feeder-schedule"],
     ["feet and inches", "units.parse"],

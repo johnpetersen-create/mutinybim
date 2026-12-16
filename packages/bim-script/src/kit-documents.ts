@@ -1,5 +1,6 @@
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
+import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
 import {
   reviewTitleBlockFields,
   reviewedDraftTitleFields,
@@ -2216,6 +2217,8 @@ export interface UnderlaySummary {
   readonly externalDrawingCount?: number;
 }
 
+export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
+
 export const documents = {
   /**
    * Preview exact-audience dates without changing the model or sending anything.
@@ -2273,6 +2276,11 @@ export const documents = {
     return { ...assessExternalPlot(expected, evidence), evidenceOrigin: "supplied_measurements_only" as const };
   },
 
+  componentCatalogDigest,
+  /** Report exact measured points and their declared tested extent without interpolation. */
+  reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery) {
+    return reviewComponentRatings(structuredClone(catalog), structuredClone(request));
+  },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
     const viewId = input.id ?? ctx.id("takeoff");

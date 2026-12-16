@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFile as nodeExecFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,6 +61,9 @@ export interface ThermalWorkerRunResponse {
   readonly status: "succeeded" | "failed";
   readonly engine: "energyplus_native";
   readonly engineVersion: string;
+  /** SHA-256 of exact UTF-8 epJSON bytes written for this invocation. */
+  readonly inputDigest?: string;
+  readonly runMode?: "design_day" | "weather_file";
   readonly summaryJson?: unknown;
   readonly tabularCsv?: string;
   readonly errText?: string;
@@ -405,7 +409,8 @@ export async function runEnergyPlusEpJson(
 
   try {
     const epJsonPath = join(workDir, "in.epJSON");
-    await writeFile(epJsonPath, `${JSON.stringify(req.epJson, null, 2)}\n`, "utf8");
+    const inputBytes = Buffer.from(`${JSON.stringify(req.epJson, null, 2)}\n`, "utf8");
+    await writeFile(epJsonPath, inputBytes);
 
     const hasEpw = typeof req.epw === "string" && req.epw.trim().length > 0;
     const epwPath = join(workDir, "in.epw");
@@ -414,7 +419,8 @@ export async function runEnergyPlusEpJson(
     }
 
     const args: string[] = [];
-    if (!hasEpw || req.options?.designDayOnly === true) {
+    const designDayOnly = !hasEpw || req.options?.designDayOnly === true;
+    if (designDayOnly) {
       args.push("--design-day");
     }
     if (hasEpw) {
@@ -499,6 +505,8 @@ export async function runEnergyPlusEpJson(
     return {
       ok: true,
       status: "succeeded",
+      inputDigest: "sha256:" + createHash("sha256").update(inputBytes).digest("hex"),
+      runMode: designDayOnly ? "design_day" : "weather_file",
       engine: "energyplus_native",
       engineVersion,
       ...(summaryJson !== undefined ? { summaryJson } : {}),

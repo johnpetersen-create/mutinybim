@@ -589,6 +589,43 @@ export interface SpaceThermalLoadsResult {
   readonly updated: Readonly<Record<string, number | null>>;
 }
 
+/** EnergyPlus compiler basis only. No run or professional approval is implied. */
+interface ThermalEvidenceQuantity<K extends string, U extends string> {
+  readonly kind: K;
+  readonly value: number;
+  readonly unit: U;
+}
+
+export interface MechanicalDesignDayBasis {
+  readonly schema: "thermal-design-day-basis/1";
+  readonly method: "energyplus_design_day_zone_sensible_sizing";
+  readonly modelId: string;
+  readonly modelRevision: number;
+  readonly epJsonVersion: string;
+  readonly epJsonDigest: string;
+  readonly expectedZones: readonly { readonly spaceId: string; readonly zoneName: string }[];
+  readonly siteLocation: "authored" | "compiler_default";
+  readonly designDays: readonly {
+    readonly id: string;
+    readonly source: "authored" | "compiler_default";
+    readonly dryBulb: ThermalEvidenceQuantity<"temperature", "degC">;
+    readonly wetBulb?: ThermalEvidenceQuantity<"temperature", "degC">;
+  }[];
+  readonly zones: readonly {
+    readonly spaceId: string;
+    readonly floorArea: ThermalEvidenceQuantity<"area", "m2">;
+    readonly occupants: ThermalEvidenceQuantity<"count", "ea">;
+    readonly lighting: ThermalEvidenceQuantity<"power_real", "W">;
+    readonly equipment: ThermalEvidenceQuantity<"power_real", "W">;
+    readonly infiltration: ThermalEvidenceQuantity<"air_change_rate", "ACH">;
+    readonly outdoorAir: ThermalEvidenceQuantity<"flow_air", "m3/s">;
+    readonly sources: Readonly<Record<"occupants" | "lighting" | "equipment" | "infiltration" | "outdoorAir", "authored" | "space_use" | "load_point" | "ashrae_default">>;
+  }[];
+  readonly missingFacts: readonly { readonly fact: string; readonly spaceId?: string }[];
+  readonly compileWarnings: readonly string[];
+  readonly schemaErrors: readonly string[];
+}
+
 export type MechanicalLinkMemberRef =
   | string
   | PlacedPart
@@ -1613,6 +1650,11 @@ export const mechanical = {
       detail: res.run.detail,
       raw: res,
     };
+  },
+
+  /** Inspect what would be sent from this script's model slice, without running a solver. */
+  thermalDesignDayBasis(ctx: ScriptContext): MechanicalDesignDayBasis {
+    return ctx.read("mechanical.thermal_design_day_basis");
   },
 
   /**

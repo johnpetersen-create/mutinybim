@@ -12,6 +12,7 @@ import { planRebalance } from "./connections/rebalance";
 import { CONNECTED_LOAD_ONLY } from "./connections/rules";
 import { distributionOf } from "./connections/systems";
 import { planCircuitTemplate } from "./connections/templates";
+import { reviewSelectedLuminaireSources } from "./photometrics/parameters";
 import { exportRadianceScene } from "./photometrics/radiance-export";
 import { ELECTRICAL_TOOL_ARGS, type ElectricalPackRead } from "./agent-tools";
 import { CONDUIT_MAX_BENDS_DEG, CONDUIT_PRODUCTS, CONDUIT_TRADE_SIZES, conduitInternalAreas, conduitOutsideDiameterMm, racewayBendCodeCitation, racewayMinBendRadiusMm } from "./conduit/products";
@@ -329,6 +330,23 @@ function conduitProductsRead(_model: ModelState, input: unknown) {
   };
 }
 
+const LUMINAIRE_SOURCE_INPUT = z.object({
+  fixtureIds: z.array(z.string().min(1).max(120)).min(1).max(8),
+  expectedModelId: z.string().min(1).max(200).optional(),
+  expectedRevision: z.number().int().nonnegative().optional(),
+}).strict();
+
+function luminaireSourceRead(model: ModelState, input: unknown) {
+  const parsed = LUMINAIRE_SOURCE_INPUT.safeParse(input);
+  if (!parsed.success) return issuesIn(parsed.error);
+  const { fixtureIds, expectedModelId, expectedRevision } = parsed.data;
+  if (expectedModelId !== undefined && expectedModelId !== model.modelId) return { refused: "This is not the selected model copy." };
+  if (expectedRevision !== undefined && expectedRevision !== model.revision) {
+    return { refused: "The model revision changed. Read the selected fixtures again." };
+  }
+  return reviewSelectedLuminaireSources(model, fixtureIds);
+}
+
 export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.conduit_products", label: "Conduit types, trade sizes, outside diameters, internal areas and bend radii", run: conduitProductsRead },
   { id: "electrical.loads", label: "A panel's connected and demand loads, per phase", run: loadsRead },
@@ -337,5 +355,6 @@ export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.rebalance_plan", label: "Phase moves that balance a panel", run: rebalanceRead },
   { id: "electrical.circuit_template_plan", label: "A room template's circuits for the units given", run: templateRead },
   { id: "electrical.feeder_proposal", label: "The feeder a panel's demand load needs", run: feederRead },
+  { id: "electrical.luminaire_source_evidence", label: "The distribution and aiming used by selected native luminaires", run: luminaireSourceRead },
   { id: "electrical.export_radiance", label: "Export LBNL Radiance .rad, .ies, and .pts scene files from the model", run: radianceExportRead },
 ];

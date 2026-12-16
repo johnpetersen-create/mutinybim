@@ -1298,6 +1298,47 @@ export default defineScript({
 });
 ```
 
+## Component ratings
+
+Compares tested output and nameplate input from one exact synthetic variant. Reports exact measured conditions, uncertainty and tested extent, without interpolating or promoting a nameplate line into design performance.
+
+Run it: `npm run example -- component-ratings`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/component-ratings.ts`](../../packages/bim-script/examples/component-ratings.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents, type ComponentCatalog } from "@permitzip/bim-script";
+
+const source = { id: "synthetic-datasheet", revision: "01", digest: "sha256:" + "1".repeat(64), sourceLine: "Example!6" };
+const conditions = { mode: "heating", ambient: { value: 7, unit: "degC" }, inletTemperature: null, pressure: null,
+  installation: { environment: "exterior", orientation: "horizontal", mounting: "freestanding" } } as const;
+const catalog: ComponentCatalog = { format: "mutiny-component-catalog/v1", id: "synthetic-catalog", revision: "01", variants: [
+  { id: "small-variant", componentId: "example-source", modelVariant: "small", family: "heat_provider", ratings: [
+    { id: "small-tested-output", source, metric: "heating_output", basis: "test", conditions,
+      range: { unit: "kW", minimum: 8, typical: 9, maximum: 10 }, uncertainty: { value: 250, unit: "W" },
+      testedExtent: { ambient: { lower: { value: -7, unit: "degC" }, upper: { value: 12, unit: "degC" } } } },
+    { id: "small-nameplate", source: { ...source, sourceLine: "Example!7" }, metric: "real_power_input", basis: "nameplate", conditions,
+      range: { unit: "kW", minimum: null, typical: 4, maximum: null } },
+  ] },
+] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const result = documents.reviewComponentRatings({ catalog, digest: documents.componentCatalogDigest(catalog) }, {
+      variantId: "small-variant", purpose: "design_comparison", conditions, metrics: ["heating_output", "real_power_input"],
+    });
+    ctx.report("Component measured conditions", result);
+    const colder = documents.reviewComponentRatings({ catalog, digest: documents.componentCatalogDigest(catalog) }, {
+      variantId: "small-variant", purpose: "design_comparison",
+      conditions: { ...conditions, ambient: { value: -20, unit: "degC" } }, metrics: ["heating_output"],
+    });
+    ctx.report("Outside the tested extent", colder);
+  },
+});
+```
+
 ## Preview nested schedule baselines
 
 A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.
@@ -1722,6 +1763,152 @@ export default defineScript({
     const report = cost.reconcile({ report: budget, digest: budgetDigest }, { report: estimate, digest: estimateDigest },
       { roundingTolerance: { minor: 1, currency: "USD" } });
     ctx.report("Budget reconciliation", report);
+  },
+});
+```
+
+## Power variant paths
+
+Read-only comparison for a saved Showcase load. A retained grid connection reaches the selected load via a declared transfer, contrary to the island alternative. Missing source evidence stays unresolved; no operation or safety claim.
+
+Run it: `npm run example -- power-variant-paths --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/power-variant-paths.ts`](../../packages/bim-script/examples/power-variant-paths.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, electrical, type PowerVariantComparisonSpec } from "@permitzip/bim-script";
+
+const source = { underlayId: "power-scenario-sheet", digest: "sha256:" + "1".repeat(64), locator: "Synthetic operating-mode table" };
+const grid = { device: "grid", port: "out" };
+const backup = { device: "backup", port: "out" };
+const load = { device: "load", port: "power" };
+const input = { device: "transfer", port: "in" };
+const output = { device: "transfer", port: "out" };
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["rtu-1", "power-scenario-sheet"] },
+  parameters: {},
+  run(ctx) {
+    const spec: PowerVariantComparisonSpec = {
+      devices: [
+        { id: "grid", role: "grid", source, ports: [{ id: "out", direction: "output", side: "ac" }] },
+        { id: "backup", role: "generator", source, ports: [{ id: "out", direction: "output", side: "ac" }] },
+        { id: "transfer", role: "transfer", source, ports: [{ id: "in", direction: "input", side: "ac" }, { id: "out", direction: "output", side: "ac" }] },
+        { id: "load", role: "load", source, partId: "rtu-1", ports: [{ id: "power", direction: "input", side: "ac", nativeConnector: "power" }] },
+      ],
+      sources: [{ id: "grid-source", at: grid }, { id: "backup-source", at: backup }],
+      loads: [{ id: "selected-load", at: load }],
+      variants: [
+        { id: "grid-basis", mode: "normal", loads: [{ loadId: "selected-load", permittedSourceIds: ["grid-source"] }],
+          connections: [{ id: "grid-feed", from: grid, to: input, activeIn: ["normal"], source },
+            { id: "load-feed", from: output, to: load, activeIn: ["normal"], source }],
+          transfers: [{ id: "documented-transfer", device: "transfer", inputPort: "in", outputPort: "out", source }] },
+        { id: "island-alternative", mode: "island", loads: [{ loadId: "selected-load", permittedSourceIds: ["backup-source"] }],
+          connections: [{ id: "backup-feed", from: backup, to: input, activeIn: ["island"], source },
+            { id: "retained-grid-feed", from: grid, to: input, activeIn: ["island"], source },
+            { id: "load-feed", from: output, to: load, activeIn: ["island"], source }],
+          transfers: [{ id: "documented-transfer", device: "transfer", inputPort: "in", outputPort: "out", source }] },
+      ],
+    };
+    ctx.report("Declared source paths to saved load", electrical.comparePowerVariants(ctx, spec));
+  },
+});
+```
+
+## Power scenario
+
+Reviews AC/DC interfaces, a native load and a separately named monthly energy scenario.
+
+Run it: `npm run example -- power-scenario --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/power-scenario.ts`](../../packages/bim-script/examples/power-scenario.ts).
+
+```ts
+/** Review proposed interfaces alongside an existing Showcase load, without modeling new wiring. */
+import { defineScript, electrical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["roof-east-flat", "rtu-1", "power-scenario-sheet"] },
+  parameters: {},
+  run(ctx) {
+    const source = { underlayId: "power-scenario-sheet", digest: "sha256:" + "1".repeat(64), locator: "Draft single line and scenario table" };
+    ctx.report("On-site power assumptions and gaps", electrical.powerScenario(ctx, {
+      devices: [
+        { id: "PV-1", role: "pv_string", ports: [{ id: "out", side: "dc", direction: "output" }], source,
+          roof: { id: "roof-east-flat", moduleArea: units.of("area", 16, "m2"), conditions: "Synthetic rooftop assumption", source } },
+        { id: "INV-1", role: "inverter", source, ports: [{ id: "dc", side: "dc", direction: "input" }, { id: "ac", side: "ac", direction: "output" }] },
+        { id: "RTU-1", role: "load", partId: "rtu-1", source, ports: [{ id: "power", side: "ac", direction: "input", nativeConnector: "power" }] },
+      ],
+      connections: [
+        { id: "pv-inverter", from: { device: "PV-1", port: "out" }, to: { device: "INV-1", port: "dc" }, activeIn: ["normal"], source },
+        { id: "inverter-load", from: { device: "INV-1", port: "ac" }, to: { device: "RTU-1", port: "power" }, activeIn: ["normal", "backup"], source },
+      ],
+      energy: { name: "Synthetic baseline assumptions", year: 2030, source, months: [{ month: 1, production: units.of("energy", 300, "kWh") }] },
+    }));
+  },
+});
+```
+
+## Material flow variants
+
+Compares a shortcut and detour against named receiving, staging and corridor spaces in a saved synthetic production model. If the records are absent, leaves the result unresolved.
+
+Run it: `npm run example -- material-flow-variants`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/material-flow-variants.ts`](../../packages/bim-script/examples/material-flow-variants.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const at = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["flow-receive", "flow-stage", "flow-corridor"], levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Compare declared paths in a separately saved synthetic production layout");
+    ctx.report("Directed layout alternatives", building.compareMaterialFlowAlternatives(ctx, {
+      zones: [
+        { id: "receiving", role: "receiving", spaceId: "flow-receive", label: "Receiving" },
+        { id: "staging", role: "storage", spaceId: "flow-stage", label: "Staging" },
+        { id: "circulation", role: "processing", spaceId: "flow-corridor", label: "Reviewed corridor outline" },
+      ],
+      direction: { from: "receiving", to: "staging" },
+      corridorZoneId: "circulation",
+      assumption: "This synthetic corridor outline bounds the selected centerline in plan. No equipment sweep or operational claims.",
+      minimumEdgeMargin: units.mm(500),
+      alternatives: [
+        { id: "shortcut", path: [at(2, 5), at(10, 5)] },
+        { id: "around-notch", path: [at(2, 5), at(2, 2), at(10, 2), at(10, 5)] },
+      ],
+    }));
+  },
+});
+```
+
+## Material flow review
+
+Reads two selected Showcase rooms as a synthetic handling flow and prepares a versioned footprint receipt without editing the model.
+
+Run it: `npm run example -- material-flow-review --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/material-flow-review.ts`](../../packages/bim-script/examples/material-flow-review.ts).
+
+```ts
+/** Review a synthetic handling route in the Showcase without editing the model. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["sp-103", "sp-104"], levels: true },
+  parameters: {},
+  run(ctx) {
+    const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    ctx.report("Handling layout", building.materialFlow(ctx, {
+      zones: [
+        { id: "receive", role: "receiving", spaceId: "sp-103", label: "Receiving example" },
+        { id: "process", role: "processing", spaceId: "sp-104", label: "Processing example" },
+      ],
+      routes: [{ id: "route-01", from: "receive", to: "process", requiresSharedBoundary: true, path: [at(20, 10), at(50, 10)] }],
+      equipment: [],
+    }));
   },
 });
 ```
@@ -3184,6 +3371,78 @@ export default defineScript({
 });
 ```
 
+## Civil site constraints
+
+Creates a synthetic terrain, parcel, phase limits, access and drainage lines, and a utility run. Checks exact native evidence against supplied criteria and reports missing external evidence separately.
+
+Run it: `npm run example -- civil-site-constraints`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/civil-site-constraints.ts`](../../packages/bim-script/examples/civil-site-constraints.ts).
+
+```ts
+/**
+ * Synthetic site checks: native LandXML TIN, parcel and phase limits, authored
+ * access and drainage lines, and a sampled native utility run. The report
+ * separates an unmet numeric criterion from an unavailable requirement.
+ *
+ * Run: npm run example -- civil-site-constraints
+ */
+import { defineScript, civil, building, routes, units, type CivilSiteEvidencePin } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const xy = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+const FLAT_TIN = '<?xml version="1.0"?><LandXML version="1.2"><Units><Imperial linearUnit="foot"/></Units><Surfaces><Surface name="Review ground"><Definition surfType="TIN"><Pnts><P id="1">0 0 100</P><P id="2">0 40 100</P><P id="3">40 40 100</P><P id="4">40 0 100</P></Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces></LandXML>';
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review pinned synthetic site constraints");
+    ctx.note({ publicNote: "Set a synthetic site datum and build sample terrain, grading limits and utilities to check site constraints." });
+    const level = building.level(ctx, { name: "Synthetic utility datum", elevation: ft(90) });
+    building.setSiteCrs(ctx, { crsCode: "LOCAL:SYNTHETIC", verticalDatum: "Synthetic datum", linearUnit: "ft" });
+    civil.importLandXml(ctx, { landXml: FLAT_TIN, level, roles: { "Review ground": "proposed" } });
+    const stage = "review-phase-1";
+    ctx.edit({ type: "add_construction_stage", stageId: stage, name: "Synthetic Phase 1", order: 1 });
+    const parcel = civil.siteZone(ctx, { name: "Review parcel", purpose: "civil.parcel", level,
+      outline: [xy(0, 0), xy(40, 0), xy(40, 40), xy(0, 40)] });
+    const limit = civil.siteZone(ctx, { name: "Phase grading limit", purpose: "civil.esc_lod", level, stageId: stage,
+      outline: [xy(2, 2), xy(38, 2), xy(38, 38), xy(2, 38)] });
+    const footprint = civil.siteZone(ctx, { name: "Authored work footprint", purpose: "civil.esc_stockpile", level, stageId: stage,
+      outline: [xy(8, 8), xy(14, 8), xy(14, 14), xy(8, 14)] });
+    const access = civil.featureLine(ctx, { name: "Review access", role: "ada_route", level, crossSlopePct: 1,
+      vertices: [{ ...xy(8, 8), elevation: ft(100) }, { ...xy(8, 18), gradePctFromPrev: 2 }] });
+    const swale = civil.featureLine(ctx, { name: "Review drainage", role: "swale", level,
+      vertices: [{ ...xy(20, 20), elevation: ft(100) }, { ...xy(30, 20), gradePctFromPrev: -1 }] });
+    const system = { id: "review-storm", kind: "civil.storm", name: "Review storm" } as const;
+    const run = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(4), "pvc"), system,
+      height: ft(5), slope: { rise: units.in(0.25), per: ft(1) }, flow: "with_points", points: [xy(5, 25), xy(25, 25)] });
+    const ids = ["site", "gs-review-ground", level, stage, parcel, limit, footprint, access, swale, system.id, run.segment(1)];
+    const pins = civil.siteEvidencePins(ctx, ids);
+    const pin = (id: string): CivilSiteEvidencePin => {
+      const match = pins.find((candidate) => candidate?.id === id);
+      if (!match) throw new Error("Missing synthetic site evidence for " + id);
+      return match;
+    };
+
+    const basis = "Synthetic criteria rev 1, for this example only";
+    const receipt = civil.siteConstraints(ctx, { site: pin("site"), datum: "Synthetic datum", rules: [
+      { id: "elevation", basis, kind: "elevation", surface: pin("gs-review-ground"), at: xy(12, 12), minimum: ft(99.9), maximum: ft(100.1) },
+      { id: "parcel", basis, kind: "parcel_footprint", parcel: pin(parcel), footprint: pin(footprint) },
+      { id: "phase", basis, kind: "phase_footprint", parcel: pin(parcel), footprint: pin(footprint), limit: pin(limit), stage: pin(stage) },
+      { id: "access", basis, kind: "access_grade", line: pin(access), maxGradePct: 3, maxCrossSlopePct: 2 },
+      { id: "drainage", basis, kind: "drainage_grade", line: pin(swale), minFallPct: 2 },
+      { id: "cover", basis, kind: "sampled_utility_cover", surface: pin("gs-review-ground"), segment: pin(run.segment(1)),
+        level: pin(level), system: pin(system.id), minimum: ft(3), step: ft(2) },
+      { id: "utility-owner", basis, kind: "external_evidence", role: "utility_owner_approval", reference: "Written utility decision pending" },
+    ] });
+    if (receipt.counts.meets !== 5 || receipt.counts.doesNotMeet !== 1 || receipt.counts.unresolved !== 1) {
+      throw new Error("The synthetic site checks no longer match their expressly authored criteria: " + JSON.stringify(receipt.rows));
+    }
+    ctx.report("Pinned synthetic site review", receipt);
+  },
+});
+```
+
 ## Check terrain against an exterior wall
 
 Checks a 50 mm setback in the terrain along one stretch of wall and a 150 mm dip below a sloping design line along another.
@@ -4444,6 +4703,57 @@ export default defineScript({
       greaseSizedUpdates: greaseSized.appliedCount,
     });
     ctx.label(`Commercial kitchen DWV + grease + indirect waste modeled and documented on sheet ${sheetNumber}`);
+  },
+});
+```
+
+## Thermal design day receipt
+
+Authors one synthetic conditioned zone and two explicit typed Fahrenheit design days. Reports the EnergyPlus input digest, zone map, converted SI values and missing authored facts without running a solver.
+
+Run it: `npm run example -- thermal-design-day-receipt`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/thermal-design-day-receipt.ts`](../../packages/bim-script/examples/thermal-design-day-receipt.ts).
+
+```ts
+/**
+ * Use existing native space boundaries and typed source conditions to prepare
+ * one synthetic thermal zone. The kit reports the input basis without a solver
+ * call. The same saved model can then be checked through a native thermal worker.
+ *
+ * Run: npm run example -- thermal-design-day-receipt
+ */
+import { building, defineScript, mechanical, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const xy = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+const temp = (value: number) => units.of("temperature", value, "degF");
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Prepare a synthetic EnergyPlus design-day basis");
+    ctx.note({ publicNote: "Create a synthetic zone and set the site location and design days to review thermal inputs before a solver run." });
+    const level = building.level(ctx, { name: "Synthetic thermal test level", elevation: ft(0) });
+    const outside = [xy(0, 0), xy(20, 0), xy(20, 16), xy(0, 16)];
+    building.walls(ctx, { level, points: outside, closed: true, thickness: units.in(8), height: ft(10) });
+    building.floor(ctx, { level, points: outside, thickness: units.in(6) });
+    const space = building.spaceInWalls(ctx, { level, inside: xy(10, 8), name: "Synthetic review zone", number: "T01" });
+    building.ceiling(ctx, { level, space, outline: [xy(1, 1), xy(19, 1), xy(19, 15), xy(1, 15)], height: ft(9) });
+    building.setSiteLocation(ctx, {
+      location: { latitudeDeg: 39.74, longitudeDeg: -104.99, timeZoneOffsetHours: -7, elevation: ft(5200), label: "Synthetic design-day site" },
+      designConditions: [
+        { id: "test-cooling", label: "Synthetic Summer", season: "summer", dryBulb: temp(95), wetBulb: temp(73.4), month: 7, day: 21 },
+        { id: "test-heating", label: "Synthetic Winter", season: "winter", dryBulb: temp(14), month: 1, day: 21 },
+      ],
+    });
+    const review = mechanical.thermalDesignDayBasis(ctx);
+    const summer = review.designDays.find((day) => day.id === "test-cooling");
+    if (review.schemaErrors.length || !review.expectedZones.some((zone) => zone.spaceId === space)
+      || summer?.source !== "authored" || summer.dryBulb.unit !== "degC" || Math.abs(summer.dryBulb.value - 35) > 1e-8) {
+      throw new Error("Synthetic solver basis did not retain the authored zone, source or unit.");
+    }
+    ctx.report("EnergyPlus design-day basis (no dispatch)", review);
   },
 });
 ```
