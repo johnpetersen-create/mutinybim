@@ -276,6 +276,7 @@ export { joinedEndFollowers, carryJoinedEndsOfReshape } from "./joins/carry";
 export * from "./materials";
 // Sheet review markups: non-printing felt-tip marker & highlighter ink on sheets (`documents:sheet_markups`).
 export * from "./annotation/markups";
+export * from "./annotation/markup-owners";
 export * from "./annotation/markup-commands";
 // Station-elevation profile views (`views:profile`), graphic scale bars, and survey/plan annotation primitives.
 export * from "./drawing/profile-view";

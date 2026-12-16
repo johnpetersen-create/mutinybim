@@ -2,7 +2,7 @@ import { stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { DEFAULT_SETTINGS, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, hostedIds, isDeterminationRecord, recordsOfKinds, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, hostedIds, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, recordsOfKinds, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import {
@@ -1218,6 +1218,35 @@ function stoppedBody(
 }
 
 const fallbackBranchActions = sessionBranchActions();
+
+/** A preview is advisory. Compare only explicit Main tombstones, since a
+ * sheet absent on Main can legitimately have been created on this branch. */
+async function rebaseMarkupWarning(helpers: ScriptToolHelpers, extra: unknown, projectId: string, run: RunOnModel): Promise<string | undefined> {
+  const branch = run.branchRef;
+  if (!branch) return undefined;
+  const existing = orphanedMarkups(run.head, "whole-model");
+  const previous = markupOwnerWarning(existing);
+  const excluded = new Set(existing.map(finding => finding.markupId));
+  const combine = (warning: string) => previous ? previous + " " + warning : warning;
+  const marks = elementsOfKind(run.head.elements, "drawing_item").filter(item => !item.deleted && item.shape === "markup" && !excluded.has(item.id));
+  if (!marks.length) return previous || undefined;
+  const unknown = "Could not compare markup owners with Main. Run markups.orphaned(ctx) after rebasing.";
+  try {
+    return await helpers.withModel(extra, { project_id: projectId, model_id: branch.baseModelId, branch: "main" }, async session => {
+      const main = session.model();
+      if (main.modelId !== branch.baseModelId) return combine(unknown);
+      const affected = marks.filter(item => {
+        const owner = main.elements[item.ownerId];
+        return owner?.kind === "sheet" && owner.deleted;
+      });
+      const first = affected[0];
+      if (!first) return previous || undefined;
+      return combine(`Main Rev ${main.revision} retired sheet ${first.ownerId}. Check ${first.id} (${first.markup?.status ?? "open"}) before rebasing. Markups at risk of being omitted: ${affected.length}.`);
+    });
+  } catch {
+    return combine(unknown);
+  }
+}
 
 function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel): string | null {
   if (!run.branchesAvailable) return NO_BRANCHES_MESSAGE;
@@ -2693,11 +2722,15 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ? "Branch actions require model_id."
             : validateBranchActionLive(got.output.branchAction, run);
           const ok = got.check.ok && liveProblem === null;
+          const ownerWarning = ok && !args.level && !args.zone && got.output.branchAction.action === "rebase_from_main"
+            ? await rebaseMarkupWarning(helpers, extra, args.project_id, run)
+            : undefined;
           const body = {
             status: ok ? "previewed" : "has_issues",
             kind: "branch_action" as const,
             label: got.output.label,
             branch_action: got.output.branchAction,
+            ...(ownerWarning ? { markup_warning: ownerWarning } : {}),
             ...branchMeta,
             checks: checkLines(got.check),
             ...report,

@@ -168,3 +168,24 @@ describe("script slice markup hydration and partial-slice guards", () => {
     ).rejects.toThrow(/Add "sheet" or "drawing_item" to reads\.kinds/);
   });
 });
+
+it("preflights a loaded orphan before rendering the review set, declining partial inventory (#1180)", async () => {
+  const source = makeModelWithSheetMarkups();
+  const elements = { ...source.elements };
+  delete elements["sheet-e203"];
+  const model = { ...source, elements };
+  const script = defineScript({
+    kind: "layout", parameters: {}, reads: { all: true },
+    run(ctx) {
+      ctx.report("Owners", markups.orphaned(ctx));
+      markups.renderAllMarkedSheets(ctx);
+    },
+  });
+  const run = (all: boolean) => runScript(script, {
+    slice: sliceModel(model, all ? { all: true } : { kinds: ["drawing_item"] }, [], FEATURES), values: {}, scriptHash: "owner-test",
+  });
+  await expect(run(false)).rejects.toThrow(ScriptReadError);
+  const result = await run(true);
+  expect(result.report).toContainEqual({ label: "Owners", value: [expect.objectContaining({ ownerId: "sheet-e203", markupId: "mk-open-1", status: "open" })] });
+  expect(result.report).toContainEqual({ label: "Omitted review markups", value: expect.stringContaining("sheet-e203") });
+});

@@ -6,6 +6,7 @@ Sheet review markups: list marked sheets, render full sheets or tight markup cro
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`markups.orphaned`](#markupsorphaned): Preflight orphaned review markups before printing a check set or after branch rebase.
 - [`markups.sheetsWithMarkups`](#markupssheetswithmarkups): Lists every sheet in the drawing set that carries review markups matching status (default "open"), with counts, paper bounds, and overlapped viewports.
 - [`markups.list`](#markupslist): Lists review markups on one sheet (by id or sheet number), including paper bounds and exact model coordinates (ft) for every viewport each stroke sits over.
 - [`markups.renderSheet`](#markupsrendersheet): Queues a sheet PNG image with human review markups drawn in vivid colour over crisp monochrome linework, each with its note printed beside it in black, optionally auto-cropped around specific markup ids or open markups (the crop takes in their notes).
@@ -23,6 +24,33 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`markups.setNote`](#markupssetnote): Writes the note on one or more sheet review markups (null removes it).
 - [`markups.reopen`](#markupsreopen): Reopens addressed or resolved sheet review markups back to open redline status.
 - [`markups.clear`](#markupsclear): Deletes sheet review markups on a sheet (optionally only those matching status).
+
+## markups.orphaned
+
+Preflight orphaned review markups before printing a check set or after branch rebase. Find callouts omitted because the owner sheet is missing, deleted or no longer a sheet. Requires a complete model (reads.all). Never changes notes.
+
+```ts
+orphaned(ctx: ScriptContext): readonly { readonly code: "orphaned_markup"; readonly markupId: string; readonly ownerId: string; readonly status: MarkupStatus; readonly reason: "missing" | "deleted" | "not_sheet"; readonly elementIds: readonly string[]; readonly message: string }[]
+```
+
+Topics: orphaned markups, missing sheet, retired sheet, orphan callouts, unprinted notes, review preflight, markup owners, deleted sheet, omitted markups
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const missing = markups.orphaned(ctx);
+    ctx.report("Review markup owners", { count: missing.length, first: missing.slice(0, 10) });
+  },
+});
+```
+
+</details>
 
 ## markups.sheetsWithMarkups
 

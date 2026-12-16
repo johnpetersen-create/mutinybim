@@ -2,6 +2,7 @@
  * @jest-environment jsdom
  */
 import '@testing-library/jest-dom'
+import { toast } from 'sonner'
 import { Profiler } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import {
@@ -254,5 +255,54 @@ describe('Markup tool smoothness and performance invariants', () => {
       },
       'erase 3 markups',
     )
+  })
+})
+
+describe('markup owner preflight on an unmarked sheet (#1180)', () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it.each(['whole-model', 'visible-slice', 'clean'] as const)('checks %s without printing or editing', async (coverage) => {
+    const base = makeSheetModel()
+    const mark = makeSheetModel(1).elements['mk-seed-0']!
+    if (mark.kind !== 'drawing_item') throw new Error('Expected a markup')
+    const model = coverage === 'clean' ? base : {
+      ...base,
+      elements: { ...base.elements, [mark.id]: { ...mark, ownerId: asElementId('retired-sheet') } },
+    }
+    const warning = jest.spyOn(toast, 'warning')
+    const success = jest.spyOn(toast, 'success')
+    const submit = jest.fn(() => null)
+    render(
+      <EditorHostProvider host={createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })}>
+        <TooltipProvider>
+          <DrawingCanvas
+            target={{ kind: 'sheet', sheetId: 's-1' }}
+            model={model}
+            modelCoverage={coverage === 'clean' ? 'whole-model' : coverage}
+            sheetTitle={{ projectName: 'Review', projectNumber: '001', firmName: 'Demo' }}
+            canEdit={false}
+            blockedReason="Read only"
+            submit={submit}
+            onOpenView={jest.fn()}
+          />
+        </TooltipProvider>
+      </EditorHostProvider>,
+    )
+    const menu = screen.getByTestId('sheet-markups-menu')
+    expect(menu).toHaveTextContent('Markups (0)')
+    fireEvent.keyDown(menu, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Check markup owners on all sheets' }))
+    if (coverage === 'clean') {
+      expect(success).toHaveBeenCalledWith('All review markups have a sheet.')
+      expect(warning).not.toHaveBeenCalled()
+    } else {
+      expect(success).not.toHaveBeenCalled()
+      if (coverage === 'whole-model') expect(warning).toHaveBeenCalledWith(expect.stringMatching(/mk-seed-0.*retired-sheet/))
+      else {
+        expect(warning).toHaveBeenCalledWith(expect.stringContaining('Load the whole model'))
+        expect(warning).not.toHaveBeenCalledWith(expect.stringContaining('retired-sheet'))
+      }
+    }
+    expect(submit).not.toHaveBeenCalled()
   })
 })

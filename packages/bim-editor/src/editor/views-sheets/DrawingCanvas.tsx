@@ -8,7 +8,7 @@ import { escapeLeavesField, leftFieldHint } from '../escape-step'
 import { ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
 import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, STANDARD_SCALES, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
   tagLinkedDetail,
-  formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
+  formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
 import type { Presence } from '@permitzip/bim-sync'
 import { NOTE_LOCK_REFRESH_MS, PresenceClock, editingNoteActivity, lockMessage, noteLocks, type NoteLock } from '@permitzip/bim-sync/note-locks'
@@ -184,6 +184,7 @@ const NEW_NOTE_WIDTH_MM = 76
 interface Props {
   readonly target: Target
   readonly model: ModelState
+  readonly modelCoverage?: "whole-model" | "visible-slice"
   /** A local inspector pose used only to draw this sheet and its on-screen PDF preview. */
   readonly privatePartPositionPreview?: Pick<PrivatePartPositionPreview, 'partId' | 'preview'>
   /** Existing history channel, for named targets of this sheet's accepted redline. */
@@ -352,7 +353,7 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
   const [printStatus, setPrintStatus] = useState<HTMLDivElement | null>(null)
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -520,6 +521,17 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
     setAlsoPicked([])
   }, [])
 
+  // The last marked sheet may be gone. Check the project on demand from any sheet.
+  const checkMarkupOwners = (printing: boolean) => {
+    if (modelCoverage !== 'whole-model') {
+      toast.warning('Sheet markup check incomplete. Load the whole model to check all markup owners.')
+      return
+    }
+    const warning = markupOwnerWarning(orphanedMarkups(model, modelCoverage)
+      .filter((m) => !printing || markupBrush.showResolved || m.status !== 'resolved'))
+    if (warning) toast.warning(warning)
+    else if (!printing) toast.success('All review markups have a sheet.')
+  }
   const openMarkupCount = useMemo(
     () => sheetMarkups.filter((m) => (m.markup?.status ?? 'open') === 'open').length,
     [sheetMarkups],
@@ -2464,7 +2476,6 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                   </TooltipTrigger>
                   <TooltipContent>{!canEdit ? blockedReason : 'Felt-tip Marker for quick redlines on this sheet (M for Marker, H for Highlighter; non-printing by default)'}</TooltipContent>
                 </Tooltip>
-                {sheetMarkups.length > 0 && (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" data-testid="sheet-markups-menu">
@@ -2475,6 +2486,9 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className={CLOSES_AT_ONCE}>
                       <DropdownMenuGroup>
+                        <DropdownMenuItem onSelect={() => checkMarkupOwners(false)}>
+                          Check markup owners on all sheets
+                        </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => setMarkupBrush((b) => ({ ...b, showMarkups: !b.showMarkups }))}>
                           {markupBrush.showMarkups ? <EyeOff className="mr-2 size-3.5" /> : <Eye className="mr-2 size-3.5" />}
                           {markupBrush.showMarkups ? 'Hide markups on screen' : 'Show markups on screen'}
@@ -2485,6 +2499,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                         <DropdownMenuItem
                           onSelect={() => {
                             if (target.kind !== 'sheet') return
+                            checkMarkupOwners(true)
                             void printSheetPdf(model, target.sheetId, sheetTitle, backgrounds, sheetImages?.source ?? null, undefined, {
                               includeMarkups: true,
                               includeResolvedMarkups: markupBrush.showResolved,
@@ -2510,7 +2525,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                           Clear yellow-lined markups
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          disabled={!canEdit}
+                          disabled={!canEdit || !sheetMarkups.length}
                           className="text-destructive focus:text-destructive"
                           onSelect={() => {
                             if (target.kind !== 'sheet') return
@@ -2524,7 +2539,6 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                       </DropdownMenuGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                )}
                 <Separator orientation="vertical" className="mx-0.5 h-4" />
               </>
             )}

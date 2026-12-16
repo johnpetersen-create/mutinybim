@@ -7,6 +7,8 @@ import {
   documentIndex,
   layoutMarkupLabels,
   markupBounds,
+  orphanedMarkups,
+  markupOwnerWarning,
   markupViewportContext,
   sheetPaperSize,
   type DrawingItem,
@@ -25,7 +27,7 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { MAX_MARKUP_CROP_IDS, MAX_SCRIPT_RENDERS, type ScriptRenderRequest } from "./output";
 import { ScriptReadError } from "./slice";
-import { onWorking, queueWorkingRender, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, queueWorkingRender, sliceOf } from "./working";
 
 const MM_PER_IN = 25.4;
 const MM_PER_FT = 304.8;
@@ -417,6 +419,11 @@ function assertMarkupSliceReadable(ctx: ScriptContext, helper: string, sheetRef?
  * coordinates, then `markups.markAddressed` to yellow-line them after modelling.
  */
 export const markups = {
+  /** Whole-model preflight. Orphans cannot be found by enumerating active sheets. */
+  orphaned(ctx: ScriptContext) {
+    return onCompleteWorking(ctx, "markups.orphaned", model => orphanedMarkups(model, "whole-model"));
+  },
+
   /** Lists every sheet in the set that has review markups matching `status` (default "open"). */
   sheetsWithMarkups(ctx: ScriptContext, opts: { readonly status?: MarkupStatus | "all" } = {}): readonly MarkedSheetSummary[] {
     assertMarkupSliceReadable(ctx, "markups.sheetsWithMarkups");
@@ -592,6 +599,10 @@ export const markups = {
     const status = opts.status ?? "open";
     const maxImages = Math.max(1, Math.min(MAX_SCRIPT_RENDERS, opts.maxImages ?? MAX_SCRIPT_RENDERS));
     const sheets = markups.sheetsWithMarkups(ctx, { status });
+    if (sliceOf(ctx)?.complete) {
+      const warning = markupOwnerWarning(markups.orphaned(ctx).filter(m => status === "all" || m.status === status));
+      if (warning) ctx.report("Omitted review markups", warning);
+    }
     const queued: ScriptRenderRequest[] = [];
     const wantBoth = (opts.mode ?? "both") === "both" && sheets.length * 2 <= maxImages;
     const effectiveMode = opts.mode === "crop" ? "crop" : opts.mode === "full" ? "full" : wantBoth ? "both" : "full";

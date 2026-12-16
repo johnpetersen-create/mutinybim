@@ -232,7 +232,7 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
           }
           const linkedModels = summarizeLinkedModelsForSummary(model, linkedSources);
           return text({
-            ...summarizeModel(model),
+            ...summarizeModel(model, args.level || args.zone ? "visible-slice" : "whole-model"),
             ...(servedFrom.count > 0 ? { serviceLinks: servedFrom } : {}),
             ...(linkedModels.length > 0 ? { linked_models: linkedModels } : {}),
             ...branchBlock,
@@ -336,7 +336,7 @@ export function registerBimNetworkReadTools(server: McpServer, rawHost: ReadTool
     async (args, extra) => {
       try {
         const targetArgs = validateBranchModelArgs(args);
-        return await host.withArea(extra, targetArgs, async (s) => text(validationIssues(s.model(), args.limit)));
+        return await host.withArea(extra, targetArgs, async (s) => text(validationIssues(s.model(), args.limit, args.level || args.zone ? "visible-slice" : "whole-model")));
       } catch (err) {
         return explain(err, "bim_validation_issues");
       }

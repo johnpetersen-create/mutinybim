@@ -17,7 +17,7 @@ Generated from the code on every change, for people and for agents. For guides a
   - [parts](script-kit/parts.md): 12 functions
   - [PartBuilder](script-kit/part-builder.md): 25 functions
   - [documents](script-kit/documents.md): 138 functions
-  - [markups](script-kit/markups.md): 17 functions
+  - [markups](script-kit/markups.md): 18 functions
   - [drafting](script-kit/drafting.md): 25 functions
   - [checks](script-kit/checks.md): 13 functions
   - [cost](script-kit/cost.md): 12 functions
