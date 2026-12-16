@@ -357,6 +357,18 @@ function ownIndex(entity: string, name: string): number | null {
   return i >= 0 ? 8 + i : null;
 }
 
+/** The occurrence's own counts and dimensions are independent of any common property set. */
+function flightAttributes(e: ReadEntity, scale: number): Record<string, Measure> {
+  const attrs: Record<string, Measure> = {};
+  for (const key of ["NumberOfRisers", "NumberOfTreads", "RiserHeight", "TreadLength"]) {
+    const index = ownIndex("IfcStairFlight", key);
+    const v = index === null ? null : value(e.args[index]);
+    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    attrs[key] = key === "RiserHeight" || key === "TreadLength" ? measure("length", v * scale, "mm") : measure("count", v, "ea");
+  }
+  return attrs;
+}
+
 const OPENING_ENUMS = {
   IfcDoor: { attribute: "OperationType", userDefined: "UserDefinedOperationType", type: "IFCDOORTYPE", style: "IFCDOORSTYLE", styleIndex: 8 },
   // The retired window style called its partitioning "OperationType", after ConstructionType.
@@ -1202,6 +1214,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
       ...(enumAttributes ? { enumAttributes } : {}),
+      ...(entity === "IfcStairFlight" ? { measuredAttributes: flightAttributes(e, scale) } : {}),
       ...(opening && Object.keys(opening.ratios).length > 0 ? { ratios: opening.ratios } : {}),
       ...(opening && Object.keys(opening.measured).length > 0 ? { measuredProperties: opening.measured } : {}),
       ...(lengths ? { lengths } : {}),
