@@ -127,7 +127,7 @@ describe("a member or slab written as a closed triangulated or polygonal face se
     f.add("IFCRELVOIDSELEMENT", `${f.guid()},$,$,$,#${member},#${opening}`);
     const plan = importIfc(f.text(), opts);
     expect(plan.records.filter((r) => r.kind === "beam" || r.kind === "column")).toHaveLength(0);
-    expect(linkedReasons(plan)).toContainEqual(expect.stringContaining("isn't a solid"));
+    expect(linkedReasons(plan)).toContainEqual("the file cuts openings in it separately, and a beam or column here can't have those cuts");
   });
 
   it("a column converts as the box it is", () => {

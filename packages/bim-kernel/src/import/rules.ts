@@ -471,11 +471,12 @@ function rectangularTurn(p: ImportProduct, outline: readonly Vec2[]): { readonly
 
 /** Native members are solid. A rolled or hollow profile's outer dimensions cannot stand in for its section (#923). */
 function incompleteMemberSection(p: ImportProduct): boolean {
-  // A separate IfcRelVoidsElement cuts the member even if its own body is a complete prism.
-  if ((p.openings ?? 0) > 0) return true;
   const [only] = p.geometry.extrusions;
   return p.geometry.extrusions.length === 1 && !!(only?.outerBound || only?.holes?.length || only?.topCuts?.length);
 }
+
+/** A separate IfcRelVoidsElement cuts the member even if its own body is a complete prism. */
+const MEMBER_CUT = "the file cuts openings in it separately, and a beam or column here can't have those cuts";
 
 const column: ImportRuleDef = {
   id: "kernel.column",
@@ -484,6 +485,7 @@ const column: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    if ((p.openings ?? 0) > 0) return fail(MEMBER_CUT);
     const prism = verticalPrism(p.geometry);
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
     if (incompleteMemberSection(p)) return fail("its section isn't a solid rectangle");
@@ -515,6 +517,7 @@ const beam: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    if ((p.openings ?? 0) > 0) return fail(MEMBER_CUT);
     // Pushed straight up, a beam is its plan footprint (a flat strip) when that is longer than the push: it lies along it.
     const along = straightSweep(p.geometry);
     const sweep = along && Math.abs(along.end.z - along.start.z) > 1 ? (lyingSweep(p.geometry) ?? along) : along;
