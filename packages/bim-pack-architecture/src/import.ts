@@ -373,6 +373,12 @@ function stairPlate(x: ImportExtrusion): Block | null {
   return verticalPrism({ extrusions: [x], bounds: null, unread: null });
 }
 
+/** Whether the flight states this length and no reading of it (the file's unit, or feet where its tool writes those) is the drawn one. */
+function statedOtherwise(f: ImportProduct, key: "RiserHeight" | "TreadLength", drawnMm: number): boolean {
+  const readings = [f.measuredAttributes?.[key], f.measuredAttributesInFeet?.[key]].flatMap((m) => (m ? [measureIn(m, "mm")] : []));
+  return readings.length > 0 && readings.every((mm) => Math.abs(mm - drawnMm) > STEP_MM);
+}
+
 /** A flight from its treads (one per rise, climbing in one straight line at one going), or why it can't be read so. */
 function flightOf(f: ImportProduct): Flight | string {
   if (f.predefinedType && !["STRAIGHT", "NOTDEFINED", "USERDEFINED"].includes(f.predefinedType)) return `the file calls a flight ${f.predefinedType}, and a stair here has straight flights`;
@@ -415,8 +421,8 @@ function flightOf(f: ImportProduct): Flight | string {
   }
   const count = attrs?.NumberOfTreads?.value;
   if (count !== undefined && count !== treads.length) return `a flight of it says ${count} treads but has ${treads.length}`;
-  if (attrs?.RiserHeight && Math.abs(measureIn(attrs.RiserHeight, "mm") - riseMm) > STEP_MM) return "a flight's stated rise differs from its treads";
-  if (attrs?.TreadLength && Math.abs(measureIn(attrs.TreadLength, "mm") - goingMm) > STEP_MM) return "a flight's stated going differs from its treads";
+  if (statedOtherwise(f, "RiserHeight", riseMm)) return "a flight's stated rise differs from its treads";
+  if (statedOtherwise(f, "TreadLength", goingMm)) return "a flight's stated going differs from its treads";
   // Centred across the treads, from the first riser to the last.
   const side = { x: n.x * ((c0 + c1) / 2 - dot(lo, n)), y: n.y * ((c0 + c1) / 2 - dot(lo, n)) };
   const at = (k: number): Vec2 => ({ x: lo.x + side.x + u.x * k, y: lo.y + side.y + u.y * k });

@@ -151,6 +151,20 @@ describe("a stair written as its flights", () => {
     expect(importStair(file.replace(fields, ",$,$,$,$,")).records).toHaveLength(1);
   });
 
+  it("reads a flight's stated lengths in feet too when Revit wrote the file, and only then", () => {
+    const file = stairFile("HALF_TURN_STAIR", [F1, F2], LANDING);
+    const inFeet = (rise: number, going: number, app: string): string => file
+      .replaceAll(`,${RISE},${GOING},`, `,${rise / 304.8},${going / 304.8},`)
+      .replace("ENDSEC;\nEND-ISO", `#900001=IFCAPPLICATION($,'2011','${app}','${app}');\nENDSEC;\nEND-ISO`);
+    expect(inFeet(RISE, GOING, "Autodesk Revit Architecture 2011")).toContain("IFCAPPLICATION");
+    expect(importStair(inFeet(RISE, GOING, "Autodesk Revit Architecture 2011")).records).toHaveLength(1);
+    expect(reasons(inFeet(200, GOING, "Autodesk Revit Architecture 2011"))).toEqual(["Stairs: a flight's stated rise differs from its treads"]);
+    expect(reasons(inFeet(RISE, 350, "Autodesk Revit Architecture 2011"))).toEqual(["Stairs: a flight's stated going differs from its treads"]);
+    expect(reasons(inFeet(RISE, GOING, "Other Tool"))).toEqual(["Stairs: a flight's stated rise differs from its treads"]);
+    // A Revit file that writes them in its own unit still reads.
+    expect(importStair(file.replace("ENDSEC;\nEND-ISO", "#900001=IFCAPPLICATION($,'2024','Autodesk Revit 2024','Revit');\nENDSEC;\nEND-ISO")).records).toHaveLength(1);
+  });
+
   it("stays linked when its first step is wider than the rest", () => {
     expect(reasons(stairFile("HALF_TURN_STAIR", [{ ...F1, firstWiderMm: 200 }, F2], LANDING))).toEqual(["Stairs: a flight of it has treads of different widths"]);
   });

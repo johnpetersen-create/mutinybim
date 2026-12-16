@@ -369,6 +369,12 @@ function flightAttributes(e: ReadEntity, scale: number): Record<string, Measure>
   return attrs;
 }
 
+/** Revit's own length unit, which some of its exports write a flight's lengths in whatever unit the file states. */
+const REVIT_FOOT_MM = 304.8;
+
+/** Whether Revit wrote the file, by the application the file names. */
+const fromRevit = (applications: readonly ReadEntity[]): boolean => applications.some((a) => [a.args[2], a.args[3]].some((name) => /\brevit\b/i.test(str(name) ?? "")));
+
 const OPENING_ENUMS = {
   IfcDoor: { attribute: "OperationType", userDefined: "UserDefinedOperationType", type: "IFCDOORTYPE", style: "IFCDOORSTYLE", styleIndex: 8 },
   // The retired window style called its partitioning "OperationType", after ConstructionType.
@@ -409,6 +415,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     byType.set(e.type, list);
   }
   const all = (type: string): readonly ReadEntity[] => byType.get(type) ?? [];
+  const revitFeet = fromRevit(all("IFCAPPLICATION")) && Math.abs(scale - REVIT_FOOT_MM) > 1e-6;
   let itemStyles: ReturnType<typeof stylesByItem> | undefined;
   const gid = (id: number): string | null => {
     const e = file.entities.get(id);
@@ -1214,7 +1221,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
       ...(enumAttributes ? { enumAttributes } : {}),
-      ...(entity === "IfcStairFlight" ? { measuredAttributes: flightAttributes(e, scale) } : {}),
+      ...(entity === "IfcStairFlight" ? { measuredAttributes: flightAttributes(e, scale), ...(revitFeet ? { measuredAttributesInFeet: flightAttributes(e, REVIT_FOOT_MM) } : {}) } : {}),
       ...(opening && Object.keys(opening.ratios).length > 0 ? { ratios: opening.ratios } : {}),
       ...(opening && Object.keys(opening.measured).length > 0 ? { measuredProperties: opening.measured } : {}),
       ...(lengths ? { lengths } : {}),

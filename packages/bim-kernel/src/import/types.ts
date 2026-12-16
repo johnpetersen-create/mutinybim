@@ -240,6 +240,11 @@ export interface ImportProduct {
   readonly enumAttributes?: Readonly<Record<string, { readonly value: string; readonly userDefined?: string }>>;
   /** Measured occurrence attributes, by schema name and in canonical SI. Separate from property sets. */
   readonly measuredAttributes?: Readonly<Record<string, Measure>>;
+  /**
+   * The same attributes with their lengths read as feet, when the tool that wrote the file is known to write them so
+   * whatever unit the file states. The file can't say which reading is right; the shape can.
+   */
+  readonly measuredAttributesInFeet?: Readonly<Record<string, Measure>>;
   /** Length properties whose units the reader settled, by set and property name. */
   readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
   /** Unitless ratios the reader could establish, by set and property name. */
