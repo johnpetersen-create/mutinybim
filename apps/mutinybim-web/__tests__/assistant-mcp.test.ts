@@ -303,15 +303,20 @@ test("every change asks first: the assistant's own box, or the approvals page; a
   expect(await levels()).toBe(2);
   await hasty.close();
 
+  // A declined edit still has a history link. Only a waiting edit has an approval form.
+  const waitingEdit = async () => (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/ action="\/approvals\/([0-9a-f-]{36})"/)?.[1];
+  expect(await waitingEdit()).toBeUndefined();
+
   // No approval box: the change waits on the approvals page; approving it there lands it.
   const plain = await connect(access, `/packs/${EDIT_FAMILY}/mcp`);
   const call = plain.callTool({ name: "bim_create_level", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Level 3", elevation_ft: 24 } });
   let approvalId: string | undefined;
   for (let i = 0; i < 40 && !approvalId; i += 1) {
     await new Promise((r) => setTimeout(r, 50));
-    approvalId = (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/\/approvals\/([0-9a-f-]{36})"/)?.[1];
+    approvalId = await waitingEdit();
   }
   expect(approvalId).toBeTruthy();
+  expect(approvalId).not.toBe(hastyId);
   const answered = await post(`/approvals/${approvalId}`, { decision: "approve" }, cookie);
   expect(answered.status).toBe(200);
   expect(textOf(await call)).toContain('"saved"');

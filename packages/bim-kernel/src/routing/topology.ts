@@ -1,7 +1,7 @@
 import { loadPointAt } from "../load-points/model";
 import type { BimElement, ElementId } from "../types";
 import { linksOf } from "./geometry";
-import type { PortRef, RunFitting } from "./types";
+import type { PortRef, RunFitting, RunSegment } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -395,5 +395,161 @@ export function collectRunElements(
     fittingIds,
     trunkIds: [...trunkSet],
     freedParts: [...freedMap.values()],
+  };
+}
+
+export interface RiserCollection {
+  /** Everything a move of the riser names: its plumb pieces, the fittings in line between them, its takeoffs and its stubs. */
+  readonly elementIds: readonly ElementId[];
+  /** The plumb pieces joined end to end, lowest first. */
+  readonly segmentIds: readonly ElementId[];
+  /** Fittings in line between plumb pieces (a reducer, a coupling). */
+  readonly fittingIds: readonly ElementId[];
+  /** Takeoffs and inline accessories hosted on the plumb pieces. */
+  readonly takeoffIds: readonly ElementId[];
+  /** Branches that hang on the riser alone and reach nothing fixed (a stub with an open end): they move whole with it. */
+  readonly stubIds: readonly ElementId[];
+  /** Takeoffs whose branch goes on to a part or to another trunk: that branch follows by the move's own rules. */
+  readonly connectedTakeoffIds: readonly ElementId[];
+  /** The riser's centreline in plan, mm; null when nothing was found. */
+  readonly position: { readonly x: number; readonly y: number } | null;
+}
+
+const PLUMB_PLAN_TOLERANCE = 1e-6;
+
+function isPlumb(seg: RunSegment): boolean {
+  const dx = seg.end.x - seg.start.x;
+  const dy = seg.end.y - seg.start.y;
+  const dz = seg.end.z - seg.start.z;
+  return Math.abs(dz) > PLUMB_PLAN_TOLERANCE && Math.hypot(dx, dy) <= PLUMB_PLAN_TOLERANCE * Math.max(1, Math.abs(dz));
+}
+
+/** The plumb piece `seed` names or hangs on: itself, the trunk of a takeoff, or the trunk a stub leaves from. */
+function plumbSeed(elements: Elements, seed: ElementId): RunSegment | null {
+  const el = elements[seed];
+  if (el?.kind === "run_segment" && isPlumb(el)) return el;
+  const hostOf = (f: BimElement | undefined): RunSegment | null => {
+    if (f?.kind !== "run_fitting" || !f.host) return null;
+    const host = elements[f.host.segmentId];
+    return host?.kind === "run_segment" && isPlumb(host) ? host : null;
+  };
+  if (el?.kind === "run_fitting") return hostOf(el);
+  if (el?.kind === "run_segment") {
+    for (const [, link] of linksOf(el)) {
+      const host = hostOf(elements[link.elementId]);
+      if (host) return host;
+    }
+  }
+  return null;
+}
+
+/**
+ * A riser from any one piece of it: the plumb pieces joined end to end (across
+ * levels, through fittings in line between them), the takeoffs and accessories
+ * hosted on them, and the stubs that hang on it alone. `seed` is a plumb
+ * piece, a takeoff on one, or the first piece of a branch off one. A branch
+ * that reaches a part or another trunk is not collected: it is reported in
+ * `connectedTakeoffIds`. The walk visits the riser and its own branches only,
+ * and leaves a branch at the first fixed thing it meets.
+ */
+export function collectRiserElements(elements: Elements, seed: ElementId): RiserCollection {
+  const first = plumbSeed(elements, seed);
+  if (!first) return { elementIds: [], segmentIds: [], fittingIds: [], takeoffIds: [], stubIds: [], connectedTakeoffIds: [], position: null };
+
+  const segments = new Map<ElementId, RunSegment>([[first.id, first]]);
+  const inline = new Set<ElementId>();
+  const queue: RunSegment[] = [first];
+  const joinPlumb = (ref: PortRef | undefined, via?: ElementId): void => {
+    const next = ref ? elements[ref.elementId] : undefined;
+    if (next?.kind !== "run_segment" || !isPlumb(next)) return;
+    if (via) inline.add(via);
+    if (segments.has(next.id)) return;
+    segments.set(next.id, next);
+    queue.push(next);
+  };
+  while (queue.length > 0) {
+    const seg = queue.shift() as RunSegment;
+    for (const [, link] of linksOf(seg)) {
+      const other = elements[link.elementId];
+      if (other?.kind === "run_segment") joinPlumb(link);
+      else if (other?.kind === "run_fitting" && !other.host && other.ports.length === 2) {
+        // In line only when the piece past it is plumb too (an elbow at the foot is not).
+        joinPlumb(other.ports.find((p) => p.id !== link.port)?.link, other.id);
+      }
+    }
+  }
+
+  const riser = new Set<ElementId>([...segments.keys(), ...inline]);
+  const takeoffIds: ElementId[] = [];
+  const stubIds: ElementId[] = [];
+  const connectedTakeoffIds: ElementId[] = [];
+  for (const seg of segments.values()) {
+    for (const id of seg.branches) {
+      const f = elements[id];
+      if (f?.kind !== "run_fitting") continue;
+      takeoffIds.push(f.id);
+      riser.add(f.id);
+    }
+  }
+  for (const id of takeoffIds) {
+    const takeoff = elements[id];
+    if (takeoff?.kind !== "run_fitting") continue;
+    // Walk the branch; it is a stub when nothing in it is fixed anywhere but on this riser.
+    const seen = new Set<ElementId>();
+    const walk: ElementId[] = [];
+    let fixed = false;
+    const visit = (ref: PortRef): void => {
+      const el = elements[ref.elementId];
+      if (!el || riser.has(el.id) || seen.has(el.id)) return;
+      if (el.kind !== "run_segment" && el.kind !== "run_fitting") {
+        fixed = true;
+        return;
+      }
+      if (el.kind === "run_fitting" && el.host && !seen.has(el.host.segmentId) && !riser.has(el.host.segmentId)) {
+        fixed = true;
+        return;
+      }
+      seen.add(el.id);
+      walk.push(el.id);
+    };
+    for (const [, link] of linksOf(takeoff)) visit(link);
+    for (let i = 0; i < walk.length && !fixed; i++) {
+      const el = elements[walk[i] as ElementId];
+      if (!el) continue;
+      for (const [, link] of linksOf(el)) visit(link);
+      if (el.kind === "run_segment") {
+        for (const bid of el.branches) {
+          const b = elements[bid];
+          if (!b || seen.has(b.id)) continue;
+          seen.add(b.id);
+          walk.push(b.id);
+        }
+      }
+    }
+    if (fixed) {
+      if (walk.length > 0 || linksOf(takeoff).length > 0) connectedTakeoffIds.push(takeoff.id);
+      continue;
+    }
+    for (const w of walk) {
+      stubIds.push(w);
+      riser.add(w);
+    }
+  }
+
+  // Heights are above each piece's own level, so the order needs the level's elevation too.
+  const foot = (g: RunSegment): number => {
+    const level = elements[g.levelId];
+    return (level?.kind === "level" ? level.elevationMm : 0) + Math.min(g.start.z, g.end.z);
+  };
+  const ordered = [...segments.values()].sort((a, b) => foot(a) - foot(b) || (a.id < b.id ? -1 : 1));
+  return {
+    elementIds: [...ordered.map((g) => g.id), ...inline, ...takeoffIds, ...stubIds],
+    segmentIds: ordered.map((g) => g.id),
+    fittingIds: [...inline],
+    takeoffIds,
+    stubIds,
+    connectedTakeoffIds,
+    // The lowest piece's centreline, so a riser with an offset reads the same whichever piece named it.
+    position: { x: (ordered[0] ?? first).start.x, y: (ordered[0] ?? first).start.y },
   };
 }

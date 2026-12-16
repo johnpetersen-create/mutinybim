@@ -107,6 +107,19 @@ function makeScriptItem(def: ScriptDefinition, key: string): ScriptItem {
 }
 
 describe("WS-6 bim-script provenance, dry-run impact/supersede loop & detail staleness", () => {
+  it("allows the storage prefix only on the exact rule id in an impact", () => {
+    const key = "r".repeat(200);
+    const parse = (id: string, kind = "rule", ruleKey = key) => parseScriptOutput({
+      kind: "edits", label: "Inspect decisions", steps: 0, batches: [],
+      decisionImpacts: [{ id, kind, key: ruleKey, title: "Access", subjectId: "RTU-1", status: "proposed", superseded: false }],
+    });
+    expect(parse("rule:" + key)).toMatchObject({ decisionImpacts: [{ id: "rule:" + key }] });
+    expect(() => parse("rule:" + key, "determination")).toThrow();
+    expect(() => parse("rule:" + key, "requirement_state")).toThrow();
+    expect(() => parse("rule:" + key, "rule", "other")).toThrow();
+    expect(() => parse("rule:" + key + "x", "rule", key + "x")).toThrow();
+  });
+
   it("supports ctx.decisions.record, ctx.decisions.query, and two-layer public/private notes without leaking privateNote", async () => {
     const m = fixtureModel();
     const recordScript = defineScript({

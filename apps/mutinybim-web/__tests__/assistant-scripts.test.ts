@@ -231,6 +231,134 @@ afterEach(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
+async function hostedFiles(owner: string, modelId: string) {
+  const response = await fetch(`${base}/models/${modelId}/files`, { headers: { cookie: owner } });
+  expect(response.status).toBe(200);
+  const dom = new JSDOM(await response.text());
+  try {
+    return [...dom.window.document.querySelectorAll('[data-testid="model-file"] a[download]')].map((a) => a.getAttribute("href"));
+  } finally {
+    dom.window.close();
+  }
+}
+
+test("authenticated action review binds allowed levels and native writes to the separately downloaded saved IFC", async () => {
+  const owner = await signUp("author@example.com", "Example Author");
+  const editor = await signUp("editor@example.com", "Example Editor");
+  const modelId = await makeModel(owner, "Action review");
+  await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId, email: "editor@example.com", role: "edit" });
+  const access = await signInAssistant(owner);
+  const client = await connect(access);
+  const other = await connect(await signInAssistant(editor));
+  try {
+    const target = { project_id: HOSTED_PROJECT_ID, model_id: modelId };
+    const before = (await app?.models.head(modelId))!;
+    const levels = Object.values(before.elements).filter((e) => e.kind === "level").map((e) => e.id).sort();
+    const reviewed = "ctx.reviewActions();";
+    const readLevels = 'ctx.report("Allowed levels", ctx.model.levels().map((level) => level.id).sort());';
+    const source = LEVEL_SCRIPT("reviewed-level", "Approved storey", 4000).replace("ctx.edit(", [
+      reviewed, readLevels,
+      'ctx.export({ target: "ifc", scope: { kind: "model" }, label: "Excluded", fileName: "excluded.ifc" });',
+      "ctx.edit(",
+    ].join("\n"));
+    const script = { source, reads: { levels: true } };
+    const reference = await call(client, "bim_script_reference", { search: "reviewActions" });
+    expect(reference.hits).toContainEqual(expect.objectContaining({ kind: "function", name: "ctx.reviewActions" }));
+    const checked = await call(client, "bim_check_output", { script });
+    expect(checked).toMatchObject({ status: "ok" });
+    const preview = await call(client, "bim_run_script", { ...target, script: { id: checked.script_id } });
+    expect(preview).toMatchObject({
+      status: "previewed", report: [{ label: "Allowed levels", value: levels }],
+      action_receipt: {
+        status: "staged",
+        input: { base_revision: before.revision, declared_reads: script.reads, allowed_slice_hash: expect.stringMatching(/^sha256:[a-f0-9]{64}$/) },
+        proposed: { model: { records: { ids: ["reviewed-level"] } }, files: [{ file_name: "excluded.ifc", status: "excluded" }] },
+      },
+    });
+    const args = (preview.apply_with as { args: Body }).args;
+    const receipt = preview.action_receipt as Body;
+    expect(receipt.id).toEqual(expect.stringMatching(/^sha256:[a-f0-9]{64}$/));
+    expect(args.action_receipt_id).toBe(receipt.id);
+    const pending = await call(client, "bim_apply_output", args);
+    const unattempted = { id: receipt.id, status: "unattempted", actual: { model: "unattempted", file_writes: [] } };
+    expect(pending).toMatchObject({ status: "not_approved", action_receipt: unattempted });
+    expect((pending.action_receipt as Body).actual).not.toHaveProperty("writes");
+    expect(await app?.models.head(modelId)).toEqual(before);
+    expect(await hostedFiles(owner, modelId)).toEqual([]);
+    const ownerApproval = await waitingApproval(owner);
+    await approveOnPage(owner, ownerApproval);
+
+    // The owner's kept script is private. The editor needs a separate approval even with a valid preview.
+    expect(await call(other, "bim_apply_output", args)).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(await app?.models.head(modelId)).toEqual(before);
+    expect(await hostedFiles(owner, modelId)).toEqual([]);
+
+    const editorPreview = await call(other, "bim_run_script", { ...target, script });
+    expect(editorPreview).toMatchObject({
+      status: "previewed", action_receipt: { status: "staged", input: { base_revision: before.revision }, proposed: receipt.proposed },
+    });
+    const editorArgs = (editorPreview.apply_with as { args: Body }).args;
+    const editorPending = await call(other, "bim_apply_output", editorArgs);
+    expect(editorPending).toMatchObject({
+      status: "not_approved", nothing_changed: true,
+      action_receipt: { ...unattempted, id: (editorPreview.action_receipt as Body).id },
+    });
+    const editorApproval = await waitingApproval(editor);
+    expect(editorApproval).not.toBe(ownerApproval);
+    expect(editorPending.message).toContain(`/approvals/${editorApproval}`);
+    expect((await post(`/approvals/${editorApproval}`, { decision: "decline" }, editor)).status).toBe(200);
+    expect(await app?.models.head(modelId)).toEqual(before);
+    expect(await hostedFiles(owner, modelId)).toEqual([]);
+
+    // Even identical edits cannot borrow approval from a different source.
+    const changed = { ...script, source: source.replace(reviewed, reviewed + " /* changed */") };
+    const refused = await call(client, "bim_apply_output", { ...args, script: changed });
+    expect(refused).toMatchObject({ status: "stale_preview", nothing_changed: true, action_receipt: unattempted });
+    expect(await app?.models.head(modelId)).toEqual(before);
+    expect(await hostedFiles(owner, modelId)).toEqual([]);
+
+    const saved = await call(client, "bim_apply_output", args);
+    const revision = before.revision + 1;
+    expect(saved).toMatchObject({ status: "saved", revision, action_receipt: {
+      id: receipt.id, input: receipt.input, status: "applied", actual: {
+        model: "applied", committed_revision: revision, writes_status: "observed", file_writes: [],
+        writes: { updated: { ids: ["reviewed-level"] }, removed: { ids: [] } },
+      },
+    } });
+    expect((await app?.models.head(modelId))?.elements["reviewed-level"]).toMatchObject({ name: "Approved storey" });
+    expect(await hostedFiles(owner, modelId)).toEqual([]);
+
+    // A fresh authenticated read can export the committed model. The excluded request stays excluded.
+    const fresh = await connect(access);
+    try {
+      const read = { reads: script.reads, source: `import { defineScript } from "@permitzip/bim-script";
+        export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {
+          ${readLevels}
+          ctx.export({ target: "ifc", scope: { kind: "model" }, label: "Saved level", fileName: "saved.ifc" });
+        } });` };
+      expect(await call(fresh, "bim_check_output", { script: read })).toMatchObject({ status: "ok" });
+      const report = await call(fresh, "bim_run_script", { ...target, script: read });
+      expect(report).toMatchObject({
+        status: "reported", report: [{ value: [...levels, "reviewed-level"].sort() }],
+        exported_files: [{ target: "ifc", revision }],
+      });
+      const [file] = report.exported_files as [{ download_url: string; sha256: string }];
+      const download = await fetch(file.download_url, { headers: { cookie: owner } });
+      expect(download.status).toBe(200);
+      const bytes = Buffer.from(await download.arrayBuffer());
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(file.sha256);
+      expect(bytes.toString()).toContain("Approved storey");
+      expect(await hostedFiles(owner, modelId)).toEqual([new URL(file.download_url).pathname]);
+      expect((await app?.models.head(modelId))?.revision).toBe(revision);
+    } finally {
+      await fresh.close();
+    }
+  } finally {
+    await other.close();
+    await client.close();
+  }
+}, 120_000);
+
 test("the hosted files list and downloads stay empty until the exact export-bearing edit is approved and saved", async () => {
   const owner = await signUp("author@example.com", "Example Author");
   const unintended = await signUp("other@example.com", "Other User");
@@ -239,16 +367,7 @@ test("the hosted files list and downloads stay empty until the exact export-bear
   const other = await connect(await signInAssistant(unintended));
   try {
     const savedHead = () => app?.models.head(modelId);
-    const listFiles = async () => {
-      const response = await fetch(`${base}/models/${modelId}/files`, { headers: { cookie: owner } });
-      expect(response.status).toBe(200);
-      const dom = new JSDOM(await response.text());
-      try {
-        return [...dom.window.document.querySelectorAll('[data-testid="model-file"] a[download]')].map((a) => a.getAttribute("href"));
-      } finally {
-        dom.window.close();
-      }
-    };
+    const listFiles = () => hostedFiles(owner, modelId);
     const before = (await savedHead())!;
     const source = KIT_EXAMPLE_SOURCES["export-3d-object"]!;
     const preview = (scriptSource: string) => call(client, "bim_run_script", {

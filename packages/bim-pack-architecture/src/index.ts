@@ -17,7 +17,8 @@ export {
   type LinkedDoorSymbolKind,
 } from "./linked-plan-display";
 export { ARCHITECTURE_CLASSES } from "./classes";
-export { ARCHITECTURE_PARAMETER_SET, GLAZED_LEAF_KEY, DOOR_HANDINGS, DOOR_HANDING_KEY, DOOR_OPERATIONS, DOOR_SWING_DIRECTIONS, DOOR_SWING_KEY, RAILING_STYLES, ROOM_BOUNDING_KEY, SMOKE_BARRIER_KEY, WINDOW_PARTITIONING, WINDOW_PARTITIONING_KEY } from "./parameters";
+export { encodeGlazingDividers, readGlazingDividers, type GlazingDividers } from "./glazing-dividers";
+export { ARCHITECTURE_PARAMETER_SET, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, DOOR_HANDINGS, DOOR_HANDING_KEY, DOOR_OPERATIONS, DOOR_SWING_DIRECTIONS, DOOR_SWING_KEY, RAILING_STYLES, ROOM_BOUNDING_KEY, SMOKE_BARRIER_KEY, WINDOW_PARTITIONING, WINDOW_PARTITIONING_KEY } from "./parameters";
 export { ARCHITECTURE_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, flipDoorOperation, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 export { ARCHITECTURE_KIND_ROWS, ROOF_KIND, STAIR_KIND, ROOF_KIND_ROW, STAIR_KIND_ROW, MAX_RISER_MM, asRoof, asStair, stairGeometry, stairLayout, roofBlocks, roofPlane, roofFacets, roofFaceAt, ROOF_SURFACE_FACE_ROW, type RoofRecord, type StairRecord, type StairForm, type StairTurn, type StairGeometry, type StairLayout, type StairFlightLayout, type StairLandingLayout, type RoofSlope, type RoofFacet } from "./kinds";
 export { RAILING_KIND, RAILING_KIND_ROW, RAILING_STYLE_KEY, RAILING_HEIGHT_KEY, RAILING_POST_SPACING_KEY, RAILING_BALUSTER_SPACING_KEY, RAILING_HANDRAIL_KEY, IBC_COMMERCIAL_GUARD_MM, IBC_RESIDENTIAL_GUARD_MM, IBC_MAX_OPENING_MM, DEFAULT_POST_SPACING_MM, DEFAULT_BALUSTER_SPACING_MM, asRailing, encodeRailingPath, parseRailingPath, railingPath, railingSpec, railingCompliance, railingClassParts, type RailingRecord, type RailingStyle, type RailingSpec, type RailingCompliance } from "./railing";

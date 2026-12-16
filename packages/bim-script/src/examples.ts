@@ -31,6 +31,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["snapToLinkedWall", "linked wall", "IFC wall", "receptacle", "wall hosting"] },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
+  { name: "dwv-fitting-rules", title: "DWV fitting rules",
+    builds: "Routes a sloped 3 in. drain with a 45 degree wye branch and a 3 1/2 in. close-nipple stub, then resizes the trunk to 6 in. while its branch fitting slides clear of the elbow. Set slide_hosted off to read the refusal that names the fitting, the direction and the distance.",
+    topics: ["sanitary", "drain", "DWV", "wye", "45 degree", "angleDeg", "trap arm", "short stub", "shortest straight piece", "resize", "resize_stretch", "slideHosted", "slide branch", "refusal"] },
+  { name: "move-stack", title: "Move stack",
+    builds: "Draws a sanitary stack with a vent, open stubs and a lateral on a combination wye, then moves the whole stack with plumbing.moveStack. The wye follows the sloped building drain and the lateral keeps its slope.",
+    topics: ["plumbing", "move stack", "stack", "riser", "lateral", "building drain", "sloped drain", "combination wye", "slide along trunk", "move_elements", "redline"] },
   { name: "pipe-plan-offset", title: "Pipe plan offset",
     builds: "Draws a level domestic-water offset with an available 45 degree elbow and an explanatory detail on P-904. Set off_angle to test the refused direct leg first.",
     topics: ["pipe", "offset", "routing", "elbow", "refusal"] },
@@ -200,8 +206,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "door-schedule-handing",
     title: "Door schedule handing",
-    builds: "A glazed swing door and its editable handing and glazing fields on A-103. Flips the hinge and checks the pane stays on the door, or verifies D102 on the Showcase Door Schedule.",
-    topics: ["architecture", "door schedule", "handing", "glazed leaf", "glass door", "add-on field", "sheets"],
+    builds: "One glazed swing door with four panes. Flips the hinge, reads the horizontal and vertical dividers and checks the A-103 Door Schedule, or verifies D102 on Showcase.",
+    topics: ["architecture", "door schedule", "handing", "glazed leaf", "glass door", "divided glazing", "glazing dividers", "add-on field", "sheets"],
   },
   {
     name: "rooftop-unit",

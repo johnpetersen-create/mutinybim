@@ -33,13 +33,15 @@ export interface PlanConnectGripProps {
   readonly onDrop: (drop: GripDrop) => string | null
   /** The status line. */
   readonly hint: (text: string | null) => void
+  /** Temporary guidance can leave with the pointer. Connection results stay visible. */
+  readonly firstUseHint?: (text: string) => void
 }
 
 function points(poly: readonly Vec2[]): string {
   return poly.map((q) => `${q.x},${q.y}`).join(' ')
 }
 
-export function PlanConnectGrip({ elementId, answer, at, paperMmPerPx, paperOf, sourceUnder, outlineOf, onDrop, hint }: PlanConnectGripProps) {
+export function PlanConnectGrip({ elementId, answer, at, paperMmPerPx, paperOf, sourceUnder, outlineOf, onDrop, hint, firstUseHint = hint }: PlanConnectGripProps) {
   const firstUse = useGripFirstUse()
   const [state, setState] = useState<GripState>(GRIP_IDLE)
   const live = useRef<GripState>(GRIP_IDLE)
@@ -49,8 +51,8 @@ export function PlanConnectGrip({ elementId, answer, at, paperMmPerPx, paperOf, 
   }
 
   useEffect(() => {
-    if (firstUse.showHint) hint(gripFirstUseHint(answer))
-  }, [firstUse.showHint, elementId, answer, hint])
+    if (firstUse.showHint) firstUseHint(gripFirstUseHint(answer))
+  }, [firstUse.showHint, elementId, answer, firstUseHint])
 
   useEffect(() => {
     if (state.kind === 'idle') return

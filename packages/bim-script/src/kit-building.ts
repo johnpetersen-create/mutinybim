@@ -22,6 +22,9 @@ import {
   ceilingGrid,
   ceilingGridCellCenter,
   connectionTypeOf,
+  elementTypeSize,
+  elementTypeValue,
+  elementValueSource,
   elementsOfKind,
   extractModelAnalyticalBoundaries,
   extractSpaceAnalyticalBoundaries,
@@ -47,6 +50,7 @@ import {
   siteElevationMm,
   siteOf,
   starterConnectionType,
+  starterElementType,
   surfacesAt,
   unitSystemOf,
   wallFaceFrame,
@@ -85,6 +89,10 @@ import {
   type WallGapRepairPreview,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
+import {
+  DOOR_OPERATION_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
+  encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
+} from "@permitzip/bim-pack-architecture";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
@@ -95,6 +103,7 @@ import { compareWallAlternatives, type WallAlternativesResult, type WallAlternat
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
+export type { GlazingDividers } from "@permitzip/bim-pack-architecture";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -445,6 +454,8 @@ export interface OpeningSpec {
 export interface DoorSpec extends OpeningSpec {
   /** A framed glass pane in a single swing leaf. Omit to use the door type, false for a solid leaf. */
   readonly glazedLeaf?: boolean;
+  /** Opaque bars across a glazed leaf. Positions are fractions of the clear opening from the bottom and wall-start edges. */
+  readonly glazingDividers?: GlazingDividers;
   /** Door operation type (IFC4 enum or alias, e.g. `"SINGLE_SWING_RIGHT"`, `"DOUBLE_DOOR_SINGLE_SWING"`, `"SLIDING_TO_LEFT"`, `"ROLLINGUP"`, `"REVOLVING"`, `"SWING_FIXED_LEFT"`, or `"double"`, `"overhead"`). */
   readonly operation?: DoorOperation;
   /** Convenience hinge side (`"left"` or `"right"`): picks `SINGLE_SWING_LEFT` / `SINGLE_SWING_RIGHT` when `operation` is omitted, or swaps left/right on a handed operation. */
@@ -490,7 +501,33 @@ function opening(ctx: ScriptContext, openingType: string, spec: OpeningSpec, ext
   return command.elementId;
 }
 
-function resolveDoorSpecValues(spec: DoorSpec): { readonly values: Values; readonly side: 1 | -1 } {
+function isGlazedSwing(glazed: unknown, operation: unknown): boolean {
+  const op = typeof operation === "string" ? operation.trim().toUpperCase() : "";
+  return glazed === true && (!op || op === "SINGLE_SWING_LEFT" || op === "SINGLE_SWING_RIGHT");
+}
+
+function requireGlazedSwing(glazed: unknown, operation: unknown): void {
+  if (!isGlazedSwing(glazed, operation)) {
+    throw new Error("Use glazingDividers on a left or right single swing door with glazedLeaf set to true.");
+  }
+}
+
+function checkInheritedDividers(value: unknown, width: number, height: number): void {
+  if (value !== undefined && !readGlazingDividers(value, width, height)) {
+    throw new Error("The type's dividers do not fit this door. Set new positions or use {} for a single pane.");
+  }
+}
+
+function glazedDoor(ctx: ScriptContext, doorId: string) {
+  const door = ctx.model.get(doorId);
+  if (door.kind !== "opening" || door.openingType !== "door") throw new Error(`${doorId} is not a door.`);
+  return onWorking(ctx, "building.glazingDividers", ({ elements }) => {
+    requireGlazedSwing(elementTypeValue(elements, door, GLAZED_LEAF_KEY), resolveDoorOperation(door, elements));
+    return { width: door.width, height: door.height, source: elementValueSource(elements, door, GLAZING_DIVIDERS_KEY) };
+  });
+}
+
+function resolveDoorSpecValues(ctx: ScriptContext, spec: DoorSpec): { readonly values: Values; readonly side: 1 | -1 } {
   const extra: Record<string, string | number | boolean> = {};
   let op = spec.operation ? normalizeDoorOperation(spec.operation) : undefined;
   if (spec.hinge) {
@@ -503,11 +540,32 @@ function resolveDoorSpecValues(spec: DoorSpec): { readonly values: Values; reado
     extra["architecture.door_handing"] = handing;
     if (!op) op = handing === "RH" || handing === "RHR" ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT";
   }
-  if (op) extra["architecture.door_operation"] = op;
+  if (op) extra[DOOR_OPERATION_KEY] = op;
   if (spec.glazedLeaf !== undefined && op && op !== "SINGLE_SWING_LEFT" && op !== "SINGLE_SWING_RIGHT") {
     throw new Error("Use glazedLeaf on a left or right single swing door, or omit it for other operations.");
   }
-  if (spec.glazedLeaf !== undefined) extra["architecture.glazed_leaf"] = spec.glazedLeaf;
+  if (spec.glazedLeaf !== undefined) extra[GLAZED_LEAF_KEY] = spec.glazedLeaf;
+  if (spec.values?.[GLAZING_DIVIDERS_KEY] !== undefined) throw new Error("Set glazingDividers directly on the door so its panes can be checked.");
+  if (spec.glazingDividers !== undefined || spec.typeId !== undefined) {
+    // Match create_hosted's size precedence before staging the single door edit.
+    const type = onWorking(ctx, "building.door", ({ elements }) => {
+      if (!spec.typeId) return null;
+      const saved = elements[spec.typeId];
+      return saved?.kind === "element_type" ? { values: saved.values, size: elementTypeSize(saved) } : starterElementType(spec.typeId);
+    });
+    const effective = (key: string) => extra[key] ?? spec.values?.[key] ?? type?.values?.[key];
+    const glazed = effective(GLAZED_LEAF_KEY);
+    const operation = effective(DOOR_OPERATION_KEY);
+    const inherited = type?.values?.[GLAZING_DIVIDERS_KEY];
+    if (spec.glazingDividers !== undefined || (inherited !== undefined && isGlazedSwing(glazed, operation))) {
+      requireGlazedSwing(glazed, operation);
+      const width = spec.width ? mm(spec.width, "Width") : type?.size?.widthMm;
+      const height = spec.height ? mm(spec.height, "Height") : type?.size?.heightMm ?? 2134;
+      if (width === undefined) throw new Error("Give the door's width or use a sized door type.");
+      if (spec.glazingDividers === undefined) checkInheritedDividers(inherited, width, height);
+      else extra[GLAZING_DIVIDERS_KEY] = encodeGlazingDividers(spec.glazingDividers, width, height, onWorking(ctx, "building.door", unitSystemOf));
+    }
+  }
   const swingUpper = spec.swing ? spec.swing.toUpperCase() : undefined;
   if (swingUpper === "INWARD" || swingUpper === "OUTWARD") extra["architecture.door_swing"] = swingUpper;
   if (spec.fireRating !== undefined) extra["arch.fire_rating"] = spec.fireRating;
@@ -759,7 +817,7 @@ const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
   wall: true, along: true, width: true, height: true, sill: true, side: true,
   typeId: true, mark: true, material: true, frameDepth: true, external: true,
   values: true, id: true, operation: true, hinge: true, swing: true,
-  handing: true, fireRating: true, glazedLeaf: true,
+  handing: true, fireRating: true, glazedLeaf: true, glazingDividers: true,
 });
 const WINDOW_OPTIONS = knownOptionKeys<WindowSpec>({
   wall: true, along: true, width: true, height: true, sill: true, side: true,
@@ -1609,8 +1667,20 @@ export const building = {
   /** A door in a wall with full operation, swing direction, hinge side, handing, and fire rating support; returns its id. */
   door(ctx: ScriptContext, spec: DoorSpec): string {
     assertKnownOptions(spec, DOOR_OPTIONS, "door");
-    const { values, side } = resolveDoorSpecValues(spec);
+    const { values, side } = resolveDoorSpecValues(ctx, spec);
     return opening(ctx, "door", spec, values, side);
+  },
+  /** Read the effective layout, including type values. A single pane returns {}. */
+  glazingDividers(ctx: ScriptContext, doorId: string): GlazingDividers {
+    const { width, height, source } = glazedDoor(ctx, doorId);
+    return readGlazingDividers(source.value, width, height) ?? {};
+  },
+  /** Replace the layout, use {} for one pane, or reset to the door type with null. */
+  setGlazingDividers(ctx: ScriptContext, doorId: string, layout: GlazingDividers | null): void {
+    const { width, height, source } = glazedDoor(ctx, doorId);
+    if (layout === null) checkInheritedDividers(source.typeValue, width, height);
+    const value = layout === null ? null : encodeGlazingDividers(layout, width, height, onWorking(ctx, "building.setGlazingDividers", unitSystemOf));
+    ctx.edit({ type: "set_element_values", elementIds: [doorId], values: { [GLAZING_DIVIDERS_KEY]: value } });
   },
   /** Flip an existing door's hinge/hand (`"hinge"`), swing face (`"swing"`), or both (`"both"`). */
   flipDoor(ctx: ScriptContext, doorId: string, which: "hinge" | "swing" | "both" = "swing"): void {

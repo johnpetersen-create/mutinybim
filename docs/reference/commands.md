@@ -1374,6 +1374,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - toMm?: number
 - size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc"|"ser"|"seu" }
 - transition?: { family: string; params?: object }
+- slideHosted?: boolean
 
 ## resize_text_note
 

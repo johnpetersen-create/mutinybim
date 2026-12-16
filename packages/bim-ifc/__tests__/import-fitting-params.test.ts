@@ -63,6 +63,29 @@ describe("importIfc: a fitting's make and settings come back (#258)", () => {
     for (const { f, got } of back) expect({ id: f.id, family: got.family, params: got.params }).toEqual({ id: f.id, family: f.family, params: f.params });
   });
 
+  it("brings a 45° wye back as a 45° wye, entering its run the same way (#1116)", () => {
+    const model = createShowcaseDemoModel("fitting-params-wye");
+    const wye = Object.values(model.elements).find((e): e is RunFitting => e.kind === "run_fitting" && e.family === "dwv.wye" && e.host?.angleDeg === 45);
+    if (!wye) throw new Error("the showcase has no 45° wye");
+    const got = roundTrip(model).twin(wye.id);
+    if (got?.kind !== "run_fitting") throw new Error("the wye did not come back as a fitting");
+    expect(got.family).toBe("dwv.wye");
+    expect(got.host?.angleDeg).toBe(45);
+    expect(got.host?.downstreamSign).toBe(wye.host?.downstreamSign);
+    expect(got.host?.side).toBe(wye.host?.side);
+    // The branch opening faces the way it did: back upstream at 45°, not square to the run.
+    const was = wye.ports[0]!.direction;
+    const now = got.ports[0]!.direction;
+    expect(now.x).toBeCloseTo(was.x, 3);
+    expect(now.y).toBeCloseTo(was.y, 3);
+    expect(Math.abs(now.x)).toBeCloseTo(Math.SQRT1_2, 2);
+    // A square branch on the same run stays square.
+    const square = Object.values(model.elements).find((e): e is RunFitting => e.kind === "run_fitting" && e.host?.segmentId === wye.host?.segmentId && e.id !== wye.id && e.ports.length === 1);
+    const squareBack = square ? roundTrip(model).twin(square.id) : undefined;
+    expect(squareBack?.kind === "run_fitting" && squareBack.host?.angleDeg).toBeUndefined();
+    expect(squareBack?.kind === "run_fitting" && squareBack.family).toBe(square?.family);
+  });
+
   it("brings the drip leg's longer nipple back at 101.6 mm, and the regulator's outlet pressure as it was", async () => {
     const model = await build(fuelGas);
     const { twin } = roundTrip(model);

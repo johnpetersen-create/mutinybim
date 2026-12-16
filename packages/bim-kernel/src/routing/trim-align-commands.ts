@@ -22,6 +22,7 @@ import {
   sub3,
 } from "./geometry";
 import { isGravity } from "./pipe/design";
+import { shortestStraightMm } from "./pipe/geometry";
 import { isPitchedOrLevel, isPumpedSegment, turnOrientation } from "./pipe/gravity";
 import { pipeTurnAngles } from "./pipe/turn-angles";
 import { anyAngleTurnLimit, elbowTurnFor } from "./route-angles";
@@ -214,10 +215,10 @@ export function joinSegmentsAtCorner(
   const fixedB = moveEndB === "start" ? segB.end : segB.start;
   const lenA = len3(sub3(c, fixedA));
   const lenB = len3(sub3(c, fixedB));
-  if (lenA < minStraight - 1e-3) {
+  if (lenA < shortestStraightMm(model.settings, segA.size) - 1e-3) {
     refuse("min_straight_length", `Trimming ${runLabel(model.elements, segA)} to the corner leaves less than the minimum straight length`, [segA.id]);
   }
-  if (lenB < minStraight - 1e-3) {
+  if (lenB < shortestStraightMm(model.settings, segB.size) - 1e-3) {
     refuse("min_straight_length", `Trimming ${runLabel(model.elements, segB)} to the corner leaves less than the minimum straight length`, [segB.id]);
   }
 

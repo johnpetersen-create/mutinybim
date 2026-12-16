@@ -21,6 +21,7 @@ export { anchorKeyOf, type AnchorRef as RequirementAnchorRef } from "./inputs";
 export { anchorKindTable, BUILTIN_ANCHOR_KIND_ROWS, GRAPH_ANCHOR_POINT, GRAPH_OWN_ANCHOR_KINDS, type AnchorKindTable, type GraphAnchorKindRow } from "./anchors";
 export {
   decisionImpactsFor,
+  DEFAULT_DECISION_IMPACT_LIMIT,
   dependsOn,
   MAX_STORYBOOK_LIMIT,
   partsOfChangedTypes,

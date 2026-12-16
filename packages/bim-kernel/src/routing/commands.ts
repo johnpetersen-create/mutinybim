@@ -40,6 +40,7 @@ import { inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT, minSlopeFor } from "./pip
 import { pipeBranchForAngle } from "./pipe/families";
 import { branchOrientation, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, turnOrientation } from "./pipe/gravity";
 import { resolveSegmentFlowSign } from "./flow-direction";
+import { shortestStraightMm } from "./pipe/geometry";
 import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
 import { withRouteHeight } from "./route-height";
@@ -520,6 +521,40 @@ export function isSlope45(v: RunPoint): boolean {
   return plan > 0.01 && Math.abs(Math.abs(v.z) - plan) < 0.01 * Math.max(1, plan / 1000);
 }
 
+/**
+ * What to draw instead, when a side branch's leg misses the way its takeoff
+ * faces. A lateral (a 45° wye) enters its trunk pointing downstream, so the
+ * branch pipe heads back upstream at that angle; a leg drawn the other way,
+ * or square with `angleDeg` given, is told where its next point goes.
+ * `sign` is 1 for a route leaving the trunk, -1 for one arriving.
+ */
+function lateralHint(elements: Readonly<Record<string, BimElement>>, anchor: Anchor, leg: RunPoint, sign: 1 | -1, onTrunk: RunPoint | undefined, units: UnitSystem): string {
+  const br = anchor.branch;
+  if (anchor.kind !== "run_branch" || !br || br.face || br.dir || !onTrunk) return "";
+  const out = anchor.outward;
+  const outPlan = Math.hypot(out.x, out.y);
+  const legPlan = Math.hypot(leg.x, leg.y);
+  if (outPlan < 1e-6 || legPlan < 1e-6) return "";
+  // A round distance out, in the model's own units: 3'-0" or 1 m.
+  const reach = units === "imperial" ? 3 * MM_PER_FT : 1000;
+  // The aim point in the model's units, like every other length a person reads.
+  const aim = `x ${lengthText(onTrunk.x + (out.x / outPlan) * reach, units)}, y ${lengthText(onTrunk.y + (out.y / outPlan) * reach, units)}`;
+  const words = sign === 1 ? `put the next point toward ${aim}` : `come in from the direction of ${aim}`;
+  if (br.angleDeg !== undefined) {
+    return `. A ${Math.round(br.angleDeg)}° branch enters the trunk pointing downstream, so its pipe heads back upstream at ${Math.round(br.angleDeg)}° to the trunk: ${words} (${lengthText(reach, units)} out from the trunk), or leave out angleDeg for a square branch`;
+  }
+  const axis = segmentAxis(br.host);
+  const axisPlan = Math.hypot(axis.x, axis.y);
+  if (axisPlan < 1e-6) return "";
+  const alongDown = (((leg.x * axis.x + leg.y * axis.y) / (legPlan * axisPlan)) * sign) * resolveSegmentFlowSign(elements, br.host);
+  const squareness = Math.abs((leg.x * out.x + leg.y * out.y) / (legPlan * outPlan));
+  // Drawn near 45° but heading downstream: a wye can't take it that way.
+  if (alongDown > 0.5 && Math.abs(squareness - Math.SQRT1_2) < 0.05) {
+    return `. This leg heads downstream at 45°; a 45° branch enters the trunk pointing downstream, so its pipe has to head upstream. Draw it toward the upstream side, or square to the trunk`;
+  }
+  return "";
+}
+
 /** Why a leg can't be built, with the code to refuse it under (never read back from the sentence, which prints in the model's units). */
 interface LegIssue {
   readonly code: "min_straight_length" | "unsupported_geometry";
@@ -656,7 +691,8 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const to = pts[i + 1];
     if (!from || !to) continue;
     const v = sub3(to, from);
-    const issue = legIssue(i, v, minStraight, pipe, pipeAngles, riseSlopes, unitSystemOf(model), workDeg);
+    // Small pipe may be shorter than the model's setting (`shortestStraightMm`); its fittings' take-outs are checked once they are chosen.
+    const issue = legIssue(i, v, shortestStraightMm(model.settings, cmd.size), pipe, pipeAngles, riseSlopes, unitSystemOf(model), workDeg);
     if (issue) {
       // A leg turning out of an up- or down-facing connector: say how deep the turn needs, not just this leg.
       const at = i === 0 ? start : i + 2 === pts.length ? end : null;
@@ -706,8 +742,8 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     }
     return false;
   };
-  if (start && !turnOn && !branchAligned(firstLeg, start.outward, 1, start)) refuse("unsupported_geometry", `The run has to leave ${start.label} straight out of it`);
-  if (end && !branchAligned(lastLeg, end.outward, -1, end)) refuse("unsupported_geometry", `The run has to arrive at ${end.label} straight into it`);
+  if (start && !turnOn && !branchAligned(firstLeg, start.outward, 1, start)) refuse("unsupported_geometry", `The run has to leave ${start.label} straight out of it${lateralHint(b.working, start, firstLeg, 1, pts[0], unitSystemOf(model))}`);
+  if (end && !branchAligned(lastLeg, end.outward, -1, end)) refuse("unsupported_geometry", `The run has to arrive at ${end.label} straight into it${lateralHint(b.working, end, lastLeg, -1, pts[pts.length - 1], unitSystemOf(model))}`);
   for (const a of [start, end]) {
     if (!a?.size) continue;
     if (profile) refuse("profile_incompatible", "Profile paths can continue only with the same cross-section");

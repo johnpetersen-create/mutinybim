@@ -61,6 +61,26 @@ export function drawnWidth(size: RunSize): number {
 /** A joint no product here sizes a hub for draws this one (outside diameter and length over the pipe's OD). */
 const GENERIC_HUB = { od: 1.3, len: 0.5 } as const;
 
+/**
+ * The shortest straight piece routing takes for a run of `size`, node to node (mm).
+ *
+ * Duct, conduit and channel keep the model's setting. A pipe piece only has to
+ * seat in the joint at each end (a close nipple between two fittings): two
+ * joint engagements, one outside diameter with the generic hub, and never
+ * more than the model's setting. So small pipe may be shorter than the
+ * setting and pipe whose diameter reaches it is unchanged. The fittings'
+ * own take-outs are a separate check (`straightPiece`) and still refuse a
+ * piece too short for them at any size.
+ *
+ * This is a routing default, not a code value: it uses the generic hub
+ * proportion for every joint rather than the run's own joint row, which
+ * errs long for solvent-weld sockets.
+ */
+export function shortestStraightMm(settings: { readonly minStraightMm: number }, size: RunSize): number {
+  if (size.shape !== "pipe") return settings.minStraightMm;
+  return Math.min(settings.minStraightMm, 2 * GENERIC_HUB.len * pipeDims(size).odMm);
+}
+
 /** A fitting's hub (socket, coupling band, threaded end): its joint's, from the pipe products' rows. */
 function hubOf(params: Readonly<Record<string, number | string>>): { od: number; len: number } {
   const endType = pipeJointEndType(params);

@@ -319,7 +319,8 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
   it("door-schedule-handing: flips the saved door and puts its editable add-on field on A-103", async () => {
     const { model, label } = await run("door-schedule-handing");
     const door = ofKind(model, "opening").find((e) => field(e, "mark") === "DEMO-1");
-    expect(door).toMatchObject({ values: { "architecture.door_handing": "RHR", "architecture.glazed_leaf": true } });
+    expect(door).toMatchObject({ values: { "architecture.door_handing": "RHR", "architecture.glazed_leaf": true,
+      "architecture.glazing_dividers": '{"horizontal":[0.4],"vertical":[0.5]}' } });
     expect(ofKind(model, "view").find((e) => field(e, "name") === "Door Schedule")).toMatchObject({ props: { scheduleV2: {
       columns: expect.arrayContaining([expect.objectContaining({ id: "handing", path: "architecture.door_handing" }),
         expect.objectContaining({ id: "leaf", path: "architecture.glazed_leaf" })]),

@@ -224,6 +224,7 @@ import { LivePlanConnectGrip } from './connect-grip/LivePlanConnectGrip'
 import { LivePlanRouteTicks, type LivePlanRouteTicksProps } from './LivePlanRouteTicks'
 import { RunGrabHandle } from './RunGrabHandle'
 import type { ModelEditBridge } from './view-input/bridge'
+import { useHintRef } from './view-input/use-deduped-hint'
 import { planPointsOffOnSheet, type PlanPointer } from './view-input/plan-pointer'
 import { inPlaceWords, modelInPlaceCommand, type InPlaceSpot } from './part-editor/model-in-place'
 import { emptyDragFor, GestureArbiter } from './input/gesture-arbiter'
@@ -648,6 +649,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [newSystemId, setNewSystemId] = useState(() => newElementId('sys'))
   const [routePoints, setRoutePoints] = useState(0)
   const [toolHint, setToolHint] = useState<string | null>(null)
+  const hintRef = useHintRef(toolHint)
   /** The last refusal, so the hint line shows it in the warning tone while it is still the hint. */
   const [refusal, setRefusal] = useState<string | null>(null)
   const [provenanceBlocked, setProvenanceBlocked] = useState<ProvenanceBlockedEdit | null>(null)
@@ -3345,12 +3347,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               routeTicks: () => sessionRef.current?.routeTicks() ?? [],
             },
             hint: setToolHint,
+            hintRef,
             stopTool: () => chooseTool('select'),
             plus: pickPlus,
             serverFeatures: sessionRef.current?.serverFeatures() ?? [],
           }
         : null,
-    [live, canEdit, blockedReason, tool, selectedIds, boxFilter, submitWithUndo, chooseTool, pickPlus],
+    [live, canEdit, blockedReason, tool, selectedIds, boxFilter, submitWithUndo, chooseTool, pickPlus, hintRef],
   )
 
   const groupSelection = selection?.kind === 'group' ? selection : null

@@ -43,6 +43,8 @@ export interface ModelEditBridge {
   readonly tools: RouteSplitBridge
   /** The status line under the ribbon. */
   hint(text: string | null): void
+  /** The status shared with other layers and the host, when available. */
+  readonly hintRef?: { current: string | null }
   /** Esc with nothing left to back out of: leave the model tool for Select, as the "Esc to stop" hint says. */
   stopTool?(): void
   /** The selected piece's "+" picked on the drawing: route on from that open end, make the elbow a tee, or start from a part's connector, as in the 3D view. */
