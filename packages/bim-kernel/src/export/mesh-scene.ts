@@ -495,18 +495,25 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
     }
   }
 
-  const cap = (center: RunPoint, rim: readonly RunPoint[], reverse: boolean) => {
+  const cap = ({ center, shape }: Ring, rim: readonly RunPoint[], reverse: boolean) => {
     const a = sub3(rim[0]!, center), b = sub3(rim[1]!, center);
     const normal = reverse ? cross3(b, a) : cross3(a, b);
     if (Math.hypot(normal.x, normal.y, normal.z) < 1e-9) return;
     const vertex = builder.capVertex(unit3(normal));
-    const middle = vertex(center);
     const ids = rim.map(vertex);
     if (reverse) ids.reverse();
-    for (let i = 0; i < n; i++) builder.addTriangle(middle, ids[i]!, ids[(i+1) % n]!);
+    // Flat ovals can have several collinear rim samples. A fan from one
+    // of those points would produce zero-area triangles on the same edge.
+    if (shape === "oval") {
+      const middle = vertex(center);
+      for (let i = 0; i < n; i++) builder.addTriangle(middle, ids[i]!, ids[(i + 1) % n]!);
+      return;
+    }
+    // Round and rectangular caps need only n - 2 triangles.
+    for (let i = 1; i + 1 < n; i++) builder.addTriangle(ids[0]!, ids[i]!, ids[i + 1]!);
   };
-  if (cap0) cap(r0.center, ring0, true);
-  if (cap1) cap(r1.center, ring1, false);
+  if (cap0) cap(r0, ring0, true);
+  if (cap1) cap(r1, ring1, false);
 }
 
 /**

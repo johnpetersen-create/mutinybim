@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -39,9 +40,13 @@ export class ExampleRunError extends Error {
 
 type Body = Record<string, unknown>;
 
-function bodyOf(result: unknown): Body {
-  const text = (result as { content?: { text?: string }[] }).content?.[0]?.text ?? "";
-  return text.trimStart().startsWith("{") ? (JSON.parse(text) as Body) : { message: text };
+const body = z.record(z.string(), z.unknown());
+
+export async function callCore(client: Client, name: string, args: Body): Promise<Body> {
+  const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 180000 });
+  const first = Array.isArray(result.content) ? result.content[0] : null;
+  if (result.isError || first?.type !== "text") return { status: "refused", message: `${name} refused. Check your model, options and access.` };
+  return first.text.trimStart().startsWith("{") ? body.parse(JSON.parse(first.text)) : { status: "refused", message: first.text };
 }
 
 /** The reads a script declares in its defineScript call (the runner runs a script only with its own reads). */
@@ -94,6 +99,31 @@ export interface CoreToolRun {
   readonly model: ModelState;
 }
 
+interface ScriptOptions {
+  apply: boolean;
+  values?: Readonly<Record<string, string | number | boolean>>;
+  acceptReports?: boolean;
+  beforeApply?: () => void;
+}
+
+export async function runConnectedScript(client: Client, model: { model_id: string; project_id?: string }, source: string, options: ScriptOptions): Promise<Omit<CoreToolRun, "model">> {
+  const input = { ...model, script: { source } };
+  const checked = await callCore(client, "bim_check_output", input);
+  if (checked.status === "refused" || (Array.isArray(checked.findings) && checked.findings.length)) {
+    return { ok: false, stage: "bim_check_output", checked, preview: null, applied: null };
+  }
+  const preview = await callCore(client, "bim_run_script", { ...input, values: options.values });
+  const ok = preview.status === "previewed" || (options.acceptReports === true && preview.status === "reported");
+  if (!options.apply || preview.status !== "previewed") return { ok, stage: "bim_run_script", checked, preview, applied: null };
+  const args = z.object({ args: body }).safeParse(preview.apply_with).data?.args;
+  if (!args || args.model_id !== model.model_id || args.branch !== undefined) {
+    return { ok: false, stage: "bim_run_script", checked, preview: { status: "refused", message: "Preview target changed." }, applied: null };
+  }
+  options.beforeApply?.();
+  const applied = await callCore(client, "bim_apply_output", args);
+  return { ok: applied.status === "saved", stage: "bim_apply_output", checked, preview, applied };
+}
+
 /**
  * Runs one script on `start` the way an agent does, through the core tools
  * only: bim_check_output → bim_run_script (preview) → bim_apply_output when
@@ -104,7 +134,7 @@ export interface CoreToolRun {
 export async function runScriptThroughCoreTools(
   start: ModelState,
   source: string,
-  options: { readonly repoRoot: string; readonly apply: boolean; readonly acceptReports?: boolean; readonly values?: Readonly<Record<string, string | number | boolean>> },
+  options: ScriptOptions & { readonly repoRoot: string },
 ): Promise<CoreToolRun> {
   const modelId = start.modelId;
   // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is decided.
@@ -119,22 +149,10 @@ export async function runScriptThroughCoreTools(
     const server = createBimToolServer({ host: { ...host, ...(options.apply ? { approvals: hostDecidedApproval } : {}) }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(b), client.connect(a)]);
-    const call = async (name: string, args: Body) => bodyOf(await client.callTool({ name, arguments: args }));
-    const script = { source };
-    const head = async () => {
-      const model = await models.head(modelId);
-      if (!model) throw new ExampleRunError("model", "The model server has no model after the run.");
-      return model;
-    };
-
-    const checked = await call("bim_check_output", { script });
-    const findings = Array.isArray(checked.findings) ? checked.findings : [];
-    if (findings.length > 0) return { ok: false, stage: "bim_check_output", checked, preview: null, applied: null, model: start };
-    const preview = await call("bim_run_script", { model_id: modelId, script, ...(options.values ? { values: options.values } : {}) });
-    if (options.acceptReports && preview.status === "reported") return { ok: true, stage: "bim_run_script", checked, preview, applied: null, model: await head() };
-    if (preview.status !== "previewed" || !options.apply) return { ok: preview.status === "previewed", stage: "bim_run_script", checked, preview, applied: null, model: start };
-    const applied = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
-    return { ok: applied.status === "saved", stage: "bim_apply_output", checked, preview, applied, model: await head() };
+    const run = await runConnectedScript(client, { model_id: modelId }, source, options);
+    const model = run.applied || (run.ok && run.preview?.status === "reported") ? await models.head(modelId) : start;
+    if (!model) throw new ExampleRunError("model", "The model server has no model after the run.");
+    return { ...run, model };
   } finally {
     host?.dispose();
     await client.close();

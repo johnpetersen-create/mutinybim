@@ -7,7 +7,17 @@ npm ci    # once, Node 22
 node node_modules/tsx/dist/cli.mjs benchmarks/station-9/heavy/chain/run-chain.mts /tmp/s9chain
 ```
 
-It writes `chain-model.json` and `chain-steps.json` to the output folder. Exit codes: 0 matches `expected.json`, 1 differs, 3 setup error or a step refused on its first pass.
+It writes `chain-model.json`, `chain-steps.json` and `chain-summary.json` (the element and unexplained counts) to the output folder. Exit codes: 0 matches `expected.json`, 1 differs, 3 setup error or a step refused on its first pass.
+
+When the counts move, find a commit that moved them:
+
+```bash
+node node_modules/tsx/dist/cli.mjs benchmarks/station-9/heavy/chain/bisect.mts <good> <bad> [--work <dir>]
+```
+
+It rebuilds the chain on commits between a good and a later bad commit (a binary search along main's first-parent line) and prints an adjacent change: a commit whose element count or unexplained count differs from the good one's while the commit before it has the good counts. It is not necessarily the first change: counts that move and move back inside the range are not seen, and when the two ends have the same counts it says "endpoints match; interior not checked" without rebuilding the commits between. Only a rebuild of every commit in the range could name the first. A rebuild that exits 1 (differs from `expected.json`) still counts, as long as it wrote a fresh `chain-summary.json`; one that wrote none is a setup error (exit 3). Every probe runs this checkout's steps, `expected.json`, runner and public export in a scratch worktree, so only the engine changes between probes. Each probe is a full rebuild, plus `npm ci` in the scratch worktree when `package-lock.json` changed.
+
+Use a new folder for `--work`. Its contents are disposable. The command reuses only a detached scratch worktree that it created for this repository. Pick another folder if you have a scratch checkout from an older version. Both endpoints must lie on the same first-parent line.
 
 Add `--trace-reads` (before any step files) to record what each step read, so the model carries its own bill of evidence. Each entry in `chain-steps.json` then has a `reads` field: the step's source file (path from the repository root and digest), the reads it declared, the model it was given (element count and digest of the slice) and the model it ran on (revision and digest). `chain-reads.json` lists the files the runner read itself (`expected.json`, the public export, and `STEPS.txt` when no steps are given) and each version of each step file it read once (a step file that changed between passes is listed once per version), with their digests. Each digest names its algorithm (`sha512:<hex>`), the form `CONTENT_DIGEST_RE` checks; the hash of the bytes the runner parsed, not of a second read. The model built is the same with or without the flag, and a run without it removes any `chain-reads.json` an earlier traced run left in the folder. The trace covers what the runner hands a step; a step that opens files itself is not traced.
 

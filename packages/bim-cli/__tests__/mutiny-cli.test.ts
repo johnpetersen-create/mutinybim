@@ -312,3 +312,79 @@ describe("mutiny mcp: the tool server on a model file", () => {
     expect((await mutiny("mcp", at("served.model.json"), "--model", "other")).code).toBe(2);
   });
 });
+
+test.each([
+  ["run", "cli:member:demo", "mutiny auth login --model demo --member"],
+  ["run", "cli:branch:demo~copy_A", "mutiny auth login --model demo --branch copy_A"],
+  ["info", "cli:branch:demo~copy_A", "mutiny auth login"],
+  ["run", "native:member", "mutiny auth login --native --member"],
+])("recovery suggests the grant needed for %s with %s", async (action, scope, login) => {
+  const { credential } = await import("../src/login");
+  jest.replaceProperty(process, "env", {});
+  const origin = "https://example.test";
+  const keychain = jest.fn(async (_account: string, _operation: string): Promise<string | null> => null);
+  expect(await credential(origin, action, scope, jest.fn(), keychain)).toEqual({
+    kind: "login", message: `Run ${login} first. Keep the same --server value.`,
+  });
+  expect(keychain.mock.calls).toEqual([[scope === "native:member" ? origin + "/native" : origin, "get"]]);
+});
+
+test.each([
+  ["native:member", "/native", "mutiny auth login --native --member", "mutiny auth logout --native"],
+  ["cli:read", "", "mutiny auth login", "mutiny auth logout"],
+])("login recovery stays on the selected account (%s)", async (scope, suffix, login, logout) => {
+  const { credential } = await import("../src/login");
+  jest.replaceProperty(process, "env", {});
+  const origin = "https://example.test";
+  const saved = JSON.stringify({ access: "fixture", expires: 0, scope });
+  const keychain = jest.fn(async (_account: string, _operation: string): Promise<string | null> => saved);
+  keychain.mockResolvedValueOnce(null);
+  const run = (action: string) => credential(origin, action, scope, jest.fn(), keychain);
+  const recovery = `Run ${logout}, then ${login}.`;
+  for (const [action, hint] of [["status", login + " first"], ["login", logout + " to replace"], ["status", recovery]] as const) {
+    const result = await run(action);
+    expect(result).toMatchObject({ message: expect.stringContaining(hint) });
+    expect(result).toMatchObject({ message: expect.stringContaining("--server") });
+  }
+  expect(keychain.mock.calls).toEqual(Array(3).fill([origin + suffix, "get"]));
+});
+
+test.each(["{broken", '{"unexpected":"field"}'])("an unreadable login can still be removed locally (%s)", async value => {
+  const { credential } = await import("../src/login");
+  jest.replaceProperty(process, "env", {});
+  const keychain = jest.fn(async (_account: string, operation: string) => operation === "get" ? value : null);
+  const run = (action: string) => credential("https://example.test", action, "cli:read", jest.fn(), keychain);
+  expect(await run("status")).toMatchObject({ message: expect.stringContaining("auth logout") });
+  expect(await run("logout")).toMatchObject({ message: expect.stringContaining("The local login was removed") });
+  expect(keychain.mock.calls.map(([, operation]) => operation)).toEqual(["get", "get", "delete"]);
+});
+
+test("remote failures identify the problem without echoing request data", async () => {
+  jest.replaceProperty(process, "env", { MUTINYBIM_TOKEN: "fixture" });
+  const fetch = jest.spyOn(globalThis, "fetch");
+  for (const [error, message] of [
+    [new DOMException("private", "TimeoutError"), "timed out"],
+    [Object.assign(new Error("private"), { code: "ENOSPC" }), "ENOSPC"],
+    [new Error("private"), "Remote command failed"],
+  ] as const) {
+    fetch.mockRejectedValueOnce(error);
+    const result = await mutiny("auth", "status");
+    expect(result.err).toContain(message);
+    expect(result.err).not.toContain("private");
+  }
+  fetch.mockResolvedValueOnce(Response.json({ name: "private" }));
+  expect((await mutiny("auth", "status")).err).toContain("compatible");
+});
+
+test("remote commands refuse ambiguous edits and credentials for another server", async () => {
+  const env = process.env;
+  process.env = { ...env, MUTINYBIM_SERVER: "https://example.test", MUTINYBIM_TOKEN: "fixture" };
+  try {
+    expect((await mutiny("run", "edit.ts", "--server", "https://example.test", "--model", "abc", "--apply")).err).toContain("--branch");
+    expect((await mutiny("info", "--model", "https://other.test/m/abc")).err).toContain("selected server");
+    expect((await mutiny("auth", "status", "--server", "https://other.test")).err).toContain("different server");
+    expect((await mutiny("auth", "status", "--server", "http://example.test")).err).toContain("HTTPS");
+  } finally {
+    process.env = env;
+  }
+});

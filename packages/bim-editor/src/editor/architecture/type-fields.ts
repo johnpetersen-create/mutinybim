@@ -1,5 +1,6 @@
 import { elementClass, elementsOfKind, fieldProviderRegistry, type BimElement, type ElementTypeElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
 import { ratingKindRow } from '@permitzip/bim-kernel/rated-routes'
+import { GLAZING_DIVIDERS_KEY } from '@permitzip/bim-pack-architecture'
 
 /**
  * What the Edit type dialog shows for one element type: the elements that
@@ -99,6 +100,8 @@ export function fieldsForClasses(classes: readonly string[], type: TypeValues): 
       // A value stored on the element (and so on its type): a parameter writer, or the add-ons' `set_element_values` one.
       const key = f.writer.kind === 'parameter' ? f.writer.name : f.writer.kind === 'command' && f.writer.command === 'set_element_values' ? f.writer.argument : null
       if (key === null || seen.has(key) || f.valueType === 'element') continue
+      // Divider positions need the selected door's clear dimensions. Keep the encoded layout out of free-text controls.
+      if (key === GLAZING_DIVIDERS_KEY) continue
       seen.add(key)
       const control = f.valueType === 'quantity' ? 'number' : f.valueType === 'boolean' ? 'boolean' : f.valueType === 'choice' && f.choices ? 'choice' : 'text'
       out.push({ key, label: f.label, group: ratingKeys.has(key) ? 'Ratings' : f.group ?? 'Other', control, ...(f.unit ? { unit: f.unit } : {}), ...(f.choices ? { choices: f.choices } : {}), ...(f.description ? { description: f.description } : {}) })

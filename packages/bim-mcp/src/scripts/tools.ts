@@ -80,6 +80,7 @@ import { actionReceipt, reviewInput, withActionResult } from "./action-receipt";
 import { BRANCH_ARG, PROJECT_SCHEMAS, type CoreSchemas } from "../schemas";
 import { branchActionChange, editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport, type ScriptEditChangeReport } from "./change-summary";
 import { KEPT_SCRIPT_KEEP_MS, SCRIPT_EXPIRED_WORDS, applyReplacements, keepScript, keptScriptId, notePreview, previewOf, readKeptScript, type KeptPreview, type KeptScript, type ScriptPreviewStore } from "./previews";
+import { compactGovernance } from "./governance-summary";
 import { buildLineExcerpt, buildReplaceFailedExcerpt, extractErrorLineNumber, grepScriptSource, sliceScriptSource, type ScriptSourceRange } from "./source-inspect";
 import { SCRIPT_APPLY_TOOL, SCRIPT_SAVE_PART_TYPE_TOOL, scriptRunAllowed } from "./tier";
 
@@ -575,7 +576,8 @@ interface SurfaceReadScope {
   /** A checks script can request the readers of a slab or a specific level. */
   readonly selectedIds?: readonly string[];
 }
-type ReadBoundSurfaces = (model: ModelState, subjects: Iterable<BimElement>, options: SurfaceReadScope) => Promise<ModelState>;
+type ReadBoundSurfaces = (model: ModelState, subjects: Iterable<BimElement>, options: SurfaceReadScope) =>
+  Promise<{ model: ModelState; snapshot?: ModelState }>;
 
 /** A scoped session cannot tell whether an absent surface was deleted or is on another storey. */
 function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: ModelArgs, base: ModelState): ReadBoundSurfaces | undefined {
@@ -659,7 +661,7 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
         }
       }
     });
-    if (!needed.size && !arrivalSubjects.length) return model;
+    if (!needed.size && !arrivalSubjects.length) return { model };
     const dependencies: Record<string, BimElement> = {};
     const add = (dep: BimElement) => {
       if (!model.elements[dep.id] && !base.elements[dep.id]) dependencies[dep.id] = dep;
@@ -743,7 +745,8 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
       if (candidates.has(id) && !related.some(input => touched?.has(input.id))) continue;
       for (const element of related) add(element);
     }
-    return Object.keys(dependencies).length ? { ...model, elements: { ...model.elements, ...dependencies } } : model;
+    const resolved = Object.keys(dependencies).length ? { ...model, elements: { ...model.elements, ...dependencies } } : model;
+    return { model: resolved, snapshot };
   };
 }
 
@@ -767,8 +770,14 @@ async function scriptReadSlice(
     : reads.ids === "selection" ? slice.selection : reads.ids ?? [];
   // A newly created stair can bind a slab before the model has any reverse
   // references. Its material still depends on cutters outside this area.
-  const resolved = await readSurfaces(head, subjects, usesChecks ? { selectedIds, includeSlabSubjects: true } : {});
-  return resolved === head ? slice : build(resolved, levelReaders);
+  const { model, snapshot } = await readSurfaces(head, subjects, usesChecks ? { selectedIds, includeSlabSubjects: true } : {});
+  const scoped = model === head ? slice : build(model, levelReaders);
+  // A level or zone may contain every record we sent without covering the model.
+  // Only certify coverage against an already fetched snapshot at the same revision.
+  if (!scoped.complete || (snapshot && elementCount(scoped.elements) === elementCount(snapshot.elements)
+    && scoped.connections.length === snapshot.connections.length)) return scoped;
+  const { complete: _complete, ...partial } = scoped;
+  return partial;
 }
 
 const MAX_SLICE_LINKED_SOURCES = 32;
@@ -1065,7 +1074,7 @@ async function checked(
               if (run.readSurfaces && (!clashOptions.types?.length || clashOptions.types.includes("junctions"))) {
                 const ids = clashOptions.scope === "touched" ? (clashOptions.ids?.length ? clashOptions.ids : touchedIds) : undefined;
                 const subjects = ids ? ids.flatMap(id => after.elements[id] ?? []) : elementValues(after.elements);
-                model = await run.readSurfaces(after, subjects, { includeSlabSubjects: ids !== undefined, touchedIds });
+                model = (await run.readSurfaces(after, subjects, { includeSlabSubjects: ids !== undefined, touchedIds })).model;
               }
               const linkedForClashes = await resolveClashLinkedSources();
               return withModelStatePacks(model, () => evaluateClashReport(model, clashOptions, touchedIds, run.head, linkedForClashes));
@@ -1082,7 +1091,7 @@ async function checked(
   if (!clashes && clashOptions && output.kind === "edits" && output.steps === 0 && (clashOptions.scope === "all" || clashOptions.scope === "level")) {
     let model = run.head;
     if (run.readSurfaces && (!clashOptions.types?.length || clashOptions.types.includes("junctions"))) {
-      model = await run.readSurfaces(run.head, elementValues(run.head.elements), { includeSlabSubjects: false });
+      model = (await run.readSurfaces(run.head, elementValues(run.head.elements), { includeSlabSubjects: false })).model;
     }
     const linkedForClashes = await resolveClashLinkedSources();
     clashes = withModelStatePacks(model, () => evaluateClashReport(model, clashOptions, [], run.head, linkedForClashes));
@@ -1502,19 +1511,39 @@ function searchHits(query: string) {
 }
 
 /** Detailed answers run synchronously inside the model's pack scope. */
-function referenceDetail(args: { example?: string | undefined; command?: string | undefined; topic?: string | undefined; search?: string | undefined; namespace?: string | undefined }): ToolResult | null {
+function referenceDetail(args: { example?: string | undefined; command?: string | undefined; topic?: string | undefined; search?: string | undefined; namespace?: string | undefined }, note?: string): ToolResult | null {
+  const found = referenceDetailBody(args);
+  return found === null ? null : json(note ? { ...found, note } : found);
+}
+
+const INSPECT_READS = "lines, grep and context read one script's text";
+
+/** `lines`, `grep` or `context` with nothing to read: say what they read, and what searches the reference instead. */
+function inspectNeedsScript(grep: string | undefined): string {
+  const instead = grep !== undefined ? ` To search the kit reference for ${JSON.stringify(grep)} pass { search: ${JSON.stringify(grep)} }, or { namespace, search } to search one namespace.` : " To search the kit reference pass { search }, or { namespace, search } to search one namespace.";
+  return `${INSPECT_READS}: name the script with script_id (a kept script, from an earlier answer) or library: "read" with key (a saved script).${instead}`;
+}
+
+/** `lines`, `grep` or `context` sent with a reference lookup: the lookup answers, and the note says they were not used. */
+function inspectIgnoredNote(args: { grep?: string | undefined; namespace?: string | undefined; search?: string | undefined }): string {
+  const scope = args.namespace ? `namespace: ${JSON.stringify(args.namespace)}, ` : "";
+  const narrow = args.grep !== undefined && !args.search ? ` To narrow this answer pass { ${scope}search: ${JSON.stringify(args.grep)} }.` : "";
+  return `${INSPECT_READS} (script_id, or library: "read" with key); they were not used for this lookup.${narrow}`;
+}
+
+function referenceDetailBody(args: { example?: string | undefined; command?: string | undefined; topic?: string | undefined; search?: string | undefined; namespace?: string | undefined }): object | null {
   if (args.example) {
     const x = kitExample(args.example);
     if (!x) {
       const examples = KIT_EXAMPLES.map((e) => e.name);
-      return json({
+      return {
         found: false,
         example: args.example,
         message: `No example "${args.example}". Examples: ${examples.join(", ")}.`,
         examples,
-      });
+      };
     }
-    return json({ example: x.name, title: x.title, builds: x.builds, run: "Send source as script.source to bim_run_script with the reads it declares; check, then apply.", source: x.source });
+    return { example: x.name, title: x.title, builds: x.builds, run: "Send source as script.source to bim_run_script with the reads it declares; check, then apply.", source: x.source };
   }
   if (typeof args.command === "string" && args.command) {
     const found = commandFields(commandNamed(args.command) ?? args.command);
@@ -1531,22 +1560,22 @@ function referenceDetail(args: { example?: string | undefined; command?: string 
       ]
         .filter(Boolean)
         .join(" ");
-      return json({
+      return {
         found: false,
         command: args.command,
         message: `ctx.edit has no command "${args.command}".${hints ? ` ${hints}` : ""} Search with bim_script_reference({ search }).`,
         ...(nearCommands.length ? { did_you_mean: nearCommands, near_commands: nearCommands } : {}),
         ...(nearTopics.length ? { near_topics: nearTopics } : {}),
-      });
+      };
     }
-    return json(commandAnswer(found));
+    return commandAnswer(found);
   }
   if (args.topic) {
     const found = referenceTopic(args.topic);
     // A command's own name sent as a topic (`lock_elements`) is that command: answer it, not its near spellings.
     const asCommand = found ? null : commandFields(commandNamed(args.topic) ?? "");
     if (asCommand) {
-      return json({ topic: args.topic, message: `"${args.topic}" is a ctx.edit command, not a kit function. Its fields follow.`, ...commandAnswer(asCommand) });
+      return { topic: args.topic, message: `"${args.topic}" is a ctx.edit command, not a kit function. Its fields follow.`, ...commandAnswer(asCommand) };
     }
     if (!found) {
       const near = searchReference(args.topic, 5).map((h) => h.name);
@@ -1554,15 +1583,15 @@ function referenceDetail(args: { example?: string | undefined; command?: string 
       // A snake_case guess (`rotate_part`) is a command name sent as a topic: name the commands it meant first.
       const commands = args.topic.includes("_") ? nearCommandNames(args.topic, 3) : [];
       const didYouMean = [...new Set([...commands, ...meant])].slice(0, 6);
-      return json({
+      return {
         found: false,
         topic: args.topic,
         message: `No function or recipe named "${args.topic}".${didYouMean.length ? ` Did you mean ${didYouMean.join(", ")}?` : ""}${near.length ? ` Near: ${near.join(", ")}.` : ""} Search with bim_script_reference({ search }).`,
         ...(didYouMean.length ? { did_you_mean: didYouMean } : {}),
         ...(near.length ? { near } : {}),
-      });
+      };
     }
-    return json(found);
+    return found;
   }
   if (args.namespace) {
     const result = queryKitNamespace(args.namespace, args.search);
@@ -1570,19 +1599,22 @@ function referenceDetail(args: { example?: string | undefined; command?: string 
       const namespaces = kitNamespaceCatalog().filter((n) => n.namespace).map((n) => n.namespace);
       const didYouMean = nearNamespaceNames(args.namespace, 5);
       const hint = didYouMean.length ? ` Did you mean ${didYouMean.join(", ")}?` : "";
-      return json({
+      return {
         found: false,
         namespace: args.namespace,
         namespaces,
         ...(didYouMean.length ? { did_you_mean: didYouMean } : {}),
         message: `No kit namespace "${args.namespace}".${hint} Available namespaces: ${namespaces.join(", ")}.`,
-      });
+      };
     }
-    return json(result);
+    const nothing = result.matched === 0 && !result.recipes?.length
+      ? { message: `Nothing in ${result.namespace} matches ${JSON.stringify(args.search)}. Try a shorter word, list the namespace with bim_script_reference({ namespace: "${result.namespace}" }), or search the whole kit with bim_script_reference({ search: ${JSON.stringify(args.search)} }).` }
+      : {};
+    return { ...result, ...nothing };
   }
   if (args.search) {
     const hits = searchHits(args.search);
-    return json({ search: args.search, hits, ...(hits.length === 0 ? { message: "Nothing on that topic. Try a shorter word (wall, run, part, sheet) or ask for the index (no arguments)." } : {}) });
+    return { search: args.search, hits, ...(hits.length === 0 ? { message: "Nothing on that topic. Try a shorter word (wall, run, part, sheet) or ask for the index (no arguments)." } : {}) };
   }
   return null;
 }
@@ -1654,9 +1686,9 @@ const referenceIndex = (keepsScripts: boolean, reads = scriptAddOnReads()) => ({
   ...(reads.length ? { addon_reads: reads } : optInHint()),
   tasks: Object.fromEntries(allKitRecipes().map((r) => [r.task, r.name])),
   rules: {
-    levels: "Level IDs: ctx.model.levels()",
-    parts: "Define: parts.part + ctx.parts.define; place: equipment.place",
-    reads: "reads: walls for spaces; segments/fittings/systems for routes",
+    levels: "ctx.model.levels()",
+    parts: "parts.part + ctx.parts.define -> equipment.place",
+    reads: "walls for spaces, segments/fittings/systems for routes",
     provenance: "strictProvenance; blocking_decisions: ctx.decisions.supersede",
     native_first: "documents.diagram/schedule/formSchedule/placeLegend, cost.takeoff, not hand-drawn schematics/tables",
     see_values: "ctx.report:50/16KB; await",
@@ -2127,10 +2159,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           return await libraryAnswer(helpers, extra, args.library, args.key, args.version, { lines: args.lines, grep: args.grep, context: args.context });
         }
         if (!detail && (args.lines !== undefined || args.grep !== undefined || args.context !== undefined)) {
-          return failure('Pass script_id or library: "read" (with key) when using lines, grep, or context.');
+          return failure(inspectNeedsScript(args.grep));
         }
         const blocked = detail ? null : await machineWords(helpers, extra);
-        const answer = () => referenceDetail(args) ?? json({ script_machine: blocked ? { ready: false, message: blocked } : { ready: true }, ...referenceIndex(helpers.previews !== undefined) });
+        const ignored = detail && (args.lines !== undefined || args.grep !== undefined || args.context !== undefined) ? inspectIgnoredNote(args) : undefined;
+        const answer = () => referenceDetail(args, ignored) ?? json({ script_machine: blocked ? { ready: false, message: blocked } : { ready: true }, ...referenceIndex(helpers.previews !== undefined) });
         if (!args.target_add_ons) return answer();
         const scope = targetAddOnSet(args.target_add_ons);
         return "refused" in scope ? failure(scope.refused) : withPackSet(scope.set, answer);
@@ -2726,16 +2759,12 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(got.selfClashes ? { self_clashes: got.selfClashes } : {}),
             ...(got.governance
               ? (() => {
-                  const decisions = capped(got.governance.decisionImpacts, MAX_FINDINGS);
+                  // Impacted earlier decisions by count and id (#1117); a script reads them whole. The stale detail views stay whole.
                   const details = capped(got.governance.detailImpacts, MAX_FINDINGS);
-                  const notices = capped(got.governance.notices, MAX_FINDINGS);
                   return {
-                    decision_impacts: decisions.shown,
-                    ...(decisions.more > 0 ? { more_decision_impacts: decisions.more } : {}),
+                    ...compactGovernance(got.governance),
                     detail_impacts: details.shown,
                     ...(details.more > 0 ? { more_detail_impacts: details.more } : {}),
-                    governance_notices: notices.shown,
-                    ...(notices.more > 0 ? { more_governance_notices: notices.more } : {}),
                   };
                 })()
               : {}),

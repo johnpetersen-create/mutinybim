@@ -2,11 +2,12 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { activeClassRegistry, classSolidsOf, landImport, withUpgradePolicy } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { importIfc } from "../src";
+import { importIfc, type StepFile } from "../src";
 import { exported, num, ofType, ref, refs, text } from "./a13a-ifc-support";
 import { hostModel, IfcText } from "./i9-fixtures";
 
 const KEY = "architecture.glazed_leaf";
+const DIVIDERS = "architecture.glazing_dividers";
 beforeAll(() => installFirstPartyAddOns());
 
 /** #977. Same IFC4 single swing and wall for every case, including the opaque control. */
@@ -54,11 +55,33 @@ function convert(input: string, rotationDeg = 0) {
   const landed = withUpgradePolicy(() => true, () => landImport(model, plan.records));
   expect(landed.dropped).toEqual([]);
   const { elements } = landed.model;
-  const door = Object.values(elements).find((e) => e.kind === "opening")!;
+  const openings = Object.values(elements).filter((e) => e.kind === "opening");
+  expect(openings).toHaveLength(1);
+  const door = openings[0]!;
   expect(door).toMatchObject({ openingType: "door", width: 1000, height: 2100, offset: 1900 });
   expect(elements[door.hostId]?.kind).toBe("wall");
   const parts = classSolidsOf(door, { elements, floorMm: 0 }, activeClassRegistry())!;
   return { model: landed.model, door, parts };
+}
+
+/** Read dimensions and transparency from the actual Body of the sole IfcDoor. */
+function doorBody(file: StepFile, operation: string) {
+  const doors = ofType(file, "IFCDOOR");
+  expect(doors).toHaveLength(1);
+  expect(text(doors[0], 11)).toBe(operation);
+  const shape = file.entities.get(ref(doors[0]!, 6))!;
+  const body = file.entities.get(refs(shape, 2)[0]!)!;
+  const items = refs(body, 3);
+  const styles = ofType(file, "IFCSTYLEDITEM");
+  return items.map((id) => {
+    const solid = file.entities.get(id)!;
+    const profile = file.entities.get(ref(solid, 0));
+    const styled = styles.find((s) => ref(s, 0) === id)!;
+    const surface = file.entities.get(refs(styled, 1)[0]!)!;
+    const shade = file.entities.get(refs(surface, 2)[0]!);
+    expect(shade?.type).toBe("IFCSURFACESTYLESHADING");
+    return [num(profile, 3), num(profile, 4), num(solid, 3), num(shade, 1)] as const;
+  });
 }
 
 it.each([0, 90])("keeps a styled pane separate from its opaque frame through IFC export and re-import at %i°", (rotation) => {
@@ -67,28 +90,45 @@ it.each([0, 90])("keeps a styled pane separate from its opaque frame through IFC
   expect(parts.filter((p) => p.look === "glazing")).toHaveLength(1);
   expect(parts.some((p) => p.look !== "glazing")).toBe(true);
   const { file, text: output } = exported(model);
-  const [product] = ofType(file, "IFCDOOR");
-  expect(text(product, 11)).toBe("SINGLE_SWING_LEFT");
-  const shape = file.entities.get(ref(product!, 6))!;
-  const body = file.entities.get(refs(shape, 2)[0]!)!;
-  const items = refs(body, 3);
-  expect(items).toHaveLength(parts.length);
-  const styles = ofType(file, "IFCSTYLEDITEM");
-  const transparencies = items.map((id) => {
-    const styled = styles.find((s) => ref(s, 0) === id)!;
-    const surface = file.entities.get(refs(styled, 1)[0]!)!;
-    const shade = file.entities.get(refs(surface, 2)[0]!);
-    expect(shade?.type).toBe("IFCSURFACESTYLESHADING");
-    return num(shade, 1);
-  });
+  const transparencies = doorBody(file, "SINGLE_SWING_LEFT").map(([, , , transparency]) => transparency);
   expect(transparencies).toEqual(parts.map((p) => p.look === "glazing" ? 0.72 : 0));
   // The direct Body styles must also work in a file stripped of the native property.
   expect(output).toContain("'GlazedLeaf'");
+  expect(output).not.toContain("'GlazingDividers'");
   for (const input of [output, output.replaceAll("'GlazedLeaf'", "'Other'")]) {
     const again = convert(input);
     expect(again.door.values?.[KEY]).toBe(true);
+    expect(again.door.values?.[DIVIDERS]).toBeUndefined();
+    expect(again.parts.filter((p) => p.look === "glazing")).toHaveLength(1);
     expect(again.door.position).toEqual(door.position);
   }
+});
+
+it("keeps divided glazing and its opaque bars on one hosted swing door through native IFC", () => {
+  const m = twoLevels("divided-glazing");
+  m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 },
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  const values = {
+    [KEY]: true, [DIVIDERS]: JSON.stringify({ horizontal: [0.4], vertical: [0.35] }),
+    "architecture.door_operation": "SINGLE_SWING_RIGHT",
+  };
+  m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "wall",
+    s: 1900, side: -1, size: { widthMm: 1000, heightMm: 2100 }, values });
+  const { file, text: output } = exported(m.head);
+  expect(ofType(file, "IFCRELFILLSELEMENT")).toHaveLength(1);
+  // The clear opening is 780 × 1870 mm. The 30 mm bars meet at 273 × 748 mm.
+  const body = doorBody(file, "SINGLE_SWING_RIGHT");
+  expect(body).toHaveLength(7 + 3 + 4); // frame and rails, bars, panes
+  expect(body).toEqual(expect.arrayContaining([
+    [30, 45, 1870, 0], [258, 45, 30, 0], [492, 45, 30, 0],
+    [258, 6, 733, 0.72], [258, 6, 1107, 0.72], [492, 6, 733, 0.72], [492, 6, 1107, 0.72],
+  ]));
+  expect(output).toContain("'GlazingDividers'");
+  const again = convert(output);
+  // The explicit host side alone determines the swing face here.
+  expect(again.door.values).toMatchObject({ ...values, "architecture.door_swing": "OUTWARD" });
+  const { elements } = m.head;
+  expect(again.parts).toEqual(classSolidsOf(elements.door!, { elements, floorMm: 0 }, activeClassRegistry()));
 });
 
 it("keeps the opaque control opaque on import and export", () => {

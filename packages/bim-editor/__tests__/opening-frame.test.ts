@@ -1,3 +1,4 @@
+import { createLocalShellHost } from '../src/host/local-shell'
 import { ModelSession } from '../src/editor/model-session'
 
 function opening(linked = false) {
@@ -20,6 +21,22 @@ function opening(linked = false) {
   })
   return { session, viewer, display }
 }
+
+it('keeps the host decoder paths when retrying the 3D viewer', () => {
+  const paths = { dracoDecoderPath: '/draco/', ktx2TranscoderPath: '/basis/' }
+  const shell = createLocalShellHost({ visualAssetDecoderConfig: paths })
+  const container = document.createElement('div')
+  const session = new ModelSession(
+    container, { id: 'eng', name: 'Engineer', kind: 'human' },
+    {} as ConstructorParameters<typeof ModelSession>[2], async () => null,
+    undefined, undefined, shell.visualAssetDecoderConfig,
+  )
+  const { viewer } = opening()
+  const ModelViewer3D = jest.fn(() => viewer)
+  Object.assign(session, { viewerModule: { ModelViewer3D }, redraw: jest.fn(), frameWork: jest.fn() })
+  expect(session.retry3d()).toBe(viewer)
+  expect(ModelViewer3D).toHaveBeenCalledWith(container, expect.objectContaining({ visualAssetDecoderConfig: paths }))
+})
 
 it('opens standalone work at Fit without scanning for linked surroundings or animating over a restored camera', async () => {
   const { session, viewer } = opening()

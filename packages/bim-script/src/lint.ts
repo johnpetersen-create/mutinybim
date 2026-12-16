@@ -13,6 +13,7 @@ import { drafting } from "./kit-drafting";
 import { electrical } from "./kit-electrical";
 import { mechanical } from "./kit-mechanical";
 import { parts } from "./kit-parts";
+import { acoustics } from "./kit-acoustics";
 import { plumbing } from "./kit-plumbing";
 import { rendering } from "./kit-rendering";
 import { routes } from "./kit-routes";
@@ -93,6 +94,7 @@ const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   units,
   routes,
   parts,
+  acoustics,
   building,
   equipment,
   documents,

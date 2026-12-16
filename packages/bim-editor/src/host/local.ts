@@ -27,6 +27,8 @@ export { sonnerNotifier }
  * through the tool server, not through the editor.
  */
 export interface LocalEditorHostOptions {
+  /** Trusted decoder directories for Draco geometry and KTX2 textures. */
+  readonly visualAssetDecoderConfig?: EditorHost['shell']['visualAssetDecoderConfig']
   /** The authority issued this tab a native session and serves model memberships. */
   readonly nativeMembership?: boolean
   readonly requireWriteGrant?: boolean
@@ -141,7 +143,7 @@ export function createLocalEditorHost(options: LocalEditorHostOptions): EditorHo
   return {
     data: { ...createLocalDataHost(options.firmParts, options.drawingSets, { showcaseSeed: options.showcaseSeed }), ...(options.underlays ? { underlays: options.underlays } : {}), ...(options.nativeMembership && options.token
       ? { modelMembers: nativeModelMembers(options.authorityUrl, options.token) } : {}) },
-    shell: createLocalShellHost(),
+    shell: createLocalShellHost({ visualAssetDecoderConfig: options.visualAssetDecoderConfig }),
     identity: { userId: options.userId ?? 'local-user', displayName: options.displayName ?? 'You' },
     session: {
       async openConfig(modelRef, openOptions) {

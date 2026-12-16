@@ -103,7 +103,13 @@ describe("a14 ifc import roof and stair", () => {
     };
     const box = (x0: number, z0: number, h: number, lean = 0): ImportExtrusion => ({ base: [{ x: x0, y: 0, z: z0 }, { x: x0 + 280, y: 0, z: z0 + lean }, { x: x0 + 280, y: 1100, z: z0 + lean }, { x: x0, y: 1100, z: z0 }], along: { x: 0, y: 0, z: h } });
     const product = (entity: string, extrusions: readonly ImportExtrusion[]): ImportProduct => ({ sourceId: "g1", entity, predefinedType: null, objectType: null, name: "X", longName: null, tag: null, storeyId: null, typeId: null, typeName: null, hostId: null, groupIds: [], geometry: { extrusions, bounds: null, unread: null }, properties: {}, overall: { width: null, height: null }, material: null, ports: [] });
-    expect(ROOF_IMPORT_RULE.convert(product("IfcRoof", [box(0, 4000, 250, 600)]), ctx)).toEqual({ ok: false, reason: "its roof isn't made of flat pieces (a sloped or curved surface)" });
+    // A sloped plate pushed square to its slope (its edges not plumb) can't be a roof here; pushed straight up, it is a shed.
+    const square: ImportExtrusion = { ...box(0, 4000, 250, 600), along: { x: -225, y: 0, z: 105 } };
+    expect(ROOF_IMPORT_RULE.convert(product("IfcRoof", [square]), ctx)).toEqual({ ok: false, reason: "a sloped plate of it has edges that aren't plumb (cut square to its slope), and a roof here has plumb edges" });
+    const plate = product("IfcRoof", [box(0, 4000, 250, 600)]);
+    expect(ROOF_IMPORT_RULE.convert({ ...plate, openings: 1 }, ctx)).toMatchObject({ ok: false, reason: expect.stringContaining("opening") });
+    const shed = ROOF_IMPORT_RULE.convert(plate, ctx);
+    expect(shed.ok && shed.records[0] ? asRoof(shed.records[0]) : null).toMatchObject({ form: "shed", thicknessMm: 250, baseOffsetMm: 4000, slope: { directionDeg: 0, rise: 2.142857 } });
     expect(ROOF_IMPORT_RULE.convert(product("IfcRoof", []), ctx)).toEqual({ ok: false, reason: "it has no roof body of its own to read" });
     // Two steps side by side at the same place in plan: no line to climb along.
     expect(STAIR_IMPORT_RULE.convert(product("IfcStair", [box(0, 0, 178), box(0, 0, 356)]), ctx)).toEqual({ ok: false, reason: "its steps don't climb in one straight line" });

@@ -36,6 +36,8 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | @modelcontextprotocol/sdk | 1.32.2 | MIT | https://github.com/modelcontextprotocol/typescript-sdk |
 | @napi-rs/canvas | 1.2.1 | MIT | https://github.com/Brooooooklyn/canvas |
 | @napi-rs/canvas-darwin-arm64 | 1.2.1 | MIT | https://github.com/Brooooooklyn/canvas |
+| @napi-rs/keyring | 2.1.2 | MIT | https://github.com/Brooooooklyn/keyring-node |
+| @napi-rs/keyring-linux-x64-gnu | 2.1.2 | MIT | https://github.com/Brooooooklyn/keyring-node |
 | @napi-rs/wasm-runtime | 1.2.2 | MIT | https://github.com/napi-rs/napi-rs |
 | @nodable/entities | 3.1.0 | MIT | https://github.com/nodable/val-parsers |
 | @node-projects/acad-ts | 3.10.0 | MIT | https://github.com/node-projects/acad-ts |

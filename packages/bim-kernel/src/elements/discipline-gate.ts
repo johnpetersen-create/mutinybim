@@ -1,7 +1,6 @@
 import { refuse, registerEditHook } from "../command-core";
-import { disciplineLabel, disciplineWriteFeature, disciplineWriteProblem } from "../disciplines/registry";
-import { DISCIPLINES_REGISTRY_FEATURE } from "../disciplines/types";
-import { PARTITION_DISCIPLINES_FEATURE } from "../partition";
+import { disciplineLabel, disciplineWriteProblem } from "../disciplines/registry";
+import { canStoreDiscipline } from "../partition";
 import type { BimElement, ElementId } from "../types";
 import { decidingUndo, peerReads } from "./feature";
 
@@ -20,14 +19,9 @@ export function checkStoredDisciplines(base: Readonly<Record<string, BimElement>
   for (const id of touchedIds) {
     const d = working[id]?.partition?.discipline;
     if (d === undefined || base[id]?.partition?.discipline === d) continue;
-    const feature = disciplineWriteFeature(d);
-    if (feature === null) continue;
     const problem = disciplineWriteProblem(d);
     if (problem) refuse("invalid_value", problem, [id]);
-    // The registry feature implies the class-discipline one, so a peer missing the older can store neither.
-    const readsExtra = peerReads(PARTITION_DISCIPLINES_FEATURE);
-    const readable = feature === PARTITION_DISCIPLINES_FEATURE ? readsExtra : readsExtra && peerReads(DISCIPLINES_REGISTRY_FEATURE);
-    if (!readable) refuse("invalid_value", `This can't be saved under ${disciplineLabel(d)} yet: the model server this model is open on is an older version that doesn't store that discipline. Try again once the server is updated`, [id]);
+    if (!canStoreDiscipline(d, peerReads)) refuse("invalid_value", `This can't be saved under ${disciplineLabel(d)} yet: the model server this model is open on is an older version that doesn't store that discipline. Try again once the server is updated`, [id]);
   }
 }
 

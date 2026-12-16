@@ -43,8 +43,9 @@ import {
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
-import { routes, type RouteHandle, type RoutePoint } from "./kit-routes";
+import { routes, type MovedRiser, type RouteHandle, type RoutePoint } from "./kit-routes";
 import { levelOf } from "./levels";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking } from "./working";
 
 /**
@@ -529,6 +530,17 @@ export interface StackEntrySpec {
   readonly systemCode?: string;
   readonly serves?: string;
 }
+
+export interface MoveStackSpec {
+  /** The stack: any one of its pieces (a vertical pipe, a takeoff on it, a stub off it), the route that drew it, or a named stack's id, number or name. */
+  readonly stack: string | RouteHandle;
+  /** Where the stack's centreline goes, in plan. Give this or `by`. */
+  readonly to?: { readonly x: Measure; readonly y: Measure };
+  /** How far to move it, in plan. Give this or `to`. */
+  readonly by?: { readonly x: Measure; readonly y: Measure };
+}
+
+const MOVE_STACK_OPTIONS = knownOptionKeys<MoveStackSpec>({ stack: true, to: true, by: true });
 
 export type ManageStackSpec =
   | { readonly action: "name" | "create"; readonly stacks: readonly StackEntrySpec[] }
@@ -1805,6 +1817,42 @@ export const plumbing = {
       applied,
       placedIds,
     };
+  },
+
+  /**
+   * Moves a whole stack in plan in one undo step: the vertical pipe on every
+   * level, the vent continuing above it, every takeoff and every open stub.
+   * `stack` is any one piece of it, the route that drew it, or a named stack's
+   * id, number or name. The lateral from its foot keeps its slope and its
+   * takeoff follows the building drain's fall; the vertical piece at the foot
+   * takes up the change in height. Branches that go on to fixtures follow by
+   * the kernel's move rules, which refuse with the reason when one cannot.
+   * Reads: `run_segment`, `run_fitting`, `part` (and `vertical_run` to find a
+   * stack by its number or name).
+   */
+  moveStack(ctx: ScriptContext, spec: MoveStackSpec): MovedRiser {
+    assertKnownOptions(spec, MOVE_STACK_OPTIONS, "plumbing.moveStack");
+    const { stack, ...where } = spec;
+    if (typeof stack !== "string") return routes.moveRiser(ctx, { riser: stack, ...where });
+    const pipeId = onWorking(ctx, "plumbing.moveStack", (m) => {
+      const direct = m.elements[stack];
+      if (direct?.kind === "run_segment" || direct?.kind === "run_fitting") return stack;
+      const named = (el: unknown): string | null => {
+        const pipe = Reflect.get(el as object, "pipeId");
+        return Reflect.get(el as object, "kind") === "vertical_run" && typeof pipe === "string" ? pipe : null;
+      };
+      if (direct) return named(direct);
+      const wanted = stack.trim().toLowerCase();
+      const matches = Object.values(m.elements).filter((el) => named(el) !== null && [Reflect.get(el, "number"), Reflect.get(el, "name")].some((v) => typeof v === "string" && v.trim().toLowerCase() === wanted));
+      if (matches.length > 1) throw new ScriptRunError(`plumbing.moveStack found ${matches.length} stacks called "${stack}". Name the one to move by its id or by one of its pipes.`);
+      return matches[0] ? named(matches[0]) : null;
+    });
+    if (!pipeId) {
+      throw new ScriptRunError(
+        `plumbing.moveStack found no stack "${stack}". Give one of its pipes' ids, or a named stack's id, number or name, and make sure \`run_segment\`, \`run_fitting\` and \`vertical_run\` are in \`reads.kinds\`.`,
+      );
+    }
+    return routes.moveRiser(ctx, { riser: pipeId, ...where });
   },
 
   /**

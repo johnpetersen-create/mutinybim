@@ -19,8 +19,8 @@ export const ARCHITECTURE_CLASSES: readonly PackClass[] = [
     id: "arch.ceiling",
     label: "Ceilings",
     discipline: "architecture",
-    // A covering with no predefined type may be floor tiles, insulation or flashing as well as a ceiling.
-    ifc: { entity: "IfcCovering", predefinedType: "CEILING", requiresPredefinedType: true },
+    // A covering with no predefined type may be floor tiles, insulation or flashing as well as a ceiling: those come in as generic boxes.
+    ifc: { entity: "IfcCovering", predefinedType: "CEILING", requiresPredefinedType: true, othersUnclassed: true },
     recognize: { elementKinds: ["ceiling"] },
     description: "Typed horizontal surfaces: flat, sloped, clouds, soffits and open to structure, with what they are made of as an element type.",
   },

@@ -10,8 +10,8 @@ const FIXTURE = path.join(__dirname, 'fixtures/cad-reader-in-editor-bundle.ts')
 // Linking a DXF reads it in the browser, with the reader inside the minified
 // editor bundle. Bundle it the same way in plain Node, outside Jest's
 // transforms, and check it reads a DXF exactly as the source does.
-describe('the CAD reader inside the minified editor bundle', () => {
-  it('reads a DXF the same as the source reader', async () => {
+describe('the minified editor bundle', () => {
+  it('decodes Draco, starts KTX2 and preserves DXF output', async () => {
     try {
       await run(process.execPath, ['--import', 'tsx', FIXTURE], { cwd: ROOT })
     } catch (err) {

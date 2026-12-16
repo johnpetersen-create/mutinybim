@@ -479,10 +479,10 @@ Configure pipe system design (fuel gas, water flow test, DHWR, storm, drainage),
 
 1. Route piping with `routes.along` / `routes.branch` / `routes.connectInto` and set system design via `plumbing.setSystemDesign` (fuel gas 2 psi vs 7 in. w.c., domestic water `flowTest`, `dhwr`, `rainfallInPerHr`).
 2. Place inline regulators, shutoffs, drip legs, check/balancing valves, backwater valves (`backwater_valve`), or backflow devices (`rpz`/`dcva`/`pvb`) with `plumbing.placeAccessory`, and run `plumbing.proposeCleanouts(ctx, { system, apply: true })` on horizontal drains.
-3. Size the system with `plumbing.sizeSystem(ctx, { system, apply: true })`, name vertical stacks with `plumbing.manageStack`, set project pipe insulation with `plumbing.setInsulationSchedule`, and inspect `plumbing.gasReport`, `plumbing.waterReport`, and `plumbing.outfallReport`.
+3. Size the system with `plumbing.sizeSystem(ctx, { system, apply: true })`, name vertical stacks with `plumbing.manageStack` (move one with `plumbing.moveStack`), set project pipe insulation with `plumbing.setInsulationSchedule`, and inspect `plumbing.gasReport`, `plumbing.waterReport`, and `plumbing.outfallReport`.
 4. Route gas-fired water heater/boiler exhaust and combustion air intake with `plumbing.connectCombustionVent`.
 
-Uses: `plumbing.setSystemDesign`, `plumbing.sizeSystem`, `plumbing.placeAccessory`, `plumbing.proposeCleanouts`, `plumbing.manageStack`, `plumbing.setInsulationSchedule`, `plumbing.gasReport`, `plumbing.waterReport`, `plumbing.outfallReport`, `plumbing.connectCombustionVent`
+Uses: `plumbing.setSystemDesign`, `plumbing.sizeSystem`, `plumbing.placeAccessory`, `plumbing.proposeCleanouts`, `plumbing.manageStack`, `plumbing.moveStack`, `plumbing.setInsulationSchedule`, `plumbing.gasReport`, `plumbing.waterReport`, `plumbing.outfallReport`, `plumbing.connectCombustionVent`
 
 ## Mechanical HVAC kit
 
@@ -547,6 +547,7 @@ Inspect prior design decisions and blast radius before editing, attach client-sa
 4. An edit to a shared part type (`set_parameters` with `scope: "type"`, or saving a changed type) counts as an edit to every placed part of that type: a decision on any of them blocks it under `strictProvenance` until superseded in the same script.
 5. If `bim_run_script` stops with `blocking_decisions`, surface the locked decision's `publicNote` and confirm with the engineer before calling `ctx.decisions.supersede({ determinationId, value, reasoning, publicNote, decidedBy })` in the same script as the edit.
 6. When a preview reports `detail_impacts`, review the flagged detail views (`linkedElementIds`), update their callouts/linework if needed, and advance `lastReviewedRevision` via `set_view_properties`.
+7. A preview lists the earlier decisions the change reaches by count and id: `governance.decisions` has `not_superseded_ids` (review or supersede these; the first ten also by title in `not_superseded_titles`), `superseded_ids` and `subject_ids`. When `may_be_truncated` is true, counts cover only the `returned` records and the total is unknown. Before applying, pass a few listed decision ids in `reads.ids` and inspect each with `ctx.model.get(id)`.
 
 Uses: `ctx.decisions.why`, `ctx.decisions.dependsOn`, `ctx.decisions.storybook`, `ctx.decisions.record`, `ctx.decisions.supersede`, `ctx.note`, `documents.linkedDetails`
 

@@ -32,6 +32,11 @@ export interface EditorFileChrome {
  * replaced by plain words, never an error.
  */
 export interface EditorShellHost {
+  /** Trusted base URLs (with trailing slash) for GLB decoder scripts. Omit to use the viewer defaults. */
+  readonly visualAssetDecoderConfig?: {
+    readonly dracoDecoderPath?: string;
+    readonly ktx2TranscoderPath?: string;
+  };
   /**
    * Each sheet of an issued set with the page its QR code opens and its own
    * PDF. Absent: the editor says in one line that this app keeps no

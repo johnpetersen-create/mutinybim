@@ -28,6 +28,8 @@
     "type-check": "tsc -p ../tsconfig.bim.json"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@napi-rs/keyring": "2.1.2",
     "fflate": "0.8.3"
   },
   "peerDependencies": {

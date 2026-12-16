@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { canonicalJson, areaOf, type ModelState, type Vec2 } from "../src";
+import { canonicalJson, areaOf, measuredValue, type ModelState, type Vec2 } from "../src";
 import { twoLevels } from "./a13a-fixtures";
 
 const rectangle = (x: number, y: number, width: number, height = width): Vec2[] => [
@@ -45,6 +45,22 @@ const invalid: Array<[string, Vec2[], Vec2[][], RegExp]> = [
 ];
 
 describe("area placements keep holes inside and separate", () => {
+  it("subtracts a sleeve from the slab quantity only when the sleeve is inside", () => {
+    const m = twoLevels("slab-sleeve");
+    const slab = rectangle(0, 0, 4000, 3000);
+    const netArea = () => measuredValue(m.head.elements, "floor", "qto.area");
+    m.ok(create(slab, []));
+    expect(netArea()).toBe(12);
+
+    const before = canonicalJson(m.head);
+    expect(m.refused(update(slab, [rectangle(5000, 1000, 500)]))).toMatch(/hole 1.*inside/i);
+    expect(canonicalJson(m.head)).toBe(before);
+    expect(netArea()).toBe(12);
+
+    m.ok(update(slab, [rectangle(1000, 1000, 500)]));
+    expect(netArea()).toBe(11.75);
+  });
+
   it.each(invalid)("create refuses %s without changing the model", (_name, outline, holes, message) => {
     const m = twoLevels("synthetic-holes");
     const before = canonicalJson(m.head);

@@ -58,6 +58,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("draco-coffee-table finds the compressed Showcase asset without editing the model", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["draco-coffee-table"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.steps).toBe(0);
+    const table = result.model.elements["showcase:coffee-table-marble@1"];
+    if (table?.kind !== "part_type" || !table.definition.visualAsset) throw new Error("Missing Showcase coffee table mesh");
+    const glb = Buffer.from(table.definition.visualAsset.uri.split(",")[1] ?? "", "base64");
+    const json = JSON.parse(glb.toString("utf8", 20, 20 + glb.readUInt32LE(12)));
+    expect(json.extensionsRequired).toContain("KHR_draco_mesh_compression");
+    expect(result.report).toEqual([{ label: "Coffee table", value: { typeId: table.id, format: "glb", solids: 4 } }]);
+  });
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
@@ -306,7 +319,8 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
   it("door-schedule-handing: flips the saved door and puts its editable add-on field on A-103", async () => {
     const { model, label } = await run("door-schedule-handing");
     const door = ofKind(model, "opening").find((e) => field(e, "mark") === "DEMO-1");
-    expect(door).toMatchObject({ values: { "architecture.door_handing": "RHR", "architecture.glazed_leaf": true } });
+    expect(door).toMatchObject({ values: { "architecture.door_handing": "RHR", "architecture.glazed_leaf": true,
+      "architecture.glazing_dividers": '{"horizontal":[0.4],"vertical":[0.5]}' } });
     expect(ofKind(model, "view").find((e) => field(e, "name") === "Door Schedule")).toMatchObject({ props: { scheduleV2: {
       columns: expect.arrayContaining([expect.objectContaining({ id: "handing", path: "architecture.door_handing" }),
         expect.objectContaining({ id: "leaf", path: "architecture.glazed_leaf" })]),

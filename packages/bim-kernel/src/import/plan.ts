@@ -14,7 +14,7 @@ import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
 import { closeLinks } from "./links";
 import { hostFinder } from "./host-from-shape";
-import { importElementId, importedAngledWalls, importedPartPortId, importedUnnamedValues } from "./rules";
+import { importElementId, importedAngledWalls, importedPartPortId, importedUnclassedBoxes, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
@@ -42,6 +42,8 @@ export interface PlanImportOptions {
   readonly sourceKey: string;
   /** Exact source-group GlobalIds whose stated system slope criteria were independently reviewed for this import. */
   readonly reviewedPipeSlopeGroups?: readonly string[];
+  /** Part disciplines that the destination peers cannot store, with the reason to report. */
+  readonly blockedPartDisciplines?: ReadonlyMap<string, string>;
   /** Override the classes (tests); default: the model's set's registry. */
   readonly registry?: Registry;
   /** Override the rules (tests); default: the model's set's `kernel.ifc_import_rule` rows. */
@@ -394,7 +396,20 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       linkedEvidence(product, answer.reason);
     }
   }
-  chosen.sort((a, b) => (a.choice.rule.order ?? 10) - (b.choice.rule.order ?? 10));
+  // A product's parts (a roof's slabs) go after it, so they can come in with it.
+  const wholeOrder = new Map<string, number>();
+  for (const c of chosen) for (const part of c.product.parts ?? []) wholeOrder.set(part, c.choice.rule.order ?? 10);
+  const orderOf = (c: (typeof chosen)[number]): readonly [number, number] => {
+    const whole = wholeOrder.get(c.product.sourceId);
+    return whole === undefined ? [c.choice.rule.order ?? 10, 0] : [Math.max(c.choice.rule.order ?? 10, whole), 1];
+  };
+  chosen.sort((a, b) => {
+    const [ao, ap] = orderOf(a);
+    const [bo, bp] = orderOf(b);
+    return ao - bo || ap - bp;
+  });
+  // The file's products by id, read once when a rule first names one.
+  let productOf: Map<string, ImportProduct> | null = null;
   // Doors and windows the file doesn't link to a wall are put in the one wall they sit inside; counted for the report.
   const hostOf = hostFinder(chosen.flatMap((c) => (c.choice.rule.forKinds?.includes("wall") ? [c.product] : [])), levelFor, convertedRecord);
   const hostedByShape = new Set<string>();
@@ -420,8 +435,27 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     return found;
   };
 
+  // Parts a product came in with (a roof's slabs), by the part's id: the product's id.
+  const cameWith = new Map<string, string>();
   for (const { product, choice } of chosen) {
     const { cls } = choice;
+    const whole = cameWith.get(product.sourceId);
+    if (whole !== undefined) {
+      // Its record is the one its whole made for it, or else the whole's: it isn't converted a second time.
+      const ownId = importElementId(opts.sourceKey, product.sourceId);
+      const id = byId.has(ownId) ? ownId : converted.get(whole);
+      if (id) converted.set(product.sourceId, id);
+      if (id && convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: id, classLabel: evidenceText(cls.label, 120) });
+      line(cls.id, cls.id, cls.label).converted += 1;
+      continue;
+    }
+    // A part rule can reserve a shared type. Refuse before that happens if no instance could land.
+    const blocked = choice.rule.id === "kernel.part" && opts.blockedPartDisciplines?.get(cls.discipline);
+    if (blocked) {
+      stay(cls.id, cls.id, cls.label, blocked);
+      linkedEvidence(product, blocked);
+      continue;
+    }
     const ctx: ImportRuleContext = {
       cls,
       fields: choice.fields,
@@ -431,6 +465,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       levelForStorey: (id) => storeyLevel.get(id) ?? null,
       partition: (level) => ({ level: level.name, zone: "Z1", discipline: cls.discipline }),
       converted: convertedRecord,
+      product: (sourceId) => (productOf ??= new Map(source.products.map((p) => [p.sourceId, p]))).get(sourceId) ?? null,
       joinedTo,
       sameType,
       group: (sourceId) => groups.get(sourceId) ?? null,
@@ -461,6 +496,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       linkedEvidence(product, result.reason);
       continue;
     }
+    for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
     const made = namedClass(result.records, cls.id, product, registry, planned);
     for (const r of made.records) push(r);
     const own = made.records[made.records.length - 1];
@@ -499,7 +535,6 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
 
   // Groups, after every product: each asks for its class and that class's rule as a product does.
   const whyLeft = new Map<string, string>();
-  let productOf: Map<string, ImportProduct> | null = null;
   for (const group of source.groups) {
     // A product's rule already made a record from it (a run's system).
     if (sourced.has(group.sourceId)) continue;
@@ -567,6 +602,15 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const unnamedNote = unnamedValuesNote(unnamed.values, unnamed.types);
   const valueNotes = unnamedNote ? [unnamedNote] : [];
 
+  // Products no class takes, in as boxes: one note for the whole file, ahead of every other, since the report shows only the first few.
+  const boxes = importedUnclassedBoxes(joinedTo);
+  const boxKinds = [...boxes].sort(([a, m], [b, n]) => n - m || a.localeCompare(b)).map(([kind, n]) => `${n} ${kind}`);
+  const boxCount = [...boxes.values()].reduce((sum, n) => sum + n, 0);
+  const boxKindsShown = boxKinds.length > GROUP_NAMES_SHOWN ? [...boxKinds.slice(0, GROUP_NAMES_SHOWN), `${boxKinds.length - GROUP_NAMES_SHOWN} more kinds`] : boxKinds;
+  const boxNotes = boxCount === 0 ? [] : [
+    `${boxCount} ${boxCount === 1 ? "rectangular solid came in as a generic model" : "rectangular solids came in as generic models"}. IFC export keeps the original classes (${list(boxKindsShown)})`,
+  ];
+
   const classes: ImportClassLine[] = [...lines.values()]
     .map((l) => ({ classId: l.classId, label: l.label, converted: l.converted, linked: [...l.linked].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) }))
     .sort((a, b) => b.converted - a.converted || a.label.localeCompare(b.label));
@@ -587,7 +631,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     stayLinked: linkedCount,
     levelsAdded,
     classes,
-    notes: [...groupNotes, ...valueNotes, ...notes],
+    notes: [...boxNotes, ...groupNotes, ...valueNotes, ...notes],
     summary,
     ...(slopeGroupCount > 0 ? {
       pipeSlopeReview: {

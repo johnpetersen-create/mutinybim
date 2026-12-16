@@ -1,4 +1,5 @@
 import { boundsRooms, OPENING_VOID_ROW, polygonAreaAndCentroid, type BimElement, type FieldProvider, type FieldWriter, type Vec2 } from "@permitzip/bim-kernel";
+import { treatmentRow } from "./acoustic-treatment";
 import { ARCHITECTURE_CLASSES } from "./classes";
 import { resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 import { asRailing, railingCompliance, railingSpec } from "./railing";
@@ -72,6 +73,12 @@ function typeNameOf(el: BimElement, elements: Elements): string | null {
 export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
   id: "architecture.building",
   fields: [
+    {
+      path: "treatment_basis", label: "Absorption evidence", classes: ["gen.generic_model"], valueType: "text",
+      writer: locked("Check the report revision, mounting, backing and air gap."), group: "Ratings",
+      deps: { elementKinds: ["part_type", "wall", "mounting_plane"] },
+      read: (el, ctx) => treatmentRow(el, ctx.elements)?.basis ?? null,
+    },
     {
       path: "fire_rating",
       label: "Fire rating",

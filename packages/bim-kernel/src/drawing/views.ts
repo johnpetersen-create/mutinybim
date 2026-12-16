@@ -2060,7 +2060,7 @@ function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shown
   const level = viewModelLevel(model, view.props?.level, view.props?.levelElevationMm);
   if (!level || !categoryLook(view, "rooms").visible || !spaceLabelsShown(view)) return;
   for (const space of spacesOnLevel(model.elements, level.id)) {
-    if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space)) continue;
+    if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space) || hidden(model, view, space)) continue;
     // Spaces print under the view's Rooms category (its show / hide and halftone).
     const look = categoryLook(view, "rooms");
     const shown = shownAs(space);
@@ -4176,7 +4176,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
   // 3. Rooms, spaces, and ceilings.
   if (level && spacesShown) {
     for (const space of spacesOnLevel(model.elements, level.id)) {
-      if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space) || !shownAs(space).visible) continue;
+      if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space) || hidden(model, view, space) || !shownAs(space).visible) continue;
       const anchor = spaceLabelAnchor(model, space);
       if (!anchor) continue;
       // Project each visible baseline separately, including in a rotated view.

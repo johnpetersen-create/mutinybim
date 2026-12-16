@@ -9,7 +9,7 @@
  * top of each other on the sheet, feet typed into a note or printed by a live
  * diagram, and a schedule cell that prints a link's label.
  */
-import { DEFAULT_SETTINGS, asElementId, buildViewScene, commandSchema, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetProof, type ModelState, type ScheduleDefinition, type Tag } from "../src";
+import { DEFAULT_SETTINGS, asElementId, buildViewScene, commandSchema, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetProof, withUpgradePolicy, type ModelState, type ScheduleDefinition, type Tag } from "../src";
 
 import { referenceBuilding } from "./fixtures/electrical-building";
 
@@ -40,6 +40,23 @@ function withDrains(m: ModelState): ModelState {
 const kinds = (m: ModelState, kind: string) => sheetProof(m, "s-1").findings.filter((f) => f.kind === kind);
 
 describe("sheetProof", () => {
+  it("attributes coincident space labels only to the visible space in that view", () => {
+    const outline = [{ x: 0, y: 0 }, { x: 2400, y: 0 }, { x: 2400, y: 2400 }, { x: 0, y: 2400 }];
+    // The two alternatives have the same printed name and anchor. A third label forces a collision.
+    const base = run(sheetWithPlan(), { type: "create_space", spaces: [
+      { spaceId: "office-a", levelId: "L1", number: "", name: "Office", outline },
+      { spaceId: "office-b", levelId: "L1", number: "", name: "Office", outline },
+      { spaceId: "store", levelId: "L1", number: "", name: "Storage", outline },
+    ] });
+    const collisions = (hiddenElementIds: string[]) => kinds(withUpgradePolicy(() => true, () => run(base, {
+      type: "set_view_properties", viewId: "v-plan", props: { hiddenElementIds },
+    })), "collision").map((finding) => [...finding.ids].sort());
+
+    expect(collisions(["office-a"])).toEqual([["office-b", "store"]]);
+    expect(collisions(["office-b"])).toEqual([["office-a", "store"]]);
+    expect(collisions(["office-a", "office-b"])).toEqual([]);
+  });
+
   it("estimates a text box from its anchor and cap height", () => {
     const box = estimatedTextBox({ text: "WC-1", at: { x: 100, y: 50 }, size: 2.5, anchor: "middle" });
     expect(box[0]!.y).toBeCloseTo(47.5);

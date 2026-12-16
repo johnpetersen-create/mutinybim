@@ -1,5 +1,6 @@
 import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
+import type { PartExportClass } from "../parts";
 import type { VerticalJustification } from "../placement/geometric";
 import type { PipeDesign } from "../routing/pipe/design";
 
@@ -66,6 +67,9 @@ export const TOP_CUTS = "cut along its top";
  */
 export const OUTLINE_WITH_HOLES = "an outline with holes";
 
+/** The option an import choice carries when its product came to its class because no class is homed on it (`ObjectClassIfc.takesUnclassed`). */
+export const UNCLASSED_OPTION = "unclassed";
+
 /** What the reader understood of a product's shape. */
 export interface ImportGeometry {
   readonly extrusions: readonly ImportExtrusion[];
@@ -73,6 +77,11 @@ export interface ImportGeometry {
   readonly bounds: { readonly min: ImportPoint; readonly max: ImportPoint } | null;
   /** Why the shape couldn't be read exactly ("a curved surface", "a boolean cut"), when it couldn't. */
   readonly unread: string | null;
+  /**
+   * The reader traced the whole uncut product to one exact extrusion or a single mesh of simple
+   * faces (world coordinates, ordered outwards). The kernel still has to match it to the saved box.
+   */
+  readonly boxEvidence?: "extrusion" | { readonly faces: readonly (readonly ImportPoint[])[] };
 }
 
 /**
@@ -178,6 +187,14 @@ export interface ImportProduct {
    * of them takes the product when no class names its own entity. Absent: none.
    */
   readonly generalEntities?: readonly string[];
+  /**
+   * The reader says its entity is a physical element (an `IfcElement` of the building, not a space, grid, port,
+   * opening or annotation). With no class homed on its entity, such a product comes in through the class that takes
+   * the unclassed (`ObjectClassIfc.takesUnclassed`), when its solid matches a box. Absent: not known to be one.
+   */
+  readonly physical?: boolean;
+  /** Present only when a generic part can be written back under its original entity and classifications. */
+  readonly partExportClass?: PartExportClass;
   readonly predefinedType: string | null;
   readonly objectType: string | null;
   readonly name: string | null;
@@ -247,6 +264,11 @@ export interface ImportProduct {
     readonly spec?: string;
   };
   readonly ports: readonly ImportPort[];
+  /**
+   * The products the file makes it of (`IfcRelAggregates`), by `sourceId`, in the file's order: a roof's slabs.
+   * Set only on a roof that has no shape of its own. Absent: none.
+   */
+  readonly parts?: readonly string[];
   /**
    * A fitting's make as the file names it (the library family's id) and the values of its settings, each with the
    * setting it is of (`parameter.name` is the family's key, `parameter.unit` the unit it stores a number in). Absent:
@@ -440,7 +462,12 @@ export interface IfcImportPlan {
 
 /** What a rule writes for one product. */
 export type ImportRuleResult =
-  | { readonly ok: true; readonly records: readonly BimElement[] }
+  | {
+      readonly ok: true;
+      readonly records: readonly BimElement[];
+      /** Its parts (`ImportProduct.parts`) these records are made of: they come in with it, not on their own. */
+      readonly madeOf?: readonly string[];
+    }
   | { readonly ok: false; readonly reason: string };
 
 /** A 2D outline helper's answer. */

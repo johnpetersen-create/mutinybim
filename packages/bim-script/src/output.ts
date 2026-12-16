@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_EDIT_BATCH_STEPS, SHEET_SETS_NOT_BUILT, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, partTypeDefinitionSchema, type EditBatchCommand, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { MAX_EDIT_BATCH_STEPS, SHEET_SETS_NOT_BUILT, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 
 /**
@@ -210,10 +210,8 @@ const exportRequestSchema = z
   .strict();
 const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).optional();
 
-const decisionImpactSchema = z
+const impactFields = z
   .object({
-    id: z.string().min(1).max(200),
-    kind: z.enum(["determination", "rule", "requirement_state"]),
     subjectId: z.string().min(1).max(200),
     key: z.string().min(1).max(200),
     title: z.string().min(1).max(160),
@@ -223,6 +221,16 @@ const decisionImpactSchema = z
     supersededBy: z.string().min(1).max(200).optional(),
   })
   .strict();
+
+// A local rule key fits the 200-character limit but its stored id adds "rule:".
+// Only that exact derived id can exceed the normal decision id limit.
+const decisionId = z.string().min(1).max(200);
+const decisionImpactSchema = z.discriminatedUnion("kind", [
+  impactFields.extend({ kind: z.enum(["determination", "requirement_state"]), id: decisionId }),
+  impactFields.extend({ kind: z.literal("rule"), id: z.string().min(1).max(200 + localRuleElementId("").length) }),
+]).refine((d) => d.id.length <= 200 || d.id === localRuleElementId(d.key), {
+  path: ["id"], message: "A rule id longer than 200 characters must be the stored id of its rule key.",
+});
 
 const detailImpactSchema = z
   .object({

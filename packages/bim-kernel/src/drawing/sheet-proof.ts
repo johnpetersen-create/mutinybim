@@ -31,6 +31,7 @@
  */
 import { drawTag, tagHasLeader } from "../annotation/annotations";
 import { boxToPaper, type TextBlock } from "../annotation/text-note";
+import { elementLook } from "../categories/element";
 import { documentIndex } from "../commands/views";
 import { resolveViewElement } from "../documents";
 import { unitSystemOf } from "../display-units";
@@ -448,6 +449,7 @@ function attribute(
     const level = viewModelLevel(model, view.props?.level, view.props?.levelElevationMm);
     if (level) {
       for (const space of spacesOnLevel(model.elements, level.id)) {
+        if (!elementLook(model, view, space).visible) continue;
         const mid = spaceLabelAnchor(model, space);
         if (!mid) continue;
         const lines = spaceLabelLines(model, space, mid, frame.scale).map((l) => ({ up: l.text.trim().toUpperCase(), at: toPaper(l.at) }));

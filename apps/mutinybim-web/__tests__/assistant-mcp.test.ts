@@ -78,10 +78,10 @@ function pkce(): { verifier: string; challenge: string } {
 }
 
 /** The whole sign-in an assistant does: register, the person allows, the code for tokens. */
-async function signInAssistant(cookie: string, resource = `${base}/mcp`): Promise<{ clientId: string; access: string; refresh: string; consentHtml: string }> {
+async function signInAssistant(cookie: string, resource = `${base}/mcp`, scope = "models"): Promise<{ clientId: string; access: string; refresh: string; consentHtml: string }> {
   const registered = (await (await register()).json()) as { client_id: string };
   const { verifier, challenge } = pkce();
-  const params = new URLSearchParams({ response_type: "code", client_id: registered.client_id, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: "S256", state: "s-1", scope: "models", resource });
+  const params = new URLSearchParams({ response_type: "code", client_id: registered.client_id, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: "S256", state: "s-1", scope, resource });
   const consent = await fetch(`${base}/oauth/authorize?${params}`, { headers: { cookie } });
   expect(consent.status).toBe(200);
   const consentHtml = await consent.text();
@@ -303,15 +303,20 @@ test("every change asks first: the assistant's own box, or the approvals page; a
   expect(await levels()).toBe(2);
   await hasty.close();
 
+  // A declined edit still has a history link. Only a waiting edit has an approval form.
+  const waitingEdit = async () => (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/ action="\/approvals\/([0-9a-f-]{36})"/)?.[1];
+  expect(await waitingEdit()).toBeUndefined();
+
   // No approval box: the change waits on the approvals page; approving it there lands it.
   const plain = await connect(access, `/packs/${EDIT_FAMILY}/mcp`);
   const call = plain.callTool({ name: "bim_create_level", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Level 3", elevation_ft: 24 } });
   let approvalId: string | undefined;
   for (let i = 0; i < 40 && !approvalId; i += 1) {
     await new Promise((r) => setTimeout(r, 50));
-    approvalId = (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/\/approvals\/([0-9a-f-]{36})"/)?.[1];
+    approvalId = await waitingEdit();
   }
   expect(approvalId).toBeTruthy();
+  expect(approvalId).not.toBe(hastyId);
   const answered = await post(`/approvals/${approvalId}`, { decision: "approve" }, cookie);
   expect(answered.status).toBe(200);
   expect(textOf(await call)).toContain('"saved"');
@@ -840,6 +845,23 @@ test("when a metadata address answers 403, pinned Claude and Claude Code still c
   expect(await liveConsent.text()).toContain("Let “Claude Live” use your models?");
 }, 30_000);
 
+test("the built-in CLI accepts only CLI scopes and its loopback callback", async () => {
+  const db = openDb(":memory:");
+  try {
+    const params = new URLSearchParams({ client_id: "mutiny-cli", response_type: "code", code_challenge: pkce().challenge,
+      code_challenge_method: "S256", redirect_uri: "http://127.0.0.1:43210/callback", scope: "cli:read" });
+    const check = () => checkAuthorize(params, { origin: "https://example.test", families: [], db });
+    expect((await check()).ok).toBe(true);
+    params.set("scope", "models");
+    expect(await check()).toMatchObject({ ok: false, redirect: expect.stringContaining("invalid_scope") });
+    params.set("scope", "cli:read");
+    params.set("redirect_uri", "https://example.test/callback");
+    expect(await check()).toMatchObject({ ok: false, show: expect.any(String) });
+  } finally {
+    await db.close();
+  }
+});
+
 test("stale cached metadata survives a failed refresh, and loopback redirect matching follows RFC 8252 + localhost", async () => {
   expect(redirectUriMatches("http://127.0.0.1/callback", "http://127.0.0.1:43210/callback")).toBe(true);
   expect(redirectUriMatches("http://[::1]/callback", "http://[::1]:43210/callback")).toBe(true);
@@ -886,5 +908,30 @@ test("stale cached metadata survives a failed refresh, and loopback redirect mat
     if (onError.ok) expect(onError.request.client.client_name).toBe("Cached Assistant");
   } finally {
     await db.close();
+  }
+});
+
+test("CLI grant restricts even an owner to one read-only model and revokes immediately", async () => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const id = await makeModel(cookie, "Allowed");
+  const other = await makeModel(cookie, "Private");
+  const scope = `cli:read:${id}`;
+  const { access, consentHtml } = await signInAssistant(cookie, undefined, scope);
+  expect(consentHtml).toContain("It can’t make changes.");
+  const account = () => fetch(`${base}/cli/account`, { headers: { authorization: `Bearer ${access}` } });
+  expect((await fetch(`${base}/cli/snapshot?model=${other}`, { headers: { authorization: `Bearer ${access}` } })).status).toBe(403);
+  expect(await (await account()).json()).toMatchObject({ scope, models: [{ id }] });
+  const client = await connect(access, `/packs/${EDIT_FAMILY}/mcp`);
+  try {
+    const summary = (model_id: string) => client.callTool({ name: "bim_model_summary", arguments: { model_id } });
+    expect((await summary(id)).isError).toBeFalsy();
+    expect((await summary(other)).isError).toBe(true);
+    expect((await summary("list")).isError).toBe(true);
+    const edit = await client.callTool({ name: "bim_create_level", arguments: { project_id: HOSTED_PROJECT_ID, model_id: id, name: "Denied", elevation_ft: 12 } });
+    expect(textOf(edit)).toContain("Outside the access");
+    await fetch(`${base}/oauth/revoke`, { method: "POST", body: new URLSearchParams({ token: access }) });
+    expect((await account()).status).toBe(401);
+  } finally {
+    await client.close();
   }
 });

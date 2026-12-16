@@ -84,6 +84,19 @@ describe("plans drawn for a discipline", () => {
     expect(texts(m, "v-all")).not.toContain("101");
   });
 
+  it("hides an individual space label and its pick target in just that view", () => {
+    const m = ok(office(), { type: "set_view_properties", viewId: "v-all", props: { hiddenElementIds: ["s-101"] } });
+    for (const id of ["v-all", "v-p"]) {
+      const view = m.elements[id];
+      if (view?.kind !== "view") throw new Error("no plan");
+      const { frame } = buildViewScene(m, id);
+      const labels = texts(m, id);
+      expect(labels.includes("TOILET ROOM")).toBe(id === "v-p");
+      expect(labels.includes("101")).toBe(id === "v-p");
+      expect(planAutoPartMarks(m, view, frame).some((mark) => mark.partId === "s-101")).toBe(id === "v-p");
+    }
+  });
+
   it("moves a label off a reentrant corner and picks both printed lines when only space labels are on", () => {
     // This L has its vertex average exactly on the notch at (3000, 3000).
     let m: ModelState = { modelId: "corner", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };

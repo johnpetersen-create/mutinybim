@@ -171,7 +171,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 
 | What it contributes | Items |
 | --- | --- |
-| Add-on library rows | 4 |
+| Add-on library rows | 5 |
 | Assembly rating kinds | 2 |
 | Bodies by class | 3 |
 | Element classes | 10 |

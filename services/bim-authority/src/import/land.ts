@@ -1,7 +1,9 @@
 import {
   IMPORT_CHUNK_SIZE,
   IMPORT_RETRIES,
+  canStoreDiscipline,
   checkImportFields,
+  disciplineLabel,
   elementValues,
   importChunks,
   importRefusals,
@@ -72,15 +74,39 @@ export class ImportRefusal extends Error {
 }
 
 export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLandInput): Promise<ImportLandResult> {
-  const plan: IfcImportPlan = planIfcImport(input.source, {
+  const options = {
     model: input.main, referenceId: input.referenceId, sourceKey: input.sourceKey,
     ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}),
-  });
+  };
+  let plan = planIfcImport(input.source, options);
   if (plan.records.length === 0 || plan.report.converted === 0) return { status: "nothing", report: withObjectEvidence(plan, plan.report, [], false) };
   if (input.isCancelled?.()) return { status: "cancelled", report: plan.report, landed: 0 };
 
   const branch = await deps.createBranch({ name: input.branchName, baseRevision: input.main.revision, createdBy: input.actor.id });
   const sequencer = await deps.openBranch(branch.modelId);
+  // The new branch has its own peers. Only replan if their storage gate would reject parts,
+  // before a chunk can commit a shared type on its own and leave the report claiming success.
+  const reads = sequencer.upgradePolicy?.();
+  if (reads) {
+    const checked = new Set<string>();
+    const blockedPartDisciplines = new Map<string, string>();
+    for (const record of plan.records) {
+      if (record.kind !== "part") continue;
+      const id = record.partition?.discipline;
+      if (!id || checked.has(id)) continue;
+      checked.add(id);
+      if (!canStoreDiscipline(id, reads)) {
+        blockedPartDisciplines.set(id, `the server cannot save parts under ${disciplineLabel(id)} yet. Try again once the server is updated`);
+      }
+    }
+    if (blockedPartDisciplines.size) {
+      plan = planIfcImport(input.source, { ...options, blockedPartDisciplines });
+      if (plan.report.converted === 0 || plan.records.length === 0) {
+        await closeQuietly(deps, branch.modelId);
+        return { status: "nothing", report: withObjectEvidence(plan, plan.report, [], false) };
+      }
+    }
+  }
   const session = `import-${globalThis.crypto.randomUUID()}`;
   const chunks = importChunks(plan.records, input.chunkSize ?? IMPORT_CHUNK_SIZE);
   const dropped: ImportSetAside[] = [];

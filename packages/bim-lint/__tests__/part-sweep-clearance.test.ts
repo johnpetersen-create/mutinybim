@@ -206,7 +206,8 @@ const editClearances = (m: Model, engine: LintEngine, apply: () => string[]) => 
   const before = m.head;
   const changedIds = apply();
   expect(changedIds).not.toContain("b");
-  const block = lintEdit(engine, { before, after: m.head, changedIds, options: { config: config() } });
+  // Geometry test: decouple from the 50 ms production lint deadline.
+  const block = lintEdit(engine, { before, after: m.head, changedIds, options: { config: config() }, budgetMs: Number.POSITIVE_INFINITY });
   expect(block.status).toBe("ok");
   return { ...block, new: block.new.filter((f) => f.rule === "clearance-intrusion"), resolved: block.resolved.filter((id) => id.startsWith("clearance-intrusion:")) };
 };
@@ -299,6 +300,21 @@ it("resolves the exact remote travel finding when an existing obstacle moves awa
   const cold = new LintEngine();
   cold.build(m.head);
   expect(fullClearances(cold)).toEqual([]);
+});
+
+it("returns deferred and advances the engine when a swept-clearance edit exceeds its budget", () => {
+  const m = placed(moving(distantSlide({ param: "q", scale: 4000 })), 0);
+  const engine = new LintEngine();
+  engine.build(m.head);
+  const before = m.head;
+  const changedIds = distantProbe(m, 4020);
+  const block = lintEdit(engine, { before, after: m.head, changedIds, options: { config: config() }, budgetMs: -1 });
+  expect(block.status).toBe("deferred");
+  expect(block.reason).toMatch(/budget/i);
+  expect(block.new).toEqual([]);
+  expect(block.resolved).toEqual([]);
+  expect(engine.revision).toBe(m.head.revision);
+  expect(fullClearances(engine)).toHaveLength(1);
 });
 
 it("keeps the existing authored static-clearance finding in the edit delta", () => {

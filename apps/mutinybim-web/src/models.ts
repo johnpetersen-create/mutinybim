@@ -359,7 +359,7 @@ export class ModelStore {
   }
 
   /** Existing project grants reach the root; the shared lineage rules decide each copy. */
-  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly name: string } | null> {
+  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string } | null> {
     const opened = await this.served(baseModelId);
     const chain = await opened.host.chainOf(modelId);
     const here = chain?.[0];
@@ -369,7 +369,7 @@ export class ModelStore {
     });
     const rights = rightsOf(chain);
     const mine = rightsOn(rights, here.lineage.id);
-    return mine.has("read") ? { lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), name: here.lineage.name } : null;
+    return mine.has("read") ? { lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), role: here.lineage.role, name: here.lineage.name } : null;
   }
 
   /** Copy access settings are visible only to each private working copy's creator. */

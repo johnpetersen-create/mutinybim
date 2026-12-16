@@ -144,6 +144,7 @@ export interface CompactClashFinding {
 }
 
 export interface ClashReport {
+  readonly warning?: string;
   readonly scope: ClashScope;
   readonly detail: ClashDetailLevel;
   readonly total: number;
@@ -295,6 +296,9 @@ export function compactClashFinding(f: Finding): CompactClashFinding {
   };
 }
 
+const PARTIAL_CLASH_WARNING = "Clashes with omitted elements can be missed. To check the whole model, use reads: { all: true } without a level or zone filter.";
+const warnedContexts = new WeakSet<ScriptContext>();
+
 /** Formats clash findings into a summary, compact, or full report for scripts and `bim_run_script`. */
 export function evaluateClashReport(
   model: ModelState,
@@ -317,31 +321,23 @@ export function evaluateClashReport(
     bySeverity[f.severity] += 1;
     byRule[f.rule] = (byRule[f.rule] ?? 0) + 1;
   }
-  if (detail === "summary") {
-    return {
-      scope,
-      detail,
-      total: all.length,
-      shown: 0,
-      include_linked: effectiveIncludeLinked,
-      linked_models: linkedModels,
-      by_severity: bySeverity,
-      by_rule: byRule,
-    };
-  }
+  // The host checks its own model, independently of the script's reads. A
+  // level filter (optionally narrowed to a zone) still limits an "all" report.
+  const warning = slice && !slice.complete
+    ? PARTIAL_CLASH_WARNING
+    : scope === "all" && options.level
+      ? "This report is limited to a level or zone. Remove the level and zone filters to check the whole model."
+      : undefined;
+  const report = {
+    scope, detail, total: all.length,
+    include_linked: effectiveIncludeLinked, linked_models: linkedModels,
+    by_severity: bySeverity, by_rule: byRule,
+    ...(warning ? { warning } : {}),
+  };
+  if (detail === "summary") return { ...report, shown: 0 };
   const sliced = all.slice(0, maxFindings);
   const findings = detail === "full" ? sliced : sliced.map(compactClashFinding);
-  return {
-    scope,
-    detail,
-    total: all.length,
-    shown: findings.length,
-    include_linked: effectiveIncludeLinked,
-    linked_models: linkedModels,
-    by_severity: bySeverity,
-    by_rule: byRule,
-    findings,
-  };
+  return { ...report, shown: findings.length, findings };
 }
 
 function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLevel }): RawClashReportOptions {
@@ -571,7 +567,12 @@ export const checks = {
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);
     return onWorkingWithTouched(ctx, "checks.clashes", (model, touchedIds) => {
-      const all = evaluateClashes(model, raw, touchedIds, sliceOf(ctx));
+      const slice = sliceOf(ctx);
+      const all = evaluateClashes(model, raw, touchedIds, slice);
+      if (slice && !slice.complete && !warnedContexts.has(ctx)) {
+        ctx.report("Clash check scope", PARTIAL_CLASH_WARNING);
+        warnedContexts.add(ctx);
+      }
       return spec.maxFindings !== undefined ? all.slice(0, Math.max(1, Math.min(100, Math.round(spec.maxFindings)))) : all;
     });
   },

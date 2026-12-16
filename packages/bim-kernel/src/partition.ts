@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { Changeset } from "./changeset";
-import { disciplineCovers, disciplineLabel, disciplineWriteProblem } from "./disciplines/registry";
+import { disciplineCovers, disciplineLabel, disciplineWriteFeature, disciplineWriteProblem } from "./disciplines/registry";
+import { DISCIPLINES_REGISTRY_FEATURE } from "./disciplines/types";
+import type { UpgradePolicy } from "./schema-version/registry";
 import { isRegistryIdShape } from "./ids";
 import { connectionEndSlots, elementEntries, elementOrder, recordSlots } from "./store";
 import { DEFAULT_PARTITION, type BimElement, type Connection, type Discipline, type KnownDiscipline, type ModelState, type Partition } from "./types";
@@ -48,6 +50,12 @@ export function disciplineWords(value: string, known?: Readonly<Record<KnownDisc
 
 /** The protocol feature for partitions stored with a class discipline beyond the six. */
 export const PARTITION_DISCIPLINES_FEATURE = "partition:class_disciplines";
+
+/** A peer must read both generations of discipline ids before the registry can be used. */
+export function canStoreDiscipline(id: string, reads: UpgradePolicy): boolean {
+  const feature = disciplineWriteFeature(id);
+  return feature === null || (reads(PARTITION_DISCIPLINES_FEATURE) && (feature === PARTITION_DISCIPLINES_FEATURE || reads(DISCIPLINES_REGISTRY_FEATURE)));
+}
 
 /** Class disciplines a partition may store beside the six (registry/types.ts `CLASS_DISCIPLINES`). */
 const EXTRA_STORED: ReadonlySet<string> = new Set(["civil", "general_contracting", "documentation", "general"]);

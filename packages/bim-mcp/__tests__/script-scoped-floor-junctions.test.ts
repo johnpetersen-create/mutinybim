@@ -161,6 +161,42 @@ it("reads the off-area slab for host preview clashes while sending no records to
   } finally { await env.close(); }
 });
 
+it("checks the off-area slab in a read-only host report and warns only for the filtered report (#870)", async () => {
+  const env = await open();
+  try {
+    const clashes = { scope: "all", types: ["junctions"], detail: "full" };
+    const scoped = await env.call("bim_run_script", { clashes });
+    expect(scoped).toMatchObject({
+      status: "reported", nothing_changed: true,
+      clashes: { ...expected, warning: expect.stringContaining("limited to a level or zone") },
+    });
+    const whole = await env.call("bim_run_script", { level: undefined, clashes });
+    expect(whole.clashes).toMatchObject(expected);
+    expect(whole.clashes).not.toHaveProperty("warning");
+  } finally { await env.close(); }
+});
+
+it("checks host preview coverage independently of empty script reads (#870)", async () => {
+  const env = await open("level");
+  try {
+    const clashes = { scope: "all", types: ["junctions"], detail: "summary" };
+    const warning = expect.stringContaining("level or zone");
+    // An explicit clash filter can narrow the report even when the host loaded every level.
+    for (const options of [{ clashes }, { clashes, zone: "Z1" }, { level: undefined, clashes: { ...clashes, level: LEVEL } }]) {
+      expect(await env.call("bim_run_script", options)).toMatchObject({
+        status: "previewed", clashes: { scope: "all", detail: "summary", warning },
+      });
+    }
+    // A zone only restricts the session when a level is named.
+    for (const zone of [undefined, "Z1"]) {
+      const whole = await env.call("bim_run_script", { level: undefined, zone, clashes });
+      expect(whole).toMatchObject({ status: "previewed", clashes: { scope: "all", total: 1 } });
+      expect(whole.clashes).not.toHaveProperty("warning");
+    }
+    expect(env.run.mock.calls[0]![0].slice.elements).toEqual({});
+  } finally { await env.close(); }
+});
+
 it("reads the off-area slab on the branch the preview names when the thread is on another branch", async () => {
   const fixture = baseFixture(false);
   const models = startInMemoryModelServer({ branches: true });

@@ -26,6 +26,9 @@ import {
   type ViewElement,
   type ViewOnPaper,
 } from '@permitzip/bim-kernel'
+import { TYPES } from '../../bim-kernel/__tests__/fixtures/electrical-building'
+import { EditorHostProvider } from '../src/host'
+import { createLocalEditorHost } from '../src/host/local'
 import type { BuildingModelRibbonContext } from '../src/editor/building-model-ribbon'
 import { modifyGroups } from '../src/editor/ribbon/modify-tab'
 import { KEYBOARD_SHORTCUT_REFERENCE, TOOL_SHORTCUTS } from '../src/editor/ribbon/tool-shortcuts'
@@ -383,6 +386,36 @@ describe('OsnapMarker glyphs & ModelDrawingLayer rAF routing hover + 2-click Tri
       expect(container.querySelector('[data-testid="model-osnap-badge"]')?.textContent).toBe(c.badge)
       unmount()
     }
+  })
+
+  it('keeps the hovered part and first-use hint while crossing onto its grip, then clears both off the drawing', async () => {
+    const { model: start, vop } = buildPipePlanModel()
+    const model = run(start, {
+      type: 'place_part', partId: 'panel', typeId: 'distribution', partType: TYPES.panel208, levelId: 'L1',
+      position: { x: 5200, y: 3000 }, mark: 'L1', values: { panel_name: 'LP1' },
+    }, {
+      type: 'place_part', partId: 'outlet', typeId: 'fixture', partType: TYPES.receptacle, levelId: 'L1',
+      position: { x: 2000, y: 2200 }, mark: 'R1', values: { voltage: 120, load_va: 180 },
+    })
+    const host = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
+    const hint = jest.fn()
+    const bridge = makeBridge({ hint, hover: id => id ? 'Click to select it.' : null })
+    const at = modelToPaperPoint(vop, { x: 2000, y: 2200, z: 0 })
+    render(
+      <EditorHostProvider host={host}>
+        <svg><ModelDrawingLayer model={model} view={vop} bridge={bridge} paperOf={() => at} paperMmPerPx={0.5} /></svg>
+      </EditorHostProvider>,
+    )
+    const hit = screen.getByTestId('model-drawing-hit')
+    await act(async () => { fireEvent.pointerMove(hit) })
+    const grip = await screen.findByTestId('connect-grip', {}, { timeout: 5000 })
+    expect(hint).toHaveBeenLastCalledWith('Drag the + to a panel')
+    fireEvent.pointerOut(hit, { relatedTarget: grip })
+    expect(screen.getByTestId('connect-grip')).toBe(grip)
+    expect(hint).toHaveBeenLastCalledWith('Drag the + to a panel')
+    fireEvent.pointerOut(grip, { relatedTarget: document.body })
+    expect(screen.queryByTestId('connect-grip')).toBeNull()
+    expect(hint).toHaveBeenLastCalledWith(null)
   })
 
   it('coalesces rapid routing pointermoves via rAF and deduplicates identical hints', () => {

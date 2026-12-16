@@ -26,6 +26,22 @@ const OWN_FITTING_TEST_PACK = definePack({ id: "tdf", name: "Test duct fittings"
 ]);
 
 describe("i9-reverse-map", () => {
+  it("a generic model subclass must explicitly opt in to receive unrelated products", () => {
+    const pack = definePack({ id: "garden", name: "Garden", version: "1.0.0", kernel: "^1.4.0" }, [
+      contribute(CLASS_POINT, [{
+        id: "garden.planter", label: "Planter", parent: "gen.generic_model", discipline: "architecture",
+        recognize: { elementKinds: ["part"], where: [{ path: "classId", op: "equals", value: "garden.planter" }] },
+      }]),
+    ]);
+    const set = PackSet.create([pack]);
+    withPackSet(set, () => {
+      const map = reverseClassMap(activeClassRegistry(), set.items(IFC_IMPORT_RULE_POINT));
+      const result = map.choose({ entity: "IfcMember", predefinedType: "MULLION", objectType: null, physical: true });
+      expect(result.ok && result.choice.cls.id).toBe("gen.generic_model");
+      expect(result.ok && result.choice.rule.id).toBe("kernel.part");
+    });
+  });
+
   it("maps every built-in class with an IFC home back to itself", () => {
     const registry = builtinRegistry();
     const map = reverseClassMap(registry, KERNEL_IMPORT_RULES);

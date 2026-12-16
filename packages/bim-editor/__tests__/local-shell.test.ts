@@ -18,6 +18,13 @@ describe("the standalone app's frame around the editor", () => {
     expect(createLocalShellHost({ connectAgentHref: null }).connectAgentHref).toBeNull()
   })
 
+  it('forwards custom decoder paths through both standalone helpers', () => {
+    const visualAssetDecoderConfig = { dracoDecoderPath: '/draco/', ktx2TranscoderPath: '/basis/' }
+    const host = createLocalEditorHost({ authorityUrl: 'ws://localhost/sync', visualAssetDecoderConfig })
+    expect(host.shell.visualAssetDecoderConfig).toEqual(visualAssetDecoderConfig)
+    expect(createLocalShellHost().visualAssetDecoderConfig).toBeUndefined()
+  })
+
   it('is the frame the standalone host gives the editor', () => {
     expect(createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' }).shell).toEqual(createLocalShellHost())
   })

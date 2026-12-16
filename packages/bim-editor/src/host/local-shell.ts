@@ -7,6 +7,7 @@ export const MUTINYBIM_REPOSITORY_URL = 'https://github.com/permitzip/mutinybim'
 export const CONNECT_AGENT_DOC_HREF = `${MUTINYBIM_REPOSITORY_URL}/blob/main/docs/CONNECT-AN-AGENT.md`
 
 export interface LocalShellHostOptions {
+  readonly visualAssetDecoderConfig?: EditorShellHost['visualAssetDecoderConfig']
   /** Where "Connect your own AI" points; defaults to the open repository's guide. Null hides the link. */
   readonly connectAgentHref?: string | null
 }
@@ -16,5 +17,8 @@ export interface LocalShellHostOptions {
  * sheets, so the editor shows its plain line where a host would list them.
  */
 export function createLocalShellHost(options: LocalShellHostOptions = {}): EditorShellHost {
-  return { connectAgentHref: options.connectAgentHref === undefined ? CONNECT_AGENT_DOC_HREF : options.connectAgentHref }
+  return {
+    visualAssetDecoderConfig: options.visualAssetDecoderConfig,
+    connectAgentHref: options.connectAgentHref === undefined ? CONNECT_AGENT_DOC_HREF : options.connectAgentHref,
+  }
 }

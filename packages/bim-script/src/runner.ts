@@ -1,4 +1,4 @@
-import { STORYBOOK_CHANGE_NOTE_KEY, decisionImpactsFor, directTouchedIdsOf, executeCommand, linkedDetailImpacts, partsOfChangedTypes, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_DECISION_IMPACT_LIMIT, STORYBOOK_CHANGE_NOTE_KEY, decisionImpactsFor, directTouchedIdsOf, executeCommand, linkedDetailImpacts, partsOfChangedTypes, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import type { ScriptManifest, ScriptValue } from "@permitzip/bim-library";
 import { runScript, type RunScriptInput } from "./context";
 import type { ScriptDefinition } from "./define";
@@ -171,7 +171,8 @@ export function analyzeScriptOutputImpacts(beforeModel: ModelState, output: Scri
   const governed = [...touched, ...partsOfChangedTypes(beforeModel, head, touched).filter((id) => !modifiedOrDeleted.has(id))];
   const decisionImpacts: ScriptDecisionImpact[] =
     touched.length > 0
-      ? decisionImpactsFor(beforeModel, governed).map((d) => {
+      ? // The limit is named here: a preview reads a list this long as possibly cut off (`DEFAULT_DECISION_IMPACT_LIMIT`).
+        decisionImpactsFor(beforeModel, governed, { limit: DEFAULT_DECISION_IMPACT_LIMIT }).map((d) => {
           const supersededBy = supersededInRun.get(d.id);
           return {
             id: d.id,

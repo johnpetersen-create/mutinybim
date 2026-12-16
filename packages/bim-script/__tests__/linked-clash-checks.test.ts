@@ -324,6 +324,18 @@ describe("bim-script linked-IFC clash detection", () => {
     expect(selfReport.total).toBe(0);
   });
 
+  it("keeps linked coverage alongside a level warning at every detail setting (#870)", () => {
+    const model = baseModel();
+    for (const detail of ["summary", "compact", "full"] as const) {
+      const options = { scope: "all", detail } as const;
+      const whole = evaluateClashReport(model, options, [], model, SYNTHETIC_LINKED_SOURCES);
+      expect(whole).toMatchObject({ include_linked: true, linked_models: 1 });
+      expect(whole).not.toHaveProperty("warning");
+      const scoped = evaluateClashReport(model, { ...options, level: "L1" }, [], model, SYNTHETIC_LINKED_SOURCES);
+      expect(scoped).toEqual({ ...whole, warning: expect.stringContaining("limited to a level or zone") });
+    }
+  });
+
   it("documents linked clash options and discovery topics in reference search and kitDeclarations()", () => {
     const hits = searchReference("linked ifc clash", 10);
     const names = hits.map((h) => h.name);

@@ -875,6 +875,14 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const element = els[key];
     // Parts and load points have their own value schemas and exporters.
     if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element && element.values) parameterValues(bag, element.values, undefined, entity);
+    // An explicit host side overrides handing and swing. It has no registered IFC
+    // home of its own, so preserve the divided leaf's face via the native swing field.
+    if (element?.kind === "opening" && element.openingType === "door"
+      && elementTypeValue(els, element, "architecture.glazed_leaf") === true
+      && elementTypeValue(els, element, "architecture.glazing_dividers") !== undefined) {
+      const side = elementTypeValue(els, element, "host.side");
+      if (side === 1 || side === -1) parameterValues(bag, { "architecture.door_swing": side === 1 ? "INWARD" : "OUTWARD" });
+    }
     if (bag.empty) return [];
     const written = writeSets(g, units, bag, (name) => guids.derived(`set:${key}:${name}`));
     for (const w of written) {
@@ -1190,7 +1198,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         bag.set("MutinyBIM_Placement", { kind: "text", name: "State", value: "PLACED" });
       }
       if (type) {
-        const t = writeType(`${type.id}|${cls.entity}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.predefinedType, type.definition.typeName, type.definition.familyName, (() => {
+        const t = writeType(`${type.id}|${cls.entity}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.typePredefinedType ?? cls.predefinedType, type.definition.typeName, type.definition.familyName, (() => {
           const tb = new PropertyBag();
           partValues(tb, type.definition, type.definition.typeValues, "type");
           return tb;

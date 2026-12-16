@@ -129,26 +129,34 @@ function carry(before: Elements, working: Record<string, BimElement>, moved: Rea
     const d = moved?.get(id);
     const now: Ends | undefined = d ? { start: add(was.start, d), end: add(was.end, d) } : reshaped?.get(id);
     if (!now) continue;
+    // First keep a moved end that stopped on a still line's face on that face: the
+    // end's real position is decided here, and only then can a corner be carried.
     for (const m of meetings.atEnds) {
-      if (ids.has(m.otherId)) continue;
+      if (ids.has(m.otherId) || m.otherEnd !== null || !d) continue;
       const p0 = m.end === "start" ? was.start : was.end;
-      const dEnd = d ?? sub(m.end === "start" ? now.start : now.end, p0);
-      // Reshaping: an end that stayed put carries nothing.
-      if (!d && dEnd.x === 0 && dEnd.y === 0) continue;
-      if (m.otherEnd !== null) {
-        // A corner: the other's end goes where this end went.
-        if (writable(m.otherId)) setEnd(m.otherId, m.otherEnd, add(p0, dEnd));
-        continue;
-      }
-      // A dragged end goes where it was dragged, even off a face it stopped on.
-      if (!d) continue;
-      // This end stopped on a still line's face: keep it there, along this line.
       const host = lineIn(before, m.otherId);
       if (!host || !writable(id)) continue;
       const face = shifted(host, sideOffset(host, p0));
       const mine = current(id) ?? now;
       const q = meet(mine.start, dirOf(mine), face.start, dirOf(face));
-      if (q && within(host, q, 0)) setEnd(id, m.end, q);
+      if (q && within(host, q, 0)) {
+        // The move and the endpoints each round to 0.001 mm. For an axial
+        // translation this can leave a spurious small sideways component.
+        // Preserve an intentional one-grid-step slide along the host.
+        const drift = Math.hypot(q.x - p0.x, q.y - p0.y);
+        setEnd(id, m.end, drift < 0.001 - 1e-9 ? p0 : q);
+      }
+    }
+    for (const m of meetings.atEnds) {
+      if (ids.has(m.otherId)) continue;
+      const p0 = m.end === "start" ? was.start : was.end;
+      // Where this end actually is once the face above has had its say: a moved end
+      // clamped back onto a still face went nowhere, so it carries nothing.
+      const endNow = m.end === "start" ? (current(id) ?? now).start : (current(id) ?? now).end;
+      const dEnd = d ? sub(endNow, p0) : sub(m.end === "start" ? now.start : now.end, p0);
+      if (dEnd.x === 0 && dEnd.y === 0) continue;
+      // A corner: the other's end goes where this end went.
+      if (m.otherEnd !== null && writable(m.otherId)) setEnd(m.otherId, m.otherEnd, add(p0, dEnd));
     }
     for (const f of meetings.onFace) {
       if (ids.has(f.otherId) || !writable(f.otherId)) continue;

@@ -8,6 +8,7 @@ import {
   DEFAULT_SETTINGS,
   ELEMENTS_CORE_FEATURE,
   ELEMENTS_CREATE_FEATURE,
+  ELEMENT_TYPES_FEATURE,
   executeCommand,
   WALLS_TOP_CONSTRAINT_FEATURE,
   withUpgradePolicy,
@@ -21,6 +22,63 @@ import { building, defineScript, runScript, sliceModel, units } from "../src";
 describe("building.door, building.flipDoor, and building.window script ergonomics", () => {
   beforeAll(() => {
     installFirstPartyAddOns();
+  });
+
+  it.each([
+    ["imperial", `0'-0 13/16"`, `0'-1 3/16"`],
+    ["metric", "20 mm", "30 mm"],
+  ] as const)("creates, reads and resets divided glazing in %s without changing the door or its type", async (unitSystem, clearance, width) => {
+    const spacing = `at least ${clearance} of glass beside each ${width} divider`;
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
+      parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+        const wall = building.wall(ctx, {
+          level, from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(5000), y: units.mm(0) },
+          thickness: units.mm(200), height: units.mm(3000),
+        });
+        const spec = { wall, along: units.mm(1500), width: units.mm(900) };
+        const layout = { horizontal: [0.4], vertical: [0.5] };
+        expect(() => building.door(ctx, { ...spec, glazingDividers: layout })).toThrow(/glazed/i);
+        expect(() => building.door(ctx, { ...spec, glazedLeaf: true, operation: "double", glazingDividers: layout })).toThrow(/single swing/);
+        expect(() => building.door(ctx, { ...spec, values: { "architecture.glazing_dividers": "bad" } })).toThrow(/glazingDividers/);
+        expect(() => building.door(ctx, { ...spec, glazedLeaf: true, glazingDividers: { vertical: [0.5, 0.51] } })).toThrow(spacing);
+        const door = building.door(ctx, { ...spec, glazedLeaf: true, glazingDividers: layout });
+        building.flipDoor(ctx, door, "hinge");
+        expect(building.glazingDividers(ctx, door)).toEqual(layout);
+        expect(() => building.setGlazingDividers(ctx, door, { horizontal: [0.999] })).toThrow(spacing);
+        expect(building.glazingDividers(ctx, door)).toEqual(layout);
+
+        ctx.edit({ type: "create_element_type", typeId: "glazed", name: "Glazed door", forKinds: ["opening"],
+          size: { widthMm: 900, heightMm: 2100 },
+          values: { "architecture.glazed_leaf": true, "architecture.glazing_dividers": '{"vertical":[0.6]}' } });
+        // The inherited centre is valid at 900 mm but leaves 17 mm on the right at 300 mm.
+        const narrow = { wall, along: units.mm(3500), typeId: "glazed", width: units.mm(300) };
+        expect(() => building.door(ctx, narrow)).toThrow(/dividers.*fit/i);
+        expect(ctx.model.ofKind("opening")).toHaveLength(1);
+        const typed = building.door(ctx, { wall, along: units.mm(3500), typeId: "glazed", glazingDividers: layout });
+        expect(building.glazingDividers(ctx, typed)).toEqual(layout);
+        building.setGlazingDividers(ctx, typed, {});
+        expect(building.glazingDividers(ctx, typed)).toEqual({});
+        building.setGlazingDividers(ctx, typed, null);
+        expect(building.glazingDividers(ctx, typed)).toEqual({ vertical: [0.6] });
+        building.setGlazingDividers(ctx, typed, { horizontal: [0.3, 0.7] });
+        expect(building.glazingDividers(ctx, typed)).toEqual({ horizontal: [0.3, 0.7] });
+        expect(ctx.model.ofKind("opening")).toHaveLength(2);
+        const cleared = building.door(ctx, { ...narrow, along: units.mm(4400), glazingDividers: {} });
+        expect(building.glazingDividers(ctx, cleared)).toEqual({});
+        expect(() => building.setGlazingDividers(ctx, cleared, null)).toThrow(/dividers.*fit/i);
+        expect(building.glazingDividers(ctx, cleared)).toEqual({});
+      },
+    });
+    const empty: ModelState = { modelId: "divided", revision: 0 as Revision, elements: {}, connections: [], settings: { ...DEFAULT_SETTINGS, unitSystem } };
+    const out = await runScript(script, {
+      slice: sliceModel(empty, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE]),
+      values: {}, scriptHash: "sha256:divided",
+    });
+    expect(out.kind).toBe("edits");
   });
 
   it("writes canonical door operation, swing, hinge, handing, fireRating, flipDoor, and window partitioning", async () => {

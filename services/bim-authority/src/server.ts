@@ -65,6 +65,7 @@ import { nativeSocketAccess, readNativeSaveReceipt } from "./auth/native-socket"
 import { nativeBrowserRoutes } from "./auth/native-browser";
 import { PgNativeModelMembers } from "./native-model-members";
 import { nativeMembershipRequest } from "./native-members-http";
+import { resolveNativeSessionInTransaction } from "./native-session-store";
 import { installedMode } from "./native-migrations";
 import { PERMISSION_CHECK_FAILED } from "./host/contract";
 import { createHost, loadModelServerHostModule } from "./host/load";
@@ -1127,6 +1128,19 @@ const server = createServer((req, res) => {
 
 async function handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
+  if (nativeMembers && req.method === "GET" && url.pathname === "/cli/account") {
+    const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? "")?.[1];
+    const account = token && await sql.begin("isolation level repeatable read", async tx => {
+      const user = await resolveNativeSessionInTransaction(tx, token);
+      if (!user) return null;
+      const models = await tx<{ id: string; name: string; access: string }[]>`
+        select model_id as id, model_id as name, role as access from bim.model_members
+        join bim.model_authority using (model_id)
+        where person_id = ${user.personId}::uuid and permission_source = 'native' order by model_id`;
+      return { name: user.personId, scope: "native:member", models: models.filter(m => servedModelId(served, m.id) === m.id) };
+    });
+    return json(res, account ? 200 : 401, account || { error: "Sign in again." }, { "cache-control": "no-store" });
+  }
   if (nativeBrowser && url.pathname.startsWith("/auth/native/")) return nativeBrowser(req, res, url.pathname);
   if (req.method === "OPTIONS") {
     res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "POST, GET, OPTIONS" });

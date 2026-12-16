@@ -7,6 +7,7 @@
 import type { HostedApprovalCard, HostedApprovalDetail, HostedApprovalSubmission } from "./hosted-approvals";
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
+import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence } from "./approval-plan";
@@ -1674,6 +1675,7 @@ export function connectPage(config: WebConfig, user: UserRow, view: ConnectView,
 
 /** What the sign-in approval for an outside assistant shows. */
 export interface AssistantConsent {
+  readonly scope?: string;
   readonly clientName: string;
   /** Where the person goes back to after answering (the assistant's address). */
   readonly backTo: string;
@@ -1684,24 +1686,41 @@ export interface AssistantConsent {
 }
 
 export function assistantConsentPage(_config: WebConfig, user: UserRow, consent: AssistantConsent): string {
+  const cli = cliGrant(consent.scope ?? "");
   return page(
     <Card>
       <CardHeader>
         <CardTitle className="text-2xl">Let “{consent.clientName}” use your models?</CardTitle>
         <CardDescription>
-          You're signed in as <strong>{user.display_name}</strong> ({user.email}). After you answer you go back to <strong>{consent.backTo}</strong>.
+          <strong>{user.display_name}</strong> {user.email}<br />
+          You'll return to <strong>{consent.backTo}</strong>.
         </CardDescription>
       </CardHeader>
       <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
+        {cli ? (
+          <>
+            <li>
+              {cli.kind === "branch" ? "The CLI can read and download this copy."
+                : cli.target ? "The CLI can read and download this model."
+                : "The CLI can read and download any model you can access."}
+              {cli.target && <code className="block break-all">{cli.target}</code>}
+            </li>
+            <li>{cli.kind === "read" ? "It can’t make changes."
+              : <>It can propose edits to {cli.kind === "member" ? "Main" : "this copy"}. You approve each edit in your browser.</>}</li>
+          </>
+        ) : <>
         <li>
           It can read your {consent.models} model{consent.models === 1 ? "" : "s"}
           {consent.shared > 0 ? ` and the ${consent.shared} shared with you` : ""}.
         </li>
         <li>It can propose changes. Every change asks you first, and models shared with you to view stay view-only.</li>
-        <li>It can't see your password, your settings or your AI keys, and it can't share or delete models.</li>
-        <li>You can sign it out any time under Connect an assistant.</li>
+        </>}
+        <li>It can’t share or delete models. Your password, settings and AI keys stay private.</li>
+        <li>Revoke access under <strong>Connect an assistant</strong>.</li>
       </ul>
-      <CardDescription>The name above is the one the assistant gave itself. Only allow it if you just asked your assistant to connect to MutinyBIM.</CardDescription>
+      <CardDescription>{cli
+        ? "Anyone can use this name. Only allow access if you ran the sign-in command."
+        : "The name above is the one the assistant gave itself. Only allow it if you just asked your assistant to connect to MutinyBIM."}</CardDescription>
       <form method="post" action="/oauth/authorize" className="flex flex-wrap gap-2">
         <input type="hidden" name="request" value={consent.request} />
         <Button type="submit" name="decision" value="allow" size="lg">

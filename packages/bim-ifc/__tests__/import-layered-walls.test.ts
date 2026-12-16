@@ -5,12 +5,13 @@
  * layer, laid side by side. ArchiCAD does it with one extrusion per layer. Such a wall converts as one wall, as thick
  * as its layers together, when the layers are four-corner pieces of one height whose sides meet along their whole
  * length, so their ends are cut in the same places: their footprint together is then one straight piece, square or
- * cut at an angle. Layers that step at an end, or of different heights, stay linked. Synthetic STEP only.
+ * cut at an angle. Layers that step at an end, or start at different heights: import-uneven-layers.test.ts. Synthetic
+ * STEP only.
  *
  * Fails before this change: every such wall stayed linked as "it isn't one straight, upright piece".
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { landImport } from "@permitzip/bim-kernel";
+import { landImport, lengthText } from "@permitzip/bim-kernel";
 import { importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -77,27 +78,14 @@ describe("a wall written as one solid per layer", () => {
     expect(plan.records.filter((r) => r.kind === "wall")).toMatchObject([{ start: { x: 0, y: 24.5 }, end: { x: 908, y: 24.5 }, thickness: 49, height: 755.5 }]);
   });
 
-  it("layers that end in different places, of different heights, or a stub shorter than its layers are thick: stay linked", () => {
+  it("a stub shorter than its layers are thick: stays linked", () => {
+    // A piece 68 long whose two layers are 140 and 11 thick: read from its footprint alone it is a wall 151 long and
+    // 68 thick, across its layers. Read along them, it is too short for a wall, and says so.
     const f = IfcText.start();
     f.storey("Level 1", 0);
-    // The middle layer stops 50 short of the others at one end: a stepped end.
-    layered(f, "Stepped", [...strips(0, 3000, 0, [15]), ...strips(0, 2950, 15, [120]), ...strips(0, 3000, 135, [20])], 2680);
-    // The first layer starts 70 higher than the others.
-    const f2 = IfcText.start();
-    f2.storey("Level 1", 0);
-    f2.product("Level 1", "IFCWALL", "Uneven", [0, 0, 0], f2.body([
-      f2.extrude(f2.polygon(strips(0, 908, 0, [11])[0] as Pt[]), 820, f2.axis3([0, 0, 70])),
-      ...strips(0, 908, 11, [190, 5]).map((pts) => f2.extrude(f2.polygon(pts), 890)),
-    ]), ".STANDARD.");
-    // A piece 68 long whose two layers are 140 and 11 thick: read from its footprint alone it is a wall 151 long and
-    // 68 thick, across its layers.
-    const f3 = IfcText.start();
-    f3.storey("Level 1", 0);
-    layered(f3, "Stub", strips(0, 68, 0, [140, 11]), 179);
-    for (const text of [f.text(), f2.text(), f3.text()]) {
-      const plan = importIfc(text, opts);
-      expect(plan.records).toEqual([]);
-      expect(linkedReasons(plan)).toEqual(["it isn't one straight, upright piece"]);
-    }
+    layered(f, "Stub", strips(0, 68, 0, [140, 11]), 179);
+    const plan = importIfc(f.text(), opts);
+    expect(plan.records).toEqual([]);
+    expect(linkedReasons(plan)).toEqual([`it is ${lengthText(68)} long, shorter than the ${lengthText(100, undefined, { round: "up" })} shortest wall the model takes`]);
   });
 });

@@ -656,6 +656,27 @@ export function roofPlane(r: RoofRecord): { readonly low: Vec2; readonly rise: V
   return { low, rise: { x: u.x * r.slope.rise, y: u.y * r.slope.rise } };
 }
 
+/** One face of a roof's body in plan: its outline, and its underside's plane (rising `rise` per unit run from `low`). */
+export interface RoofFacet {
+  readonly outline: readonly Vec2[];
+  readonly low: Vec2;
+  readonly rise: Vec2;
+}
+
+/**
+ * The faces a roof's body is drawn as, before any void: one for a flat or shed roof, two for a gable, four for a
+ * hip. Each face's underside is `baseOffsetMm` above the level at `low` and rises `rise` per unit run from there.
+ */
+export function roofFacets(r: RoofRecord): readonly RoofFacet[] {
+  const form = roofFormOf(r);
+  const gable = form === "gable" ? gableSpec(r) : null;
+  if (gable) return [gable.negHalf, gable.posHalf].map((h) => ({ outline: h.poly, low: h.low, rise: h.rise }));
+  const hip = form === "hip" ? hipPlanes(r) : null;
+  if (hip) return hip.faces.map((f) => ({ outline: f.poly, low: f.low, rise: f.rise }));
+  const plane = roofPlane(r);
+  return [{ outline: r.outline, low: plane?.low ?? r.outline[0] ?? { x: 0, y: 0 }, rise: plane?.rise ?? { x: 0, y: 0 } }];
+}
+
 interface RoofFaceGeometry {
   readonly facets: readonly (readonly Vec2[])[];
   undersideAt(baseMm: number, p: Vec2): number;

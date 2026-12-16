@@ -143,7 +143,7 @@ describe("walls with angled ends on import", () => {
     wallOf(f, "Odd", pts);
     const { byName, linked } = plan(f);
     expect(byName.has("Odd")).toBe(false);
-    expect(linked).toEqual(["its footprint isn't one straight piece of one thickness (it is curved, tapered or stepped, or an end is cut sharper than 30 degrees)"]);
+    expect(linked).toEqual(["its footprint isn't one straight piece of one thickness (it is curved, tapered or stepped, an end is cut sharper than 30 degrees, or it is shorter than it is thick)"]);
   });
 });
 

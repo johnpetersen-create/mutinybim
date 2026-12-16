@@ -12,6 +12,7 @@ export interface LocalModelServer {
   /** The sync address sessions connect to. */
   readonly url: string;
   readonly socketFactory: AgentSocketFactory;
+  readonly token?: string;
   /** Model ids this server is known to hold (in memory: the ones created so far). */
   models(): readonly string[];
   /** Refuses a model outside a server limited to the ones it has seeded. */

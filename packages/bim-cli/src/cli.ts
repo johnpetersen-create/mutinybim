@@ -1,7 +1,9 @@
+import { positiveInt, queryOptions, UsageError } from "./options";
+import { z } from "zod";
 import { createHash } from "node:crypto";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { exportIfc } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, canonicalJson, elementValues, FederationError, payloadDigest, sceneToSvg, type ElementKind, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, canonicalJson, elementValues, FederationError, payloadDigest, sceneToSvg, type ModelState } from "@permitzip/bim-kernel";
 import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim-lint";
 import { renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
@@ -49,6 +51,15 @@ export interface MutinyIo {
 
 export const USAGE = `usage: mutiny <command> [options]   (add --json to any command for one JSON answer on stdout)
 
+  auth login [--model <id> [--branch <id> | --member]]  browser sign-in, read only by default
+  auth login --native --member --server <origin>  standalone account, use --native on each command
+  auth token --model <id> [--branch <id>]       authorize a short-lived token for a pipe
+  auth status | auth logout | model list        use --server <origin> for a compatible host
+  info | query | check --model <id-or-url>      remote reads and model invariant checks
+  run <script> --model <id> (--branch <id> | --main) [--apply]
+  export ifc --model <id> --out <file.ifc>
+  render sheet <number> --server <origin> --model <id> --out <file.svg | .png | .pdf>
+
   new <file> [--example <name>] [--force]       make a model file: one empty level, or what an example script builds
   info <file>                                   what the model holds: levels, sheets, element counts, open issues
   query <file> [--kind a,b] [--level <name>] [--ids a,b] [--limit n]
@@ -85,14 +96,12 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   title-block-review <original.pdf> --expect <review.json>
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
-/** The command was not understood: the usage follows. */
-class UsageError extends Error {}
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 class Refusal extends Error {}
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "member", "main", "native"]);
 
-interface Parsed {
+export interface Parsed {
   readonly positional: readonly string[];
   readonly named: ReadonlyMap<string, string>;
   readonly on: ReadonlySet<string>;
@@ -169,16 +178,7 @@ function exampleNames(): string {
   return KIT_EXAMPLES.map((e) => e.name).join(", ");
 }
 
-const list = (v: string | undefined) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : undefined);
-
-function positiveInt(v: string | undefined, name: string, fallback: number): number {
-  if (v === undefined) return fallback;
-  const n = Number(v);
-  if (!Number.isInteger(n) || n < 1) throw new UsageError(`--${name} is a whole number of 1 or more, not ${v}.`);
-  return n;
-}
-
-type Out = (json: unknown, text: string) => void;
+export type Out = (json: unknown, text?: string) => void;
 
 // ---------------------------------------------------------------- commands
 
@@ -225,27 +225,27 @@ async function cmdInfo(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
 }
 
 async function cmdQuery(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const options = queryOptions(p.named);
   const model = await readModel(io, p.positional[0]);
-  const kinds = list(p.named.get("kind")) as ElementKind[] | undefined;
-  const ids = list(p.named.get("ids"));
-  const level = p.named.get("level");
-  const result = queryElements(model, { ...(kinds ? { kinds } : {}), ...(ids ? { ids } : {}), ...(level ? { level } : {}), limit: positiveInt(p.named.get("limit"), "limit", 50) });
+  const result = queryElements(model, options);
   const rows = result.rows.map((r) => `  ${r.id}  ${r.kind}  ${r.area}  ${Object.entries(r.facts).map(([k, v]) => `${k}=${String(v)}`).join(" ")}`);
   out(result, [`${plural(result.total, "element")} match; showing ${result.rows.length}.`, ...rows].join("\n"));
   return 0;
 }
 
-function parseValues(raw: string | undefined): Record<string, string | number | boolean> | undefined {
-  if (raw === undefined) return undefined;
-  let parsed: unknown;
+async function readScript(io: MutinyIo, p: Parsed) {
+  const target = p.positional[0];
+  if (!target || !p.named.has("model")) throw new UsageError("mutiny run <script.ts | example> --model <file or id> [--values <json>] [--apply]");
+  const bytes = await io.readFileIfExists(target);
+  const source = bytes ? decode(bytes) : kitExample(target)?.source;
+  if (!source) throw new Refusal(`There is no script file ${target}, and no example by that name. Examples: ${exampleNames()}.`);
+  const raw = p.named.get("values");
   try {
-    parsed = JSON.parse(raw);
+    const values = raw === undefined ? undefined : z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).parse(JSON.parse(raw));
+    return { source, values, apply: p.on.has("apply") };
   } catch {
-    throw new UsageError(`--values is a JSON object, e.g. '{"floors": 2}', not ${raw}.`);
+    throw new UsageError(`--values is a JSON object of strings, numbers or booleans, e.g. '{"floors": 2}'.`);
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new UsageError(`--values is a JSON object, e.g. '{"floors": 2}'.`);
-  for (const [k, v] of Object.entries(parsed)) if (!["string", "number", "boolean"].includes(typeof v)) throw new UsageError(`--values: ${k} is a string, number or true/false.`);
-  return parsed as Record<string, string | number | boolean>;
 }
 
 /** What a stage said, in words: its message, or its findings. */
@@ -273,17 +273,10 @@ function quantitiesText(checks: unknown): string {
 }
 
 async function cmdRun(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
-  const target = p.positional[0];
-  const file = p.named.get("model");
-  if (!target || !file) throw new UsageError("mutiny run <script.ts | example> --model <file> [--values <json>] [--apply]");
-  const sourceBytes = await io.readFileIfExists(target);
-  const example = sourceBytes ? undefined : kitExample(target);
-  if (!sourceBytes && !example) throw new Refusal(`There is no script file ${target}, and no example by that name. Examples: ${exampleNames()}.`);
-  const source = sourceBytes ? decode(sourceBytes) : (example?.source ?? "");
+  const { source, values, apply } = await readScript(io, p);
+  const file = p.named.get("model") ?? "";
   const model = await readModel(io, file);
-  const values = parseValues(p.named.get("values"));
-  const apply = p.on.has("apply");
-  const run = await runScriptThroughCoreTools(model, source, { repoRoot: io.repoRoot, apply, ...(values ? { values } : {}) });
+  const run = await runScriptThroughCoreTools(model, source, { repoRoot: io.repoRoot, apply, values });
   // apply_with and next tell an agent which tool to call; here --apply is that step.
   const { apply_with: _applyWith, next: _next, ...preview } = run.preview ?? {};
   if (!run.ok) {
@@ -415,7 +408,7 @@ async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   return 0;
 }
 
-async function cmdExport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState): Promise<number> {
   const [format, file] = p.positional;
   if (format === "quantities") {
     const sheet = p.named.get("sheet");
@@ -438,7 +431,7 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, or mutiny export quantities.");
   const target = p.named.get("out");
   if (!target) throw new UsageError("Give --out <file.ifc>.");
-  const model = await readModel(io, file);
+  const model = remote ?? await readModel(io, file);
   const fileName = target.split(/[\\/]/).pop() ?? target;
   const result = exportIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName });
   await io.writeFile(target, result.bytes);
@@ -451,12 +444,12 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   return 0;
 }
 
-async function cmdRender(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+async function cmdRender(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState): Promise<number> {
   const [what, which] = p.positional;
   const file = p.named.get("model");
   const target = p.named.get("out");
   if (what !== "sheet" || !file || !target) throw new UsageError("mutiny render sheet <number | id> --model <file> --out <file.svg | .png | .pdf>");
-  const model = await readModel(io, file);
+  const model = remote ?? await readModel(io, file);
   const sheets = sheetsOf(model);
   const want = (which ?? "").toLowerCase();
   const sheet = sheets.find((s) => s.id.toLowerCase() === want) ?? sheets.find((s) => s.number.toLowerCase() === want);
@@ -545,7 +538,31 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     if (command === "intake") return await runProjectIntake(rest, io);
     const parsed = parseFlags(rest);
     const json = parsed.on.has("json");
-    const out: Out = (body, text) => io.stdout(json ? JSON.stringify(body, null, 2) : text);
+    const out: Out = (body, text) => io.stdout(json || text === undefined ? JSON.stringify(body, null, 2) : text);
+    if (command === "auth" || command === "model" ||
+        (["info", "query", "check", "export"].includes(command) && parsed.named.has("model")) ||
+        parsed.named.has("server") || parsed.named.has("branch") || parsed.on.has("main") || parsed.on.has("native") || parsed.on.has("member")) {
+      if (!["auth", "model", "info", "query", "check", "run", "render", "export"].includes(command)) throw new UsageError("Unsupported remote command.");
+      try {
+        const result = await (await import("./remote")).runRemote(command, parsed, io, out, () => readScript(io, parsed));
+        if (typeof result === "object" && "modelId" in result) {
+          return command === "export" ? await cmdExport(io, parsed, out, result) : await cmdRender(io, parsed, out, result);
+        }
+        if (typeof result === "number") return result;
+        io.stderr(result.message);
+        return result.kind === "usage" ? 2 : 1;
+      } catch (error) {
+        if (error instanceof Refusal || error instanceof UsageError) throw error;
+        // Never print raw network or validation errors. They may include credentials.
+        const { name, code } = (error ?? {}) as NodeJS.ErrnoException;
+        if (name === "TimeoutError") io.stderr("The server request timed out. Check the connection and try again.");
+        else if (error instanceof z.ZodError) io.stderr("Unexpected response. Check that the server and CLI versions are compatible.");
+        else if (name === "SyntaxError") io.stderr("Could not parse the input or server response.");
+        else if (code && ["ENOSPC", "EACCES", "ENOENT", "EROFS", "EISDIR"].includes(code)) io.stderr(`File operation failed (${code}). Check the path, permissions and free space.`);
+        else io.stderr("Remote command failed. Check the server, your login and the output path.");
+        return 1;
+      }
+    }
     switch (command) {
       case "federation":
         try {

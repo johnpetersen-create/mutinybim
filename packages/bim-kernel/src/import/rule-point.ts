@@ -38,6 +38,8 @@ export interface ImportRuleContext {
   partition(level: Level): Partition;
   /** A record another product already became in this import (a door's host wall), or an element of the model. */
   converted(sourceId: string): BimElement | null;
+  /** A product of the file by its id (the element a door's opening is cut in), to name it in a reason. Null: the reader left it out. */
+  product?(sourceId: string): ImportProduct | null;
   /**
    * What the file joins a connection point to: each far point with the product it is on (a fitting reads the runs
    * its openings join). Empty when the file joins it to nothing; a far point on a product the reader left out is

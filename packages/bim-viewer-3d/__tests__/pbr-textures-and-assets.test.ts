@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import * as THREE from "three";
+import { ModelViewer3D } from "../src/viewer";
 import { partVisualAssetSchema, type MaterialDef } from "@permitzip/bim-kernel";
 import {
   buildPbrMaterial,
@@ -171,6 +172,24 @@ describe("heightFieldToNormalRgba", () => {
 });
 
 describe("buildProceduralGlb, glbToDataUri, and VisualAssetManager", () => {
+  it("configures one shared asset manager with the viewer's decoder paths", () => {
+    const config = { dracoDecoderPath: "/draco/", ktx2TranscoderPath: "/basis/" };
+    const renderer = {};
+    const configureDecoders = jest.fn();
+    const setAssetManager = jest.fn();
+    const viewer = Object.assign(Object.create(ModelViewer3D.prototype), {
+      options: { visualAssetDecoderConfig: config },
+      renderer,
+      siteContextRenderer: { setAssetManager },
+    });
+    const mod = { VisualAssetManager: jest.fn(() => ({ configureDecoders })) };
+    const manager = viewer.ensureVisualAssetManager(mod);
+    expect(viewer.ensureVisualAssetManager(mod)).toBe(manager);
+    expect(configureDecoders).toHaveBeenCalledTimes(1);
+    expect(configureDecoders).toHaveBeenCalledWith(renderer, config);
+    expect(setAssetManager).toHaveBeenCalledWith(manager);
+  });
+
   it("writes a spec-compliant multi-mesh glTF 2.0 GLB binary that round-trips through glbToDataUri and partVisualAssetSchema", () => {
     const bytes = buildProceduralGlb(makeSampleMeshes());
     expect(bytes.byteLength).toBeGreaterThan(28);

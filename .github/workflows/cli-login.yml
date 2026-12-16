@@ -1,0 +1,46 @@
+name: CLI login
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cli-login.yml"
+      - "packages/bim-cli/**"
+      - "apps/mutinybim-web/src/assistant-auth.ts"
+      - "apps/mutinybim-web/__tests__/assistant-scripts.test.ts"
+      - "services/bim-authority/src/auth/native-browser.ts"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  login:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends gnome-keyring
+      - name: Check login across processes and revoke it
+        shell: bash
+        env:
+          MUTINY_TEST_KEYCHAIN: "1"
+        run: |
+          test_login=(node node_modules/jest/bin/jest.js --runInBand apps/mutinybim-web/__tests__/assistant-scripts.test.ts -t "CLI keychain")
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            # A private bus alone still writes keyrings under XDG_DATA_HOME.
+            sandbox=$(mktemp -d)
+            unset GNOME_KEYRING_CONTROL
+            export HOME="$sandbox" XDG_DATA_HOME="$sandbox/data" XDG_RUNTIME_DIR="$sandbox"
+            dbus-run-session -- bash -ec 'openssl rand -base64 32 | gnome-keyring-daemon --unlock --components=secrets; exec "$@"' -- "${test_login[@]}"
+          else
+            "${test_login[@]}"
+          fi

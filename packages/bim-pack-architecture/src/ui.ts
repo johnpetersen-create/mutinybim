@@ -17,5 +17,6 @@ export const ADDON_UI = {
     { key: "door_schedule", name: "Door schedule" },
     { key: "window_schedule", name: "Window schedule" },
     { key: "wall_types", name: "Wall types" },
+    { key: "acoustic_treatment", name: "Acoustic treatment" },
   ],
 } as const;

@@ -7,7 +7,7 @@ import { HOST_VOID_POINT, type BimElement } from "@permitzip/bim-kernel";
 import { bindModelPacks, contribute, definePack, PACK_CONTRACT_VERSION, PackSet, unbindModelPacks } from "@permitzip/bim-kernel/packs";
 import type { ScriptReads } from "@permitzip/bim-library";
 import { LINT_RULE_POINT } from "@permitzip/bim-lint";
-import { building, checks, defineScript, RUNNER_CONTRACT, runScript, units, type ScriptRunRequest } from "@permitzip/bim-script";
+import { building, checks, defineScript, RUNNER_CONTRACT, runScript, units, type ClashReport, type ScriptRunRequest } from "@permitzip/bim-script";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { createBimToolServer, LOCAL_SCHEMAS } from "../src";
 import { createLocalHost, startInMemoryModelServer } from "../src/local";
@@ -34,14 +34,14 @@ const edits = {
   remove: { type: "delete_elements", ids: ["floor"], policy: "disconnect" },
 } as const;
 
-async function open(edit?: keyof typeof edits | "insert", requestReads?: ScriptReads) {
+async function open(edit?: keyof typeof edits | "insert", requestReads?: ScriptReads, implicitTop = false) {
   const fixture = twoLevels("scoped-stair-arrival");
   fixture.ok({ type: "update_level", levelId: "L2", elevationMm: 3000 });
   fixture.ok({ type: "create_element", kind: "slab", elementId: "floor", levelId: "L2",
     placement: { kind: "area", outline, holes: holes(edit === "gap" || edit === "create" || edit === "insert" ? 4760 : 5260) }, size: { thicknessMm: 200 } });
   fixture.ok({ type: "create_element", kind: "slab", elementId: "unrelated", levelId: "L2",
     placement: { kind: "area", outline: outline.map(p => ({ ...p, x: p.x + 15000 })) }, size: { thicknessMm: 200 } });
-  if (edit === "insert") fixture.ok({ ...edits.create, values: { "architecture.risers": 18, "architecture.arrival_slab": "floor" } });
+  if (edit === "insert" || implicitTop) fixture.ok({ ...edits.create, values: { "architecture.risers": 18, "architecture.arrival_slab": "floor" } });
   else if (edit !== "create") fixture.ok(edits.create);
 
   const models = startInMemoryModelServer({ branches: true });
@@ -104,6 +104,21 @@ it("loads only the named upper slab and levels when the script reads the lower s
     ] });
     expect(Object.keys(env.run.mock.calls[0]![0].slice.elements).sort()).toEqual(["L1", "L2", "floor", "stair"]);
     expect((await env.call()).report).toEqual(scoped.report);
+  } finally { await env.close(); }
+});
+
+it("warns on a scoped reads.all while resolving an implicit upper level (#870)", async () => {
+  const env = await open(undefined, { all: true }, true);
+  try {
+    const scoped = await env.call("Level 1");
+    expect(scoped.report).toMatchObject([
+      { label: "Arrival", value: { status: "invalid", gapMm: 500 } },
+      { label: "Junctions", value: { ...issue, warning: expect.stringContaining("level or zone") } },
+    ]);
+    expect(env.run.mock.calls[0]![0].slice.complete).toBeUndefined();
+    const whole = await env.call();
+    expect(whole.report).toMatchObject([{ label: "Arrival" }, { label: "Junctions", value: issue }]);
+    expect(whole.report).not.toHaveProperty("1.value.warning");
   } finally { await env.close(); }
 });
 
@@ -208,7 +223,7 @@ export default defineScript({ kind: "layout", reads: { all: true }, parameters: 
       project_id: "local", model_id: fixture.head.modelId, level, script: { source },
       clashes: { scope: "all", types: ["junctions"], detail: "full" },
     } });
-    const preview = JSON.parse((content as { text: string }[])[0]!.text) as Record<string, unknown>;
+    const preview = JSON.parse((content as { text: string }[])[0]!.text) as { status: string; clashes: ClashReport };
     expect(preview.status).toBe("previewed");
     return { clashes: preview.clashes, levels: access.mock.calls.map(([, args]) => args.level) };
   } finally {
@@ -247,6 +262,7 @@ it("loads another junction rule's off-area input even when the stair names no ar
   const whole = await previewUnboundStair(undefined, packs);
   expect(whole.clashes).toMatchObject({ total: 1, findings: [{ rule: id, elementIds: ["floor", "stair"] }] });
   const scoped = await previewUnboundStair("Level 1", packs);
-  expect(scoped.clashes).toEqual(whole.clashes);
+  expect(whole.clashes).not.toHaveProperty("warning");
+  expect(scoped.clashes).toEqual({ ...whole.clashes, warning: expect.stringContaining("level or zone") });
   expect(scoped.levels).toStrictEqual(["Level 1", undefined]);
 });

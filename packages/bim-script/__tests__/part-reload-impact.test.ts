@@ -108,7 +108,9 @@ describe("selected instance part reload", () => {
     } } };
     expect(await inspect(withRefs, { typeId: TYPE, partId: PLACE, replacement: candidate(previous.definition) }, { ids: [TYPE, PLACE] })).toMatchObject({
       status: "review", references: { total: 3, rows: [
-        { id: "reach-s1", status: "not_read" }, { id: "unread-feed", kind: "served_by", port: "secondary", status: "not_read" }, { id: "unread-member", kind: "feeds", status: "not_read" },
+        { id: "reach-s1", kind: "route", port: "supply", status: "read" },
+        { id: "unread-feed", kind: "served_by", port: "secondary", status: "not_read" },
+        { id: "unread-member", kind: "feeds", status: "not_read" },
       ] },
     });
     expect(await inspect(model, { typeId: TYPE, partId: "elsewhere", replacement: candidate(previous.definition) })).toMatchObject({ status: "not_checked", partId: "elsewhere" });

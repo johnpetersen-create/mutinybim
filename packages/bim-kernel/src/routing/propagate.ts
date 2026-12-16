@@ -5,9 +5,16 @@ import { segmentWidthAxis, straightPiece } from "./fittings/geometry";
 import { bentFlex } from "./flex";
 import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
 import { partLabelOf, runLabel } from "./validate";
+import { lengthText, unitSystemOf } from "../display-units";
 import type { PortRef, RunFitting, RunPoint, RunSegment } from "./types";
 
 const EPS = 1e-6;
+
+/** What made a height change while following a slope, for the refusal that names it. */
+interface SlopeCause {
+  readonly id: ElementId;
+  readonly words: string;
+}
 
 function parallel(d: RunPoint, axis: RunPoint): boolean {
   const u = unit3(d);
@@ -23,6 +30,29 @@ function perpendicular(d: RunPoint, axis: RunPoint): boolean {
 const PITCH_SIN = Math.sin(Math.atan(MAX_PITCH_IN_PER_FT / 12)) + 1e-6;
 function nearlySquare(seg: RunSegment, d: RunPoint, axis: RunPoint): boolean {
   return seg.domain === "pipe" && Math.abs(dot3(unit3(d), unit3(axis))) <= PITCH_SIN;
+}
+
+/** A move rounded to 0.001 mm can miss by at most half a step per plan coordinate. */
+const HALF_STEP_MM = 0.0005;
+
+/**
+ * How far along its pitched trunk a takeoff slides under a level push `d` that
+ * runs with the trunk in plan (a branch moved along a sloped drain): the
+ * distance along the trunk's own axis, so the takeoff stays on the centreline
+ * and follows its fall. Null when the push leaves the trunk's line in plan,
+ * changes height itself, or the trunk is steeper than a drain's pitch.
+ */
+function alongPitchedTrunk(host: RunSegment, d: RunPoint, axis: RunPoint): number | null {
+  if (host.domain !== "pipe" || Math.abs(d.z) > EPS || Math.abs(axis.z) > PITCH_SIN) return null;
+  const plan = Math.hypot(axis.x, axis.y);
+  const push = Math.hypot(d.x, d.y);
+  if (plan < EPS || push < EPS) return null;
+  // Project the coordinate rounding errors onto the plan normal. Keep the angular tolerance for long slides.
+  const offLine = Math.abs(d.x * axis.y - d.y * axis.x) / plan;
+  const rounding = (HALF_STEP_MM * (Math.abs(axis.x) + Math.abs(axis.y))) / plan;
+  if (offLine > rounding && offLine / push > EPS) return null;
+  const along = (d.x * axis.x + d.y * axis.y) / (plan * plan);
+  return Math.abs(along) < HALF_STEP_MM ? null : along;
 }
 
 /**
@@ -122,6 +152,9 @@ export class RunPropagator {
       return;
     }
     const axis = sub3(seg.end, seg.start);
+    // A level push can look parallel to a shallow lateral or nearly square to a steeper one.
+    // Resolve the slide and change of length before either angular shortcut.
+    if (this.refitOntoTakeoff(seg, end, d)) return;
     if (parallel(d, axis) && this.carryThroughTransition(seg, end, d)) return;
     if (parallel(d, axis)) {
       // Stretch or shrink: only the entered end moves. Branches keep their place in the building.
@@ -239,21 +272,186 @@ export class RunPropagator {
       const host = this.current(f.host.segmentId);
       if (host.kind !== "run_segment") throw new KernelError("disconnected", `${f.label} isn't on a trunk`, [f.id]);
       const axis = segmentAxis(host);
-      if (!parallel(d, axis)) {
+      // The angular tolerance in parallel() can hide a real height change on a shallow pitch.
+      const levelOnPitch = host.domain === "pipe" && Math.abs(d.z) <= EPS && Math.abs(axis.z) > EPS;
+      const onAxis = !levelOnPitch && parallel(d, axis);
+      const along = onAxis ? dot3(d, axis) : alongPitchedTrunk(host, d, axis);
+      if (along === null) {
         throw new KernelError(
           "unsupported_geometry",
           `${this.label(f)} can only slide along its trunk; this would pull it off. Move the trunk, or disconnect the branch first`,
           [f.id, host.id],
         );
       }
-      const s = Math.round((f.host.s + dot3(d, axis)) * 1000) / 1000;
+      const s = Math.round((f.host.s + along) * 1000) / 1000;
       const at = hostedPoints(host, s, f.host.side, f.host.dir, f.host.face, f.host.t, f.host.dir ? segmentWidthAxis(this.working, host) : undefined, f.host);
+      const was = f.ports[0]?.position;
       this.moved.set(f.id, d);
       this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: f.ports.map((p) => ({ ...p, position: at.branch, direction: at.outward })) });
+      // A level push along a pitched trunk: the takeoff followed the trunk's fall, so its branch takes that change in height too.
+      const fall = was && !onAxis ? Math.round((at.branch.z - was.z - d.z) * 1000) / 1000 : 0;
+      if (Math.abs(fall) > EPS) {
+        const cause: SlopeCause = { id: f.id, words: `${this.label(f)} follows its trunk's slope, which ${fall < 0 ? "lowers" : "raises"} its branch by ${this.heightText(fall)}` };
+        const wave = new Map<ElementId, number>([[f.id, fall]]);
+        for (const p of f.ports) if (p.link) this.settleInto(p.link, fall, cause, wave);
+      }
       return;
     }
     this.moveFittingBody(f, d);
     for (const p of f.ports) if (p.id !== port && p.link) this.translateInto(p.link, d);
+  }
+
+  private heightText(dz: number): string {
+    return lengthText(Math.abs(dz), unitSystemOf(this.reader.model));
+  }
+
+  /**
+   * A pitched pipe pushed level by `d` at one end while its other end sits on a
+   * takeoff on a level or pitched trunk (a lateral between a moved stack and
+   * its building drain). In plan the takeoff must slide along its trunk and the
+   * pipe can lengthen or shorten along its own axis. At a wye those directions
+   * need not be perpendicular. The pipe keeps its slope, so its entered end
+   * rises or falls with that, and what pushed it takes the change in height.
+   * False when this isn't that case, and the usual rules apply.
+   */
+  private refitOntoTakeoff(seg: RunSegment, end: string, d: RunPoint): boolean {
+    if (seg.domain !== "pipe" || (end !== "start" && end !== "end") || Math.abs(d.z) > EPS) return false;
+    const axis = segmentAxis(seg);
+    if (Math.abs(axis.z) < EPS || Math.abs(axis.z) > PITCH_SIN) return false;
+    const far = end === "start" ? seg.links.end : seg.links.start;
+    const takeoff = far ? this.current(far.elementId) : null;
+    if (!far || takeoff?.kind !== "run_fitting" || !takeoff.host) return false;
+    const trunk = this.current(takeoff.host.segmentId);
+    if (trunk.kind !== "run_segment") return false;
+    // A takeoff or trunk the command moves itself goes where the command sends it.
+    if (this.moving.has(takeoff.id) || this.moving.has(trunk.id)) return false;
+    const hostPlan = { ...segmentAxis(trunk), z: 0 };
+    if (len3(hostPlan) < EPS) return false;
+    const plan = { ...axis, z: 0 };
+    const slide = absorbInto(d, unit3(plan), unit3(hostPlan));
+    if (!slide) return false;
+    const along = dot3(sub3(d, slide), plan) / dot3(plan, plan);
+    const grow = scale3(axis, along);
+    this.moved.set(seg.id, d);
+    if (len3(slide) > EPS) {
+      this.set({ ...seg, start: round3(add3(seg.start, slide)), end: round3(add3(seg.end, slide)) });
+      this.translateInto(far, slide);
+      for (const id of seg.branches) {
+        const b = this.current(id);
+        if (b.kind !== "run_fitting") continue;
+        this.moveFittingBody(b, slide);
+        for (const p of b.ports) if (p.link) this.translateInto(p.link, slide);
+      }
+    }
+    if (len3(grow) < EPS) return true;
+    const now = this.current(seg.id);
+    if (now.kind !== "run_segment") return true;
+    if (end === "start") {
+      this.set({ ...now, start: round3(add3(now.start, grow)) });
+      for (const id of now.branches) {
+        const b = this.current(id);
+        if (b.kind !== "run_fitting" || !b.host) continue;
+        this.set({ ...b, host: { ...b.host, s: Math.round((b.host.s - along) * 1000) / 1000 } });
+      }
+    } else {
+      this.set({ ...now, end: round3(add3(now.end, grow)) });
+    }
+    const dz = Math.round(grow.z * 1000) / 1000;
+    const back = end === "start" ? seg.links.start : seg.links.end;
+    if (back && Math.abs(dz) > EPS) {
+      const cause: SlopeCause = { id: seg.id, words: `${this.label(seg)} keeps its slope as its length changes, which ${dz < 0 ? "lowers" : "raises"} this end by ${this.heightText(dz)}` };
+      this.settleInto(back, dz, cause, new Map<ElementId, number>([[seg.id, 0]]));
+    }
+    return true;
+  }
+
+  /**
+   * A change in height `dz` that following a slope produced (a takeoff slid
+   * along its pitched trunk, a pitched pipe changed length), carried into what
+   * is linked at `entering` on top of the move itself:
+   * - a plumb piece stretches or shrinks at the entered end and the change stops there;
+   * - any other piece keeps its slope and moves up or down whole, with what is hosted on it, and passes the change on;
+   * - an elbow, transition or cap moves and passes it on;
+   * - a takeoff on a plumb trunk slides along it; on any other trunk it refuses;
+   * - a part refuses: its connection is fixed.
+   * `wave` holds what this one change has already reached (0: a plumb piece that absorbed it).
+   */
+  private settleInto(entering: PortRef, dz: number, cause: SlopeCause, wave: Map<ElementId, number>): void {
+    const el = this.current(entering.elementId);
+    const already = wave.get(el.id);
+    if (already !== undefined) {
+      if (Math.abs(already - dz) < EPS || already === 0) return;
+      throw new KernelError("unsupported_geometry", `${this.label(el)} would have to move two different ways; the runs form a loop`, [el.id]);
+    }
+    const r: RunPoint = { x: 0, y: 0, z: dz };
+    switch (el.kind) {
+      case "part":
+        throw new KernelError(
+          "anchored_would_move",
+          `${cause.words}, but ${this.label(el)} is connected there and stays where it is. Put a plumb piece between them, or disconnect it first`,
+          [el.id, cause.id],
+        );
+      case "run_segment": {
+        if (el.flex && (entering.port === "start" || entering.port === "end")) {
+          wave.set(el.id, 0);
+          this.set(bentFlex({ ...el, flex: el.flex }, entering.port, r));
+          return;
+        }
+        const axis = segmentAxis(el);
+        if (parallel(r, axis)) {
+          // Plumb: only the entered end moves. Takeoffs on it keep their place in the building.
+          wave.set(el.id, 0);
+          if (entering.port === "start") {
+            const shift = dot3(r, axis);
+            this.set({ ...el, start: round3(add3(el.start, r)) });
+            for (const id of el.branches) {
+              const b = this.current(id);
+              if (b.kind !== "run_fitting" || !b.host) continue;
+              this.set({ ...b, host: { ...b.host, s: Math.round((b.host.s - shift) * 1000) / 1000 } });
+            }
+          } else {
+            this.set({ ...el, end: round3(add3(el.end, r)) });
+          }
+          return;
+        }
+        wave.set(el.id, dz);
+        this.set({ ...el, start: round3(add3(el.start, r)), end: round3(add3(el.end, r)) });
+        const far = entering.port === "start" ? el.links.end : el.links.start;
+        if (far) this.settleInto(far, dz, cause, wave);
+        for (const id of el.branches) {
+          const b = this.current(id);
+          if (b.kind !== "run_fitting" || wave.has(b.id)) continue;
+          wave.set(b.id, dz);
+          this.set({ ...b, position: round3(add3(b.position, r)), ports: b.ports.map((p) => ({ ...p, position: round3(add3(p.position, r)) })) });
+          for (const p of b.ports) if (p.link) this.settleInto(p.link, dz, cause, wave);
+        }
+        return;
+      }
+      case "run_fitting": {
+        if (el.host) {
+          const host = this.current(el.host.segmentId);
+          const axis = host.kind === "run_segment" ? segmentAxis(host) : null;
+          if (host.kind !== "run_segment" || !axis || !parallel(r, axis)) {
+            throw new KernelError(
+              "unsupported_geometry",
+              `${cause.words}, but ${this.label(el)} is connected there and can only slide along its own trunk. Put a plumb piece between them, or disconnect it first`,
+              [el.id, cause.id],
+            );
+          }
+          const s = Math.round((el.host.s + dot3(r, axis)) * 1000) / 1000;
+          const at = hostedPoints(host, s, el.host.side, el.host.dir, el.host.face, el.host.t, el.host.dir ? segmentWidthAxis(this.working, host) : undefined, el.host);
+          wave.set(el.id, dz);
+          this.set({ ...el, host: { ...el.host, s }, position: at.onAxis, ports: el.ports.map((p) => ({ ...p, position: at.branch, direction: at.outward })) });
+          return;
+        }
+        wave.set(el.id, dz);
+        this.set({ ...el, position: round3(add3(el.position, r)), ports: el.ports.map((p) => ({ ...p, position: round3(add3(p.position, r)) })) });
+        for (const p of el.ports) if (p.id !== entering.port && p.link) this.settleInto(p.link, dz, cause, wave);
+        return;
+      }
+      default:
+        throw new KernelError("unsupported_geometry", `${el.id} is a ${el.kind}, not part of a run`, [el.id]);
+    }
   }
 
   /** Slide a branch fitting to `s` on its host, dragging its branch with it. */

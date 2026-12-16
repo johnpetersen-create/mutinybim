@@ -101,7 +101,8 @@ function edit(m: Model, change: (m: Model) => readonly string[]): { readonly per
   const before = m.head;
   const had = new Set(keysOf(engine.check({ config: cfg })));
   const changedIds = change(m);
-  const lint = lintEdit(engine, { before, after: m.head, changedIds, options: { config: cfg } });
+  // Compare geometry independently of runner speed. The expiry control below exercises deferral.
+  const lint = lintEdit(engine, { before, after: m.head, changedIds, options: { config: cfg }, budgetMs: Number.POSITIVE_INFINITY });
   expect(lint.status).toBe("ok");
   const after = engineFor(m.head).check({ config: cfg });
   return { perEdit: blockKeys(lint.new), gained: keysOf(after).filter((k) => !had.has(k)), after };
@@ -220,14 +221,31 @@ describe("gate (fails on main 737b7925)", () => {
     });
   }
 
+  const widenTravel = (model: Model): readonly string[] => {
+    // What `save_part_types` reports as changed: the type alone (kernel part-model/commands.ts).
+    const type = model.head.elements[DOOR_TYPE] as Extract<BimElement, { kind: "part_type" }>;
+    model.put({ ...type, version: type.version + 1, definition: door("certified", { to: 1 }) });
+    return [DOOR_TYPE];
+  };
+
+  it("defers an expired type edit and keeps the widened travel for the next full scan", () => {
+    const m = scene(door("certified", { to: 0.2 }), IN_SWING);
+    const engine = new LintEngine();
+    const before = m.head;
+    engine.build(before);
+    const changedIds = widenTravel(m);
+    const block = lintEdit(engine, { before, after: m.head, changedIds, options: { config: cfg }, budgetMs: -1 });
+    expect(block.status).toBe("deferred");
+    expect(block.reason).toMatch(/budget/i);
+    expect(block.new).toEqual([]);
+    expect(block.resolved).toEqual([]);
+    expect(engine.revision).toBe(m.head.revision);
+    expect(keysOf(engine.check({ config: cfg }))).toContain(key("clearance-intrusion", [DOOR, BLOCK]));
+  });
+
   it("case 4: a type whose travel is widened onto an obstacle is new in the per-edit check", () => {
     const m = scene(door("certified", { to: 0.2 }), IN_SWING);
-    const { perEdit, gained } = edit(m, (model) => {
-      // What `save_part_types` reports as changed: the type alone (kernel part-model/commands.ts).
-      const type = model.head.elements[DOOR_TYPE] as Extract<BimElement, { kind: "part_type" }>;
-      model.put({ ...type, version: type.version + 1, definition: door("certified", { to: 1 }) });
-      return [DOOR_TYPE];
-    });
+    const { perEdit, gained } = edit(m, widenTravel);
     expect(gained).toEqual([key("clearance-intrusion", [DOOR, BLOCK])]);
     expect(perEdit).toEqual(gained);
   });

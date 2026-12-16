@@ -30,6 +30,7 @@ import {
   type LinkedWallSnap,
   type ModelSettings,
   type ModelState,
+  type PartInstance,
   type PartTypeDefinition,
   type Revision,
 } from "@permitzip/bim-kernel";
@@ -353,50 +354,43 @@ export function sliceModel(
     reads.kinds?.includes("run_fitting") ||
     Object.values(elements).some((e) => e.kind === "part" || e.kind === "run_segment" || e.kind === "run_fitting");
   if (hydratePartTypes) {
-    const addPartAndDeps = (partId: string, includeInstance: boolean) => {
-      const part = model.elements[partId];
-      if (part?.kind !== "part") return;
-      if (includeInstance && !elements[part.id]) elements[part.id] = part;
+    const addPartAndDeps = (part: PartInstance) => {
+      elements[part.id] = part;
       const pt = model.elements[part.typeId];
       if (pt?.kind === "part_type" && !elements[pt.id]) elements[pt.id] = pt;
-      if (includeInstance || elements[part.id]) {
-        for (const linkId of Object.values(part.served ?? {})) {
-          const link = model.elements[linkId];
-          if (link?.kind === "service_link" && !elements[link.id]) elements[link.id] = link;
-        }
+      for (const linkId of Object.values(part.served ?? {})) {
+        const link = model.elements[linkId];
+        if (link?.kind === "service_link" && !elements[link.id]) elements[link.id] = link;
       }
+    };
+    const addNeighbor = (id: string) => {
+      if (elements[id]) return;
+      const linked = model.elements[id];
+      if (!isLiveElement(linked)) return;
+      if (linked.kind === "part") addPartAndDeps(linked);
+      else if (linked.kind === "run_segment" || linked.kind === "run_fitting") elements[id] = linked;
     };
     for (const el of Object.values(elements)) {
       if (el.kind === "part") {
-        addPartAndDeps(el.id, false);
-      } else if (el.kind === "run_segment") {
-        if (el.links.start) addPartAndDeps(el.links.start.elementId, true);
-        if (el.links.end) addPartAndDeps(el.links.end.elementId, true);
-      } else if (el.kind === "run_fitting") {
-        for (const p of el.ports) if (p.link) addPartAndDeps(p.link.elementId, true);
+        addPartAndDeps(el);
+        // Moving a part can also edit its attached run. Include it before the
+        // one-hop pass below so validation can see the run's far connection.
+        for (const link of Object.values(el.links ?? {})) addNeighbor(link.elementId);
       }
     }
-    // A run in the slice brings the run pieces it is linked to (the fitting at a segment's end, the
-    // segments on a fitting's ports), so an edit on it is never refused for an open "is connected to
-    // dcw-wc1-f1, which is no longer there" issue the slice made up (a script that read
-    // `run_segment` but not `run_fitting`). One hop only: what the links name, not the whole network.
-    const linkedRunIds: string[] = [];
+    // Snapshot the runs after adding the selected parts' connections. Their
+    // immediate neighbors can be parts, fittings or segments. Stop there.
     for (const el of Object.values(elements)) {
       if (el.kind === "run_segment") {
-        if (el.links.start) linkedRunIds.push(el.links.start.elementId);
-        if (el.links.end) linkedRunIds.push(el.links.end.elementId);
+        if (el.links.start) addNeighbor(el.links.start.elementId);
+        if (el.links.end) addNeighbor(el.links.end.elementId);
         // And the branch fittings it hosts: without them an edit on the run is refused for an open
         // "lists a branch into-…-f2 that isn't on it" issue (MutinyBench RJ-03: a script that read the
         // Level 2 branch by id to tie a lavatory into it).
-        linkedRunIds.push(...el.branches);
+        for (const id of el.branches) addNeighbor(id);
       } else if (el.kind === "run_fitting") {
-        for (const p of el.ports) if (p.link) linkedRunIds.push(p.link.elementId);
+        for (const p of el.ports) if (p.link) addNeighbor(p.link.elementId);
       }
-    }
-    for (const id of linkedRunIds) {
-      if (elements[id]) continue;
-      const linked = model.elements[id];
-      if (linked?.kind === "run_segment" || linked?.kind === "run_fitting") elements[id] = linked;
     }
   }
   // Walk explicit references even across storeys. A levels catalogue alone
@@ -612,7 +606,9 @@ export function sliceModel(
     settings: model.settings,
     features: [...features],
     addOns: modelAddOns(model),
-    ...(!whole && hasStairs ? { arrivalReads: { missingSlabs: [...missingArrivalSlabs], stories: implicitTop } } : {}),
+    // reads.all can cover a level or zone. Keep the stair evidence even when
+    // the host cannot certify that this snapshot covers the entire model.
+    ...(hasStairs ? { arrivalReads: { missingSlabs: [...missingArrivalSlabs], stories: implicitTop } } : {}),
     ...(Object.keys(partLibrary).length > 0 ? { partLibrary } : {}),
     ...(calcs.length > 0 ? { calcs: calcs.map((c) => c.id) } : {}),
     ...(Object.keys(elements).length === modelElementCount && connections.length === model.connections.length ? { complete: true } : {}),

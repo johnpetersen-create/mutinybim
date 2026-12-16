@@ -37,31 +37,174 @@ function systemOf(elements: Elements, el: RunSegment | RunFitting): MepSystem | 
   return s?.kind === "mep_system" ? s : null;
 }
 
-/** Hosted pipe items (tees, valves, cleanouts) clear of the fittings at the ends and of each other, by their real lengths. */
-export function hostedPipeIssues(elements: Elements, seg: RunSegment, issues: RunIssue[], units: UnitSystem = DEFAULT_UNIT_SYSTEM): void {
-  if (seg.branches.length === 0) return;
+/** One hosted pipe item (tee, wye, valve, cleanout) on its host: where its centre sits and how far its body reaches each way (mm along the host from its start). */
+export interface HostedPipeSpan {
+  readonly id: ElementId;
+  readonly s: number;
+  readonly half: number;
+  readonly name: string;
+}
+
+/** The hosted items on a pipe in order along it, and the straight pipe they have between the fittings at its ends (`lo`…`hi`, mm from its start). */
+export interface HostedPipeLayout {
+  readonly spans: readonly HostedPipeSpan[];
+  readonly lo: number;
+  readonly hi: number;
+}
+
+/** A hosted item that has to move along its host to clear the end fittings and its neighbours. `byMm` is positive toward the host's end. */
+export interface HostedPipeSlide {
+  readonly id: ElementId;
+  readonly name: string;
+  readonly fromS: number;
+  readonly toS: number;
+  readonly byMm: number;
+}
+
+export type HostedSlidePlan =
+  | { readonly ok: true; readonly slides: readonly HostedPipeSlide[] }
+  /** The items need more straight pipe than there is between the end fittings. */
+  | { readonly ok: false; readonly needMm: number; readonly haveMm: number };
+
+const SPAN_TOL = 0.5;
+
+/** Where each hosted item sits on `seg` by its real length, and the straight pipe left between the end fittings. */
+export function hostedPipeLayout(elements: Elements, seg: RunSegment): HostedPipeLayout {
   const piece = straightPiece(elements, seg);
   const total = piece.lengthMm + piece.cutStart + piece.cutEnd;
   const system = systemOf(elements, seg);
-  const spans: Array<{ id: ElementId; lo: number; hi: number; name: string }> = [];
+  const spans: HostedPipeSpan[] = [];
   for (const id of seg.branches) {
     const b = elements[id];
     if (b?.kind !== "run_fitting" || !b.host) continue;
     const rf = resolveFitting(system, b);
     const half = rf?.family.pipe ? hostedHalfLength(elements, b, rf) : 0;
-    spans.push({ id: b.id, lo: b.host.s - half, hi: b.host.s + half, name: runLabel(elements, b) });
+    spans.push({ id: b.id, s: b.host.s, half, name: runLabel(elements, b) });
   }
+  spans.sort((a, b) => a.s - b.s || (a.id < b.id ? -1 : 1));
+  return { spans, lo: piece.cutStart, hi: total - piece.cutEnd };
+}
+
+/**
+ * L1 isotonic regression. For each prefix the max-heap holds the breakpoints
+ * of its minimum travel cost as the right bound varies. Adding |x - target|
+ * inserts the target twice and removes the maximum (one replacement and
+ * one insertion). Backtrack through the prefix optima to keep them ordered.
+ * O(n log n) time and O(n) space, including a long run of crowded fittings.
+ */
+function lowerOptimum(targets: number[], lo: number, hi: number): number[] {
+  const heap: number[] = [];
+  const at = targets.map((target) => {
+    const x = Math.max(lo, Math.min(target, hi));
+    if (heap.length && heap[0]! > x) {
+      let i = 0;
+      while (2 * i + 1 < heap.length) {
+        let child = 2 * i + 1;
+        if (child + 1 < heap.length && heap[child + 1]! > heap[child]!) child++;
+        if (heap[child]! <= x) break;
+        heap[i] = heap[child]!;
+        i = child;
+      }
+      heap[i] = x;
+    }
+    let i = heap.length;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (heap[parent]! >= x) break;
+      heap[i] = heap[parent]!;
+      i = parent;
+    }
+    heap[i] = x;
+    return heap[0]!;
+  });
+  for (let i = at.length - 2; i >= 0; i--) at[i] = Math.min(at[i]!, at[i + 1]!);
+  return at;
+}
+
+/** A flat optimum can spread the same travel over several branches. Break ties
+ * between the two extreme solutions in favour of leaving more fittings alone. */
+function leastTravel(targets: number[], lo: number, hi: number): number[] {
+  const lower = lowerOptimum(targets, lo, hi);
+  const moves = (at: number[]) => at.filter((s, i) => Math.abs(s - targets[i]!) >= 1e-3).length;
+  const count = moves(lower);
+  if (count < 2) return lower;
+  const upper = lowerOptimum(targets.map((s) => -s).reverse(), -hi, -lo).reverse().map((s) => -s);
+  return moves(upper) < count ? upper : lower;
+}
+
+/**
+ * Minimise total slide distance without changing order or moving fixed
+ * branches. Fixed fittings split the host into independent intervals. In
+ * each, subtract the space taken by the fittings themselves: the remaining
+ * gaps from the start must be nondecreasing for the bodies to clear.
+ */
+export function hostedSlidePlan(layout: HostedPipeLayout, fixed?: ReadonlySet<string>): HostedSlidePlan {
+  const slides: HostedPipeSlide[] = [];
+  const { spans } = layout;
+  let lo = layout.lo;
+  let first = 0;
+  for (let end = 0; end <= spans.length; end++) {
+    const anchor = spans[end];
+    if (anchor && !fixed?.has(anchor.id)) continue;
+    const hi = anchor ? anchor.s - anchor.half : layout.hi;
+    const free = spans.slice(first, end);
+    let edge = lo;
+    let fits = true;
+    const centres = free.map((span) => {
+      if (span.s - span.half < edge - SPAN_TOL) fits = false;
+      edge = span.s + span.half;
+      return span.s;
+    });
+    if (!fits || edge > hi + SPAN_TOL) {
+      let needMm = 0;
+      const offsets = free.map((span) => {
+        needMm += 2 * span.half;
+        return needMm - span.half;
+      });
+      if (needMm > hi - lo + SPAN_TOL) return { ok: false, needMm, haveMm: Math.max(0, hi - lo) };
+      const at = leastTravel(centres.map((s, i) => s - offsets[i]!), lo, hi - needMm);
+      free.forEach((span, i) => {
+        const toS = Math.round((at[i]! + offsets[i]!) * 1000) / 1000;
+        if (Math.abs(toS - span.s) < 1e-3) return;
+        slides.push({ id: span.id, name: span.name, fromS: span.s, toS, byMm: toS - span.s });
+      });
+    }
+    first = end + 1;
+    if (anchor) lo = anchor.s + anchor.half;
+  }
+  return { ok: true, slides };
+}
+
+/** "at least 0'-3 1/2\" toward the start of the pipe (to 8'-2\" from its start)": which way and how far, for a person and for a script. */
+export function hostedSlideWords(slide: HostedPipeSlide, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  return `at least ${lengthText(Math.abs(slide.byMm), units, { round: "up" })} toward the ${slide.byMm < 0 ? "start" : "end"} of the pipe (to ${lengthText(slide.toS, units)} from its start)`;
+}
+
+/** Hosted pipe items (tees, valves, cleanouts) clear of the fittings at the ends and of each other, by their real lengths. */
+export function hostedPipeIssues(elements: Elements, seg: RunSegment, issues: RunIssue[], units: UnitSystem = DEFAULT_UNIT_SYSTEM): void {
+  if (seg.branches.length === 0) return;
+  const layout = hostedPipeLayout(elements, seg);
+  const spans = layout.spans.map((s) => ({ id: s.id, lo: s.s - s.half, hi: s.s + s.half, name: s.name }));
   const segName = runLabel(elements, seg);
+  let plan: HostedSlidePlan | null = null;
   for (const s of spans) {
-    if (s.lo < piece.cutStart - 0.5 || s.hi > total - piece.cutEnd + 0.5) {
-      issues.push({ code: "outside_host", message: `The ${s.name} needs ${lengthText(s.hi - s.lo, units, { round: "up" })} of straight ${segName}; it runs into the fitting at the end. Slide it along`, elementIds: [s.id, seg.id] });
+    if (s.lo < layout.lo - SPAN_TOL || s.hi > layout.hi + SPAN_TOL) {
+      plan ??= hostedSlidePlan(layout);
+      const slide = plan.ok ? plan.slides.find((x) => x.id === s.id) : undefined;
+      const which = s.lo < layout.lo - SPAN_TOL ? "start" : "end";
+      const fix = slide
+        ? `Slide it (${s.id}) ${hostedSlideWords(slide, units)}`
+        : plan.ok
+          ? `Slide it (${s.id}) along`
+          : `Sliding won't help: the fittings on this pipe need ${lengthText(plan.needMm, units, { round: "up" })} of it and it has ${lengthText(plan.haveMm, units)} between its end fittings. Make the pipe longer, or move a branch (${s.id}) off it`;
+      issues.push({ code: "outside_host", message: `The ${s.name} needs ${lengthText(s.hi - s.lo, units, { round: "up" })} of straight ${segName}; it runs into the fitting at the ${which}. ${fix}`, elementIds: [s.id, seg.id] });
     }
   }
   spans.sort((a, b) => a.lo - b.lo);
   for (let i = 1; i < spans.length; i++) {
     const a = spans[i - 1];
     const b = spans[i];
-    if (a && b && b.lo < a.hi - 0.5) issues.push({ code: "tap_spacing", message: `The ${a.name} and the ${b.name} overlap on the ${segName} by ${lengthText(a.hi - b.lo, units)}; move one along`, elementIds: [a.id, b.id] });
+    if (a && b && b.lo < a.hi - SPAN_TOL) issues.push({ code: "tap_spacing", message: `The ${a.name} and the ${b.name} overlap on the ${segName} by ${lengthText(a.hi - b.lo, units)}; move one along`, elementIds: [a.id, b.id] });
   }
 }
 

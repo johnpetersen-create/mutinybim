@@ -440,7 +440,7 @@ export function partsOfChangedTypes(before: ModelState, after: ModelState, ids: 
 
 // ── decisionImpactsFor ─────────────────────────────────────────────────────
 
-const DEFAULT_DECISION_IMPACT_LIMIT = 50;
+export const DEFAULT_DECISION_IMPACT_LIMIT = 50;
 
 const IMPACT_KIND_ORDER: Readonly<Record<DecisionImpactKind, number>> = {
   determination: 0,

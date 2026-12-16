@@ -1,7 +1,7 @@
 'use client'
 
-import { boundsRooms, elementsOfKind, elementValueSource, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, unitSystemOf, type BimElement, type ElementTypeElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
-import { GLAZED_LEAF_KEY, resolveDoorOperation } from '@permitzip/bim-pack-architecture'
+import { boundsRooms, elementsOfKind, elementValueSource, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, unitSystemOf, type BimElement, type ElementTypeElement, type ModelState, type Opening, type ParamValue } from '@permitzip/bim-kernel'
+import { GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, resolveDoorOperation } from '@permitzip/bim-pack-architecture'
 import { formatRating, ratingKindRow, ratingOf, ratingSourceOf } from '@permitzip/bim-kernel/rated-routes'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Badge } from '../../ui/badge'
@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import { Switch } from '../../ui/switch'
 import type { SubmitCommand } from '../views-sheets/types'
 import { EditTypeDialog, type NewTypeRequest } from './EditTypeDialog'
+import { GlazingDividerFields } from './GlazingDividerFields'
 import { MaterialFinishPanel } from './MaterialFinishPanel'
 import { instanceRatingField } from './type-fields'
 import { doorFlipCommand } from './tools/door-flips'
@@ -280,7 +281,7 @@ function FireRatingField({ model, el, type, what, submit, editBlocked, notify }:
 }
 
 /** Flip hinge (to the other jamb) and Flip swing (to the other side of the wall), as in Revit's flip arrows; the plan and 3D redraw from the edit. */
-function DoorFlips({ model, el, submit, editBlocked, notify }: { readonly model: ModelState; readonly el: BimElement; readonly submit: SubmitCommand; readonly editBlocked: string | null; readonly notify: Props['notify'] }): ReactNode {
+function DoorFlips({ model, el, submit, editBlocked, notify }: { readonly model: ModelState; readonly el: Opening; readonly submit: SubmitCommand; readonly editBlocked: string | null; readonly notify: Props['notify'] }): ReactNode {
   const flip = (which: 'hinge' | 'swing') => {
     const command = doorFlipCommand(model.elements, el, which)
     if (typeof command === 'string') {
@@ -294,7 +295,9 @@ function DoorFlips({ model, el, submit, editBlocked, notify }: { readonly model:
     }
   }
   const op = resolveDoorOperation(el, model.elements)
+  const singleSwing = op === 'SINGLE_SWING_LEFT' || op === 'SINGLE_SWING_RIGHT'
   const glazing = elementValueSource(model.elements, el, GLAZED_LEAF_KEY)
+  const dividers = elementValueSource(model.elements, el, GLAZING_DIVIDERS_KEY)
   const setGlazing = (value: boolean | null) => {
     const err = submit({ type: 'set_element_values', elementIds: [el.id], values: { [GLAZED_LEAF_KEY]: value } }, 'Change door leaf glazing')
     if (err) notify(err, 'error')
@@ -311,7 +314,7 @@ function DoorFlips({ model, el, submit, editBlocked, notify }: { readonly model:
           Flip swing
         </Button>
       </div>
-      {op === 'SINGLE_SWING_LEFT' || op === 'SINGLE_SWING_RIGHT' ? (
+      {singleSwing ? (
         <div className="flex items-center gap-2">
           <Switch id="architecture-glazed-leaf" disabled={editBlocked !== null} checked={glazing.value === true} onCheckedChange={setGlazing} />
           <FieldLabel htmlFor="architecture-glazed-leaf">Glazed leaf</FieldLabel>
@@ -321,6 +324,9 @@ function DoorFlips({ model, el, submit, editBlocked, notify }: { readonly model:
         </div>
       ) : null}
       <FieldDescription>{editBlocked ?? hingeWhy ?? 'Hinge: the jamb it hangs on. Swing: the side of the wall it opens to.'}</FieldDescription>
+      {singleSwing && glazing.value === true ? (
+        <GlazingDividerFields key={JSON.stringify([el.id, el.width, el.height, dividers.from, dividers.value])} el={el} source={dividers} units={unitSystemOf(model)} submit={submit} blocked={editBlocked !== null} />
+      ) : null}
     </Field>
   )
 }

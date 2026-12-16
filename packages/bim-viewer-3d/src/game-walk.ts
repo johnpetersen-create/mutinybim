@@ -535,6 +535,17 @@ export class GameWalkController {
     this.onExit = onExit ?? null;
     this.onSpeedStep = onSpeedStep ?? null;
     this.active = true;
+    this.resetFromCamera();
+    this.pointerLocked =
+      typeof document !== "undefined" && domElement !== null && document.pointerLockElement === domElement;
+
+    this.bindEvents();
+  }
+
+  /** Adopt a new pose without releasing pointer lock or restarting the walk session. */
+  resetFromCamera(): void {
+    const { camera, getColliders } = this;
+    if (!this.active || !camera || !getColliders) return;
     this.crouched = false;
     this.sprinting = false;
     this.draggingLook = false;
@@ -554,8 +565,10 @@ export class GameWalkController {
 
     this.footY = camera.position.y - this.currentEyeHeight;
     const initialColliders = getColliders();
-    this.spatialIndex.rebuild(initialColliders);
-    this.collidersDirty = false;
+    if (this.collidersDirty) {
+      this.spatialIndex.rebuild(initialColliders);
+      this.collidersDirty = false;
+    }
     const snappedGround = resolveGroundHeight(
       camera.position,
       this.footY,
@@ -568,11 +581,6 @@ export class GameWalkController {
       camera.position.y = this.footY + this.currentEyeHeight;
     }
     this.groundSettled = true;
-
-    this.pointerLocked =
-      typeof document !== "undefined" && domElement !== null && document.pointerLockElement === domElement;
-
-    this.bindEvents();
   }
 
   /** Exit walkthrough mode, release pointer lock, and unbind all listeners. */
@@ -774,6 +782,7 @@ export class GameWalkController {
         if (isEditableTarget(e.target)) return;
 
         if (e.code === "Escape") {
+          if (e.defaultPrevented) return;
           e.preventDefault();
           this.stop();
           return;

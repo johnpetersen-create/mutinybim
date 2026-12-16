@@ -277,6 +277,14 @@ describe("script-sent-once", () => {
     expect(String(index.send_once)).toContain("script_id");
 
     // Progressive namespace drill-down: large namespaces return compact name+summary; namespace+search narrows to full examples.
+    expect(index.kit).toEqual(expect.arrayContaining([expect.stringMatching(/^acoustics \(\d+\): /)]));
+    const acoustics = await c.call("bim_script_reference", { namespace: "acoustics" });
+    expect((acoustics.functions as { name: string }[]).map((f) => f.name)).toEqual(
+      expect.arrayContaining(["acoustics.panel", "acoustics.schedule", "acoustics.takeoff"]),
+    );
+    const treatment = await c.call("bim_script_reference", { example: "acoustic-treatment" });
+    expect(treatment).toMatchObject({ example: "acoustic-treatment", source: expect.stringContaining("acoustics.panel") });
+
     const routesNs = await c.call("bim_script_reference", { namespace: "routes" });
     expect(routesNs).toMatchObject({ namespace: "routes", compact: true });
     expect(String(routesNs.read_more)).toContain('topic: "<name>"');

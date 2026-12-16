@@ -18,6 +18,7 @@ import { exportIfc, importIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import commercialKitchen from "../../bim-script/examples/commercial-kitchen-dwv-grease";
 import waterRecirc from "../../bim-script/examples/domestic-water-recirc-pressure-loss";
+import dwvFittingRules from "../../bim-script/examples/dwv-fitting-rules";
 import plumbingRiser from "../../bim-script/examples/plumbing-riser";
 import rooftopUnit from "../../bim-script/examples/rooftop-unit";
 import { IfcText, hostModel } from "./i9-fixtures";
@@ -28,9 +29,9 @@ const TIME_STAMP = "2026-11-12T00:00:00";
 const FT = 304.8;
 
 /** Runs a script on an empty model and commits its edits; returns the log so a test can add commands. */
-async function build(def: ScriptDefinition): Promise<Log> {
+async function build(def: ScriptDefinition, values: Parameters<typeof runScript>[1]["values"] = {}): Promise<Log> {
   const m = new Log({ modelId: "examples", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
-  const out = await runScript(def, { slice: sliceModel(m.head, def.manifest.reads, [], FEATURES), values: {}, scriptHash: "sha256:import-run-fittings" });
+  const out = await runScript(def, { slice: sliceModel(m.head, def.manifest.reads, [], FEATURES), values, scriptHash: "sha256:import-run-fittings" });
   if (out.kind !== "edits") throw new Error(`expected edits, got ${out.kind}`);
   for (const batch of out.batches) m.ok(batch);
   return m;
@@ -449,6 +450,51 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
       const landed = landImport(empty(), plan.records, size ? { size } : {});
       expect(landed.dropped).toEqual([]);
       expect(runIssues(landed.model)).toEqual([]);
+    }
+  });
+
+  it("keeps the 45° lateral and the square branch distinct on the same resized, pitched drain", async () => {
+    const model = (await build(dwvFittingRules, { slide_hosted: true })).head;
+    const { plan, fittings, twin, twinRef } = roundTrip(model);
+    const branches = fittings.filter((f) => f.host);
+    expect(branches.map((f) => f.family).sort()).toEqual(["dwv.combo_wye_eighth", "dwv.wye"]);
+    for (const f of branches) {
+      const got = twin(f.id);
+      if (!f.host || got?.kind !== "run_fitting") throw new Error(`${f.label} did not come back as a hosted fitting`);
+      expect(got.family).toBe(f.family);
+      expect(got.params).toEqual(f.params);
+      expect(got.angleDeg).toBe(f.angleDeg);
+      expect(got.host).toEqual({ ...f.host, segmentId: twin(f.host.segmentId)?.id });
+      expect(got.position).toEqual(f.position);
+      expect(got.ports).toEqual(f.ports.map((p) => ({ ...p, link: twinRef(p.link) })));
+    }
+    expectLinksMutual(plan.records);
+    const landed = landImport(empty(), plan.records);
+    expect(landed.dropped).toEqual([]);
+    expect(runIssues(landed.model)).toEqual([]);
+  });
+
+  it("checks the named pipe branch against the port angle at either edge of the one-degree fitting tolerance", async () => {
+    const model = (await build(dwvFittingRules, { slide_hosted: true })).head;
+    const { text, report } = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
+    const read = readIfcSource(text, READ);
+    const branches = ofKind(Object.values(model.elements), "run_fitting").filter((fit) => fit.host);
+    expect(branches).toHaveLength(2);
+    for (const f of branches) {
+      const trunkPort = read.products.find((p) => p.sourceId === report.globalIds[f.id])?.ports.find((p) => p.name === "Trunk");
+      if (!trunkPort || !f.host) throw new Error("fixture: missing trunk connection");
+      const square = f.angleDeg === undefined;
+      const nominal = square ? 90 : 45;
+      for (const angle of square ? [89, 88.96] : [43.5, 43.96, 44, 45.75, 46, 46.04, 46.5]) {
+        const radians = (angle * Math.PI) / 180;
+        const direction = { x: -Math.cos(radians), y: f.host.side * Math.sin(radians), z: 0 };
+        const products = read.products.map((p) => ({ ...p, ports: p.ports.map((port) => port.connectedTo.includes(trunkPort.id) ? { ...port, direction } : port) }));
+        const plan = planIfcImport({ ...read, products }, { model: empty(), ...PLAN });
+        const got = twins(model, report.globalIds, plan).twin(f.id);
+        if (got?.kind !== "run_fitting") throw new Error(`missing branch at ${angle}°`);
+        expect(got.angleDeg).toBe(angle === 89 ? undefined : angle);
+        expect(got.family).toBe(Math.abs(angle - nominal) <= 1 ? f.family : undefined);
+      }
     }
   });
 

@@ -2,14 +2,17 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { installFirstPartyAddOns } from '@permitzip/bim-first-party'
 import { twoLevels } from '../../bim-kernel/__tests__/a13a-fixtures'
 import { ArchitectureProperties } from '../src/editor/architecture/ArchitectureProperties'
+import { fieldsForClasses } from '../src/editor/architecture/type-fields'
 
-it('overrides a glazed door type, restores it and hides the switch for other operations', () => {
+const key = 'architecture.glazing_dividers'
+
+function glazedDoor(dividers?: string) {
   installFirstPartyAddOns()
   const m = twoLevels('glazed-leaf')
   m.ok({ type: 'create_element', kind: 'wall', elementId: 'w', levelId: 'L1', size: { thicknessMm: 200, heightMm: 3000 },
     placement: { kind: 'line', start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } })
   m.ok({ type: 'create_element_type', typeId: 'type', name: 'Balcony', forKinds: ['opening'],
-    values: { 'architecture.glazed_leaf': true, 'architecture.door_operation': 'SINGLE_SWING_RIGHT' } })
+    values: { 'architecture.glazed_leaf': true, 'architecture.door_operation': 'SINGLE_SWING_RIGHT', ...(dividers ? { [key]: dividers } : {}) } })
   m.ok({ type: 'create_hosted', elementId: 'd', kind: 'opening', openingType: 'door', hostId: 'w', typeId: 'type',
     s: 2500, side: 1, size: { widthMm: 1000, heightMm: 2100 } })
   const panel = (blocked: string | null = null) => (
@@ -17,16 +20,97 @@ it('overrides a glazed door type, restores it and hides the switch for other ope
       submit={command => { m.ok({ ...command }); return null }} notify={jest.fn()} />
   )
   const ui = render(panel())
+  return { m, ui, panel }
+}
+
+it('overrides a glazed door type, restores it and hides the switch for other operations', () => {
+  const { m, ui, panel } = glazedDoor()
   const toggle = () => screen.getByRole('switch', { name: 'Glazed leaf' })
   expect(toggle()).toBeChecked()
+  expect(screen.getByLabelText('Horizontal dividers')).toHaveValue('')
   fireEvent.click(toggle())
   ui.rerender(panel())
   expect(toggle()).not.toBeChecked()
+  expect(screen.queryByLabelText('Horizontal dividers')).toBeNull()
   fireEvent.click(within(screen.getByTestId('architecture-door-flips')).getByRole('button', { name: 'Reset' }))
   ui.rerender(panel('Read only'))
   expect(toggle()).toBeChecked()
   expect(toggle()).toBeDisabled()
+  expect(screen.getByLabelText('Vertical dividers')).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Apply dividers' })).toBeDisabled()
   m.ok({ type: 'set_element_values', elementIds: ['d'], values: { 'architecture.door_operation': 'SLIDING_TO_LEFT' } })
   ui.rerender(panel())
   expect(screen.queryByRole('switch', { name: 'Glazed leaf' })).toBeNull()
+  expect(screen.queryByLabelText('Vertical dividers')).toBeNull()
+})
+
+it.each([
+  ['imperial', `0'-0 13/16"`, `0'-1 3/16"`],
+  ['metric', '20 mm', '30 mm'],
+] as const)('shows pane clearance and divider width in %s units', (unitSystem, clearance, width) => {
+  const { m, ui, panel } = glazedDoor()
+  if (unitSystem === 'metric') m.ok({ type: 'set_model_unit_system', unitSystem, expected: 'imperial' })
+  ui.rerender(panel())
+  const before = m.head
+  fireEvent.change(screen.getByLabelText('Vertical dividers'), { target: { value: '0.42, 0.43' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply dividers' }))
+  expect(screen.getByRole('alert')).toHaveTextContent(`at least ${clearance} of glass beside each ${width} divider`)
+  expect(m.head).toBe(before)
+})
+
+it('checks both axes together and can override, clear and restore inherited dividers', () => {
+  const { m, ui, panel } = glazedDoor('{"horizontal":[0.5]}')
+  const horizontal = () => screen.getByLabelText('Horizontal dividers')
+  const vertical = () => screen.getByLabelText('Vertical dividers')
+  const apply = () => fireEvent.click(screen.getByRole('button', { name: 'Apply dividers' }))
+  const own = () => {
+    const door = m.head.elements.d
+    return door?.kind === 'opening' ? door.values?.[key] : undefined
+  }
+  expect(fieldsForClasses(['arch.door'], {}).map((f) => f.key)).not.toContain(key)
+  expect(horizontal()).toHaveValue('0.5')
+  fireEvent.change(horizontal(), { target: { value: '0.25, 0.75' } })
+  fireEvent.change(vertical(), { target: { value: '0.42, 0.43' } })
+  const before = m.head
+  apply()
+  expect(screen.getByRole('alert')).toHaveTextContent(/vertical/i)
+  expect(m.head).toBe(before)
+  fireEvent.keyDown(vertical(), { key: 'Escape' })
+  expect(horizontal()).toHaveValue('0.5')
+  expect(vertical()).toHaveValue('')
+  fireEvent.change(horizontal(), { target: { value: '0.25, 0.75' } })
+  fireEvent.change(vertical(), { target: { value: '0.42' } })
+  fireEvent.keyDown(vertical(), { key: 'Enter' })
+  ui.rerender(panel())
+  expect(own()).toBe('{"horizontal":[0.25,0.75],"vertical":[0.42]}')
+  expect(vertical()).toHaveValue('0.42')
+  fireEvent.change(horizontal(), { target: { value: '' } })
+  fireEvent.change(vertical(), { target: { value: '' } })
+  apply()
+  ui.rerender(panel())
+  expect(own()).toBe('{}')
+  expect(horizontal()).toHaveValue('')
+  fireEvent.click(screen.getByRole('button', { name: 'Reset dividers' }))
+  ui.rerender(panel())
+  expect(own()).toBeUndefined()
+  expect(horizontal()).toHaveValue('0.5')
+})
+
+it('flags a layout that no longer fits after a type change and lets the user clear it', () => {
+  const { m, ui, panel } = glazedDoor()
+  fireEvent.change(screen.getByLabelText('Vertical dividers'), { target: { value: '0.06' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply dividers' }))
+  m.ok({ type: 'create_element_type', typeId: 'narrow', name: 'Narrow', forKinds: ['opening'],
+    size: { widthMm: 700 }, values: { 'architecture.glazed_leaf': true, [key]: '{"vertical":[0.06]}' } })
+  m.ok({ type: 'set_element_type', elementIds: ['d'], typeId: 'narrow' })
+  ui.rerender(panel())
+  expect(screen.getByRole('alert')).toHaveTextContent(/do not fit/i)
+  fireEvent.click(screen.getByRole('button', { name: 'Apply dividers' }))
+  ui.rerender(panel())
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByLabelText('Vertical dividers')).toHaveValue('')
+  const cleared = m.head
+  fireEvent.click(screen.getByRole('button', { name: 'Reset dividers' }))
+  expect(screen.getByRole('alert')).toHaveTextContent(/type.*do not fit/i)
+  expect(m.head).toBe(cleared)
 })
