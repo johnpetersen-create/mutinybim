@@ -11,7 +11,7 @@
  * Fails on main: every such wall stayed linked as "its shape is cut by another shape".
  */
 import { measuredValue, OPENING_SILL_KEY, type Wall } from "@permitzip/bim-kernel";
-import { importIfc } from "../src";
+import { danglingReferences, exportIfc, importIfc, readStep } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
 type P2 = readonly [number, number];
@@ -326,4 +326,31 @@ it.each([2600, 2400])("checks the native opening width against a foot step endin
     expect(wallsOf(plan)).toHaveLength(1);
     expect(door).toMatchObject({ width: 900 });
   }
+});
+
+function roundTrip(plan: ReturnType<typeof importIfc>) {
+  const model = { ...opts.model, elements: { ...opts.model.elements, ...Object.fromEntries(plan.records.map(r => [r.id, r])) } };
+  const { text, report } = exportIfc({ model, project: { id: "wall-profile", name: "Wall profile" }, timeStamp: "2026-12-01T00:00:00" });
+  expect(report.warnings).toEqual([]);
+  expect(danglingReferences(readStep(text))).toEqual([]);
+  return importIfc(text, opts);
+}
+
+it("exports the stepped foot beside a door without raising the rest of the wall", () => {
+  const { plan } = withDoor([{ at: [0, 0, 600], n: [0, 0, -1], bound: inPlan([[0, -100], [2400, -100], [2400, 100], [0, 100]]) }],
+    3000, 0, [6000, 200, 3000]);
+  const again = roundTrip(plan);
+  const wall = wallsOf(again)[0];
+  expect(profile(wall)).toEqual([[0, 600, 3000], [2400, 600, 3000], [2400, 0, 3000], [6000, 0, 3000]]);
+  const door = again.records.find(r => r.kind === "opening");
+  if (!wall || !door) throw new Error("Expected the wall and opening after export");
+  expect(door).toMatchObject({ width: 900, height: 2100, position: { x: 3000, y: 0 } });
+  // The void is deducted once, by IfcRelVoidsElement.
+  expect(measuredValue({ [wall.id]: wall, [door.id]: door }, wall.id, "qto.volume")).toBeCloseTo((6 * 3 - 2.4 * 0.6 - 0.9 * 2.1) * 0.2, 6);
+});
+
+it("exports both the rising foot and the sloping head relative to the wall's level", () => {
+  const { plan, wall } = one([{ at: [0, 0, 100], n: [0.1, 0, -1] }, { at: [0, 0, 3000], n: [0.2, 0, 1] }]);
+  expect(profile(wall)).toEqual([[0, 100, 3000], [4000, 500, 2200]]);
+  expect(profile(wallsOf(roundTrip(plan))[0])).toEqual(profile(wall));
 });
