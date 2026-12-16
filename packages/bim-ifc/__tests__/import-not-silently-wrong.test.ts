@@ -447,6 +447,29 @@ describe("trying to break it", () => {
     expect(ofKind(importIfc(t.text(), opts).records, "wall")).toHaveLength(0);
   });
 
+  it.each([0, 1])("measures the face in wall axes for a profile turned by %i eighth turns", (turn) => {
+    const planFor = (height: number) => {
+      const t = IfcText.start();
+      t.storey("Level 1", 0);
+      // Rotate the profiles inside unchanged placements. The opening is at the wall midpoint.
+      const shape = (width: number, depth: number, up: number) =>
+        t.body([t.extrude(t.rect(width, depth, [0, 0], [1, turn]), up)]);
+      const wall = t.product("Level 1", "IFCWALL", "W", [0, 0, 0], shape(20000, 200, 3000), ".STANDARD.");
+      const p = t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([0, 0, 500]));
+      const o = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Slot',$,$,#${p},#${shape(150, 220, height)},$,.OPENING.`);
+      t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${o}`);
+      return importIfc(t.text(), opts);
+    };
+    // Both are under 2% by volume. Only the 0.30 m² slot exceeds the face limit.
+    const large = planFor(2000);
+    expect(ofKind(large.records, "wall")).toHaveLength(0);
+    expect(Object.keys(linked(large)).join()).toMatch(/1 opening with nothing in it/);
+    expect(large.report.notes.some((n) => n.includes("came in without"))).toBe(false);
+    const small = planFor(150);
+    expect(ofKind(small.records, "wall")).toHaveLength(1);
+    expect(small.report.notes.some((n) => n.includes("came in without"))).toBe(true);
+  });
+
   it("a 1 m x 1 m hatch in a 20 m wall keeps it linked, though it is under 2% of the wall's volume", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);

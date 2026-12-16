@@ -36,7 +36,7 @@ import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { matchesPartBox } from "./box-evidence";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
-import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, layerStack } from "./shape";
+import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { unevenLayers } from "./uneven-layers";
 import { cutBody, cutFoot, cutTop, highestFoot, withoutTopCuts, type CutBody } from "./wall-top";
 import { FOOT_CUTS, OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTION, type ImportExtrusion, type ImportFeature, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
@@ -159,7 +159,7 @@ const BIGGEST_LEFT_OUT = 100_000;
  * 0.1 m² on its face, so a long wall can't hide a big hole. Then `note` says what it came in without; otherwise
  * `reason` says why it stays linked.
  */
-function featuresNotHeld(p: ImportProduct, trimmedVolume?: number): { reason: string } | { note: string } | null {
+function featuresNotHeld(p: ImportProduct, axis: PlanAxis, trimmedVolume?: number): { reason: string } | { note: string } | null {
   const features = p.features ?? [];
   if (features.length === 0) return null;
   const count = (kind: ImportFeature["kind"], one: string, many: string) => {
@@ -170,9 +170,10 @@ function featuresNotHeld(p: ImportProduct, trimmedVolume?: number): { reason: st
     .filter((x): x is string => x !== null);
   const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
   const own = Math.min(trimmedVolume ?? Infinity, p.geometry.extrusions.reduce((sum, x) => sum + extrusionVolume(x), 0));
+  const host = wallFeatureFrame(p, axis);
   let changed = 0, biggest = 0;
   for (const feature of features) {
-    const { volume, face } = featureSize(feature, p.placement);
+    const { volume, face } = featureSize(feature, host);
     changed += volume;
     if (feature.kind !== "projection") biggest = Math.max(biggest, face);
   }
@@ -182,11 +183,42 @@ function featuresNotHeld(p: ImportProduct, trimmedVolume?: number): { reason: st
   return { reason: `the file gives it ${list}, and a wall here only holds a hole a door or window fills, so it would come in solid there` };
 }
 
+/** The profile can turn inside the product placement. Bound every extrusion in
+ * the resolved wall frame once, including any ends that extend beyond its axis. */
+function wallFeatureFrame(p: ImportProduct, axis: PlanAxis): ImportProduct["placement"] {
+  if (!p.placement?.bounds) return null;
+  const dx = axis.end.x - axis.start.x, dy = axis.end.y - axis.start.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 0)) return null;
+  const xAxis = { x: dx / length, y: dy / length, z: 0 };
+  const origin = { ...axis.start, z: 0 };
+  const min = { x: Infinity, y: Infinity, z: Infinity };
+  const max = { x: -Infinity, y: -Infinity, z: -Infinity };
+  const include = (x: number, y: number, z: number) => {
+    const along = (x - origin.x) * xAxis.x + (y - origin.y) * xAxis.y;
+    const across = (y - origin.y) * xAxis.x - (x - origin.x) * xAxis.y;
+    min.x = Math.min(min.x, along);
+    max.x = Math.max(max.x, along);
+    min.y = Math.min(min.y, across);
+    max.y = Math.max(max.y, across);
+    min.z = Math.min(min.z, z);
+    max.z = Math.max(max.z, z);
+  };
+  for (const { base, along } of p.geometry.extrusions) {
+    for (const q of base) {
+      include(q.x, q.y, q.z);
+      include(q.x + along.x, q.y + along.y, q.z + along.z);
+    }
+  }
+  if (!Number.isFinite(min.x)) return null;
+  return { origin, xAxis, zAxis: { x: 0, y: 0, z: 1 }, bounds: { min, max } };
+}
+
 /**
  * At most how much a feature cuts from its host or adds to it, mm³, and how much of the host's face it covers, mm²
  * (Infinity: can't be told). Measured on the box round its body along the host's axes, for a cut clipped to the
  * host's own box (an opening deeper than the wall, or running on past its end, takes no more than the wall has
- * there); the volume no more than its body's own. The face is the host's two longer sides: a wall's length and height.
+ * there); the volume no more than its body's own. The face spans distance along the wall and height.
  */
 function featureSize(f: ImportFeature, host: ImportProduct["placement"]): { volume: number; face: number } {
   const unknown = { volume: Infinity, face: Infinity };
@@ -208,10 +240,7 @@ function featureSize(f: ImportFeature, host: ImportProduct["placement"]): { volu
   const [bLo, bHi] = [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]];
   const clip = f.kind !== "projection";
   const spans = [0, 1, 2].map((i) => Math.max(0, Math.min(hi[i] as number, clip ? (bHi[i] as number) : Infinity) - Math.max(lo[i] as number, clip ? (bLo[i] as number) : -Infinity)));
-  // The host's thinnest side is its thickness: the face is the other two.
-  const sides = [0, 1, 2].map((i) => (bHi[i] as number) - (bLo[i] as number));
-  const thin = sides.indexOf(Math.min(...sides));
-  const face = spans.reduce((prod, s, i) => (i === thin ? prod : prod * s), 1);
+  const face = (spans[0] as number) * (spans[2] as number);
   return { volume: Math.min(own, (spans[0] as number) * (spans[1] as number) * (spans[2] as number)), face };
 }
 
@@ -253,7 +282,7 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
       return fail(geometry.extrusions.length === 0 ? "the file gives it no body to build it from, only other representations (such as its axis line)" : NOT_ONE_PIECE);
     }
     if (!gapsAreOpenings(run, ctx.openingsIn?.(p) ?? [])) return fail(PIECES_GAP_NOT_FILLED);
-    const unheld = featuresNotHeld(p);
+    const unheld = featuresNotHeld(p, run);
     if (unheld && "reason" in unheld) return fail(unheld.reason);
     if (unheld) ctx.note(unheld.note);
     rememberWall(ctx.joinedTo, p.sourceId, { level, ...(run.angledFootprint ? { angled: { label: nameOf(p), footprint: run.angledFootprint } } : {}) });
@@ -286,7 +315,7 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
   if (p.features?.length) {
     // Compare with what is left after both cuts. An invalid profile gives no allowance.
     const face = body.stations ? profileAreaMm2(body.stations, (s) => s.top - s.base) : length * (body.top - body.bottom);
-    const unheld = featuresNotHeld(p, (face ?? 0) * axis.thickness);
+    const unheld = featuresNotHeld(p, axis, (face ?? 0) * axis.thickness);
     if (unheld && "reason" in unheld) return fail(unheld.reason);
     if (unheld) ctx.note(unheld.note);
   }
