@@ -6,17 +6,22 @@
  * (`packages/bim-editor/demo/local-linked-models.ts`) call these routes.
  *
  * What it trusts: nothing from the page names a file. Every file lives under
- * `dir/files/` with a name the server made (a random UUID), the page only
- * ever sends those ids, and each is checked against the pattern before it
- * touches a path. Uploads stop at 150 MB, must start like an IFC file, and
- * the file's text is never sent back to the page or written into a message.
+ * `dir/files/` with a name the server made: an upload lands in a random
+ * `<uuid>.part`, then is kept once by its content as `<sha256>.ifc`, and its
+ * conversion as `<sha256>.frag`. The page only ever sends version ids, each
+ * checked against the pattern before the server looks anything up. Uploads
+ * stop at 150 MB, must start like an IFC file, and the file's text is never
+ * sent back to the page or written into a message.
+ *
  * Unlinking keeps a model's files (the editor promises that linking it again
- * is quick); delete the folder to free the space.
+ * is quick): the same file linked again is stored once and not converted
+ * again. Nothing is deleted automatically; the dev server prints the folder
+ * when it starts, and deleting that folder frees the space.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream, existsSync } from "node:fs";
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,9 +36,11 @@ const CONVERT_TIMEOUT_MS = 10 * 60 * 1000;
 const CONVERT_HEAP_MB = 3072;
 
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const SHA_RE = /^[0-9a-f]{64}$/;
 const loopback = (ip: string | undefined) => ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
 
-type VersionStatus = "awaiting_upload" | "queued" | "converting" | "ready" | "failed";
+/** As the editor reads them: `failed` offers Try again, `abandoned` offers Upload again. */
+type VersionStatus = "awaiting_upload" | "queued" | "converting" | "ready" | "failed" | "abandoned";
 
 interface StoredVersion {
   readonly id: string;
@@ -73,7 +80,7 @@ interface StoredReference {
 }
 
 interface Manifest {
-  readonly version: 1;
+  readonly version: 2;
   references: StoredReference[];
 }
 
@@ -83,7 +90,12 @@ export type LinkedConverter = (input: { readonly ifcPath: string; readonly fragP
   cancel(): void;
 };
 
-export class ConvertFailed extends Error {}
+/** A refusal the person reads. `retry`: whether converting the same file again could work (else they upload another). */
+export class ConvertFailed extends Error {
+  constructor(message: string, readonly retry = false) {
+    super(message);
+  }
+}
 
 const CONVERT_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "linked-convert.ts");
 
@@ -104,7 +116,10 @@ export const childProcessConverter: LinkedConverter = ({ ifcPath, fragPath }) =>
     child.kill("SIGKILL");
   }, CONVERT_TIMEOUT_MS);
   const result = new Promise<{ fragBytes: number }>((resolve, reject) => {
-    child.once("error", (err) => reject(err));
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
     child.once("exit", (code, signal) => {
       clearTimeout(timer);
       if (stopped) return reject(new ConvertFailed(stopped));
@@ -118,7 +133,7 @@ export const childProcessConverter: LinkedConverter = ({ ifcPath, fragPath }) =>
       reject(new ConvertFailed("This file couldn't be read as an IFC model. Export it again as IFC, then link it again."));
     });
   });
-  return { result, cancel: () => { stopped = "Stopped."; child.kill("SIGKILL"); } };
+  return { result, cancel: () => { stopped = "Stopped."; clearTimeout(timer); child.kill("SIGKILL"); } };
 };
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -212,7 +227,9 @@ async function requestJson(req: IncomingMessage): Promise<unknown> {
 export class LocalLinkedModels {
   private readonly filesDir: string;
   private readonly manifestFile: string;
-  private manifest: Manifest = { version: 1, references: [] };
+  private manifest: Manifest = { version: 2, references: [] };
+  /** Versions whose file is arriving now: a second upload to the same one is refused, not raced. */
+  private readonly uploading = new Set<string>();
   private saving: Promise<void> = Promise.resolve();
   private queue: string[] = [];
   private pumping: Promise<void> = Promise.resolve();
@@ -229,20 +246,29 @@ export class LocalLinkedModels {
 
   private async load(): Promise<void> {
     await mkdir(this.filesDir, { recursive: true });
+    // Half-written files from a server that stopped mid-upload or mid-conversion: never used, so removed.
+    for (const name of await readdir(this.filesDir)) {
+      if (name.endsWith(".part")) await rm(path.join(this.filesDir, name), { force: true });
+    }
     if (!existsSync(this.manifestFile)) return;
     try {
       const raw = JSON.parse(await readFile(this.manifestFile, "utf8")) as Manifest;
-      if (raw?.version !== 1 || !Array.isArray(raw.references)) throw new Error("unknown manifest shape");
+      if (raw?.version !== 2 || !Array.isArray(raw.references)) throw new Error("unknown manifest shape");
       this.manifest = raw;
     } catch (err) {
       console.error("[bim-devserver/linked] the linked models list could not be read; starting with none", { file: this.manifestFile, err });
-      this.manifest = { version: 1, references: [] };
+      this.manifest = { version: 2, references: [] };
       return;
     }
-    // A conversion that was running when the server stopped did not finish.
     let changed = false;
-    for (const ref of this.manifest.references) {
-      for (const v of ref.versions) {
+    for (const ref of [...this.manifest.references]) {
+      for (const v of [...ref.versions]) {
+        // An upload the server never received in full: nothing to keep.
+        if (v.status === "awaiting_upload") {
+          this.dropVersion(ref, v);
+          changed = true;
+        }
+        // A conversion that was running when the server stopped did not finish; converting again can work.
         if (v.status === "queued" || v.status === "converting") {
           v.status = "failed";
           v.error = "The local server stopped while this converted. Press Try again.";
@@ -251,6 +277,12 @@ export class LocalLinkedModels {
       }
     }
     if (changed) await this.save();
+  }
+
+  /** Take away a version that never got its file; a link left with no version goes too. */
+  private dropVersion(ref: StoredReference, version: StoredVersion): void {
+    ref.versions = ref.versions.filter((v) => v !== version);
+    if (ref.versions.length === 0) this.manifest.references = this.manifest.references.filter((r) => r !== ref);
   }
 
   /** Settles once no conversion is running and every save of the list is on disk. */
@@ -271,14 +303,16 @@ export class LocalLinkedModels {
     return next;
   }
 
-  private ifcPath(versionId: string): string {
-    if (!ID_RE.test(versionId)) throw new Error("not a version id");
-    return path.join(this.filesDir, `${versionId}.ifc`);
+  /** The kept IFC file with this content (one per distinct file, however often it is linked). */
+  private ifcPath(sha256: string): string {
+    if (!SHA_RE.test(sha256)) throw new Error("not a content hash");
+    return path.join(this.filesDir, `${sha256}.ifc`);
   }
 
-  private fragPath(versionId: string): string {
-    if (!ID_RE.test(versionId)) throw new Error("not a version id");
-    return path.join(this.filesDir, `${versionId}.frag`);
+  /** Its conversion. It only exists once complete (the converter writes `.part` and renames). */
+  private fragPath(sha256: string): string {
+    if (!SHA_RE.test(sha256)) throw new Error("not a content hash");
+    return path.join(this.filesDir, `${sha256}.frag`);
   }
 
   private references(projectId: string): StoredReference[] {
@@ -392,11 +426,17 @@ export class LocalLinkedModels {
     return { status: 200, body: { referenceId: ref.id, versionId: version.id, sourcePath: `upload/${version.id}` } };
   }
 
-  /** Write the uploaded bytes to the version's own file, once. */
+  /**
+   * Take in the uploaded bytes, once per version. A second upload to the same
+   * version is refused while the first runs. A file that doesn't arrive whole
+   * or isn't an IFC is not kept, and neither is its version: the dialog shows
+   * why, and nothing is left in the panel.
+   */
   async receive(req: IncomingMessage, versionId: string): Promise<{ status: number; body: unknown }> {
     await this.ready;
     const found = this.manifest.references.flatMap((ref) => ref.versions.map((version) => ({ ref, version }))).find((x) => x.version.id === versionId);
-    if (!found || found.version.status !== "awaiting_upload" || found.version.bytes !== null) {
+    // Checked and claimed with no wait in between, so two requests can't both pass.
+    if (!found || found.version.status !== "awaiting_upload" || this.uploading.has(versionId)) {
       req.resume();
       return { status: 409, body: { error: "This upload isn't waiting for a file. Start linking the model again." } };
     }
@@ -405,41 +445,56 @@ export class LocalLinkedModels {
       req.resume();
       return { status: 413, body: { error: "This file isn't the size that was announced, or is over 150 MB." } };
     }
-    const target = this.ifcPath(versionId);
-    const part = `${target}.part`;
+    this.uploading.add(versionId);
+    try {
+      return await this.writeUpload(req, found.ref, found.version);
+    } finally {
+      this.uploading.delete(versionId);
+    }
+  }
+
+  private async writeUpload(req: IncomingMessage, ref: StoredReference, version: StoredVersion): Promise<{ status: number; body: unknown }> {
+    const part = path.join(this.filesDir, `${randomUUID()}.part`);
     const hash = createHash("sha256");
     let bytes = 0;
     let head = Buffer.alloc(0);
-    const out = createWriteStream(part, { flags: "wx" });
+    let sha256: string;
     try {
-      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-        const b = chunk as Buffer;
-        bytes += b.length;
-        if (bytes > MAX_LINKED_IFC_BYTES || bytes > found.version.declaredBytes) {
-          req.resume();
-          throw new ConvertFailed("This file is larger than was announced, or over 150 MB.");
+      const file = await open(part, "wx");
+      try {
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          const b = chunk as Buffer;
+          bytes += b.length;
+          if (bytes > MAX_LINKED_IFC_BYTES || bytes > version.declaredBytes) {
+            req.resume();
+            throw new ConvertFailed("This file is larger than was announced, or over 150 MB.");
+          }
+          if (head.length < 1024) head = Buffer.concat([head, b.subarray(0, 1024 - head.length)]);
+          hash.update(b);
+          await file.write(b);
         }
-        if (head.length < 1024) head = Buffer.concat([head, b.subarray(0, 1024 - head.length)]);
-        hash.update(b);
-        if (!out.write(b)) await new Promise<void>((resolve) => out.once("drain", resolve));
+      } finally {
+        await file.close();
       }
-      await new Promise<void>((resolve, reject) => out.end((err?: Error | null) => (err ? reject(err) : resolve())));
       if (bytes === 0) throw new ConvertFailed("That file is empty.");
-      if (bytes !== found.version.declaredBytes) throw new ConvertFailed("The upload stopped before the whole file arrived. Try again.");
+      if (bytes !== version.declaredBytes) throw new ConvertFailed("The upload stopped before the whole file arrived. Link the model again.");
       if (!looksLikeIfc(head)) throw new ConvertFailed("This isn't an IFC file (it doesn't start like one). Export the model as IFC, then link it.");
-      await rename(part, target);
+      sha256 = hash.digest("hex");
+      // The same file is kept once: an identical one already here makes this copy unneeded.
+      const target = this.ifcPath(sha256);
+      if (existsSync(target)) await rm(part, { force: true });
+      else await rename(part, target);
     } catch (err) {
-      out.destroy();
-      await rm(part, { force: true });
-      const message = err instanceof ConvertFailed ? err.message : "The file couldn't be saved on this computer. Try again.";
-      if (!(err instanceof ConvertFailed)) console.error("[bim-devserver/linked] saving an upload failed", { versionId, err });
-      found.version.status = "failed";
-      found.version.error = message;
+      req.resume();
+      await rm(part, { force: true }).catch(() => undefined);
+      const message = err instanceof ConvertFailed ? err.message : "The file couldn't be saved on this computer. Check there is free space, then link it again.";
+      if (!(err instanceof ConvertFailed)) console.error("[bim-devserver/linked] saving an upload failed", { versionId: version.id, err });
+      this.dropVersion(ref, version);
       await this.save();
-      return { status: 400, body: { error: message } };
+      return { status: err instanceof ConvertFailed ? 400 : 500, body: { error: message } };
     }
-    found.version.bytes = bytes;
-    found.version.sha256 = hash.digest("hex");
+    version.bytes = bytes;
+    version.sha256 = sha256;
     await this.save();
     return { status: 200, body: { ok: true } };
   }
@@ -451,14 +506,18 @@ export class LocalLinkedModels {
     const { version } = found;
     if (version.status === "queued" || version.status === "converting") return { status: 200, body: { ok: true } };
     if (version.status === "ready") return { status: 200, body: { ok: true } };
-    if (version.bytes === null || !existsSync(this.ifcPath(versionId))) {
+    if (version.status === "abandoned" || version.sha256 === null || !existsSync(this.ifcPath(version.sha256))) {
       return { status: 409, body: { error: version.error ?? "The file didn't finish uploading. Link the model again." } };
     }
     version.status = "queued";
     version.error = null;
     await this.save();
     this.queue.push(versionId);
-    this.pumping = this.pumping.then(() => this.pump());
+    // A pump that fails (the list couldn't be saved) must not stop every later conversion.
+    this.pumping = this.pumping.then(() => this.pump()).catch((err: unknown) => {
+      console.error("[bim-devserver/linked] the conversion queue hit an error; it carries on with the next file", err);
+      this.running = null;
+    });
     return { status: 200, body: { ok: true } };
   }
 
@@ -467,19 +526,19 @@ export class LocalLinkedModels {
     const versionId = this.queue.shift();
     if (!versionId) return;
     const found = this.manifest.references.flatMap((ref) => ref.versions.map((version) => ({ ref, version }))).find((x) => x.version.id === versionId);
-    if (!found || found.version.status !== "queued") return this.pump();
+    if (!found || found.version.status !== "queued" || found.version.sha256 === null) return this.pump();
     const { ref, version } = found;
+    const sha256 = found.version.sha256;
     version.status = "converting";
-    await this.save();
-    const fragPath = this.fragPath(versionId);
-    await rm(fragPath, { force: true });
+    await this.save().catch(() => undefined);
+    const fragPath = this.fragPath(sha256);
     const t0 = Date.now();
-    // The same file converted before (linked earlier, or unlinked and linked again): reuse that conversion.
-    const same = version.sha256 === null ? undefined : this.manifest.references.flatMap((r) => r.versions)
-      .find((v) => v !== version && v.sha256 === version.sha256 && v.status === "ready" && existsSync(this.fragPath(v.id)));
-    const job = same
-      ? { result: copyFile(this.fragPath(same.id), fragPath).then(() => ({ fragBytes: same.fragBytes ?? 0 })), cancel: () => undefined }
-      : this.convert({ ifcPath: this.ifcPath(versionId), fragPath });
+    // The same file converted before (linked earlier, or unlinked and linked again): its conversion is already here.
+    const reused = existsSync(fragPath);
+    if (!reused) await rm(`${fragPath}.part`, { force: true });
+    const job = reused
+      ? { result: stat(fragPath).then((s) => ({ fragBytes: s.size })), cancel: () => undefined }
+      : this.convert({ ifcPath: this.ifcPath(sha256), fragPath });
     this.running = { versionId, cancel: job.cancel };
     try {
       const { fragBytes } = await job.result;
@@ -490,17 +549,18 @@ export class LocalLinkedModels {
       version.readyAt = new Date().toISOString();
       // A newly ready version is shown, the way a new upload replaces the old one.
       if (this.manifest.references.includes(ref)) ref.currentVersionId = version.id;
-      console.log("[bim-devserver/linked] converted", { referenceId: ref.id, versionId, ifcBytes: version.bytes, fragBytes: size, ms: Date.now() - t0, reused: same?.id ?? null });
+      console.log("[bim-devserver/linked] converted", { referenceId: ref.id, versionId, ifcBytes: version.bytes, fragBytes: size, ms: Date.now() - t0, reused });
     } catch (err) {
-      version.status = "failed";
+      // Refusals that converting the same file again can't fix ask for another file (Upload again), not Try again.
+      version.status = err instanceof ConvertFailed && !err.retry ? "abandoned" : "failed";
       version.error = err instanceof ConvertFailed ? err.message : "This file couldn't be converted. Try again.";
       if (!(err instanceof ConvertFailed)) console.error("[bim-devserver/linked] the conversion failed", { versionId, err });
       else console.log("[bim-devserver/linked] conversion refused", { versionId, reason: version.error });
-      await rm(fragPath, { force: true });
+      if (!reused) await rm(fragPath, { force: true });
     } finally {
       this.running = null;
     }
-    await this.save();
+    await this.save().catch(() => undefined);
     return this.pump();
   }
 
@@ -543,9 +603,9 @@ export class LocalLinkedModels {
   async fragFile(versionId: string): Promise<string | null> {
     await this.ready;
     if (!ID_RE.test(versionId)) return null;
-    const known = this.manifest.references.some((r) => !r.unlinkedAt && r.versions.some((v) => v.id === versionId && v.status === "ready"));
-    if (!known) return null;
-    const file = this.fragPath(versionId);
+    const version = this.manifest.references.filter((r) => !r.unlinkedAt).flatMap((r) => r.versions).find((v) => v.id === versionId && v.status === "ready");
+    if (!version?.sha256) return null;
+    const file = this.fragPath(version.sha256);
     return existsSync(file) ? file : null;
   }
 

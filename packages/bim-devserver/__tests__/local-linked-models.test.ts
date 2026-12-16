@@ -1,7 +1,8 @@
 /** @jest-environment node */
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -13,6 +14,8 @@ import { LocalLinkedModels, childProcessConverter, looksLikeIfc, placementRows, 
 
 const projectId = 'local-demo';
 const IFC = Buffer.from('ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n');
+const IFC_SHA = createHash('sha256').update(IFC).digest('hex');
+const files = async (dir: string) => (await readdir(path.join(dir, 'files'))).sort();
 
 /** Stands in for the real conversion: writes a small file, or fails like an unreadable model. */
 const fakeConverter = (fail = false): LinkedConverter => ({ fragPath }) => ({
@@ -99,11 +102,11 @@ describe('local linked models', () => {
       expect(await s.demo.sessionReferences(projectId)).toEqual([]);
       expect((await s.get(refs[0]!.url)).status).toBe(404);
       // The editor tells people an unlinked model's files are kept, so linking it again is quick.
-      expect((await readdir(path.join(dir, 'files'))).sort()).toEqual([`${started.versionId}.frag`, `${started.versionId}.ifc`]);
+      expect(await files(dir)).toEqual([`${IFC_SHA}.frag`, `${IFC_SHA}.ifc`]);
     } finally { await s.close(); }
   });
 
-  it('links the same file again without converting it again', async () => {
+  it('links the same file again without converting it again, and keeps it once on disk', async () => {
     let conversions = 0;
     const counting: LinkedConverter = (input) => { conversions += 1; return fakeConverter()(input); };
     const s = await serve(dir, counting);
@@ -115,6 +118,10 @@ describe('local linked models', () => {
       const ready = await waitFor(() => list(s.demo), (l) => l.references[0]?.versions[0]?.status === 'ready');
       expect(ready.references.map((r) => r.id)).toEqual([again.started.referenceId]);
       expect(conversions).toBe(1);
+      await link(s.demo, IFC, 'Copy of House.ifc');
+      await waitFor(() => list(s.demo), (l) => l.references.length === 2 && l.references.every((r) => r.versions[0]?.status === 'ready'));
+      expect(conversions).toBe(1);
+      expect(await files(dir)).toEqual([`${IFC_SHA}.frag`, `${IFC_SHA}.ifc`]);
       const [shown] = await s.demo.sessionReferences(projectId);
       expect(Buffer.from(await (await s.demo.references.bytes({ url: shown!.url })).arrayBuffer()).toString()).toBe('FRAG');
     } finally { await s.close(); }
@@ -132,12 +139,17 @@ describe('local linked models', () => {
 
       const text = await link(s.demo, Buffer.from('hello, I am not a model'));
       expect(text.uploadError).toMatch(/isn't an IFC file/);
+      // A refused upload leaves nothing in the panel: the dialog said why.
+      expect((await list(s.demo)).references).toEqual([]);
 
-      await link(s.demo, IFC);
-      const failed = await waitFor(() => list(s.demo), (l) => l.references.some((r) => r.versions[0]?.status === 'failed' && r.versions[0].error?.includes("couldn't be read")));
-      expect(failed.references.every((r) => r.currentVersionId === null)).toBe(true);
+      const unreadable = await link(s.demo, IFC);
+      const refused = await waitFor(() => list(s.demo), (l) => l.references[0]?.versions[0]?.status === 'abandoned');
+      // Converting the same file again can't help, so the panel offers Upload again, not Try again.
+      expect(refused.references[0]!.versions[0]!.error).toMatch(/couldn't be read/);
+      expect(refused.references[0]!.currentVersionId).toBeNull();
+      expect((await s.demo.linkedModels.convert!({ projectId, versionId: unreadable.started.versionId })).status).toBe(409);
       expect(await s.demo.sessionReferences(projectId)).toEqual([]);
-      expect((await readdir(path.join(dir, 'files'))).filter((f) => f.endsWith('.frag') || f.endsWith('.part'))).toEqual([]);
+      expect((await files(dir)).filter((f) => f.endsWith('.frag') || f.endsWith('.part'))).toEqual([]);
     } finally { await s.close(); }
   });
 
@@ -167,6 +179,71 @@ describe('local linked models', () => {
       const after = await list(s.demo);
       expect(after.references[0]!.versions[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/stopped while this converted/) });
       await s.demo.linkedModels.convert!({ projectId, versionId: started.versionId });
+      await waitFor(() => list(s.demo), (l) => l.references[0]?.versions[0]?.status === 'ready');
+    } finally { await s.close(); }
+  });
+
+  it('takes one upload per version: a second at the same time is refused and the server carries on', async () => {
+    const s = await serve(dir, fakeConverter());
+    try {
+      const started = await (await s.demo.linkedModels.startUpload!({ projectId, request: { fileName: 'House.ifc', bytes: IFC.length, label: 'House', discipline: 'architecture' } })).json() as { versionId: string };
+      const address = `/api/local/linked-models/upload/${started.versionId}`;
+      let release!: () => void;
+      const held = new Promise<void>((r) => { release = r; });
+      let sentHalf!: () => void;
+      const halfSent = new Promise<void>((r) => { sentHalf = r; });
+      const slow = new ReadableStream<Uint8Array>({
+        async start(c) {
+          c.enqueue(new Uint8Array(IFC.subarray(0, 10)));
+          sentHalf();
+          await held;
+          c.enqueue(new Uint8Array(IFC.subarray(10)));
+          c.close();
+        },
+      });
+      const first = s.get(address, { method: 'PUT', body: slow, duplex: 'half' } as RequestInit);
+      await halfSent;
+      await new Promise((r) => setTimeout(r, 50));
+      const second = await s.get(address, { method: 'PUT', body: IFC });
+      expect(second.status).toBe(409);
+      release();
+      expect((await first).status).toBe(200);
+      await s.demo.linkedModels.convert!({ projectId, versionId: started.versionId });
+      await waitFor(() => list(s.demo), (l) => l.references[0]?.versions[0]?.status === 'ready');
+    } finally { await s.close(); }
+  });
+
+  it("answers in words when the file can't be written, keeps nothing half-made, and carries on", async () => {
+    const s = await serve(dir, fakeConverter());
+    try {
+      expect((await list(s.demo)).references).toEqual([]);
+      await chmod(path.join(dir, 'files'), 0o500);
+      const failed = await link(s.demo, IFC);
+      expect(failed.uploadError).toMatch(/couldn't be saved on this computer/);
+      await chmod(path.join(dir, 'files'), 0o700);
+      expect((await list(s.demo)).references).toEqual([]);
+      expect(await files(dir)).toEqual([]);
+      await link(s.demo, IFC);
+      await waitFor(() => list(s.demo), (l) => l.references[0]?.versions[0]?.status === 'ready');
+    } finally {
+      await chmod(path.join(dir, 'files'), 0o700);
+      await s.close();
+    }
+  });
+
+  it('clears what a stopped server left: half-written files and uploads that never arrived', async () => {
+    let s = await serve(dir, fakeConverter());
+    const ports = s.demo.linkedModels;
+    await ports.startUpload!({ projectId, request: { fileName: 'Never.ifc', bytes: IFC.length, label: 'Never', discipline: 'architecture' } });
+    expect((await list(s.demo)).references).toHaveLength(1);
+    await s.close();
+    await writeFile(path.join(dir, 'files', '0b0e1c9e-4a8e-4f61-9f0a-2d7c5f1e3b11.part'), 'half');
+    await writeFile(path.join(dir, 'files', `${IFC_SHA}.frag.part`), 'half');
+    s = await serve(dir, fakeConverter());
+    try {
+      expect((await list(s.demo)).references).toEqual([]);
+      expect(await files(dir)).toEqual([]);
+      await link(s.demo, IFC);
       await waitFor(() => list(s.demo), (l) => l.references[0]?.versions[0]?.status === 'ready');
     } finally { await s.close(); }
   });

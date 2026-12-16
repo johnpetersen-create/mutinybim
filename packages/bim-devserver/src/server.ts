@@ -640,6 +640,7 @@ async function main() {
   const linkedModels = editor && !externalAuthority
     ? new (await import("./linked-models")).LocalLinkedModels({ dir: linkedDir, servesProject: (id) => id === mainModelId }).handler()
     : null;
+  if (linkedModels) console.log(`[bim-devserver] linked IFC files are kept in ${linkedDir} (nothing there is deleted automatically; delete the folder to free the space)`);
   const server = createServer((req, res) => {
     handle(req, res, clientJs, css, firmParts, drawingSets, linkedModels).catch((err) => {
       console.error("[bim-devserver] request failed", { path: req.url?.split("?")[0], err });
