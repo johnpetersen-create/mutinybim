@@ -68,10 +68,10 @@ function one(cuts: readonly Cut[], size: P3 = [4000, 200, 3500]) {
 }
 
 /** A door `width` x `height` in the wall `wallId` (its line along +x from the origin), centred `along` it, its bottom `z` up. */
-function doorAt(t: IfcText, wallId: number, along: number, z: number, width: number, height: number): void {
+function doorAt(t: IfcText, wallId: number, along: number, z: number, width: number, height: number, leafWidth = width): void {
   const opening = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Opening',$,$,#${t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([along, 0, z]))},#${t.body([t.extrude(t.rect(width, 400), height)])},$,.OPENING.`);
   t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wallId},#${opening}`);
-  const door = t.product("Level 1", "IFCDOOR", "Door", [along, 0, z], t.body([t.extrude(t.rect(width, 50), height)]), `${height}.,${width}.,.DOOR.,.SINGLE_SWING_LEFT.,$`, { tag: "D1" });
+  const door = t.product("Level 1", "IFCDOOR", "Door", [along, 0, z], t.body([t.extrude(t.rect(leafWidth, 50), height)]), `${height}.,${width}.,.DOOR.,.SINGLE_SWING_LEFT.,$`, { tag: "D1" });
   t.add("IFCRELFILLSELEMENT", `${t.guid()},$,$,$,#${opening},#${door}`);
 }
 
@@ -306,4 +306,24 @@ describe("a door or window under a foot the file cuts", () => {
     expect(wallClass(plan)).toMatchObject({ converted: 1, linked: [] });
     expect(plan.report.classes.find((c) => c.classId === "arch.door")).toMatchObject({ converted: 1, linked: [] });
   });
+});
+
+it.each([2600, 2400])("checks the native opening width against a foot step ending at %i mm", (end) => {
+  const t = IfcText.start();
+  t.storey("Level 1", 0);
+  const wall = clippedWall(t, "Step", 6000, 200, 3000, [{
+    at: [0, 0, 600], n: [0, 0, -1], bound: inPlan([[0, -100], [end, -100], [end, 100], [0, 100]]),
+  }]);
+  // The leaf begins at 2650, but the stated opening begins at 2550.
+  doorAt(t, wall, 3000, 0, 900, 2100, 700);
+  const plan = importIfc(t.text(), opts);
+  const door = plan.records.find(r => r.kind === "opening");
+  if (end === 2600) {
+    expect(wallsOf(plan)).toEqual([]);
+    expect(door).toBeUndefined();
+    expect(wallClass(plan)?.linked).toMatchObject([{ reason: "its foot steps up or slopes under a door or window in it" }]);
+  } else {
+    expect(wallsOf(plan)).toHaveLength(1);
+    expect(door).toMatchObject({ width: 900 });
+  }
 });

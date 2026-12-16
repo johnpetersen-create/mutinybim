@@ -207,7 +207,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     name: "grouped-lengths",
     title: "Grouped lengths",
     builds: "Create a window using a metric width or read W101 on the metric Showcase Window Schedule. Check the grouped feet and inches from a site measurement too.",
-    topics: ["units", "length", "metric", "parse", "schedule"],
+    topics: ["units", "length", "metric", "parse", "schedule", "grouped numbers"],
   },
   {
     name: "small-office",
@@ -244,7 +244,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Feeder schedule",
     builds: "Lists the two feeders using F225 and updates their shared description on Showcase E-101. Add a remarks column in Edit template to see the change.",
     fixture: "showcase",
-    topics: ["feeder type", "feeder schedule", "save_catalog_entry", "electrical catalog", "remarks"],
+    topics: ["edit feeder type", "feeder schedule", "save_catalog_entry", "electrical catalog", "remarks"],
   },
   {
     name: "electrical-room",

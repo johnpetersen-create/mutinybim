@@ -14,6 +14,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
 import { builtinPartType, executeCommand, fieldText, lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
@@ -69,6 +70,29 @@ describe("examples: every showcase script runs through the core tools", () => {
     const { model: m } = await runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name, start: "starter" });
     const named = ofKind(m, "level").filter((l) => field<string>(l, "name") === "Level 1");
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
+  }, 120_000);
+
+  it("feeder-schedule checks the active design before editing the shared type", async () => {
+    const model = createShowcaseDemoModel("feeder-schedule-design");
+    const link = model.elements["fdr-hp1"];
+    if (link?.kind !== "service_link") throw new Error("Missing HP-1 feeder");
+    const preview = (active: string, legacy: string) => runScriptThroughCoreTools({
+      ...model,
+      elements: { ...model.elements, [link.id]: {
+        ...link, electrical: { ...link.electrical, feederType: legacy },
+        design: { ...link.design, electrical: { ...link.electrical, feederType: active } },
+      } },
+    }, KIT_EXAMPLE_SOURCES["feeder-schedule"] ?? "", { repoRoot: REPO_ROOT, apply: false, acceptReports: true });
+
+    const changed = await preview("F125", "F225");
+    expect(changed.preview).toMatchObject({ status: "reported" });
+    expect(changed.preview?.apply_with).toBeUndefined();
+    expect(changed.preview?.report).toContainEqual({ label: "Feeders using F225", value: ["fdr-lp1"] });
+    const retained = await preview("f225", "F125");
+    expect(retained.preview).toMatchObject({ status: "previewed" });
+    expect(retained.preview?.report).toContainEqual({
+      label: "Feeders using F225", value: expect.arrayContaining(["fdr-hp1", "fdr-lp1"]),
+    });
   }, 120_000);
 
   it("service-runs distinguishes an assigned span from an unassigned feeder without claiming coverage", async () => {

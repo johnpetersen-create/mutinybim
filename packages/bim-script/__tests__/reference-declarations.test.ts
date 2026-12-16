@@ -79,7 +79,7 @@ describe("kit reference declarations and examples", () => {
     const reader = kit.sliceReader(slice, () => kit.sliceAsModel(slice));
     expect(reader.ofKind("level").map(level => level.elevationMm)).toEqual([0, 4000]);
     expect(reader.ofKind("service_catalog").map(row => row.entry)).toEqual([]);
-    expect(reader.ofKind("service_link").map(link => link.role)).toEqual([]);
+    expect(reader.ofKind("service_link").map(link => [link.role, link.electrical])).toEqual([]);
     const dynamic = (kind: string): BimElement[] => reader.ofKind(kind);
     expect(dynamic("vendor.device")).toEqual([]);
     expect(() => dynamic("wall")).toThrow(kit.ScriptReadError);

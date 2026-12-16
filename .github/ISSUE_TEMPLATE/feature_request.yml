@@ -65,7 +65,7 @@ body:
     attributes:
       label: Engineering content
       options:
-        - label: This involves an engineering calculation, code rule or design default (it will need review by a licensed professional).
+        - label: This involves an engineering calculation, code rule, sizing method or design default. Please apply the `needs licensed review` label to the pull request.
   - type: checkboxes
     id: contribute
     attributes:

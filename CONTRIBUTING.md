@@ -167,12 +167,24 @@ a screen needs a primitive bim-ui lacks, add it to bim-ui in the same pull
 request. Check light and dark before review. Printed sheets stay black on
 white. Details for coding agents: [AGENTS.md](AGENTS.md).
 
-## Engineering calculations need licensed review
+## Engineering calculations get a courtesy licensed review
 
 A change that adds or changes an engineering calculation, a code rule, a
-sizing method or a design default gets the `needs licensed review` label. It
-merges only after a licensed professional in that discipline has reviewed it.
-Every calculation must:
+sizing method or a design default gets the `needs licensed review` label.
+The label invites a licensed professional in that discipline to look it over
+and give input before it merges. The invitation is not a gate: a maintainer
+decides when the pull request can proceed, with or without a response, and
+gives the reviewer a fair chance to answer first. It is a courtesy technical
+review:
+
+- it is not a seal, a stamp, a certification or a sign-off;
+- nobody who reviews takes on professional responsibility for the code, a
+  model, or any project that uses it;
+- the change rests on its cited sources and its tests, not on who reviewed it.
+
+Sealing applies only to issued record drawings, formal calculations and
+engineering reports, never to code, models or pull requests (see
+[AGENTS.md](AGENTS.md)). Every calculation must:
 
 - name the method or code clause it rests on;
 - carry units on every input and output;
@@ -271,7 +283,7 @@ Every calculation must:
 | `wip-limit` | Author is above the per-contributor open pull request limit. |
 | `stale` | Pull request has had no recent activity and will close unless updated. |
 | `keep-open` | Exempts a pull request from automated stale sweeps. |
-| `needs licensed review` | Needs review by a licensed professional in the discipline. |
+| `needs licensed review` | Invites a courtesy review from a licensed professional in the discipline. Not a seal or a sign-off. |
 | `kernel gap` | Must be fixed in the shared kernel, not worked around in an add-on. |
 | `discipline: architecture` · `structural` · `civil` · `fire protection` · `mechanical` · `electrical` · `plumbing` | Which trade it serves. |
 | `area: kernel` · `add-on` · `scripting` · `sheets` · `viewer` · `model-server` · `docs` · `perf` · `benchmarks` | Which part of the code it touches. |

@@ -2444,7 +2444,7 @@ Run it: `npm run example -- feeder-schedule --showcase`, or paste it to an assis
  * the links. An explicit set of conductors on an individual link stays put.
  * Run with: npm run example -- feeder-schedule --showcase
  */
-import { defineScript } from "@permitzip/bim-script";
+import { defineScript, routes } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
@@ -2452,12 +2452,14 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const mark = "F225";
+    const matches = (value: unknown) => typeof value === "string" && routes.catalogKey(value) === mark;
     const entry = ctx.model.ofKind("service_catalog").map((record) => record.entry).find((value) =>
-      value && typeof value === "object" && "type" in value && value.type === "feeder_type" && "mark" in value && value.mark === mark
+      value && typeof value === "object" && "type" in value && value.type === "feeder_type" && "mark" in value && matches(value.mark)
     );
     const feeders = ctx.model.ofKind("service_link").filter((link) => {
-      const data = link.electrical;
-      return link.role === "feeder" && data && typeof data === "object" && "feederType" in data && data.feederType === mark;
+      if (link.role !== "feeder") return false;
+      const data = routes.serviceDesign(ctx, link.id, "electrical");
+      return data && typeof data === "object" && "feederType" in data && matches(data.feederType);
     });
     ctx.report("Feeders using " + mark, feeders.map((link) => link.id));
     if (!entry || typeof entry !== "object" || !feeders.some((link) => link.id === "fdr-hp1") || !feeders.some((link) => link.id === "fdr-lp1")) {

@@ -279,6 +279,11 @@ function openingSpan(geometry: ImportProduct["geometry"], start: Vec2, ux: numbe
   return { from, to, top: b.max.z };
 }
 
+/** The opening placed in a wall uses the stated width, centred on the drawn body. */
+function openingExtent(p: ImportProduct, span: { readonly from: number; readonly to: number }) {
+  return { offset: (span.from + span.to) / 2, width: p.overall.width ?? span.to - span.from };
+}
+
 /** Why a wall whose foot the file cuts above the bottom of a door or window in it stays linked. */
 export const FOOT_CUT_OVER_OPENING = "its foot is cut above the bottom of a door or window in it";
 
@@ -298,8 +303,10 @@ function footConflict(axis: { readonly start: Vec2; readonly end: Vec2 }, body: 
     const span = openingSpan(opening.geometry, axis.start, ux, uy);
     const bottom = opening.geometry.bounds?.min.z;
     if (!span || bottom === undefined) return FOOT_CUT_OVER_OPENING;
-    const from = Math.max(0, span.from);
-    const to = Math.min(length, span.to);
+    // A leaf can be narrower than the opening we will cut. Check both extents.
+    const { offset, width } = openingExtent(opening, span);
+    const from = Math.max(0, Math.min(span.from, offset - width / 2));
+    const to = Math.min(length, Math.max(span.to, offset + width / 2));
     // A door wholly outside the remaining wall is refused when the opening is placed.
     if (!(to > from)) continue;
     if (to - from > 2 * GAP_FILL_MM && highestFoot(body, from + GAP_FILL_MM, to - GAP_FILL_MM) > body.bottom + GAP_FILL_MM) {
@@ -643,8 +650,7 @@ const opening: ImportRuleDef = {
     // Place the opening at the midpoint of the same span that filled the gap.
     const span = openingSpan(p.geometry, host.start, dx / length, dy / length);
     if (!span) return fail("its size couldn't be read");
-    const offset = (span.from + span.to) / 2;
-    const width = p.overall.width ?? span.to - span.from;
+    const { offset, width } = openingExtent(p, span);
     const height = p.overall.height ?? b.max.z - b.min.z;
     if (!(width > 0) || !(height > 0)) return fail("its size couldn't be read");
     if (offset - width / 2 < -1 || offset + width / 2 > length + 1) return fail("it doesn't fit on the wall it is in");

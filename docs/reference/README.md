@@ -8,11 +8,11 @@ Generated from the code on every change, for people and for agents. For guides a
 
 - [Example scripts](examples.md): 67 whole scripts to copy
 - [Recipes](recipes.md): 60 worked tasks
-- Script kit: 500 functions
+- Script kit: 502 functions
   - [ctx: the script context](script-kit/ctx.md): 33 functions
   - [units](script-kit/units.md): 11 functions
   - [building](script-kit/building.md): 60 functions
-  - [routes](script-kit/routes.md): 29 functions
+  - [routes](script-kit/routes.md): 31 functions
   - [equipment](script-kit/equipment.md): 5 functions
   - [parts](script-kit/parts.md): 12 functions
   - [PartBuilder](script-kit/part-builder.md): 25 functions

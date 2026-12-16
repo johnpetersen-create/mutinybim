@@ -563,7 +563,7 @@ export default defineScript({
     summary: "Read a displayed quantity as a measure. Choose the system that printed the text. Bare lengths use feet for imperial and millimetres for metric.",
     signature: 'parse(text: string, kind: string, unitSystem: "imperial" | "metric"): Measure',
     example: layout(`    const width = units.parse("1 524 mm", "length", "metric");\n    ctx.report("Width in feet", units.in_(width, "ft"));`),
-    topics: ["units", "parse", "schedule", "thousands", "metric", "imperial"],
+    topics: ["units", "parse", "schedule", "thousands", "metric", "imperial", "feet and inches"],
   },
   {
     name: "units.in_",
@@ -741,6 +741,20 @@ export default defineScript({
     signature: "assignServiceRuns(ctx: ScriptContext, linkId: string, segmentIds: readonly string[]): void",
     example: KIT_EXAMPLE_SOURCES["service-runs"]!,
     topics: ["service link", "feeder", "circuit", "conduit", "raceway", "assign", "replace", "clear", "realizedBy"],
+  },
+  {
+    name: "routes.catalogKey",
+    summary: "Compare service catalog names and marks the way the model does. The key ignores letter case, surrounding spaces and repeated spaces. Keep the original mark for display.",
+    signature: "catalogKey(name: string): string",
+    example: KIT_EXAMPLE_SOURCES["feeder-schedule"]!,
+    topics: ["service catalog", "mark", "name", "match", "feeder"],
+  },
+  {
+    name: "routes.serviceDesign",
+    summary: "Read a service link's current design for its active adapter. A different adapter or absent design returns undefined. A replacement, even an empty one, wins over legacy electrical fields. Read the service_link first and check the returned fields before use.",
+    signature: "serviceDesign(ctx: ScriptContext, linkId: string, adapter: string): unknown",
+    example: KIT_EXAMPLE_SOURCES["feeder-schedule"]!,
+    topics: ["service link", "active design", "adapter", "feeder type", "service design"],
   },
   {
     name: "routes.serviceRuns",
@@ -2724,7 +2738,7 @@ export default defineScript({
     summary: "A schedule's rows as numbers and formatted display strings, on the model as the script has it so far: `rows[i].cells` (quantities in canonical SI by default, or converted into each column's resolved display unit when `{ units: \"display\" }` is passed), `rows[i].display` (formatted display-unit strings), `columns[i].unit` (resolved display unit), grand `totals` and formatted `displayTotals`, and `totalRows`. Form schedules (panels, feeders) are add-on reads (`electrical.loads`).",
     signature: "scheduleRows(ctx: ScriptContext, schedule: string, window?: ScheduleRowsOptions): ScheduleRows",
     example: layout(`${UNIT}\n    const rooms = documents.schedule(ctx, { name: "Room schedule", classes: ["arch.room"], columns: ["number", "name", "area"], sort: ["number"], totals: true });\n    const read = documents.scheduleRows(ctx, rooms, { units: "display" });\n    const areaUnit = read.columns.find((c) => c.id === "area")?.unit ?? "";\n    ctx.label(\`\${read.totalRows} rooms, total \${read.displayTotals.area ?? ""} (\${areaUnit})\`);`),
-    topics: ["schedule rows", "read a schedule", "totals", "displayTotals", "display units", "formatted schedule", "room areas", "schedule values"],
+    topics: ["schedule rows", "read a schedule", "window schedule", "totals", "displayTotals", "display units", "formatted schedule", "room areas", "schedule values"],
   },
   {
     name: "documents.editScheduleCells",
