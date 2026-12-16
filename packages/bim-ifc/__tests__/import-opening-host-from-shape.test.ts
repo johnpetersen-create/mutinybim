@@ -231,6 +231,38 @@ describe("a sub-frame written as a door or window of its own", () => {
     expect(linked).toEqual([{ label: "Windows", reason: PART, count: 1 }]);
   });
 
+  it("a sub-frame drawn as one piece round the whole window is part of it too, straight or at an angle", () => {
+    for (const deg of [0, 45]) {
+      const f = IfcText.start();
+      f.storey("Level 1", 0);
+      const r = (deg * Math.PI) / 180;
+      wall(f, "Level 1", "Leaf", [0, 0], 6000, 200, 3000, deg);
+      loose(f, "Level 1", "window", "W", [3000 * Math.cos(r), 3000 * Math.sin(r)], 900, 1200, 1200, deg);
+      const round = f.body([f.extrude(f.rect(1260, 60), 1260)]);
+      f.product("Level 1", "IFCWINDOW", "stelkozijn", [3000 * Math.cos(r), 3000 * Math.sin(r), 870], round, "$,$", { axis: [Math.cos(r), Math.sin(r), 0] });
+      const { byName, linked } = plan(f.text());
+      expect(get(byName, "W")).toMatchObject({ kind: "opening", width: 1200 });
+      expect(byName.has("stelkozijn")).toBe(false);
+      expect(linked).toEqual([{ label: "Windows", reason: PART, count: 1 }]);
+    }
+  });
+
+  it.each([0, 45])("a full-size door with no size given, 40 mm beside a window, still goes in the wall (wall at %d degrees)", (deg) => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const r = (deg * Math.PI) / 180;
+    const at = (a: number): [number, number] => [a * Math.cos(r), a * Math.sin(r)];
+    wall(f, "Level 1", "Leaf", [0, 0], 6000, 200, 3000, deg);
+    loose(f, "Level 1", "window", "W", at(3000), 900, 1200, 1200, deg);
+    // The window ends at 3600; the door runs from 3640 to 4590.
+    f.product("Level 1", "IFCDOOR", "D", [...at(4115), 0], f.body([f.extrude(f.rect(950, 50), 2100)]), "$,$", { axis: [Math.cos(r), Math.sin(r), 0] });
+    const { byName, linked } = plan(f.text());
+    expect(linked).toEqual([]);
+    const leaf = get(byName, "Leaf");
+    expect(get(byName, "W")).toMatchObject({ kind: "opening", hostId: leaf.id });
+    expect(get(byName, "D")).toMatchObject({ kind: "opening", openingType: "door", hostId: leaf.id, width: 950, height: 2100 });
+  });
+
   it("a size-less door or window that stands against no other keeps the usual reason", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);

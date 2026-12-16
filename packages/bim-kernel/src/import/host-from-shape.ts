@@ -11,6 +11,8 @@ import type { ImportProduct } from "./types";
  * A piece with no size of its own (OverallWidth and OverallHeight unset) that stands against a door or window that
  * has one isn't looked for in a wall: it is part of that one's frame (a sub-frame, "stelkozijn", that some exporters
  * write as a door or window of its own), and becoming a second opening there would be a hole the file doesn't have.
+ * It has to look like a frame: a slim strip, or one that goes round the sized door or window (or stands in the same
+ * place). A full-size door beside a window is neither, and is looked for in a wall like any other.
  *
  * A door or window that no wall holds may stand in the cavity of a two-leaf wall, its middle in neither leaf (ArchiCAD
  * writes the outer leaf as pieces round the window and the inner leaf as one wall). It goes in the one wall on its level
@@ -43,6 +45,8 @@ export const PART_OF_FRAME =
 
 /** How far apart a size-less piece and the door or window it is part of may stand (a sill piece below a sill board). */
 const FRAME_GAP_MM = 50;
+/** A jamb is at most this wide in plan, and a sill or head at most this tall; a real door or window is larger. */
+const FRAME_STRIP_MM = 200;
 
 /** How far in front of a wall's face a door or window that no wall holds may stand and still go in it (a cavity). */
 export const CAVITY_MM = 150;
@@ -137,7 +141,7 @@ export function hostFinder(
     if (!b || !own) return none;
     if (opening.overall.width === null && opening.overall.height === null) {
       sized ??= sizedCells(openings);
-      if (standsAgainst(b, sized)) return { reason: PART_OF_FRAME };
+      if (partOfFrame(b, sized)) return { reason: PART_OF_FRAME };
     }
     const mid = { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 };
     const turn = opening.placement && Math.abs(opening.placement.zAxis.z) > 0.99 ? opening.placement.xAxis : null;
@@ -190,12 +194,17 @@ function sizedCells(openings: readonly ImportProduct[]): Map<string, ImportProdu
   return cells;
 }
 
-/** Whether a box touches, or comes within the frame gap of, a door's or window's box that gives its size. */
-function standsAgainst(box: NonNullable<ImportProduct["geometry"]["bounds"]>, cells: ReadonlyMap<string, readonly ImportProduct[]>): boolean {
+/**
+ * Whether a box is part of the frame of a door or window that gives its size: it touches that one's box, or comes
+ * within the frame gap of it, and is a slim strip or has its middle in that box (or that one's middle in it).
+ */
+function partOfFrame(box: Box, cells: ReadonlyMap<string, readonly ImportProduct[]>): boolean {
   const g = FRAME_GAP_MM;
+  const strip = box.max.z - box.min.z <= FRAME_STRIP_MM || Math.max(box.max.x - box.min.x, box.max.y - box.min.y) <= FRAME_STRIP_MM;
   const touches = (p: ImportProduct): boolean => {
     const o = p.geometry.bounds;
-    return !!o && box.min.x <= o.max.x + g && o.min.x <= box.max.x + g && box.min.y <= o.max.y + g && o.min.y <= box.max.y + g && box.min.z <= o.max.z + g && o.min.z <= box.max.z + g;
+    return !!o && box.min.x <= o.max.x + g && o.min.x <= box.max.x + g && box.min.y <= o.max.y + g && o.min.y <= box.max.y + g && box.min.z <= o.max.z + g && o.min.z <= box.max.z + g
+      && (strip || holdsMiddle(o, box) || holdsMiddle(box, o));
   };
   // A jamb's edge can touch a padded frame in the cell next to the jamb's centre.
   const x0 = Math.floor(box.min.x / CELL_MM);
@@ -214,6 +223,15 @@ function standsAgainst(box: NonNullable<ImportProduct["geometry"]["bounds"]>, ce
 }
 
 type Box = NonNullable<ImportProduct["geometry"]["bounds"]>;
+
+/** Whether the middle of `inner` is in `outer`, give or take the frame gap. */
+function holdsMiddle(outer: Box, inner: Box): boolean {
+  return (["x", "y", "z"] as const).every((k) => {
+    const mid = (inner.min[k] + inner.max[k]) / 2;
+    return mid >= outer.min[k] - FRAME_GAP_MM && mid <= outer.max[k] + FRAME_GAP_MM;
+  });
+}
+
 type Turn = { readonly x: number; readonly y: number };
 
 /** A wall's line in plan: from `o` along `u` for `length`, `thickness` across it (`n` is `u` turned left). */
