@@ -199,15 +199,6 @@ export class GeometryReader {
     return reps?.kind === "list" && reps.items.some((ref) => this.isBody(ref));
   }
 
-  /** Axis, footprint, annotation and plan alone leave readShape with no occurrence geometry. */
-  hasShapeItems(t: StepToken | undefined): boolean {
-    const reps = this.entity(t)?.args[2];
-    return reps?.kind === "list" && this.bodyFirst(reps.items).some((ref) => {
-      const items = this.entity(ref)?.args[3];
-      return items?.kind === "list" && items.items.length > 0;
-    });
-  }
-
   isBody(ref: StepToken | undefined): boolean {
     const rep = this.entity(ref);
     const [label, items] = [rep?.args[1], rep?.args[3]];

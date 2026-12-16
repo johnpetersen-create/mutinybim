@@ -429,17 +429,14 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   }
   // An element other elements are aggregated into (a curtain wall, a ramp, a roof of slabs) is what they make up.
   const wholes = new Set(parent.values());
+  const drawnWholes = new Set<number>();
+  const layers = new Map<number, number>();
   /** Whether a whole this is part of has a shape of its own (a wall drawn as one solid and again as its layers): the part is drawn already. */
   const drawnByWhole = (id: number): boolean => {
     const seen = new Set<number>();
     for (let at = parent.get(id); at !== undefined && !seen.has(at); at = parent.get(at)) {
       seen.add(at);
-      const whole = file.entities.get(at);
-      if (!whole || storeyIds.has(at) || !isPhysicalEntity(whole.type)) continue;
-      if (geo.hasBody(whole.args[6])) return true;
-      // Match readShape's representation selection. An axis alone still falls back to the type below.
-      const maps = typeOf.get(at)?.args[6];
-      if (maps && !geo.hasShapeItems(whole.args[6]) && refs(maps).some((m) => geo.isBody(file.entities.get(m)?.args[1]))) return true;
+      if (drawnWholes.has(at)) return true;
     }
     return false;
   };
@@ -463,6 +460,13 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       if (!t || r.args[5]?.kind !== "ref" || typeOf.has(o)) uncertainType.add(o);
       if (t) typeOf.set(o, t);
     }
+  }
+  // Even if occurrence hints are incomplete, the linked file may draw a declared body
+  // from the type. Check it once per whole, regardless of the number or order of layers.
+  for (const id of wholes) {
+    const whole = file.entities.get(id);
+    if (!whole || storeyIds.has(id) || !isPhysicalEntity(whole.type)) continue;
+    if (geo.hasBody(whole.args[6]) || refs(typeOf.get(id)?.args[6]).some((m) => geo.isBody(file.entities.get(m)?.args[1]))) drawnWholes.add(id);
   }
   const psetsOf = new Map<number, number[]>();
   for (const r of all("IFCRELDEFINESBYPROPERTIES")) for (const o of refs(r.args[4])) psetsOf.set(o, [...(psetsOf.get(o) ?? []), ...refs(r.args[5])]);
@@ -1152,7 +1156,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(typeof storedRun?.materialId === "string" ? { materialId: storedRun.materialId } : {}),
       ...(typeof storedRun?.spec === "string" ? { spec: storedRun.spec } : {}),
     } : undefined;
-    const physical = isPhysicalEntity(entity) && !wholes.has(e.id) && !drawnByWhole(e.id);
+    // A representation without a Body label can still have yielded a solid. Use the
+    // actual reading, including mapped fallback, instead of predicting it from item counts.
+    if (wholes.has(e.id) && isPhysicalEntity(entity) && shape.extrusions.length) drawnWholes.add(e.id);
+    const physical = isPhysicalEntity(entity) && !wholes.has(e.id);
+    if (physical && parent.has(e.id)) layers.set(products.length, e.id);
     // A separate IfcRelVoidsElement removes material even when the body alone is rectangular.
     const evidence = physical && !openings && geo.readsLocalPlacement(placementRef)
       ? boxEvidence(geo, frame, scale, e.args[6], type?.args[6]) : undefined;
@@ -1202,6 +1210,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ports,
       ...(parts.length > 0 ? { parts } : {}),
     });
+  }
+  // A child can precede its whole in STEP. Only consider it a fallback if no ancestor draws it.
+  for (const [index, id] of layers) {
+    const layer = products[index];
+    if (layer && drawnByWhole(id)) products[index] = { ...layer, physical: false };
   }
   for (const [entity, count] of shapeless) unreadable.push({ entity, count, reason: noShape });
   return { id: opts.sourceId, label: opts.label, disciplines: opts.disciplines, storeys, groups, products, unreadable,

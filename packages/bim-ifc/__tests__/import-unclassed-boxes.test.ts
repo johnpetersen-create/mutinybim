@@ -1,15 +1,10 @@
 /**
  * @jest-environment node
  *
- * A rectangular solid no class is homed on comes in as a generic model: a box of its size that keeps its IFC
- * entity, predefined type, type name, mark and values. Before, every one stayed on the linked model as "no class
- * in this model takes it" (curtain-wall mullions and panels, coverings that aren't ceilings, building element
- * parts, stair and ramp flights, members, flow terminals and other distribution elements).
- *
- * What a class is homed on still goes there, and a product whose own rule refuses it stays linked with that
- * reason: it never falls back to a box.
- *
- * Fails on main: every product below stays linked.
+ * An unclassified product can become a generic model when its complete solid matches the stored box,
+ * IFC export can preserve its occurrence and type classifications, and the destination supports General.
+ * Unsupported products and layers already drawn by an ancestor stay linked. A dedicated class keeps
+ * precedence, including when its own rule refuses the product.
  */
 import type { BimElement, PartInstance, PartTypeElement } from "@permitzip/bim-kernel";
 import { importIfc } from "../src";
@@ -282,6 +277,33 @@ describe("importIfc: the box is the last resort", () => {
     const { records } = importIfc(t.text(), opts);
     expect(ofKind(records, "wall")).toHaveLength(mapped ? 1 : 0);
     expect(ofKind(records, "part")).toHaveLength(mapped ? 0 : 1);
+  });
+
+  it.each([
+    ["Reference", "solid", false, 1, 0],
+    ["Reference", "solid", true, 1, 0],
+    ["Reference", "missing", true, 1, 0],
+    ["Clearance", "curve", true, 0, 0],
+    ["Clearance", "curve", false, 0, 1],
+  ] as const)("checks the actual whole when a layer precedes it (%s, %s, mapped=%s)", (label, item, mapped, walls, layers) => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const brick = t.product("Level 1", "IFCBUILDINGELEMENTPART", "Brick", [0, -100, 0], t.body([t.extrude(t.rect(4000, 100), 3000)]), ".NOTDEFINED.");
+    const solid = t.extrude(t.rect(4000, 300), 3000);
+    const ref = item === "solid" ? solid : item === "missing" ? 99999 : t.add("IFCPOLYLINE", `(#${t.pt(-2000, 0)},#${t.pt(2000, 0)})`);
+    const shape = t.body([ref], label, item === "curve" ? "Curve2D" : "SweptSolid");
+    const wall = t.product("Level 1", "IFCWALL", "Wall", [0, 0, 0], shape, ".STANDARD.");
+    if (mapped) {
+      const rep = t.add("IFCSHAPEREPRESENTATION", `$,'Body','SweptSolid',(#${solid})`);
+      const map = t.add("IFCREPRESENTATIONMAP", `#${t.axis3([0, 0, 0])},#${rep}`);
+      const type = t.add("IFCWALLTYPE", `${t.guid()},$,'Wall type',$,$,$,(#${map}),$,$,.STANDARD.`);
+      t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(#${wall}),#${type}`);
+    }
+    t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${wall},(#${brick})`);
+    const { records } = importIfc(t.text(), opts);
+    expect(ofKind(records, "wall")).toHaveLength(walls);
+    expect(ofKind(records, "part")).toHaveLength(layers);
+    expect(ofKind(records, "part_type")).toHaveLength(layers);
   });
 
   it("a part its whole already draws isn't drawn again as a box", () => {
