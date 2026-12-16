@@ -1,4 +1,5 @@
 import { fromSI } from "@permitzip/bim-units";
+import { distanceToOutline } from "../geometry";
 import { lengthText } from "../display-units";
 import { lineJoinsOf, type LineJoins } from "../joins/solve";
 import { activeClassRegistry } from "../registry";
@@ -656,7 +657,9 @@ const ANGLED_END_MM = 1;
  * meet. `stepped`: an end is more than one cut in the file (a step, or two angles), which is never drawn as the file has it.
  */
 function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoins, stepped = false): string | null {
-  const nearest = (p: Vec2, of: readonly Vec2[]) => Math.min(...of.map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
+  // A corner halfway across a stepped end can be far from either drawn
+  // corner even when it lies on the drawn edge. Measure to the outline.
+  const nearest = (p: Vec2, of: readonly Vec2[]) => stepped ? distanceToOutline(p, of) : Math.min(...of.map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
   const [startLeft, endLeft, endRight, startRight] = joins.outline as [Vec2, Vec2, Vec2, Vec2];
   const ends = [
     { off: Math.max(nearest(startLeft, footprint), nearest(startRight, footprint)), style: joins.cleanups[0].style },

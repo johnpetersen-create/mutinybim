@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { landImport, type BimElement } from "@permitzip/bim-kernel";
+import { landImport, lengthText, type BimElement } from "@permitzip/bim-kernel";
 import { importIfc, readIfcSource } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -75,6 +75,15 @@ describe("walls with a stepped end on import", () => {
     expect(linked).toEqual([]);
     expect(byName.get("Both")).toMatchObject({ kind: "wall", start: { x: -35, y: 0 }, end: { x: 6035, y: 0 }, thickness: 54 });
     expect(notes).toEqual([expect.stringMatching(/^Both: the file ends it in more than one cut .+ both ends are drawn up to .+ \(no wall meeting it there came in on the same level, so that end is drawn square\); check those corners$/)]);
+  });
+
+  it("reports the actual departure from the end face of a thick wall, independent of the corner spacing", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    wallOf(f, "Wide", [[0, -150], [6000, -150], [6000, 0], [6020, 0], [6020, 150], [0, 150]]);
+    const { notes, byName } = plan(f);
+    expect(byName.get("Wide")).toMatchObject({ kind: "wall", thickness: 300 });
+    expect(notes).toEqual([expect.stringContaining(`drawn up to ${lengthText(10)} off`)]);
   });
 
   it("a step reaching further than a 30-degree cut would stays linked", () => {
