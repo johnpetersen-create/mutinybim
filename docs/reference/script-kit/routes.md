@@ -151,7 +151,7 @@ Compare a pipe size with its drawn outside diameter using the active catalog. Re
 reviewPipeBody(size: RunSize, drawnDiameter: Measure): { readonly status: "matches" | "review_required" | "incompatible"; readonly product: string; readonly nominalMm: number; readonly drawnMm: number; readonly outsideMm: number; readonly clearanceLossMm: number } | null
 ```
 
-Topics: pipe size, pipe, outside diameter, nominal, clearance, IFC
+Topics: pipe size, pipe, outside diameter, nominal, clearance, copper clearance, plastic clearance, PVC clearance, IFC
 
 <details><summary>Example script</summary>
 

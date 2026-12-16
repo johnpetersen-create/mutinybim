@@ -719,7 +719,7 @@ export default defineScript({
     summary: "Compare a pipe size with its drawn outside diameter using the active catalog. Returns null for unknown sizes or invalid dimensions. Review required means a schematic body could be widened only by explicit import review. Reports radial clearance loss at the same centerline. Changes nothing.",
     signature: 'reviewPipeBody(size: RunSize, drawnDiameter: Measure): { readonly status: "matches" | "review_required" | "incompatible"; readonly product: string; readonly nominalMm: number; readonly drawnMm: number; readonly outsideMm: number; readonly clearanceLossMm: number } | null',
     example: route(`    ctx.report("Pipe clearance", routes.reviewPipeBody(routes.pipe(units.in(0.5), "copper"), units.mm(12.7)));`),
-    topics: ["pipe size", "pipe", "outside diameter", "nominal", "clearance", "IFC"],
+    topics: ["pipe size", "pipe", "outside diameter", "nominal", "clearance", "copper clearance", "plastic clearance", "PVC clearance", "IFC"],
   },
   {
     name: "routes.atConnector",
