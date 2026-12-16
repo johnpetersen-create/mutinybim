@@ -277,6 +277,8 @@ export interface ImportProduct {
      * kept only when it is a size listed for the material that fits the body as drawn (`importedPipeSize`).
      */
     readonly nominalFromLabel?: boolean;
+    /** Incompatible label sizes must not silently fall back to the outside diameter. */
+    readonly conflictingNominalLabels?: boolean;
   };
   /**
    * The length the file states for a straight run piece, mm, apart from its shape (a base quantity, or another

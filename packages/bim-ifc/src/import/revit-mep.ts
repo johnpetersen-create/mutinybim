@@ -109,19 +109,22 @@ const DN_INCHES: Readonly<Record<string, number>> = {
 };
 
 /**
- * A pipe's nominal size, mm (inches × 25.4, as the model stores it), from the size label Revit writes on it, or
- * undefined when it writes none this reads: a label of several sizes (a fitting's), or a DN with no inch size.
+ * Compare every recognized label before property sets with identical names are collapsed.
+ * Undefined means no readable size. Null means the labels disagree, so OD cannot settle the size.
  */
-export function revitNominalMm(sets: Sets): number | undefined {
-  for (const [set, values] of Object.entries(sets)) {
-    if (!SIZE_SET.test(set)) continue;
-    const label = values.Size;
+export function revitNominalMm(values: readonly { set: string; name: string; value: ParamValue }[]): number | null | undefined {
+  let nominal: number | undefined;
+  for (const { set, name, value: label } of values) {
+    if (name !== "Size" || !SIZE_SET.test(set)) continue;
     const m = typeof label === "string" ? SIZE_LABEL.exec(label) : null;
     if (!m) continue;
     const inches = m[1] !== undefined ? DN_INCHES[Number(m[1])]
       : m[2] !== undefined ? Number(m[2])
       : Number(m[3] ?? 0) + Number(m[4]) / Number(m[5]);
-    if (inches !== undefined && inches > 0 && Number.isFinite(inches * 25.4)) return Number((inches * 25.4).toPrecision(15));
+    if (inches === undefined || inches <= 0 || !Number.isFinite(inches * 25.4)) continue;
+    const mm = Number((inches * 25.4).toPrecision(15));
+    if (nominal !== undefined && nominal !== mm) return null;
+    nominal = mm;
   }
-  return undefined;
+  return nominal;
 }

@@ -39,6 +39,7 @@ function namedMaterial(name: string): MaterialMatch | null {
 /** A stated nominal diameter wins. Otherwise preserve the drawn outside diameter of a listed size. */
 export function importedPipeSize(p: ImportProduct, outsideMm: number, review?: ImportRuleContext["reviewPipeSize"]): RunSize | string {
   const stated = p.runSizing;
+  if (stated?.conflictingNominalLabels) return "its size labels give different nominal diameters";
   const exactId = stated?.materialId?.trim() || stated?.material?.trim();
   const name = p.material?.trim();
   if (!exactId && !name) return "the file doesn't say what material it is made of";

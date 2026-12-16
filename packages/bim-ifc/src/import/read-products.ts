@@ -886,10 +886,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     return out;
   };
   /** Every length property or quantity in some sets whose unit the file settles, in SI metres. Later sets override earlier ones. */
-  const readLengths = (setIds: readonly number[]): Record<string, Record<string, Quantity<"length">>> | undefined => {
-    if (setIds.length === 0) return undefined;
+  const readLengths = (values: readonly ReadValue[]): Record<string, Record<string, Quantity<"length">>> | undefined => {
     let out: Record<string, Record<string, Quantity<"length">>> | undefined;
-    for (const measured of readValues(setIds)) {
+    for (const measured of values) {
       if (measured.quantity !== null && measured.quantity !== "IFCQUANTITYLENGTH") continue;
       const unit = measured.unit?.unit;
       if (typeof measured.value === "number" && measured.unit && unit && isUnitCode(unit) && unitAllowed("length", unit)) {
@@ -1202,15 +1201,16 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const sectionName = typeof section === "string" && section.trim() ? section.trim() : undefined;
     const pipe = entity === "IfcPipeSegment" || general.includes("IfcPipeSegment");
     // A nominal size the file states: its own (the IFC set, ours), else the size label Revit writes (`revitNominalMm`).
+    const runValues = readValues([...(type ? refs(type.args[5]) : []), ...(psetsOf.get(e.id) ?? [])]);
     const fileNominalMm = pipe ? runNominalMm(e.id, type) : undefined;
-    const labelNominalMm = pipe && fileNominalMm === undefined ? revitNominalMm(sets) : undefined;
-    const nominalMm = fileNominalMm ?? labelNominalMm;
+    const labelNominalMm = pipe && fileNominalMm === undefined ? revitNominalMm(runValues) : undefined;
+    const nominalMm = fileNominalMm ?? labelNominalMm ?? undefined;
     const storedRun = pipe ? sets.MutinyBIM_Run : undefined;
     const fittingMake = fittingMakeOf(sets, ownSets?.values ?? []);
     const lineFace = lineFaceOf(sets[PLACEMENT_SET]);
     const topStorey = sets[PLACEMENT_SET]?.TopStorey;
     const materialId = sets[UNMAPPED_PARAMETER_SET]?.[MATERIAL_ID_KEY] ?? sets.MutinyBIM_Type?.[MATERIAL_ID_KEY];
-    const lengths = readLengths([...(type ? refs(type.args[5]) : []), ...(psetsOf.get(e.id) ?? [])]);
+    const lengths = readLengths(runValues);
     const statedClassId = statedClassOf(sets[ELEMENT_SET]);
     // A straight piece's stated length: it says which way a piece drawn as a box runs.
     const runLength = pipe || entity === "IfcDuctSegment" || general.includes("IfcDuctSegment") || general.includes("IfcFlowSegment") ? statedRunLengthMm(lengths) : undefined;
@@ -1219,9 +1219,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const fileMaterial = materialOf.get(e.id) ?? (type ? (materialOf.get(type.id) ?? null) : null);
     // A pipe the file names no material for, whose Revit properties do (`revitPipeMaterialOf`).
     const revitMaterial = pipe && fileMaterial === null && typeof storedRun?.material !== "string" && typeof storedRun?.materialId !== "string" ? revitPipeMaterialOf(sets) : null;
-    const runSizing = nominalMm !== undefined || storedRun || revitMaterial?.material ? {
+    const runSizing = labelNominalMm === null || nominalMm !== undefined || storedRun || revitMaterial?.material ? {
       ...(nominalMm !== undefined ? { nominalMm } : {}),
-      ...(labelNominalMm !== undefined ? { nominalFromLabel: true } : {}),
+      ...(labelNominalMm === null ? { conflictingNominalLabels: true } : {}),
+      ...(typeof labelNominalMm === "number" ? { nominalFromLabel: true } : {}),
       ...(typeof storedRun?.material === "string" ? { material: storedRun.material } : {}),
       ...(typeof storedRun?.materialId === "string" ? { materialId: storedRun.materialId } : {}),
       ...(typeof storedRun?.spec === "string" ? { spec: storedRun.spec } : {}),
