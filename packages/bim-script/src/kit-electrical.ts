@@ -2,7 +2,12 @@ import { builtinPartType, elementsOfKind, type ModelState, type ParamValue, type
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
-import { onWorking } from "./working";
+import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { powerScenario } from "./kit-power-scenario";
+import { comparePowerVariants } from "./kit-power-variants";
+
+export type { DeclaredPowerTransfer, DeclaredPowerVariant, PowerVariantComparisonSpec, PowerVariantComparison } from "./kit-power-variants";
+export type { PowerScenarioDevice, PowerScenarioConnection, PowerScenarioSpec, PowerScenarioReport } from "./kit-power-scenario";
 
 /**
  * `electrical`: photometric & emergency egress lighting helpers for scripts.
@@ -32,6 +37,15 @@ export interface ExteriorPhotometricsSpec {
   readonly maxToMinRatio?: number;
   /** Cast 3D building shadows across exterior grids (default true). */
   readonly includeBuildingShadows?: boolean;
+}
+
+export interface LuminaireSourceEvidenceSpec {
+  /** Exact placed native lighting fixture IDs, at most eight. */
+  readonly fixtureIds: readonly string[];
+  /** Optionally require the same saved model or working copy. */
+  readonly expectedModelId?: string;
+  /** A known saved revision. Refuses instead of silently reporting from another revision. */
+  readonly expectedRevision?: number;
 }
 
 export interface LuminaireIesSpec {
@@ -260,6 +274,24 @@ function resolveLuminaireIds(
 }
 
 export const electrical = {
+  powerScenario,
+  comparePowerVariants,
+  /** Review the selected saved fixture distributions and aiming, without exporting any IES text. */
+  luminaireSourceEvidence<T = unknown>(ctx: ScriptContext, spec: LuminaireSourceEvidenceSpec): T | { readonly refused: string } {
+    const slice = sliceOf(ctx);
+    const kinds = new Set(slice?.reads.kinds ?? []);
+    if (slice?.complete !== true && !(kinds.has("part_type") && kinds.has("service_catalog"))) {
+      return { refused: "Include part_type and service_catalog reads before reviewing luminaire source evidence." };
+    }
+    return onWorkingWithTouched(ctx, "electrical.luminaireSourceEvidence", (model, touched) => {
+      if (touched.length > 0) return { refused: "Review luminaire sources before editing, or apply and read the saved revision in another run." };
+      if (spec.expectedModelId !== undefined && spec.expectedModelId !== model.modelId) return { refused: "This is not the selected model copy." };
+      if (spec.expectedRevision !== undefined && spec.expectedRevision !== model.revision) return { refused: "The model revision changed. Read the selected fixtures again." };
+      return ctx.read<T>("electrical.luminaire_source_evidence", spec);
+    });
+  },
+
+
   /**
    * Attaches a built-in IES profile id or custom IES LM-63 text (optionally saved as a
    * deduplicated model `photometric_profile` catalog entry) and emergency/LLF metadata to

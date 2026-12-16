@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   catalogKey,
   elementsOfKind,
+  sha256HexOf,
   type BimElement,
   type CatalogEntry,
   type CatalogEntryTypeRow,
@@ -246,11 +247,13 @@ export interface ResolvedLuminairePhotometrics {
 }
 
 /** Look up all custom `photometric_profile` catalog entries in the model keyed by `catalogKey(name)`. */
-export function indexPhotometricCatalog(model: ModelState): ReadonlyMap<string, PhotometricProfileEntry> {
-  const map = new Map<string, PhotometricProfileEntry>();
+type IndexedPhotometricProfile = PhotometricProfileEntry & { readonly recordId?: string; readonly recordVersion?: number };
+
+export function indexPhotometricCatalog(model: ModelState): ReadonlyMap<string, IndexedPhotometricProfile> {
+  const map = new Map<string, IndexedPhotometricProfile>();
   for (const el of elementsOfKind(model.elements, "service_catalog")) {
     if (isPhotometricProfileEntry(el.entry)) {
-      map.set(catalogKey(el.entry.name), el.entry);
+      map.set(catalogKey(el.entry.name), { ...el.entry, recordId: el.id, recordVersion: el.version });
     }
   }
   return map;
@@ -311,40 +314,137 @@ function readBool(part: PartInstance, def: PartTypeDefinition, ...keys: string[]
   return undefined;
 }
 
+type SourceProblem = "malformed_inline" | "unresolved_profile_name" | "no_authored_source" | "external_tilt_unavailable";
+
+type SourceKind = "inline_ies" | "catalog_ies" | "named_builtin" | "inferred_builtin";
+type SourceField = "ies_file" | "photometric_profile";
+type ProfileTrace = (source: SourceKind, text: string, field?: SourceField, catalog?: IndexedPhotometricProfile) => void;
+
 function resolveProfileWeb(
   iesField: string | undefined,
   profileField: string | undefined,
   def: PartTypeDefinition,
-  catalog: ReadonlyMap<string, PhotometricProfileEntry>,
+  catalog: ReadonlyMap<string, IndexedPhotometricProfile>,
+  trace?: { readonly source: ProfileTrace; readonly problem: (problem: SourceProblem) => void },
 ): { readonly profileId: string; readonly web: IesPhotometricWeb; readonly customText: boolean } {
   // 1. Inline IES LM-63 payload on electrical.ies_file (or bare ies_file)
   if (iesField && looksLikeIesText(iesField)) {
     const parsed = tryParseIesFile(iesField);
     if (parsed.ok) {
+      trace?.source("inline_ies", iesField, "ies_file");
       return {
         profileId: parsed.web.metadata.lumcat ?? parsed.web.metadata.test ?? "custom_ies",
         web: parsed.web,
         customText: true,
       };
     }
+    trace?.problem("malformed_inline");
   }
 
-  // 2. Named profile on electrical.photometric_profile or electrical.ies_file -> catalog first, then built-in
-  const candidates = [profileField, iesField].filter((s): s is string => typeof s === "string" && s.trim().length > 0 && !looksLikeIesText(s));
-  for (const name of candidates) {
+  // 2. Named profile on electrical.photometric_profile or electrical.ies_file -> catalog first, then built-in.
+  for (const [field, name] of [["photometric_profile", profileField], ["ies_file", iesField]] as const) {
+    if (!name || name.trim().length === 0) continue;
+    if (looksLikeIesText(name)) {
+      if (field === "photometric_profile") trace?.problem("unresolved_profile_name");
+      continue;
+    }
     const cat = catalog.get(catalogKey(name));
     if (cat) {
-      return { profileId: cat.name, web: cachedParseIesFile(cat.iesText), customText: true };
+      const web = cachedParseIesFile(cat.iesText);
+      trace?.source("catalog_ies", cat.iesText, field, cat);
+      return { profileId: cat.name, web, customText: true };
     }
     const builtin = builtinIesProfile(name.trim());
     if (builtin) {
+      trace?.source("named_builtin", builtin.iesText, field);
       return { profileId: builtin.id, web: builtinIesWeb(builtin.id), customText: false };
     }
+    trace?.problem("unresolved_profile_name");
   }
 
-  // 3. Infer representative built-in profile from luminaire family/type name
+  // 3. Infer representative built-in profile from luminaire family/type name.
   const inferred = inferBuiltinIesId(def.familyName, def.typeName);
+  if (!iesField && !profileField) trace?.problem("no_authored_source");
+  if (trace) trace.source("inferred_builtin", builtinIesProfile(inferred)!.iesText);
   return { profileId: inferred, web: builtinIesWeb(inferred), customText: false };
+}
+
+function fixtureProfileInputs(part: PartInstance, def: PartTypeDefinition) {
+  return {
+    ies: readStr(part, def, PHOTOMETRIC_PARAM_KEYS.iesFile, "ies_file"),
+    profile: readStr(part, def, PHOTOMETRIC_PARAM_KEYS.photometricProfile, "photometric_profile"),
+  };
+}
+
+function normalRatings(part: PartInstance, def: PartTypeDefinition, web: IesPhotometricWeb, customText: boolean) {
+  const declaredLumens = readNum(part, def, "lumens");
+  const webLumens = web.totalLumens > 0 ? web.totalLumens : 1000;
+  // Preserve custom candela; only a built-in can be scaled by an authored lumens field.
+  const overrideLumens = !customText && declaredLumens !== undefined && declaredLumens > 0;
+  const declaredWatts = readNum(part, def, "watts", "load_w", "input_watts");
+  const overrideWatts = declaredWatts !== undefined && declaredWatts >= 0;
+  return {
+    normalLumens: overrideLumens ? declaredLumens : webLumens,
+    lumenScale: overrideLumens ? declaredLumens / webLumens : 1,
+    watts: overrideWatts ? declaredWatts : web.inputWatts,
+    lumenBasis: overrideLumens ? "fixture_parameter" : web.totalLumens > 0 ? "ies_web" : "representative_default",
+    wattBasis: overrideWatts ? "fixture_parameter" : "ies_header",
+  } as const;
+}
+
+/** Show the same field precedence the resolver used without copying its string value. */
+function authoredSourceField(part: PartInstance, def: PartTypeDefinition, field: SourceField) {
+  const canonical = field === "ies_file" ? PHOTOMETRIC_PARAM_KEYS.iesFile : PHOTOMETRIC_PARAM_KEYS.photometricProfile;
+  for (const key of [canonical, field]) {
+    const value = part.values[key];
+    if (typeof value === "string" && value.trim()) return { key, owner: "instance" } as const;
+    const typeValue = def.typeValues[key];
+    if (typeof typeValue === "string" && typeValue.trim()) return { key, owner: "type" } as const;
+  }
+  return undefined;
+}
+
+/** Bounded review of the distribution the existing resolver actually chose. No LM-63 text or metadata is emitted. */
+export function reviewSelectedLuminaireSources(model: ModelState, fixtureIds: readonly string[]) {
+  const catalog = indexPhotometricCatalog(model);
+  const items = [...new Set(fixtureIds)].map((fixtureId) => {
+    const fixture = model.elements[fixtureId];
+    if (!fixture) return { fixtureId, status: "fixture_unread_or_missing" } as const;
+    if (fixture.kind !== "part") return { fixtureId, status: "not_a_luminaire" } as const;
+    const type = model.elements[fixture.typeId];
+    if (type?.kind !== "part_type") return { fixtureId, status: "type_unread_or_missing", typeId: fixture.typeId } as const;
+    if (type.definition.category !== "lighting_fixture") return { fixtureId, status: "not_a_luminaire" } as const;
+
+    const def = type.definition;
+    const inputs = fixtureProfileInputs(fixture, def);
+    const problems = new Set<SourceProblem>();
+    let source: { kind: SourceKind; digest: string; field?: SourceField; authoredField?: ReturnType<typeof authoredSourceField>; catalogRecord?: { id: string; version: number } } | undefined;
+    let resolved: ReturnType<typeof resolveProfileWeb>;
+    try {
+      resolved = resolveProfileWeb(inputs.ies, inputs.profile, def, catalog, {
+        source(kind, text, field, record) {
+          source = { kind, digest: `sha256:${sha256HexOf(text)}`, ...(field ? { field, authoredField: authoredSourceField(fixture, def, field) } : {}),
+            ...(record?.recordId !== undefined && record.recordVersion !== undefined
+              ? { catalogRecord: { id: record.recordId, version: record.recordVersion } } : {}) };
+        },
+        problem(p) { problems.add(p); },
+      });
+    } catch {
+      return { fixtureId, status: "unreadable_catalog_distribution", typeId: type.id } as const;
+    }
+    if (resolved.web.tiltMode === "FILE") problems.add("external_tilt_unavailable");
+    const angleKey = PHOTOMETRIC_PARAM_KEYS.tiltDeg;
+    const aim = readNum(fixture, def, angleKey);
+    return {
+      status: "resolved_for_calculation", fixtureId, fixtureVersion: fixture.version, typeId: type.id, typeVersion: type.version,
+      source, problems: [...problems],
+      distribution: { standard: resolved.web.standard, photometricType: resolved.web.photometricType, tiltMode: resolved.web.tiltMode },
+      aiming: { rotationDeg: fixture.rotationDeg ?? 0, tiltDeg: aim ?? 0,
+        tiltBasis: aim === undefined ? "default" : Number.isFinite(fixture.values[angleKey]) ? "instance" : "type" },
+      ratings: { ...normalRatings(fixture, def, resolved.web, resolved.customText), lumenUnit: "lm", wattUnit: "W" },
+    } as const;
+  });
+  return { modelId: model.modelId, revision: model.revision, scope: "selected_native_fixtures", items } as const;
 }
 
 /** Resolve photometric web, LLF, wattage, and emergency egress behavior for a placed lighting fixture. */
@@ -359,18 +459,9 @@ export function resolveLuminairePhotometrics(
   const cat = catalog ?? indexPhotometricCatalog(model);
   const emParts = emergencyCircuitParts ?? findEmergencyCircuitParts(model);
 
-  const iesField = readStr(part, def, PHOTOMETRIC_PARAM_KEYS.iesFile, "ies_file");
-  const profileField = readStr(part, def, PHOTOMETRIC_PARAM_KEYS.photometricProfile, "photometric_profile");
-  const { profileId, web, customText } = resolveProfileWeb(iesField, profileField, def, cat);
-
-  const declaredLumens = readNum(part, def, "lumens");
-  const webLumens = web.totalLumens > 0 ? web.totalLumens : 1000;
-  // Preserve exact custom IES candela unless an explicit `lumens` parameter overrides a built-in profile
-  const normalLumens = !customText && declaredLumens !== undefined && declaredLumens > 0 ? declaredLumens : webLumens;
-  const lumenScale = !customText && declaredLumens !== undefined && declaredLumens > 0 ? declaredLumens / webLumens : 1;
-
-  const declaredWatts = readNum(part, def, "watts", "load_w", "input_watts");
-  const watts = declaredWatts !== undefined && declaredWatts >= 0 ? declaredWatts : web.inputWatts;
+  const inputs = fixtureProfileInputs(part, def);
+  const { profileId, web, customText } = resolveProfileWeb(inputs.ies, inputs.profile, def, cat);
+  const { normalLumens, lumenScale, watts } = normalRatings(part, def, web, customText);
 
   const lld = readNum(part, def, PHOTOMETRIC_PARAM_KEYS.lld) ?? DEFAULT_LLD;
   const ldd = readNum(part, def, PHOTOMETRIC_PARAM_KEYS.ldd) ?? DEFAULT_LDD;
@@ -429,7 +520,7 @@ export function resolveLuminairePhotometrics(
 
   const fullLabel = `${def.familyName} ${def.typeName}`.toLowerCase();
   const explicitEmLumens = readNum(part, def, PHOTOMETRIC_PARAM_KEYS.emergencyLumens);
-  const explicitComboProfile = profileField?.trim() === "exit_combo_wall_pack";
+  const explicitComboProfile = inputs.profile?.trim() === "exit_combo_wall_pack";
   const looksLikeCombo =
     explicitComboProfile ||
     /\b(combo|bug[- ]?eye|emergency[- ]?only|dual\s*head)\b/i.test(fullLabel);

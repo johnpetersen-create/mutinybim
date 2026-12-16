@@ -133,6 +133,7 @@ export default defineScript({
 
 /** Each declared type against the runtime type it stands for (kernel G, library L, kit R). */
 const CHECKS: readonly (readonly [string, string])[] = [
+  ["ComponentRatingReview", "Same<K.ComponentRatingReview, ReturnType<typeof R.documents.reviewComponentRatings>>"],
   ["WallGapEnd", "Same<K.WallGapEnd, G.WallGapEnd>"],
   ["RunAngleConstraintsInput", "Same<K.RunAngleConstraintsInput, G.RunAngleConstraintsInput>"],
   ["LegalRunAngles", "Same<K.LegalRunAngles, G.LegalRunAngles>"],
@@ -168,6 +169,43 @@ const CHECKS: readonly (readonly [string, string])[] = [
 describe("kitDeclarations() types the helpers' options and results (#289)", () => {
   it("a script that uses them correctly type-checks", () => {
     const found = typeCheck(new Map([[KIT, kitDeclarations()], ["/ex/ok.ts", USES_OK]]), true).filter((f) => f.file === "/ex/ok.ts");
+    expect(found.map((f) => f.text)).toEqual([]);
+  }, 120_000);
+
+  it("types the pinned pump rating and distinguishes measured evidence from tested coverage", () => {
+    const script = `import { defineScript, documents, type PinnedComponentCatalog } from "@permitzip/bim-script";
+declare const pump: PinnedComponentCatalog;
+export default defineScript({
+  kind: "layout", reads: {}, parameters: {},
+  run(ctx) {
+    const review = documents.reviewComponentRatings(pump, {
+      variantId: "P-1", purpose: "design_comparison", metrics: ["liquid_delivery"],
+      conditions: { mode: "delivery", ambient: { value: 20, unit: "degC" }, inletTemperature: null,
+        pressure: { value: 8200000, unit: "Pa" } },
+    });
+    const digest: string = review.catalog.digest;
+    const requestedPa: number | null = review.conditions.pressurePa;
+    ctx.report("Source", { digest, revision: review.catalog.revision, variant: review.variant.modelVariant,
+      purpose: review.purpose, requestedPa, limits: review.limits });
+    for (const field of review.fields) {
+      for (const row of field.evidence) {
+        const lowPa: number | undefined = row.extent?.pressurePa?.lower;
+        ctx.report("Measured", { basis: row.basis, lowPa, source: row.source.sourceLine });
+      }
+      for (const row of field.coverage) {
+        const samplePa: number | null = row.sample.pressurePa;
+        const highPa: number | undefined = row.extent?.pressurePa?.upper;
+        ctx.report("Tested point", { samplePa, highPa, match: row.match, measured: row.range.typical,
+          uncertainty: row.uncertainty?.value, unit: row.range.unit });
+        // @ts-expect-error Sample pressure has already been normalized to Pa.
+        const pressure: number = row.sample.pressurePa.value;
+      }
+    }
+  },
+});
+`;
+    const file = "/ex/pump-rating.ts";
+    const found = typeCheck(new Map([[KIT, kitDeclarations()], [file, script]]), true).filter((f) => f.file === file);
     expect(found.map((f) => f.text)).toEqual([]);
   }, 120_000);
 

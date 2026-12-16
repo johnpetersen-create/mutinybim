@@ -42,7 +42,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 13 |
+| Pack reads | 14 |
 | Parameter sets | 4 |
 | Position policies | 1 |
 | Preview calculations | 1 |
@@ -137,7 +137,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Network adapters | 1 |
 | Network couplings | 3 |
 | Outdoor-air readers | 1 |
-| Pack reads | 2 |
+| Pack reads | 3 |
 | Parameter sets | 1 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
@@ -235,7 +235,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Lint rules | 25 |
 | Materials | 13 |
 | Network adapters | 1 |
-| Pack reads | 10 |
+| Pack reads | 12 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Services | 7 |

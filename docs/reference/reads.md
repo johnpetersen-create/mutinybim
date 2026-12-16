@@ -2,7 +2,7 @@
 
 # Pack reads (ctx.read)
 
-What the add-ons let a script read with `ctx.read("<id>", input)`: 26 reads. A read never edits.
+What the add-ons let a script read with `ctx.read("<id>", input)`: 30 reads. A read never edits.
 
 | Read | What it returns |
 | --- | --- |
@@ -14,7 +14,9 @@ What the add-ons let a script read with `ctx.read("<id>", input)`: 26 reads. A r
 | `civil.grading_diagnostics` | Civil feature lines, live grading spot/slope annotations, and ADA/drainage slope findings |
 | `civil.grading_surfaces` | Civil LandXML grading TIN surfaces (metadata, bounds, plan area) |
 | `civil.site_compliance` | Live commercial site compliance summary (zoning/FAR/open-space/parking/ADA/ITE trips, phased E&SC takeoffs, and landscaping) |
+| `civil.site_constraints` | Compare exact site evidence to authored criteria without approving a design |
 | `civil.site_diagnostics` | Civil site CRS, terrain cover depth along runs, 3D utility crossings, and cross-service handoffs |
+| `civil.site_evidence_pins` | Capture exact native records for a site constraint review |
 | `civil.site_utilities` | Civil site utilities (water, fire main, sanitary, dry utilities): pipes, appurtenances, cover, separation, handoffs, and quantity takeoffs |
 | `civil.storm_hydraulics` | FHWA HEC-22 storm pipe capacity (Tc/IDF/CA) and HGL/EGL backwater results |
 | `civil.storm_network` | Civil storm network (follow the water: structures, catchments, pipes, runoff & findings) |
@@ -28,7 +30,9 @@ What the add-ons let a script read with `ctx.read("<id>", input)`: 26 reads. A r
 | `electrical.export_radiance` | Export LBNL Radiance .rad, .ies, and .pts scene files from the model |
 | `electrical.feeder_proposal` | The feeder a panel's demand load needs |
 | `electrical.loads` | A panel's connected and demand loads, per phase |
+| `electrical.luminaire_source_evidence` | The distribution and aiming used by selected native luminaires |
 | `electrical.planned_row_facts` | A planned part's circuit |
 | `electrical.rebalance_plan` | Phase moves that balance a panel |
 | `mechanical.duct_size` | The duct size a system's criteria call for |
+| `mechanical.thermal_design_day_basis` | EnergyPlus compiler input digest, exact zone map, source units and missing design facts |
 | `run_performance` | Duct velocity and friction |

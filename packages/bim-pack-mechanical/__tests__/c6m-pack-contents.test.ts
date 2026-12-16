@@ -55,11 +55,14 @@ describe("the Mechanical add-on", () => {
     expect(count(DIAGRAM_LAYOUT_POINT)).toBe(3);
     // Declared by lane T: none yet (the duct and airflow tools are generic host tools).
     expect(count(AGENT_TOOL_POINT)).toBe(0);
-    // Round 13 (K13 step 1.4): the duct schedule's velocity and friction read (`run_performance`).
-    // Nov 7: duct size advice for scripts (`mechanical.duct_size`).
-    expect(count(PACK_READ_POINT)).toBe(2);
     // Mechanical airflow clearance purpose (`mechanical.airflow`).
     expect(count(CLEARANCE_PURPOSE_POINT)).toBe(1);
+    const reads = MECHANICAL_PACK.contributions.filter((c) => c.pointId === PACK_READ_POINT.id).flatMap((c) => c.items);
+    expect(reads.map((row) => (typeof row === "object" && row !== null && "id" in row ? row.id : null))).toEqual([
+      "run_performance",
+      "mechanical.duct_size",
+      "mechanical.thermal_design_day_basis",
+    ]);
   });
 
   it("keeps the frozen stored names: command types and block table kinds", () => {

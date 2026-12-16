@@ -416,6 +416,64 @@ export interface CivilExportLandXmlSpec {
   readonly projectName?: string;
 }
 
+/** A hash of the exact native record visible to this script. It does not sign it or assert authorship. */
+export interface CivilSiteEvidencePin { readonly id: string; readonly sha256: string }
+
+type SiteRuleBasis = { readonly id: string; readonly basis: string };
+export type CivilSiteConstraint = SiteRuleBasis & (
+  | { readonly kind: "elevation"; readonly surface: CivilSiteEvidencePin; readonly at: { readonly x: Measure; readonly y: Measure }; readonly minimum: Measure; readonly maximum: Measure }
+  | { readonly kind: "parcel_footprint"; readonly parcel: CivilSiteEvidencePin; readonly footprint: CivilSiteEvidencePin }
+  | { readonly kind: "phase_footprint"; readonly parcel: CivilSiteEvidencePin; readonly footprint: CivilSiteEvidencePin; readonly limit: CivilSiteEvidencePin; readonly stage: CivilSiteEvidencePin }
+  | { readonly kind: "access_grade"; readonly line: CivilSiteEvidencePin; readonly maxGradePct: number; readonly maxCrossSlopePct: number }
+  | { readonly kind: "drainage_grade"; readonly line: CivilSiteEvidencePin; readonly minFallPct: number }
+  | { readonly kind: "sampled_utility_cover"; readonly surface: CivilSiteEvidencePin; readonly segment: CivilSiteEvidencePin; readonly level: CivilSiteEvidencePin; readonly system: CivilSiteEvidencePin; readonly minimum: Measure; readonly step: Measure }
+  | { readonly kind: "external_evidence"; readonly role: "foundation_ground_and_reactions" | "roof_loads_and_clearance" | "utility_owner_approval"; readonly reference: string }
+);
+
+export interface CivilSiteConstraintsSpec {
+  readonly site: CivilSiteEvidencePin;
+  readonly datum: string;
+  readonly rules: readonly CivilSiteConstraint[];
+}
+
+export interface CivilSiteConstraintsReport {
+  readonly schema: "civil-site-constraints/1";
+  readonly modelId: string;
+  readonly revision: number;
+  readonly site: CivilSiteEvidencePin;
+  readonly datum: string;
+  readonly rows: readonly {
+    readonly criterion: SiteRuleBasis & { readonly kind: CivilSiteConstraint["kind"] };
+    readonly status: "meets" | "does_not_meet" | "unresolved";
+    readonly message: string;
+    readonly measurements?: Readonly<Record<string, number>>;
+  }[];
+  readonly counts: { readonly meets: number; readonly doesNotMeet: number; readonly unresolved: number };
+  /** Canonical checksum of the report without this field, not a signature or approval. */
+  readonly sha256: string;
+}
+
+function evidenceLength(value: Measure, what: string): number {
+  if (value?.kind !== "length") throw new ScriptRunError(what + " must be a length measure.");
+  return measureIn(value, "mm");
+}
+
+function siteConstraintIn(rule: CivilSiteConstraint) {
+  switch (rule.kind) {
+    case "elevation": {
+      const { at, minimum, maximum, ...basis } = rule;
+      return { ...basis, xMm: evidenceLength(at.x, "Model X"), yMm: evidenceLength(at.y, "Model Y"),
+        minMm: evidenceLength(minimum, "Minimum shared elevation"), maxMm: evidenceLength(maximum, "Maximum shared elevation") };
+    }
+    case "sampled_utility_cover": {
+      const { minimum, step, ...basis } = rule;
+      return { ...basis, minimumMm: evidenceLength(minimum, "Minimum pipe cover"), stepMm: evidenceLength(step, "Cover sample step") };
+    }
+    default:
+      return rule;
+  }
+}
+
 export const civil = {
   /** Imports LandXML 1.2 TIN surfaces into the model as `civil.grading_surface` elements. */
   importLandXml(ctx: ScriptContext, spec: CivilImportLandXmlSpec): void {
@@ -643,6 +701,16 @@ export const civil = {
   /** Reads pipe cover depths and 3D utility crossing clearances (`civil.site_diagnostics`). */
   siteDiagnostics(ctx: ScriptContext, options: { readonly surfaceId?: string } = {}): unknown {
     return ctx.read("civil.site_diagnostics", options);
+  },
+
+  /** Capture exact native-record ids and SHA-256 pins in input order. Missing or omitted slice records return null. */
+  siteEvidencePins(ctx: ScriptContext, ids: readonly string[]): readonly (CivilSiteEvidencePin | null)[] {
+    return ctx.read("civil.site_evidence_pins", ids);
+  },
+
+  /** Compare native evidence to exact supplied site criteria. A match is not engineering sign-off. */
+  siteConstraints(ctx: ScriptContext, spec: CivilSiteConstraintsSpec): CivilSiteConstraintsReport {
+    return ctx.read("civil.site_constraints", { ...spec, rules: spec.rules.map(siteConstraintIn) });
   },
 
   /** Places the live HEC-22 Inlet Capacity Curve sheet chart (`civil.inlet_capacity_curve`) onto `sheet`. */
