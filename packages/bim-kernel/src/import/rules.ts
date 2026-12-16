@@ -585,14 +585,12 @@ const opening: ImportRuleDef = {
     const dx = host.end.x - host.start.x;
     const dy = host.end.y - host.start.y;
     const length = Math.hypot(dx, dy);
-    const centre = { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 };
-    const offset = ((centre.x - host.start.x) * dx + (centre.y - host.start.y) * dy) / length;
-    let width = p.overall.width;
-    if (width === null) {
-      const span = openingSpan(p.geometry, host.start, dx / length, dy / length);
-      if (!span) return fail("its size couldn't be read");
-      width = span.to - span.from;
-    }
+    // The world box centre can shift along a turned wall when the leaves have different depths.
+    // Place the opening at the midpoint of the same span that filled the gap.
+    const span = openingSpan(p.geometry, host.start, dx / length, dy / length);
+    if (!span) return fail("its size couldn't be read");
+    const offset = (span.from + span.to) / 2;
+    const width = p.overall.width ?? span.to - span.from;
     const height = p.overall.height ?? b.max.z - b.min.z;
     if (!(width > 0) || !(height > 0)) return fail("its size couldn't be read");
     if (offset - width / 2 < -1 || offset + width / 2 > length + 1) return fail("it doesn't fit on the wall it is in");
