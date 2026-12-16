@@ -107,6 +107,45 @@ describe("a stair written as its flights", () => {
     expect(reasons(stairFile("HALF_TURN_STAIR", [F1, { ...F2, foot: [WIDTH + 385, 11 * GOING + 400] }], LANDING))).toEqual(["Stairs: a stair here can't be drawn with its flights where the file has them (its going, its landing or its turn differs)"]);
   });
 
+  it("preserves a 1000 × 900 mm re-entrant notch as a separate slab even when all four outer corners match", () => {
+    const inset = [...LANDING.slice(0, 3), [1300, 4230], [1300, 3330], [300, 3330], [300, 4230], ...LANDING.slice(3)] as const;
+    const file = stairFile("HALF_TURN_STAIR", [F1, F2], inset);
+    expect(reasons(file)).toEqual(["Stairs: its landing isn't the plain rectangle a stair here draws between its flights"]);
+    const { plan } = importStair(file);
+    const slabs = plan.records.filter((r) => r.kind === "slab");
+    expect(slabs).toHaveLength(1);
+    expect(slabs[0]?.outline.map(({ x, y }) => [x, y])).toEqual(expect.arrayContaining([...inset]));
+    expect(plan.converted.size).toBe(1);
+  });
+
+  it("still converts a rectangular landing with extra points on its edges", () => {
+    const split = [...LANDING.slice(0, 3), [800, 4230], ...LANDING.slice(3)] as const;
+    expect(importStair(stairFile("HALF_TURN_STAIR", [F1, F2], split)).records).toHaveLength(1);
+  });
+
+  it("does not fill the gaps between 140 mm treads spaced 280 mm apart", () => {
+    expect(reasons(stairFile("HALF_TURN_STAIR", [{ ...F1, insetMm: 70 }, F2], LANDING))).toEqual(["Stairs: a tread isn't the rectangle a stair here draws"]);
+  });
+
+  it("respects an explicit winding flight even when the parent says straight", () => {
+    const file = stairFile("STRAIGHT_RUN_STAIR", [{ ...F1, risers: 26 }], null).replace(".STRAIGHT.", ".WINDER.");
+    expect(reasons(file)).toEqual(["Stairs: the file calls a flight WINDER, and a stair here has straight flights"]);
+  });
+
+  it("compares the flight's own IFC counts with its geometry", () => {
+    const file = stairFile("HALF_TURN_STAIR", [F1, F2], LANDING);
+    expect(reasons(file.replace(",12,11,", ",13,11,"))).toEqual(["Stairs: a flight of it says 13 risers but has 11 treads"]);
+    expect(reasons(file.replace(",12,11,", ",12,10,"))).toEqual(["Stairs: a flight of it says 10 treads but has 11"]);
+  });
+
+  it("checks each stated dimension independently and can read geometry with omitted IFC attributes", () => {
+    const file = stairFile("HALF_TURN_STAIR", [F1, F2], LANDING);
+    const fields = `,12,11,${RISE},${GOING},`;
+    expect(reasons(file.replace(fields, `,12,11,200,${GOING},`))).toEqual(["Stairs: a flight's stated rise differs from its treads"]);
+    expect(reasons(file.replace(fields, `,12,11,${RISE},350,`))).toEqual(["Stairs: a flight's stated going differs from its treads"]);
+    expect(importStair(file.replace(fields, ",$,$,$,$,")).records).toHaveLength(1);
+  });
+
   it("stays linked when its first step is wider than the rest", () => {
     expect(reasons(stairFile("HALF_TURN_STAIR", [{ ...F1, firstWiderMm: 200 }, F2], LANDING))).toEqual(["Stairs: a flight of it has treads of different widths"]);
   });

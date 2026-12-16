@@ -96,6 +96,17 @@ export interface StairFlightLayout {
   readonly treadMm: number;
 }
 
+/** The walking surface of one tread in the resolved flight. Shared by the solid and import fidelity check. */
+export function stairTread(f: StairFlightLayout, index: number): { readonly outline: readonly Vec2[]; readonly zTop: number } {
+  const at = (d: number, side: number): Vec2 => ({
+    x: f.start.x + f.u.x * d + f.n.x * (f.widthMm / 2) * side,
+    y: f.start.y + f.u.y * d + f.n.y * (f.widthMm / 2) * side,
+  });
+  const a = index * f.treadMm;
+  const b = (index + 1) * f.treadMm;
+  return { outline: [at(a, 1), at(b, 1), at(b, -1), at(a, -1)], zTop: f.z0 + (index + 1) * f.riserMm };
+}
+
 export interface StairLandingLayout {
   readonly outline: readonly Vec2[];
   readonly zTop: number;
@@ -1051,22 +1062,12 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     if (!s || !g) return null;
     const z0 = elevationOf(ctx.elements, s.levelId) ?? ctx.floorMm;
     const layout = stairLayout(s, g, z0);
-    const halfW = s.widthMm / 2;
     const waistMm = 215;
     const blocks: Array<{ readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number }> = [];
     for (const f of layout.flights) {
-      const at = (d: number, side: number): Vec2 => ({
-        x: f.start.x + f.u.x * d + f.n.x * halfW * side,
-        y: f.start.y + f.u.y * d + f.n.y * halfW * side,
-      });
       for (let i = 0; i < f.treads; i++) {
-        const stepTop = f.z0 + (i + 1) * f.riserMm;
-        const stepBot = Math.max(f.z0, stepTop - waistMm);
-        blocks.push({
-          outline: [at(i * f.treadMm, 1), at((i + 1) * f.treadMm, 1), at((i + 1) * f.treadMm, -1), at(i * f.treadMm, -1)],
-          z0: stepBot,
-          z1: stepTop,
-        });
+        const { outline, zTop } = stairTread(f, i);
+        blocks.push({ outline, z0: Math.max(f.z0, zTop - waistMm), z1: zTop });
       }
     }
     for (const land of layout.landings) {

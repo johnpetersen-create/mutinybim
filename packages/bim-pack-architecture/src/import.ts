@@ -1,5 +1,6 @@
-import { IFC_IMPORT_RULE_POINT, rectangleAxis, roundPlan, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
-import { ROOF_KIND, roofFacets, STAIR_KIND, stairGeometry, stairLayout, type RoofFacet, type RoofRecord, type StairRecord } from "./kinds";
+import { IFC_IMPORT_RULE_POINT, rectangleAxis, roundPlan, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
+import { measureIn } from "@permitzip/bim-units";
+import { ROOF_KIND, roofFacets, STAIR_KIND, stairGeometry, stairLayout, stairTread, type RoofFacet, type RoofRecord, type StairRecord } from "./kinds";
 
 /**
  * Roofs and stairs from a linked model (`kernel.ifc_import_rule`): an
@@ -333,6 +334,7 @@ const STEP_MM = 2;
 
 /** One straight flight read from its treads: foot and top in plan, width, going and rise, and its heights. */
 interface Flight {
+  readonly treads: readonly Block[];
   readonly start: Vec2;
   readonly end: Vec2;
   readonly u: Vec2;
@@ -365,11 +367,18 @@ function centre(o: readonly Vec2[]): Vec2 {
 const dot = (a: Vec2, b: Vec2): number => a.x * b.x + a.y * b.y;
 const minus = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, y: a.y - b.y });
 
+/** Keep the actual profile of each step and landing. A convex hull can fill a re-entrant notch. */
+function stairPlate(x: ImportExtrusion): Block | null {
+  if (x.circle || x.outerBound || x.holes?.length || x.topCuts?.length || Math.hypot(x.along.x, x.along.y) > PLUMB_MM || Math.abs(x.along.z) < FLAT_MM) return null;
+  return verticalPrism({ extrusions: [x], bounds: null, unread: null });
+}
+
 /** A flight from its treads (one per rise, climbing in one straight line at one going), or why it can't be read so. */
 function flightOf(f: ImportProduct): Flight | string {
+  if (f.predefinedType && !["STRAIGHT", "NOTDEFINED", "USERDEFINED"].includes(f.predefinedType)) return `the file calls a flight ${f.predefinedType}, and a stair here has straight flights`;
   if ((f.openings ?? 0) > 0) return "a flight of it has openings cut through it";
   if (f.geometry.unread) return `a flight's shape is ${f.geometry.unread}`;
-  const blocks = f.geometry.extrusions.map(blockOf);
+  const blocks = f.geometry.extrusions.map(stairPlate);
   if (blocks.length === 0) return "a flight of it has no shape to read";
   if (!blocks.every((b): b is Block => b !== null)) return "a flight of it isn't made of flat pieces (a sloped or curved surface)";
   const treads = blocks.filter((b) => narrowest(b.outline) >= TREAD_MIN_MM).sort((a, b) => a.top - b.top);
@@ -400,13 +409,19 @@ function flightOf(f: ImportProduct): Flight | string {
     if (Math.min(...own) - c0 > STEP_MM || c1 - Math.max(...own) > STEP_MM) return "a flight of it has treads of different widths";
   }
   const risers = treads.length + 1;
-  const stated = numberIn(f, "Pset_StairFlightCommon", "NumberOfRiser");
-  if (stated !== null && Math.round(stated) !== risers) return `a flight of it says ${Math.round(stated)} risers but has ${treads.length} treads`;
+  const attrs = f.measuredAttributes;
+  for (const stated of [numberIn(f, "Pset_StairFlightCommon", "NumberOfRiser"), attrs?.NumberOfRisers?.value]) {
+    if (stated != null && stated !== risers) return `a flight of it says ${stated} risers but has ${treads.length} treads`;
+  }
+  const count = attrs?.NumberOfTreads?.value;
+  if (count !== undefined && count !== treads.length) return `a flight of it says ${count} treads but has ${treads.length}`;
+  if (attrs?.RiserHeight && Math.abs(measureIn(attrs.RiserHeight, "mm") - riseMm) > STEP_MM) return "a flight's stated rise differs from its treads";
+  if (attrs?.TreadLength && Math.abs(measureIn(attrs.TreadLength, "mm") - goingMm) > STEP_MM) return "a flight's stated going differs from its treads";
   // Centred across the treads, from the first riser to the last.
   const side = { x: n.x * ((c0 + c1) / 2 - dot(lo, n)), y: n.y * ((c0 + c1) / 2 - dot(lo, n)) };
   const at = (k: number): Vec2 => ({ x: lo.x + side.x + u.x * k, y: lo.y + side.y + u.y * k });
   const z0 = (treads[0] as Block).top - riseMm;
-  return { start: at(-goingMm / 2), end: at(d + goingMm / 2), u, widthMm: c1 - c0, goingMm, riseMm, risers, z0, z1: z0 + risers * riseMm };
+  return { treads, start: at(-goingMm / 2), end: at(d + goingMm / 2), u, widthMm: c1 - c0, goingMm, riseMm, risers, z0, z1: z0 + risers * riseMm };
 }
 
 /** How far the stair drawn here may stand from the file's flights and landing, mm. */
@@ -441,6 +456,14 @@ function stairFromFlights(read: readonly Flight[], landings: readonly ImportProd
 
 const apart = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
 
+/** Match actual rectangular walking surfaces, regardless of which corner starts the file's outline. */
+function sameSurface(file: Block, drawn: { readonly outline: readonly Vec2[]; readonly zTop: number }): boolean {
+  const corners = withoutPointsOnEdges(file.outline);
+  return Math.abs(file.top - drawn.zTop) <= DRAWN_MM && rectangleAxis(corners) !== null
+    && corners.every((p) => drawn.outline.some((q) => apart(p, q) <= DRAWN_MM))
+    && drawn.outline.every((q) => corners.some((p) => apart(p, q) <= DRAWN_MM));
+}
+
 /** Why the stair as it is drawn here isn't the file's flights and landing, or null when it is, within `DRAWN_MM`. */
 function notAsDrawn(stair: StairRecord, read: readonly Flight[], landing: Block | null, level: Level, top: Level): string | null {
   const g = stairGeometry(stair, { [level.id]: level, [top.id]: top });
@@ -451,14 +474,11 @@ function notAsDrawn(stair: StairRecord, read: readonly Flight[], landing: Block 
     if (!d || d.risers !== f.risers || apart(d.start, f.start) > DRAWN_MM || apart(d.end, f.end) > DRAWN_MM || Math.abs(d.z0 - f.z0) > DRAWN_MM || Math.abs(d.z1 - f.z1) > DRAWN_MM) {
       return "a stair here can't be drawn with its flights where the file has them (its going, its landing or its turn differs)";
     }
+    if (!f.treads.every((t, j) => sameSurface(t, stairTread(d, j)))) return "a tread isn't the rectangle a stair here draws";
   }
   const at = drawn.landings[0];
   if (!landing || !at) return null;
-  // The same outline: every corner of each on the other's edge.
-  const file = hull(landing.outline);
-  const same = Math.abs(landing.top - at.zTop) <= DRAWN_MM && file.every((q) => within(at.outline, q, DRAWN_MM)) && at.outline.every((q) => within(file, q, DRAWN_MM))
-    && Math.abs(planArea(file) - planArea(at.outline)) <= perimeter(at.outline) * DRAWN_MM;
-  return same ? null : "its landing isn't the plain rectangle a stair here draws between its flights";
+  return sameSurface(landing, at) ? null : "its landing isn't the plain rectangle a stair here draws between its flights";
 }
 
 /** A stair with no body of its own, from the flights it is made of and the landing between them. */
@@ -498,7 +518,7 @@ function stairFromParts(p: ImportProduct, parts: readonly string[], level: Level
     if (slab.geometry.unread) return `the shape of its landing is ${slab.geometry.unread}`;
     if ((slab.openings ?? 0) > 0) return "its landing has openings cut through it";
     const [only] = slab.geometry.extrusions;
-    landing = only && slab.geometry.extrusions.length === 1 && !only.outerBound && !only.holes?.length && !only.topCuts?.length ? blockOf(only) : null;
+    landing = only && slab.geometry.extrusions.length === 1 ? stairPlate(only) : null;
     if (!landing) return "its landing isn't one flat piece";
   }
   const stair = stairFromFlights(read, between, level, top, ctx.idFor(p.sourceId));

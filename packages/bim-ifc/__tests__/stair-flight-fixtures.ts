@@ -16,6 +16,8 @@ export interface FlightSpec {
   readonly risers: number;
   /** How much wider its first tread is than the rest, each side. */
   readonly firstWiderMm?: number;
+  /** Inset each leading and trailing tread edge, keeping the same centre and pitch. */
+  readonly insetMm?: number;
   /** Floor under its first riser. */
   readonly z0: number;
 }
@@ -30,7 +32,7 @@ function flightBody(t: IfcText, f: FlightSpec): number {
   };
   const items: number[] = [];
   for (let i = 0; i < f.risers; i++) items.push(t.extrude(t.polygon(quad(i * GOING, i * GOING + 12.5)), RISE, t.axis3([0, 0, f.z0 + i * RISE])));
-  for (let i = 0; i < f.risers - 1; i++) items.push(t.extrude(t.polygon(quad(i * GOING, (i + 1) * GOING, WIDTH / 2 + (i === 0 ? (f.firstWiderMm ?? 0) : 0))), 50, t.axis3([0, 0, f.z0 + (i + 1) * RISE - 50])));
+  for (let i = 0; i < f.risers - 1; i++) items.push(t.extrude(t.polygon(quad(i * GOING + (f.insetMm ?? 0), (i + 1) * GOING - (f.insetMm ?? 0), WIDTH / 2 + (i === 0 ? (f.firstWiderMm ?? 0) : 0))), 50, t.axis3([0, 0, f.z0 + (i + 1) * RISE - 50])));
   return t.body(items);
 }
 
