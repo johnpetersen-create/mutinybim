@@ -10,6 +10,7 @@ import {
   hotConductors,
   phaseOfSlot,
   PHASE_NAMES,
+  ratingKva,
   voltageSystemLabel,
   type DistributionInfo,
   type VoltageSystem,
@@ -221,6 +222,13 @@ function supplyBreakerText(link: ServiceLink, polesIfNoPositions: number | null)
   return poles > 0 ? `${frame}/${poles}P` : frame;
 }
 
+/** A diagram edge knows its exact link, including the alternate input of a transfer switch. */
+export function feederEdgeLabels(elements: Elements, link: ServiceLink, fedId: string) {
+  const part = elements[fedId];
+  const poles = link.source.positions.length === 0 && part?.kind === "part" ? suppliedHots(elements, part) : null;
+  return { breaker: supplyBreakerText(link, poles), conductors: supplyConductorText(elements, link) };
+}
+
 function supplyField(elements: Elements, part: PartInstance, rest: string): FieldScalar {
   const s = supplyLinkOf(elements, part);
   if (!s) return null;
@@ -288,8 +296,11 @@ function ownDistributionField(elements: Elements, part: PartInstance, info: Dist
       return info?.kind === "transformer" ? `${voltageSystemText(info.supply)}${info.supply.lineToNeutral === null && info.supply.phases === 3 ? " Δ" : ""}` : null;
     case "secondary_system":
       return info?.kind === "transformer" ? voltageSystemText(info.system) : null;
-    case "kva":
-      return info?.kva ?? null;
+    case "kva": {
+      if (info) return info.kva;
+      const type = typeOf(elements, part);
+      return type?.definition.category === "electrical_equipment" ? ratingKva(type, part) : null;
+    }
     case "spaces":
       return info?.spaces ?? null;
     case "kaic": {
@@ -333,6 +344,8 @@ function ownField(elements: Elements, part: PartInstance, path: string): Resolve
   if (d === undefined) return undefined;
   // A distribution field on something that isn't distribution equipment reads its parameter of that name, if any.
   if (d === null && !info) return undefined;
+  // A nameplate rating is an entered value, unlike calculated demand.
+  if (path === "kva" && typeof d === "number") return out(d, String(d));
   return out(d);
 }
 

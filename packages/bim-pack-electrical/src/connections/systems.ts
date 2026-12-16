@@ -1,4 +1,4 @@
-import { paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
+import { FormulaError, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 
 /**
@@ -162,6 +162,23 @@ export function electricalName(elements: Elements, part: PartInstance): string {
   return type.definition.category === "electrical_equipment" ? partName(type, part) : part.mark || type.definition.familyName;
 }
 
+/** The equipment nameplate is available even when the supply system is incomplete. */
+export function ratingKva(type: PartTypeElement, part: PartInstance): number | null {
+  return num(type, part, "kva", "kva_rating");
+}
+
+/** Recognition must tolerate incomplete stored types without changing the checks used by distributionOf. */
+export function distributionKindOf(type: PartTypeElement, part: PartInstance): DistributionKind | null {
+  const def = type.definition;
+  if (def.category !== "electrical_equipment" || !Array.isArray(def.typeParams) || !Array.isArray(def.instanceParams) || !def.typeValues || !part.values) return null;
+  try {
+    return kindOf(type, ratingKva(type, part));
+  } catch (error) {
+    if (error instanceof FormulaError) return null;
+    throw error;
+  }
+}
+
 function kindOf(type: PartTypeElement, kva: number | null): DistributionKind {
   const words = `${type.definition.familyName} ${type.definition.typeName}`;
   if (/meter (center|stack|bank)|multi-?meter/i.test(words)) return "switchboard";
@@ -198,7 +215,7 @@ function alternateConnector(connectors: readonly ResolvedConnector[]): string | 
 export function distributionOf(elements: Elements, part: PartInstance): DistributionInfo | null {
   const type = typeOf(elements, part);
   if (!type || type.definition.category !== "electrical_equipment") return null;
-  const kva = num(type, part, "kva", "kva_rating");
+  const kva = ratingKva(type, part);
   const kind = kindOf(type, kva);
   const phases = phasesOf(num(type, part, "phases"));
   const wires = num(type, part, "wires") ?? undefined;

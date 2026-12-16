@@ -77,6 +77,7 @@ const MARK = '__mark'
 /** The unit after a label: the v1 wording for a part's own number ("CFM", "V"), else the display unit. */
 function unitLabel(p: InspectorParameter): string | null {
   if (p.def?.kind === 'length') return p.displayUnit ?? 'ft'
+  if (p.displayUnit === 'kVA') return p.displayUnit
   if (p.def?.kind === 'number' && p.displayUnit === p.storedUnit) return p.def.unit && p.def.unit !== 'none' ? p.def.unit.toUpperCase() : null
   return p.displayUnit && p.displayUnit !== '1' ? p.displayUnit : null
 }

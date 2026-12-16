@@ -14,6 +14,7 @@
  * The runner here answers every run with one fixed output (the real runner is
  * proved by oss-local-end-to-end), so the cases read what the tools sent it.
  */
+import { withExampleTitles } from "../src/scripts/example-index";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -246,6 +247,17 @@ describe("script-sent-once", () => {
     await c.close();
   });
 
+  it("reserves every example name before adding complete titles that fit the serialized response", () => {
+    const input = { examples: ["one", "two", "last-key"], tasks: { sample: "read" } };
+    const titles = ['Long "quoted" title', "OK", "Last key"];
+    const size = JSON.stringify(input).length;
+    expect(withExampleTitles(input, titles, size + 5).examples).toEqual(["one", "two: OK", "last-key"]);
+    expect(withExampleTitles(input, titles, size + 4).examples).toEqual(input.examples);
+    const full = withExampleTitles(input, titles);
+    expect(full.examples).toEqual(['one: Long "quoted" title', "two: OK", "last-key"]);
+    expect(withExampleTitles(input, titles, JSON.stringify(full).length).examples[1]).toBe("two");
+  });
+
   it("the reference index is short and read once; the rest is fetched one piece at a time", async () => {
     const c = await connect(localHost());
     const index = await c.call("bim_script_reference", {});
@@ -255,13 +267,21 @@ describe("script-sent-once", () => {
     expect(index).not.toHaveProperty("part_definition");
     expect(index).not.toHaveProperty("recipes");
     expect(JSON.stringify(index)).not.toContain("export default defineScript({\\n");
+    // A new recipe must not shadow the existing task in direct topic lookup.
+    for (const [task, name] of [["one-line", "One-line diagram"], ["transformer bond", "Transformer secondary grounding on a live one-line"]] as const) {
+      expect(index.tasks).toHaveProperty(task, name);
+      expect(await c.call("bim_script_reference", { topic: task })).toMatchObject({ name });
+    }
     const examples = index.examples as string[];
     expect(examples.map((row) => row.split(": ", 1)[0])).toEqual(KIT_EXAMPLES.map(({ name }) => name));
     expect(examples).toContain("rooftop-unit");
     for (const [i, { name, title }] of KIT_EXAMPLES.entries()) {
       const row = examples[i];
-      if (row === name) expect(title.toLowerCase()).toBe(name.split("-").join(" "));
-      else expect(row).toBe(`${name}: ${title}`);
+      if (row !== name) expect(row).toBe(`${name}: ${title}`);
+      else if (title.toLowerCase() !== name.split("-").join(" ")) {
+        expect(JSON.stringify(index).length + JSON.stringify(title).length).toBeGreaterThanOrEqual(7_000);
+        expect(await c.call("bim_script_reference", { example: name })).toMatchObject({ example: name, title });
+      }
     }
     // Both examples arrived independently. Each must remain discoverable after compacting topic hints.
     for (const name of ["linked-wall-receptacle", "opening-effective-sill"]) {

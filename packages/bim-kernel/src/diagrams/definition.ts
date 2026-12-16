@@ -151,12 +151,12 @@ export const diagramDefinitionSchema = z
 export const DEFAULT_DIAGRAM_LABELS: Readonly<Record<DiagramDetail, Readonly<Record<DiagramLabelKind, readonly string[]>>>> = {
   full: {
     bus: ["{name}", "{bus_rating}A BUS {mains_text}", "{voltage_system} {phases_wires}", "{enclosure} {kaic}"],
-    transformer: ["{name}", "{kva} KVA", "{primary_system} - {secondary_system}", "{enclosure}"],
+    transformer: ["{name}", "[{kva} KVA]", "{primary_system} - {secondary_system}", "{enclosure}"],
     equipment: ["{name}", "{voltage_system} {phases_wires}", "{enclosure}"],
   },
   schematic: {
     bus: ["{name}", "{bus_rating}A BUS", "{voltage_system}"],
-    transformer: ["{name}", "{kva} KVA"],
+    transformer: ["{name}", "[{kva} KVA]"],
     equipment: ["{name}"],
   },
 };

@@ -576,6 +576,15 @@ describe("createShowcaseDemoModel", () => {
       expect(ev?.items.length ?? 0).toBeGreaterThan(20);
     }
 
+    // The final model includes separate data center equipment added after placing this viewport.
+    const e201 = model.elements["vp-oneline"];
+    const oneLine = model.elements["view-oneline"];
+    if (e201?.kind !== "viewport" || oneLine?.kind !== "view") throw new Error("Missing E-201 one-line");
+    const diagram = evaluateDiagram(model.elements, oneLine)!;
+    expect(diagram.equipment).toEqual(expect.arrayContaining(["mdp", "hp-1", "t-1", "lp-1", "rtu-1", "rec-tl", "sd-1e", "sd-2d"]));
+    expect(diagram.extent.max.x - diagram.extent.min.x).toBeLessThanOrEqual(e201.size.x);
+    expect(diagram.extent.max.y - diagram.extent.min.y).toBeLessThanOrEqual(e201.size.y);
+
     // Discipline & system filters use canonical category and service:<id> keys (resolved through bound View Templates)
     const archL1 = views.find((v) => v.id === "view-plan-l1");
     const archL1Props = archL1 ? resolveViewProps(model.elements, archL1).props : undefined;
