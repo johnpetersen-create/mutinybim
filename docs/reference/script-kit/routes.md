@@ -15,6 +15,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.atRunEnd`](#routesatrunend): A route end at an open end of a run (continue a duct or pipe).
 - [`routes.openRect`](#routesopenrect): An open rectangular section with explicit wall thickness.
 - [`routes.assignServiceRuns`](#routesassignserviceruns): Assign or replace the physical run segments of a service link, such as a feeder's conduit.
+- [`routes.catalogKey`](#routescatalogkey): Compare service catalog names and marks the way the model does.
+- [`routes.serviceDesign`](#routesservicedesign): Read a service link's current design for its active adapter.
 - [`routes.serviceRuns`](#routesserviceruns): Read the run segment IDs assigned to a service link, including edits in this script.
 - [`routes.reviewSelection`](#routesreviewselection): Review explicit native route pieces on a system using the kernel's existing connection checks.
 - [`routes.along`](#routesalong): A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it.
@@ -332,6 +334,104 @@ export default defineScript({
 
 </details>
 
+## routes.catalogKey
+
+Compare service catalog names and marks the way the model does. The key ignores letter case, surrounding spaces and repeated spaces. Keep the original mark for display.
+
+```ts
+catalogKey(name: string): string
+```
+
+Topics: service catalog, mark, name, match, feeder
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Edit the shared F225 type on Showcase E-101. The feeder count comes from
+ * the links. An explicit set of conductors on an individual link stays put.
+ * Run with: npm run example -- feeder-schedule --showcase
+ */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["service_catalog", "service_link"] },
+  parameters: {},
+  run(ctx) {
+    const mark = "F225";
+    const matches = (value: unknown) => typeof value === "string" && routes.catalogKey(value) === mark;
+    const entry = ctx.model.ofKind("service_catalog").map((record) => record.entry).find((value) =>
+      value && typeof value === "object" && "type" in value && value.type === "feeder_type" && "mark" in value && matches(value.mark)
+    );
+    const feeders = ctx.model.ofKind("service_link").filter((link) => {
+      if (link.role !== "feeder") return false;
+      const data = routes.serviceDesign(ctx, link.id, "electrical");
+      return data && typeof data === "object" && "feederType" in data && matches(data.feederType);
+    });
+    ctx.report("Feeders using " + mark, feeders.map((link) => link.id));
+    if (!entry || typeof entry !== "object" || !feeders.some((link) => link.id === "fdr-hp1") || !feeders.some((link) => link.id === "fdr-lp1")) {
+      ctx.report("No edits", "Open Showcase to edit F225 on the HP-1 and LP-1 feeders.");
+      return;
+    }
+    // Change only the description. Keep both raceways and the sizing basis.
+    ctx.note({ publicNote: "Update the remarks on the shared Showcase feeder type." });
+    ctx.edit({ type: "save_catalog_entry", entry: { ...entry, type: "feeder_type", description: "Panel feeders to HP-1 and LP-1" } });
+  },
+});
+```
+
+</details>
+
+## routes.serviceDesign
+
+Read a service link's current design for its active adapter. A different adapter or absent design returns undefined. A replacement, even an empty one, wins over legacy electrical fields. Read the service_link first and check the returned fields before use.
+
+```ts
+serviceDesign(ctx: ScriptContext, linkId: string, adapter: string): unknown
+```
+
+Topics: service link, active design, adapter, feeder type, service design
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Edit the shared F225 type on Showcase E-101. The feeder count comes from
+ * the links. An explicit set of conductors on an individual link stays put.
+ * Run with: npm run example -- feeder-schedule --showcase
+ */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["service_catalog", "service_link"] },
+  parameters: {},
+  run(ctx) {
+    const mark = "F225";
+    const matches = (value: unknown) => typeof value === "string" && routes.catalogKey(value) === mark;
+    const entry = ctx.model.ofKind("service_catalog").map((record) => record.entry).find((value) =>
+      value && typeof value === "object" && "type" in value && value.type === "feeder_type" && "mark" in value && matches(value.mark)
+    );
+    const feeders = ctx.model.ofKind("service_link").filter((link) => {
+      if (link.role !== "feeder") return false;
+      const data = routes.serviceDesign(ctx, link.id, "electrical");
+      return data && typeof data === "object" && "feederType" in data && matches(data.feederType);
+    });
+    ctx.report("Feeders using " + mark, feeders.map((link) => link.id));
+    if (!entry || typeof entry !== "object" || !feeders.some((link) => link.id === "fdr-hp1") || !feeders.some((link) => link.id === "fdr-lp1")) {
+      ctx.report("No edits", "Open Showcase to edit F225 on the HP-1 and LP-1 feeders.");
+      return;
+    }
+    // Change only the description. Keep both raceways and the sizing basis.
+    ctx.note({ publicNote: "Update the remarks on the shared Showcase feeder type." });
+    ctx.edit({ type: "save_catalog_entry", entry: { ...entry, type: "feeder_type", description: "Panel feeders to HP-1 and LP-1" } });
+  },
+});
+```
+
+</details>
+
 ## routes.serviceRuns
 
 Read the run segment IDs assigned to a service link, including edits in this script. An unassigned feeder returns []. Read the service_link first. A listed conduit can represent a partial route.
@@ -642,7 +742,7 @@ export default defineScript({
 
 ## routes.branch
 
-The kernel places a tap, tee or wye where the branch leaves the trunk (level run, sloped drain, or round/rectangular vertical riser). For a side branch on a level trunk, put the first point within its drawn width in plan (on single-line pipe, on the centreline). With `face: "top" | "bottom"`, pass `height` below/above the face plus horizontal waypoints to drop/rise straight out of the trunk face and turn horizontally with a 90° elbow (or omit `points` when connecting directly to a vertically aligned `to` connector); pass `offset` to shift across the face from centreline. For a pipe side branch, use `angleDeg: 45` for a lateral wye or `angleDeg: 90` for a square takeoff. A 45° wye enters the trunk pointing downstream, so draw its first leg heading back upstream at 45° to the trunk (a leg drawn that way is taken as a wye without `angleDeg`); a leg aimed any other way is refused with the point to aim at. A branch is on its trunk's system, except where the branch's service names the trunk's: a `vent` run may leave (or end on) a sanitary, grease waste or indirect waste pipe, which is how an air admittance valve (AAV) joins the trap arm it vents: `routes.branch({ trunk: <trap arm>, face: "top", system: { id, kind: "vent" }, to: routes.atConnector(<valve>, "vent_in"), … })`, as the `aav-trap-arm` example does. The same allowance lets a vent run continue from the open top of a drainage stack (the stack vent): `routes.along({ system: { id, kind: "vent" }, from: routes.atRunEnd(<stack segment>, "end"), … })`, through a reducer when the vent is smaller. `routes.connectInto` joins a vent run's open end to a drain when the drain is named (`into: <segment id>`); `into: "nearest"` keeps to the end's own system. Two plumbing checks report on the result: a vent taken off the side or bottom of a horizontal drain is flagged (take it off the top), and every connected air admittance valve is listed as not verified. A sanitary run onto the valve's vent connector stays refused. Afterwards `checks.openEnds` lists no open vent inlet, `plumbing.sizeSystem` on the vent system reads the fixture units vented, and the vent riser starts at the valve instead of printing NO SOURCE CONNECTED. Pick SMACNA duct tee families via `fittings: { branch_rect: { family: "duct.tee.rect_vanes" | "duct.tee.bullhead" | "duct.wye.pants" | "duct.tee.rect" } }`. Pass `pumped: true` for pressurized/lifted discharge on gravity systems.
+The kernel places a tap, tee or wye where the branch leaves the trunk (level run, sloped drain, or round/rectangular vertical riser). For a side branch on a level trunk, put the first point within its drawn width in plan (on single-line pipe, on the centreline). With `face: "top" | "bottom"`, pass `height` below/above the face plus horizontal waypoints to drop/rise straight out of the trunk face and turn horizontally with a 90° elbow (or omit `points` when connecting directly to a vertically aligned `to` connector); pass `offset` to shift across the face from centreline. For a pipe side branch, use `angleDeg: 45` for a lateral wye or `angleDeg: 90` for a square takeoff. A 45° wye enters the trunk pointing downstream, so draw its first leg heading back upstream at 45° to the trunk (a leg drawn that way is taken as a wye without `angleDeg`); a leg aimed any other way is refused with the point to aim at. A branch is on its trunk's system, except where the branch's service names the trunk's: a `vent` run may leave (or end on) a sanitary, grease waste or indirect waste pipe, which is how an air admittance valve (AAV) joins the trap arm it vents: `routes.branch({ trunk: <trap arm>, face: "top", system: { id, kind: "vent" }, to: routes.atConnector(<valve>, "vent_in"), … })`, as the `aav-trap-arm` example does. The same allowance lets a vent run continue from the open top of a drainage stack (the stack vent): `routes.along({ system: { id, kind: "vent" }, from: routes.atRunEnd(<stack segment>, "end"), … })`, through a reducer when the vent is smaller. `routes.connectInto` joins a vent run's open end to a drain when the drain is named (`into: <segment id>`); `into: "nearest"` keeps to the end's own system. Take a dry vent off the top of a horizontal drain. A side or bottom takeoff is flagged under IPC 905.3 and cannot protect the trap. The `air-admittance-valve-check` rule checks the valve’s branch, floor, height, vent length and access to open air through the drainage system (IPC 918.3.1, 918.4, 918.7). Verify listing, access, ventilation and location separately (IPC 918.1, 918.5, 918.8). The `aav-trap-arm` example demonstrates the valve connection only. A sanitary run onto the valve's vent connector stays refused. Afterwards `checks.openEnds` lists no open vent inlet, `plumbing.sizeSystem` on the vent system reads the fixture units vented, and the vent riser starts at the valve instead of printing NO SOURCE CONNECTED. Pick SMACNA duct tee families via `fittings: { branch_rect: { family: "duct.tee.rect_vanes" | "duct.tee.bullhead" | "duct.wye.pants" | "duct.tee.rect" } }`. Pass `pumped: true` for pressurized/lifted discharge on gravity systems.
 
 ```ts
 branch(ctx: ScriptContext, spec: Omit<RouteSpec, "points" | "turnAtStart"> & { trunk: string; face?: "top" | "bottom"; offset?: Measure; angleDeg?: 45 | 90; points?: RouteSpec["points"] }): RouteHandle

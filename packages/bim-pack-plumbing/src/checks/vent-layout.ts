@@ -27,6 +27,7 @@ import {
   isAirAdmittanceValvePart,
   isDeclaredVentThroughRoof,
   isPlumbingFixturePart,
+  isVentTakeoffBelowCenterline,
   partDefOf,
   partVentMethod,
   readPartParam,
@@ -523,6 +524,8 @@ class Dwv {
       const queue = [fittingId];
       while (queue.length > 0 && found === null) {
         const id = queue.shift() as string;
+        // Keep the physical joint for drain-back and AAV checks, but it cannot protect a trap.
+        if (isVentTakeoffBelowCenterline(this.els, this.els[id])) continue;
         for (const nb of this.neighbours(id)) {
           if (seen.has(nb)) continue;
           seen.add(nb);

@@ -1018,9 +1018,8 @@ export const SHOWCASE_DOWNLIGHT_6: { readonly id: string; readonly definition: P
     geometry: [
       // Ultra-slim circular ceiling flange flush at ceiling (z = -5..+5 mm)
       { kind: "cylinder", center: [0, 0, 0], radius: 95, height: 10, axis: "z" },
-      // Recessed housing extending UP into soffit (z = +5..+120 mm): a square frame-in box, hidden above the ceiling and inside the flange.
-      // A box, not a can: 22 of these as cylinders cost the full 3D export about 2,500 triangles it has no room for (300,000 read-back limit).
-      { kind: "box", center: [0, 0, 62], size: [130, 130, 115] },
+      // Recessed reflector can extending UP into soffit (z = +5..+120 mm)
+      { kind: "cylinder", center: [0, 0, 62], radius: 78, height: 115, axis: "z" },
     ],
     symbol: [
       { kind: "circle", center: [0, 0], radius: 1.8, fill: "mask", pen: "medium", units: "paper", detailLevels: ["coarse", "medium"] },

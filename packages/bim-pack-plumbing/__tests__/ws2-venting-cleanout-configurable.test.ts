@@ -303,6 +303,24 @@ describe("WS-2 (#206) close-out: cleanout lint, IPC venting checks, water source
     const lintFindings = runLint(b.head).filter((f) => f.rule === "circuit-vent-check");
     expect(lintFindings.length).toBeGreaterThanOrEqual(2);
 
+    // A second pipe on the side of the drain cannot satisfy the relief requirement.
+    // A takeoff at the same station on the top of the drain can.
+    for (const top of [false, true]) {
+      const trial = new TestBuilding();
+      trial.head = b.head;
+      const x = 10 * FT;
+      const elevationMm = hostSeg.start.z + ((x - hostSeg.start.x) / (hostSeg.end.x - hostSeg.start.x)) * (hostSeg.end.z - hostSeg.start.z);
+      trial.ok({
+        type: "route_run", idPrefix: "relief", levelId: "lvl-1", domain: "pipe", size: PVC(2), system: VENT,
+        elevationMm: top ? 6 * FT : elevationMm,
+        from: { kind: "run_branch", segmentId: hostSeg.id, ...(top ? { face: "top" as const } : {}) },
+        points: top ? [{ x, y: 0 }] : [{ x, y: 0 }, { x, y: -2 * FT }],
+      });
+      const codes = checkCircuitVenting(trial.head).map((f) => f.code);
+      expect(codes.includes("circuit_vent_relief_missing")).toBe(!top);
+      expect(codes).toContain("circuit_vent_undersized");
+    }
+
     // Relax via configurable code rules (max 10 fixtures, 1.5" min, no relief vent required)
     b.ok({
       type: "save_catalog_entry",

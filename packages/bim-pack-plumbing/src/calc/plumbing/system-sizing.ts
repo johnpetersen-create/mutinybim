@@ -83,8 +83,6 @@ export type PipeSizingFindingCode =
   | "not_sized_here"
   | "no_rainfall_rate"
   | "no_vent_terminal"
-  | "aav_not_verified"
-  | "no_vent_to_open_air"
   | "storm_slope"
   | "pump_undersized"
   | "walk";

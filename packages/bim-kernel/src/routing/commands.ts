@@ -10,7 +10,7 @@ import { peerReads } from "../elements/feature";
 import { ROUTING_TAP_FACES_FEATURE, ROUTING_TAP_OFFSET_FEATURE } from "../connections/connector-faces";
 import { PUMPED_SEGMENT_KEY } from "../connections/regimes/from-model";
 import { activeServiceRegistry, serviceById } from "../services/registry";
-import { serviceBranchesFrom } from "./service-branch";
+import { isUprightTop, serviceBranchesFrom, serviceContinuesFrom } from "./service-branch";
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type Level, type ModelState, type Partition, type Vec2 } from "../types";
 import {
@@ -237,6 +237,18 @@ class RouteBuilder {
     }
   }
 
+  /** Continuing from another system's open end: only where its allowance says so (`continuesFrom`), and for `"upright_top"` only from the top of an upright run. */
+  private checkContinuation(run: RunSegment | RunFitting, port: string, system: MepSystem, name: string): void {
+    if (run.systemId === system.id) return;
+    const other = this.reader.find(run.systemId);
+    const mode = other?.kind === "mep_system" ? serviceContinuesFrom(system.systemKind, other.systemKind) : null;
+    const otherName = other?.kind === "mep_system" ? other.name : "another system";
+    if (mode === null) refuse("profile_incompatible", `${name} is on ${otherName}; join it with a branch off its side or top, or continue it on that system`, [run.id]);
+    if (mode === "upright_top" && (run.kind !== "run_segment" || !isUprightTop(run, port))) {
+      refuse("profile_incompatible", `${name} is on ${otherName}; ${system.name} continues from it only at the top of an upright pipe. Take a branch off the top of ${name} instead`, [run.id]);
+    }
+  }
+
   /** `towards`: where the route goes from (or comes into) this end when no plan point says so (the other end's connector). */
   anchor(ep: RouteEndpoint, level: Level, system: MepSystem, which: "start" | "end", towards: Vec2 | null = null): Anchor {
     const size = this.cmd.size;
@@ -264,6 +276,7 @@ class RouteBuilder {
         if (el.kind !== "run_segment" && el.kind !== "run_fitting") refuse("wrong_kind", `${ep.elementId} isn't a duct or pipe run`, [el.id]);
         const name = runLabel(this.working, el);
         this.checkRunSystem(el, system, name, "continue");
+        this.checkContinuation(el, ep.port, system, name);
         const info = this.inFrame(portInfo(this.working, { elementId: el.id, port: ep.port }), el.levelId, level);
         if (!info) refuse("element_not_found", `${name} has no end called ${ep.port}`, [el.id]);
         if (info.link) refuse("already_exists", `That end of ${name} is already connected`, [el.id]);

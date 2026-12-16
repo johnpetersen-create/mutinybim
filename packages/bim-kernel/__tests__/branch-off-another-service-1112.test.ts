@@ -8,7 +8,7 @@
  * is the relief system's fitting hosted on the main, and the run graph treats
  * it as the boundary between the two systems.
  */
-import { SERVICE_BRANCH_POINT, SERVICE_POINT, activeServiceRegistry, readSetStillValid, runNeighbours, serviceBranchesFrom, serviceById, validateModel } from "../src";
+import { SERVICE_BRANCH_POINT, SERVICE_POINT, activeServiceRegistry, isUprightTop, readSetStillValid, runNeighbours, serviceBranchesFrom, serviceById, serviceContinuesFrom, validateModel } from "../src";
 import { PACK_CONTRACT_VERSION, PackSet, contribute, definePack, withPackSet } from "../src/packs";
 import { COPPER, FT, K15Model } from "./k15-fixtures";
 
@@ -19,8 +19,12 @@ const ADDON = definePack({ id: "zzrl", name: "Relief line test add-on", version:
   contribute(SERVICE_POINT, [
     { ...wet, id: "zzrl.relief", label: "Relief (test add-on)" },
     { ...wet, id: "zzrl.plain", label: "Plain (test add-on)" },
+    { ...wet, id: "zzrl.tap", label: "Takeoff only (test add-on)" },
   ]),
-  contribute(SERVICE_BRANCH_POINT, [{ id: "zzrl.relief", serviceId: "zzrl.relief", branchesFrom: ["fire_protection_wet"] }]),
+  contribute(SERVICE_BRANCH_POINT, [
+    { id: "zzrl.relief", serviceId: "zzrl.relief", branchesFrom: ["fire_protection_wet"], continuesFrom: "any_open_end" },
+    { id: "zzrl.tap", serviceId: "zzrl.tap", branchesFrom: ["fire_protection_wet"], continuesFrom: "takeoff_only" },
+  ]),
 ]);
 
 const MAIN = { id: "sys-main", kind: "fire_protection_wet", name: "Sprinkler main" };
@@ -180,5 +184,61 @@ describe("a branch onto another service's run (#1112)", () => {
     expect(issues.map((i) => i.message)).toEqual(expect.arrayContaining([expect.stringMatching(/are on different systems$/)]));
     // The walk still stops at the joint, row or no row.
     expect(runNeighbours(m.elements, "main-s1")).toEqual([]);
+  });
+
+  it("keeps a version 1 branch row without continuesFrom usable at an open end", () => {
+    const legacy = definePack({ id: "zzrl", name: "Relief line test add-on", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [
+      contribute(SERVICE_POINT, [{ ...wet, id: "zzrl.relief", label: "Relief (test add-on)" }]),
+      contribute(SERVICE_BRANCH_POINT, [{ id: "zzrl.relief", serviceId: "zzrl.relief", branchesFrom: ["fire_protection_wet"] }]),
+    ]);
+    withPackSet(PackSet.create([legacy]), () => {
+      expect(serviceContinuesFrom("zzrl.relief", "fire_protection_wet")).toBe("any_open_end");
+    });
+  });
+
+  it("continuing end to end needs the row's continuesFrom: a takeoff-only row branches but does not continue", () => {
+    withPackSet(PackSet.create([ADDON]), () => {
+      expect(serviceContinuesFrom("zzrl.relief", "fire_protection_wet")).toBe("any_open_end");
+      expect(serviceContinuesFrom("zzrl.tap", "fire_protection_wet")).toBeNull();
+      expect(serviceContinuesFrom("fire_protection_wet", "zzrl.relief")).toBeNull();
+      const TAP = { id: "sys-tap", kind: "zzrl.tap", name: "Takeoff only" };
+      const m = main();
+      m.ok(offMain(TAP, "tp"));
+      expect(m.refused({ type: "route_run", idPrefix: "tc", levelId: "lvl-1", domain: "pipe", size: COPPER(2), elevationMm: 10 * FT, system: TAP, from: { kind: "run_end", elementId: "main-s1", port: "end" }, points: [{ x: 30 * FT, y: 0 }, { x: 40 * FT, y: 0 }] })).toMatch(/is on Sprinkler main; join it with a branch off its side or top, or continue it on that system$/);
+    });
+  });
+
+  it("a stored end joint is checked in the direction its row allows, however it arrived", () => {
+    // Made while the relief row allowed any open end; read back under a row that allows takeoffs only.
+    const TAKEOFF_ONLY = definePack({ id: "zzrl", name: "Relief line test add-on", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [
+      contribute(SERVICE_POINT, [{ ...wet, id: "zzrl.relief", label: "Relief (test add-on)" }]),
+      contribute(SERVICE_BRANCH_POINT, [{ id: "zzrl.relief", serviceId: "zzrl.relief", branchesFrom: ["fire_protection_wet"], continuesFrom: "takeoff_only" }]),
+    ]);
+    const m = withPackSet(PackSet.create([ADDON]), () => {
+      const built = main();
+      built.ok({ type: "route_run", idPrefix: "rl", levelId: "lvl-1", domain: "pipe", size: COPPER(2), elevationMm: 10 * FT, system: RELIEF, from: { kind: "run_end", elementId: "main-s1", port: "end" }, points: [{ x: 30 * FT, y: 0 }, { x: 40 * FT, y: 0 }] });
+      return built.head;
+    });
+    withPackSet(PackSet.create([TAKEOFF_ONLY]), () => {
+      expect(validateModel(m).map((i) => i.message)).toEqual(expect.arrayContaining([expect.stringMatching(/are on different systems$/)]));
+    });
+  });
+
+  it("uses the upright boundary for a continuation and rejects degenerate or invalid directions", () => {
+    const start = { x: 0, y: 0, z: 0 };
+    const top = (x: number, z: number) => isUprightTop({ start, end: { x, y: 0, z } }, "end");
+    expect(top(500, 500)).toBe(true);
+    expect(top(500, 490)).toBe(false);
+    expect(top(0, 0)).toBe(false);
+    expect(top(Number.NaN, 500)).toBe(false);
+    expect(top(0, Number.POSITIVE_INFINITY)).toBe(false);
+  });
+
+  it("the upper end of an upright piece is its top, whichever way it was drawn", () => {
+    expect(isUprightTop({ start: { x: 0, y: 0, z: 0 }, end: { x: 0, y: 0, z: 3000 } }, "end")).toBe(true);
+    expect(isUprightTop({ start: { x: 0, y: 0, z: 0 }, end: { x: 0, y: 0, z: 3000 } }, "start")).toBe(false);
+    expect(isUprightTop({ start: { x: 0, y: 0, z: 3000 }, end: { x: 0, y: 0, z: 0 } }, "start")).toBe(true);
+    // A level or gently sloped piece has no top end.
+    expect(isUprightTop({ start: { x: 0, y: 0, z: 0 }, end: { x: 3000, y: 0, z: 60 } }, "end")).toBe(false);
   });
 });

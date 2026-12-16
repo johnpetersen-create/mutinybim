@@ -262,9 +262,8 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
   let totalVented = 0;
   let longest = 0;
   let noTerminal = false;
-  // Track all endpoints independently of the sizing root. An open end does not prove outdoor discharge.
-  const valveEnds = new Map<string, string>();
-  let hasOtherEndpoint = false;
+  // Valves among the endpoints. Their installation and the system's vent to the open air are the lint rule's (air-admittance-valve-check).
+  const valveEnds = new Set<string>();
   let anyStack = false;
   for (const start of [...members].sort()) {
     if (covered.has(start)) continue;
@@ -290,7 +289,6 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
       if (seg && seg.systemId === system.id) {
         for (const end of ["start", "end"] as const) {
           if (seg.links[end] || pointsOn.get(seg.id)?.has(end)) continue;
-          hasOtherEndpoint = true;
           const z = absZ(model, seg, seg[end].z);
           if (!root || z > root.z + 0.5) root = { node: n, z };
         }
@@ -299,8 +297,7 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
         const type = part?.kind === "part" ? model.elements[part.typeId] : undefined;
         const drains = type?.kind === "part_type" && type.definition.connectors.some((c) => primaryQuantity(c.systemKind) === "dfu" || c.systemKind === "storm");
         if (part?.kind === "part" && !drains) {
-          if (isAirAdmittanceVent(model.elements, n, part.levelId)) valveEnds.set(part.id, part.mark.trim() || "An air admittance valve");
-          else hasOtherEndpoint = true;
+          if (isAirAdmittanceVent(model.elements, n, part.levelId)) valveEnds.add(part.id);
           const level = model.elements[part.levelId];
           const z = (level?.kind === "level" ? level.elevationMm : 0) + (part.offsetMm ?? 0);
           if (!root || z > root.z + 0.5) root = { node: n, z };
@@ -449,15 +446,11 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
     }
   }
   if (noTerminal) findings.push({ code: "no_vent_terminal", severity: "warning", elementId: system.id, message: `${system.name} has a piece with no open end to the air (a vent through the roof); its developed length is counted from its highest pipe. Run it through the roof or to a vent stack.` });
-  // Report each valve once, even when a different endpoint sets the developed length.
-  const basis = ipcCite(ipc, "vent_length");
-  for (const [valveId, mark] of [...valveEnds].sort((a, b) => a[0].localeCompare(b[0]))) {
-    findings.push({ code: "aav_not_verified", severity: "info", elementId: valveId, message: `${mark} is an air admittance valve. This sizing does not check its installation (listing, height above the drain, access and ventilation) and cannot confirm a vent to the outdoors. Check it against ${basis.code} ${basis.edition} Section 918.` });
-  }
-  if (valveEnds.size > 0 && !hasOtherEndpoint) {
-    findings.push({ code: "no_vent_to_open_air", severity: "warning", elementId: system.id, message: `The only vent endpoints identified on ${system.name} are air admittance valves. Confirm that at least one vent serving these drains opens to the outdoors (${basis.code} ${basis.edition} Section 918).` });
-  }
   steps.push({ label: "Vented", detail: `${round(totalVented, 2)} DFU. The longest developed length is ${round(longest, 1)} ft from the farthest vent connection to the sizing endpoint (906.3).`, cite: [ipcCite(ipc, "vent_length")] });
+  if (valveEnds.size > 0) {
+    const n = valveEnds.size;
+    steps.push({ label: "Air admittance valves", detail: `${n} valve${n === 1 ? " ends" : "s end"} this vent. Sizing does not check ${n === 1 ? "its" : "their"} installation: the air-admittance-valve-check rule checks branch, height, vent size and a vent to the open air (918.3.1, 918.4, 918.7); listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review.`, cite: [ipcCite(ipc, "aav_branch"), ipcCite(ipc, "aav_location"), ipcCite(ipc, "aav_open_air")] });
+  }
   if (anyStack) steps.push({ label: "Stack vents and vent stacks", detail: "Table 906.1 by the stack's size, the units vented and the developed length; at least half the stack and 1-1/4 in.", cite: [ipcCite(ipc, "vent_stack")] });
   steps.push({ label: "Other vents", detail: `Half the drain Table 710.1(2) requires for the units vented, 1-1/4 in. at least, one size up over ${VENT_UPSIZE_OVER_FT} ft`, cite: [ipcCite(ipc, "vent_branch"), ipcCite(ipc, "branch_stack")] });
   changeFindings(proposals, findings);

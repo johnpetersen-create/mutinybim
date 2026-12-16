@@ -13,7 +13,8 @@
  * undersized stack vent.
  */
 import { DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type Command, type ModelState, type ParamDef, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
-import { checkCircuitVenting, checkStackVenting, checkTrapVenting } from "../src/checks/venting";
+import { analyzeVentLayout } from "../src/checks/vent-layout";
+import { checkCircuitVenting, checkStackVenting, checkTrapVenting, checkVentConnections } from "../src/checks/venting";
 import { projectPlumbingSettings } from "../src/routing/pipe/plumbing-catalog";
 import { resolvePlumbingCodeRulesFromEntry } from "../src/routing/pipe/plumbing-settings";
 import { DrainageBuilding, FT } from "../../bim-kernel/__tests__/drainage-fixtures";
@@ -187,6 +188,13 @@ describe("#1147 stack-vent-check: a real stack-vented stack is still checked", (
     expect([...findings[0]!.elementIds].sort()).toEqual(["ks-1", "ks-2", "lav-1", "stk-s1"]);
   });
 
+  it("a side takeoff does not remove a sink's load from the stack vent", () => {
+    const b = overloadedTwoInchStack();
+    b.ok({ type: "route_run", idPrefix: "side", levelId: "lvl-1", domain: "pipe", size: PVC(1.25), elevationMm: 2 * FT, system: VENT, from: { kind: "run_branch", segmentId: "ks-1-br-s2" }, points: [{ x: 0, y: 2 * FT }, { x: 3 * FT, y: 2 * FT }] });
+    expect(stackCodes(b.head)).toEqual(["stack_vent_over_dfu"]);
+    expect(checkStackVenting(b.head)[0]!.message).toContain("carries 5 DFU");
+  });
+
   it("IPC Table 913.4's 2-1/2\" row: 10 DFU on a 2-1/2\" waste stack vented full size is over its 8 DFU; 8 DFU fits", () => {
     for (const [dfus, expected] of [[[4, 4, 2], ["stack_vent_over_dfu"]], [[4, 2, 2], []]] as const) {
       const b = new OneStoreyBuilding();
@@ -206,6 +214,33 @@ describe("#1147 stack-vent-check: a real stack-vented stack is still checked", (
     const findings = checkStackVenting(b.head);
     expect(findings.map((f) => f.code)).toEqual(["stack_vent_over_dfu"]);
     expect(findings[0]!.message).toContain("carries 5 DFU");
+  });
+
+  it.each(["side", "bottom", "top"] as const)("the %s takeoff on a horizontal drain gets the same credit in the stack and layout checks", (face) => {
+    for (const method of [undefined, "circuit", "island"]) {
+      const b = overloadedTwoInchStack(method);
+      const arm = Object.values(b.head.elements).find((e) => e.kind === "run_segment" && e.id.startsWith("ks-1-br-") && Math.abs(e.end.y - e.start.y) > 2 * FT);
+      if (arm?.kind !== "run_segment") throw new Error("missing sink arm");
+      const tap = { x: 0, y: 2 * FT };
+      const out = { x: 2 * FT, y: 2 * FT };
+      b.ok({
+        type: "route_run", idPrefix: "cv", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), system: VENT,
+        elevationMm: (face === "top" ? 9 : face === "side" ? 2 : 1) * FT,
+        from: { kind: "run_branch", segmentId: arm.id, ...(face === "side" ? {} : { face }) },
+        points: face === "top" ? [tap] : [tap, out, { ...out, elevationMm: 9 * FT }],
+      });
+      const valid = face === "top";
+      expect(checkVentConnections(b.head).map((f) => f.code)).toEqual(valid ? [] : ["vent_takeoff_below_centerline"]);
+      // A rejected takeoff leaves both sinks and the lavatory on the full-size stack vent.
+      const stackFindings = checkStackVenting(b.head);
+      expect(stackFindings.map((f) => f.code)).toEqual(valid ? [] : ["stack_vent_over_dfu"]);
+      if (!valid) expect(stackFindings[0]!.message).toContain("carries 5 DFU, exceeding the 4 DFU limit");
+      expect(analyzeVentLayout(b.head).fixtures.find((f) => f.fixtureId === "ks-1")?.ventedBy).toBe(valid ? "dry" : "stack");
+      if (method === "circuit") {
+        // Pipe size is independently checkable even when its connection is invalid.
+        expect(checkCircuitVenting(b.head).map((f) => f.code)).toEqual(["circuit_vent_undersized"]);
+      }
+    }
   });
 
   it.each(["circuit", "island"])("the %s tag cannot borrow the vent of another branch 300 mm away", (method) => {

@@ -18,7 +18,7 @@ import { pipeRoutingIssues } from "./pipe/run-checks";
 import type { MepSystem, PortRef, RunFitting, RunSegment } from "./types";
 import { heightFrameOf, portInfoIn } from "./levels-across";
 import { runLabel } from "./run-label";
-import { serviceBranchesFrom } from "./service-branch";
+import { isUprightTop, serviceBranchesFrom, serviceContinuesFrom } from "./service-branch";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -112,7 +112,7 @@ function linkIssues(elements: Elements, el: BimElement, port: string, link: Port
     return;
   }
   if (other.kind === "run_segment" || other.kind === "run_fitting") {
-    if (other.systemId !== el.systemId && !joinsAcrossSystems(elements, el, other, "end")) {
+    if (other.systemId !== el.systemId && !endJoinsAcrossSystems(elements, el, port, other, link.port)) {
       issues.push({ code: "profile_incompatible", message: `${runLabel(elements, el)} and ${runLabel(elements, other)} are on different systems`, elementIds: [el.id, other.id] });
       return;
     }
@@ -123,14 +123,29 @@ function linkIssues(elements: Elements, el: BimElement, port: string, link: Port
 }
 
 /**
- * A hosted takeoff records which run branches from which trunk. Only the fitting's service can
- * authorize that direction. A stored end-to-end joint has no direction, so either order passes.
+ * Two runs on different systems meeting end to end: one's service continues from the other's
+ * (`SERVICE_BRANCH_POINT` `continuesFrom`), and for `"upright_top"` the joint is at the top of the
+ * other's upright piece. Checked from whichever side is the continuing one, so a drain continuing
+ * from the wrong end fails as `route_run` refuses it.
  */
-function joinsAcrossSystems(elements: Elements, a: RunSegment | RunFitting, b: RunSegment | RunFitting, joint: "hosted" | "end"): boolean {
+function endJoinsAcrossSystems(elements: Elements, a: RunSegment | RunFitting, aPort: string, b: RunSegment | RunFitting, bPort: string): boolean {
   const sa = elements[a.systemId];
   const sb = elements[b.systemId];
   if (sa?.kind !== "mep_system" || sb?.kind !== "mep_system" || sa.systemKind === sb.systemKind || a.domain !== b.domain) return false;
-  return serviceBranchesFrom(sa.systemKind, sb.systemKind) || (joint === "end" && serviceBranchesFrom(sb.systemKind, sa.systemKind));
+  const continues = (branchKind: string, trunk: RunSegment | RunFitting, trunkKind: string, trunkPort: string): boolean => {
+    const mode = serviceContinuesFrom(branchKind, trunkKind);
+    if (mode === "any_open_end") return true;
+    return mode === "upright_top" && trunk.kind === "run_segment" && isUprightTop(trunk, trunkPort);
+  };
+  return continues(sa.systemKind, b, sb.systemKind, bPort) || continues(sb.systemKind, a, sa.systemKind, aPort);
+}
+
+/** A takeoff hosted on another system's run: the takeoff's service branches off the host's (`SERVICE_BRANCH_POINT`). */
+function hostedAcrossSystems(elements: Elements, takeoff: RunSegment | RunFitting, host: RunSegment): boolean {
+  const sa = elements[takeoff.systemId];
+  const sb = elements[host.systemId];
+  if (sa?.kind !== "mep_system" || sb?.kind !== "mep_system" || sa.systemKind === sb.systemKind || takeoff.domain !== host.domain) return false;
+  return serviceBranchesFrom(sa.systemKind, sb.systemKind);
 }
 
 /** Unit direction of a straight piece leaving its `port` end ("start" or "end"), or null for a piece with no length. */
@@ -258,7 +273,7 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
   const [a, b] = el.ports;
   const host = el.host ? elements[el.host.segmentId] : undefined;
   // A port link omits the host. Check it even if the fitting family is unavailable.
-  if (host?.kind === "run_segment" && host.systemId !== el.systemId && isBranchTakeoff(el) && !joinsAcrossSystems(elements, el, host, "hosted")) {
+  if (host?.kind === "run_segment" && host.systemId !== el.systemId && isBranchTakeoff(el) && !hostedAcrossSystems(elements, el, host)) {
     issues.push({ code: "profile_incompatible", message: `${runLabel(elements, el)} cannot branch from ${runLabel(elements, host)} on another system`, elementIds: [el.id, host.id] });
   }
   if (el.family !== undefined) {

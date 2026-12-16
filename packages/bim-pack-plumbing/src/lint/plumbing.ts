@@ -849,6 +849,19 @@ const segmentsBySystem = (ctx: RuleContext): ReadonlyMap<string, readonly RunSeg
 const circuitVenting = (ctx: RuleContext): VentingBySystem => ctx.once("plumbing.venting.circuit", () => byNamedSegments(ctx.model.elements, checkCircuitVenting(ctx.model)));
 const stackVenting = (ctx: RuleContext): VentingBySystem => ctx.once("plumbing.venting.stack", () => byNamedSegments(ctx.model.elements, checkStackVenting(ctx.model)));
 const islandVenting = (ctx: RuleContext): readonly VentingFinding[] => ctx.once("plumbing.venting.island", () => checkIslandVenting(ctx.model));
+/** Vent takeoff findings by the vent system of the takeoff fitting, one scan per check run. */
+const ventConnections = (ctx: RuleContext): ReadonlyMap<string, readonly VentingFinding[]> =>
+  ctx.once("plumbing.venting.connections", () => {
+    const by = new Map<string, VentingFinding[]>();
+    for (const f of checkVentConnections(ctx.model)) {
+      const anchor = ctx.model.elements[f.anchorId];
+      if (anchor?.kind !== "run_fitting") continue;
+      const list = by.get(anchor.systemId);
+      if (list) list.push(f);
+      else by.set(anchor.systemId, [f]);
+    }
+    return by;
+  });
 const trapVenting = (ctx: RuleContext): VentingBySystem => ctx.once("plumbing.venting.trap", () => byFixturePiping(ctx.model.elements, checkTrapVenting(ctx.model)));
 const ventLayout = (ctx: RuleContext) => ctx.once("plumbing.venting.layout", () => analyzeVentLayout(ctx.model));
 
@@ -900,7 +913,7 @@ export const ventLayoutRules: readonly RuleDef[] = [
   ventLayoutRule({ id: "wet-vent-connections", severity: "error", fixTool: "bim_run_script", title: "Horizontal wet vent takes a fixture outside the bathroom group or its floor, or two fixture drains through one connection (IPC 912.1)" }),
   ventLayoutRule({ id: "dry-vent-rise", severity: "error", fixTool: "bim_run_script", title: "Dry vent turns level or joins other vent piping less than 6 in. above the flood level rim of the highest fixture served (IPC 905.4 / 905.5)" }),
   ventLayoutRule({ id: "vent-drain-back", severity: "warning", fixTool: "bim_run_script", title: "Vent pipe that cannot drain back to a drain by gravity, or is joined to no drain (IPC 905.2)" }),
-  ventLayoutRule({ id: "air-admittance-valve-check", severity: "error", fixTool: "bim_run_script", title: "Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7)" }),
+  ventLayoutRule({ id: "air-admittance-valve-check", severity: "error", fixTool: "bim_run_script", title: "Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7). Its listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review: the model does not show them" }),
   ventLayoutRule({ id: "vent-header-sizing", severity: "error", fixTool: "bim_resize_run", title: "Vent header smaller than the summed fixture units of its stacks and the longest developed length need (IPC 904.5 / Table 906.1)" }),
 ];
 
@@ -1577,61 +1590,17 @@ export const plumbingCodeRules: readonly RuleDef[] = [
     scope: "system",
     run: (ctx, el) => {
       if (el.kind !== "mep_system" || el.systemKind !== "vent") return;
-      const els = ctx.model.elements;
-      for (const f of checkVentConnections(ctx.model)) {
-        if (f.code !== "vent_takeoff_below_centerline") continue;
-        const anchor = els[f.anchorId];
+      // Once per finding, under the vent system its takeoff fitting is on.
+      for (const f of ventConnections(ctx).get(el.id) ?? []) {
+        const anchor = ctx.model.elements[f.anchorId];
         if (!anchor) continue;
-        // Once per finding, under the vent system the fitting is on or the valve is joined to.
-        const onThisSystem =
-          anchor.kind === "run_fitting"
-            ? anchor.systemId === el.id
-            : anchor.kind === "part" && Object.values(anchor.links ?? {}).some((link) => {
-                const run = els[link.elementId];
-                return (run?.kind === "run_segment" || run?.kind === "run_fitting") && run.systemId === el.id;
-              });
-        if (!onThisSystem) continue;
         ctx.emit({
           rule: "vent-takeoff-below-centerline",
           severity: f.severity,
           elementIds: [...f.elementIds, el.id],
           at: atElement(ctx, anchor),
           message: clip(f.message),
-          fix: { tool: "bim_route_run", hint: f.fixHint },
-        });
-      }
-    },
-  },
-  {
-    id: "aav-installation-not-verified",
-    version: 1,
-    pack: "systems",
-    severity: "info",
-    title: "Air admittance valve is connected but its installation is not verified (IPC 918)",
-    scope: "system",
-    run: (ctx, el) => {
-      if (el.kind !== "mep_system" || el.systemKind !== "vent") return;
-      const els = ctx.model.elements;
-      for (const f of checkVentConnections(ctx.model)) {
-        if (f.code !== "aav_installation_not_verified") continue;
-        const anchor = els[f.anchorId];
-        if (!anchor) continue;
-        // Once per finding, under the vent system the fitting is on or the valve is joined to.
-        const onThisSystem =
-          anchor.kind === "run_fitting"
-            ? anchor.systemId === el.id
-            : anchor.kind === "part" && Object.values(anchor.links ?? {}).some((link) => {
-                const run = els[link.elementId];
-                return (run?.kind === "run_segment" || run?.kind === "run_fitting") && run.systemId === el.id;
-              });
-        if (!onThisSystem) continue;
-        ctx.emit({
-          rule: "aav-installation-not-verified",
-          severity: f.severity,
-          elementIds: [...f.elementIds, el.id],
-          at: atElement(ctx, anchor),
-          message: clip(f.message),
-          fix: { tool: "bim_route_run", hint: f.fixHint },
+          fix: { tool: "bim_run_script", hint: f.fixHint },
         });
       }
     },
