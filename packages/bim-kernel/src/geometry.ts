@@ -9,6 +9,21 @@ export const cross = (a: Vec2, b: Vec2): number => a.x * b.y - a.y * b.x;
 export const length = (a: Vec2): number => Math.hypot(a.x, a.y);
 export const distance = (a: Vec2, b: Vec2): number => length(sub(a, b));
 
+/** Shortest distance from a point to a polygon's edges (0 inside is not special: the edge distance). */
+export function distanceToOutline(q: Vec2, outline: readonly Vec2[]): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i];
+    const b = outline[(i + 1) % outline.length];
+    if (!a || !b) continue;
+    const d = sub(b, a);
+    const len = length(d);
+    const t = len < 1e-6 ? 0 : Math.min(Math.max(dot(sub(q, a), d) / (len * len), 0), 1);
+    best = Math.min(best, distance(q, { x: a.x + d.x * t, y: a.y + d.y * t }));
+  }
+  return best;
+}
+
 export function unit(a: Vec2): Vec2 {
   const len = length(a);
   if (len === 0) return { x: 0, y: 0 };
