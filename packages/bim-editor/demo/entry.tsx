@@ -19,6 +19,7 @@ import { nativeSignIn, readNativeCallback } from './native-signin'
 import { nativeRevocation, NativeSignedOut } from './native-signout'
 import { createDemoFirmParts } from './local-firm-parts'
 import { createDemoDrawingSets } from './local-drawing-sets'
+import { createDemoLinkedModels } from './local-linked-models'
 import { createDemoReferenceUnderlays } from './quantity-reference'
 import { registerOptInAddOns } from './opt-in-addons'
 
@@ -33,13 +34,13 @@ const userName = new URLSearchParams(location.search).get('name') ?? 'You'
 
 /** The dev server's in-process model, or a real model server it points at (docker compose up) with a local sign-in. */
 type DemoConfig =
-  | { readonly authority: 'in-process'; readonly firmPartsId?: string; readonly drawingSets?: boolean }
+  | { readonly authority: 'in-process'; readonly firmPartsId?: string; readonly drawingSets?: boolean; readonly linkedModels?: boolean }
   | { readonly authority: 'native'; readonly authorityUrl: string }
   | { readonly authority: 'external'; readonly authorityUrl: string; readonly token: string; readonly userId: string; readonly displayName: string; readonly requireWriteGrant?: boolean }
 
 function isDemoConfig(value: unknown): value is DemoConfig {
   if (typeof value !== 'object' || value === null || !('authority' in value)) return false
-  if (value.authority === 'in-process') return (!('firmPartsId' in value) || typeof value.firmPartsId === 'string') && (!('drawingSets' in value) || typeof value.drawingSets === 'boolean')
+  if (value.authority === 'in-process') return (!('firmPartsId' in value) || typeof value.firmPartsId === 'string') && (!('drawingSets' in value) || typeof value.drawingSets === 'boolean') && (!('linkedModels' in value) || typeof value.linkedModels === 'boolean')
   if (value.authority === 'native') return 'authorityUrl' in value && typeof value.authorityUrl === 'string'
   return value.authority === 'external' && 'authorityUrl' in value && typeof value.authorityUrl === 'string' && 'token' in value && typeof value.token === 'string' && 'userId' in value && typeof value.userId === 'string' && 'displayName' in value && typeof value.displayName === 'string'
 }
@@ -93,6 +94,7 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     firmParts,
     drawingSets: config.authority === 'in-process' && config.drawingSets ? createDemoDrawingSets(displayName) : undefined,
     underlays: config.authority === 'in-process' && projectId === 'showcase-demo' ? createDemoReferenceUnderlays() : undefined,
+    linked: config.authority === 'in-process' && config.linkedModels ? createDemoLinkedModels(displayName) : undefined,
     ...(external ? { token: external.token, requireWriteGrant: external.requireWriteGrant } : {}),
     connectHint: 'Connect your own AI to this model with the tool server (docs/CONNECT-AN-AGENT.md).',
   })
