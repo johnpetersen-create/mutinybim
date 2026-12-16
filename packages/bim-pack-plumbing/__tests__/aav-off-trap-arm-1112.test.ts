@@ -14,6 +14,9 @@ import { asElementId, DEFAULT_SETTINGS, elementsOfKind, executeCommand, openEnds
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import type { PipeSystemSizing } from "../src";
 import { checkTrapVenting, checkVentConnections } from "../src/checks/venting";
+import { analyzeVentLayout } from "../src/checks/vent-layout";
+import { DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
+import { plumbingRules } from "../src/lint/plumbing";
 import { layoutPipingRiser } from "../src/diagrams/piping-layout";
 import { plumbingTrees } from "../src/diagrams/plumbing-topology";
 
@@ -84,6 +87,12 @@ const ventRiser = (m: ModelState, system: typeof SAN | typeof VENT): Command => 
 });
 const unventedTraps = (m: ModelState) => checkTrapVenting(m).filter((f) => f.code === "unvented_fixture_trap").map((f) => f.anchorId);
 const openOn = (m: ModelState, id: string) => openEndsOf(m.elements).filter((e) => e.elementId === id).map((e) => e.port);
+
+function lint(model: ModelState): Finding[] {
+  const e = new LintEngine(plumbingRules);
+  e.build(model);
+  return e.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } });
+}
 
 const sizing = (m: ModelState, systemId: string): PipeSystemSizing => {
   const r = builtinCalcRegistry().run({ calc: "plumbing.size_system", inputs: { system_id: systemId }, model: m, state: "VA" });
@@ -187,18 +196,23 @@ describe("an air admittance valve joins the trap arm it vents (#1112)", () => {
       expect(detail).not.toMatch(/to (the )?open air|through (the )?roof/i);
     });
 
-    it("warns once when the only identified endpoint is a valve", () => {
-      const findings = sizing(m, VENT.id).findings;
-      expect(findings).toContainEqual(expect.objectContaining({ code: "aav_not_verified", severity: "info", elementId: "aav-1", message: expect.stringMatching(/^AAV-1 is an air admittance valve\..*does not check.*installation.*Section 918\.$/) }));
-      expect(findings).toContainEqual(expect.objectContaining({ code: "no_vent_to_open_air", severity: "warning", elementId: VENT.id, message: expect.stringMatching(/only.*air admittance valves.*Confirm.*outdoors/) }));
-      // An open pipe elsewhere on this system makes the all-valve warning inconclusive.
-      const withOpenPipe = commit(m, { type: "route_run", idPrefix: "vtr", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 0, system: VENT, points: [{ x: 20 * FT, y: 20 * FT }, { x: 20 * FT, y: 20 * FT, elevationMm: 12 * FT }] });
-      const codes = sizing(withOpenPipe, VENT.id).findings.map((f) => f.code);
-      expect(codes).toContain("aav_not_verified");
-      expect(codes).not.toContain("no_vent_to_open_air");
+    const stepsOf = (model: ModelState) => {
+      const r = builtinCalcRegistry().run({ calc: "plumbing.size_system", inputs: { system_id: VENT.id }, model, state: "VA" });
+      if (!r.ok) throw new Error(r.reason);
+      return r.run.steps;
+    };
+    const AAV_CODES = ["aav_not_verified", "no_vent_to_open_air", "aav_installation_not_verified"];
+
+    it("leaves the valve's installation to the air admittance valve rule: a report step, no sizing finding", () => {
+      expect(sizing(m, VENT.id).findings.map((f) => f.code).filter((c) => AAV_CODES.includes(c))).toEqual([]);
+      const step = stepsOf(m).find((s) => s.label === "Air admittance valves");
+      expect(step?.detail).toMatch(/^1 valve ends this vent\. Sizing does not check its installation: the air-admittance-valve-check rule checks .*\(918\.3\.1, 918\.4, 918\.7\); listing \(918\.1\), access and ventilation \(918\.5\) and prohibited locations \(918\.8\) are for review\.$/);
+      expect(step?.cite.map((c) => c.clause)).toEqual(["918.3.1", "918.4", "918.7"]);
+      // The same 918.7 question is the lint rule's: with no vent to the open air on this drain it is an error there, once.
+      expect(analyzeVentLayout(m).findings.filter((f) => f.rule === "air-admittance-valve-check").map((f) => [f.code, f.anchorId])).toEqual([["aav_no_open_air_vent", "aav-1"]]);
     });
 
-    it("reports both valves on one riser even though only the higher valve sets the sizing path", () => {
+    it("counts both valves on one riser in the report step even though only the higher valve sets the sizing path", () => {
       const second = commit(m, { type: "place_part", partId: "aav-2", typeId: "pt-aav", levelId: "lvl-1", position: { x: 6 * FT, y: 0 }, offsetMm: 5 * FT, rotationDeg: 0, mark: "AAV-2", values: {} });
       const both = commit(second, {
         type: "route_run", idPrefix: "side", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 2 * FT, system: VENT,
@@ -207,22 +221,8 @@ describe("an air admittance valve joins the trap arm it vents (#1112)", () => {
       expect(validateModel(both)).toEqual([]);
       const vent = sizing(both, VENT.id);
       expect(vent.totalLoad).toBe(2);
-      expect(vent.findings.filter((f) => f.code === "aav_not_verified").map((f) => f.elementId)).toEqual(["aav-1", "aav-2"]);
-      expect(vent.findings.filter((f) => f.code === "no_vent_to_open_air")).toHaveLength(1);
-    });
-
-    it.each([2, 5])("keeps the valve finding when an open branch on the same riser ends at %i ft", (height) => {
-      const mixed = commit(m, {
-        type: "route_run", idPrefix: "side", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 2 * FT, system: VENT,
-        from: { kind: "run_branch", segmentId: "aav-s1" }, points: [{ x: 2 * FT, y: 0 }, { x: 6 * FT, y: 0, elevationMm: height * FT }],
-      });
-      expect(validateModel(mixed)).toEqual([]);
-      const vent = sizing(mixed, VENT.id);
-      expect(vent.totalLoad).toBe(2);
-      expect(vent.findings.filter((f) => f.code === "aav_not_verified")).toEqual([
-        expect.objectContaining({ elementId: "aav-1", severity: "info", message: expect.stringMatching(/cannot confirm a vent to the outdoors/) }),
-      ]);
-      expect(vent.findings.map((f) => f.code)).not.toContain("no_vent_to_open_air");
+      expect(vent.findings.map((f) => f.code).filter((c) => AAV_CODES.includes(c))).toEqual([]);
+      expect(stepsOf(both).find((s) => s.label === "Air admittance valves")?.detail).toMatch(/^2 valves end this vent\. Sizing does not check their installation/);
     });
 
     it("the vent riser starts at the valve and ends on the drain; the sanitary riser is unchanged", () => {
@@ -271,9 +271,10 @@ describe("a stack vent continues from the open top of a drainage stack (#1112)",
     const vent = sizing(m, "vent-1");
     expect(vent.totalLoad).toBe(4);
     expect(vent.proposals.map((p) => p.segmentId)).toEqual(["sv-s1"]);
-    // No valve is connected, so neither valve finding applies.
-    expect(vent.findings.map((f) => f.code)).not.toEqual(expect.arrayContaining(["aav_not_verified"]));
-    expect(vent.findings.map((f) => f.code)).not.toContain("no_vent_to_open_air");
+    // No valve is connected, so the report has no valve step.
+    const steps = builtinCalcRegistry().run({ calc: "plumbing.size_system", inputs: { system_id: "vent-1" }, model: m, state: "VA" });
+    if (!steps.ok) throw new Error(steps.reason);
+    expect(steps.run.steps.map((s) => s.label)).not.toContain("Air admittance valves");
   });
 
   it.each([3, 2])("shows both ends of a %i in. stack vent, including a reducer at the drain", (inches) => {
@@ -294,6 +295,14 @@ describe("a stack vent continues from the open top of a drainage stack (#1112)",
     expect(sizing(m, "vent-1").totalLoad).toBe(4);
   });
 
+  it("refuses a vent continuing from the low end of a horizontal trap arm (review probe C)", () => {
+    const m = sinkAndValve();
+    const arm = trapArm(m);
+    const low = (m.elements[arm] as { links: Record<string, unknown> }).links.end ? "start" : "end";
+    const r = run(m, { type: "route_run", idPrefix: "pc", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 4 * FT, system: VENT, from: { kind: "run_end", elementId: arm, port: low }, points: [{ x: 6 * FT, y: 0, elevationMm: 4 * FT }] });
+    expect(r).toMatchObject({ ok: false, error: { code: "profile_incompatible", message: expect.stringMatching(/Vent continues from it only at the top of an upright pipe\. Take a branch off the top of .+ instead$/) } });
+  });
+
   it("still refuses a drain continuing from a vent's open end", () => {
     let m = stack();
     m = commit(m, { type: "route_run", idPrefix: "vh", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 8 * FT, system: VENT, points: [{ x: 20 * FT, y: 5 * FT }, { x: 30 * FT, y: 5 * FT }] });
@@ -311,12 +320,25 @@ describe("a stack vent continues from the open top of a drainage stack (#1112)",
 describe("how a vent meets its drain, and what ends it (#1112 review)", () => {
   const codes = (m: ModelState) => checkVentConnections(m).map((f) => [f.code, f.severity, f.anchorId]);
 
-  it("a vent off the top of the trap arm into a valve: the takeoff is fine, the valve is reported as not verified", () => {
+  it("a vent off the top of the trap arm into a valve: the takeoff is fine, and the valve is left to the air admittance valve rule", () => {
     const before = sinkAndValve();
     expect(checkVentConnections(before)).toEqual([]);
     const m = commit(before, ventRiser(before, VENT));
-    expect(codes(m)).toEqual([["aav_installation_not_verified", "info", "aav-1"]]);
-    expect(checkVentConnections(m)[0]?.message).toMatch(/^AAV-1 is an air admittance valve\. The model shows it is connected, not that it is installed to code/);
+    expect(codes(m)).toEqual([]);
+  });
+
+  it("lint: the takeoff rule reports once under the vent system, and the valve is reported by air-admittance-valve-check alone", () => {
+    const before = sinkAndValve();
+    const side = commit(before, { type: "route_run", idPrefix: "sidev", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 1.5 * FT, system: VENT, from: { kind: "run_branch", segmentId: trapArm(before) }, points: [{ x: 4 * FT, y: 0 }, { x: 4 * FT, y: 3 * FT }] });
+    const hits = lint(side).filter((f) => f.rule === "vent-takeoff-below-centerline");
+    expect(hits.map((f) => [f.severity, [...f.elementIds].sort()])).toEqual([["warning", ["sidev-f1", trapArm(before), VENT.id].sort()]]);
+    expect(hits[0]?.fix).toEqual({ tool: "bim_run_script", hint: expect.stringMatching(/routes\.branch\(\{ face: "top" \}\)/) });
+    const valve = commit(before, ventRiser(before, VENT));
+    const found = lint(valve);
+    expect(found.filter((f) => f.rule === "vent-takeoff-below-centerline")).toEqual([]);
+    expect(found.map((f) => f.rule)).not.toContain("aav-installation-not-verified");
+    expect(found.filter((f) => f.rule === "air-admittance-valve-check").map((f) => [f.subject, f.elementIds[0]])).toEqual([["aav_no_open_air_vent", "aav-1"]]);
+    expect(plumbingRules.find((r) => r.id === "air-admittance-valve-check")?.title).toMatch(/listing \(918\.1\), access and ventilation \(918\.5\) and prohibited locations \(918\.8\) are for review/);
   });
 
   it("a vent off the side of a horizontal drain is flagged; off the top it is not", () => {
@@ -374,5 +396,54 @@ describe("a vent run's open end joins a named drain with connect_into (#1112)", 
     m = commit(m, { type: "route_run", idPrefix: "d2", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 6 * FT, system: SAN, points: [{ x: 6 * FT, y: 8 * FT }, { x: 6 * FT, y: 2 * FT }] });
     const r = run(m, { type: "connect_into", from: [{ elementId: "d2-s1", port: "end" }], into: "vh-s1", idPrefix: "ci" });
     expect(r).toMatchObject({ ok: false, error: { message: expect.stringMatching(/is on Vent, a different system from the end of/) } });
+  });
+});
+
+describe("licensed review probes on the merged tree (#1112)", () => {
+  /** The sink and its trap arm with no valve: the trap is vented only by what a test routes. */
+  function sinkOnly(): ModelState {
+    let m = sinkAndValve();
+    m = commit(m, { type: "delete_elements", ids: ["aav-1"], policy: "disconnect" });
+    return m;
+  }
+
+  it("a vent off the side of the trap arm is flagged and does not vent the trap (finding 2)", () => {
+    const before = sinkOnly();
+    expect(unventedTraps(before)).toEqual(["sink-1"]);
+    const side = commit(before, { type: "route_run", idPrefix: "sv", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 1.5 * FT, system: VENT, from: { kind: "run_branch", segmentId: trapArm(before) }, points: [{ x: 3 * FT, y: 0 }, { x: 3 * FT, y: 2 * FT }, { x: 3 * FT, y: 2 * FT, elevationMm: 9 * FT }] });
+    expect(checkVentConnections(side).map((f) => f.code)).toEqual(["vent_takeoff_below_centerline"]);
+    expect(unventedTraps(side)).toEqual(["sink-1"]);
+    expect(analyzeVentLayout(side).fixtures.find((fixture) => fixture.fixtureId === "sink-1")?.ventedBy).toBe(null);
+    // The same vent taken off the top does vent the trap.
+    const top = commit(before, { type: "route_run", idPrefix: "tv", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 9 * FT, system: VENT, from: { kind: "run_branch", segmentId: trapArm(before), face: "top" }, points: [{ x: 3 * FT, y: 0 }] });
+    expect(checkVentConnections(top)).toEqual([]);
+    expect(unventedTraps(top)).toEqual([]);
+    expect(analyzeVentLayout(top).fixtures.find((fixture) => fixture.fixtureId === "sink-1")?.ventedBy).toBe("dry");
+  });
+
+  it("probe A: a vent off the bottom of the trap arm is flagged and does not vent the trap", () => {
+    const before = sinkOnly();
+    const bottom = run(before, { type: "route_run", idPrefix: "bv", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 0.5 * FT, system: VENT, from: { kind: "run_branch", segmentId: trapArm(before), face: "bottom" }, points: [{ x: 3 * FT, y: 2 * FT }, { x: 3 * FT, y: 2 * FT, elevationMm: 9 * FT }] });
+    if (!bottom.ok) {
+      // Refused by geometry is also a pass for this probe: no bottom vent reaches the trap.
+      expect(bottom.error.code).toMatch(/unsupported_geometry|min_straight_length|invalid_value/);
+      return;
+    }
+    expect(checkVentConnections(bottom.model).map((f) => [f.code, f.message.match(/from its (\w+)/)?.[1]])).toEqual([["vent_takeoff_below_centerline", "bottom"]]);
+    expect(unventedTraps(bottom.model)).toEqual(["sink-1"]);
+    expect(analyzeVentLayout(bottom.model).fixtures.find((fixture) => fixture.fixtureId === "sink-1")?.ventedBy).toBe(null);
+  });
+
+  it("probe B: a vent 25 ft down a 1-1/2 in. trap arm is flagged by the trap arm length rule (Table 909.1, 6 ft)", () => {
+    let m: ModelState = { modelId: "probe-b", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    const lav = { ...SINK, familyName: "Lavatory", typeValues: { dfu: 1 }, connectors: SINK.connectors.map((c) => ({ ...c, diameter: 1.5 * IN })) };
+    m = commit(m, { type: "place_part", partId: "lav-1", typeId: "pt-lav", partType: lav, levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 3 * FT, rotationDeg: 0, mark: "L-1", values: {} });
+    m = commit(m, { type: "route_run", idPrefix: "arm", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: 1.5 * FT, system: SAN, from: { kind: "part", partId: "lav-1", connectorId: "waste" }, points: [{ x: 0, y: 0, elevationMm: 1.5 * FT }, { x: 30 * FT, y: 0 }] });
+    const arm = elementsOfKind(m.elements, "run_segment").find((s) => s.id.startsWith("arm-") && Math.abs(s.end.x - s.start.x) > 20 * FT);
+    if (!arm) throw new Error("no trap arm");
+    m = commit(m, { type: "route_run", idPrefix: "fv", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: 9 * FT, system: VENT, from: { kind: "run_branch", segmentId: arm.id, face: "top" }, points: [{ x: 25 * FT, y: 0 }] });
+    const findings = analyzeVentLayout(m).findings;
+    expect(findings.map((f) => f.code)).toContain("trap_arm_too_long");
   });
 });

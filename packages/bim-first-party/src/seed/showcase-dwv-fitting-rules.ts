@@ -72,6 +72,6 @@ export function showcaseDwvFittingRuleSheet(model: ModelState): readonly Command
       crop: { min: pt(X0 - 300, Y0 - 1700), max: pt(X0 + 3500, Y0 + 2100) },
       props: { level: "Level 1", discipline: "plumbing", scale: 25, showLineCodes: false, groupDisplay: { [DWV_RULES_GROUP]: "show" } },
     },
-    { type: "place_viewport", viewportId: DWV_RULES_VIEWPORT, sheetId: "sheet-p001", viewId: DWV_RULES_VIEW, center: { x: 595, y: 290 }, scale: 25 },
+    { type: "place_viewport", viewportId: DWV_RULES_VIEWPORT, sheetId: "sheet-p001", viewId: DWV_RULES_VIEW, center: { x: 700, y: 290 }, scale: 25 },
   ];
 }

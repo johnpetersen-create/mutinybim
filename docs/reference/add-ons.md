@@ -84,7 +84,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Form schedules | 3 |
 | Gravity outfalls | 1 |
 | Linked model categories in plans | 2 |
-| Lint rules | 40 |
+| Lint rules | 39 |
 | Load sections | 3 |
 | Materials | 15 |
 | Measure rules | 1 |

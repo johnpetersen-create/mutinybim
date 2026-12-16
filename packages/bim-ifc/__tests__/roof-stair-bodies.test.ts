@@ -186,6 +186,20 @@ describe("roofs and stairs in the exported file", () => {
     expect(stair).toMatchObject({ levelId: "L1", start: { x: 1000, y: 2000 }, end: { x: 7160, y: 2000 }, widthMm: 1100, risers: 23 });
   });
 
+  it.each([
+    ["shed", { "architecture.slope_rise": 0.25 }],
+    ["gable", { "architecture.roof_form": "gable" }],
+    ["hip", { "architecture.roof_form": "hip" }],
+  ] as const)("an exported %s roof comes back from its slab part as the same roof", (_form, values) => {
+    const model = building(values);
+    const { text: ifc } = exported(model);
+    const plan = importIfc(ifc, { model: hostModel(LEVELS), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Round trip", disciplines: ["architecture"] });
+    // One roof, and its slab part does not also come in as a slab.
+    expect(plan.records.map((r): string => r.kind).filter((k) => k === "architecture.roof" || k === "slab")).toEqual(["architecture.roof"]);
+    const back = plan.records.flatMap((r) => asRoof(r) ?? [])[0];
+    expect(back && drawnCorners({ ...model, elements: { ...model.elements, r: { ...back, id: "r" } as never } }, "r")).toEqual(drawnCorners(model, "r"));
+  });
+
   it("a stair with no level above to rise to is written without a body, and the report names it", () => {
     const m = twoLevels("roof-stair-no-shape");
     m.ok({ type: "create_element", elementId: "top-stair", kind: "architecture.stair", levelId: "L1", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6160, y: 0 } } });

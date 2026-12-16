@@ -9,7 +9,7 @@ import { peerReads } from "../elements/feature";
 import { activeServiceRegistry, serviceById, type ServiceRegistry } from "../services/registry";
 import type { MepSystem } from "./types";
 export { SERVICE_LINE_CODE_POINT, systemLineCode, type ServiceLineCodeDef } from "./service-line-code";
-export { SERVICE_BRANCH_POINT, serviceBranchesFrom, type ServiceBranchDef } from "./service-branch";
+export { SERVICE_BRANCH_POINT, isUprightTop, serviceBranchesFrom, serviceContinuesFrom, type ServiceBranchDef } from "./service-branch";
 
 /**
  * How each system looks: its colour on screen (3D and the live plan), and its
