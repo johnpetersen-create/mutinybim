@@ -23,25 +23,26 @@ export interface FlightSpec {
 }
 
 /** A pan flight: per tread a 50 mm plate over its going, per rise a 12.5 mm riser plate, in world coordinates. */
-function flightBody(t: IfcText, f: FlightSpec): number {
+function flightBody(t: IfcText, f: FlightSpec, scale: number): number {
   const [ux, uy] = f.u;
   const [nx, ny] = [-uy, ux];
   const quad = (a0: number, a1: number, half = WIDTH / 2): (readonly [number, number])[] => {
-    const p = (a: number, c: number): readonly [number, number] => [f.foot[0] + ux * a + nx * c, f.foot[1] + uy * a + ny * c];
+    const p = (a: number, c: number): readonly [number, number] => [(f.foot[0] + ux * a + nx * c) / scale, (f.foot[1] + uy * a + ny * c) / scale];
     return [p(a0, -half), p(a1, -half), p(a1, half), p(a0, half)];
   };
   const items: number[] = [];
-  for (let i = 0; i < f.risers; i++) items.push(t.extrude(t.polygon(quad(i * GOING, i * GOING + 12.5)), RISE, t.axis3([0, 0, f.z0 + i * RISE])));
-  for (let i = 0; i < f.risers - 1; i++) items.push(t.extrude(t.polygon(quad(i * GOING + (f.insetMm ?? 0), (i + 1) * GOING - (f.insetMm ?? 0), WIDTH / 2 + (i === 0 ? (f.firstWiderMm ?? 0) : 0))), 50, t.axis3([0, 0, f.z0 + (i + 1) * RISE - 50])));
+  for (let i = 0; i < f.risers; i++) items.push(t.extrude(t.polygon(quad(i * GOING, i * GOING + 12.5)), RISE / scale, t.axis3([0, 0, (f.z0 + i * RISE) / scale])));
+  for (let i = 0; i < f.risers - 1; i++) items.push(t.extrude(t.polygon(quad(i * GOING + (f.insetMm ?? 0), (i + 1) * GOING - (f.insetMm ?? 0), WIDTH / 2 + (i === 0 ? (f.firstWiderMm ?? 0) : 0))), 50 / scale, t.axis3([0, 0, (f.z0 + (i + 1) * RISE - 50) / scale])));
   return t.body(items);
 }
 
-export function stairFile(predefined: string, flights: readonly FlightSpec[], landing: readonly (readonly [number, number])[] | null, opts: { statedRisers?: number; more?: (t: IfcText) => void } = {}): string {
-  const t = IfcText.start();
+export function stairFile(predefined: string, flights: readonly FlightSpec[], landing: readonly (readonly [number, number])[] | null, opts: { units?: "m" | "ft"; statedRisers?: number; more?: (t: IfcText) => void } = {}): string {
+  const scale = opts.units === "ft" ? 304.8 : opts.units === "m" ? 1000 : 1;
+  const t = IfcText.start(opts.units === "ft" ? "ft" : "mm");
   t.storey("Level 1", 0);
-  t.storey("Level 2", 4570);
+  t.storey("Level 2", 4570 / scale);
   const stair = t.product("Level 1", "IFCSTAIR", "Stair:Concrete Pan", [0, 0, 0], null, `.${predefined}.`);
-  const parts = flights.map((f, i) => t.product("Level 1", "IFCSTAIRFLIGHT", `Stair:Concrete Pan:${i + 1}`, [0, 0, 0], flightBody(t, f), `${f.risers},${f.risers - 1},${RISE},${GOING},.STRAIGHT.`));
+  const parts = flights.map((f, i) => t.product("Level 1", "IFCSTAIRFLIGHT", `Stair:Concrete Pan:${i + 1}`, [0, 0, 0], flightBody(t, f, scale), `${f.risers},${f.risers - 1},${RISE / scale},${GOING / scale},.STRAIGHT.`));
   if (opts.statedRisers !== undefined) {
     const n = t.add("IFCPROPERTYSINGLEVALUE", `'NumberOfRiser',$,IFCINTEGER(${opts.statedRisers}),$`);
     const set = t.add("IFCPROPERTYSET", `${t.guid()},$,'Pset_StairFlightCommon',$,(#${n})`);
@@ -49,11 +50,12 @@ export function stairFile(predefined: string, flights: readonly FlightSpec[], la
   }
   if (landing) {
     const z = (flights[0]?.risers ?? 0) * RISE;
-    parts.push(t.product("Level 1", "IFCSLAB", "Landing", [0, 0, 0], t.body([t.extrude(t.polygon(landing), 50, t.axis3([0, 0, z - 50]))]), ".LANDING."));
+    parts.push(t.product("Level 1", "IFCSLAB", "Landing", [0, 0, 0], t.body([t.extrude(t.polygon(landing.map(([x, y]) => [x / scale, y / scale])), 50 / scale, t.axis3([0, 0, (z - 50) / scale]))]), ".LANDING."));
   }
   t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${stair},(${parts.map((p) => `#${p}`).join(",")})`);
   opts.more?.(t);
-  return t.text();
+  const text = t.text();
+  return opts.units === "m" ? text.replace(".MILLI.,.METRE.", "$,.METRE.") : text;
 }
 
 // The Clinic's half-turn stair: 12 risers north, a 1150 mm landing, 14 risers back south beside them past a 385 mm well.

@@ -165,6 +165,36 @@ describe("a stair written as its flights", () => {
     expect(importStair(file.replace("ENDSEC;\nEND-ISO", "#900001=IFCAPPLICATION($,'2024','Autodesk Revit 2024','Revit');\nENDSEC;\nEND-ISO")).records).toHaveLength(1);
   });
 
+  it("uses one unit interpretation for the whole flight", () => {
+    const file = stairFile("HALF_TURN_STAIR", [F1, F2], LANDING)
+      .replace("ENDSEC;\nEND-ISO", "#900001=IFCAPPLICATION($,'2011','Autodesk Revit Architecture','Revit');\nENDSEC;\nEND-ISO");
+    const fields = `,${RISE},${GOING},`;
+    for (const mixed of [`,${RISE / 304.8},${GOING},`, `,${RISE},${GOING / 304.8},`]) {
+      expect(reasons(file.replace(fields, mixed))).toEqual(["Stairs: a flight's stated rise and going use inconsistent units"]);
+    }
+  });
+
+  it("does not borrow another application's unit interpretation from a federated file", () => {
+    const file = stairFile("HALF_TURN_STAIR", [F1, F2], LANDING)
+      .replaceAll(`,${RISE},${GOING},`, `,${RISE / 304.8},${GOING / 304.8},`)
+      .replace("ENDSEC;\nEND-ISO", [
+        "#900001=IFCAPPLICATION($,'2011','Autodesk Revit Architecture','Revit');",
+        "#900002=IFCAPPLICATION($,'1','Other Tool','Other');",
+        "#900003=IFCOWNERHISTORY($,#900001,$,.ADDED.,$,$,$,0);",
+        "ENDSEC;\nEND-ISO",
+      ].join("\n"));
+    const owned = file.replaceAll(",$,'Stair:Concrete Pan:", ",#900003,'Stair:Concrete Pan:");
+    expect(reasons(file)).toEqual(["Stairs: a flight's stated rise differs from its treads"]);
+    expect(importStair(owned).records).toHaveLength(1);
+    expect(reasons(owned.replace("($,#900001,$,.ADDED.", "($,#900002,$,.ADDED."))).toEqual(["Stairs: a flight's stated rise differs from its treads"]);
+  });
+
+  it.each(["ft", "m"] as const)("reads coherent flight geometry and attributes in %s", (units) => {
+    const file = stairFile("HALF_TURN_STAIR", [F1, F2], LANDING, { units });
+    const { records } = importStair(file);
+    expect(stairOf(records[0])).toMatchObject({ form: "u_shape", widthMm: 1100, landingDepthMm: 1150, flight1Risers: 12, risers: 26 });
+  });
+
   it("stays linked when its first step is wider than the rest", () => {
     expect(reasons(stairFile("HALF_TURN_STAIR", [{ ...F1, firstWiderMm: 200 }, F2], LANDING))).toEqual(["Stairs: a flight of it has treads of different widths"]);
   });

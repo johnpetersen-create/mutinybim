@@ -373,10 +373,26 @@ function stairPlate(x: ImportExtrusion): Block | null {
   return verticalPrism({ extrusions: [x], bounds: null, unread: null });
 }
 
-/** Whether the flight states this length and no reading of it (the file's unit, or feet where its tool writes those) is the drawn one. */
-function statedOtherwise(f: ImportProduct, key: "RiserHeight" | "TreadLength", drawnMm: number): boolean {
-  const readings = [f.measuredAttributes?.[key], f.measuredAttributesInFeet?.[key]].flatMap((m) => (m ? [measureIn(m, "mm")] : []));
-  return readings.length > 0 && readings.every((mm) => Math.abs(mm - drawnMm) > STEP_MM);
+/** One reading must account for both dimensions. Never combine a rise from one with a going from another. */
+function dimensionMismatch(f: ImportProduct, riseMm: number, goingMm: number): string | null {
+  const attrs = f.measuredAttributes;
+  if (!attrs?.RiserHeight && !attrs?.TreadLength) return null;
+  let rise = false;
+  let going = false;
+  for (const reading of [attrs, ...(f.measuredAttributeAlternatives ?? [])]) {
+    const matches = (key: "RiserHeight" | "TreadLength", mm: number) => {
+      const measure = reading[key];
+      return !attrs[key] || (measure?.kind === "length" && Math.abs(measureIn(measure, "mm") - mm) <= STEP_MM);
+    };
+    const h = matches("RiserHeight", riseMm);
+    const d = matches("TreadLength", goingMm);
+    if (h && d) return null;
+    rise ||= h;
+    going ||= d;
+  }
+  if (!rise) return "a flight's stated rise differs from its treads";
+  if (!going) return "a flight's stated going differs from its treads";
+  return "a flight's stated rise and going use inconsistent units";
 }
 
 /** A flight from its treads (one per rise, climbing in one straight line at one going), or why it can't be read so. */
@@ -421,8 +437,8 @@ function flightOf(f: ImportProduct): Flight | string {
   }
   const count = attrs?.NumberOfTreads?.value;
   if (count !== undefined && count !== treads.length) return `a flight of it says ${count} treads but has ${treads.length}`;
-  if (statedOtherwise(f, "RiserHeight", riseMm)) return "a flight's stated rise differs from its treads";
-  if (statedOtherwise(f, "TreadLength", goingMm)) return "a flight's stated going differs from its treads";
+  const mismatch = dimensionMismatch(f, riseMm, goingMm);
+  if (mismatch) return mismatch;
   // Centred across the treads, from the first riser to the last.
   const side = { x: n.x * ((c0 + c1) / 2 - dot(lo, n)), y: n.y * ((c0 + c1) / 2 - dot(lo, n)) };
   const at = (k: number): Vec2 => ({ x: lo.x + side.x + u.x * k, y: lo.y + side.y + u.y * k });
