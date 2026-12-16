@@ -1,4 +1,4 @@
-import { measure, type Measure } from "@permitzip/bim-units";
+import { measure, parameterUnit, type Measure } from "@permitzip/bim-units";
 import { canonicalJson } from "../canonical";
 import {
   checkParamValue, formatParam, paramNamed, paramUnitBinding, paramValue, partTypeIssues, resolveConnectors, type PartTypeDefinition, type ResolvedConnector,
@@ -69,7 +69,7 @@ const clipped = (text: string): string => text.length > 120 ? `${text.slice(0, 1
 
 function valueText(parameter: ReturnType<typeof paramNamed>, value: string | number | boolean): string {
   if (typeof value !== "number") return clipped(formatParam(parameter, value));
-  const unit = parameter?.kind === "length" ? "mm" : parameter?.kind === "angle" ? "deg" : paramUnitBinding(parameter?.unit)?.unit;
+  const unit = parameter?.kind === "length" ? "mm" : parameter?.kind === "angle" ? "deg" : paramUnitBinding(parameter && parameterUnit(parameter))?.unit;
   return unit && unit !== "1" ? `${value} ${unit}` : String(value);
 }
 
@@ -83,7 +83,7 @@ function defaultEvidence(def: PartTypeDefinition, name: string): { readonly key:
       ? paramValue(def, empty, name)
       : Object.hasOwn(def.typeValues, name) ? def.typeValues[name] : parameter.default;
     return value === undefined ? { key: "no default", text: "no default" } :
-      { key: canonicalJson([parameter.kind, paramUnitBinding(parameter.unit), value]), text: valueText(parameter, value) };
+      { key: canonicalJson([parameter.kind, paramUnitBinding(parameterUnit(parameter)), value]), text: valueText(parameter, value) };
   } catch (error) {
     if (error instanceof FormulaError) return { key: "not resolved", text: "not resolved" };
     throw error;
@@ -103,8 +103,8 @@ function overridesRead(part: PartInstance, before: PartTypeDefinition, after: Pa
   return Object.entries(part.values).map(([id, value]) => {
     const a = paramNamed(before, id);
     const b = paramNamed(after, id);
-    const au = paramUnitBinding(a?.unit);
-    const bu = paramUnitBinding(b?.unit);
+    const au = paramUnitBinding(a && parameterUnit(a));
+    const bu = paramUnitBinding(b && parameterUnit(b));
     const differentUnit = a && b && (a.kind !== b.kind || (au?.kind ?? null) !== (bu?.kind ?? null) || (au?.unit ?? a.unit) !== (bu?.unit ?? b.unit));
     const status = !b ? (a ? "no_parameter" : "not_declared") : b.formula ? "now_computed" : differentUnit || checkParamValue(b, value) ? "incompatible" : "retained";
     return { id, label: b?.label ?? a?.label ?? id, stored: valueText(a, value), status };

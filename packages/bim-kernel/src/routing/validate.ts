@@ -2,7 +2,7 @@ import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../di
 import type { KernelErrorCode } from "../model";
 import { resolveConnectors } from "../parts";
 import type { BimElement, ElementId, ModelSettings, PartInstance } from "../types";
-import { angleBetween, connectorRunFit, dist3, partConnector, segmentLength3 } from "./geometry";
+import { angleBetween, connectorRunFit, dist3, isPlumbLeg, partConnector, segmentLength3 } from "./geometry";
 import { segmentWidthAxis, straightPiece } from "./fittings/geometry";
 import { shortestStraightMm } from "./pipe/geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
@@ -193,7 +193,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
       issues.push({ code: "unsupported_geometry", message: "Profile paths stay level and do not support branches or equipment connectors", elementIds: [el.id] });
     }
   }
-  const plumb = Math.hypot(d.x, d.y) < 0.01;
+  const plumb = isPlumbLeg(d);
   // A pipe turns, slopes and heads at the angles its elbows are made for (45° / 90° unless a family in force makes others).
   const pipeAngles = el.domain === "pipe" && el.size.shape === "pipe" ? pipeTurnAngles(system.systemKind, el.size) : undefined;
   const slopeAngles = runSlopeAngles(el.domain, system.systemKind, el.size);

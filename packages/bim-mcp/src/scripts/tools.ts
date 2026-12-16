@@ -1,3 +1,4 @@
+import { withExampleTitles } from "./example-index";
 import { stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -1708,8 +1709,7 @@ function optInHint(): { readonly opt_in_add_ons?: string; readonly carried_add_o
 
 const referenceIndex = (keepsScripts: boolean, reads = scriptAddOnReads()) => ({
   start_here: '{example:"<name>"}',
-  // Keep the lookup name and omit the title only when it repeats the name.
-  examples: KIT_EXAMPLES.map(({ name, title }) => (name.replaceAll("-", " ").toLowerCase() === title.toLowerCase() ? name : `${name}: ${title}`)),
+  examples: KIT_EXAMPLES.map(({ name }) => name),
   workflow: "bim_check_output->bim_run_script->bim_apply_output",
   ...(keepsScripts ? { send_once: `script_id:{id}|{id,replace:[{old,new}]}; topic:"${SENDING_SCRIPTS.name}"` } : {}),
   read_more: "stage|namespace(+search)|search|topic|command",
@@ -2195,7 +2195,10 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         }
         const blocked = detail ? null : await machineWords(helpers, extra);
         const ignored = detail && (args.lines !== undefined || args.grep !== undefined || args.context !== undefined) ? inspectIgnoredNote(args) : undefined;
-        const answer = () => referenceDetail(args, ignored) ?? json({ script_machine: blocked ? { ready: false, message: blocked } : { ready: true }, ...referenceIndex(helpers.previews !== undefined) });
+        const answer = () => referenceDetail(args, ignored) ?? json(withExampleTitles({
+          script_machine: blocked ? { ready: false, message: blocked } : { ready: true },
+          ...referenceIndex(helpers.previews !== undefined),
+        }, KIT_EXAMPLES.map(({ title }) => title)));
         if (!args.target_add_ons) return answer();
         const scope = targetAddOnSet(args.target_add_ons);
         return "refused" in scope ? failure(scope.refused) : withPackSet(scope.set, answer);

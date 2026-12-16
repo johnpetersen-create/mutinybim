@@ -447,3 +447,42 @@ describe("licensed review probes on the merged tree (#1112)", () => {
     expect(findings.map((f) => f.code)).toContain("trap_arm_too_long");
   });
 });
+
+describe("an air admittance valve straight over a sanitary riser's open top (VPC/IPC 918)", () => {
+  /** A lavatory's sanitary riser of `inches` pipe, open at 2'-4 9/16", and a 1½ in. valve `gapIn` above its top. */
+  function riserUnderValve(inches: number, gapIn: number): ModelState {
+    const valve: PartTypeDefinition = { ...AAV, typeName: "1½ in.", connectors: AAV.connectors.map((c) => ({ ...c, diameter: 1.5 * IN })) };
+    let m: ModelState = { modelId: "aav-riser-top", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m = commit(m, { type: "route_run", idPrefix: "lav", levelId: "lvl-1", domain: "pipe", size: PVC(inches), elevationMm: 1 * FT, system: SAN, points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: 725.424 }] });
+    m = commit(m, { type: "place_part", partId: "aav-4", typeId: "pt-aav-15", partType: valve, levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 725.424 + gapIn * IN, rotationDeg: 0, mark: "AAV-4C-L", values: {} });
+    return m;
+  }
+  const upIntoValve = (elevationMm?: number): Command => ({
+    type: "route_run", idPrefix: "rv", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), system: VENT, points: [],
+    ...(elevationMm !== undefined ? { elevationMm } : {}),
+    from: { kind: "run_end", elementId: "lav-s1", port: "end" }, to: { kind: "part", partId: "aav-4", connectorId: "vent_in" },
+  });
+
+  it.each([
+    [1.5, undefined],
+    [1.5, 725.424 + 2 * IN],
+    [2, undefined],
+  ])("a 1½ in. vent rises straight from a %s in. riser's top into the valve (height %s)", (inches, elevationMm) => {
+    const before = riserUnderValve(inches, 4);
+    expect(openOn(before, "aav-4")).toEqual(["vent_in"]);
+    const m = commit(before, upIntoValve(elevationMm));
+    expect(m.elements["rv-s1"]).toMatchObject({ kind: "run_segment", systemId: "vent-1", size: PVC(1.5), start: { x: 0, y: 0, z: 725.424 }, end: { x: 0, y: 0, z: 725.424 + 4 * IN } });
+    // A reducer only where the sizes differ.
+    const reducers = elementsOfKind(m.elements, "run_fitting").filter((f) => f.id.startsWith("rv-"));
+    expect(reducers.map((f) => f.fittingType)).toEqual(inches === 1.5 ? [] : ["transition"]);
+    expect(validateModel(m)).toEqual([]);
+    expect(openOn(m, "aav-4")).toEqual([]);
+    expect(openOn(m, "lav-s1")).toEqual(["start"]);
+  });
+
+  it("refuses a valve too close to the riser's top, saying so", () => {
+    const r = run(riserUnderValve(1.5, 1), upIntoValve());
+    expect(r).toMatchObject({ ok: false, error: { code: "min_straight_length", message: expect.stringMatching(/AAV-4C-L's vent inlet is 0'-1" above the end of .*too short/) } });
+  });
+});

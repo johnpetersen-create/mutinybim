@@ -48,6 +48,28 @@ function check(model: ModelState, minimumTradeSizeIn?: number, only?: string) {
 }
 
 describe("project feeder raceway coordination", () => {
+  it("keeps a two-inch project threshold across reload and returns to opt-in on clear", () => {
+    const b = site();
+    const missing = () => check(JSON.parse(canonicalJson(b.head)) as ModelState)
+      .some((f) => f.elementIds.includes("f-h1") && f.message.includes("No raceway linked"));
+    const save = (minimumTradeSizeIn?: number) => withUpgradePolicy(() => true, () => b.ok({
+      type: "save_catalog_entry",
+      entry: {
+        type: "lint_settings", name: "Project",
+        rules: minimumTradeSizeIn === undefined ? {} : { [RULE]: { params: { minimumTradeSizeIn } } },
+      },
+    }));
+    expect(missing()).toBe(false);
+    save(2);
+    expect(missing()).toBe(true);
+    save(2.5);
+    expect(missing()).toBe(false);
+    save(2);
+    expect(missing()).toBe(true);
+    save();
+    expect(missing()).toBe(false);
+  });
+
   it.each(["1-1/2", "1½", "1.5", "2", "2-1/2", "2½", '2.5"'])("uses the inclusive nominal boundary for %s in", (tradeSize) => {
     const b = site({ conduit: { tradeSize, type: "EMT" } });
     const missing = (minimum?: number) => check(b.head, minimum).some((f) => f.elementIds.includes("f-h1") && f.message.includes("No raceway linked"));

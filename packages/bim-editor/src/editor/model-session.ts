@@ -549,7 +549,7 @@ export class ModelSession {
   private status: ConnectionStatus = 'connecting'
   private copyCanWrite?: boolean
   /** Whether the host says this person holds the manager role; undefined when the host does not tell managers apart. */
-  private copyCanManage?: boolean
+  private copyCanManage?: boolean | null // null while waiting for a role-aware host to reconnect
   /**
    * When the oldest question still waiting for any answer went out on the current socket (Date.now ms),
    * null once the server has said anything since. Judged from what we asked, not from wall-clock quiet:
@@ -1243,7 +1243,7 @@ export class ModelSession {
           this.status = status
           if (status === 'offline') {
             this.copyCanWrite = undefined
-            this.copyCanManage = undefined
+            if (this.copyCanManage !== undefined) this.copyCanManage = null
             // Presence is keyed by server connection ID. A fresh socket receives a fresh roster.
             this.people.clear()
             this.events.onPresence(new Map())
@@ -1305,6 +1305,9 @@ export class ModelSession {
    * either way: this only lets the editor say so before anyone tries.
    */
   manageBlockedReason(): string | null {
+    // Even a model manager can be limited to viewing another person's private copy.
+    if (this.copyCanManage === null) return AWAITING_WRITE_ACCESS
+    if (this.copyCanWrite === false) return MODEL_VIEW_ONLY
     return this.copyCanManage === false ? MANAGER_ONLY : null
   }
 

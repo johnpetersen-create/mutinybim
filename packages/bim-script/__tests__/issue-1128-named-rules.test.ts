@@ -107,6 +107,10 @@ describe("checks.rules: the rule ids a script can name", () => {
 });
 
 describe("rule settings written as catalog commands", () => {
+  it("finds the settings writer when an author asks to disable clash checks", () => {
+    expect(searchReference("disable clash checks", 3).map((hit) => hit.name)).toContain("checks.configureRules");
+  });
+
   const empty: ModelState = { modelId: "settings", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const layer = (rules: LintSettingsEntry["rules"]): Command => ({
     type: "save_catalog_entry", entry: { type: "lint_settings", name: "Project", rules },

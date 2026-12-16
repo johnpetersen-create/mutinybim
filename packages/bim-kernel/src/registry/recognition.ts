@@ -1,6 +1,6 @@
 import type { PartCategory } from "../parts";
 import { readonlyElementValues, recordsOfKinds } from "../store";
-import type { BimElement, ElementId, ElementKind, ModelState, ParamValue, PartTypeElement } from "../types";
+import type { BimElement, ElementId, ElementKind, ModelState, ParamValue, PartInstance, PartTypeElement } from "../types";
 import { elementTypeValue } from "../elements/types";
 import type { ClassId, ClassIndex, ObjectClass, RecognitionCondition, Registry } from "./types";
 
@@ -280,7 +280,19 @@ function normScalar(v: Scalar): Scalar {
   return typeof v === "string" ? v.toLowerCase() : v;
 }
 
+// Only code can register a part test. A copied or serialized condition has
+// no executable behavior and cannot match by reproducing a test's name.
+const partTests = new WeakMap<RecognitionCondition, Test>();
+
+/** Refine a pack's part class using the same pure classifier as its other reads. */
+export function partRecognitionCondition(path: string, matches: (part: PartInstance, type: PartTypeElement) => boolean): RecognitionCondition {
+  const condition: RecognitionCondition = { path, op: "part_test" };
+  partTests.set(condition, (el, type) => el.kind === "part" && type !== undefined && matches(el, type));
+  return condition;
+}
+
 function compileCondition(cond: RecognitionCondition): Test {
+  if (cond.op === "part_test") return partTests.get(cond) ?? (() => false);
   const read = compileRead(cond.path);
   const wanted = cond.value;
   switch (cond.op) {

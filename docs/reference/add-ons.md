@@ -31,7 +31,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Diagram graphs | 3 |
 | Diagram layouts | 2 |
 | Disciplines | 1 |
-| Element classes | 2 |
+| Element classes | 3 |
 | Field providers | 1 |
 | Field resolvers | 1 |
 | Fitting families | 5 |
@@ -43,7 +43,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Pack reads | 13 |
-| Parameter sets | 3 |
+| Parameter sets | 4 |
 | Position policies | 1 |
 | Preview calculations | 1 |
 | Proposers | 1 |

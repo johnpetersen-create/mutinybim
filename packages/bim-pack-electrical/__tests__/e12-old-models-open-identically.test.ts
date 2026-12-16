@@ -57,12 +57,17 @@ const GOLDENS: Readonly<Record<string, Golden>> = existsSync(FILE) ? (JSON.parse
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
-function expectGolden(key: string, text: string): void {
+// Keep the historical round 11 file intact. Only the two reference views containing
+// T1 changed. The winding and secondary branch also have reviewed SVG fixtures in
+// bim-kernel/__tests__/golden/one-line-{example,horizontal-box3d}.svg.
+const WINDINGS: Readonly<Record<string, Golden>> = JSON.parse(readFileSync(path.join(__dirname, "fixtures/transformer-winding-goldens.json"), "utf8"));
+
+function expectGolden(key: string, text: string, expected = GOLDENS): void {
   if (WRITE) {
     written[key] = { sha256: sha(text), length: text.length };
     return;
   }
-  const golden = GOLDENS[key];
+  const golden = expected[key];
   expect(golden).toBeDefined();
   expect({ key, length: text.length, sha256: sha(text) }).toEqual({ key, length: golden?.length, sha256: golden?.sha256 });
 }
@@ -176,8 +181,8 @@ describe("e12: old models open identically after Electrical leaves the kernel", 
     for (const id of ["v-one-line", "v-one-line-h"]) {
       const v = b.head.elements[id];
       if (v?.kind !== "view") throw new Error(`no view ${id}`);
-      expectGolden(`one_line.reference.${id}.evaluated`, canonicalJson(evaluateDiagram(b.head.elements, v)));
-      expectGolden(`one_line.reference.${id}.scene`, scene(b.head, id));
+      expectGolden(`one_line.reference.${id}.evaluated`, canonicalJson(evaluateDiagram(b.head.elements, v)), WINDINGS);
+      expectGolden(`one_line.reference.${id}.scene`, scene(b.head, id), WINDINGS);
     }
   });
 

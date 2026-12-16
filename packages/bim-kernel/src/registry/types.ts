@@ -45,7 +45,7 @@ export type ClassDiscipline = (typeof CLASS_DISCIPLINES)[number] | (string & {})
 /** Where a registration came from: the kernel or a provider (`builtin`), or a library item at a revision. */
 export type RegistrySource = "builtin" | `provider:${string}` | `library:${string}@${number}`;
 
-/** One test a recognized element must pass. Data, so a library file can carry it. */
+/** Scalar tests are library data. A part_test requires a code registration at runtime. */
 export interface RecognitionCondition {
   /**
    * What to read: `type.param.<name>` (a part's type value), `param.<name>`
@@ -54,7 +54,7 @@ export interface RecognitionCondition {
    * `openingType`, `service`).
    */
   readonly path: string;
-  readonly op: "present" | "absent" | "equals" | "not_equals" | "contains" | "in";
+  readonly op: "present" | "absent" | "equals" | "not_equals" | "contains" | "in" | "part_test";
   readonly value?: string | number | boolean | readonly (string | number | boolean)[];
 }
 

@@ -46,6 +46,15 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
   eng.build(model, []);
   const findings = eng.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } });
 
+  it("requires proof of the shared stack outlet for both P-001 valves", () => {
+    const elements = { ...model.elements };
+    delete elements["p001-aav-roof"];
+    const unverified = analyzeVentLayout({ elements, settings: model.settings }).findings.filter((f) => f.rule === "air-admittance-valve-check");
+    expect(unverified.map((f) => [f.code, f.elementIds])).toEqual([
+      ["aav_open_air_unverified", ["p001-aav-valve", "p001-aav-valve-top"]],
+    ]);
+  });
+
   it("passes kernel validation with 0 plumbing hard/self/soft run clashes and 0 structural pipe clashes", () => {
     expect(validateModel(model)).toEqual([]);
 

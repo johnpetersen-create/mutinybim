@@ -201,7 +201,7 @@ Stage a change to the check (lint) rule settings kept in the model: turn a rule 
 configureRules(ctx: ScriptContext, spec: ConfigureRulesSpec): ConfigureRulesResult
 ```
 
-Topics: configure rules, lint settings, rule settings, rule severity, disable rule, turn off rule, enable rule, rule parameters, rule overrides, rule_overrides, lint_settings, project standard, firm standard, project lint, stored lint settings, change severity
+Topics: configure rules, lint settings, rule settings, rule severity, disable rule, disable clash checks, turn off rule, enable rule, rule parameters, rule overrides, rule_overrides, lint_settings, project standard, firm standard, project lint, stored lint settings, change severity
 
 <details><summary>Example script</summary>
 
@@ -237,7 +237,8 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "G-993", name: "CHECK RULE SETTINGS SAMPLE", discipline: "general" });
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(250) });
 
-    const severities = () => [...new Set(checks.clashes(ctx, { ruleset: "documents", onlyRules: [RULE], maxFindings: 100 }).filter((f) => f.rule === RULE).map((f) => f.severity))];
+    // Compare the same sample sheet twice. Existing sheets can have their own label collisions.
+    const severities = () => [...new Set(checks.clashes(ctx, { ruleset: "documents", ids: [sheet], onlyRules: [RULE], maxFindings: 100 }).filter((f) => f.rule === RULE).map((f) => f.severity))];
     const before = severities();
 
     const set = checks.configureRules(ctx, {

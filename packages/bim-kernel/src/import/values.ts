@@ -1,4 +1,4 @@
-import { convert, isLegacyParamUnit, isUnitCode, UnitError, type UnitCode } from "@permitzip/bim-units";
+import { convert, parameterUnit, isLegacyParamUnit, isUnitCode, UnitError, type UnitCode } from "@permitzip/bim-units";
 import { builtinPartTypes, supersededBuiltinPartTypes } from "../library/builtin";
 import { PARAM_NAME } from "../part-dim";
 import { checkParamValue, PARAM_TEXT_DEFAULT_MAX, paramUnitBinding, type ParamDef, type PartCategory } from "../parts";
@@ -79,7 +79,7 @@ function storedValue(def: ParamDef, v: ImportValue): Stored {
     case "length":
     case "angle": {
       if (typeof v.value !== "number" || !Number.isFinite(v.value)) return MISFIT;
-      const to = storedUnit(def.kind, def.unit);
+      const to = storedUnit(def.kind, parameterUnit(def));
       if (!to) return MISFIT;
       if (v.unit === undefined || !isUnitCode(v.unit)) return NO_UNIT;
       if (v.unit === to) return { value: v.value };
@@ -102,7 +102,7 @@ function storedValue(def: ParamDef, v: ImportValue): Stored {
 
 /** Whether two definitions are the same parameter: its name, its kind and the unit it stores. */
 function sameParameter(a: ParamDef, b: ParamDef): boolean {
-  return a.name === b.name && a.kind === b.kind && storedUnit(a.kind, a.unit) === storedUnit(b.kind, b.unit);
+  return a.name === b.name && a.kind === b.kind && storedUnit(a.kind, parameterUnit(a)) === storedUnit(b.kind, parameterUnit(b));
 }
 
 /**

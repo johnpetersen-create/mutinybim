@@ -19,6 +19,7 @@ export { PREVIEW_CALC_POINT, SOURCE_SUPPLY_POINT, type SourceSupply, type Source
 // Kernel points and the types their items need.
 export {
   CLASS_POINT,
+  partRecognitionCondition,
   SERVICE_POINT,
   NETWORK_ADAPTER_POINT,
   DERIVED_ZONE_RULE_POINT,

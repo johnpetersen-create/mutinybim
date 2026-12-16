@@ -158,7 +158,7 @@ export default defineScript({
 
 ## AAV trap arm
 
-Vents an island sink with an air admittance valve (AAV) joined to its trap arm: a vent riser branches off the top of the sanitary trap arm and ends on the valve's vent inlet, so the valve is connected and vent sizing reads the fixture units it vents.
+Vents an island sink with an air admittance valve (AAV) joined to its trap arm: a vent riser branches off the top of the sanitary trap arm and ends on the valve's vent inlet, so the valve is connected and vent sizing reads the fixture units it vents. A second, 1½ in. valve sits straight above the open top of a 2 in. lavatory drain riser: one routes.along from the riser's open end to the valve's inlet, with no height or points, rises straight up through a reducer.
 
 Run it: `npm run example -- aav-trap-arm`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/aav-trap-arm.ts`](../../packages/bim-script/examples/aav-trap-arm.ts).
 
@@ -176,6 +176,15 @@ Run it: `npm run example -- aav-trap-arm`, or paste it to an assistant connected
  * A vent may leave a sanitary, grease waste or indirect waste pipe this way.
  * Other systems still branch on their own system, and a sanitary run onto
  * the valve's vent connector is still refused.
+ *
+ * A second valve, AAV-2 (1½ in.), sits 4 in. straight above the open top of a
+ * lavatory's 2 in. drain riser (VPC/IPC 918). One `routes.along` on the vent
+ * system joins them, from the riser's open end (`routes.atRunEnd`) to the
+ * valve's inlet, with no height and `points: []`: the run goes straight up,
+ * through a 2 in. x 1½ in. reducer at the riser's top. A valve below the
+ * riser's top, or too close for the shortest straight piece or the reducer,
+ * is refused with the reason; one off to the side in plan needs a height and
+ * points (two elbows).
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- aav-trap-arm`.
@@ -195,7 +204,8 @@ export default defineScript({
     // Saving a type by an existing id can replace it throughout the project.
     const sinkTypeId = "example.aav.island-sink";
     const valveTypeId = "example.aav.valve";
-    for (const id of [sinkTypeId, valveTypeId]) {
+    const smallValveTypeId = "example.aav.valve-1-1-2";
+    for (const id of [sinkTypeId, valveTypeId, smallValveTypeId]) {
       if (ctx.model.find(id)) throw new Error(`The project already has ${id}. Run this example on a fresh demo or choose unused type ids.`);
     }
     const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
@@ -210,12 +220,16 @@ export default defineScript({
     const valveType = parts.part("Air admittance valve", { type: "2 in.", category: "generic" });
     valveType.box({ length: units.in(3), width: units.in(3), height: units.in(3) });
     valveType.connector("bottom", { id: "vent_in", label: "Vent inlet", domain: "pipe", systemKind: "vent", shape: "round", diameter: units.in(2), flowDirection: "in" });
+    const smallValveType = parts.part("Air admittance valve", { type: "1½ in.", category: "generic" });
+    smallValveType.box({ length: units.in(3), width: units.in(3), height: units.in(3) });
+    smallValveType.connector("bottom", { id: "vent_in", label: "Vent inlet", domain: "pipe", systemKind: "vent", shape: "round", diameter: units.in(1.5), flowDirection: "in" });
     ctx.edit({
       type: "save_part_types",
-      label: "Island sink and air admittance valve",
+      label: "Island sink and air admittance valves",
       types: [
         { typeId: sinkTypeId, definition: sinkType.build() },
         { typeId: valveTypeId, definition: valveType.build() },
+        { typeId: smallValveTypeId, definition: smallValveType.build() },
       ],
     });
 
@@ -236,7 +250,24 @@ export default defineScript({
     const sized = plumbing.sizeSystem(ctx, { system: vent.id, plumbingEdition: "2021" });
     if (!sized.ok) throw new Error(sized.summary);
     ctx.report("aav", { valve: valve.id, trapArm, ventRiser: riser.segment(1), openEndsOnValve: open.total, ventedDfu: sized.totalLoad ?? null, ventRiserSizing: sized.proposals.map((p) => ({ segment: p.segmentId, drawn: p.currentLabel, least: p.proposedLabel, governs: p.governs })) });
-    ctx.label("AAV-1 joined to the trap arm of KS-AAV with a vent riser");
+
+    // AAV-2 straight on the open top of a lavatory's 2 in. drain riser, on its own pair of systems.
+    const lavSanitary = { id: "aav-example-lav-san", kind: "sanitary", name: "Sanitary (AAV on riser top)" } as const;
+    const lavVent = { id: "aav-example-lav-vent", kind: "vent", name: "Vent (AAV on riser top)" } as const;
+    // The riser from 1 ft up to its open top at 2'-4 9/16"; the valve 4 in. straight above that top.
+    const lav = at(4.5, 1.5);
+    const top = units.in(28.5625);
+    const lavRiser = routes.along(ctx, { level, domain: "pipe", size: pipe, system: lavSanitary, height: ft(1), points: [lav, { ...lav, height: top }] });
+    const topValve = equipment.place(ctx, { level, type: smallValveTypeId, at: lav, height: units.in(28.5625 + 4), mark: "AAV-2" });
+    // Straight up from the riser's open top into the valve's inlet: no height, no points; the kernel adds the reducer.
+    const topVent = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(1.5), "pvc"), system: lavVent, from: routes.atRunEnd(lavRiser.segment(1), "end"), to: topValve.connector("vent_in"), points: [] });
+    const openTop = checks.openEnds(ctx, { ids: [topValve.id] });
+    if (openTop.total > 0) throw new Error(`${openTop.summary}: AAV-2's vent inlet should be connected.`);
+    const piece = ctx.model.find(topVent.segment(1));
+    if (piece?.kind !== "run_segment") throw new Error("The vent pipe onto the riser's top was not made.");
+    const rise = ((piece.end as { z: number }).z - (piece.start as { z: number }).z) / 25.4;
+    ctx.report("aav-on-riser-top", { valve: topValve.id, riser: lavRiser.segment(1), ventPipe: topVent.segment(1), ventPipeRiseIn: Math.round(rise * 100) / 100, reducerAtRiserTop: (piece.links as { start?: { elementId: string } }).start?.elementId ?? null, openEndsOnValve: openTop.total });
+    ctx.label("AAV-1 joined to the trap arm of KS-AAV with a vent riser; AAV-2 straight on a lavatory riser's top");
   },
 });
 ```
@@ -1032,7 +1063,8 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "G-993", name: "CHECK RULE SETTINGS SAMPLE", discipline: "general" });
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(250) });
 
-    const severities = () => [...new Set(checks.clashes(ctx, { ruleset: "documents", onlyRules: [RULE], maxFindings: 100 }).filter((f) => f.rule === RULE).map((f) => f.severity))];
+    // Compare the same sample sheet twice. Existing sheets can have their own label collisions.
+    const severities = () => [...new Set(checks.clashes(ctx, { ruleset: "documents", ids: [sheet], onlyRules: [RULE], maxFindings: 100 }).filter((f) => f.rule === RULE).map((f) => f.severity))];
     const before = severities();
 
     const set = checks.configureRules(ctx, {

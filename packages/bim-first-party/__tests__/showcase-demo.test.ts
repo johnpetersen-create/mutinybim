@@ -230,6 +230,34 @@ describe("createShowcaseDemoModel", () => {
     for (const el of [stackTop, stackVent, roof, model.elements["p001-aav-co"]]) expect(el && "groupId" in el && el.groupId).toBe("group-p001-aav");
   });
 
+  it("shows on P-001 an air admittance valve straight on the open top of a lavatory riser, through a reducer", () => {
+    const branch = model.elements["p001-aav-lav-s1"];
+    const riser = model.elements["p001-aav-lav-s2"];
+    const reducer = model.elements["p001-aav-top-vent-f1"];
+    const vent = model.elements["p001-aav-top-vent-s1"];
+    const valve = model.elements["p001-aav-valve-top"];
+    if (riser?.kind !== "run_segment" || reducer?.kind !== "run_fitting" || vent?.kind !== "run_segment" || valve?.kind !== "part") throw new Error("the P-001 riser-top valve was not seeded");
+    if (branch?.kind !== "run_segment" || !branch.links.start || !branch.links.end) throw new Error("missing lavatory drain branch");
+    expect(branch.systemId).toBe("sys-p001-aav-sanitary");
+    expect(model.elements[branch.links.start.elementId]).toMatchObject({ host: { segmentId: "p001-aav-stack-s2" } });
+    expect(branch.end.z - branch.start.z).toBeCloseTo(10, 3);
+    expect(riser).toMatchObject({ systemId: branch.systemId, links: { start: { elementId: branch.links.end.elementId } }, size: { nominalMm: 2 * 25.4 } });
+    expect(riser.start).toEqual(branch.end);
+    // One plumb piece of 1½" vent from the riser's top to the valve, 4" above it; the reducer sits on the riser's top.
+    expect(vent).toMatchObject({ systemId: "sys-p001-aav-top-vent", size: { nominalMm: 1.5 * 25.4 }, links: { start: { elementId: reducer.id, port: "b" }, end: { elementId: valve.id, port: "vent_in" } } });
+    expect([vent.start.x - riser.end.x, vent.start.y - riser.end.y, vent.start.z - riser.end.z, vent.end.x - vent.start.x, vent.end.y - vent.start.y]).toEqual([0, 0, 0, 0, 0]);
+    expect(vent.end.z - vent.start.z).toBeCloseTo(4 * 25.4, 3);
+    expect(reducer).toMatchObject({ fittingType: "transition", ports: [{ link: { elementId: riser.id, port: "end" } }, { link: { elementId: vent.id, port: "start" } }] });
+    expect(openEndsOf(model.elements, { ids: [valve.id] })).toEqual([]);
+    for (const el of [branch, riser, reducer, vent, valve]) expect("groupId" in el && el.groupId).toBe("group-p001-aav");
+    // Drawn on the P-001 plan of the detail, inside its crop; kept off the trap arm's vent riser diagram (its own vent system).
+    const plan = model.elements["view-p001-aav"];
+    if (plan?.kind !== "view") throw new Error("the P-001 AAV plan was not seeded");
+    expect(vent.start.x > plan.cropMin.x && vent.start.x < plan.cropMax.x && vent.start.y > plan.cropMin.y && vent.start.y < plan.cropMax.y).toBe(true);
+    const riserView = model.elements["view-p001-aav-riser"];
+    expect(riserView?.kind === "view" && riserView.props?.diagram?.hints?.hidden).toEqual(expect.arrayContaining(["sys-p001-aav-top-vent"]));
+  });
+
   it("prints the A-105 overview labels clear of nearby marks and section cuts", () => {
     const { primitives } = buildSheetSceneFor(model, "sheet-a105", { projectName: "Showcase" });
     const labels = primitives.filter((p) => p.kind === "text");
@@ -575,6 +603,15 @@ describe("createShowcaseDemoModel", () => {
       const ev = v ? evaluateDiagram(model.elements, v) : null;
       expect(ev?.items.length ?? 0).toBeGreaterThan(20);
     }
+
+    // The final model includes separate data center equipment added after placing this viewport.
+    const e201 = model.elements["vp-oneline"];
+    const oneLine = model.elements["view-oneline"];
+    if (e201?.kind !== "viewport" || oneLine?.kind !== "view") throw new Error("Missing E-201 one-line");
+    const diagram = evaluateDiagram(model.elements, oneLine)!;
+    expect(diagram.equipment).toEqual(expect.arrayContaining(["mdp", "hp-1", "t-1", "lp-1", "rtu-1", "rec-tl", "sd-1e", "sd-2d"]));
+    expect(diagram.extent.max.x - diagram.extent.min.x).toBeLessThanOrEqual(e201.size.x);
+    expect(diagram.extent.max.y - diagram.extent.min.y).toBeLessThanOrEqual(e201.size.y);
 
     // Discipline & system filters use canonical category and service:<id> keys (resolved through bound View Templates)
     const archL1 = views.find((v) => v.id === "view-plan-l1");

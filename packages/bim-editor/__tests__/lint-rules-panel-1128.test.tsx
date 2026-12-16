@@ -4,6 +4,8 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { DEFAULT_SETTINGS, LINT_SETTINGS_PROJECT_ID, commandSchema, planCommit, type Changeset, type Command, type ModelState } from '@permitzip/bim-kernel'
 import { DEFAULT_LINT_CONFIG, LintEngine, type LintConfig } from '@permitzip/bim-lint'
+import { ModelSession } from '../src/editor/model-session'
+import { AWAITING_WRITE_ACCESS, MODEL_VIEW_ONLY } from '../src/editor/operator-messages'
 import { LintRulesPanel } from '../src/editor/coordination/LintRulesPanel'
 
 /**
@@ -274,6 +276,58 @@ describe('LintRulesPanel: project rule settings (#1128)', () => {
     const toggle = screen.getByTestId(`lint-rule-switch-${STALE}`)
     expect(toggle).toBeDisabled()
     expect(toggle).toHaveAttribute('title', 'Ask a model manager')
+  })
+
+  it.each([
+    { access: 'manager role', canEdit: true, manageBlocked: 'Ask the model manager' },
+    { access: 'copy write access', canEdit: false, manageBlocked: null },
+  ])('discards the pending parameter on loss of $access', ({ canEdit, manageBlocked }) => {
+    const harness: { current: Harness | null } = { current: null }
+    const start = emptyModel()
+    const view = render(<Mounted start={start} harness={harness} />)
+    fireEvent.click(screen.getByTestId(`lint-rule-edit-${DRIFT}`))
+    const input = () => screen.getByTestId(`lint-rule-param-input-${DRIFT}-numericRelativeTolerance`)
+    fireEvent.change(input(), { target: { value: '0.09' } })
+    view.rerender(<Mounted start={start} harness={harness} canEdit={canEdit} manageBlocked={manageBlocked} />)
+    expect(input()).toBeDisabled()
+    expect(input()).toHaveValue('0.0001')
+    view.rerender(<Mounted start={start} harness={harness} />)
+    expect(input()).toBeEnabled()
+    expect(input()).toHaveValue('0.0001')
+    fireEvent.focus(input())
+    fireEvent.blur(input())
+    expect(harness.current?.submitted).toEqual([])
+  })
+
+  it.each([
+    { phase: 'view-only copy', copyCanWrite: false, copyCanManage: true, reason: MODEL_VIEW_ONLY },
+    { phase: 'reconnecting', copyCanWrite: undefined, copyCanManage: null, reason: AWAITING_WRITE_ACCESS },
+  ])('clears the hosted manager draft while $phase even if general editing stays on', ({ copyCanWrite, copyCanManage, reason }) => {
+    const session = new ModelSession(
+      document.createElement('div'), { id: 'owner', name: 'Owner', kind: 'human' },
+      {} as ConstructorParameters<typeof ModelSession>[2], async () => null,
+    )
+    const harness: { current: Harness | null } = { current: null }
+    const start = emptyModel()
+    const panel = () => <Mounted start={start} harness={harness} canEdit manageBlocked={session.manageBlockedReason()} />
+    expect(session.manageBlockedReason()).toBeNull() // Hosts that report neither flag.
+    Object.assign(session, { copyCanWrite: true, copyCanManage: true })
+    const view = render(panel())
+    fireEvent.click(screen.getByTestId(`lint-rule-edit-${DRIFT}`))
+    const input = () => screen.getByTestId(`lint-rule-param-input-${DRIFT}-numericRelativeTolerance`)
+    fireEvent.focus(input())
+    fireEvent.change(input(), { target: { value: '0.09' } })
+    Object.assign(session, { copyCanWrite, copyCanManage })
+    view.rerender(panel())
+    expect(input()).toBeDisabled()
+    expect(input()).toHaveAttribute('title', reason)
+    expect(input()).toHaveValue('0.0001')
+    Object.assign(session, { copyCanWrite: true, copyCanManage: true })
+    view.rerender(panel())
+    expect(input()).toBeEnabled()
+    fireEvent.focus(input())
+    fireEvent.blur(input())
+    expect(harness.current?.submitted).toEqual([])
   })
 
   it('a manager sees no manager-only note', () => {

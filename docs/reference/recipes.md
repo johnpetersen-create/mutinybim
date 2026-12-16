@@ -372,6 +372,18 @@ Views placed on a sheet and arranged to fit its drawing area.
 
 Uses: `documents.place`, `documents.packSheet`
 
+## Transformer secondary grounding on a live one-line
+
+Task: transformer bond
+
+Set the secondary bond location and optional grounding electrode conductor (GEC) callout on a transformer. The live diagram reads the same equipment values as Properties.
+
+1. On Showcase, select T-1 or replace t-1 with a transformer ID. Confirm the secondary system and intended bonding point.
+2. Automatic asks you to verify the bond location for a named four-wire wye or an entered GEC. At transformer draws the branch. At first disconnect prints the location. Hide omits generated annotations. Check custom labels for conflicting grounding notes.
+3. Enter a verified size and material separately in electrical.grounding_electrode_conductor. The symbol does not size a conductor or establish a physical connection.
+
+Uses: `ctx.edit`, `documents.renderView`
+
 ## One-line diagram
 
 Task: one-line

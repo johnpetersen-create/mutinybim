@@ -646,6 +646,7 @@ Contract version: **1.14.0**
 - `partModelSchema2`
 - `partModelSchemaVersion`
 - `type PartProfile`
+- `partRecognitionCondition`
 - `PARTS_CLASS_SOLIDS_FEATURE`
 - `PARTS_LINE_HOST_FEATURE`
 - `PARTS_PACK_VALUES_FEATURE`

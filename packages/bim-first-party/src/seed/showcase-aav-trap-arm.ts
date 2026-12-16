@@ -18,12 +18,20 @@ export const AAV_RISER = "p001-aav-vent";
 export const AAV_STACK = "p001-aav-stack";
 export const AAV_STACK_VENT = "p001-aav-stack-vent";
 export const AAV_ROOF = "p001-aav-roof";
+/** A lavatory's 2" drain riser, open at its top, and the 1½" valve straight above it. */
+export const AAV_LAV_RISER = "p001-aav-lav";
+export const AAV_TOP_VALVE = "p001-aav-valve-top";
+export const AAV_TOP_VENT = "p001-aav-top-vent";
+/** The lavatory riser's open top above the floor: 2'-4 9/16". */
+const LAV_TOP = 725.424;
 export const AAV_VIEW = "view-p001-aav";
 export const AAV_VIEWPORT = "vp-p001-aav";
 export const AAV_RISER_VIEW = "view-p001-aav-riser";
 export const AAV_RISER_VIEWPORT = "vp-p001-aav-riser";
-/** The two demo systems: hide them on the building's own risers. */
-export const AAV_SYSTEMS: readonly string[] = [AAV_SANITARY_SYSTEM, AAV_VENT_SYSTEM];
+/** Keep the second valve off the trap arm's vent diagram. Both drains join the same stack. */
+export const AAV_TOP_VENT_SYSTEM = "sys-p001-aav-top-vent";
+/** The demo systems: hide them on the building's own risers. */
+export const AAV_SYSTEMS: readonly string[] = [AAV_SANITARY_SYSTEM, AAV_VENT_SYSTEM, AAV_TOP_VENT_SYSTEM];
 
 const pvc = (inches: number) => ({ shape: "pipe" as const, nominalMm: inches * IN, material: "pvc" as const });
 
@@ -59,9 +67,17 @@ const AIR_ADMITTANCE_VALVE: PartTypeDefinition = {
   source: { kind: "builtin", libraryVersion: "showcase" },
 };
 
+/** The same valve in 1½": its inlet is smaller than the 2" riser it sits on. */
+const AIR_ADMITTANCE_VALVE_15: PartTypeDefinition = {
+  ...AIR_ADMITTANCE_VALVE,
+  typeName: '1-1/2"',
+  connectors: AIR_ADMITTANCE_VALVE.connectors.map((c) => ({ ...c, diameter: 1.5 * IN })),
+};
+
 export const SHOWCASE_AAV_PART_TYPES = [
   { id: "showcase:aav-island-sink@1", definition: ISLAND_SINK },
   { id: "showcase:air-admittance-valve@1", definition: AIR_ADMITTANCE_VALVE },
+  { id: "showcase:air-admittance-valve-15@1", definition: AIR_ADMITTANCE_VALVE_15 },
 ] as const;
 
 /**
@@ -69,16 +85,18 @@ export const SHOWCASE_AAV_PART_TYPES = [
  * `route_run` on the vent system that branches off the top of the sanitary trap arm and ends on
  * the valve's vent inlet (what `routes.branch` sends). The arm drains to a 3" stack whose upright
  * top continues as a stack vent through a roof to the open air, so the drainage system the valve
- * serves has its vent to the outdoors (IPC 918.7). Synthetic, on its own two systems, far outside
+ * serves has its vent to the outdoors (IPC 918.7). The lavatory riser drains to the same stack, outside
  * the campus and hidden in every other view.
  */
 export function showcaseAavTrapArmRuns(): readonly Command[] {
   const sanitary = { id: AAV_SANITARY_SYSTEM, kind: "sanitary" as const, name: "Sanitary (AAV)" };
   const vent = { id: AAV_VENT_SYSTEM, kind: "vent" as const, name: "Vent (AAV)" };
-  const [sink, valve] = SHOWCASE_AAV_PART_TYPES;
+  const [sink, valve, valve15] = SHOWCASE_AAV_PART_TYPES;
   const stackX = X0 + Math.round(6 * FT);
   // A small flat roof over the stack, its top 10 ft 8 in. above Level 1: the stack vent ends 1 ft 4 in. above it.
   const roofHalf = 150;
+  const topVent = { id: AAV_TOP_VENT_SYSTEM, kind: "vent" as const, name: "Vent (AAV on riser top)" };
+  const lav = pt(stackX, Y + 480);
   return [
     {
       type: "create_element",
@@ -102,6 +120,11 @@ export function showcaseAavTrapArmRuns(): readonly Command[] {
     { type: "place_part", partId: AAV_VALVE, typeId: valve.id, partType: valve.definition, levelId: "L1", position: pt(X0 + Math.round(2 * FT), Y), offsetMm: Math.round(2.5 * FT), rotationDeg: 0, mark: "AAV-1" },
     // The vent riser: off the top of the sanitary trap arm, on the vent system, straight up into the valve.
     { type: "route_run", idPrefix: AAV_RISER, levelId: "L1", domain: "pipe", size: pvc(2), elevationMm: Math.round(2 * FT), system: vent, points: [], from: { kind: "run_branch", segmentId: `${AAV_TRAP_ARM}-s2`, face: "top" }, to: { kind: "part", partId: AAV_VALVE, connectorId: "vent_in" } },
+    // The 2" branch falls 10 mm over 480 mm into the stack, below the sink arm. Its far end turns up to the valve.
+    { type: "route_run", idPrefix: AAV_LAV_RISER, levelId: "L1", domain: "pipe", size: pvc(2), elevationMm: 6 * IN, slopeInPerFt: 0.25, flow: "against_points", system: sanitary, from: { kind: "run_branch", segmentId: AAV_STACK + "-s2" }, points: [pt(stackX, Y), { ...lav, elevationMm: LAV_TOP }] },
+    { type: "place_part", partId: AAV_TOP_VALVE, typeId: valve15.id, partType: valve15.definition, levelId: "L1", position: lav, offsetMm: LAV_TOP + 4 * IN, rotationDeg: 0, mark: "AAV-2" },
+    // Straight up from the riser's open top into the valve: no height, no points; a 2" x 1½" reducer at the top (what `routes.along` sends).
+    { type: "route_run", idPrefix: AAV_TOP_VENT, levelId: "L1", domain: "pipe", size: pvc(1.5), system: topVent, points: [], from: { kind: "run_end", elementId: `${AAV_LAV_RISER}-s2`, port: "end" }, to: { kind: "part", partId: AAV_TOP_VALVE, connectorId: "vent_in" } },
   ];
 }
 
@@ -112,7 +135,7 @@ export function showcaseAavTrapArmSheet(model: ModelState, otherVentSystems: rea
     .filter((el) => /^p001-aav-/.test(el.id))
     .map((el) => el.id);
   return [
-    { type: "create_group", groupId, name: "P-001 Air Admittance Valve", description: "The island sink, its trap arm and the air admittance valve joined to it, shown only on P-001.", defaultVisibility: "hide" },
+    { type: "create_group", groupId, name: "P-001 Air Admittance Valve", description: "The island sink, lavatory riser, two valves and shared vented stack, shown only on P-001.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId },
     {
       type: "create_view",
@@ -127,7 +150,7 @@ export function showcaseAavTrapArmSheet(model: ModelState, otherVentSystems: rea
       viewId: AAV_RISER_VIEW,
       name: "Air admittance valve vent riser",
       viewType: "detail",
-      props: { discipline: "plumbing", diagram: { kind: "plumbing_riser", hints: { systemKinds: ["vent"], hidden: [...otherVentSystems], pipeLabels: [] } } },
+      props: { discipline: "plumbing", diagram: { kind: "plumbing_riser", hints: { systemKinds: ["vent"], hidden: [...otherVentSystems, AAV_TOP_VENT_SYSTEM], pipeLabels: [] } } },
     },
     {
       type: "create_text_note",
@@ -138,8 +161,8 @@ export function showcaseAavTrapArmSheet(model: ModelState, otherVentSystems: rea
       paragraphs: [
         { runs: [{ text: "SHOWCASE: AIR ADMITTANCE VALVE ON A TRAP ARM (VIEWS AT RIGHT)", bold: true }] },
         { runs: [{ text: "Island sink KS-AAV has no vent port. Valve AAV-1 is joined to its 2\" sanitary trap arm: a 2\" vent riser branches off the top of the arm (routes.branch on the vent system) and ends on the valve's vent inlet. The takeoff is a vent fitting hosted on the sanitary pipe." }] },
-        { runs: [{ text: "The valve inlet is connected. Vent sizing reads 2 DFU. The aav-trap-arm example shows the valve connection only." }] },
-        { runs: [{ text: "The arm drains to a 3\" stack; its top continues as a 3\" stack vent through the roof to the open air (IPC 918.7). The valve's listing, access and location (918.1, 918.5, 918.8) are for review." }] },
+        { runs: [{ text: "AAV-1 vents 2 DFU. AAV-2 sits 4\" above a 2\" lavatory riser. One routes.along call joins the valve through a 2\" x 1-1/2\" reducer without a height or points. The aav-trap-arm example shows both connections." }] },
+        { runs: [{ text: "Both drains join a 3\" stack vented through the roof (IPC 918.7). Check valve listing, access and location (918.1, 918.5, 918.8)." }] },
       ],
     },
     { type: "place_viewport", viewportId: AAV_VIEWPORT, sheetId: "sheet-p001", viewId: AAV_VIEW, center: { x: 445, y: 525 }, scale: 25 },

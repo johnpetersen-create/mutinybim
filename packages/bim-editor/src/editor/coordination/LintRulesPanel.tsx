@@ -110,6 +110,7 @@ function RuleSettingsEditor({ entry, sessionParams, project, disabled, disabledR
   const title = disabled ? disabledReason : undefined
 
   const run = (patch: RuleSettingPatch | null, undoLabel: string): boolean => {
+    if (disabled) return false
     const refusal = save(patch, undoLabel)
     setProblem(refusal)
     return refusal === null
@@ -563,7 +564,9 @@ export function LintRulesPanel({
                 ) : null}
                 {open ? (
                   <div id={`lint-rule-settings-${entry.id}`}>
+                    {/* Discard a pending draft on a role change. Disabling a focused input can fire its save-on-blur. */}
                     <RuleSettingsEditor
+                      key={canSetProject ? 'manage' : 'read'}
                       entry={projectEntry ?? entry}
                       sessionParams={sessionParams}
                       project={projectSettings[entry.id]}

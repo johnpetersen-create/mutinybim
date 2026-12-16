@@ -1,6 +1,6 @@
 import { BASELINE_PARAMETER_SETS } from "@permitzip/bim-library";
 import { paramUnitBinding, type ParamDef, type ParameterIfc, type Registry } from "@permitzip/bim-kernel";
-import { LEGACY_PARAM_UNITS, PARAM_UNIT_BINDINGS } from "@permitzip/bim-units";
+import { parameterUnit, LEGACY_PARAM_UNITS, PARAM_UNIT_BINDINGS } from "@permitzip/bim-units";
 import { $, int, list, real, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
 import { measureOf, type UnitSet } from "./units";
 
@@ -96,7 +96,7 @@ export function baselinePartParameter(set: string, property: string): HomedPartP
 
 /** Whether a parameter definition is the one a baseline home gives back: its name, label, kind and the unit it stores. */
 export function isHomedPartParameter(homed: HomedPartParameter | null, p: Pick<ParamDef, "name" | "label" | "kind" | "unit">): boolean {
-  return homed !== null && homed.name === p.name && homed.label === p.label && homed.kind === p.kind && paramUnitBinding(homed.unit)?.unit === paramUnitBinding(p.unit)?.unit;
+  return homed !== null && homed.name === p.name && homed.label === p.label && homed.kind === p.kind && paramUnitBinding(parameterUnit(homed))?.unit === paramUnitBinding(parameterUnit(p))?.unit;
 }
 
 /** One value on its way to a property or quantity set. */

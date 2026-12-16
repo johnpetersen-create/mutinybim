@@ -1,10 +1,12 @@
 import { elementsOfKind, pushTo, linksFedFrom, organizationOf, phaseCreatedOf, type ServiceLink, formatFieldTemplate, resolveField, type OneLineTextLine, type BimElement, type ElementId, type PartInstance, type PartTypeElement, DEFAULT_DIAGRAM_LABELS, type DiagramHints, type DiagramLabelKind, type DiagramEdge, type DiagramGraph, type DiagramNode, type DiagramWarning } from "@permitzip/bim-kernel";
+import { electricalLinkDesign } from "../catalog/feeder-types";
 import { fedFromTextMismatch } from "../connections/fed-from";
 import { estimatedFeederLengthFt, faultCurrentAt, type FeederLengthMode } from "../calc/fault-current";
 import type { OneLineEquipmentKind as OneLineKind, OneLineProtectiveDevice as OneLineDevice } from "./one-line-layout";
 import { distributionOf, electricalConnectorOf, electricalName, type DistributionInfo } from "../connections/systems";
-import { voltageSystemText } from "../fields/electrical-resolver";
-import { feederTypeInfoOf } from "./feeder-types";
+import { feederEdgeLabels, voltageSystemText } from "../fields/electrical-resolver";
+import { equipmentRole } from "../connections/equipment-role";
+import { secondaryBond } from "./transformer";
 
 /**
  * The electrical distribution graph, read from served-from links: every piece
@@ -15,22 +17,6 @@ import { feederTypeInfoOf } from "./feeder-types";
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
-
-const KIND_WORDS: ReadonlyArray<readonly [RegExp, OneLineKind]> = [
-  [/utility/i, "utility"],
-  [/\bct\b|current transformer|ct cabinet/i, "ct_cabinet"],
-  [/meter[\s_-]*(stack|center|bank)|multi-?meter/i, "switchboard"],
-  [/meter/i, "meter"],
-  [/transfer switch|\bats\b/i, "ats"],
-  [/generator|genset/i, "generator"],
-  [/fire pump controller|jockey pump controller|controller/i, "equipment"],
-  [/fused/i, "fused_disconnect"],
-  [/disconnect|safety switch/i, "disconnect"],
-  [/variable frequency|\bvfd\b/i, "vfd"],
-  [/\bups\b|uninterruptible/i, "ups"],
-  [/motor control|\bmcc\b/i, "mcc"],
-  [/tap box|tap can|wireway|gutter|splice/i, "switchboard"],
-];
 
 const BUS: ReadonlySet<OneLineKind> = new Set(["switchboard", "panelboard", "mcc"]);
 /** Equipment that may start a service (no warning when nothing feeds it). */
@@ -52,10 +38,8 @@ export function oneLineKindOf(elements: Elements, part: PartInstance, info: Dist
     if (hit) return hit;
   }
   const type = typeOf(elements, part);
-  const words = type ? `${type.definition.familyName} ${type.definition.typeName}` : "";
-  const byWords = KIND_WORDS.find(([re]) => re.test(words))?.[1];
-  if (byWords) return byWords;
-  if (info?.kind === "transformer") return "transformer";
+  const role = type && equipmentRole(part, type, info);
+  if (role) return role;
   if (info?.kind === "switchboard") return "switchboard";
   if (info?.kind === "panelboard") return "panelboard";
   return type?.definition.category === "mechanical_equipment" ? "motor" : "equipment";
@@ -124,16 +108,15 @@ function feedEdge(
   lengthMode: FeederLengthMode = "explicit",
   showFeederLoads = false,
 ): DiagramEdge {
-  const rating = link.electrical?.ratingA;
+  const design = electricalLinkDesign(link);
+  const rating = design?.ratingA;
   // A disconnect or fused disconnect already IS its own disconnecting / overcurrent device;
   // never draw a redundant second breaker arc on its outgoing feeder.
   const parentIsDisconnect = parentKind === "disconnect" || parentKind === "fused_disconnect";
   const device: OneLineDevice = parentIsDisconnect ? "none" : rating !== undefined ? "breaker" : BUS.has(parentKind) && parentKind !== "switchboard" ? "breaker" : "none";
-  const breaker = parentIsDisconnect ? "" : resolveField(elements, fedId, "supply.breaker").text;
-  const conductors = resolveField(elements, fedId, "supply.conductors").text;
-  const mark = link.electrical?.feederType;
-  const catalog = mark ? feederTypeInfoOf(elements, mark) : null;
-  const explicitLen = link.electrical?.lengthFt;
+  const { breaker, conductors } = feederEdgeLabels(elements, link, fedId);
+  const mark = design?.feederType;
+  const explicitLen = design?.lengthFt;
   const derivedLen = explicitLen === undefined && lengthMode !== "explicit" ? estimatedFeederLengthFt(elements, link.source.elementId, fedId, lengthMode) : null;
   const lengthFt = explicitLen ?? (derivedLen !== null ? Math.round(derivedLen * 10) / 10 : undefined);
   let load: string | undefined;
@@ -155,8 +138,8 @@ function feedEdge(
   return {
     linkId: link.id,
     device,
-    ...(breaker ? { deviceLabel: breaker } : {}),
-    ...(!schematic && (conductors || catalog?.conductors) ? { conductors: conductors || (catalog?.conductors ?? "") } : {}),
+    ...(!parentIsDisconnect && breaker ? { deviceLabel: breaker } : {}),
+    ...(!schematic && conductors ? { conductors } : {}),
     ...(!schematic && lengthFt !== undefined ? { lengthFt } : {}),
     ...(mark ? { typeMark: mark } : {}),
     ...(load ? { load } : {}),
@@ -285,13 +268,14 @@ export function electricalDiagramGraph(elements: Elements, hints: ElectricalDiag
     const out: DiagramNode[] = [];
     for (const link of linksFedFrom(elements, c.part.id)) {
       if (link.role !== "branch" && !isDisconnect) continue;
+      const rating = electricalLinkDesign(link)?.ratingA;
       for (const m of link.members) {
         const member = elements[m.elementId];
         if (member?.kind !== "part" || candidates.has(member.id) || hidden.has(member.id) || excludeEquipment.has(member.id) || visited.has(member.id) || !drawnLoad(elements, member, m.connector)) continue;
         const pinnedIn = includeEquipment.has(member.id);
         if (!pinnedIn) {
           if (!hints.showLoads) continue;
-          if (minLoadRatingA > 0 && (link.electrical?.ratingA ?? 0) < minLoadRatingA) continue;
+          if (minLoadRatingA > 0 && (rating ?? 0) < minLoadRatingA) continue;
         }
         const memberName = electricalName(elements, member);
         const phaseCheck = partPhaseMatches(member, memberName);
@@ -301,7 +285,6 @@ export function electricalDiagramGraph(elements: Elements, hints: ElectricalDiag
         reads.add(member.id);
         const type = typeOf(elements, member);
         const where = plannedOf(member);
-        const rating = link.electrical?.ratingA;
         const poles = link.source.positions.length;
         const circuit = poles > 0 ? `${c.name}-${[...link.source.positions].sort((a, b) => a - b).join(",")}` : "";
         const loadPhaseStyle = phaseCheck.demo
@@ -352,10 +335,11 @@ export function electricalDiagramGraph(elements: Elements, hints: ElectricalDiag
       : phaseInfo.existing
         ? ({ tone: "halftone" } as const)
         : {};
-    const lines = [...withDisconnectRating(elements, c.part.id, c.kind, textLines(elements, c.part.id, labels(labelKind)), hints.labels?.equipment !== undefined), ...(afc ? [{ text: afc }] : []), ...(isDemo ? [{ text: "(TO BE DEMOLISHED)" }] : []), ...where.extra];
+    const bond = c.kind === "transformer" ? secondaryBond(c.part, typeOf(elements, c.part), c.info) : null;
+    const lines = [...withDisconnectRating(elements, c.part.id, c.kind, textLines(elements, c.part.id, labels(labelKind)), hints.labels?.equipment !== undefined), ...(bond?.label ? [{ text: bond.label }] : []), ...(afc ? [{ text: afc }] : []), ...(isDemo ? [{ text: "(TO BE DEMOLISHED)" }] : []), ...where.extra];
     // Bus against the breaker that feeds it (V3: change one, forget the other).
     if (c.supply && parent && c.info && c.info.kind !== "transformer" && c.info.busA !== null) {
-      const rating = c.supply.electrical?.ratingA;
+      const rating = electricalLinkDesign(c.supply)?.ratingA;
       if (rating !== undefined && rating < c.info.busA) {
         warnings.push({ kind: "bus_above_feeding_breaker", elementId: c.part.id, short: `${c.info.busA}A BUS FED BY ${rating}A BREAKER`, message: `${c.name}'s ${c.info.busA} A bus is fed by a ${rating} A breaker in ${parent.name}; most of the time the breaker matches the bus. Raise the breaker, or keep it and note why.` });
       } else if (rating !== undefined && rating > c.info.busA) {
@@ -419,6 +403,7 @@ export function electricalDiagramGraph(elements: Elements, hints: ElectricalDiag
             ? "switchboard"
             : c.kind,
       labelKind,
+      ...(bond?.ground ? { ground: true } : {}),
       name: c.name,
       lines,
       levelId: where.levelId,

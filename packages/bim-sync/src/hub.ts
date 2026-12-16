@@ -107,10 +107,18 @@ export interface ConnectionPrincipal {
   readonly canManage?: boolean;
   /** Only a host that verified this person's account may establish private-note origin. */
   readonly verifiedNoteAccountId?: string;
-  /** Tell the editor its effective write permission for this copy. */
+  /** Tell the editor its effective permissions for this copy. Defaults to on for role-aware hosts. */
   readonly reportWriteAccess?: boolean;
   /** Round 11 (W11): what the person holds on the copy this hub serves and every copy above it. Absent: a host that decides per model only. */
   readonly lineage?: PrincipalLineage;
+}
+
+/** Send the same copy permissions on first open and on a manager-only role change. */
+function visibleAccess(principal: ConnectionPrincipal | undefined, peer: Protocol | undefined) {
+  if (!principal || !peerHas(peer, PROTOCOL_FEATURES.modelWriteAccess)) return undefined;
+  const report = principal.reportWriteAccess ?? principal.canManage !== undefined;
+  if (!report) return undefined;
+  return { canWrite: principal.canWrite, ...(principal.canManage !== undefined ? { canManage: principal.canManage } : {}) };
 }
 
 /**
@@ -333,8 +341,9 @@ export class SyncHub {
     if (!conn) return;
     const before = this.principals.get(connectionId);
     this.principals.set(connectionId, principal);
-    if (principal.reportWriteAccess && (before?.canWrite !== principal.canWrite || before?.canManage !== principal.canManage) && peerHas(this.peers.get(connectionId), PROTOCOL_FEATURES.modelWriteAccess)) {
-      this.sendTo(conn, { type: "model_access", canWrite: principal.canWrite, ...(principal.canManage !== undefined ? { canManage: principal.canManage } : {}) });
+    const access = visibleAccess(principal, this.peers.get(connectionId));
+    if (access && (before?.canWrite !== principal.canWrite || before?.canManage !== principal.canManage)) {
+      this.sendTo(conn, { type: "model_access", ...access });
     }
   }
 
@@ -777,7 +786,7 @@ export class SyncHub {
       ? { ...this.protocol, features: [...this.protocol.features, PROTOCOL_FEATURES.savedSnapshotReceipts] } : this.protocol;
     const data = JSON.stringify({ type: "welcome", model, ...(interest ? { interest } : {}), durableRevision, protocol,
       ...(principal?.canonicalActor ? { actor: principal.canonicalActor } : {}),
-      ...(principal?.reportWriteAccess && peerHas(this.peers.get(conn.id), PROTOCOL_FEATURES.modelWriteAccess) ? { canWrite: principal.canWrite, ...(principal.canManage !== undefined ? { canManage: principal.canManage } : {}) } : {}),
+      ...visibleAccess(principal, this.peers.get(conn.id)),
       ...(branch ? { branch } : {}) } satisfies ServerMessage);
     const sent = performance.now();
     this.metrics.bytesOut += data.length;

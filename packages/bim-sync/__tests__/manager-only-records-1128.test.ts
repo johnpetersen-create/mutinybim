@@ -46,12 +46,13 @@ async function page(env: Awaited<ReturnType<typeof setup>>, actor: Actor, userId
   const decided = await authorizeConnection(env.authorizer, { actor, verifiedUserId: userId, modelId: MODEL, token: "t" });
   if (!decided.ok) throw new Error(decided.reason);
   const outcomes: CommitOutcome[] = [];
+  const access: Array<[boolean | undefined, boolean | undefined]> = [];
   const raw: Array<{ type: string; idempotencyKey?: string; outcome?: CommitOutcome }> = [];
   const conn = { id: name, send: (data: string) => { raw.push(JSON.parse(data) as (typeof raw)[number]); client.receive(data); } };
   const client: SyncClient = new SyncClient(
     { send: (data) => void env.hub.handle(conn, data), close: () => env.hub.leave(conn) },
     actor,
-    { onOutcome: (_r, o) => outcomes.push(o) },
+    { onOutcome: (_r, o) => outcomes.push(o), onWriteAccess: (write, manage) => access.push([write, manage]) },
     60_000,
     { clientSessionId: `${name}-session`, meter: null, modelId: MODEL },
   );
@@ -64,7 +65,7 @@ async function page(env: Awaited<ReturnType<typeof setup>>, actor: Actor, userId
     await settle();
     return raw.find((m) => m.type === "outcome" && m.idempotencyKey === idempotencyKey)?.outcome;
   };
-  return { client, outcomes, principal: decided.principal, sendRaw };
+  return { client, outcomes, access, principal: decided.principal, sendRaw };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
@@ -158,6 +159,7 @@ describe("check rule settings are a model manager's to change (#1128)", () => {
     const local = { ...env, authorizer };
     const lead = await page(local, human(MANAGER, "Lead"), MANAGER, "lead");
     await settle();
+    expect(lead.access).toEqual([[true, true]]);
     lead.client.submit(SAVE);
     await settle();
     const saved = lead.outcomes[0];
@@ -167,6 +169,7 @@ describe("check rule settings are a model manager's to change (#1128)", () => {
     const lowered = await authorizeConnection(authorizer, { actor: human(MANAGER, "Lead"), verifiedUserId: MANAGER, modelId: MODEL, token: "t" });
     if (!lowered.ok) throw new Error(lowered.reason);
     env.hub.setPrincipal("lead", lowered.principal);
+    expect(lead.access.at(-1)).toEqual([true, false]);
     expect(refusal(await lead.sendRaw({ type: "undo", revision: saved.revision }, saved.revision))).toMatch(/^Only a model manager/);
     expect((await env.sequencer.head()).elements[LINT_SETTINGS_PROJECT_ID]).toBeDefined();
 
@@ -174,6 +177,7 @@ describe("check rule settings are a model manager's to change (#1128)", () => {
     const restored = await authorizeConnection(authorizer, { actor: human(MANAGER, "Lead"), verifiedUserId: MANAGER, modelId: MODEL, token: "t" });
     if (!restored.ok) throw new Error(restored.reason);
     env.hub.setPrincipal("lead", restored.principal);
+    expect(lead.access).toEqual([[true, true], [true, false], [true, true]]);
     expect((await lead.sendRaw({ type: "undo", revision: saved.revision }, saved.revision))?.status).toBe("committed");
     expect((await env.sequencer.head()).elements[LINT_SETTINGS_PROJECT_ID]).toBeUndefined();
   });

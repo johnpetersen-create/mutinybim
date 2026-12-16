@@ -75,6 +75,8 @@ export interface DiagramNode {
   readonly dashed?: boolean;
   /** Bus equipment with a main breaker (drawn ahead of its bus). */
   readonly mainBreaker?: boolean;
+  /** Draw the node's ground accessory at its designated terminal. */
+  readonly ground?: boolean;
   /** Piping: its place on the line, and where it is in the model (project mm, z above the project's zero). */
   readonly role?: DiagramPipeRole;
   readonly at?: { readonly x: number; readonly y: number; readonly z: number };
