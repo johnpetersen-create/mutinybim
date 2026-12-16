@@ -3366,7 +3366,7 @@ registerRevisionCarry("drawing.sheet-base-scene", (from, to, changedIds) => {
 export function sheetMarkupPrimitives(
   model: ModelState,
   sheetId: string,
-  opts: { readonly includeResolved?: boolean } = {},
+  opts: { readonly includeResolved?: boolean; readonly base?: SheetScene } = {},
 ): Primitive[] {
   const out: Primitive[] = [];
   const items = documentIndex(model).markupsBySheet.get(sheetId) ?? [];
@@ -3375,7 +3375,7 @@ export function sheetMarkupPrimitives(
   // One label layout for the whole sheet, so every writer of this scene prints the same note in the same place.
   const labelByItem = new Map<string, MarkupLabel>();
   if (sheet?.kind === "sheet") {
-    for (const label of layoutMarkupLabels(items, sheetPaper(sheet), { includeResolved: opts.includeResolved })) {
+    for (const label of layoutMarkupLabels(items, sheetPaper(sheet), opts)) {
       const anchor = label.markupIds?.[0];
       if (anchor) labelByItem.set(anchor, label);
     }
@@ -3611,7 +3611,7 @@ export function buildSheetSceneFor(model: ModelState, sheetId: string, opts: She
   if (!opts.includeMarkups) {
     return base.revision === model.revision ? base : { ...base, revision: model.revision };
   }
-  const markupPrims = sheetMarkupPrimitives(model, sheetId, { includeResolved: opts.includeResolvedMarkups });
+  const markupPrims = sheetMarkupPrimitives(model, sheetId, { includeResolved: opts.includeResolvedMarkups, base });
   if (markupPrims.length === 0) {
     return base.revision === model.revision ? base : { ...base, revision: model.revision };
   }

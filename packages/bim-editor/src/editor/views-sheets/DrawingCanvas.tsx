@@ -2695,6 +2695,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
             )}
             {target.kind === 'sheet' && (
               <SheetMarkupLayer
+                base={drawn.scene}
                 paper={paper}
                 markups={sheetMarkups}
                 showMarkups={markupBrush.showMarkups}

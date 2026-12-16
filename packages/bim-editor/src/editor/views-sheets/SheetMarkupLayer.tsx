@@ -10,6 +10,7 @@ import {
   markupToPrimitives,
   smoothStrokeSvgPath,
   type DrawingItem,
+  type SheetScene,
   type Vec2,
 } from '@permitzip/bim-kernel'
 import { appliedRevision } from './redline-review'
@@ -108,6 +109,7 @@ const SavedMarkupStroke = memo(function SavedMarkupStroke({ item, includeResolve
 })
 
 interface LayerProps {
+  readonly base?: SheetScene | null
   readonly paper: Vec2
   readonly markups: readonly DrawingItem[]
   readonly showMarkups: boolean
@@ -123,7 +125,7 @@ interface LayerProps {
  * 2. Saved strokes stay sharp vector curves at every zoom level.
  * 3. Live freehand strokes draw imperatively into chunked SVG `<path>` elements inside `rAF` with O(1) cost per move.
  */
-export const SheetMarkupLayer = memo(function SheetMarkupLayer({ paper, markups, showMarkups, showResolved, revision, liveRef }: LayerProps) {
+export const SheetMarkupLayer = memo(function SheetMarkupLayer({ base, paper, markups, showMarkups, showResolved, revision, liveRef }: LayerProps) {
   const savedGroupRef = useRef<SVGGElement | null>(null)
   const liveGroupRef = useRef<SVGGElement | null>(null)
   const builderRef = useRef<LiveStrokePathBuilder | null>(null)
@@ -136,8 +138,8 @@ export const SheetMarkupLayer = memo(function SheetMarkupLayer({ paper, markups,
 
   // Laid out once per markup change, never per pointer sample: live ink goes through `liveRef` and does not re-render this layer.
   const labels = useMemo(
-    () => (showMarkups ? layoutMarkupLabels(markups, paper, { includeResolved: showResolved }) : []),
-    [markups, paper, showMarkups, showResolved],
+    () => (showMarkups ? layoutMarkupLabels(markups, paper, { includeResolved: showResolved, base: base ?? undefined }) : []),
+    [markups, paper, showMarkups, showResolved, base],
   )
   const groupsByStroke = useMemo(() => {
     const groups = new Map<string, readonly string[]>()

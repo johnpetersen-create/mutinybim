@@ -48,7 +48,7 @@ function runInWorkingScope<T>(w: Working, fn: () => T): T {
   return withPackSet(w.packs, run);
 }
 
-/** Keep the framing rule inside the kit. Only the final numeric crop goes to the render host. */
+/** Keep the framing rule inside the kit. Pass only data to the render host, never the crop callback. */
 export function queueWorkingRender(
   ctx: ScriptContext,
   request: ScriptRenderRequest,

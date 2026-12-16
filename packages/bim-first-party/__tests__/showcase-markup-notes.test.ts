@@ -154,6 +154,7 @@ describe("showcase review markup notes", () => {
 
     it("prints every stroke's note in the sheet scene, once per hand-drawn mark", () => {
       expect(labels).toHaveLength(marks);
+      expect(labels.filter(label => label.coversText)).toEqual([]);
       const printed = labels.map((l) => l.lines.join(" "));
       for (const item of items) expect(printed).toContain(oneLine(item.markup!.note!));
       // Every stroke is spoken for by exactly one label.

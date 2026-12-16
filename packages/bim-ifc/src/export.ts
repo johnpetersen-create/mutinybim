@@ -601,6 +601,7 @@ export function placeAmongStretches(elementIds: readonly string[], edges: readon
 }
 
 interface Product {
+  readonly body?: StepRef | null;
   readonly ref: StepRef;
   readonly guid: string;
   /** Its own placement, for ports and children. Null when planned. */
@@ -1077,7 +1078,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     }
     if (cls.note && cls.entity === PROXY) warn(`${el.id}: written as ${PROXY} (${cls.note})`);
     else if (cls.note) warn(`${el.id}: ${cls.note}`);
-    const p = { ref, guid, placement, missingClass };
+    const p = { ref, guid, placement, body, missingClass };
     products.set(el.id, p);
     return p;
   };
@@ -1596,6 +1597,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const relationRef = (entity: string, a: { readonly guid: string }, b: { readonly guid: string }): StepValue => str(guids.rel(entity, [a.guid, b.guid]));
   const writeRelations = (el: BimElement): void => {
     const owner = products.get(el.id);
+    let bodyPart: StepRef | undefined;
     for (const row of ifcRelationRowsFor(el.kind)) {
       let out: ReturnType<typeof row.relations>;
       try {
@@ -1622,6 +1624,12 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const body = voidBox ? geo.box(voidBox.min, voidBox.max) : null;
         if (isVoid && !body) warn(`${el.id}: the model has no size for the hole it cuts, so its host is not cut there in the file. Check its width, its height and the thickness of what it is in, then export again`);
         const ref = g.add(o.entity.toUpperCase(), [str(guid), $, opt(o.name), $, $, placement ?? $, body ?? $, $, ...tail]);
+        if (o.useOwnerBody && owner?.body) {
+          const aggregates = out.relations.some((r) => r.entity === "IfcRelAggregates" && r.relating === el.id &&
+            r.related.some((end) => typeof end === "string" ? end === o.key && !products.has(end) : end.synthetic === o.key));
+          if (!aggregates || !placement || o.placement || isVoid || bodyPart) throw new Error("A single aggregated part at its owner's origin can carry its body");
+          bodyPart = ref;
+        }
         synthetic.set(o.key, { ref, guid });
         tally(o.entity);
       }
@@ -1642,6 +1650,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         tally(r.entity);
       }
     }
+    // Move only after the entire relationship pass succeeded. A rejected row leaves the original body intact.
+    if (bodyPart && owner) g.moveReference(owner.ref, bodyPart, 6);
   };
   for (const el of elements) {
     if (leftOut.has(el.id) || ifcRelationRowsFor(el.kind).length === 0) continue;

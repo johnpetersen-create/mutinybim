@@ -2,7 +2,7 @@
 
 # Check rules
 
-The default rule set: every check (lint) rule MutinyBIM and the first-party add-ons run, as shipped: 138 rules in 10 packs, 2 with parameters. Read from the rules themselves, so a new rule or a changed default appears here in the same commit.
+The default rule set: every check (lint) rule MutinyBIM and the first-party add-ons run, as shipped: 139 rules in 10 packs, 2 with parameters. Read from the rules themselves, so a new rule or a changed default appears here in the same commit.
 
 ## Rulesets
 
@@ -122,7 +122,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## electrical
 
-13 rules, from an add-on.
+14 rules, from an add-on.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -134,6 +134,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 | `equipment-missing-disconnect` | warning | 1 | `default`, `issue` | none | Remote HVAC / motor equipment fed without a local disconnect within sight (NEC 440.14 / 430.102) |
 | `conduit-bend-radius` | error | 1 | `default`, `issue` | none | Conduit or SE cable bend radius below minimum or unverifiable |
 | `conduit-size-unlisted` | warning | 1 | `default`, `issue` | none | Conduit or SE cable segment uses an unlisted trade size |
+| `conduit-fill` | warning | 1 | `default`, `issue` | none | Assigned conduit exceeds its fill limit or cannot be verified |
 | `load-voltage-mismatch` | warning | 1 | `default`, `issue` | none | A power load whose panel can't serve its voltage or poles |
 | `feeder-raceway` | warning | 1 | `default`, `issue` | [`minimumTradeSizeIn`](#feeder-raceway) | Feeder raceway missing, inconsistent with the schedule or unverified |
 | `photometrics-normal-illuminance` | warning | 1 | `default`, `issue` | none | Space normal illuminance or LPD fails IES / ASHRAE 90.1 target |

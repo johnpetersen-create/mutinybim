@@ -603,6 +603,11 @@ Round 13 wave 0. Every point is trade-neutral: the kernel names no building kind
   (`x`, `y`, `z`, in the owner's local frame) and optional `rotationDeg`
   (counter-clockwise about its z axis). Absent: the owner's origin and axes.
   This positions metadata parts without duplicating the owner's body.
+  Set `useOwnerBody: true` on one part related by `IfcRelAggregates` to carry
+  the owner's existing shape once. Omit `placement` so the part uses its owner's
+  origin and axes. The owner stays in its storey. The part receives the shape
+  only after the relationships are written successfully. A row without this
+  flag keeps the shape on the owner.
   `IfcRelationEndpoint` accepts a string or `{ synthetic: key }` for both
   `relating` and `related`. A tagged endpoint resolves only in the synthetic
   object map, so a real record with the same id cannot capture the reference.

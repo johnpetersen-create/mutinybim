@@ -30,7 +30,7 @@ export const ROOF_IFC_RELATIONS: IfcRelationRow = {
   kinds: [ROOF_KIND],
   relations(el) {
     const key = `roof-slab:${el.id}`;
-    return { objects: [{ key, entity: "IfcSlab", predefinedType: "ROOF" }], relations: [{ entity: "IfcRelAggregates", relating: el.id, related: [key] }] };
+    return { objects: [{ key, entity: "IfcSlab", predefinedType: "ROOF", useOwnerBody: true }], relations: [{ entity: "IfcRelAggregates", relating: el.id, related: [{ synthetic: key }] }] };
   },
 };
 

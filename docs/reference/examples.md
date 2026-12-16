@@ -1880,7 +1880,9 @@ export default defineScript({
     const moved = "Move this diffuser clear of the light fixture.";
     markups.add(ctx, sheet, { id: "note-x-1", points: [{ x: 120, y: 120 }, { x: 140, y: 140 }], note: moved });
     markups.add(ctx, sheet, { id: "note-x-2", points: [{ x: 140, y: 120 }, { x: 120, y: 140 }], note: moved });
-    // A callout: its words sit on the shelf end of the leader.
+    // The shelf would cover the drawing note. The label moves and keeps its tip.
+    ctx.edit({ type: "create_text_note", ownerId: sheet, itemId: "grille-note", at: { x: 306, y: 175 },
+      width: 100, paragraphs: [{ runs: [{ text: "Grille G-01" }] }] });
     markups.callout(ctx, sheet, { id: "note-callout", at: { x: 260, y: 200 }, text: "Tag this grille so it can be scheduled." });
     // A circle and an arrow drawn with no words yet.
     markups.add(ctx, sheet, { id: "note-bare-circle", points: [{ x: 170, y: 126 }, { x: 180, y: 120 }, { x: 190, y: 126 }, { x: 190, y: 136 }, { x: 180, y: 142 }, { x: 170, y: 136 }], smartShape: "circle" });

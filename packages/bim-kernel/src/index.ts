@@ -56,6 +56,7 @@ export * from "./layout/sheet-layout";
 export * from "./layout/one-line";
 export * from "./drawing/views";
 export * from "./drawing/sheet-proof";
+export { STANDARD_SHEET_CAP_RATIO, usesCourier } from "./drawing/printed-text";
 export * from "./drawing/title-block-definition";
 export * from "./drawing/title-block";
 export * from "./project-parameters";

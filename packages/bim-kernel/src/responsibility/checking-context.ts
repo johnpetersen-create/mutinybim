@@ -173,7 +173,7 @@ function determinations(elements: Elements): DeterminationElement[] {
 }
 
 function inputText(d: DeterminationElement, key: string): string | undefined {
-  const v = d.determination.inputs.find((i) => i.key === key)?.value;
+  const v = d.determination.inputs?.find((i) => i.key === key)?.value;
   return typeof v === "string" && v.trim() ? v.trim() : undefined;
 }
 
@@ -197,11 +197,40 @@ export function codeOfRecordOf(d: DeterminationElement): CodeOfRecord | null {
   return { discipline, instrument, edition, ...(adoptedAs ? { adoptedAs } : {}), ...(amendment ? { amendment } : {}), ...(j ? { jurisdiction: j } : {}) };
 }
 
+function recordedCodeDecisions(elements: Elements, discipline?: CodeOfRecordDiscipline): readonly DeterminationElement[] {
+  const prefix = `${CODE_OF_RECORD_KEY}.`;
+  return determinations(elements).filter((d) => {
+    const { subject, key } = d.determination;
+    return inForce(d) && subject.kind === "model" && (discipline === undefined ? key.startsWith(prefix) : key === prefix + discipline);
+  });
+}
+
+/**
+ * Evidence for checks requiring one unambiguous, recorded model decision.
+ * Keep legacy label-only decisions separate from incomplete structured ones.
+ * A pack decides which instruments, editions and amendments it supports.
+ */
+export function readRecordedCode(elements: Elements, discipline: CodeOfRecordDiscipline) {
+  const decisions = recordedCodeDecisions(elements, discipline);
+  const decision = decisions[0];
+  if (!decision || decisions.length !== 1) return null;
+  const { value, edition, inputs } = decision.determination;
+  if (typeof value !== "string" || (edition !== undefined && typeof edition !== "string")) return null;
+  const fields = new Set<string>();
+  for (const { key, value: text } of inputs ?? []) {
+    if (!["instrument", "edition", "adopted_as", "amendment"].includes(key)) continue;
+    if (fields.has(key) || typeof text !== "string" || !text.trim()) return null;
+    fields.add(key);
+  }
+  const code = codeOfRecordOf(decision);
+  if (!code && fields.size) return null;
+  return { label: value.trim(), edition: edition?.trim(), code };
+}
+
 /** The project's codes of record (one per discipline, the determinations in force), from the kind index. */
 export function codesOfRecord(elements: Elements): CodeOfRecord[] {
   const out = new Map<string, CodeOfRecord>();
-  for (const d of determinations(elements)) {
-    if (!inForce(d)) continue;
+  for (const d of recordedCodeDecisions(elements)) {
     const c = codeOfRecordOf(d);
     if (c) out.set(c.discipline, c);
   }

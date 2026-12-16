@@ -74,6 +74,40 @@ function typeCheck(files: ReadonlyMap<string, string>): Map<string, string[]> {
 }
 
 describe("kit reference declarations and examples", () => {
+  it("narrows declared kinds without expanding the slice or rejecting dynamic kinds", () => {
+    const slice = kit.sliceModel(head(), { levels: true, kinds: ["service_catalog", "service_link", "vendor.device"] });
+    const reader = kit.sliceReader(slice, () => kit.sliceAsModel(slice));
+    expect(reader.ofKind("level").map(level => level.elevationMm)).toEqual([0, 4000]);
+    expect(reader.ofKind("service_catalog").map(row => row.entry)).toEqual([]);
+    expect(reader.ofKind("service_link").map(link => link.role)).toEqual([]);
+    const dynamic = (kind: string): BimElement[] => reader.ofKind(kind);
+    expect(dynamic("vendor.device")).toEqual([]);
+    expect(() => dynamic("wall")).toThrow(kit.ScriptReadError);
+  });
+
+  it("preserves the requested literal kind in standalone declarations and keeps untyped fields unknown", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/of-kind.ts", `
+        import type { SliceReader, BimElement } from "@permitzip/bim-script";
+        declare const model: SliceReader;
+        declare const dynamic: string;
+        const records: BimElement[] = model.ofKind(dynamic);
+        const catalog: "service_catalog" = model.ofKind("service_catalog")[0].kind;
+        const link: "service_link" = model.ofKind("service_link")[0].kind;
+        const device: "vendor.device" = model.ofKind("vendor.device")[0].kind;
+        const elevation: number = model.ofKind("level")[0].elevationMm;
+        // @ts-expect-error a dynamic argument cannot promise any particular kind
+        const fixed: "level" = model.ofKind(dynamic)[0].kind;
+        // @ts-expect-error a literal kind does not establish an add-on field's type
+        const units: string = model.ofKind("vendor.device")[0].units;
+        // @ts-expect-error different literal kinds are distinct
+        const wrong: "service_link" = model.ofKind("service_catalog")[0].kind;
+      `],
+    ]);
+    expect(Object.fromEntries(typeCheck(files))).toEqual({});
+  }, 120_000);
+
   it("every example passes lintScript", () => {
     const failing = [...KIT_ENTRIES, ...KIT_RECIPES]
       .map((e) => ({ name: e.name, findings: lintScript(e.example) }))

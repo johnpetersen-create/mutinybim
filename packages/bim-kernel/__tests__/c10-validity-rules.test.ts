@@ -18,6 +18,7 @@ import {
   planCommit,
   readReliance,
   recordValidity,
+  readRecordedCode,
   registerRelianceSource,
   relianceFor,
   validityStats,
@@ -59,6 +60,8 @@ describe("c10 validity: rules as a reliance source", () => {
   it("the code of record is a model-wide determination per discipline, read back as a code of record", () => {
     const m = setCode(floor("c10v-a"), "COR-bldg", IBC_2021);
     expect(codesOfRecord(m.elements)).toEqual([IBC_2021]);
+    expect(readRecordedCode(m.elements, "building")?.code).toEqual(IBC_2021);
+    expect(readRecordedCode(m.elements, "energy")).toBeNull();
   });
 
   it("2021 → 2024 flags the reliant record \"checked against an older rule\"; setting it back clears it", () => {
@@ -66,6 +69,7 @@ describe("c10 validity: rules as a reliance source", () => {
     m = withApproval(m, "APR-1", [r903]);
     expect(recordValidity(m.elements, "APR-1")).toEqual({ state: "holds" });
     m = setCode(m, "COR-bldg-2", IBC_2024, "COR-bldg-1");
+    expect(readRecordedCode(m.elements, "building")?.code).toEqual(IBC_2024);
     const v = recordValidity(m.elements, "APR-1");
     expect(v.state).toBe("may_not_hold");
     expect(v.state === "may_not_hold" && v.words).toBe("May no longer hold — checked against an older rule (IBC 2021 §903.2)");

@@ -3,6 +3,7 @@ import {
   DEFAULT_HIGHLIGHTER_WIDTH_MM,
   DEFAULT_MARKER_COLOR,
   DEFAULT_MARKER_WIDTH_MM,
+  buildSheetBaseScene,
   documentIndex,
   layoutMarkupLabels,
   markupBounds,
@@ -22,7 +23,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { MAX_SCRIPT_RENDERS, type ScriptRenderRequest } from "./output";
+import { MAX_MARKUP_CROP_IDS, MAX_SCRIPT_RENDERS, type ScriptRenderRequest } from "./output";
 import { ScriptReadError } from "./slice";
 import { onWorking, queueWorkingRender, sliceOf } from "./working";
 
@@ -527,6 +528,7 @@ export const markups = {
     let crop: ((model: ModelState) => ScriptRenderRequest["regionMm"]) | undefined;
     const req = onWorking(ctx, "markups.renderSheet", (model): ScriptRenderRequest => {
       const sheet = resolveSheet(model, sheetRef);
+      let markupCrop: ScriptRenderRequest["markupCrop"];
       let regionMm = opts.regionMm;
       if (!regionMm && opts.regionIn) {
         regionMm = {
@@ -548,10 +550,18 @@ export const markups = {
           const items = documentIndex(current).markupsBySheet.get(sheetId) ?? [];
           const matched = items.filter((item) => ids.has(item.id));
           if (!matched.length) return undefined;
-          const bounds = unionBounds(matched, layoutMarkupLabels(items, paper, { includeResolved }));
+          // Match the printable scene used by the host. A label may have
+          // moved past a table beyond the crop of the original strokes.
+          const base = buildSheetBaseScene(current, sheetId, { projectName: current.modelId || "Building Model", projectNumber: "", firmName: "" });
+          const bounds = unionBounds(matched, layoutMarkupLabels(items, paper, { includeResolved, base }));
           return bounds ? paddedRegion(bounds, paper, pad) : undefined;
         };
         regionMm = crop(model);
+        // Only the render host has the final sheet, including text outside this script's reads.
+        if (regionMm && opts.includeMarkups !== false) {
+          const selected = (documentIndex(model).markupsBySheet.get(sheetId) ?? []).filter(item => ids.has(item.id));
+          if (selected.length <= MAX_MARKUP_CROP_IDS) markupCrop = { ids: selected.map(item => item.id), padMm: Math.max(5, pad) };
+        }
       }
       const label =
         opts.label ??
@@ -561,6 +571,7 @@ export const markups = {
         targetId: sheet.id,
         label,
         ...(regionMm ? { regionMm } : {}),
+        ...(markupCrop ? { markupCrop } : {}),
         includeMarkups: opts.includeMarkups ?? true,
         ...(opts.includeResolvedMarkups ? { includeResolvedMarkups: true } : {}),
         monochromeSheet: opts.monochromeSheet ?? true,

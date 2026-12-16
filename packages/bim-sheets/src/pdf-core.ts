@@ -27,6 +27,7 @@ import {
 import {
   MARKUP_LABEL_COLOR,
   MARKUP_LABEL_FRAME_MM,
+  STANDARD_SHEET_CAP_RATIO,
   TONE_GREY,
   collectConnectedSolidLineChain,
   detectCircularFill,
@@ -36,6 +37,7 @@ import {
   organizationOf,
   resolveScheduleHref,
   smoothStrokeSvgPath,
+  usesCourier,
   type DocumentUrlResolver,
   type ModelState,
   type SheetScene,
@@ -56,8 +58,6 @@ export type { DocumentUrlResolver };
  */
 
 const MM_TO_PT = 72 / 25.4;
-/** Helvetica cap height is ~0.718 of the font size. */
-const CAP_HEIGHT_RATIO = 0.718;
 
 export interface PdfMetadata {
   readonly title: string;
@@ -165,7 +165,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
   const extraFonts = new Map<StandardFonts, PDFFont>();
   const standardFontFor = async (fontFamily?: string, isBold?: boolean, isItalic?: boolean): Promise<PDFFont> => {
     const fam = fontFamily?.toLowerCase() ?? "";
-    const isMono = fam.includes("courier") || fam.includes("mono");
+    const isMono = usesCourier(fam);
     const isSerif = !isMono && (fam.includes("times") || fam.includes("serif") || fam.includes("georgia"));
     if (!isMono && !isSerif && !isItalic) return isBold ? bold : regular;
     const key: StandardFonts = isMono
@@ -417,7 +417,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
       if (!Number.isFinite(p.at.x) || !Number.isFinite(p.at.y) || !Number.isFinite(p.size) || p.size <= 0) continue;
       const face = p.font ? sceneFonts.get(p.font) : undefined;
       const font: PDFFont = face?.font ?? (await standardFontFor(p.fontFamily, p.bold, p.italic));
-      const size = (p.size / (face?.capHeight ?? CAP_HEIGHT_RATIO)) * MM_TO_PT;
+      const size = (p.size / (face?.capHeight ?? STANDARD_SHEET_CAP_RATIO)) * MM_TO_PT;
       if (!Number.isFinite(size) || size <= 0) continue;
       const text = face ? p.text : winAnsi.text(font, p.text);
       const textWidth = font.widthOfTextAtSize(text, size);

@@ -1,4 +1,4 @@
-import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportPoint } from "@permitzip/bim-kernel";
+import { OUTLINE_WITH_HOLES, polygonAreaAndCentroid, type ImportExtrusion, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
 import { cappedPrism, clipTopCut, withTopCut } from "./top-cuts";
@@ -247,8 +247,17 @@ export class GeometryReader {
     return this.entity(solid.args[0]);
   }
 
+  /** Validate the straight-edged extrusions the writer emits, including triangular facets. */
+  readsPolygonalExtrusion(t: StepToken | undefined): boolean {
+    return this.readsStraightProfile(t, "polygon");
+  }
+
   /** A plain rectangle or a complete straight loop. Never a profile represented only by its envelope. */
   readsBoxProfile(t: StepToken | undefined): boolean {
+    return this.readsStraightProfile(t, "box");
+  }
+
+  private readsStraightProfile(t: StepToken | undefined, shape: "polygon" | "box"): boolean {
     const profile = this.extrusionProfile(t);
     if (profile?.args[0]?.kind !== "enum" || profile.args[0].value !== "AREA") return false;
     if (profile.type === "IFCRECTANGLEPROFILEDEF") return this.rectangularProfile(profile);
@@ -256,12 +265,22 @@ export class GeometryReader {
     const curve = this.entity(profile.args[2]);
     if (curve?.type === "IFCPOLYLINE") {
       const refs = curve.args[0];
-      return refs?.kind === "list" && refs.items.length === 5 && refs.items.every((ref) => {
+      if (refs?.kind !== "list" || refs.items.length < 4 || (shape === "box" && refs.items.length !== 5)) return false;
+      for (const ref of refs.items) {
         const point = this.entity(ref);
-        return point?.type === "IFCCARTESIANPOINT" && numberList(point.args[0], 2);
-      });
+        if (point?.type !== "IFCCARTESIANPOINT" || !numberList(point.args[0], 2)) return false;
+      }
+      // Box evidence checks corners in the kernel. A direct export needs its own closed, non-empty outline.
+      if (shape === "box") return true;
+      const points = this.curvePoints(curve);
+      if (!points) return false;
+      const first = points[0]!;
+      const last = points[points.length - 1]!;
+      if (first.x !== last.x || first.y !== last.y) return false;
+      const { areaMm2 } = polygonAreaAndCentroid(points);
+      return Number.isFinite(areaMm2) && areaMm2 > 0;
     }
-    if (curve?.type !== "IFCINDEXEDPOLYCURVE") return false;
+    if (shape !== "box" || curve?.type !== "IFCINDEXEDPOLYCURVE") return false;
     const points = this.entity(curve.args[0]);
     const coords = points?.args[0];
     if (points?.type !== "IFCCARTESIANPOINTLIST2D" || coords?.kind !== "list" || !coords.items.every((c) => numberList(c, 2))) return false;

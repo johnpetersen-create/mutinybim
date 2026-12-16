@@ -255,17 +255,22 @@ function fromParts(p: ImportProduct, parts: readonly string[], ctx: ImportRuleCo
     if (part.entity !== "IfcSlab" && !part.generalEntities?.includes("IfcSlab")) return fail("a part it is made of isn't a slab");
     if (ctx.converted(id)) return fail("a part it is made of came in on its own");
     if (part.geometry.unread) return fail(`the shape of a part it is made of is ${part.geometry.unread}`);
-    if (part.geometry.extrusions.length !== 1) return fail(part.geometry.extrusions.length === 0 ? "a part it is made of has no body to read" : "a part it is made of is several solids (layers or pieces)");
+    // A single ROOF slab can carry all facets of the aggregate. Do not
+    // conflate material layers or a collection of flat floor slabs with it.
+    if (part.geometry.extrusions.length === 0) return fail("a part it is made of has no body to read");
+    if (part.geometry.extrusions.length > 1 && (parts.length !== 1 || part.predefinedType !== "ROOF")) return fail("a part it is made of is several solids (layers or pieces)");
     slabs.push(part);
   }
   const plates = platesOf(slabs.flatMap((s) => s.geometry.extrusions));
   if (typeof plates === "string") return fail(plates);
-  if (plates.every((q) => Math.hypot(q.rise.x, q.rise.y) < FLAT_RISE)) return fail("its parts are flat, and come in on their own as slabs");
+  const flatRoofPart = p.predefinedType === "FLAT_ROOF" && slabs[0]?.predefinedType === "ROOF" && plates.length === 1;
+  if (!flatRoofPart && plates.every((q) => Math.hypot(q.rise.x, q.rise.y) < FLAT_RISE)) return fail("its parts are flat, and come in on their own as slabs");
   // Separate openings are counted on the host, even when the plate profile is unbroken.
   if ((p.openings ?? 0) > 0 || slabs.some((s) => (s.openings ?? 0) > 0)) return fail(SLOPED_OPENING);
   const madeOf = slabs.map((s) => s.sourceId);
   const roof = oneRoof(plates, level, ctx.idFor(p.sourceId));
   if (roof) return { ok: true, records: [{ ...base(ctx, p, level), ...roof } as unknown as BimElement], madeOf };
+  if (plates.length !== slabs.length) return fail("a part it is made of is several solids (layers or pieces)");
   // Not one roof: each plate is a roof of its own, as its slab.
   const records: BimElement[] = [];
   for (const [i, slab] of slabs.entries()) {
