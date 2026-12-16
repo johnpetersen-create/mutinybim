@@ -30,6 +30,18 @@ describe("a pipe's Revit size label", () => {
     expect(nominals(p)).toEqual([12.7, 12.7, 12.7, 9.525]);
   });
 
+  it.each(['0.5"', '0.5"ø', '0.500"\\X\\F8', '1/2"⌀', '15 mm⌀'])("retains the review for a nominal copper body labelled %s", (label) => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Nominal", [0, 0, 3000], [3000, 0, 3000], { r: 12.7 / 2 });
+    t.pset("Dimensions", [a.id], { Size: label });
+    t.pset("Mechanical", [a.id], COLD);
+    material(t, "Copper", [a.id]);
+    const p = plan(t);
+    // The same body could be the outside diameter of a smaller pipe.
+    expect(nominals(p)).toEqual([]);
+    expect(p.report.pipeSizeReview?.groups).toMatchObject([{ nominalMm: 12.7, outsideMm: 15.875, reviewed: false }]);
+  });
+
   it("does not widen a nominal-diameter body to the labelled product's outside diameter", () => {
     const t = start();
     const a = segment(t, "IFCPIPESEGMENT", "½ in", [0, 0, 3000], [3000, 0, 3000], { r: 12.7 / 2 });

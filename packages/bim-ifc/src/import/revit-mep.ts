@@ -99,10 +99,9 @@ export function statedRunLengthMm(lengths: Readonly<Record<string, Readonly<Reco
   return undefined;
 }
 
-/** Revit's pipe size label, in its "Dimensions" set: "15 mmø" (a metric project's DN), or `1/2"ø`, `1 1/2"ø`. */
 const SIZE_SET = /^(?:PSet_Revit_)?Dimensions$/i;
-/** The label's size and unit, the "ø" after it (or the file's escape for it, `\X\F8`) left aside. */
-const SIZE_LABEL = /^\s*(?:(\d+(?:\.\d+)?)\s*mm|(?:(\d+)\s+)?(\d+)(?:\/(\d+))?\s*")\s*(?:ø|Ø|\\X\\F8|\\X\\D8|\\X2\\00F8\\X0\\)?\s*$/;
+/** Revit's DN or inch label. Decimal and fractional inches must agree before a body is matched by OD. */
+const SIZE_LABEL = /^\s*(?:(\d+(?:\.\d+)?)\s*mm|(?:(\d*\.\d+|\d+)|(?:(\d+)\s+)?(\d+)\/(\d+))\s*["″])\s*(?:[øØ⌀]|\\X\\F8|\\X\\D8|\\X2\\(?:00F8|00D8|2300)\\X0\\)?\s*$/;
 /** The nominal pipe size, inches, of each metric DN a Revit metric project names it by. */
 const DN_INCHES: Readonly<Record<string, number>> = {
   6: 1 / 8, 8: 1 / 4, 10: 3 / 8, 15: 1 / 2, 20: 3 / 4, 25: 1, 32: 1.25, 40: 1.5, 50: 2, 65: 2.5, 80: 3, 90: 3.5,
@@ -119,8 +118,10 @@ export function revitNominalMm(sets: Sets): number | undefined {
     const label = values.Size;
     const m = typeof label === "string" ? SIZE_LABEL.exec(label) : null;
     if (!m) continue;
-    const inches = m[1] !== undefined ? DN_INCHES[Number(m[1])] : Number(m[2] ?? 0) + (m[4] !== undefined ? Number(m[3]) / Number(m[4]) : Number(m[3]));
-    if (inches !== undefined && inches > 0) return Number((inches * 25.4).toPrecision(15));
+    const inches = m[1] !== undefined ? DN_INCHES[Number(m[1])]
+      : m[2] !== undefined ? Number(m[2])
+      : Number(m[3] ?? 0) + Number(m[4]) / Number(m[5]);
+    if (inches !== undefined && inches > 0 && Number.isFinite(inches * 25.4)) return Number((inches * 25.4).toPrecision(15));
   }
   return undefined;
 }
