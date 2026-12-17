@@ -683,11 +683,6 @@ function levelName(reader: TrackedReader, id: ElementId): string {
 }
 
 /**
- * The placed element's body height: a tied top writes it from the two
- * levels (refused when the top isn't above the base); otherwise `heightMm`,
- * when given, is its own height.
- */
-/**
  * A furniture or casework piece given its own height. Refused when the height
  * rounds to 0, which a reader would take as no height. A piece getting its first
  * height keeps the base it was drawn at: one with no height was always drawn from
@@ -703,6 +698,11 @@ function withComponentHeight(before: Component, next: Component, heightMm: numbe
   return { ...next, height, placement: { ...p, offsetMm: 0 } };
 }
 
+/**
+ * The placed element's body height: a tied top writes it from the two
+ * levels (refused when the top isn't above the base); otherwise `heightMm`,
+ * when given, is its own height.
+ */
 function withTopOrHeight(reader: TrackedReader, el: CoreElement, heightMm: number | undefined, before: CoreElement = el): CoreElement {
   const p = topTieOf(el);
   const row = topTieRow(el.kind);
