@@ -106,7 +106,7 @@ describe("an imported footing is drawn at the file's size and place", () => {
     expect(Object.keys(linked).join("\n")).toMatch(/level rectangular block/);
   });
 
-  it("leaves a footing with no thickness as it was: no body here, the assumed 18 in. in an exported file", () => {
+  it("keeps the pad default but never converts an unknown strip thickness into concrete on export", () => {
     const m = twoLevels("footing-export");
     withUpgradePolicy(() => true, () => {
       m.ok({ type: "create_element", elementId: "pad", levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad", placement: { kind: "point", position: { x: 0, y: 0 } }, baseOffsetMm: -200, size: { widthMm: 1200, depthMm: 1200 }, values: { mark: "P" } });
@@ -118,10 +118,11 @@ describe("an imported footing is drawn at the file's size and place", () => {
     const strip = drawn(model, "strip");
     expect(strip === null || (strip[2] === strip[5] && strip[0] === strip[3])).toBe(true);
     expect(measuredValue(model.elements, "strip", "qto.volume")).toBeNull();
-    // The exporter writes 18 in. for every footing without a thickness, as it did; that file states it, so it comes back drawn at it.
-    const again = land(exportIfc({ model, project: PROJECT, timeStamp: "2026-12-17T00:00:00" }).text);
-    expect(again.linked).toEqual({});
-    expect(again.footings.map((f) => [f.values?.mark, f.values?.["struct.footing_thickness_mm"]])).toEqual([["P", 457.2], ["S", 457.2]]);
+    const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-17T00:00:00" });
+    const again = land(out.text);
+    expect(again.footings.map((f) => [f.values?.mark, f.values?.["struct.footing_thickness_mm"]])).toEqual([["P", 457.2]]);
+    expect(Object.values(again.linked)).toEqual([1]);
+    expect(out.report.warnings).toContainEqual(expect.stringMatching(/strip:.*thickness/i));
   });
 
   it("comes back from its own export at the same size, depth and place", () => {
