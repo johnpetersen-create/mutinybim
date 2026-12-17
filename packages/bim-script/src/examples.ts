@@ -639,6 +639,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["furniture", "casework", "height", "base offset", "upper cabinet", "table", "component", "ifc import"],
   },
   {
+    name: "ceiling-thickness",
+    title: "Ceiling thickness",
+    builds: "Draws an acoustic tile ceiling 52 mm thick and a gypsum ceiling at the usual thickness, then gives the gypsum ceiling its own 32 mm thickness with its underside kept in place.",
+    topics: ["ceiling", "ceiling thickness", "underside", "acoustic tile", "gypsum ceiling", "ifc import"],
+  },
+  {
     name: "opening-effective-sill",
     title: "Opening effective sill",
     builds: "Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.",

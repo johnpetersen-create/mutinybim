@@ -1673,10 +1673,18 @@ export default defineScript({
   },
   {
     name: "building.ceiling",
-    summary: "A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure) with optional real-scale ACT `grid` (`preset: \"2x4\" | \"2x2\"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id.",
-    signature: "ceiling(ctx: ScriptContext, spec: { level: string; outline: readonly PlanPoint[]; height: Measure; space?: string; form?: \"flat\" | \"sloped\" | \"cloud\" | \"soffit\" | \"open_to_structure\"; grid?: CeilingGridSpec; holes?: readonly (readonly PlanPoint[])[]; slope?: { directionDeg: number; pitch: number }; reference?: PlanPoint; typeId?: string; material?: string; id?: string }): string",
+    summary: "A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure) with optional real-scale ACT `grid` (`preset: \"2x4\" | \"2x2\"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id. `height` is its underside; `thickness` (absent: its type's, else 20 mm) grows up from there. Ceilings brought in from an IFC file keep the file's thickness.",
+    signature: "ceiling(ctx: ScriptContext, spec: { level: string; outline: readonly PlanPoint[]; height: Measure; thickness?: Measure; space?: string; form?: \"flat\" | \"sloped\" | \"cloud\" | \"soffit\" | \"open_to_structure\"; grid?: CeilingGridSpec; holes?: readonly (readonly PlanPoint[])[]; slope?: { directionDeg: number; pitch: number }; reference?: PlanPoint; typeId?: string; material?: string; id?: string }): string",
     example: layout(`${WALLS}\n    const office = building.spaceInWalls(ctx, { level: "L1", inside: { x: units.ft(15), y: units.ft(10) }, number: "101", name: "Office" });\n    const inside = [{ x: units.ft(1), y: units.ft(1) }, { x: units.ft(29), y: units.ft(1) }, { x: units.ft(29), y: units.ft(19) }, { x: units.ft(1), y: units.ft(19) }];\n    const ceiling = building.ceiling(ctx, { level: "L1", space: office, form: "flat", grid: { preset: "2x4", origin: { x: units.ft(1), y: units.ft(1) } }, material: "architecture.act_ceiling", outline: inside, height: units.ft(9) });\n    ctx.report("Ceiling", ceiling);`),
-    topics: ["ceiling", "ceilings", "ceiling height", "ceiling grid", "ceiling tile", "2x4", "2x2", "sloped ceiling", "soffit", "cloud", "acoustic tile", "gypsum ceiling", "reflected ceiling"],
+    topics: ["ceiling", "ceilings", "ceiling height", "ceiling thickness", "ceiling grid", "ceiling tile", "2x4", "2x2", "sloped ceiling", "soffit", "cloud", "acoustic tile", "gypsum ceiling", "reflected ceiling"],
+  },
+  {
+    name: "building.setCeilingThickness",
+    summary: "Set an existing ceiling's own thickness, up from its underside: its height (the underside a room reads) stays where it is. `null` takes its own thickness away, so it is drawn 20 mm thick as before. Drawn in 3D, the mesh export and IFC export.",
+    signature: "setCeilingThickness(ctx: ScriptContext, ceilingId: string, thickness: Measure | null): void",
+    example: KIT_EXAMPLE_SOURCES["ceiling-thickness"] ?? "",
+    topics: ["ceiling", "ceiling thickness", "thick", "board", "acoustic tile", "gypsum ceiling", "ifc import", "resize"],
+    searchPhrases: ["make the ceiling thicker", "change ceiling thickness", "set ceiling board thickness"],
   },
   {
     name: "building.ceilingTileCenter",

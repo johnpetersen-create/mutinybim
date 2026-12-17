@@ -846,8 +846,10 @@ export interface CeilingSpec {
   readonly level: string;
   /** Corners in order (either direction). */
   readonly outline: readonly PlanPoint[];
-  /** Height above the level (where it is measured on a sloped one: `reference`, else the first corner). */
+  /** Height of its underside above the level (where it is measured on a sloped one: `reference`, else the first corner). */
   readonly height: Measure;
+  /** How thick it is, up from its underside. Absent: its type's thickness, else drawn 20 mm thick. */
+  readonly thickness?: Measure;
   /** The space it is in (its id); absent: in none (a canopy, an open area). */
   readonly space?: string;
   /** Openings cut out of it, each an outline. */
@@ -1766,6 +1768,10 @@ export const building = {
     });
     ctx.edit({ type: "set_element_placement", elementId: componentId, placement, heightMm });
   },
+  /** Sets an existing ceiling's thickness, up from its underside (its height stays where it is); `null` takes its own thickness away, so it is drawn 20 mm thick. */
+  setCeilingThickness(ctx: ScriptContext, ceilingId: string, thickness: Measure | null): void {
+    ctx.edit({ type: "edit_ceiling", ceilingId, thicknessMm: thickness === null ? null : mm(thickness, "Ceiling thickness") });
+  },
   /** A glazed architectural storefront / curtain wall from `from` to `to`; returns its id. */
   curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string }): string {
     const { from, to, values, material, mullionMaterial, ...rest } = spec;
@@ -2248,6 +2254,7 @@ export const building = {
       levelId: levelOf(ctx, spec.level),
       outline: spec.outline.map((p, i) => planMm(p, `Ceiling corner ${i + 1}`)),
       heightMm: mm(spec.height, "Ceiling height"),
+      ...(spec.thickness !== undefined ? { thicknessMm: mm(spec.thickness, "Ceiling thickness") } : {}),
       ...(spec.space ? { spaceId: spec.space } : {}),
       ...(spec.form ? { form: spec.form } : {}),
       ...(spec.holes ? { holes: spec.holes.map((h, i) => h.map((p, j) => planMm(p, `Hole ${i + 1} corner ${j + 1}`))) } : {}),

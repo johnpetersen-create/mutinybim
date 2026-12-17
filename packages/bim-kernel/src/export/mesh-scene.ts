@@ -1,4 +1,4 @@
-import { asCeiling, ceilingReference, ceilingSlope } from "../ceilings/read";
+import { asCeiling, ceilingReference, ceilingSlope, ceilingThicknessMm } from "../ceilings/read";
 import { rectangularBeamPrism } from "../elements/beam-prism";
 import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
@@ -107,7 +107,6 @@ export interface CollectedExportMeshScene extends ExportMeshScene {
 }
 
 const DEFAULT_WALL_HEIGHT_MM = 10 * 304.8;
-const CEILING_THICKNESS_MM = 20;
 const RADIAL_SEGMENTS: Readonly<Record<ExportDetail, number>> = { fine: 32, medium: 20, coarse: 12 };
 
 const cross3 = (a: RunPoint, b: RunPoint): RunPoint => p3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
@@ -1007,7 +1006,7 @@ function appendElementGeometry(
             },
           }
         : undefined;
-      appendPrism(builder, c.outline, c.holes ?? [], zBase, zBase + CEILING_THICKNESS_MM, tilt, tilt);
+      appendPrism(builder, c.outline, c.holes ?? [], zBase, zBase + ceilingThicknessMm(c), tilt, tilt);
       return "handled";
     }
     case "column": {
