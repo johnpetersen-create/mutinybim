@@ -379,6 +379,27 @@ describe("exportIfc: an imported prism or cylinder is written as itself and come
     expect(back?.predefinedType).toBe("POST");
   });
 
+  it("a sleeper (IfcTrackElement) shaped as a prism keeps its class, its type and its outline through export", () => {
+    const t = start();
+    const trapezoid: P[] = [[0, 0], [2600, 0], [2500, 220], [100, 220]];
+    const id = placed(t, "IFCTRACKELEMENT", [0, 5000, 0], undefined, undefined, t.body([t.extrude(t.polygon(trapezoid), 160)]));
+    t.type("IFCTRACKELEMENTTYPE", "Concrete sleeper", [id], "SLEEPER");
+    const text = t.text().replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC4X3_ADD2'))");
+    const plan = importIfc(text, opts);
+    const first = onlyPart(plan);
+    expect(first.type.definition.source).toMatchObject({ kind: "ifc", entity: "IfcTrackElement", exportClass: { occurrence: null, type: "SLEEPER" } });
+    const model = withUpgradePolicy(() => true, () => landImport(opts.model, plan.records)).model;
+    const out = exportIfc({ model, project, timeStamp });
+    expect(danglingReferences(readStep(out.text))).toEqual([]);
+    expect(out.text).toMatch(/IFCTRACKELEMENTTYPE\([^;]*\.SLEEPER\.\);/);
+    expect(out.text).toMatch(/IFCARBITRARYCLOSEDPROFILEDEF/);
+    expect(readIfcSource(out.text, opts).products.find((p) => p.entity === "IfcTrackElement")).toMatchObject({ predefinedType: "SLEEPER", typeName: "Concrete sleeper" });
+    const second = onlyPart(importIfc(out.text, opts));
+    const [a, b] = [worldPrism(first.part, first.type), worldPrism(second.part, second.type)];
+    expectOutline(b.outline, a.outline.map(([x, y]) => [x!, y!]));
+    expect([b.bottom, b.top]).toEqual([a.bottom, a.top]);
+  });
+
   it("a prism in feet far from the origin round-trips to a millionth of a millimetre", () => {
     const c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6);
     const { plan, again } = roundTrip((t) => proxy(t, [10000000, -3000000, 0], t.body([t.extrude(t.polygon(L_SHAPE), 1000)]), [0, 0, 1], [c, s, 0]));
