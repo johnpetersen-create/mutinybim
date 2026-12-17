@@ -1,4 +1,4 @@
-import { compactTaskHints, REFERENCE_INDEX_LIMIT, withExampleTitles } from "./example-index";
+import { compactNamespaceHints, compactTaskHints, REFERENCE_INDEX_LIMIT, withExampleTitles } from "./example-index";
 import { stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -1626,12 +1626,6 @@ function sliceSummary(slice: ModelSlice) {
   return { revision: slice.revision, elements: elementCount(slice.elements), kinds, selection: slice.selection.length, add_ons: (slice.addOns ?? []).map((a) => a.id) };
 }
 
-/** Compact one-line namespace summaries derived dynamically from `KIT_ENTRIES` — O(namespaces), never O(all functions). */
-function kitIndexLines(): string[] {
-  // Keep room for every example name. Namespace queries still return the full catalog.
-  return kitNamespaceCatalog(1).map(formatKitNamespaceLine);
-}
-
 const KEPT_HOURS = Math.round(KEPT_SCRIPT_KEEP_MS / 3_600_000);
 
 /** How a script is sent once and named by id afterwards: the reference's one topic about the tools themselves. */
@@ -1869,14 +1863,14 @@ function optInHint(): { readonly opt_in_add_ons?: string; readonly carried_add_o
   };
 }
 
-const referenceIndex = (keepsScripts: boolean, reads = scriptAddOnReads()) => ({
+const referenceIndex = (keepsScripts: boolean, kit: string[], reads = scriptAddOnReads()) => ({
   start_here: '{example:"<name>"}',
   examples: KIT_EXAMPLES.map(({ name }) => name),
   workflow: "bim_check_output->bim_run_script->bim_apply_output",
   ...(keepsScripts ? { send_once: `script_id:{id}|{id,replace:[{old,new}]}; topic:"${SENDING_SCRIPTS.name}"` } : {}),
   read_more: "stage|namespace(+search)|search|topic|command",
   module: '@permitzip/bim-script: export default defineScript({kind,reads,parameters,run})',
-  kit: kitIndexLines(),
+  kit,
   ...(reads.length ? { addon_reads: reads } : optInHint()),
   tasks: Object.fromEntries(allKitRecipes().map((r) => [r.task, r.name])),
   rules: {
@@ -2428,14 +2422,22 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         }
         const blocked = detail ? null : await machineWords(helpers, extra);
         const ignored = detail && (args.lines !== undefined || args.grep !== undefined || args.context !== undefined) ? inspectIgnoredNote(args) : undefined;
-        const answer = () => referenceDetail(args, ignored) ?? json(withExampleTitles({
-          script_machine: blocked ? { ready: false, message: blocked } : { ready: true },
-          ...referenceIndex(helpers.previews !== undefined),
-        }, KIT_EXAMPLES.map(({ title }) => title), REFERENCE_INDEX_LIMIT, (index) => compactTaskHints({
-          ...index,
-          module: "@permitzip/bim-script: defineScript",
-          ...(index.send_once ? { send_once: `script_id; topic:"${SENDING_SCRIPTS.name}"` } : {}),
-        }, (task) => kitTopic(task.toLowerCase())?.name)));
+        const answer = () => {
+          const result = referenceDetail(args, ignored);
+          if (result) return result;
+          const catalog = kitNamespaceCatalog(1);
+          return json(withExampleTitles({
+            script_machine: blocked ? { ready: false, message: blocked } : { ready: true },
+            ...referenceIndex(helpers.previews !== undefined, catalog.map(formatKitNamespaceLine)),
+          }, KIT_EXAMPLES.map(({ title }) => title), REFERENCE_INDEX_LIMIT, (index) => {
+            const compact = compactTaskHints({
+              ...index,
+              module: "@permitzip/bim-script: defineScript",
+              ...(index.send_once ? { send_once: `script_id; topic:"${SENDING_SCRIPTS.name}"` } : {}),
+            }, (task) => kitTopic(task.toLowerCase())?.name);
+            return compactNamespaceHints(compact, catalog.map((entry) => entry.namespace));
+          }));
+        };
         if (!args.target_add_ons) return answer();
         const scope = targetAddOnSet(args.target_add_ons);
         return "refused" in scope ? failure(scope.refused) : withPackSet(scope.set, answer);
