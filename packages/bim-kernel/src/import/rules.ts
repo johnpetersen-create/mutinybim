@@ -2154,7 +2154,7 @@ function standingHeight(category: string, b: { readonly min: ImportPoint; readon
   if (!keepsOwnHeight(category)) return null;
   const h = round(b.max.z - b.min.z);
   if (!(h > 0)) return null;
-  return h > COMPONENT_HEIGHT_MAX_MM ? `it is ${lengthText(h, "metric")} tall, taller than a component may be (${lengthText(COMPONENT_HEIGHT_MAX_MM, "metric")})` : h;
+  return h > COMPONENT_HEIGHT_MAX_MM ? `it is taller than a component may be (over ${lengthText(COMPONENT_HEIGHT_MAX_MM, "metric")})` : h;
 }
 
 export const KERNEL_IMPORT_RULES: readonly ImportRuleDef[] = [wall, slab, ceiling, room, column, beam, opening, runSegment, runFitting, part, component, ...KERNEL_LINK_IMPORT_RULES];

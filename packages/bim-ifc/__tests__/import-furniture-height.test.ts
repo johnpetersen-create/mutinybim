@@ -19,6 +19,7 @@ import {
   asRevision,
   componentBaseMm,
   componentHeightMm,
+  elementClass,
   landImport,
   type BimElement,
   type Component,
@@ -28,6 +29,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { exportIfc, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { withModelStatePacks } from "../../bim-kernel/src/packs/scope";
 
 const opts = { model: hostModel(), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Furniture", disciplines: ["architecture"] };
 
@@ -235,5 +237,14 @@ describe("furniture height through an IFC round trip", () => {
     expect(of("turned")).toMatchObject({ category: "casework", height: 900 });
     expect(of("upper").height).toBe(700);
     expect(offsetOf(of("upper"))).toBe(1400);
+  });
+
+  it("keeps the class: a piece read back with no classId is still a component (the class is known by kind)", () => {
+    const { after, of } = landed(model);
+    const classOf = (m: ModelState, el: BimElement) => withModelStatePacks(m, () => elementClass(m.elements, el));
+    for (const id of ["table", "upper", "old"]) {
+      expect(classOf(model, model.elements[id] as Component)).toBe("arch.component");
+      expect(classOf(after, of(id))).toBe("arch.component");
+    }
   });
 });

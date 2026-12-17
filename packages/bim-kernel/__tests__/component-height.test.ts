@@ -123,4 +123,87 @@ describe("editing a component's height", () => {
     m.ok({ type: "set_element_type", elementIds: ["pad"], typeId: "tall-case" });
     expect(component(m.head, "pad").height).toBeUndefined();
   });
+  it("refuses a height that rounds to 0, which would read as no height, on create, edit and retype", () => {
+    const m = room();
+    expect(m.refused({ type: "create_element", elementId: "tiny", levelId: "L1", kind: "component", category: "furniture", placement: { kind: "point", position: { x: 0, y: 5000 } }, size: { widthMm: 500, depthMm: 500, heightMm: 0.04 } })).toMatch(/at least 0\.1 mm; 0\.04 mm rounds to 0/);
+    const table = component(m.head, "table");
+    if (table.placement?.kind !== "point") throw new Error("no point");
+    expect(m.refused({ type: "set_element_placement", elementId: "table", placement: table.placement, heightMm: 0.04 })).toMatch(/rounds to 0/);
+    m.ok({ type: "create_element_type", typeId: "flat", name: "Flat", forKinds: ["component"], size: { widthMm: 600, depthMm: 600, heightMm: 0.04 } });
+    expect(m.refused({ type: "set_element_type", elementIds: ["table"], typeId: "flat" })).toMatch(/rounds to 0/);
+    expect(component(m.head, "table").height).toBe(740);
+    // 0.05 rounds up to 0.1, which is a height.
+    m.ok({ type: "set_element_placement", elementId: "table", placement: table.placement, heightMm: 0.05 });
+    expect(component(m.head, "table").height).toBe(0.1);
+  });
 });
+
+/** An older piece: an offset that was never drawn, and no height of its own. */
+function older(): Log {
+  const m = twoLevels("component-height-older");
+  m.ok({ type: "create_element", elementId: "old", levelId: "L2", kind: "component", category: "furniture", label: "Old", placement: { kind: "point", position: { x: 0, y: 0 } }, baseOffsetMm: 760, size: { widthMm: 1500, depthMm: 750 } });
+  m.ok({ type: "create_element", elementId: "old-case", levelId: "L1", kind: "component", category: "casework", label: "Old case", placement: { kind: "point", position: { x: 3000, y: 0 } }, baseOffsetMm: 900, size: { widthMm: 600, depthMm: 600 } });
+  m.ok({ type: "create_element_type", typeId: "tall-case", name: "Tall cabinet", forKinds: ["component"], size: { widthMm: 600, depthMm: 600, heightMm: 2100 } });
+  return m;
+}
+
+const pointOf = (c: Component) => {
+  if (c.placement?.kind !== "point") throw new Error(`${c.id} has no point placement`);
+  return c.placement;
+};
+
+describe("giving an older piece its first height keeps it where it was drawn", () => {
+  it("draws the older piece from its floor before any edit, whatever offset it stores", () => {
+    const m = older().head;
+    expect(exportedZ(m, "old")).toEqual([4000, 4900]);
+    expect(componentBaseMm(component(m, "old-case"))).toBe(0);
+  });
+
+  it("set_element_placement with a height and the same placement starts it at its floor, not its old offset", () => {
+    const m = older();
+    m.ok({ type: "set_element_placement", elementId: "old", placement: pointOf(component(m.head, "old")), heightMm: 800 });
+    const old = component(m.head, "old");
+    expect(old.height).toBe(800);
+    expect(pointOf(old).offsetMm).toBe(0);
+    expect(exportedZ(m.head, "old")).toEqual([4000, 4800]);
+  });
+
+  it("set_element_placement that also gives a new offset takes that offset as the base", () => {
+    const m = older();
+    m.ok({ type: "set_element_placement", elementId: "old", placement: { ...pointOf(component(m.head, "old")), offsetMm: 1400 }, heightMm: 700 });
+    expect(componentBaseMm(component(m.head, "old"))).toBe(1400);
+    expect(exportedZ(m.head, "old")).toEqual([5400, 6100]);
+  });
+
+  it("a piece that already has a height keeps its offset when only its height changes", () => {
+    const m = older();
+    m.ok({ type: "set_element_placement", elementId: "old", placement: { ...pointOf(component(m.head, "old")), offsetMm: 1400 }, heightMm: 700 });
+    m.ok({ type: "set_element_placement", elementId: "old", placement: pointOf(component(m.head, "old")), heightMm: 900 });
+    expect(componentBaseMm(component(m.head, "old"))).toBe(1400);
+  });
+
+  it("a retype to a type with a height starts it at its floor, not its old offset", () => {
+    const m = older();
+    m.ok({ type: "set_element_type", elementIds: ["old-case"], typeId: "tall-case" });
+    const c = component(m.head, "old-case");
+    expect(c.height).toBe(2100);
+    expect(pointOf(c).offsetMm).toBe(0);
+    expect(exportedZ(m.head, "old-case")).toEqual([0, 2100]);
+  });
+
+  it("one undo of either edit puts the older piece back as it was: no height, its old offset, drawn from its floor", () => {
+    const m = older();
+    const before = { old: component(m.head, "old"), oldCase: component(m.head, "old-case") };
+    const edit = m.ok({ type: "set_element_placement", elementId: "old", placement: pointOf(before.old), heightMm: 800 });
+    const retype = m.ok({ type: "set_element_type", elementIds: ["old-case"], typeId: "tall-case" });
+    m.ok({ type: "undo", revision: retype.revision });
+    expect(component(m.head, "old-case").height).toBeUndefined();
+    expect(pointOf(component(m.head, "old-case")).offsetMm).toBe(900);
+    expect(component(m.head, "old-case").typeId).toBe(before.oldCase.typeId);
+    m.ok({ type: "undo", revision: edit.revision });
+    expect(component(m.head, "old").height).toBeUndefined();
+    expect(pointOf(component(m.head, "old")).offsetMm).toBe(760);
+    expect(exportedZ(m.head, "old")).toEqual([4000, 4900]);
+  });
+});
+

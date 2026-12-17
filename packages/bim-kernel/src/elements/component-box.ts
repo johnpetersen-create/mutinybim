@@ -7,7 +7,9 @@ import type { Component, ComponentCategory, KNOWN_COMPONENT_CATEGORIES } from ".
  * A component without a stored height is drawn as it always was: the category's
  * height from its level's floor. One with a stored height (the importer writes the
  * file's, a person types one) is the box it states: from its base offset, that tall.
- * The 3D view, the mesh export and IFC export all read it here, so they agree.
+ * The 3D view, the mesh export and IFC export read a stored height and base here.
+ * A piece with no stored height keeps each reader's old height, as before: the 3D
+ * view and IFC export use the category's height below, the mesh export 900 mm.
  */
 
 /** Box height per known category when none is stored, mm; null is not drawn in 3D yet. */
@@ -28,6 +30,15 @@ export const STANDING_COMPONENT_CATEGORIES: ReadonlySet<string> = new Set(["furn
 
 /** The tallest stored height a reader takes, mm: what `create_element` and `set_element_placement` accept. */
 export const COMPONENT_HEIGHT_MAX_MM = 100_000;
+
+/**
+ * A typed or given height as stored, mm: rounded to 0.1 mm. Null when it rounds to
+ * 0 or less, which a reader would take as no height at all; callers refuse it.
+ */
+export function roundedComponentHeightMm(mm: number): number | null {
+  const h = Math.round(mm * 10) / 10;
+  return h > 0 ? h : null;
+}
 
 /** Whether a component of this category keeps a height of its own. */
 export function keepsOwnHeight(category: ComponentCategory): boolean {
