@@ -139,7 +139,8 @@ function faceArea(face: MeshFace, origin: ImportPoint = { x: 0, y: 0, z: 0 }): {
 
 /**
  * The faces' signed volume (outward-facing faces give a positive one), and their total area. Measured from one of the
- * room's own corners: from the file's origin, a room kilometres out loses the 0.5 mm tolerance in rounding.
+ * room's own corners: corners written a few thousandths of a millimetre apart tip each face a little, and measured from
+ * the file's origin that tip grows with the distance, so a room some 100 km out lost the 0.5 mm tolerance.
  */
 function volumeOf(faces: readonly MeshFace[]): { volume: number; area: number } {
   const origin = faces[0]?.loops[0]?.[0] ?? { x: 0, y: 0, z: 0 };

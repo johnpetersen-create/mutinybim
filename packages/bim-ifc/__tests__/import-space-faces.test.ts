@@ -392,10 +392,13 @@ describe("what a room keeps of the file", () => {
 });
 
 describe("a room far out, or wound unevenly, gets the same answer wherever it is", () => {
-  it("10 km out, each face writing its corners 0.003 mm apart, it is still the room", () => {
+  it("100 km out, each face writing its corners 0.003 mm apart, it is still the room", () => {
     const jitter = (faces: P3[][]) => faces.map((face, i) => face.map(([x, y, z], j): P3 => [x + ((i + j) % 3 - 1) * 0.003, y - ((i * j) % 3 - 1) * 0.003, z + ((i + 2 * j) % 3 - 1) * 0.003]));
+    // The faces' own corners are 100 km out, not just the room's placement: measured from the file's origin, the
+    // volume there loses the 0.5 mm tolerance and the room would stay linked.
+    const far = (faces: P3[][]) => faces.map((face) => face.map(([x, y, z]): P3 => [x + 100_000_000, y + 100_000_000, z]));
     const f = start();
-    space(f, "1", brep(f, jitter(prismFaces(SQ))), [10_000_000, 10_000_000, 0]);
+    space(f, "1", brep(f, far(jitter(prismFaces(SQ)))));
     const plan = importIfc(f.text(), opts);
     expect(linkedReasons(plan)).toEqual([]);
     expect(rooms(plan).map((r) => r.areaSqM)).toEqual([12]);
