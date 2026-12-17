@@ -184,6 +184,8 @@ function viewerWith(entries: Record<string, ReturnType<typeof fakeModel>["model"
     references,
     referenceTones: new Map(),
     sessionHiddenReferences: new Set(),
+    replacedGlobalIds: new Set(),
+    replacedQueue: Promise.resolve(),
     markers: new Map(),
     markerMaterials: null,
     nativeEntries: [],
