@@ -72,7 +72,7 @@ import { cameraRouteGuide } from "./camera-route-guide";
 import { releaseWalkOnBlur, WALK_SPEED_SCALE_MAX, WALK_SPEED_SCALE_MIN, WALK_SPEED_WHEEL_LOG_STEP, WalkMotion } from "./walk";
 import { walkKeyOf } from "./walk-keys";
 import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, baseMaterials, overlayMaterial, referenceMayWinPick, sameReferenceTone, setReferencePlanFaces, toneMaterial, type ReferenceTone } from "./reference-tone";
-import { decomposedParts, NO_REPLACED, replacedGlobalIds, replacedItems, sameReplaced, type PartsReader, type ReplacedBySource } from "./reference-replaced";
+import { NO_REPLACED, replacedGlobalIds, replacedItems, sameReplaced, type ReplacedBySource } from "./reference-replaced";
 import { NO_INSETS, planFit, type FrameInsets } from "./plan-fit";
 import { CropBoxOutline, cropBoxScenePlanes, faceDragOffsetMm, gripsOnScreen, keptByPlanes, type GripOnScreen } from "./crop-box";
 import { CropCaps } from "./crop-caps";
@@ -1216,6 +1216,7 @@ export class ModelViewer3D {
       if (wanted.size === 0 && entries.every((e) => !e.replacedIds?.length)) return;
       const items = await replacedItems(wanted, entries.map((entry) => ({
         key: entry,
+        referenceId: entry.info.id,
         ...(entry.versionIds ? { versionIds: entry.versionIds } : {}),
         lookup: async (globalIds: string[]) => {
           const found = await entry.model.getLocalIdsByGuids(globalIds);
@@ -1227,16 +1228,11 @@ export class ModelViewer3D {
           return out;
         },
       })));
-      const next = new Map<LoadedEntry, number[]>();
-      for (const entry of entries) {
-        const own = items.get(entry) ?? [];
-        const parts = own.length > 0 ? await decomposedParts(entry.model.getItemsData.bind(entry.model) as unknown as PartsReader, own) : [];
-        next.set(entry, [...new Set([...own, ...parts])].sort((x, y) => x - y));
-      }
       // The model or the links moved on while Fragments looked: match again.
       if (wanted !== (this.replaced ?? NO_REPLACED) || entries.some((e) => this.references.get(e.info.id) !== e) || entries.length !== this.references.size) continue;
       let changed = false;
-      for (const [entry, ids] of next) {
+      for (const entry of entries) {
+        const ids = (items.get(entry) ?? []).sort((x, y) => x - y);
         const before = entry.replacedIds ?? [];
         if (ids.length === before.length && ids.every((id, i) => id === before[i])) continue;
         entry.replacedIds = ids;

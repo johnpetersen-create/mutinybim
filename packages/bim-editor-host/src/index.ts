@@ -47,8 +47,8 @@ export interface EditorReferenceInfo {
   /**
    * Every version id of this link (the ones converted elements name in
    * `provenance.source`), so a converted element hides its linked copy only in
-   * the link it came from. Absent: the editor matches by GlobalId and leaves a
-   * copy shown when more than one link has it.
+   * the link it came from. Without version history only a record carrying this
+   * link’s stable reference id can hide a copy.
    */
   readonly versionIds?: readonly string[];
 }

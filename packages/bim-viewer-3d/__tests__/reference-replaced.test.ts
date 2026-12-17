@@ -7,7 +7,7 @@
  */
 import * as THREE from "three";
 import type { BimElement, ModelState } from "@permitzip/bim-kernel";
-import { decomposedParts, replacedGlobalIds, replacedItems, type PartsReader, type ReplacedBySource } from "../src/reference-replaced";
+import { replacedGlobalIds, replacedItems, type ReplacedBySource } from "../src/reference-replaced";
 import { ModelViewer3D } from "../src/viewer";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
@@ -17,8 +17,8 @@ installFirstPartyAddOns();
 
 const wall = (id: string, provenance?: Record<string, unknown>, deleted = false) => ({ id, kind: "wall", version: 0, authoredRev: {}, ...(provenance ? { provenance } : {}), ...(deleted ? { deleted: true } : {}) });
 const modelOf = (...elements: ReturnType<typeof wall>[]) => ({ elements: Object.fromEntries(elements.map((e) => [e.id, e])) }) as unknown as ModelState;
-const bySource = (rows: Record<string, string[]>): ReplacedBySource => new Map(Object.entries(rows).map(([s, ids]) => [s, new Set(ids)]));
-const sorted = (m: ReplacedBySource) => Object.fromEntries([...m].map(([s, ids]) => [s, [...ids].sort()]));
+const bySource = (rows: Record<string, string[]>): ReplacedBySource => new Map(Object.entries(rows).map(([s, ids]) => [s, new Map([[null, new Set(ids)]])]));
+const sorted = (m: ReplacedBySource) => Object.fromEntries([...m].map(([s, refs]) => [s, [...refs.values()].flatMap((ids) => [...ids]).sort()]));
 
 describe("which linked elements the model has converted", () => {
   it("is every element with a body that remembers the GlobalId and linked version it came from", () => {
@@ -42,6 +42,7 @@ describe("which linked elements the model has converted", () => {
 
 const target = (key: string, guids: Record<string, number>, versionIds?: string[]) => ({
   key,
+  referenceId: key,
   ...(versionIds ? { versionIds } : {}),
   lookup: async (ids: string[]) => new Map(ids.flatMap((g) => (guids[g] === undefined ? [] : [[g, guids[g]!] as const]))),
 });
@@ -59,9 +60,19 @@ describe("which link a converted element hides in", () => {
     expect(Object.fromEntries(out)).toEqual({ A: [1] });
   });
 
-  it("links that don't list versions: only where exactly one of them has the GlobalId", async () => {
-    const one = await replacedItems(bySource({ v: ["W", "X"] }), [target("A", { W: 1, X: 2 }), target("B", { X: 7 })]);
-    expect(Object.fromEntries(one)).toEqual({ A: [1] });
+  it("when a link is unloaded, another copy with the same GlobalId cannot stand in for it", async () => {
+    const v1 = wall("w", { source: "v1", ifcReferenceId: "A", ifcGlobalId: "W" });
+    const wanted = replacedGlobalIds(modelOf(v1), () => true);
+    const a = target("A", { W: 1 });
+    const b = target("B", { W: 2 });
+    expect((await replacedItems(wanted, [b])).size).toBe(0);
+    expect(Object.fromEntries(await replacedItems(wanted, [a, b]))).toEqual({ A: [1] });
+    expect((await replacedItems(wanted, [target("A", { W: 1 }, ["other"])])).size).toBe(0);
+  });
+
+  it("keeps old records visible when neither link identity nor version history is available", async () => {
+    const out = await replacedItems(bySource({ v: ["W"] }), [target("A", { W: 1 })]);
+    expect(out.size).toBe(0);
   });
 
   it("two links sharing one version: the copy stays in both", async () => {
@@ -70,49 +81,33 @@ describe("which link a converted element hides in", () => {
   });
 });
 
-/** A linked model's "is made of" tree, as Fragments' getItemsData answers it: each item's class and its parts. */
-function partsReader(classes: Record<number, string>, tree: Record<number, number[]>): { read: PartsReader; asked: number[][] } {
-  const asked: number[][] = [];
-  const item = (id: number) => ({ _localId: { value: id }, _category: { value: classes[id] ?? "IFCBUILDINGELEMENTPROXY" } });
-  const read: PartsReader = async (ids) => {
-    asked.push(ids);
-    return ids.map((id) => ({ ...item(id), IsDecomposedBy: (tree[id] ?? []).map(item) }));
-  };
-  return { read, asked };
-}
-
-describe("the parts of a converted stair or roof", () => {
-  it("a stair hides its flights and landing, not its railing or stringer", async () => {
-    const { read } = partsReader({ 10: "IFCSTAIR", 11: "IFCSTAIRFLIGHT", 12: "IFCSLAB", 13: "IFCRAILING", 14: "IFCMEMBER" }, { 10: [11, 12, 13, 14] });
-    expect((await decomposedParts(read, [10])).sort()).toEqual([11, 12]);
+describe("parts imported into a single element", () => {
+  it("uses only the recorded parts in a newer link and leaves new landings and replacement products visible", async () => {
+    const stair = wall("aggregate", { source: "v1", ifcGlobalId: "STAIR", ifcPartGlobalIds: ["FLIGHT", "MID"] });
+    const wanted = replacedGlobalIds(modelOf(stair), () => true);
+    const before = target("A", { STAIR: 10, FLIGHT: 11, MID: 12, RAIL: 13, TOP: 14 }, ["v1"]);
+    const after = target("A", { STAIR: 10, NEW: 11, MID: 12, RAIL: 13, TOP: 14, ADDED: 15 }, ["v1", "v2"]);
+    expect((await replacedItems(wanted, [before])).get("A")).toEqual([10, 11, 12]);
+    expect((await replacedItems(wanted, [after])).get("A")).toEqual([10, 12]);
+    expect(replacedGlobalIds(modelOf(stair), () => false).size).toBe(0);
   });
 
-  it("a roof hides its slabs, not a beam in it", async () => {
-    const { read } = partsReader({ 20: "IfcRoof", 21: "IFCSLABSTANDARDCASE", 22: "IFCBEAM" }, { 20: [21, 22] });
-    expect(await decomposedParts(read, [20])).toEqual([21]);
-  });
-
-  it("a curtain wall or an assembly hides none of its parts", async () => {
-    const { read } = partsReader({ 30: "IFCCURTAINWALL", 31: "IFCPLATE", 32: "IFCMEMBER", 40: "IFCELEMENTASSEMBLY", 41: "IFCSLAB" }, { 30: [31, 32], 40: [41] });
-    expect(await decomposedParts(read, [30, 40])).toEqual([]);
-  });
-
-  it("doesn't go below the parts, so a flight's own pieces stay", async () => {
-    const { read, asked } = partsReader({ 1: "IFCSTAIR", 2: "IFCSTAIRFLIGHT", 3: "IFCSLAB" }, { 1: [2], 2: [3] });
-    expect(await decomposedParts(read, [1])).toEqual([2]);
-    expect(asked).toEqual([[1]]);
+  it("never guesses which parts belong to an older or malformed aggregate", () => {
+    for (const ifcPartGlobalIds of [undefined, null, ["PART", 42], "PART"]) {
+      const el = wall("old", { source: "v1", ifcGlobalId: "WHOLE", ifcPartGlobalIds });
+      expect(sorted(replacedGlobalIds(modelOf(el), () => true))).toEqual({ v1: ["WHOLE"] });
+    }
   });
 });
 
 type Call = readonly [string, ...unknown[]];
 
-/** A Fragments model that knows some GlobalIds and parts, and records what the viewer hides. */
-function fakeModel(guids: Record<string, number>, parts: Record<number, number[]> = {}, categoryIds: Record<string, number[]> = {}, classes: Record<number, string> = {}) {
+/** A Fragments model that knows some GlobalIds, and records what the viewer hides. */
+function fakeModel(guids: Record<string, number>, categoryIds: Record<string, number[]> = {}) {
   const calls: Call[] = [];
   const model = {
     object: new THREE.Group(),
     getLocalIdsByGuids: async (ids: string[]) => ids.map((g) => guids[g] ?? null),
-    getItemsData: partsReader(classes, parts).read,
     setVisible: async (ids: number[] | undefined, v: boolean) => void calls.push(["setVisible", ids, v]),
     resetVisible: async () => void calls.push(["resetVisible"]),
     getItemsOfCategories: async (res: RegExp[]) => {
@@ -148,11 +143,11 @@ function viewerWith(entries: Record<string, { model: ReturnType<typeof fakeModel
 
 describe("the viewer hides the linked copy of a converted element", () => {
   it("hides it and its parts in the link it came from, and shows them again when the model no longer has it", async () => {
-    const stair = { 10: "IFCSTAIR", 11: "IFCSTAIRFLIGHT", 12: "IFCSLAB", 13: "IFCRAILING" };
-    const arch = fakeModel({ STAIR: 10, W: 5 }, { 10: [11, 12, 13] }, {}, stair);
-    const copy = fakeModel({ STAIR: 10, W: 5 }, { 10: [11, 12, 13] }, {}, stair);
+    const products = { STAIR: 10, FLIGHT: 11, MID: 12, RAIL: 13, NEW_LANDING: 14, W: 5 };
+    const arch = fakeModel(products);
+    const copy = fakeModel(products);
     const { viewer, updates } = viewerWith({ arch: { model: arch.model, versionIds: ["v1"] }, copy: { model: copy.model, versionIds: ["v9"] } });
-    await viewer.setReplacedReferenceItems(bySource({ v1: ["STAIR", "W", "Z"] }));
+    await viewer.setReplacedReferenceItems(bySource({ v1: ["STAIR", "FLIGHT", "MID", "W", "Z"] }));
     expect(arch.calls).toEqual([["resetVisible"], ["setVisible", [5, 10, 11, 12], false]]);
     // The second copy of the house is left whole.
     expect(copy.calls).toEqual([]);
@@ -170,7 +165,7 @@ describe("the viewer hides the linked copy of a converted element", () => {
 
   it("does nothing while the set is the same", async () => {
     const arch = fakeModel({ A: 11 });
-    const { viewer, updates } = viewerWith({ arch: { model: arch.model } });
+    const { viewer, updates } = viewerWith({ arch: { model: arch.model, versionIds: ["v"] } });
     await viewer.setReplacedReferenceItems(bySource({ v: ["A"] }));
     arch.calls.length = 0;
     await viewer.setReplacedReferenceItems(bySource({ v: ["A"] }));
@@ -180,7 +175,7 @@ describe("the viewer hides the linked copy of a converted element", () => {
 
   it("a quick run of models ends with the last one applied", async () => {
     const arch = fakeModel({ A: 11, B: 12 });
-    const { viewer, references } = viewerWith({ arch: { model: arch.model } });
+    const { viewer, references } = viewerWith({ arch: { model: arch.model, versionIds: ["v"] } });
     void viewer.setReplacedReferenceItems(bySource({ v: ["A"] }));
     void viewer.setReplacedReferenceItems(bySource({ v: ["A", "B"] }));
     await viewer.setReplacedReferenceItems(bySource({ v: ["B"] }));
@@ -189,8 +184,8 @@ describe("the viewer hides the linked copy of a converted element", () => {
   });
 
   it("leaving the plan brings slabs back, but not a converted one", async () => {
-    const arch = fakeModel({ S: 40 }, {}, { IFCSLAB: [40, 41] });
-    const { viewer, references } = viewerWith({ arch: { model: arch.model } });
+    const arch = fakeModel({ S: 40 }, { IFCSLAB: [40, 41] });
+    const { viewer, references } = viewerWith({ arch: { model: arch.model, versionIds: ["v"] } });
     await viewer.setReplacedReferenceItems(bySource({ v: ["S"] }));
     arch.calls.length = 0;
     await viewer.planCategoriesOf(references.get("arch"), true);
