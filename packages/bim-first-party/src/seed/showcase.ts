@@ -4048,7 +4048,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "add_field_block",
       itemId: "blk-m301-psych",
       sheetId: "sheet-m301",
-      at: { x: 45, y: 208 },
+      at: { x: 45, y: 270 },
       block: {
         template: "Psychrometric design conditions and coil check",
         title: "PSYCHROMETRIC DESIGN CONDITIONS & COIL SCHEDULE",
