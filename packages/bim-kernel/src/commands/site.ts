@@ -290,6 +290,14 @@ function normalizeBenchmarks(list: readonly z.infer<typeof siteBenchmarkSchema>[
   return out;
 }
 
+/** Whether a CRS edit changes the saved reference, using the same
+ * normalization as set_site_crs. A caller can relocate an existing project
+ * vertically without first issuing a rejected, unchanged CRS command. */
+export function siteCrsWouldChange(before: SiteCrs | undefined, patch: SiteCrs): boolean {
+  const parsed = siteCrsInputSchema.safeParse(patch);
+  return !parsed.success || canonicalJson(mergeSiteCrs(before, parsed.data) ?? null) !== canonicalJson(before ?? null);
+}
+
 function mergeSiteCrs(before: SiteCrs | undefined, patch: SiteCrsPatch): SiteCrs | undefined {
   const crsCode = patch.crsCode === undefined ? before?.crsCode : patch.crsCode === null ? undefined : patch.crsCode;
   const crsLabel = patch.crsLabel === undefined ? before?.crsLabel : patch.crsLabel === null ? undefined : patch.crsLabel;

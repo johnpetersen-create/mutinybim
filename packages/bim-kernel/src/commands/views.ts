@@ -56,6 +56,7 @@ import {
 } from "../documents";
 import { titleBlockRowSchema } from "../drawing/title-block-definition";
 import { viewAtmosphereSchema } from "../view-atmosphere";
+import { VIEW_FLYTHROUGH_FEATURE, flythroughSchema } from "../flythrough";
 import { cropForWindow, effectiveCrop, fitCrop, rectCenter, sectionDefaultCrop, viewCrop, viewWindow, windowPaperSize, type Rect } from "../crop";
 import { distance, round, roundVec } from "../geometry";
 import { KernelError, TrackedReader, isKind } from "../model";
@@ -448,6 +449,8 @@ const viewPropsPatchObject = z
     lastReviewedRevision: z.number().int().min(0).nullable(),
     /** 3D views: saved lighting preset, solar date/time, HDRI environment, exposure, emitter override, and site-context visibility; null clears it. */
     atmosphere: viewAtmosphereSchema.nullable(),
+    /** 3D views: a saved presentation flythrough (shots, captions, title cards, soundtrack); null clears it. */
+    flythrough: flythroughSchema.nullable(),
   })
   .partial()
   // An add-on's record under its view graphics row's `hintsKey` passes through to the row's own schema; any other key is refused by name.
@@ -499,7 +502,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     viewType: z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "schedule", "detail", "profile"]),
     cropMin: vec2,
     cropMax: vec2,
-    props: viewPropsPatchObject.extend({ discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, ...view3dPropsShape }).partial().optional(),
+    props: viewPropsPatchObject.extend({ discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, ...view3dPropsShape }).partial().optional(),
   }),
   z.object({
     ...base,
@@ -1042,11 +1045,15 @@ function replacedScheduleKinds(current: ViewProps | undefined, patch: z.infer<ty
 
 /** Patch fields replace; `discipline: null` clears the discipline (everything prints in ink). `diagramHints` merges into `diagram.hints`. */
 function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPropsPatch>): ViewProps {
-  const { discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, categoryOverrides, cropPolygon, hiddenElementIds, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, diagramHints, hiddenDrafting, hideDrafting, ...rest } = patch;
+  const { discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, categoryOverrides, cropPolygon, hiddenElementIds, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, diagramHints, hiddenDrafting, hideDrafting, ...rest } = patch;
   let merged: ViewProps = { ...current, ...rest };
   if (atmosphere !== undefined) {
     const { atmosphere: _oldAtm, ...withoutAtm } = merged;
     merged = atmosphere === null ? withoutAtm : { ...withoutAtm, atmosphere };
+  }
+  if (flythrough !== undefined) {
+    const { flythrough: _oldFly, ...withoutFly } = merged;
+    merged = flythrough === null ? withoutFly : { ...withoutFly, flythrough };
   }
   if (diagramHints !== undefined && merged.diagram) {
     merged = {
@@ -1226,6 +1233,18 @@ function checkDiagramKindPatch(patch: z.infer<typeof viewPropsPatch> | undefined
   if (kind === undefined || kind === stored?.diagram?.kind) return;
   const refusal = diagramKindStoreRefusal(kind);
   if (refusal) fail(refusal, [viewId]);
+}
+
+/**
+ * A flythrough is written only on a 3D view and only when the peers read it
+ * (`views:flythrough`); clearing one (null) is always allowed, and an edit
+ * that leaves a stored flythrough alone is not refused.
+ */
+function checkFlythroughPatch(viewType: ViewElement["viewType"] | "template", flythrough: unknown, viewId: string): void {
+  if (flythrough === undefined || flythrough === null) return;
+  if (viewType === "template") fail("A view template can't carry a flythrough. Save the flythrough on a 3D view.", [viewId]);
+  if (viewType !== "three_d") fail("Only 3D views can carry a flythrough.", [viewId]);
+  if (!peerReads(VIEW_FLYTHROUGH_FEATURE)) fail("Flythroughs can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
 }
 
 function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId: string, units: UnitSystem): void {
@@ -1675,6 +1694,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           fail("View templates can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [command.viewTemplateId]);
         }
         mustBeNew(model, command.viewTemplateId);
+        checkFlythroughPatch("template", command.props.flythrough, command.viewTemplateId);
         checkCategoryOverridesPatch(command.props, command.viewTemplateId);
         refuseUngatedCallouts(command.viewTemplateId, command.props.hiddenDraftingCategories);
         refuseUngatedCallouts(command.viewTemplateId, command.props.hideDrafting);
@@ -1704,6 +1724,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         }
         const tpl = live(reader, command.viewTemplateId, "view_template", "The view template");
         if (command.props) {
+          checkFlythroughPatch("template", command.props.flythrough, tpl.id);
           checkCategoryOverridesPatch(command.props, tpl.id);
           refuseUngatedCallouts(tpl.id, command.props.hiddenDraftingCategories);
           refuseUngatedCallouts(tpl.id, command.props.hideDrafting);
@@ -1769,6 +1790,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       }
       case "create_view": {
         mustBeNew(model, command.viewId);
+        checkFlythroughPatch(command.viewType, command.props?.flythrough, command.viewId);
         checkCategoryOverridesPatch(command.props, command.viewId);
         checkViewGraphicsPatch(command.viewType, command.props, command.viewId);
         checkDiagramKindPatch(command.props, command.viewId);
@@ -1812,6 +1834,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const newName = command.name ?? nextCopyName(docs(), view.name);
         uniqueViewName(docs(), newName, null);
         refuseUngatedCallouts(command.newViewId, view.props?.hiddenDraftingCategories);
+        checkFlythroughPatch(view.viewType, view.props?.flythrough, command.newViewId);
         const copy: ViewElement = { ...view, ...NEW_META, id: asElementId(command.newViewId), name: newName, props: withoutWorking(view.props) };
         write(copy);
         for (const item of docs().itemsByOwner.get(view.id) ?? []) {
@@ -1840,6 +1863,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       }
       case "set_view_properties": {
         const view = live(reader, command.viewId, "view", "The view");
+        checkFlythroughPatch(view.viewType, command.props.flythrough, view.id);
         checkCategoryOverridesPatch(command.props, view.id);
         checkViewGraphicsPatch(view.viewType, command.props, view.id);
         checkDiagramKindPatch(command.props, view.id, view.props);
@@ -2429,6 +2453,15 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             return { ok: false, error: { code: "conflict", message: `${describe(current)} changed since your edit; undoing would overwrite that work.`, elementIds: [current.id] } };
           }
           const restored = entry.before ? restoreRecord(entry.before, current) : { ...current, deleted: true };
+          // Restoring a cleared or deleted tour is a new write. Unrelated
+          // undo operations that leave an existing storyboard intact still work.
+          if (restored.kind === "view" && !restored.deleted && restored.props?.flythrough) {
+            const existing = current.kind === "view" && !current.deleted ? current.props?.flythrough : undefined;
+            if (!existing || restored.viewType !== "three_d" || canonicalJson(existing) !== canonicalJson(restored.props.flythrough)) {
+              checkFlythroughPatch(restored.viewType, restored.props.flythrough, restored.id);
+            }
+          }
+          if (restored.kind === "view_template") checkFlythroughPatch("template", (restored.props as ViewProps).flythrough, restored.id);
           write(restored);
         }
         break;

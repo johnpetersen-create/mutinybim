@@ -608,7 +608,8 @@ export function phaseCreatedOf(org: Organization, el: BimElement): string {
   return phaseCreatedOfIds(org, el.phaseCreated);
 }
 
-function phaseCreatedOfIds(org: Organization, id: string | undefined): string {
+/** The phase a stored `phaseCreated` id resolves to: itself while it is live, else the default phase (else the last). */
+export function phaseCreatedOfIds(org: Organization, id: string | undefined): string {
   if (id !== undefined && org.phaseIndex.has(id)) return id;
   return org.phaseIndex.has(DEFAULT_PHASE_ID) ? DEFAULT_PHASE_ID : (org.phases[org.phases.length - 1]?.id ?? DEFAULT_PHASE_ID);
 }

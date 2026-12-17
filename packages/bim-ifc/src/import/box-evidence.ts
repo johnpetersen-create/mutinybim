@@ -4,6 +4,10 @@ import { apply, numberList, type Frame, type GeometryReader } from "./geometry";
 
 // Bound the additional evidence retained per source product, including subdivided sides.
 const MAX_BOX_FACES = 4096;
+// The fewest faces a closed solid of straight sides has (a three-sided prism), and the most corners one face may
+// have (a prism's top or bottom face is its whole outline: a part's outline has at most 64).
+const MIN_FACES = 5;
+const MAX_FACE_CORNERS = 64;
 
 const list = (t: StepToken | undefined): readonly StepToken[] => t?.kind === "list" ? t.items : [];
 const single = (items: readonly StepToken[]): StepToken | undefined => items.length === 1 ? items[0] : undefined;
@@ -33,8 +37,9 @@ function simpleTarget(geo: GeometryReader, ref: StepToken | undefined): boolean 
 
 /**
  * Trace the complete body independently of the reader's best-effort bounds. A single extrusion
- * reuses the transformed outline already read. Only small, direct meshes need additional data.
- * The kernel checks the actual faces and orientation against the box it would store.
+ * reuses the transformed outline already read: "extrusion" for one of straight edges, "circle" for a
+ * solid circle. Only small, direct meshes need additional data. The kernel checks the actual faces
+ * and orientation against the box, prism or cylinder it would store.
  */
 export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, shape: StepToken | undefined, maps: StepToken | undefined): ImportProduct["geometry"]["boxEvidence"] {
   const fromType = shape?.kind === "null";
@@ -43,9 +48,9 @@ export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, sh
   if (!item) return;
   if (item.type === "IFCMAPPEDITEM") {
     if (fromType || !simpleTarget(geo, item.args[1])) return;
-    return geo.readsBoxProfile(mapItem(geo, item.args[0])) ? "extrusion" : undefined;
+    return geo.exactProfile(mapItem(geo, item.args[0])) ?? undefined;
   }
-  if (item.type === "IFCEXTRUDEDAREASOLID") return geo.readsBoxProfile(ref) ? "extrusion" : undefined;
+  if (item.type === "IFCEXTRUDEDAREASOLID") return geo.exactProfile(ref) ?? undefined;
   if (fromType) return;
   const faces = item.type === "IFCTRIANGULATEDFACESET" || item.type === "IFCPOLYGONALFACESET"
     ? faceSet(geo, frame, scale, item) : shell(geo, frame, item);
@@ -59,7 +64,7 @@ function shell(geo: GeometryReader, frame: Frame, item: ReadEntity): ImportPoint
   const set = geo.entity(brep ? item.args[0] : single(list(item.args[0])));
   if (set?.type !== (item.type === "IFCFACEBASEDSURFACEMODEL" ? "IFCCONNECTEDFACESET" : "IFCCLOSEDSHELL")) return;
   const refs = list(set.args[0]);
-  if (refs.length < 6 || refs.length > MAX_BOX_FACES) return;
+  if (refs.length < MIN_FACES || refs.length > MAX_BOX_FACES) return;
   const faces: ImportPoint[][] = [];
   for (const ref of refs) {
     const face = geo.entity(ref);
@@ -70,7 +75,7 @@ function shell(geo: GeometryReader, frame: Frame, item: ReadEntity): ImportPoint
     const orientation = bound.args[1];
     if (loop?.type !== "IFCPOLYLOOP" || orientation?.kind !== "enum" || !["T", "F"].includes(orientation.value)) return;
     const points = list(loop.args[0]);
-    if (points.length !== 3 && points.length !== 4) return;
+    if (points.length < 3 || points.length > MAX_FACE_CORNERS) return;
     const corners: ImportPoint[] = [];
     for (const p of points) {
       const point = geo.point(p);
@@ -92,13 +97,13 @@ function faceSet(geo: GeometryReader, frame: Frame, scale: number, item: ReadEnt
   const through = item.args[triangles ? 4 : 3];
   if (through?.kind !== "null" && through?.kind !== "list") return;
   const refs = list(item.args[triangles ? 3 : 2]);
-  if (refs.length < 6 || refs.length > MAX_BOX_FACES) return;
+  if (refs.length < MIN_FACES || refs.length > MAX_BOX_FACES) return;
   const faces: ImportPoint[][] = [];
   for (const ref of refs) {
     const face = triangles ? null : geo.entity(ref);
     if (!triangles && face?.type !== "IFCINDEXEDPOLYGONALFACE") return;
     const indices = list(triangles ? ref : face?.args[0]);
-    if (indices.length !== 3 && (triangles || indices.length !== 4)) return;
+    if (indices.length < 3 || indices.length > (triangles ? 3 : MAX_FACE_CORNERS)) return;
     const corners: ImportPoint[] = [];
     for (const index of indices) {
       if (index.kind !== "number") return;

@@ -79,7 +79,7 @@ describe("importing a product no class takes, with no size that can be read", ()
   ] as const)("%s stays linked", (_what, geometry) => {
     const { records, report } = plan([member("m-1", geometry)]);
     expect(records.filter((r) => r.kind === "part" || r.kind === "part_type")).toEqual([]);
-    expect(report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([{ reason: "the importer could not verify a matching rectangular solid", count: 1 }]);
+    expect(report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([{ reason: "the importer could not verify a matching box, upright prism or cylinder", count: 1 }]);
   });
 
   it("does not reserve a type when the reader cannot promise to export the class", () => {

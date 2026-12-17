@@ -46,6 +46,7 @@ Contract version: **1.14.0**
 | `kernel.discipline` | 1 | Disciplines |
 | `kernel.drawn_source` | 1 | Drawn-source checks |
 | `kernel.element_kind` | 1 | Element kinds |
+| `kernel.existing_conditions` | 1 | Existing conditions |
 | `kernel.export_target` | 1 | Export formats |
 | `kernel.facet` | 1 | Parameter facets |
 | `kernel.field_provider` | 1 | Field providers |
@@ -384,6 +385,8 @@ Contract version: **1.14.0**
 - `evaluateParameterRates`
 - `evaluateRunCoverDepth`
 - `type ExecuteResult`
+- `EXISTING_CONDITIONS_POINT`
+- `type ExistingConditionsRow`
 - `type ExtensionPoint`
 - `faceOfSide`
 - `type FacePair`

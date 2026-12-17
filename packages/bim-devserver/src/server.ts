@@ -402,6 +402,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     const png = await readFile(path.join(root, "packages/bim-viewer/assets", brand[1]));
     return send(res, 200, "image/png", png, { "cache-control": "public, max-age=86400" });
   }
+  if (req.method === "GET" && url.pathname === "/media/showcase-flythrough-theme.ogg") {
+    // The Showcase flythrough's synthetic soundtrack (packages/bim-devserver/assets/README.md).
+    const { readFile } = await import("node:fs/promises");
+    const ogg = await readFile(path.join(root, "packages/bim-devserver/assets/showcase-flythrough-theme.ogg"));
+    return send(res, 200, "audio/ogg", ogg, { "cache-control": "public, max-age=86400" });
+  }
   if (req.method === "GET" && url.pathname === "/favicon.ico") {
     const { readFile } = await import("node:fs/promises");
     const png = await readFile(path.join(root, "packages/bim-viewer/assets/mutinybim-mark-32.png"));

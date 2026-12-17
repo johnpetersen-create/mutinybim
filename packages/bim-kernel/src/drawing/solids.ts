@@ -18,6 +18,8 @@ import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
 import { partGeometryReady, partMesh } from "../part-model/engine";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
+import { isConvexRing, signedPolygonArea } from "../placement/area-pieces";
+import { triangulateSimplePolygon } from "./polygon-clip";
 import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
 import { wallBodyProfile } from "../placement/surface-bind";
@@ -119,6 +121,43 @@ export function hull2(points: readonly Vec2[]): Vec2[] {
 }
 
 /**
+ * A simple outline pushed up from z0 to z1 as a closed mesh, faces turned out: its top and bottom triangulated, one
+ * quad per side. Null when the triangles don't cover it exactly from its own corners (then the caller draws its hull).
+ */
+function prismMesh(outline: readonly Vec2[], z0: number, z1: number): { positions: Float64Array; indices: Uint32Array } | null {
+  const ring = signedPolygonArea(outline) < 0 ? [...outline].reverse() : [...outline];
+  const n = ring.length;
+  const at = new Map(ring.map((p, i) => [`${p.x},${p.y}`, i]));
+  const tris = triangulateSimplePolygon(ring, true);
+  if (tris.length !== n - 2) return null;
+  const caps: number[] = [];
+  let covered = 0;
+  for (const tri of tris) {
+    const ids = tri.map((p) => at.get(`${p.x},${p.y}`));
+    if (ids.some((i) => i === undefined)) return null;
+    caps.push(...(ids as number[]));
+    covered += signedPolygonArea(tri);
+  }
+  const area = signedPolygonArea(ring);
+  if (!(z1 > z0 && area > 0) || Math.abs(covered - area) > 1e-6 * Math.max(1, area)) return null;
+  const positions = new Float64Array(n * 6);
+  ring.forEach((p, i) => {
+    positions.set([p.x, p.y, z0], i * 3);
+    positions.set([p.x, p.y, z1], (n + i) * 3);
+  });
+  const indices: number[] = [];
+  for (let t = 0; t < caps.length; t += 3) {
+    const [a, b, c] = [caps[t]!, caps[t + 1]!, caps[t + 2]!];
+    indices.push(a, c, b, n + a, n + b, n + c);
+  }
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    indices.push(i, j, n + j, i, n + j, n + i);
+  }
+  return { positions, indices: Uint32Array.from(indices) };
+}
+
+/**
  * The element as a solid, or null when it has no body (annotations,
  * documents, systems). `floorMm` places legacy elements that carry no level
  * elevation (the drawing view's level).
@@ -217,6 +256,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       const modeled = type.definition.model !== undefined && partGeometryReady();
       const pieces: Piece[] = [...curb];
       const world = (x: number, y: number) => partToWorld(el, { x, y });
+      let mesh: { readonly positions: Float64Array; readonly indices: Uint32Array } | null = null;
       // A modeled part is its mesh; its hoods, louvers and screens are drawn beside it as primitives.
       for (const prim of modeled ? placedIntakePrimitives(type, el) : placedGeometry(type, el)) {
         if (prim.kind === "box") {
@@ -241,9 +281,14 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
           };
           pieces.push(loft(ring(c0), ring(c1), true, true));
         } else {
-          pieces.push(prism(hull2(prim.profile.map((q) => world(q.x, q.y))), z + prim.z, z + prim.z + prim.height));
+          const outline = prim.profile.map((q) => world(q.x, q.y));
+          // An outline with a notch (an L, a T) is a mesh of itself; a piece is convex, so it would fill the notch.
+          const shape: ReturnType<typeof prismMesh> = modeled || mesh || isConvexRing(outline) ? null : prismMesh(outline, z + prim.z, z + prim.z + prim.height);
+          if (shape) mesh = shape;
+          else pieces.push(prism(hull2(outline), z + prim.z, z + prim.z + prim.height));
         }
       }
+      if (mesh) return { owner: el.id, category, role, pieces, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
       if (modeled) {
         const local = partMesh(type.definition, el.values, "fine");
         const mounted = mountedPositions(local.positions, el.mount);

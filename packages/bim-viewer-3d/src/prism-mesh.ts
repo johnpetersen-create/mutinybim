@@ -4,7 +4,7 @@
  * outline, a ceiling, a stair's steps, an add-on's body. Outlines may be
  * concave (an L-shaped floor); caps are ear-clipped. Pure, no three.js.
  */
-import { areaConvexPieces, tiltedZ, type ElementId, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { areaConvexPieces, signedPolygonArea, tiltedZ, type ElementId, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
 import { MM, type Vec3Tuple } from "./coords";
 import type { RenderGroup, Solid } from "./native-geometry";
 
@@ -17,16 +17,6 @@ export interface PrismBlock {
   /** A sloped bottom or top through `z0` / `z1` (a wall's top under a pitched roof, a pitched roof). Absent: level. */
   readonly tilt0?: Tilt;
   readonly tilt1?: Tilt;
-}
-
-function signedArea(points: readonly Vec2[]): number {
-  let s = 0;
-  for (let i = 0; i < points.length; i++) {
-    const a = points[i] as Vec2;
-    const b = points[(i + 1) % points.length] as Vec2;
-    s += a.x * b.y - b.x * a.y;
-  }
-  return s / 2;
 }
 
 const cross = (o: Vec2, a: Vec2, b: Vec2): number => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
@@ -56,7 +46,7 @@ function cleanRing(points: readonly Vec2[]): Vec2[] {
 export function triangulatePolygon(points: readonly Vec2[]): number[] {
   const n = points.length;
   if (n < 3) return [];
-  const ccw = signedArea(points) >= 0;
+  const ccw = signedPolygonArea(points) >= 0;
   const ring = Array.from({ length: n }, (_, i) => (ccw ? i : n - 1 - i));
   const at = (i: number) => points[ring[i] as number] as Vec2;
   const out: number[] = [];
@@ -206,7 +196,7 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
     for (let k = 0; k < (sides?.length ?? 1); k++) {
       const boundary = sides?.[k] ?? ring;
       const n = boundary.length;
-      const ccw = (signedArea(boundary) >= 0) === (k === 0);
+      const ccw = (signedPolygonArea(boundary) >= 0) === (k === 0);
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n;
         const p = (ccw ? boundary[i] : boundary[j]) as Vec2;

@@ -60,7 +60,7 @@ describe("mounted-part-clash", () => {
     expect(at(200).length).toBeGreaterThan(0);
   });
 
-  it("a concave profile is read by its hull: a duct into solid material clashes wherever it crosses, and the notch is filled (accepted)", () => {
+  it("a concave profile: a duct into solid material clashes wherever it crosses, seam included; upright the notch is open, on its side it is filled (accepted)", () => {
     if (!DIFFUSER) throw new Error("starter library is missing the diffuser");
     // An L 1000 mm a side with 200 mm legs, 100 mm thick. Split into convex pieces, it has a seam inside solid material at
     // y = 200, and a 20 mm duct on that seam read as two 10 mm overlaps, under the 1/2 in. tolerance: a hard clash hidden.
@@ -78,9 +78,10 @@ describe("mounted-part-clash", () => {
       // On its side it stands in x from -100 to 0, the left leg z from 0 to 200: a duct along x crosses it at z = 100.
       expect(clashes("on_side", [-300, y], [300, y], 100).length).toBeGreaterThan(0);
     }
-    // Accepted false positive (design): the hull fills the notch, so a duct wholly in it reads as a clash. A hidden hard clash
-    // in solid material is worse than a reported one in an empty notch.
-    expect(clashes(undefined, [300, 400], [900, 400], 50).length).toBeGreaterThan(0);
+    // Upright, the L is split into convex pieces (as a slab's footprint is), so a duct wholly in the notch is clear.
+    expect(clashes(undefined, [300, 400], [900, 400], 50)).toEqual([]);
+    // Accepted false positive (design): on its side the hull fills the notch, so a duct wholly in it reads as a clash. A
+    // hidden hard clash in solid material is worse than a reported one in an empty notch.
     expect(clashes("on_side", [-300, 400], [300, 400], 400).length).toBeGreaterThan(0);
   });
 });

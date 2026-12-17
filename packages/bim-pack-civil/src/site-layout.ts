@@ -1,6 +1,7 @@
 import {
   partTypeDefinitionSchema,
   type ElementKind,
+  type ExistingConditionsRow,
   type PartTypeDefinition,
   type ZonePurposeDef,
 } from "@permitzip/bim-kernel";
@@ -88,6 +89,17 @@ export const CIVIL_SITE_ZONE_PURPOSES: readonly ZonePurposeDef[] = [
   { id: SITE_LAYOUT_CLASS.escStockpile, label: "Topsoil stockpile", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_ESC_STOCKPILE" } },
   { id: SITE_LAYOUT_CLASS.escSeedingZone, label: "E&SC seeding / mulch zone", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_ESC_SEEDING" } },
   { id: SITE_LAYOUT_CLASS.landscapeBed, label: "Landscape bed", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_LANDSCAPE_BED" } },
+];
+
+/**
+ * Site context that exists before construction, on `EXISTING_CONDITIONS_POINT`:
+ * a parcel, setback or easement zone and an existing-ground surface are
+ * created in the model's first phase (Existing), so a plan of any later phase
+ * still draws the property line and the existing contours (#5).
+ */
+export const CIVIL_EXISTING_CONDITIONS: readonly ExistingConditionsRow[] = [
+  { id: "civil.parcel_lines", label: "Parcels, setbacks and easements", kind: "zone", field: "purpose", values: [SITE_LAYOUT_CLASS.parcel, SITE_LAYOUT_CLASS.setback, SITE_LAYOUT_CLASS.easement] },
+  { id: "civil.existing_ground", label: "Existing ground surfaces", kind: "civil.grading_surface", field: "role", values: ["existing"] },
 ];
 
 export const SITE_LAYOUT_PARAM = {

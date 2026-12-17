@@ -224,6 +224,14 @@ export class GeometryWriter {
     return this.extrude(profile, this.axis({ x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: min.z }), sz);
   }
 
+  /** An upright cylinder in the element's own frame, its bottom's centre at `base`. Null when it has no radius or height. */
+  cylinder(base: Vec3, radius: number, height: number): StepRef | null {
+    if (!(radius > EPS && height > EPS)) return null;
+    const pos = this.g.add("IFCAXIS2PLACEMENT2D", [this.point2({ x: base.x, y: base.y }), $]);
+    const profile = this.g.add("IFCCIRCLEPROFILEDEF", [en("AREA"), $, pos, real(radius)]);
+    return this.shape(this.extrude(profile, this.axis({ x: 0, y: 0, z: base.z }), height));
+  }
+
   /** Registered rectangular frame and glass parts in the opening's local coordinates. */
   glazedOpening(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
     if (!parts.some((p) => p.look === "glazing")) return null;

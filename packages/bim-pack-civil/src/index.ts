@@ -35,6 +35,7 @@ export * from "./esc";
 export * from "./landscaping";
 export * from "./swept-path";
 export * from "./site-plan-overlay";
+export * from "./vertical-datum";
 export * from "./site-context-dem";
 export * from "./fields";
 export * from "./schedules";

@@ -1,8 +1,9 @@
 import { qty, to, unitAllowed, type Quantity, type UnitFor } from "@permitzip/bim-units";
-import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, SurfaceBoundsMm, SurfaceEvaluator, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
+import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, PlanGraphicsContext, SurfaceBoundsMm, SurfaceEvaluator, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
 import { CIVIL_CLASS } from "./ids";
 import { CIVIL_MATERIAL } from "./materials";
 import { extractGradingContours } from "./contours";
+import { civilViewElevationFrame } from "./vertical-datum";
 
 /**
  * A grading TIN owned by the civil add-on.
@@ -482,13 +483,18 @@ export function gradingSurfaceQuery(el: BimElement): SurfaceEvaluator | null {
   };
 }
 
-function gradingPlanGraphics(el: BimElement, discipline: string | undefined, lookingUp: boolean, units: "imperial" | "metric" | undefined): readonly PlanGraphic[] | null {
+function gradingPlanGraphics(el: BimElement, ctx: PlanGraphicsContext): readonly PlanGraphic[] | null {
   // Draw site grading contours on civil/site/general plans only; keep architectural/structural/MEP sheets clean.
-  if (lookingUp) return [];
-  if (discipline !== undefined && discipline !== "civil" && discipline !== "site") return [];
+  if (ctx.lookingUp) return [];
+  if (ctx.discipline !== undefined && ctx.discipline !== "civil" && ctx.discipline !== "site") return [];
   const decoded = decodeGradingRecord(el);
   if (!decoded.ok) return null;
-  return extractGradingContours(decoded.surface, units === undefined ? undefined : { units });
+  // Choose contour levels in the same frame used for the view's spot elevations.
+  const frame = civilViewElevationFrame(ctx.elements, ctx.viewHints?.civilSite);
+  return extractGradingContours(decoded.surface, {
+    ...(ctx.unitSystem !== undefined ? { units: ctx.unitSystem } : {}),
+    ...(frame.offsetMm !== 0 ? { elevationOffsetMm: frame.offsetMm } : {}),
+  });
 }
 
 function gradingBoundsOutline(el: BimElement): readonly Vec2[] | null {
@@ -555,7 +561,7 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
     const outline = gradingBoundsOutline(el);
     return outline ? { form: "outline", points: outline, background: true } : null;
   },
-  planGraphics: (el, ctx) => gradingPlanGraphics(el, ctx.discipline, ctx.lookingUp, ctx.unitSystem),
+  planGraphics: (el, ctx) => gradingPlanGraphics(el, ctx),
   solid: (el, ctx) => gradingSolid(el, ctx.elements, ctx.whole === true),
   surfaceQuery: (el) => gradingSurfaceQuery(el),
 };

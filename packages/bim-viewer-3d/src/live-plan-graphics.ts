@@ -8,7 +8,7 @@
  * whose class adds no symbol are left to the cut. Pure, no three.js: plan
  * model millimetres in, segments and texts out.
  */
-import { activeClassRegistry, classPlanGraphicsFace, drawViewGraphics, elementValues, graphicSegments, kindRowOf, planGraphicsContext, planGraphicsOf, type BimElement, type ElementId, type ModelState, type PartInstance, type PlanGraphic, type PlanPen, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { activeClassRegistry, classPlanGraphicsFace, drawViewGraphics, elementValues, graphicSegments, kindRowOf, planGraphicsContext, planGraphicsOf, resolveViewProps, type BimElement, type ElementId, type ModelState, type PartInstance, type PlanGraphic, type PlanPen, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { kernelToScene } from "./coords";
 
 export interface LivePlanSegment {
@@ -94,7 +94,8 @@ function take(g: PlanGraphic, owner: string, segments: LivePlanSegment[], texts:
 
 /** The plan symbols the live plan draws over its cut, for the records on its levels. */
 export function livePlanSymbols(model: ModelState, opts: LivePlanOptions): LivePlanSymbols {
-  const ctx = planGraphicsContext(model, { scale: opts.scale, levelId: opts.levelId, detail: opts.detail, drawing: "view", ...(opts.lookingUp !== undefined ? { lookingUp: opts.lookingUp } : {}) });
+  const props = opts.view && resolveViewProps(model.elements, opts.view).props;
+  const ctx = planGraphicsContext(model, { scale: opts.scale, levelId: opts.levelId, detail: opts.detail, drawing: "view", ...(opts.lookingUp !== undefined ? { lookingUp: opts.lookingUp } : {}), ...(props ? { viewHints: props } : {}) });
   const segments: LivePlanSegment[] = [];
   const texts: LivePlanText[] = [];
   for (const el of elementValues(model.elements)) {
@@ -105,7 +106,7 @@ export function livePlanSymbols(model: ModelState, opts: LivePlanOptions): LiveP
     if (!graphics) continue;
     for (const g of graphics) take(g, el.id, segments, texts);
   }
-  liveViewGraphics(model, opts, segments, texts);
+  liveViewGraphics(model, props ? { ...opts, view: { props } } : opts, segments, texts);
   return segments.length === 0 && texts.length === 0 ? EMPTY : { segments, texts };
 }
 
@@ -123,7 +124,8 @@ function liveViewGraphics(model: ModelState, opts: LivePlanOptions, segments: Li
     if (opts.hidden?.(el.id)) continue;
     shown.set(el.id, el);
   }
-  if (shown.size === 0) return;
+  // Plan overlays can be driven by site or analytical records even on a plan with no parts.
+  if (shown.size === 0 && !opts.view?.props) return;
   const scale = opts.scale;
   const view: ViewElement = { id: "live-plan" as ElementId, kind: "view", version: 0, authoredRev: {}, name: "Live plan", viewType: opts.lookingUp ? "ceiling_plan" : "floor_plan", cropMin: { x: -NO_EDGE_MM, y: -NO_EDGE_MM }, cropMax: { x: NO_EDGE_MM, y: NO_EDGE_MM }, props: { level: opts.levelId, scale, ...(opts.view?.props ?? {}) } };
   const prims: Primitive[] = [];

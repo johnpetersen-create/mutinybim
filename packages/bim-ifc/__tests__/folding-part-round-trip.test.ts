@@ -40,7 +40,7 @@ describe("IFC folding-part round-trip", () => {
     const flatPlan = importIfc(flatExport.text, { model: emptyModel(), ...IMPORT, collectObjectEvidence: true });
     const foldedPlan = importIfc(foldedExport.text, { model: emptyModel(), ...IMPORT, collectObjectEvidence: true });
     // A generic model here is only a box, and two leaves (flat or folded) aren't one: each stays linked, with why.
-    const MESH = "its shape is a mesh, and a generic model here is the box around it";
+    const MESH = "its shape is a mesh, and a generic model here can only be a box, upright prism or cylinder";
     for (const plan of [flatPlan, foldedPlan]) {
       expect(plan.report.converted).toBe(0);
       expect(plan.report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([{ reason: MESH, count: 1 }]);

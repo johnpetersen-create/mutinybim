@@ -236,6 +236,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Commands | 5 |
 | Element classes | 45 |
 | Element kinds | 3 |
+| Existing conditions | 2 |
 | Field providers | 1 |
 | Form schedules | 3 |
 | Lint rules | 25 |

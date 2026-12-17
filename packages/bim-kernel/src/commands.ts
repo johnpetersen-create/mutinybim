@@ -518,8 +518,10 @@ function executeEditBatch(model: ModelState, command: EditBatchCommand, context:
   // Each step is decided as the same person at the same time (questions record who replied).
   const who: CommandContext = { actorId: context.actorId, actor: context.actor, at: context.at };
   // Inner steps skip per-step strict provenance so a batch may supersede a determination in any order;
-  // strict provenance is enforced once on the aggregate batch result below.
-  const res = executeSteps(model, steps, (m, step) => executeCommandInternal(m, step, who, false), command.label ?? "Batch of edits", packCommandRuns);
+  // strict provenance is enforced once on the aggregate batch result below. They skip the viewport
+  // overhang check too: a later step may move the frame back inside (place, then pack the sheet), so
+  // the caller decides it once on what the whole batch leaves behind.
+  const res = executeSteps(model, steps, (m, step) => executeCommandInternal(m, step, who, false, false), command.label ?? "Batch of edits", packCommandRuns);
   if (!res.ok || model.settings.strictProvenance !== true) return res;
   const collected = collectBatchProvenanceIds(steps);
   const supersededIds = [...new Set(collected.superseded)];
@@ -543,7 +545,10 @@ function isPartCommand(command: Command): command is PartCommand {
   }
 }
 
-/** A views and sheets edit that leaves a viewport running past its sheet's drawing area says so (it still saves: a frame can be fixed after). */
+/**
+ * A views and sheets edit that leaves a viewport running past its sheet's drawing area says so (it still saves: a frame can be fixed after).
+ * Decided once per edit on its final state (the outermost batch's net changed ids), never per step inside a batch.
+ */
 function withViewportWarnings(result: ExecuteResult): ExecuteResult {
   if (!result.ok) return result;
   const found = storedViewportOverhangs(result.model, result.changedIds);
@@ -563,7 +568,7 @@ registerConnectIntoExecutor((model, command) => executeCommand(model, command));
  * when the host bound none.
  */
 export function executeCommand(model: ModelState, command: Command | PackCommand, context: CommandContext = {}): ExecuteResult {
-  return executeCommandInternal(model, command, context, true);
+  return executeCommandInternal(model, command, context, true, true);
 }
 
 function executeCommandInternal(
@@ -571,9 +576,11 @@ function executeCommandInternal(
   command: Command | PackCommand,
   context: CommandContext,
   enforceStrictProvenance: boolean,
+  /** False for a step inside a batch: the batch reports overhanging viewports once, on its final state. */
+  viewportWarnings: boolean,
 ): ExecuteResult {
   const res = withModelStatePacks(model, () =>
-    isKernelCommand(command) ? executeCommandInScope(model, command, context) : executePackCommand(model, command, context),
+    isKernelCommand(command) ? executeCommandInScope(model, command, context, viewportWarnings) : executePackCommand(model, command, context),
   );
   if (!enforceStrictProvenance || !res.ok || model.settings.strictProvenance !== true) return res;
   if (
@@ -609,7 +616,8 @@ function executePackCommand(model: ModelState, command: PackCommand, context: Co
   return { ok: false, error: { code: "invalid_value", message: owner ? packNotLoadedMessage(owner) : `"${command.type}" isn't a command this model's add-ons know`, elementIds: [] } };
 }
 
-function executeCommandInScope(model: ModelState, command: KernelCommand, context: CommandContext): ExecuteResult {
+function executeCommandInScope(model: ModelState, command: KernelCommand, context: CommandContext, viewportWarnings: boolean): ExecuteResult {
+  const warned = viewportWarnings ? withViewportWarnings : (result: ExecuteResult) => result;
   if (command.type === "set_model_unit_system") {
     const current = unitSystemOf(model);
     if (current !== command.expected) {
@@ -641,9 +649,9 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
     if (!landing) return { ok: false, error: { code: "forbidden", message: IMPORT_SERVER_ONLY_REFUSAL, elementIds: [] } };
     return guard(() => landImportChunk(model, landing.records));
   }
-  if (isEditBatchCommand(command)) return executeEditBatch(model, command, context);
-  if (isBatchCommand(command)) return withViewportWarnings(executeBatchCommand(model, command));
-  if (isViewCommand(command)) return withViewportWarnings(executeViewCommand(model, command));
+  if (isEditBatchCommand(command)) return warned(executeEditBatch(model, command, context));
+  if (isBatchCommand(command)) return warned(executeBatchCommand(model, command));
+  if (isViewCommand(command)) return warned(executeViewCommand(model, command));
   if (isRoutingCommand(command)) return guard(() => executeRoutingCommand(model, command));
   if (isConnectCommand(command)) return guard(() => executeConnectCommand(model, command, executeCommand));
   if (isTrimAlignCommand(command)) return guard(() => executeTrimAlignCommand(model, command, executeCommand));

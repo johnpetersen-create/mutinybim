@@ -64,6 +64,12 @@ import {
   type Vec2,
   STILL_RESOLUTION_PRESETS,
   cameraPathSchema,
+  flythroughSchema,
+  flythroughSummary,
+  viewCamera3d,
+  type Flythrough,
+  type FlythroughShot,
+  type ViewElement,
   stillRenderSpecSchema,
   type CameraKeyframe,
   type CameraPath,
@@ -463,6 +469,10 @@ export interface RenderingKit {
   stillSpec(spec?: StillSpecInput): StillRenderSpec;
   /** Validate and build a smooth multi-keyframe Catmull-Rom `CameraPath` for flythrough previews and video/frame recording. */
   cameraPath(spec: CameraPathSpecInput): CameraPath;
+  /** Save a presentation flythrough (shots, captions, title cards, soundtrack) as a 3D view Render Export lists and exports. Returns the view id. */
+  saveFlythrough(spec: FlythroughSpecInput): string;
+  /** The model's saved flythroughs, with their shots, captions, title cards and soundtrack. */
+  flythroughs(): readonly SavedFlythroughInfo[];
   /** Set or clear per-element texture UV scale, offset, and rotation overrides (`material.uv_*`) to align brick courses, tile joints, or wood grain. */
   setMaterialUv(elementIds: string | readonly string[], uv: MaterialUvInput | null): void;
   /** Ingest a WGS84 GeoJSON `FeatureCollection` of surrounding building footprints into `site.visualContext.surroundingMassing` anchored to the site's georeference. */
@@ -582,6 +592,85 @@ export interface CameraPathSpecInput {
   readonly keyframes: readonly CameraPathKeyframeInput[];
 }
 
+/** One shot of a saved flythrough: a saved 3D view to frame it from, or an explicit eye and target. */
+export interface FlythroughShotInput {
+  /** A saved 3D view (id or name): its camera frames the shot and its atmosphere lights it. */
+  readonly view?: string;
+  readonly eye?: readonly [Measure, Measure, Measure];
+  readonly target?: readonly [Measure, Measure, Measure];
+  readonly fovDeg?: number;
+  /** Seconds the camera takes to move here from the previous shot (default 4; ignored on the first shot). */
+  readonly travelSec?: number;
+  /** Seconds the camera pauses here before moving on (0–60). */
+  readonly holdSec?: number;
+  /** Caption burned into the video from this shot until the next one (up to 200 characters). */
+  readonly caption?: string;
+  /** Shot name shown in the editor's storyboard list (default: the view's name). */
+  readonly label?: string;
+  /** Easing of the move that leaves this shot (default `ease_in_out`). */
+  readonly easing?: CameraPathEasing;
+  readonly atmosphere?: ViewAtmosphere;
+}
+
+/** A full-frame title card played before a shot (`atShot`, default 0) or at the end (`"end"`). */
+export interface FlythroughTitleCardInput {
+  readonly title: string;
+  readonly subtitle?: string;
+  /** Seconds on screen (0.5–30, default 3). */
+  readonly durationSec?: number;
+  readonly atShot?: number | "end";
+}
+
+/** A soundtrack the editor mixes under the exported video. The model keeps the address only. */
+export interface FlythroughSoundtrackInput {
+  /** https:// address or site-relative /path of an audio file the browser can play. */
+  readonly uri: string;
+  readonly title?: string;
+  readonly credit?: string;
+  /** 0–1 (default 0.8). */
+  readonly volume?: number;
+  readonly startOffsetSec?: number;
+  readonly fadeInSec?: number;
+  readonly fadeOutSec?: number;
+}
+
+export interface FlythroughSpecInput {
+  /** Saved flythrough (3D view) id. An existing flythrough with this id is replaced. */
+  readonly id?: string;
+  /** Name in the view browser and in Render Export. */
+  readonly name: string;
+  /** Frame rate of the exported video (10–60, default 30). */
+  readonly fps?: number;
+  readonly shots: readonly FlythroughShotInput[];
+  readonly titleCards?: readonly FlythroughTitleCardInput[];
+  readonly soundtrack?: FlythroughSoundtrackInput | null;
+  /** The view's own look between shots that set none. */
+  readonly atmosphere?: ViewAtmosphere;
+}
+
+/** A saved flythrough as `rendering.flythroughs` reads it back. */
+export interface SavedFlythroughInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly fps: number;
+  /** Video length, title cards and holds included. */
+  readonly durationSec: number;
+  readonly atmosphere?: ViewAtmosphere;
+  readonly shots: readonly {
+    readonly label?: string;
+    readonly caption?: string;
+    readonly timeSec: number;
+    readonly holdSec?: number;
+    readonly fovDeg: number;
+    readonly easing?: CameraPathEasing;
+    readonly atmosphere?: ViewAtmosphere;
+    readonly eyeMm: { readonly x: number; readonly y: number; readonly z: number };
+    readonly targetMm: { readonly x: number; readonly y: number; readonly z: number };
+  }[];
+  readonly titleCards: readonly { readonly title: string; readonly subtitle?: string; readonly durationSec: number; readonly atShot: number }[];
+  readonly soundtrack?: FlythroughSoundtrackInput;
+}
+
 const MATERIAL_FILTER_OPTIONS = knownOptionKeys<MaterialFilter>({
   pattern: true,
   query: true,
@@ -650,6 +739,49 @@ const EXPORT_GLB_OPTIONS = knownOptionKeys<ExportGlbSummaryOptions>({
   level: true,
   centerAtOrigin: true,
 });
+
+const FLYTHROUGH_OPTIONS = knownOptionKeys<FlythroughSpecInput>({
+  id: true,
+  name: true,
+  fps: true,
+  shots: true,
+  titleCards: true,
+  soundtrack: true,
+  atmosphere: true,
+});
+
+const FLYTHROUGH_SHOT_OPTIONS = knownOptionKeys<FlythroughShotInput>({
+  view: true,
+  eye: true,
+  target: true,
+  fovDeg: true,
+  travelSec: true,
+  holdSec: true,
+  caption: true,
+  label: true,
+  easing: true,
+  atmosphere: true,
+});
+
+const FLYTHROUGH_CARD_OPTIONS = knownOptionKeys<FlythroughTitleCardInput>({
+  title: true,
+  subtitle: true,
+  durationSec: true,
+  atShot: true,
+});
+
+const FLYTHROUGH_SOUNDTRACK_OPTIONS = knownOptionKeys<FlythroughSoundtrackInput>({
+  uri: true,
+  title: true,
+  credit: true,
+  volume: true,
+  startOffsetSec: true,
+  fadeInSec: true,
+  fadeOutSec: true,
+});
+
+const DEFAULT_FLYTHROUGH_TRAVEL_SEC = 4;
+const DEFAULT_TITLE_CARD_SEC = 3;
 
 const KNOWN_PATTERNS: ReadonlySet<string> = new Set(MATERIAL_PATTERNS);
 const KNOWN_DETAILS: ReadonlySet<string> = new Set<ExportDetail>(["coarse", "medium", "fine"]);
@@ -1610,6 +1742,172 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     return parsed.data;
   }
 
+  function findThreeDView(model: ModelState, ref: string): ViewElement | null {
+    const key = ref.trim();
+    const views = elementsOfKind(model.elements, "view").filter((v) => !v.deleted && v.viewType === "three_d");
+    return views.find((v) => v.id === key) ?? views.find((v) => v.name.trim().toLowerCase() === key.toLowerCase()) ?? null;
+  }
+
+  function saveFlythrough(spec: FlythroughSpecInput): string {
+    const caller = "rendering.saveFlythrough";
+    assertKnownOptions(spec, FLYTHROUGH_OPTIONS, caller);
+    const cleanName = typeof spec.name === "string" ? spec.name.trim() : "";
+    if (!cleanName) throw new ScriptRunError(`${caller} requires a non-empty name.`);
+    if (!Array.isArray(spec.shots) || spec.shots.length < 2) {
+      throw new ScriptRunError(`${caller} needs at least two shots: the camera moves from one to the next.`);
+    }
+    const viewAtmosphere = spec.atmosphere !== undefined ? parseViewAtmosphereInput({ atmosphere: spec.atmosphere }, caller) : undefined;
+
+    const plan = onWorking(ctx, caller, (model) => {
+      const existing = spec.id?.trim() ? (model.elements[spec.id.trim()] as ViewElement | undefined) : undefined;
+      if (existing && !existing.deleted && (existing.kind !== "view" || existing.viewType !== "three_d")) {
+        throw new ScriptRunError(`${caller}: "${spec.id}" is not a 3D view, so it can't hold a flythrough. Pick another id.`);
+      }
+      let timeSec = 0;
+      const shots: FlythroughShot[] = spec.shots.map((shot, idx) => {
+        const where = `${caller} shots[${idx}]`;
+        if (!shot || typeof shot !== "object") throw new ScriptRunError(`${where} must be an object.`);
+        assertKnownOptions(shot, FLYTHROUGH_SHOT_OPTIONS, where);
+        let eyeMm: { x: number; y: number; z: number };
+        let targetMm: { x: number; y: number; z: number };
+        let fovDeg = shot.fovDeg;
+        let atmosphere = shot.atmosphere;
+        let label = shot.label;
+        if (shot.view !== undefined) {
+          if (shot.eye !== undefined || shot.target !== undefined) {
+            throw new ScriptRunError(`${where}: give either a saved view or an eye and target, not both.`);
+          }
+          const view = findThreeDView(model, String(shot.view));
+          if (!view) throw new ScriptRunError(`${where}: no saved 3D view "${shot.view}". Save one with rendering.realisticView first, or give an eye and target.`);
+          const cam = viewCamera3d(model, view);
+          if (!cam) throw new ScriptRunError(`${where}: 3D view "${view.name}" has no camera yet.`);
+          eyeMm = { ...cam.eye };
+          targetMm = { ...cam.target };
+          fovDeg ??= cam.fovDeg;
+          atmosphere ??= view.props?.atmosphere;
+          label ??= view.name;
+        } else {
+          if (shot.eye === undefined || shot.target === undefined) {
+            throw new ScriptRunError(`${where} needs a saved view or both an eye and a target.`);
+          }
+          eyeMm = tuple3Mm(shot.eye, `${where}.eye`);
+          targetMm = tuple3Mm(shot.target, `${where}.target`);
+        }
+        if (Math.hypot(targetMm.x - eyeMm.x, targetMm.y - eyeMm.y, targetMm.z - eyeMm.z) < 1) {
+          throw new ScriptRunError(`${where}: the camera eye and target must be at least 1 mm apart.`);
+        }
+        if (idx > 0) {
+          const travel = shot.travelSec ?? DEFAULT_FLYTHROUGH_TRAVEL_SEC;
+          if (!Number.isFinite(travel) || travel <= 0 || travel > 600) {
+            throw new ScriptRunError(`${where}.travelSec must be more than 0 and at most 600 seconds.`);
+          }
+          timeSec = Math.round((timeSec + travel) * 1000) / 1000;
+        }
+        return {
+          timeSec,
+          eyeMm,
+          targetMm,
+          fovDeg: Math.min(110, Math.max(15, fovDeg ?? DEFAULT_REALISTIC_FOV_DEG)),
+          easing: shot.easing ?? "ease_in_out",
+          ...(label !== undefined && label.trim() ? { label: label.trim().slice(0, 120) } : {}),
+          ...(atmosphere !== undefined ? { atmosphere } : {}),
+          ...(shot.holdSec !== undefined ? { holdSec: shot.holdSec } : {}),
+          ...(shot.caption !== undefined ? { caption: shot.caption } : {}),
+        };
+      });
+      return { shots, existing: existing && !existing.deleted ? existing : undefined };
+    });
+
+    const titleCards = (spec.titleCards ?? []).map((card, idx) => {
+      const where = `${caller} titleCards[${idx}]`;
+      assertKnownOptions(card, FLYTHROUGH_CARD_OPTIONS, where);
+      const atShot = card.atShot === "end" ? plan.shots.length : (card.atShot ?? 0);
+      return {
+        title: card.title,
+        ...(card.subtitle !== undefined ? { subtitle: card.subtitle } : {}),
+        durationSec: card.durationSec ?? DEFAULT_TITLE_CARD_SEC,
+        atShot,
+      };
+    });
+    if (spec.soundtrack) assertKnownOptions(spec.soundtrack, FLYTHROUGH_SOUNDTRACK_OPTIONS, `${caller} soundtrack`);
+
+    const parsed = flythroughSchema.safeParse({
+      fps: spec.fps ?? 30,
+      shots: plan.shots,
+      ...(titleCards.length > 0 ? { titleCards } : {}),
+      ...(spec.soundtrack ? { soundtrack: spec.soundtrack } : {}),
+    });
+    if (!parsed.success) {
+      const msg = parsed.error.issues.map((i) => `${i.path.join(".") || "flythrough"}: ${i.message}`).join("; ");
+      throw new ScriptRunError(`${caller}: invalid flythrough (${msg}).`);
+    }
+    const flythrough: Flythrough = parsed.data;
+
+    // The view opens on the first shot, so the browser and a sheet show the opening frame.
+    const first = flythrough.shots[0]!;
+    const dist = Math.hypot(first.targetMm.x - first.eyeMm.x, first.targetMm.y - first.eyeMm.y, first.targetMm.z - first.eyeMm.z);
+    const camera: View3dCamera = {
+      eye: first.eyeMm,
+      target: first.targetMm,
+      up: Math.abs((first.targetMm.z - first.eyeMm.z) / dist) > 0.999 ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 },
+      fovDeg: first.fovDeg,
+      orthoHeightMm: Math.min(MAX_CAMERA_MM, Math.max(1000, Math.round(2 * dist * Math.tan(((first.fovDeg * Math.PI) / 180) / 2)))),
+    };
+    const lookAtmosphere = viewAtmosphere ?? first.atmosphere;
+
+    if (plan.existing) {
+      const viewId = plan.existing.id;
+      if (plan.existing.name !== cleanName) ctx.edit({ type: "rename_view", viewId, name: cleanName });
+      ctx.edit({
+        type: "set_view_properties",
+        viewId,
+        props: { flythrough, ...(lookAtmosphere ? { atmosphere: lookAtmosphere } : {}) },
+      });
+      ctx.edit({ type: "set_3d_view_camera", viewId, camera, projection: "perspective" });
+      return viewId;
+    }
+
+    const viewId = spec.id?.trim() || ctx.id("flythrough");
+    ctx.edit({
+      type: "create_view",
+      viewId,
+      name: cleanName,
+      viewType: "three_d",
+      props: {
+        visualStyle: "realistic",
+        projection: "perspective",
+        detailLevel: "fine",
+        cropView: false,
+        showCropBox: false,
+        flythrough,
+        ...(lookAtmosphere ? { atmosphere: lookAtmosphere } : {}),
+      },
+    });
+    ctx.edit({ type: "set_3d_view_camera", viewId, camera, projection: "perspective" });
+    return viewId;
+  }
+
+  function flythroughs(): readonly SavedFlythroughInfo[] {
+    return onWorking(ctx, "rendering.flythroughs", (model) =>
+      elementsOfKind(model.elements, "view")
+        .filter((v) => !v.deleted && v.viewType === "three_d" && v.props?.flythrough)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((v) => {
+          const f = v.props!.flythrough!;
+          return {
+            id: v.id,
+            name: v.name,
+            fps: f.fps,
+            durationSec: Math.round(flythroughSummary(f).durationSec * 1000) / 1000,
+            ...(v.props?.atmosphere ? { atmosphere: v.props.atmosphere } : {}),
+            shots: f.shots.map((shot) => ({ ...shot })),
+            titleCards: (f.titleCards ?? []).map((card) => ({ ...card })),
+            ...(f.soundtrack ? { soundtrack: { ...f.soundtrack } } : {}),
+          };
+        }),
+    );
+  }
+
   function setMaterialUv(elementIds: string | readonly string[], uv: MaterialUvInput | null): void {
     const ids = normalizeElementIds(elementIds, "rendering.setMaterialUv");
     if (uv === null) {
@@ -1851,6 +2149,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     setViewAtmosphere,
     stillSpec,
     cameraPath,
+    saveFlythrough,
+    flythroughs,
     setMaterialUv,
     importSiteBuildingsGeoJson,
     importSiteDemGrid,
@@ -1883,6 +2183,8 @@ export interface RenderingNamespace {
   setViewAtmosphere(ctx: ScriptContext, viewId: string, atmosphere: ViewAtmosphere | null): void;
   stillSpec(ctx: ScriptContext, spec?: StillSpecInput): StillRenderSpec;
   cameraPath(ctx: ScriptContext, spec: CameraPathSpecInput): CameraPath;
+  saveFlythrough(ctx: ScriptContext, spec: FlythroughSpecInput): string;
+  flythroughs(ctx: ScriptContext): readonly SavedFlythroughInfo[];
   setMaterialUv(ctx: ScriptContext, elementIds: string | readonly string[], uv: MaterialUvInput | null): void;
   importSiteBuildingsGeoJson(ctx: ScriptContext, geojson: unknown, opts?: ImportSiteBuildingsGeoJsonOptions): { readonly count: number; readonly ids: readonly string[] };
   importSiteDemGrid(ctx: ScriptContext, demGrid: DemElevationGrid, opts?: ImportSiteDemGridOptions): { readonly surfaceId: string; readonly pointCount: number };
@@ -1956,6 +2258,12 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   },
   cameraPath(ctx: ScriptContext, spec: CameraPathSpecInput): CameraPath {
     return createRenderingKit(ctx).cameraPath(spec);
+  },
+  saveFlythrough(ctx: ScriptContext, spec: FlythroughSpecInput): string {
+    return createRenderingKit(ctx).saveFlythrough(spec);
+  },
+  flythroughs(ctx: ScriptContext): readonly SavedFlythroughInfo[] {
+    return createRenderingKit(ctx).flythroughs();
   },
   setMaterialUv(ctx: ScriptContext, elementIds: string | readonly string[], uv: MaterialUvInput | null): void {
     createRenderingKit(ctx).setMaterialUv(elementIds, uv);

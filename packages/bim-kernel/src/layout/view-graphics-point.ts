@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { resolveViewProps } from "../documents";
 import { categoryLook } from "../categories/resolve";
 import type { Primitive } from "../drawing/sheet";
 import { defineExtensionPoint } from "../packs/contract";
@@ -51,6 +52,8 @@ export interface ViewGraphicsRow {
   readonly layer?: ViewGraphicsLayer;
   /** Draw into `ctx.prims`. `hints` is the view's stored record under `hintsKey` (undefined when the view has none). */
   draw(ctx: ViewGraphicsContext, hints: unknown): void;
+  /** Add to model z for printed spot elevations only. Absent means no requested shift. */
+  spotElevationOffsetMm?(elements: ModelState["elements"], hints: unknown): number | undefined;
   /** Optional second pass drawn on top of parts (e.g. labels for an `under_parts` row so labels stay above masks and avoid part marks). */
   drawOver?(ctx: ViewGraphicsContext, hints: unknown): void;
   /** Strict writer for the record a view stores under `hintsKey`. Absent: any object. (Round 13, additive.) */
@@ -88,6 +91,21 @@ export function viewGraphicsRowProblems(rows: readonly ViewGraphicsRow[]): strin
     if (typeof row.draw !== "function") out.push(`view graphics ${row.id}: draw must be a function`);
   }
   return out;
+}
+
+/** The view's printed vertical reference. Never sum two packs' offsets.
+ * Conflicting or invalid requests must produce an unknown dimension. */
+export function viewSpotElevationOffsetMm(elements: ModelState["elements"], view: ViewElement): number | null {
+  const props = resolveViewProps(elements, view).props as Readonly<Record<string, unknown>>;
+  let offset: number | undefined;
+  for (const row of viewGraphicsRows()) {
+    if (!row.spotElevationOffsetMm || props[row.hintsKey] === undefined) continue;
+    const value = row.spotElevationOffsetMm(elements, props[row.hintsKey]);
+    if (value === undefined) continue;
+    if (!Number.isFinite(value) || (offset !== undefined && offset !== value)) return null;
+    offset = value;
+  }
+  return offset ?? 0;
 }
 
 /** The row that keeps its record under `hintsKey` in the set in force, or null. */

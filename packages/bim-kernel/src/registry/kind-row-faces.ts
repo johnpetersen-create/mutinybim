@@ -1,6 +1,7 @@
 import type { StoryRead } from "../story-reads";
 import type { UnitSystem } from "../display-units";
 import type { ViewCategory } from "../documents";
+import type { ViewGraphicsHints } from "../layout/view-graphics-point";
 import type { SolidRole } from "../drawing/solids";
 import type { Tilt } from "../geometry";
 import type { RunPoint, RunSize } from "../routing/types";
@@ -105,6 +106,13 @@ export interface PlanGraphicsContext {
   readonly lookingUp: boolean;
   /** The view's discipline id when set. */
   readonly discipline?: string;
+  /**
+   * The drawing view's add-on settings (`ViewProps` as resolved through its
+   * template), passed through as stored: a pack's face reads only the record
+   * under its own `hintsKey` (`ViewGraphicsHints`); the kernel never reads
+   * inside. Absent when no view is being drawn (the one-sheet printout).
+   */
+  readonly viewHints?: ViewGraphicsHints;
   /** The connector end joined to `ref`, or null when nothing is connected there. */
   connectedTo(ref: ConnectorRef): ConnectorRef | null;
 }

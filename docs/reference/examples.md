@@ -4356,6 +4356,88 @@ export default defineScript({
 });
 ```
 
+## Phasing a renovation from demolition to new work
+
+A parcel and an existing building in Existing (the parcel lands there on its own as site context), Phase 1 and Phase 2 after Existing with building.createPhase, a partition demolished in Phase 1, an addition built in Phase 2, a plan per phase, and building.phaseStatus reading what each plan draws.
+
+Run it: `npm run example -- phasing`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/phasing.ts`](../../packages/bim-script/examples/phasing.ts).
+
+```ts
+/**
+ * Phase a renovation: existing conditions, demolition in Phase 1, new work in Phase 2.
+ *
+ * A parcel is site context: the civil add-on marks it as existing conditions, so it
+ * is created in Existing, the first phase, without being told, and every later phase
+ * still draws the property line. The existing walls are moved to Existing with
+ * `building.setPhases`. Phase 1 and Phase 2 go after Existing with
+ * `building.createPhase`; when a new phase lands before phases that already hold
+ * work, the preview reports what its views won't draw. One existing wall is
+ * demolished in Phase 1, the addition is built in Phase 2, and a plan per phase
+ * shows each step. `building.phaseStatus` reads what each plan draws.
+ *
+ * Run: npm run example -- phasing
+ */
+import { building, civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const xy = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Phase a renovation: existing, demolition in Phase 1, addition in Phase 2");
+    ctx.note({ publicNote: "Put the site and existing walls in Existing, demolish one wall in Phase 1, build an addition in Phase 2, and add a plan per phase." });
+    const level = building.level(ctx, { name: "Renovation L1", elevation: ft(0) });
+
+    // Site context: created in Existing (the first phase) by the civil add-on's existing-conditions row.
+    const parcel = civil.siteZone(ctx, { name: "Renovation parcel", purpose: "civil.parcel", level, outline: [xy(-20, -20), xy(80, -20), xy(80, 60), xy(-20, 60)] });
+
+    // The building as found: four walls and a partition, moved to Existing.
+    const wall = (id: string, from: { x: number; y: number }, to: { x: number; y: number }) =>
+      building.wall(ctx, { id, level, from: xy(from.x, from.y), to: xy(to.x, to.y), thickness: units.in(8), height: ft(10) });
+    const south = wall("reno-south", { x: 0, y: 0 }, { x: 40, y: 0 });
+    const partition = wall("reno-partition", { x: 20, y: 0 }, { x: 20, y: 30 });
+    const existing = [
+      south,
+      wall("reno-east", { x: 40, y: 0 }, { x: 40, y: 30 }),
+      wall("reno-north", { x: 40, y: 30 }, { x: 0, y: 30 }),
+      wall("reno-west", { x: 0, y: 30 }, { x: 0, y: 0 }),
+      partition,
+    ];
+    building.setPhases(ctx, existing, { created: "Existing" });
+
+    // Two construction phases between Existing and New construction.
+    const phase1 = building.createPhase(ctx, { name: "Phase 1", after: "Existing" });
+    const phase2 = building.createPhase(ctx, { name: "Phase 2", after: phase1 });
+
+    // Phase 1 takes the partition out; Phase 2 adds a room to the east.
+    building.setPhases(ctx, [partition], { demolished: phase1 });
+    const addEast = wall("reno-add-east", { x: 60, y: 0 }, { x: 60, y: 30 });
+    const addition = [wall("reno-add-south", { x: 40, y: 0 }, { x: 60, y: 0 }), addEast, wall("reno-add-north", { x: 60, y: 30 }, { x: 40, y: 30 })];
+    building.setPhases(ctx, addition, { created: phase2 });
+
+    // A plan per phase: Existing shows the building as found, Phase 1 the demolition dashed, Phase 2 the addition.
+    for (const [phase, name] of [["phase-existing", "Existing"], [phase1, "Phase 1 - demolition"], [phase2, "Phase 2 - addition"]] as const) {
+      const view = documents.planView(ctx, { level, name: `Renovation plan - ${name}`, scale: 96 });
+      ctx.edit({ type: "set_view_properties", viewId: view, props: { phaseId: phase, phaseFilterId: "pf-all" } });
+    }
+
+    const ids = [parcel, south, partition, addEast];
+    const byPhase = {
+      existing: building.phaseStatus(ctx, ids, "Existing"),
+      phase1: building.phaseStatus(ctx, ids, phase1),
+      phase2: building.phaseStatus(ctx, ids, phase2),
+    };
+    if (byPhase.phase2[parcel] !== "existing" || byPhase.phase1[partition] !== "demolished" || byPhase.phase2[partition] !== "gone" || byPhase.phase1[addEast] !== "future" || byPhase.phase2[addEast] !== "new") {
+      throw new Error(`Unexpected phase statuses: ${JSON.stringify(byPhase)}`);
+    }
+    ctx.report("What each phase's plan draws", byPhase);
+  },
+});
+```
+
 ## Markup notes
 
 Draws a sheet with three hand-drawn review marks, finds the strokes that have no note with markups.list, writes one with markups.setNote and queues a check-set image where every mark prints its note beside it.
@@ -7098,6 +7180,108 @@ export default defineScript({
 });
 ```
 
+## Grading plan in the NAVD88 vertical datum
+
+Ties project zero to 15.00' NAVD88 with building.setSiteCrs projectBaseElevation, imports existing ground and builds a proposed pad surface in project elevations, and lays out a C-102 grading plan with civil.setSitePlanGraphics: contours on whole NAVD88 feet, FFE 15.00' NAVD88 read from the slab, an elevation datum note, and spot grades in NAVD88 from civil.gradingDiagnostics.
+
+Run it: `npm run example -- civil-grading-datum`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/civil-grading-datum.ts`](../../packages/bim-script/examples/civil-grading-datum.ts).
+
+```ts
+/**
+ * Civil grading plan in the site's vertical datum (NAVD88).
+ *
+ * The building is modelled the way architects do (Level 1 at project zero),
+ * the surveyed ground is imported in project elevations, and the site ties
+ * project zero to the datum: `building.setSiteCrs({ verticalDatum: "NAVD88",
+ * projectBaseElevation: ft(15) })` makes model z = 0 read 15.00' NAVD88.
+ * A benchmark alone only records a monument; it does not move project zero.
+ *
+ * `civil.setSitePlanGraphics` then turns a civil plan into a grading plan
+ * (no raw `set_view_properties`): contours fall on whole NAVD88 feet
+ * ("EG 14'", "EG 15'"), the pad prints "FFE 15.00' NAVD88" read from the
+ * slab's top (never a canned number), an elevation note names the datum, and
+ * `civil.gradingDiagnostics` reports spot grades in NAVD88. The same view
+ * switches to project elevations with `elevations: "project"`.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- civil-grading-datum`.
+ */
+import { defineScript, units, building, documents, civil } from "@permitzip/bim-script";
+
+const ft = units.ft;
+
+/** Survey in project elevations: ground falls 3' across the lot, below the building pad (flat at 0'), so the pad sheds water. */
+const EXISTING_LANDXML = `<?xml version="1.0"?>
+<LandXML version="1.2">
+  <Units><Imperial linearUnit="foot"/></Units>
+  <Surfaces>
+    <Surface name="Existing Grade">
+      <Definition surfType="TIN">
+        <Pnts>
+          <P id="1">0 0 -0.3</P><P id="2">0 50 -1.8</P><P id="3">0 100 -3.3</P>
+          <P id="4">80 0 -0.5</P><P id="5">80 50 -2.0</P><P id="6">80 100 -3.5</P>
+        </Pnts>
+        <Faces><F>1 2 5</F><F>1 5 4</F><F>2 3 6</F><F>2 6 5</F></Faces>
+      </Definition>
+    </Surface>
+  </Surfaces>
+</LandXML>`;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site", "view"] },
+  parameters: {},
+  notes: { publicNote: "Ties project zero to 15.00' NAVD88 and lays out a grading plan whose contours, spot grades and FFE print in NAVD88." },
+  run(ctx) {
+    ctx.label("Grading plan in the NAVD88 vertical datum (C-102)");
+
+    // 1. Level 1 is project zero; the slab on grade's top is the finished floor.
+    const level1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const floor = building.floor(ctx, {
+      level: level1,
+      points: [{ x: ft(25), y: ft(20) }, { x: ft(65), y: ft(20) }, { x: ft(65), y: ft(60) }, { x: ft(25), y: ft(60) }],
+      thickness: units.in(5),
+    });
+
+    // 2. Site CRS and the vertical tie: model z = 0 reads 15.00' NAVD88.
+    building.setSiteCrs(ctx, {
+      crsCode: "EPSG:2283",
+      crsLabel: "NAD83 / State Plane North (ftUS)",
+      horizontalDatum: "NAD83",
+      verticalDatum: "NAVD88",
+      linearUnit: "ftUS",
+      benchmarks: [{ id: "bm-1", name: "BM-1", elevation: ft(14.62), description: "Synthetic site benchmark (NAVD88)" }],
+      projectBaseElevation: ft(15),
+    });
+
+    // 3. Existing ground, the FFE pad line and the proposed surface, all in project elevations.
+    civil.importLandXml(ctx, { landXml: EXISTING_LANDXML, level: level1 });
+    const pad = civil.featureLine(ctx, {
+      name: "Building Pad",
+      role: "building_pad",
+      closed: true,
+      level: level1,
+      vertices: [
+        { x: ft(25), y: ft(20), elevation: ft(0), label: "FFE" },
+        { x: ft(65), y: ft(20), elevation: ft(0), label: "FFE" },
+        { x: ft(65), y: ft(60), elevation: ft(0), label: "FFE" },
+        { x: ft(25), y: ft(60), elevation: ft(0), label: "FFE" },
+      ],
+    });
+    civil.buildGradingSurface(ctx, { name: "Proposed Grade", role: "proposed", level: level1, featureLineIds: [pad], compositeBaseSurfaceId: "gs-existing-grade" });
+
+    // 4. The grading plan: civil graphics on a civil plan, elevations in the datum.
+    const plan = documents.planView(ctx, { level: level1, name: "Grading Plan (NAVD88)", scale: 120, discipline: "civil" });
+    civil.setSitePlanGraphics(ctx, plan, { mode: "grading", finishedFloorSlabId: floor, maskBuildingInterior: true, showLegend: true, elevations: "datum" });
+    const sheet = documents.sheet(ctx, { number: "C-102", name: "Grading Plan (NAVD88)", discipline: "civil", group: "Civil" });
+    documents.place(ctx, sheet, plan, { x: units.mm(260), y: units.mm(220) });
+
+    // 5. Read back what the plan prints.
+    ctx.report("Vertical datum", { crs: building.siteCrs(ctx), grading: civil.gradingDiagnostics(ctx, { elevations: "datum" }) });
+  },
+});
+```
+
 ## Fuel gas (hybrid 2 psi / 7 in. w.c.)
 
 A commercial kitchen and mechanical room supplied at 2 psi natural gas through a line pressure regulator to 7 in. w.c. appliances, with shutoff valve, drip leg, combustion exhaust/intake venting, IFGC 2021 zone-by-zone gas sizing, and a plan, live riser diagram, and gas schedules on sheet P-401.
@@ -8317,6 +8501,107 @@ export default defineScript({
       vents: sized.proposals.map((p) => ({ pipe: p.segmentId, kind: p.ventKind, dfu: p.dfu, developedFt: p.developedLengthFt, stacks: p.stacks, drawn: p.currentLabel, needed: p.proposedLabel, change: p.change, governs: p.governs })),
     });
     ctx.label(`Vent header: ${stackVents.length} stack vent pipes and ${header.length} header pipe(s); header sized on ${header[0]?.dfu ?? "?"} DFU from ${header[0]?.stacks?.length ?? 0} stacks.`);
+  },
+});
+```
+
+## Presentation flythrough video
+
+A synthetic mixed-use block with five realistic shots saved as one presentation flythrough: opening and end title cards, an aerial zoom-in, a pause on the unit mix, fitness over the pool deck, a walk past the dry cleaner to the sandwich shop, a caption on every shot and a soundtrack. Render Export previews it and exports WebM with captions burned in.
+
+Run it: `npm run example -- presentation-flythrough`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/presentation-flythrough.ts`](../../packages/bim-script/examples/presentation-flythrough.ts).
+
+```ts
+/**
+ * Presentation flythrough: a scripted video tour for a planning review.
+ *
+ * Builds a small synthetic mixed-use block ("Riverside Commons": shops and a
+ * fitness room on the ground floor, two floors of homes above, a pool deck
+ * beside it), saves five realistic shots, and saves them as one flythrough:
+ * an opening title card, the camera zooming in from the air, a pause on the
+ * unit mix, the fitness room looking out over the pool, a walk past the dry
+ * cleaner to the sandwich shop, captions on each shot, an end card and a
+ * soundtrack.
+ *
+ * Nothing is rendered here. The flythrough is saved in the model as a 3D
+ * view; in the editor open 3D, Render & Export, Flythrough, pick it, then
+ * Preview or Export Flythrough (WebM with the soundtrack mixed in, or PNG
+ * frames). Captions and title cards are burned into every frame.
+ *
+ * The soundtrack is an address, not a file in the model: use an https://
+ * audio file whose host allows playback from your MutinyBIM site (CORS), or a
+ * path your site serves. `/media/showcase-flythrough-theme.ogg` is the demo
+ * server's synthetic theme (`npm run demo`). Without one the video is silent.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- presentation-flythrough`.
+ */
+import { defineScript, units, building, rendering } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+const xyz = (x: number, y: number, z: number) => [ft(x), ft(y), ft(z)] as const;
+
+/** 196 homes: 102 one-bedroom, 78 two-bedroom, 16 three-bedroom (synthetic). */
+const UNIT_MIX = { "1BR": 102, "2BR": 78, "3BR": 16 } as const;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["view"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Saved a synthetic presentation flythrough with captions, title cards and a soundtrack." });
+    ctx.label("Riverside Commons presentation flythrough: five realistic shots, captions, title cards and a soundtrack");
+
+    // A 120 x 60 ft block: shops and fitness on the ground floor, homes on two floors above.
+    const ground = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "Level 2", elevation: ft(16) });
+    const l3 = building.level(ctx, { name: "Level 3", elevation: ft(27) });
+    const box = [at(0, 0), at(120, 0), at(120, 60), at(0, 60)];
+    building.walls(ctx, { level: ground, points: box, closed: true, thickness: units.in(10), height: ft(16) });
+    building.walls(ctx, { level: l2, points: box, closed: true, thickness: units.in(8), height: ft(11) });
+    building.walls(ctx, { level: l3, points: box, closed: true, thickness: units.in(8), height: ft(11) });
+    // Ground floor: dry cleaner | sandwich shop | fitness (east end, glazed toward the pool).
+    building.walls(ctx, { level: ground, points: [at(40, 0), at(40, 60)], thickness: units.in(5), height: ft(16) });
+    building.walls(ctx, { level: ground, points: [at(80, 0), at(80, 60)], thickness: units.in(5), height: ft(16) });
+    building.spaceInWalls(ctx, { level: ground, inside: at(20, 30), number: "101", name: "Dry cleaner" });
+    building.spaceInWalls(ctx, { level: ground, inside: at(60, 30), number: "102", name: "Sandwich shop" });
+    building.spaceInWalls(ctx, { level: ground, inside: at(100, 30), number: "103", name: "Fitness" });
+    building.room(ctx, { level: ground, number: "104", name: "Pool deck", outline: [at(124, 0), at(170, 0), at(170, 60), at(124, 60)] });
+
+    // Five realistic shots. Each is a saved 3D view on its own, too.
+    const aerial = rendering.realisticView(ctx, { name: "Shot 1 — Aerial", eye: xyz(-140, -160, 150), target: xyz(70, 30, 10), fovDeg: 40, lightingPreset: "afternoon" });
+    const homes = rendering.realisticView(ctx, { name: "Shot 2 — Homes above the shops", eye: xyz(40, -90, 45), target: xyz(60, 30, 30), fovDeg: 45, lightingPreset: "afternoon" });
+    const fitness = rendering.realisticView(ctx, { name: "Shot 3 — Fitness over the pool", eye: xyz(86, 30, 5.5), target: xyz(150, 30, 2), fovDeg: 60, lightingPreset: "afternoon" });
+    const cleaner = rendering.realisticView(ctx, { name: "Shot 4 — Dry cleaner", eye: xyz(10, -24, 5.5), target: xyz(20, 10, 5), fovDeg: 55, lightingPreset: "afternoon" });
+    const lunch = rendering.realisticView(ctx, { name: "Shot 5 — Sandwich shop", eye: xyz(52, -18, 5.5), target: xyz(60, 20, 5), fovDeg: 55, lightingPreset: "afternoon" });
+
+    const total = UNIT_MIX["1BR"] + UNIT_MIX["2BR"] + UNIT_MIX["3BR"];
+    const pct = (n: number) => `${Math.round((n / total) * 100)}%`;
+    const flythrough = rendering.saveFlythrough(ctx, {
+      name: "Riverside Commons — Presentation Flythrough",
+      fps: 30,
+      shots: [
+        { view: aerial, caption: `Riverside Commons: ${total} homes over street-level shops` },
+        { view: homes, travelSec: 5, holdSec: 2, caption: `Unit mix: ${total} units — 1BR ${pct(UNIT_MIX["1BR"])} / 2BR ${pct(UNIT_MIX["2BR"])} / 3BR ${pct(UNIT_MIX["3BR"])}` },
+        { view: fitness, travelSec: 6, holdSec: 2, caption: "Fitness overlooks the pool deck" },
+        { view: cleaner, travelSec: 6, caption: "Drop the dry cleaning on the way out" },
+        { view: lunch, travelSec: 4, holdSec: 2, caption: "…and pick up a sandwich next door" },
+      ],
+      titleCards: [
+        { title: "Riverside Commons", subtitle: "Mixed-use presentation · synthetic example", durationSec: 3 },
+        { title: "Riverside Commons", subtitle: "Saved with rendering.saveFlythrough", durationSec: 2.5, atShot: "end" },
+      ],
+      soundtrack: { uri: "/media/showcase-flythrough-theme.ogg", title: "Showcase theme (synthetic)", volume: 0.7 },
+    });
+
+    const saved = rendering.flythroughs(ctx).find((f) => f.id === flythrough);
+    ctx.report("Flythrough", {
+      id: flythrough,
+      durationSec: saved?.durationSec,
+      shots: saved?.shots.map((s) => `${s.label}: ${s.caption}`),
+      unitMix: UNIT_MIX,
+    });
   },
 });
 ```

@@ -92,9 +92,12 @@ export interface ImportGeometry {
   readonly unread: string | null;
   /**
    * The reader traced the whole uncut product to one exact extrusion or a single mesh of simple
-   * faces (world coordinates, ordered outwards). The kernel still has to match it to the saved box.
+   * faces (world coordinates, ordered outwards). "extrusion": an outline of straight edges, given as
+   * `extrusions[0].base` (a `circle` there is the reader's reading of many short edges, not proof of
+   * one). "circle": a solid circle profile, given as `extrusions[0].circle`. The kernel still has to
+   * match it to the box, prism or cylinder it would store.
    */
-  readonly boxEvidence?: "extrusion" | { readonly faces: readonly (readonly ImportPoint[])[] };
+  readonly boxEvidence?: "extrusion" | "circle" | { readonly faces: readonly (readonly ImportPoint[])[] };
 }
 
 /** An opening without a usable fill, a recess or a projection the file gives a product (`ImportProduct.features`). */

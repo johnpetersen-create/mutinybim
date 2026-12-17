@@ -48,6 +48,8 @@ import {
   type UnitSystem,
   type Vec2,
   type ViewElement,
+  flythroughSchema,
+  viewCamera3d,
 } from "@permitzip/bim-kernel";
 import { measure } from "@permitzip/bim-units";
 import { PACK_READ_POINT, PackSet, WHOLE_MODEL_READ_SCOPE, isPackRefusal, withModelStatePacks, type Pack } from "@permitzip/bim-kernel/packs";
@@ -5087,6 +5089,9 @@ function buildShowcase(modelId: string): ModelState {
         ],
       },
     },
+    // Vertical tie (Bug #7): project zero — the Level 1 slab top, FFE — reads 102.00' NAVD88. Civil plans print contours,
+    // spot grades and FFE in NAVD88 from this tie (`building.setSiteCrs({ projectBaseElevation })`); BM-1 is only a monument.
+    { type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 0, northSouth: 0, elevation: 102 * FT } },
     // Multi-port per-pipe end inverts on storm runs (Issue #314): SMH-1 receives CI-1 at -4.85' and CI-2 at -4.75', discharging at -4.95'.
     { type: "set_element_values", elementIds: ["st-101-s1"], values: { [START_INVERT_KEY]: Math.round(-4.40 * FT), [END_INVERT_KEY]: Math.round(-4.85 * FT) } },
     { type: "set_element_values", elementIds: ["st-102-s1"], values: { [START_INVERT_KEY]: Math.round(-4.45 * FT), [END_INVERT_KEY]: Math.round(-4.75 * FT) } },
@@ -5543,6 +5548,7 @@ function buildShowcase(modelId: string): ModelState {
   const CIVIL_GRADING_SITE_HIDE = {
     ...CIVIL_SITE_HIDE,
     rooms: { visible: false },
+    [`service:${UTILITY_SERVICE.electricSite}`]: { visible: false },
     doors_windows: { visible: false },
     "mep.plumbing_equipment": { visible: false },
     [`service:${UTILITY_SERVICE.water}`]: { visible: false },
@@ -5606,9 +5612,15 @@ function buildShowcase(modelId: string): ModelState {
         viewBottomMm: Math.round(-12 * FT),
         viewDepthMm: 0,
         categoryOverrides: CIVIL_GRADING_SITE_HIDE,
+        showClearanceLabels: false,
+        hiddenElementIds: ["cad-arch-plan-l1"],
+        // Storm schedules on C-101 read project elevations, so this plan does too;
+        // C-106 prints the same grading in NAVD88.
         civilSite: {
           mode: "grading",
           maskBuildingInterior: true,
+          elevations: "project",
+          finishedFloorSlabId: "slab-l1-main",
         },
       },
     },
@@ -5616,6 +5628,15 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_view", viewId: "view-sched-civil-pipes", name: "Storm Pipe Schedule", viewType: "schedule", props: { discipline: "civil", scheduleV2: STORM_PIPE_SCHEDULE } },
     { type: "create_view", viewId: "view-sched-civil-catchments", name: "Storm Catchment Schedule", viewType: "schedule", props: { discipline: "civil", scheduleV2: STORM_CATCHMENT_SCHEDULE } },
     { type: "create_view", viewId: "view-sched-civil-surfaces", name: "Grading Surface Schedule", viewType: "schedule", props: { discipline: "civil", scheduleV2: GRADING_SURFACE_SCHEDULE } },
+    // Keep this long storm size tag clear of the finished-grade contour in both unit systems.
+    {
+      type: "add_drawing_item",
+      itemId: "tag-storm-101",
+      ownerId: "view-civil-site",
+      shape: "tag",
+      points: [pt(27 * FT, -22 * FT)],
+      tag: { elementId: "st-101-s1", template: "pipe_size", leader: true, mask: true, textSizeMm: 2 },
+    },
     // Movable kernel spot-elevation annotations on the Civil Site plan — live-sampled from the proposed TIN surface via querySurfaceElevation.
     ...([
       { id: "spot-civil-fg-ne", prefix: "FG ", at: pt(66 * FT, 38 * FT), head: pt(71 * FT, 43 * FT) },
@@ -5655,10 +5676,51 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: `RAW CUT: ${cutYd3.toFixed(1)} yd³   |   RAW FILL: ${fillYd3.toFixed(1)} yd³   |   RAW NET: ${netYd3 >= 0 ? "+" : ""}${netYd3.toFixed(1)} yd³` }] },
         { runs: [{ text: `ADJUSTED (6" TOPSOIL ${topsoilYd3.toFixed(0)} yd³, 0.85 SHRINK / 1.15 SWELL): CUT ${adjCutYd3.toFixed(1)} yd³ | FILL ${adjFillYd3.toFixed(1)} yd³ | NET ${adjNetYd3 >= 0 ? "+" : ""}${adjNetYd3.toFixed(1)} yd³ (${earthworkBal.haulDirection.toUpperCase()})` }] },
         { runs: [{ text: "DESIGN STORM: 10-YR IDF Rational Method + FHWA HEC-22 HGL/EGL, Min Pipe Slope: 0.50%, ASTM C76 Class III RCP." }] },
-        { runs: [{ text: "DATUM & CRS: NAD83 / State Plane North (ftUS, EPSG:2283, Grid Factor 0.99995) | NAVD88 | BM-1 EL = 100.00'." }] },
+        { runs: [{ text: "DATUM & CRS: NAD83 / State Plane North (ftUS, EPSG:2283, Grid Factor 0.99995). SEE PLAN FOR PROJECT ZERO. C-106 SHOWS DATUM ELEVATIONS." }] },
         { runs: [{ text: siteReviewWords }] },
         { runs: [{ text: "NORTH LAWN WALL: Check ground contact and finish grade along the middle 8 ft of its south face." }] },
         { runs: [{ text: "NOTE: Preliminary engine takeoff — requires review by a licensed civil engineer prior to permit or bid." }] },
+      ],
+    },
+    // Sheet C-106: the same grading in the NAVD88 vertical datum (Bug #7) — contours on whole NAVD88 feet, FFE read from the
+    // Level 1 slab top through the project base point's datum elevation, and the elevation datum note. The view's civil
+    // graphics are what `civil.setSitePlanGraphics(ctx, view, { mode: "grading", elevations: "datum" })` stores.
+    {
+      type: "create_view",
+      viewId: "view-civil-grading-navd88",
+      name: "Grading Plan — NAVD88 Datum Elevations",
+      viewType: "floor_plan",
+      crop: { min: pt(-52 * FT, -44 * FT), max: pt(264 * FT, 112 * FT) },
+      props: {
+        level: "Level 1",
+        discipline: "civil",
+        scale: 240,
+        visualStyle: "wireframe",
+        phaseId: "phase-new",
+        phaseFilterId: "pf-complete",
+        viewBottomMm: Math.round(-12 * FT),
+        viewDepthMm: 0,
+        categoryOverrides: CIVIL_GRADING_SITE_HIDE,
+        showClearanceLabels: false,
+        hiddenElementIds: ["cad-arch-plan-l1"],
+      },
+    },
+    { type: "set_view_properties", viewId: "view-civil-grading-navd88", props: { civilSite: { mode: "grading", maskBuildingInterior: true, showLegend: true, elevations: "datum", finishedFloorSlabId: "slab-l1-main" } } },
+    { type: "create_sheet", sheetId: "sheet-c106", number: "C-106", name: "GRADING PLAN (NAVD88 DATUM)", discipline: "civil", group: "Civil", sortOrder: 56 },
+    { type: "place_viewport", viewportId: "vp-civil-grading-navd88", sheetId: "sheet-c106", viewId: "view-civil-grading-navd88", center: { x: 255, y: 245 } },
+    {
+      type: "create_text_note",
+      itemId: "note-c106-datum",
+      ownerId: "sheet-c106",
+      at: { x: 560, y: 120 },
+      width: 240,
+      paragraphs: [
+        { runs: [{ text: "VERTICAL DATUM", bold: true }] },
+        { runs: [{ text: "SEE THE PLAN FOR THE ELEVATION REFERENCE AND PROJECT ZERO." }] },
+        { runs: [{ text: "THE PROJECT BASE POINT TIES MODEL ELEVATIONS TO THE SITE." }] },
+        { runs: [{ text: "BM-1 IS A CONTROL MONUMENT. VERIFY THE TIE AGAINST THE SURVEY." }] },
+        { runs: [{ text: "FFE IS READ FROM THE SELECTED LEVEL 1 FINISHED FLOOR." }] },
+        { runs: [{ text: "C-101 SHOWS THE SAME GRADING IN PROJECT ELEVATIONS." }] },
       ],
     },
     // Sheet C-102: Commercial Site Utility Plan, Pipe/Appurtenance Schedules, ISO Fire Flow & Water/Sanitary Design Summary (Issue #317).
@@ -7992,5 +8054,97 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  m = addPresentationFlythrough(m);
   return m;
+}
+
+/** The Showcase presentation flythrough: shots framed by the saved realistic views, captions, title cards and a soundtrack. */
+export const SHOWCASE_FLYTHROUGH_VIEW_ID = "view-3d-flythrough-campus";
+
+const SHOWCASE_FLYTHROUGH_SHOTS: readonly { readonly viewId: string; readonly label: string; readonly caption: string; readonly holdSec?: number }[] = [
+  { viewId: "view-3d-hero", label: "Campus aerial", caption: "Showcase Campus: Building A studios and offices, Building B data center" },
+  { viewId: "view-3d-realistic-exterior", label: "Building A entry", caption: "Building A at golden hour: the entry facade and plaza", holdSec: 2 },
+  { viewId: "view-3d-walkthrough-reception", label: "Reception", caption: "Reception and lounge, warm evening light", holdSec: 2 },
+  { viewId: "view-3d-walkthrough-studio", label: "Design studio", caption: "Design studio: open benching under daylight", holdSec: 1.5 },
+  { viewId: "view-3d-walkthrough-conference", label: "Conference", caption: "Level 2 conference room overlooks the mezzanine", holdSec: 1.5 },
+  { viewId: "view-3d-data-center", label: "Building B", caption: "Building B: Tier III data hall with 2N cooling", holdSec: 2 },
+];
+
+/** Soundtrack served by the local demo server (`npm run demo`): a short synthetic theme generated for the demo. */
+export const SHOWCASE_FLYTHROUGH_SOUNDTRACK_URI = "/media/showcase-flythrough-theme.ogg";
+
+function addPresentationFlythrough(model: ModelState): ModelState {
+  // The same storyboard rendering.saveFlythrough saves: each shot is a saved realistic view's camera and light.
+  const shots = SHOWCASE_FLYTHROUGH_SHOTS.map((shot, i) => {
+    const view = model.elements[shot.viewId];
+    if (view?.kind !== "view") throw new Error(`showcase: missing ${shot.viewId}`);
+    const cam = viewCamera3d(model, view);
+    if (!cam) throw new Error(`showcase: ${shot.viewId} has no camera`);
+    return {
+      timeSec: i * 5,
+      eyeMm: cam.eye,
+      targetMm: cam.target,
+      fovDeg: Math.min(110, Math.max(15, cam.fovDeg)),
+      easing: "ease_in_out" as const,
+      label: shot.label,
+      caption: shot.caption,
+      ...(shot.holdSec ? { holdSec: shot.holdSec } : {}),
+      ...(view.props?.atmosphere ? { atmosphere: view.props.atmosphere } : {}),
+    };
+  });
+  const flythrough = flythroughSchema.parse({
+    fps: 30,
+    shots,
+    titleCards: [
+      { title: "Showcase Campus", subtitle: "Presentation flythrough · synthetic demo model", durationSec: 3, atShot: 0 },
+      { title: "Made with MutinyBIM", subtitle: "Saved from a script with rendering.saveFlythrough", durationSec: 2.5, atShot: shots.length },
+    ],
+    soundtrack: {
+      uri: SHOWCASE_FLYTHROUGH_SOUNDTRACK_URI,
+      title: "Showcase theme (synthetic)",
+      credit: "Generated for the MutinyBIM demo, Apache-2.0",
+      volume: 0.7,
+      fadeInSec: 1.5,
+      fadeOutSec: 2.5,
+    },
+  });
+  const first = flythrough.shots[0]!;
+  const hero = model.elements["view-3d-hero"];
+  if (hero?.kind !== "view") throw new Error("showcase: missing view-3d-hero");
+  const shotLines = SHOWCASE_FLYTHROUGH_SHOTS.map((shot, i) => ({ runs: [{ text: `${i + 1}. ${shot.label}${shot.holdSec ? ` (hold ${shot.holdSec} s)` : ""}: "${shot.caption}"` }] }));
+  return runCmds(model, [
+    {
+      type: "create_view",
+      viewId: SHOWCASE_FLYTHROUGH_VIEW_ID,
+      name: "3D Flythrough — Showcase Campus Presentation",
+      viewType: "three_d",
+      props: { discipline: "architecture", visualStyle: "realistic", projection: "perspective", detailLevel: "fine", scale: 240, flythrough, ...(first.atmosphere ? { atmosphere: first.atmosphere } : {}) },
+    },
+    {
+      type: "set_3d_view_camera",
+      viewId: SHOWCASE_FLYTHROUGH_VIEW_ID,
+      camera: { eye: first.eyeMm, target: first.targetMm, up: { x: 0, y: 0, z: 1 }, fovDeg: first.fovDeg, orthoHeightMm: Math.round(110 * FT) },
+      projection: "perspective",
+    },
+    // The campus hero's 3D box, so the sheet viewport frames the campus rather than the whole site.
+    ...(hero.props?.cropBox3d ? [{ type: "set_3d_crop_box" as const, viewId: SHOWCASE_FLYTHROUGH_VIEW_ID, box: hero.props.cropBox3d }] : []),
+    // Sheet G-028: the flythrough's opening frame and its storyboard. Render Export plays and exports it.
+    { type: "create_sheet", sheetId: "sheet-g028-flythrough", number: "G-028", name: "PRESENTATION FLYTHROUGH STORYBOARD", discipline: "general", group: "Presentation", sortOrder: 815 },
+    { type: "place_viewport", viewportId: "vp-g028-flythrough", sheetId: "sheet-g028-flythrough", viewId: SHOWCASE_FLYTHROUGH_VIEW_ID, center: { x: 225, y: 170 } },
+    { type: "create_text_note", itemId: "note-g028-storyboard", ownerId: "sheet-g028-flythrough", at: { x: 445, y: 30 }, width: 170, textSize: 3.2,
+      paragraphs: [
+        { runs: [{ text: "PRESENTATION FLYTHROUGH  •  SAVED IN THE MODEL", bold: true }] },
+        { runs: [{ text: "" }] },
+        { runs: [{ text: `OPENING CARD: "Showcase Campus" (3 s)`, bold: true }] },
+        ...shotLines,
+        { runs: [{ text: `END CARD: "Made with MutinyBIM" (2.5 s)`, bold: true }] },
+        { runs: [{ text: "" }] },
+        { runs: [{ text: "HOW IT WORKS", bold: true }] },
+        { runs: [{ text: "• Each shot is a saved realistic 3D view's camera and light. Captions burn into the video from their shot until the next." }] },
+        { runs: [{ text: "• Open 3D, Render & Export, Flythrough: pick this flythrough to preview it or export WebM with its soundtrack, or PNG frames." }] },
+        { runs: [{ text: "• A script saves the same thing with rendering.saveFlythrough and reads it back with rendering.flythroughs." }] },
+        { runs: [{ text: "• The viewport shows the opening shot from the view's 3D box." }] },
+      ],
+    },
+  ]);
 }

@@ -80,7 +80,7 @@ describe("boxFromEvidence", () => {
     const size = P(4000, 50, 100);
     for (let deg = 0.5; deg < 90; deg += 0.5) {
       const { boxEvidence } = faces(origin, deg, size);
-      if (!boxEvidence || boxEvidence === "extrusion") throw new Error("expected faces");
+      if (!boxEvidence || typeof boxEvidence === "string") throw new Error("expected faces");
       const base = boxEvidence.faces[0]!;
       const g = extrusion(base, P(0, 0, size.z));
       expect(matchesPartBox(g, origin, deg, size)).toBe(true);
@@ -114,7 +114,7 @@ describe("boxFromEvidence", () => {
   it("proposes a box for faces that aren't one, and the face check refuses it", () => {
     const g = faces(P(0, 0, 0), 0, P(600, 400, 900));
     const evidence = g.boxEvidence;
-    if (!evidence || evidence === "extrusion") throw new Error("expected faces");
+    if (!evidence || typeof evidence === "string") throw new Error("expected faces");
     // One top corner raised 10 mm: still level edges on the sides, but no longer a box.
     const raised = { ...g, boxEvidence: { faces: evidence.faces.map((f) => f.map((p) => (p.x > 0 && p.y > 0 && p.z > 0 ? { ...p, z: p.z + 10 } : p))) } };
     const box = boxFromEvidence(raised, 0);

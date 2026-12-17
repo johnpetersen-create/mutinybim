@@ -4271,6 +4271,8 @@ export interface SiteCrsSpec {
   readonly horizontalDatum?: string; readonly verticalDatum?: string;
   readonly linearUnit?: "m" | "ft" | "ftUS"; readonly gridScaleFactor?: number;
   readonly benchmarks?: readonly SiteCrsBenchmarkSpec[];
+  /** Project zero's vertical datum elevation (e.g. 15.00' NAVD88); easting and northing stay. */
+  readonly projectBaseElevation?: Measure;
 }
 export interface ReflexVertex {
   readonly index: number;
@@ -4776,6 +4778,16 @@ export interface CivilSweptPathSpec {
   readonly clearanceBufferFt?: number; readonly stepFt?: number;
 }
 export interface CivilSiteComplianceSpec { readonly stageId?: string; readonly iteLandUseCode?: string; }
+export type CivilSitePlanMode = "off" | "site_plan" | "grading" | "esc" | "landscaping" | "utilities" | "photometrics";
+export interface CivilSitePlanGraphicsSpec {
+  readonly mode?: CivilSitePlanMode; readonly maskBuildingInterior?: boolean;
+  readonly showMetesAndBounds?: boolean; readonly showParkingStriping?: boolean; readonly showSweptPath?: boolean;
+  readonly escStageId?: string; readonly showLegend?: boolean;
+  /** Flat slab whose top is the finished floor. Pass null to clear the selection. */
+  readonly finishedFloorSlabId?: string | null;
+  /** "datum" reads a tied vertical datum. "project" (default) reads project elevations. */
+  readonly elevations?: "datum" | "project";
+}
 export interface CivilZoningRequirementsSpec {
   readonly parcelNumber?: string; readonly zoningDistrict?: string; readonly deedRef?: string;
   readonly maxFar?: number; readonly maxImperviousPct?: number; readonly minOpenSpacePct?: number;
@@ -5525,6 +5537,40 @@ export interface CameraPath {
     readonly targetMm: { readonly x: number; readonly y: number; readonly z: number };
     readonly fovDeg: number; readonly easing?: CameraPathEasing; readonly label?: string; readonly atmosphere?: ViewAtmosphere;
   }[];
+}
+export interface FlythroughShotInput {
+  readonly view?: string;
+  readonly eye?: readonly [Measure, Measure, Measure]; readonly target?: readonly [Measure, Measure, Measure];
+  readonly fovDeg?: number; readonly travelSec?: number; readonly holdSec?: number;
+  readonly caption?: string; readonly label?: string; readonly easing?: CameraPathEasing; readonly atmosphere?: ViewAtmosphere;
+}
+export interface FlythroughTitleCardInput {
+  readonly title: string; readonly subtitle?: string; readonly durationSec?: number; readonly atShot?: number | "end";
+}
+export interface FlythroughSoundtrackInput {
+  readonly uri: string; readonly title?: string; readonly credit?: string; readonly volume?: number;
+  readonly startOffsetSec?: number; readonly fadeInSec?: number; readonly fadeOutSec?: number;
+}
+export interface FlythroughSpecInput {
+  readonly id?: string; readonly name: string; readonly fps?: number;
+  readonly shots: readonly FlythroughShotInput[];
+  readonly titleCards?: readonly FlythroughTitleCardInput[];
+  readonly soundtrack?: FlythroughSoundtrackInput | null;
+  readonly atmosphere?: ViewAtmosphere;
+}
+export interface SavedFlythroughInfo {
+  readonly id: string; readonly name: string; readonly fps: number; readonly durationSec: number;
+  readonly atmosphere?: ViewAtmosphere;
+  readonly shots: readonly {
+    readonly label?: string; readonly caption?: string; readonly timeSec: number; readonly holdSec?: number;
+    readonly fovDeg: number;
+    readonly easing?: CameraPathEasing;
+    readonly atmosphere?: ViewAtmosphere;
+    readonly eyeMm: { readonly x: number; readonly y: number; readonly z: number };
+    readonly targetMm: { readonly x: number; readonly y: number; readonly z: number };
+  }[];
+  readonly titleCards: readonly { readonly title: string; readonly subtitle?: string; readonly durationSec: number; readonly atShot: number }[];
+  readonly soundtrack?: FlythroughSoundtrackInput;
 }
 export interface RenderingExportGlbSummaryOptions {
   readonly detail?: "coarse" | "medium" | "fine"; readonly includeBase64?: boolean;

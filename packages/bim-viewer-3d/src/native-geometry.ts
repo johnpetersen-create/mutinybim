@@ -209,8 +209,8 @@ const PART_GROUP: Readonly<Record<PartCategory, RenderGroup>> = {
 
 /**
  * A placed part's solids from its type's primitives: boxes and cylinders as
- * they are, extrusions as their bounding box (the renderer draws boxes and
- * cylinders only). Heights are the level's elevation plus the part's offset.
+ * they are, extrusions as their outline pushed up (a mesh). Heights are the
+ * level's elevation plus the part's offset.
  */
 export function partSolids(part: PartInstance, type: PartTypeElement, levelElevationMm: number): Solid[] {
   const group = PART_GROUP[type.definition.category];
@@ -245,7 +245,7 @@ export function partSolids(part: PartInstance, type: PartTypeElement, levelEleva
   return out;
 }
 
-/** Boxes and cylinders as they are, extrusions as their bounding box, placed with the part. */
+/** Boxes, cylinders and extrusions as they are, placed with the part. */
 function primitiveSolids(part: PartInstance, prims: readonly ResolvedPrimitive[], levelElevationMm: number, base: { elementId: ElementId; version: number; group: RenderGroup; materialId?: string }): Solid[] {
   const yaw = (part.rotationDeg * Math.PI) / 180;
   const at = (lx: number, ly: number, lz: number) => {
@@ -267,17 +267,11 @@ function primitiveSolids(part: PartInstance, prims: readonly ResolvedPrimitive[]
       if (prim.axis === "z") out.push({ ...solidBase, shape: "cylinder", center, size: [prim.height * MM, d, d], yaw, vertical: true });
       else out.push({ ...solidBase, shape: "cylinder", center, size: [prim.height * MM, d, d], yaw: prim.axis === "x" ? yaw : yaw + Math.PI / 2 });
     } else {
-      const xs = prim.profile.map((q) => q.x);
-      const ys = prim.profile.map((q) => q.y);
-      const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-      if (maxX <= minX || maxY <= minY || prim.height <= 0) continue;
-      out.push({
-        ...solidBase,
-        shape: "box",
-        center: at((minX + maxX) / 2, (minY + maxY) / 2, prim.z + prim.height / 2),
-        size: [(maxX - minX) * MM, prim.height * MM, (maxY - minY) * MM],
-        yaw,
-      });
+      // Its outline pushed up, notches and all, as walls are drawn.
+      if (prim.profile.length < 3 || prim.height <= 0) continue;
+      const z0 = levelElevationMm + part.offsetMm + prim.z;
+      const solid = prismsSolid(base.elementId, base.version, base.group, [{ outline: prim.profile.map((q) => partToWorld(part, q)), z0, z1: z0 + prim.height }]);
+      if (solid) out.push(solidBase.materialId ? { ...solid, materialId: solidBase.materialId } : solid);
     }
   }
   return out;

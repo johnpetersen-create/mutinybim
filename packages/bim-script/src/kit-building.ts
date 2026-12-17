@@ -51,6 +51,10 @@ import {
   nearestLockableCategory,
   nearestWallFace,
   organizationOf,
+  isOrganized,
+  laterPhaseWork,
+  laterPhaseWorkWarning,
+  phaseStatusAt,
   parseThermalTextValue,
   planLevelSync,
   previewGroupAssignment,
@@ -65,6 +69,8 @@ import {
   siteBarometricPressurePa,
   siteElevationMm,
   siteOf,
+  siteCrsWouldChange,
+  SITE_ID,
   sha256HexOf,
   starterConnectionType,
   starterElementType,
@@ -87,6 +93,8 @@ import {
   type LoadService,
   type LoadTemplateItem,
   type LockableCategory,
+  type ModelState,
+  type PhaseStatus,
   type MaterialLayer,
   type NativeSubsystemReceipt,
   type NativeSubsystemRecipe,
@@ -133,7 +141,7 @@ export type { CopyTargetSpec, CopyToLevelsResult, CopyToLevelsSpec, LevelCopyRes
 export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } from "./kit-material-flow-alternatives";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
-import { hasSliceFeature, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { hasSliceFeature, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
@@ -916,6 +924,16 @@ export interface SiteCrsSpec {
   readonly linearUnit?: SiteLinearUnit;
   readonly gridScaleFactor?: number;
   readonly benchmarks?: readonly SiteBenchmarkSpec[];
+  /**
+   * Project zero's elevation in the vertical datum: `ft(15)` with
+   * `verticalDatum: "NAVD88"` makes project zero read 15.00' NAVD88, so
+   * views set to datum elevations print contours, spot grades and FFE in NAVD88.
+   * Benchmarks record surveyed monuments; they don't move project zero.
+   * Moves the project vertically on the site (`set_project_origin`,
+   * `relocate_project`); model coordinates and the site's easting and
+   * northing stay put.
+   */
+  readonly projectBaseElevation?: Measure;
 }
 
 /** Query elevation and slope at a plan point across registered terrain/grading surfaces. */
@@ -984,6 +1002,41 @@ function insulationThickness(ctx: ScriptContext, thickness: Measure) {
   }
   if (!thickness) throw new Error("Give the insulation thickness perpendicular to the roof.");
   return { [INSULATION_THICKNESS]: mm(thickness, "Insulation thickness") };
+}
+
+/** `building.createPhase`: a construction phase and where it goes in time. */
+export interface PhaseSpec {
+  readonly name: string;
+  /** The phase it comes right after (id or name); null: first; absent: last. */
+  readonly after?: string | null;
+  /** Default `phase-<name>`. */
+  readonly id?: string;
+}
+
+function phaseSlug(name: string): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `phase-${slug || "new"}`;
+}
+
+/** A phase name or position depends on the project's complete phase order, even for one wall. */
+function withPhaseOrder<T>(ctx: ScriptContext, helper: string, read: (model: ModelState) => T): T {
+  return onWorking(ctx, helper, (model) => {
+    const slice = sliceOf(ctx);
+    if (!slice || !sliceHoldsAll(slice, "organization")) {
+      throw new ScriptReadError(`${helper} needs the saved phase order. Include "organization" in reads.kinds along with the elements to check.`);
+    }
+    return read(model);
+  });
+}
+
+/** A live phase by id, else by name (case-insensitive); refused in words, listing the phases, when neither matches. */
+function phaseIdIn(model: ModelState, ref: string): string {
+  const org = organizationOf(model);
+  if (org.phaseIndex.has(ref)) return ref;
+  const low = ref.trim().toLowerCase();
+  const byName = org.phases.find((p) => p.entry.name.trim().toLowerCase() === low);
+  if (byName) return byName.id;
+  throw new ScriptRunError(`There is no phase "${ref}". The phases, in order: ${org.phases.map((p) => `${p.entry.name} (${p.id})`).join(", ")}. Read them with reads: { kinds: ["organization"] } or { all: true }.`);
 }
 
 export const building = {
@@ -1075,7 +1128,27 @@ export const building = {
           }
         : {}),
     };
-    ctx.edit({ type: "set_site_crs", crs });
+    if (spec.projectBaseElevation === undefined) {
+      ctx.edit({ type: "set_site_crs", crs });
+      return;
+    }
+    const site = onWorking(ctx, "building.setSiteCrs", (model) => {
+      const slice = sliceOf(ctx);
+      if (slice && !sliceHoldsAll(slice, "site") && !model.elements[SITE_ID] && spec.verticalDatum) {
+        throw new ScriptReadError('building.setSiteCrs needs the site to set projectBaseElevation. Add "site" to reads.kinds.');
+      }
+      return siteOf(model);
+    });
+    const datum = spec.verticalDatum ?? site.crs?.verticalDatum;
+    if (!datum?.trim() || /[\r\n]/.test(datum)) throw new ScriptRunError("building.setSiteCrs: projectBaseElevation needs a verticalDatum.");
+    // set_project_origin takes the shared elevation of the base point. The
+    // point may have been moved vertically away from project zero.
+    const elevation = mm(spec.projectBaseElevation, "Project zero elevation") + site.basePoint.z;
+    if (!Number.isFinite(elevation)) throw new ScriptRunError("building.setSiteCrs: projectBaseElevation must be finite.");
+    if (siteCrsWouldChange(site.crs, crs)) ctx.edit({ type: "set_site_crs", crs });
+    if (Math.abs(site.basePointShared.elevation - elevation) > 1e-6) {
+      ctx.edit({ type: "set_project_origin", mode: "relocate_project", shared: { ...site.basePointShared, elevation } });
+    }
   },
   /** Reads the project site's projected CRS, datum, grid scale factor, and benchmarks (`null` if unset). */
   siteCrs(ctx: ScriptContext): SiteCrs | null {
@@ -1129,6 +1202,61 @@ export const building = {
   levelSyncPlan(ctx: ScriptContext, spec: LevelSyncSpec): LevelSyncPlan {
     const storeys = storeysOf(ctx, spec);
     return onWorking(ctx, "building.levelSyncPlan", (model) => planLevelSync(model, spec.reference, storeys));
+  },
+  /**
+   * Adds a construction phase right after another (`after`: its id or name; null: first; absent: last) and returns its id
+   * (`id`, default `phase-<name>`). When it lands before phases that already hold work, the preview says so in a report:
+   * a view set to it won't draw that work, and anything that already exists belongs in an earlier phase (`building.setPhases`).
+   * Site context the add-ons mark as existing conditions (a parcel, setback or easement zone, an existing-ground surface) is
+   * created in the first phase already, so it stays visible in every phase after.
+   */
+  createPhase(ctx: ScriptContext, spec: PhaseSpec): string {
+    const id = spec.id ?? phaseSlug(spec.name);
+    // The preview counts work in every later phase. Check completeness before staging the edit.
+    const after = onCompleteWorking(ctx, "building.createPhase", (model) =>
+      spec.after === undefined || spec.after === null ? spec.after : phaseIdIn(model, spec.after),
+    );
+    ctx.edit({ type: "create_phase", phaseId: id, name: spec.name, ...(after !== undefined ? { after } : {}) });
+    const hidden = onWorking(ctx, "building.createPhase", (model) => {
+      const org = organizationOf(model);
+      const at = org.phaseIndex.get(id) ?? -1;
+      const self = org.phases[at];
+      if (!self) return null;
+      const earlier = org.phases[at - 1];
+      return laterPhaseWorkWarning(spec.name, laterPhaseWork(model, org, id, self.entry.order), earlier ? { id: earlier.id, name: earlier.entry.name } : undefined);
+    });
+    if (hidden) ctx.report(`Phase "${spec.name}": work its views won't draw`, hidden);
+    return id;
+  },
+  /**
+   * Sets the phase elements are created in and, optionally, demolished in (phase ids or names; `demolished: null` clears it),
+   * as one set_element_phases edit. A demolition before creation is refused in words.
+   */
+  setPhases(ctx: ScriptContext, ids: readonly string[], spec: { readonly created?: string; readonly demolished?: string | null }): void {
+    const [created, demolished] = withPhaseOrder(ctx, "building.setPhases", (model) => [
+      spec.created === undefined ? undefined : phaseIdIn(model, spec.created),
+      spec.demolished === undefined || spec.demolished === null ? spec.demolished : phaseIdIn(model, spec.demolished),
+    ] as const);
+    if (created === undefined && demolished === undefined) throw new ScriptRunError("building.setPhases: give created, demolished or both.");
+    ctx.edit({ type: "set_element_phases", ids: [...ids], ...(created !== undefined ? { phaseCreated: created } : {}), ...(demolished !== undefined ? { phaseDemolished: demolished } : {}) });
+  },
+  /**
+   * Where each element stands as of one phase (id or name), as a view set to that phase sees it: "new", "existing",
+   * "demolished", "temporary" (created and demolished in it), "future" (created later: not drawn) or "gone" (demolished
+   * earlier: not drawn). Ids that aren't organized model elements (views, levels, sheets) are left out. Reads only.
+   */
+  phaseStatus(ctx: ScriptContext, ids: readonly string[], phase: string): Readonly<Record<string, PhaseStatus | "future" | "gone">> {
+    return withPhaseOrder(ctx, "building.phaseStatus", (model) => {
+      const org = organizationOf(model);
+      const at = org.phaseIndex.get(phaseIdIn(model, phase)) ?? 0;
+      const out: Record<string, PhaseStatus | "future" | "gone"> = {};
+      for (const id of ids) {
+        const el = model.elements[id];
+        if (!el) throw new ScriptRunError(`building.phaseStatus: ${id} isn't in what the script reads.`);
+        if (isOrganized(el)) out[id] = phaseStatusAt(org, el, at);
+      }
+      return out;
+    });
   },
   /** One review of assigning the eligible selected ids to one existing group; does not write. */
   groupAssignmentReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly group: string }): GroupAssignmentReview {
