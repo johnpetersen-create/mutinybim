@@ -70,6 +70,7 @@ import { cameraRouteGuide } from "./camera-route-guide";
 import { releaseWalkOnBlur, WALK_SPEED_SCALE_MAX, WALK_SPEED_SCALE_MIN, WALK_SPEED_WHEEL_LOG_STEP, WalkMotion } from "./walk";
 import { walkKeyOf } from "./walk-keys";
 import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, baseMaterials, overlayMaterial, referenceMayWinPick, sameReferenceTone, setReferencePlanFaces, toneMaterial, type ReferenceTone } from "./reference-tone";
+import { replacedGlobalIds, sameIdSet } from "./reference-replaced";
 import { NO_INSETS, planFit, type FrameInsets } from "./plan-fit";
 import { CropBoxOutline, cropBoxScenePlanes, faceDragOffsetMm, gripsOnScreen, keptByPlanes, type GripOnScreen } from "./crop-box";
 import { CropCaps } from "./crop-caps";
@@ -108,6 +109,8 @@ interface LoadedEntry {
   readonly categoryIds: Map<string, number[]>;
   /** True when tone paint/category hides were deferred while the reference was hidden. */
   dirtyTone?: boolean;
+  /** Items the open model has its own converted element for (`reference-replaced.ts`), sorted. */
+  replacedIds?: number[];
 }
 export type ReferenceDiscipline = "architecture" | "mep";
 
@@ -429,6 +432,10 @@ export class ModelViewer3D {
   private readonly referenceTones = new Map<string, ReferenceTone>();
   /** Linked models switched off in this tab only. */
   private readonly sessionHiddenReferences = new Set<string>();
+  /** GlobalIds of linked elements the open model has converted (`reference-replaced.ts`): hidden in every linked model. */
+  private replacedGlobalIds: ReadonlySet<string> = new Set();
+  /** Hides for `replacedGlobalIds`, one after another, so a quick run of edits can't leave an older set applied. */
+  private replacedQueue: Promise<void> = Promise.resolve();
   /** Frames left to look for meshes using materials Fragments just made (a tile streaming in), so toned models tone them too. */
   private referenceMaterialFrames = 0;
   private readonly nativeRoot = new THREE.Group();
@@ -931,6 +938,10 @@ export class ModelViewer3D {
     const info: LoadedReference = { id: spec.id, label: spec.label, discipline: spec.discipline, loadMs: Math.round(performance.now() - t0), levels };
     const entry: LoadedEntry = { model, info, hiddenIds, toneHiddenIds: [], categoryIds: new Map(), dirtyTone: false };
     this.references.set(spec.id, entry);
+    if (await this.refreshReplaced(entry)) {
+      await this.applyReferenceVisibility(entry);
+      await this.fragments.update(true);
+    }
     this.referencesBoxCache = null;
     if (this.referenceTones.has(spec.id) || this.sessionHiddenReferences.has(spec.id)) await this.applyReferenceTone(spec.id, entry);
     void this.refreshOrbitFallback();
@@ -1129,7 +1140,50 @@ export class ModelViewer3D {
     }
     if (hiddenIds.length > 0) await model.setVisible(hiddenIds, false);
     if (toneHiddenIds.length > 0) await model.setVisible(toneHiddenIds, false);
+    if (entry.replacedIds?.length) await model.setVisible(entry.replacedIds, false);
     if (withPlanCategories && this.mode === "plan") await this.planCategoriesOf(entry, false);
+  }
+
+  /**
+   * Hide the linked elements the open model has its own converted element for,
+   * in every linked model, and show again the ones it no longer has. Called
+   * with each model the viewer draws; nothing happens while the set is the same.
+   */
+  setReplacedReferenceItems(globalIds: ReadonlySet<string>): Promise<void> {
+    if (sameIdSet(globalIds, this.replacedGlobalIds)) return this.replacedQueue;
+    this.replacedGlobalIds = globalIds;
+    this.replacedQueue = this.replacedQueue
+      .then(async () => {
+        let changed = false;
+        for (const entry of [...this.references.values()]) {
+          if (this.disposed) return;
+          if (!(await this.refreshReplaced(entry))) continue;
+          changed = true;
+          await this.applyReferenceVisibility(entry);
+        }
+        if (!changed || this.disposed) return;
+        this.referencesBoxCache = null;
+        await this.fragments.update(true);
+        this.gameWalk?.invalidateColliders();
+        this.invalidateShadows();
+      })
+      .catch((err: unknown) => console.error("[viewer] hiding converted linked elements failed", err));
+    return this.replacedQueue;
+  }
+
+  /** Look up the entry's items for the current `replacedGlobalIds`; true when they differ from what it hides now. */
+  private async refreshReplaced(entry: LoadedEntry): Promise<boolean> {
+    for (;;) {
+      const wanted = this.replacedGlobalIds;
+      const found = wanted.size === 0 ? [] : await entry.model.getLocalIdsByGuids([...wanted]);
+      // The set moved on while Fragments looked: look again for the newer one.
+      if (wanted !== this.replacedGlobalIds) continue;
+      const ids = found.filter((id): id is number => typeof id === "number").sort((a, b) => a - b);
+      const before = entry.replacedIds ?? [];
+      if (ids.length === before.length && ids.every((id, i) => id === before[i])) return false;
+      entry.replacedIds = ids;
+      return true;
+    }
   }
 
   /** Everything the linked IFC knows about one element: instance and type property sets, quantities, systems, ports. */
@@ -1153,6 +1207,7 @@ export class ModelViewer3D {
     this.clearTravelGhost();
     this.clearPositionPreview(false);
     this.lastAuthored = { accepted, view };
+    void this.setReplacedReferenceItems(replacedGlobalIds(view));
     for (const entry of this.nativeEntries) {
       this.nativeRoot.remove(entry.object);
       disposeObject(entry.object);
@@ -2775,8 +2830,9 @@ export class ModelViewer3D {
     const items = await entry.model.getItemsOfCategories([/^IFCSLAB$/, /^IFCROOF$/, /^IFCCOVERING$/, /^IFCSITE$/]);
     const ids = Object.values(items).flat();
     if (ids.length > 0) await entry.model.setVisible(ids, visible);
-    // Back in 3D, slabs return, but not the ones the view hides by category.
+    // Back in 3D, slabs return, but not the ones the view hides by category or the model has converted.
     if (visible && entry.toneHiddenIds.length > 0) await entry.model.setVisible(entry.toneHiddenIds, false);
+    if (visible && entry.replacedIds?.length) await entry.model.setVisible(entry.replacedIds, false);
   }
 
   getMode(): ViewMode {
