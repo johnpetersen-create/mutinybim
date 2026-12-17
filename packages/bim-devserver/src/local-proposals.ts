@@ -313,6 +313,7 @@ export class LocalProposals {
           }
         },
       };
+      let changed = false;
       const result = await landImportOnBranch(deps, {
         main,
         source: imported,
@@ -321,7 +322,21 @@ export class LocalProposals {
         branchName,
         actor,
         ...(this.options.chunkSize ? { chunkSize: this.options.chunkSize } : {}),
-        isCancelled: () => run.cancelled,
+        // The in-memory sequencer can finish every chunk in one turn. Let HTTP
+        // Stop and placement updates run, including on single-chunk imports.
+        isCancelled: async () => {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          if (run.cancelled) return true;
+          try {
+            const latest = await this.options.source(run.projectId, run.referenceId);
+            changed = !latest || !!this.blockedReason(latest) || this.proposalVersion(run.projectId, actor.id, latest) !== proposalVersion;
+          } catch (err) {
+            // Returning cancellation lets the landing service close only the provisional branch.
+            console.error("[bim-devserver/proposals] couldn't recheck the linked model", { runId: run.id, err });
+            changed = true;
+          }
+          return changed || run.cancelled;
+        },
         onProgress: (p) => {
           run.landed = p.landed;
           run.total = p.total;
@@ -329,7 +344,12 @@ export class LocalProposals {
         },
       });
       if (result.status === "nothing") return finish({ status: "failed", report: result.report, error: "Nothing in this linked model could be converted, so no branch was made. The report says why for each kind of item." });
-      if (result.status === "cancelled") return finish({ status: "cancelled", report: result.report, error: "Stopped. The half-made branch was closed; Main didn't change." });
+      if (result.status === "cancelled") {
+        const message = run.branch ? "Stopped. The half-made branch was closed; Main didn't change." : STOPPED;
+        run.branch = null;
+        if (changed) return finish({ status: "failed", error: CHANGED });
+        return finish({ status: "cancelled", report: result.report, error: message });
+      }
       run.branch = result.branch;
       return finish({ status: "done", report: result.report });
     } catch (err) {

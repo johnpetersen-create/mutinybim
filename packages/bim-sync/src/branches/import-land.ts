@@ -57,7 +57,7 @@ export interface ImportLandInput {
   readonly branchName: string;
   readonly actor: Actor;
   readonly chunkSize?: number;
-  readonly isCancelled?: () => boolean;
+  readonly isCancelled?: () => boolean | Promise<boolean>;
   readonly onProgress?: (p: { readonly landed: number; readonly total: number; readonly branch: BranchRef | null }) => void;
 }
 
@@ -81,7 +81,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   };
   let plan = planIfcImport(input.source, options);
   if (plan.records.length === 0 || plan.report.converted === 0) return { status: "nothing", report: withObjectEvidence(plan, plan.report, [], false) };
-  if (input.isCancelled?.()) return { status: "cancelled", report: plan.report, landed: 0 };
+  if (await input.isCancelled?.()) return { status: "cancelled", report: plan.report, landed: 0 };
 
   const branch = await deps.createBranch({ name: input.branchName, baseRevision: input.main.revision, createdBy: input.actor.id });
   const sequencer = await deps.openBranch(branch.modelId);
@@ -118,7 +118,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   let landedRevision: number | undefined;
   input.onProgress?.({ landed, total: plan.records.length, branch });
   for (const [i, chunk] of chunks.entries()) {
-    if (input.isCancelled?.()) {
+    if (await input.isCancelled?.()) {
       await closeQuietly(deps, branch.modelId);
       return { status: "cancelled", report: withDropped(plan.report, dropped, plan.records, lostLinks, needing), landed };
     }
@@ -178,6 +178,11 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
       // The import succeeded. Only the optional field comparison can't be made.
       console.warn("[bim-sync/import-land] couldn't read the finished branch for field checks", { modelId: branch.modelId, error });
     }
+  }
+  // A stop can arrive while the final submission or the field check is in flight.
+  if (await input.isCancelled?.()) {
+    await closeQuietly(deps, branch.modelId);
+    return { status: "cancelled", report, landed };
   }
   const ambiguous = new Set(input.source.duplicateSourceIds ?? []);
   const seen = new Set<string>();

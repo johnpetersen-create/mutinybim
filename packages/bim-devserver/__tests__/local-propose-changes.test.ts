@@ -75,7 +75,7 @@ function heldReader() {
   return { reader, calls };
 }
 
-async function serve(dir: string, read: LinkedReader, options: { readonly chunkSize?: number; readonly keepFinishedRuns?: number } = {}) {
+async function serve(dir: string, read: LinkedReader, options: { readonly chunkSize?: number; readonly keepFinishedRuns?: number; readonly afterSubmit?: () => Promise<void> } = {}) {
   const host = await InMemoryBranchHost.start({ ...hostModel(), modelId: projectId } as ModelState);
   const store = new LocalLinkedModels({ dir, servesProject: (id) => id === projectId, convert: fakeConverter });
   const proposals = new LocalProposals({
@@ -88,7 +88,17 @@ async function serve(dir: string, read: LinkedReader, options: { readonly chunkS
       openBranch: async (id) => {
         const served = await host.open(id);
         if (!served) throw new Error(`branch ${id} not served`);
-        return served.sequencer;
+        const seq = served.sequencer;
+        if (!options.afterSubmit) return seq;
+        return {
+          head: () => seq.head(),
+          upgradePolicy: () => seq.upgradePolicy(),
+          submit: async (...args: Parameters<typeof seq.submit>) => {
+            const outcome = await seq.submit(...args);
+            await options.afterSubmit?.();
+            return outcome;
+          },
+        };
       },
     }),
     read,
@@ -261,6 +271,35 @@ describe('Propose changes in the local demo', () => {
       expect(await s.host.registry.list(projectId)).toEqual([]);
       expect((await s.host.main.sequencer.head()).revision).toBe(before.revision);
     } finally {
+      await s.close();
+    }
+  });
+
+  it.each(['Stop', 'Move', 'Failed source check'])('closes the proposal when %s arrives during the last commit', async (action) => {
+    let release!: () => void;
+    let committed = false;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const s = await serve(dir, inProcessReader, { afterSubmit: () => { committed = true; return gate; } });
+    try {
+      const { referenceId } = await link(s);
+      const before = await s.host.main.sequencer.head();
+      const { agreement } = proposeStateSchema.parse((await state(s, referenceId)).body);
+      const { runId } = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion: agreement.version, name: 'Late change' })).body);
+      await waitFor(async () => committed, Boolean);
+      expect((await progress(s, referenceId, runId)).status).toBe('landing');
+      if (action === 'Stop') {
+        expect((await s.port.stop({ projectId, referenceId, runId })).ok).toBe(true);
+      } else if (action === 'Move') {
+        await s.linked.linkedModels.update!({ projectId, referenceId, patch: { adjustment: { x: 3, y: 0, z: 0, rotationDeg: 0 } } });
+      } else {
+        jest.spyOn(s.store, 'proposalSource').mockRejectedValueOnce(new Error('source unavailable'));
+      }
+      release();
+      expect(await finished(s, referenceId, runId)).toMatchObject({ status: action === 'Stop' ? 'cancelled' : 'failed', branchId: null });
+      expect((await s.host.registry.list(projectId)).map((b) => b.state)).toEqual(['closed']);
+      expect((await s.host.main.sequencer.head()).revision).toBe(before.revision);
+    } finally {
+      release();
       await s.close();
     }
   });

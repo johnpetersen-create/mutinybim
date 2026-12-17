@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Worker } from "node:worker_threads";
-import { readIfcSource, type IfcReadOptions } from "@permitzip/bim-ifc";
+import type { IfcReadOptions } from "@permitzip/bim-ifc";
 
 interface ReadRequest {
   readonly ifcPath: string;
@@ -56,6 +56,9 @@ async function read(request: ReadRequest): Promise<void> {
   }
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   if (!/^\s*ISO-10303-21;/.test(text.replace(/^\uFEFF/, ""))) return answer({ ok: false, message: UNREADABLE });
+  // Install the watchdog before loading the IFC reader, which can take seconds on a cold start.
+  const { readIfcSource } = await import("@permitzip/bim-ifc");
+  if (parentGone()) throw new ParentGone();
   const source = readIfcSource(text, request.read);
   if (parentGone()) throw new ParentGone();
   await answer({ ok: true, source });
