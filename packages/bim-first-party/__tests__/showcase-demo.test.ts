@@ -268,6 +268,30 @@ describe("createShowcaseDemoModel", () => {
     expect(riserView?.kind === "view" && riserView.props?.diagram?.hints?.hidden).toEqual(expect.arrayContaining(["sys-p001-aav-top-vent"]));
   });
 
+  it("shows on P-001 a lavatory's trap arm off the stack's side routed with no height: the waste's height, falling to the tee (#1243)", () => {
+    const lav = model.elements["p001-aav-side-lav"];
+    if (lav?.kind !== "part") throw new Error("the P-001 side lavatory was not seeded");
+    const arm = Object.values(model.elements).filter((el): el is Extract<typeof el, { kind: "run_segment" }> => el.kind === "run_segment" && el.id.startsWith("p001-aav-side-arm-"));
+    expect(arm).toHaveLength(1);
+    const [pipe] = arm;
+    if (!pipe) throw new Error("missing trap arm");
+    expect(pipe).toMatchObject({ systemId: "sys-p001-aav-sanitary", size: { nominalMm: 1.25 * 25.4 }, links: { end: { elementId: lav.id, port: "waste" } } });
+    const tee = pipe.links.start ? model.elements[pipe.links.start.elementId] : undefined;
+    expect(tee).toMatchObject({ kind: "run_fitting", host: { segmentId: "p001-aav-stack-s2" } });
+    // Falls from the waste to the stack at 1/4" per ft.
+    const plan = Math.hypot(pipe.end.x - pipe.start.x, pipe.end.y - pipe.start.y);
+    expect((pipe.end.z - pipe.start.z) / (plan / 304.8)).toBeCloseTo(0.25 * 25.4, 1);
+    expect(lav.links?.waste?.elementId).toBe(pipe.id);
+    expect("groupId" in lav && lav.groupId).toBe("group-p001-aav");
+    const view = model.elements["view-p001-aav"];
+    if (view?.kind !== "view") throw new Error("the P-001 AAV plan was not seeded");
+    expect(lav.position.x > view.cropMin.x && lav.position.x < view.cropMax.x).toBe(true);
+    const labels = buildViewScene(model, view.id).scene.primitives.filter((p) => p.kind === "text").map((p) => p.text);
+    expect(labels.filter((label) => label === lav.mark)).toHaveLength(1);
+    // The drain below the floor shares the same plan line. Only the stack's UP/DN mark belongs here.
+    expect(labels.some((text) => /^3"\s*PVC$/.test(text))).toBe(false);
+  });
+
   it("shows on P-001 an air admittance valve over a riser's top elbow, made a sanitary tee", () => {
     const branch = model.elements["p001-aav-lav2-s1"];
     const riser = model.elements["p001-aav-lav2-s2"];
@@ -845,6 +869,7 @@ describe("createShowcaseDemoModel", () => {
       "S-201",
       "S-202",
       "S-301",
+      "S-502",
     ]);
 
     const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
@@ -1123,6 +1148,18 @@ describe("createShowcaseDemoModel", () => {
         expect(svg).toContain("STRUCTURAL BEAM FRAMING SCHEDULE");
         expect(svg).toContain("W10×33");
         expect(svg).toContain("W16×26");
+      }
+      if (sh.number === "S-502") {
+        // The live struct.prestressed_member block (#1224): the 12DT34-like tee's checks, each with its ACI 318-19 clause.
+        // Keep the design assumptions clear of the Arch D title block (100 mm plus the border).
+        const basis = scene.textBlocks?.find((block) => block.itemId === "note-s502-basis");
+        if (!basis) throw new Error("S-502 is missing the basis of design");
+        expect(basis.origin.x + basis.layout.width).toBeLessThan(scene.paper.x - 12.7 - 100);
+        expect(basis.layout.overflow).toBe(false);
+        expect(svg).toContain("DT-1 PRESTRESSED DOUBLE TEE CHECK (ACI 318-19)");
+        expect(svg).toContain("Strength: Mu ≤ phi Mn");
+        expect(svg).toContain("Table 24.5.3.1");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("NEEDS LICENSED REVIEW");
       }
     }
   });

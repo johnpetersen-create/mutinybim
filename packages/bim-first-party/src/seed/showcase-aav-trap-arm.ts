@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, ModelState, PartTypeDefinition } from "@permitzip/bim-kernel";
+import { builtinPartType, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 
 const pt = (x: number, y: number) => ({ x, y });
 const IN = 25.4;
@@ -26,6 +26,9 @@ export const AAV_TOP_VENT = "p001-aav-top-vent";
 export const AAV_ELBOW_RISER = "p001-aav-lav2";
 export const AAV_ELBOW_VALVE = "p001-aav-valve-tee";
 export const AAV_ELBOW_VENT = "p001-aav-tee-vent";
+/** A wall lavatory east of the stack and its 1¼" trap arm off the stack's side, routed with no height (#1243). */
+export const AAV_SIDE_LAV = "p001-aav-side-lav";
+export const AAV_SIDE_ARM = "p001-aav-side-arm";
 /** The lavatory riser's open top above the floor: 2'-4 9/16". */
 const LAV_TOP = 725.424;
 export const AAV_VIEW = "view-p001-aav";
@@ -107,6 +110,9 @@ export function showcaseAavTrapArmRuns(): readonly Command[] {
   const armSlopeInPerFt = 0.25;
   // A branch into a stack pitches back from its free end. Set that end high enough for the tee to land at 2 ft.
   const armEndHeight = teeHeight + armLength * armSlopeInPerFt / 12;
+  const sideLav = pt(stackX + Math.round(1.25 * FT), Y);
+  const lavatory = builtinPartType("builtin:lavatory-wall@1");
+  if (!lavatory) throw new Error("showcase: missing built-in part type builtin:lavatory-wall@1");
   return [
     {
       type: "create_element",
@@ -142,27 +148,40 @@ export function showcaseAavTrapArmRuns(): readonly Command[] {
     // What `routes.branch({ trunk: <riser>, face: "top", to })` sends: the top elbow becomes the sanitary tee, the riser running on just past the arm's branch, then the vent rises straight into the valve.
     { type: "elbow_to_tee", fittingId: `${AAV_ELBOW_RISER}-f2`, through: "a", idPrefix: `${AAV_ELBOW_VENT}-t`, runOn: "shortest" },
     { type: "route_run", idPrefix: AAV_ELBOW_VENT, levelId: "L1", domain: "pipe", size: pvc(1.5), system: topVent, points: [], from: { kind: "run_end", elementId: `${AAV_ELBOW_RISER}-s2`, port: "end" }, to: { kind: "part", partId: AAV_ELBOW_VALVE, connectorId: "vent_in" } },
+    // A wall lavatory 15" east of the stack, its waste facing the stack. The 1¼" trap arm leaves the stack's side with no
+    // height (what `routes.branch` sends without `height`): it takes the waste's, and the sanitary tee slides down the stack by the fall.
+    { type: "place_part", partId: AAV_SIDE_LAV, typeId: lavatory.id, ...(lavatory.definition ? { partType: lavatory.definition } : {}), levelId: "L1", position: sideLav, offsetMm: 0, rotationDeg: 90, mark: "LAV-AAV" },
+    { type: "route_run", idPrefix: AAV_SIDE_ARM, levelId: "L1", domain: "pipe", size: pvc(1.25), system: sanitary, from: { kind: "run_branch", segmentId: `${AAV_STACK}-s2` }, points: [pt(stackX, Y), sideLav], to: { kind: "part", partId: AAV_SIDE_LAV, connectorId: "waste" } },
   ];
 }
 
 /** The plan, the vent riser diagram and their viewports, with every element of the detail kept to those views. Run after `showcaseAavTrapArmRuns`. */
 export function showcaseAavTrapArmSheet(model: ModelState, otherVentSystems: readonly string[]): readonly Command[] {
   const groupId = "group-p001-aav";
+  const sideLav = model.elements[AAV_SIDE_LAV];
+  if (sideLav?.kind !== "part") throw new Error("Missing P-001 wall lavatory");
   const elbowValve = model.elements[AAV_ELBOW_VALVE];
   if (elbowValve?.kind !== "part") throw new Error("Missing P-001 valve above the sanitary tee");
   const ids = Object.values(model.elements)
     .filter((el) => /^p001-aav-/.test(el.id))
     .map((el) => el.id);
   return [
-    { type: "create_group", groupId, name: "P-001 Air Admittance Valve", description: "The island sink, two lavatory risers, three valves and shared vented stack, shown only on P-001.", defaultVisibility: "hide" },
+    { type: "create_group", groupId, name: "P-001 Air Admittance Valve", description: "The island sink, two lavatory risers, a wall lavatory, three valves and shared vented stack, shown only on P-001.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId },
     {
       type: "create_view",
       viewId: AAV_VIEW,
       name: "Air admittance valve on a trap arm",
       viewType: "floor_plan",
-      crop: { min: pt(X0 - 700, Y - 700), max: pt(X0 + Math.round(6 * FT) + 400, Y + 700) },
-      props: { level: "Level 1", discipline: "plumbing", scale: 25, showLineCodes: false, groupDisplay: { [groupId]: "show" } },
+      crop: { min: pt(X0 - 700, Y - 700), max: pt(X0 + Math.round(6 * FT) + 950, Y + 700) },
+      // Include the 6 in. deep valve branch, but keep the 2 ft deep
+      // building drain and its pipe size out of the lavatory symbol.
+      props: { level: "Level 1", discipline: "plumbing", scale: 25, viewBottomMm: -FT, viewDepthMm: 0, showLineCodes: false, groupDisplay: { [groupId]: "show" } },
+    },
+    {
+      type: "add_drawing_item", itemId: "tag-p001-aav-side-lav", ownerId: AAV_VIEW, shape: "tag",
+      points: [pt(sideLav.position.x + 225, sideLav.position.y + 360)],
+      tag: { elementId: sideLav.id, template: "mark", styleId: "tst-mark-clean", leader: false },
     },
     // The automatic mark sits over the branch to the stack. Keep a live mark beside the valve in this plan.
     {
@@ -188,10 +207,11 @@ export function showcaseAavTrapArmSheet(model: ModelState, otherVentSystems: rea
         { runs: [{ text: "Island sink KS-AAV has no vent port. Valve AAV-1 is joined to its 2\" sanitary trap arm: a 2\" vent riser branches off the top of the arm (routes.branch on the vent system) and ends on the valve's vent inlet. The takeoff is a vent fitting hosted on the sanitary pipe." }] },
         { runs: [{ text: "AAV-1 vents 2 DFU. AAV-2 sits 4\" above a 2\" lavatory riser. One routes.along call joins the valve through a 2\" x 1-1/2\" reducer without a height or points. The aav-trap-arm example shows all three connections." }] },
         { runs: [{ text: 'AAV-3 sits 6" above the tee on the second lavatory riser. The routes.branch call replaces the elbow with a sanitary tee and continues the vent straight up to the valve.' }] },
+        { runs: [{ text: 'LAV-AAV\'s 1-1/4" trap arm leaves the side of the 3" stack with no height given: it takes the waste\'s height and falls 1/4" per ft to the sanitary tee (routes.branch; example riser-trap-arm).' }] },
         { runs: [{ text: "All three drains join a 3\" stack vented through the roof (IPC 918.7). Check valve listing, access and location (918.1, 918.5, 918.8)." }] },
       ],
     },
-    { type: "place_viewport", viewportId: AAV_VIEWPORT, sheetId: "sheet-p001", viewId: AAV_VIEW, center: { x: 445, y: 525 }, scale: 25 },
+    { type: "place_viewport", viewportId: AAV_VIEWPORT, sheetId: "sheet-p001", viewId: AAV_VIEW, center: { x: 450, y: 525 }, scale: 25 },
     { type: "place_viewport", viewportId: AAV_RISER_VIEWPORT, sheetId: "sheet-p001", viewId: AAV_RISER_VIEW, center: { x: 497, y: 265 } },
   ];
 }

@@ -363,6 +363,14 @@ function RunningView({
   )
 }
 
+// Let the Radix viewport shrink inside the height limit. Otherwise long
+// reports can paint over the next section and the proposal actions.
+const reportScrollClass = 'flex max-h-40 flex-col rounded-md border p-2'
+
+function noteSentences(notes: readonly string[]) {
+  return notes.map((note) => /[.!?]$/.test(note) ? note : `${note}.`).join(' ')
+}
+
 /** What converted and what stays as the linked model, by kind, with the reasons. */
 export function ImportReport({ report, focus, retrySizes }: { readonly report: ImportReportView; readonly retrySizes?: PipeSizeRetry; readonly focus?: {
   readonly branchId: string; readonly inspect: (target: ProposalObjectFocus) => void
@@ -373,18 +381,28 @@ export function ImportReport({ report, focus, retrySizes }: { readonly report: I
       <p>{report.summary}</p>
       {report.levelsAdded.length > 0 && <p className="text-muted-foreground">New levels: {report.levelsAdded.join(', ')}.</p>}
       {left.length > 0 && (
-        <ScrollArea className="max-h-40 rounded-md border p-2">
+        <ScrollArea className={reportScrollClass}>
           <ul className="flex flex-col gap-1">
             {left.map((c) => (
               <li key={c.classId ?? c.label}>
                 <span className="font-medium">{c.label}</span>
-                {c.converted > 0 ? ` (${c.converted} converted)` : ''}: {c.linked.map((r) => `${r.count} stay linked because ${r.reason}`).join('; ')}.
+                {c.converted > 0 ? ` (${c.converted} converted)` : ''}: {c.linked.map((r) => `${r.count} ${r.count === 1 ? 'stays' : 'stay'} linked because ${r.reason}`).join('; ')}.
               </li>
             ))}
           </ul>
         </ScrollArea>
       )}
-      {report.notes.length > 0 && <p className="text-muted-foreground text-xs">{report.notes.slice(0, 5).join('. ')}{report.notes.length > 5 ? ` (and ${report.notes.length - 5} more)` : ''}.</p>}
+      {report.notes.length > 0 && <p className="text-muted-foreground text-xs wrap-anywhere">{noteSentences(report.notes.slice(0, 5))}</p>}
+      {report.notes.length > 5 && (
+        <details className="text-xs">
+          <summary className="cursor-pointer font-medium">
+            {report.notes.length - 5} more import {report.notes.length === 6 ? 'note' : 'notes'}
+          </summary>
+          <ScrollArea className={reportScrollClass}>
+            <p className="text-muted-foreground wrap-anywhere">{noteSentences(report.notes.slice(5))}</p>
+          </ScrollArea>
+        </details>
+      )}
       {report.pipeSizeReview && report.pipeSizeReview.total > 0 && (
         <PipeSizeReview key={retrySizes?.runId} review={report.pipeSizeReview} retry={retrySizes} />
       )}
@@ -392,7 +410,7 @@ export function ImportReport({ report, focus, retrySizes }: { readonly report: I
         <section aria-label="Source pipe slope criteria" className="flex flex-col gap-1">
           <p className="font-medium">Source pipe slope criteria</p>
           <p className="text-muted-foreground text-xs">Values declared by the linked file. A planned criterion does not confirm that it landed or meets a design requirement.</p>
-          <ScrollArea className="max-h-40 rounded-md border p-2">
+          <ScrollArea className={reportScrollClass}>
             <ul className="flex flex-col gap-2">
               {report.pipeSlopeReview.groups.map((group) => (
                 <li key={group.sourceGroupId}>

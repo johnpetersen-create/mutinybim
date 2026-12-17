@@ -72,6 +72,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["plan-picks"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.model.elements["view-overlap-picks"]).toMatchObject({ name: "Overlapping pick review" });
+    expect(result.model.elements["overlap-plan"]).toMatchObject({ name: "Crossing walls example" });
+    expect(result.report).toContainEqual({
+      label: "Overlapping picks",
+      value: expect.arrayContaining([{ id: "overlap-horizontal-1", kind: "wall" }, { id: "overlap-vertical-1", kind: "wall" }]),
+    });
+  }, 120_000);
+
   it.each([
     { name: "civil-site-constraints", why: "site constraints" },
     { name: "thermal-design-day-receipt", why: "thermal inputs" },
@@ -329,6 +341,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(model.elements["slab-head-slab-level"]).toMatchObject({ elevationMm: 4000 });
   }, 120_000);
 
+  it("clashes-near-ids finds the crossing at the new pipes and not the one between them (#1240)", async () => {
+    const { report } = await run("clashes-near-ids");
+    const [west, east] = report?.[0]?.value as string[];
+    const near = report?.[1]?.value as { rule: string; elements: string[] }[];
+    expect(near).toHaveLength(1);
+    expect(near[0]).toMatchObject({ rule: "clash-hard", elements: expect.arrayContaining([west]) });
+    expect(near[0]?.elements).not.toContain(east);
+    expect(report?.slice(2)).toEqual([
+      { label: "Report near the new pipes", value: expect.objectContaining({ scope: "all", total: 1, by_rule: { "clash-hard": 1 } }) },
+      { label: "Whole model", value: expect.objectContaining({ total: 2, by_rule: { "clash-hard": 2 } }) },
+    ]);
+  }, 120_000);
+
   it("stair-arrival checks the gap across the exit and saves the restored opening", async () => {
     const { model, report } = await run("stair-arrival");
     const flush = { arrival: { status: "valid", arrivalMm: 3000 }, junctions: { total: 0 } };
@@ -388,6 +413,21 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     } } });
     expect(ofKind(model, "sheet")).toEqual(expect.arrayContaining([expect.objectContaining({ number: "A-103" })]));
     expect(label).toBe("Flip DEMO-1 and verify the Door Schedule handing");
+  }, 120_000);
+
+  it("piece-mark-schedule: one row per mark with the summed length and volume of its pieces, not <varies>", async () => {
+    const { model, label, report } = await run("piece-mark-schedule");
+    expect(ofKind(model, "column")).toHaveLength(6);
+    expect(ofKind(model, "view").find((e) => field(e, "name") === "Precast Piece Marks")).toMatchObject({ props: { scheduleV2: {
+      itemize: false, grandTotals: true, groups: [expect.objectContaining({ path: "mark" })],
+      columns: [{ id: "mark", kind: "field", path: "mark" }, { id: "qto_length", kind: "field", path: "qto.length", total: true }, { id: "qto_volume", kind: "field", path: "qto.volume", total: true }],
+    } } });
+    // PC-1 is four 24 x 24 in. pieces, one an inch taller: 4 x 4 sq ft x 12 ft + 4 sq ft x 1/12 ft = 192.3 cu ft.
+    expect(report).toEqual([{ label: "Piece marks", value: {
+      rows: [{ mark: "PC-1", count: 4, length: "48'-1\"", volume: "192.3 ft³" }, { mark: "PC-2", count: 2, length: "20'-0\"", volume: "80.0 ft³" }],
+      totalVolume: expect.closeTo((192 + 1 / 3 + 80) * 0.3048 ** 3, 9),
+    } }]);
+    expect(label).toBe("Create a precast piece-mark schedule");
   }, 120_000);
 
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
@@ -485,6 +525,22 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(label).toBe("Riser: 20 DFU, 3 in branches, 3 in stack, 3 in building drain at 1/4 in per ft, 9 gpm water demand");
   }, 120_000);
 
+  it("riser-trap-arm: a side branch off a vertical riser with no height takes the waste's height and falls to its tee (#1243)", async () => {
+    const r = await run("riser-trap-arm");
+    const value = r.report?.find((x) => x.label === "riser-trap-arm")?.value as { tee: { label: string } | null; wasteHeightMm: number; teeHeightMm: number; fallIn: number } | undefined;
+    if (!value) throw new Error("Expected the riser-trap-arm report");
+    expect(value.tee?.label).toBe("Sanitary tee");
+    // The waste of builtin:lavatory-wall@1 placed on the floor; the arm meets it there.
+    expect(value.wasteHeightMm).toBeCloseTo(613.6, 1);
+    // 4 ft at 1/4 in. per ft, less the riser's half width: about an inch below the waste.
+    expect(value.teeHeightMm).toBeLessThan(value.wasteHeightMm);
+    expect(value.fallIn).toBeGreaterThan(0.75);
+    expect(value.fallIn).toBeLessThanOrEqual(1);
+    const lav = ofKind(r.model, "part").find((p) => field<string>(p, "mark") === "LAV-R");
+    expect(lav && runNeighbours(r.model.elements, `${lav.id}#waste`).length).toBeGreaterThan(0);
+    expect(r.label).toBe("LAV-R's trap arm off the 2 in. riser at the waste's height, falling 1/4 in. per ft to the tee");
+  }, 120_000);
+
   it("commercial-kitchen-dwv-grease: sanitary, grease and clear-water drains kept apart, and every fixture vented", async () => {
     const { model: m } = await run("commercial-kitchen-dwv-grease");
     const pipes = ofKind(m, "run_segment") as unknown as { systemId: string }[];
@@ -527,5 +583,19 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(form?.rules).toBeTruthy();
     expect(ofKind(m, "sheet").map((s) => field<string>(s, "number")).sort()).toEqual(["E-101", "E-601"]);
     expect(label).toMatch(/^\d+ receptacles \(meets NEC 210\.52\), 2 circuits on 1 unit\. LP-1 \d+ VA connected$/);
+  }, 120_000);
+
+  it("prestressed-double-tee: the calc checks the tee through ctx.calc and puts a live block on S-502 that names it (#1224)", async () => {
+    const { model: m, label, report } = await run("prestressed-double-tee");
+    expect(label).toBe("DT-1 passes with 12 strands");
+    const tee = ofKind(m, "beam").find((b) => field<Record<string, unknown>>(b, "values")?.mark === "DT-1");
+    expect(tee).toBeDefined();
+    const sheet = ofKind(m, "sheet").find((s) => field<string>(s, "number") === "S-502");
+    const block = ofKind(m, "drawing_item").find((i) => field<string>(i, "shape") === "field_block");
+    const spec = field<{ subjectId?: string; calc?: { template: string; options?: Record<string, unknown> } }>(block, "block");
+    expect([field<string>(block, "ownerId") ?? field<string>(block, "sheetId"), spec?.subjectId, spec?.calc?.template]).toEqual([sheet?.id, tee?.id, "struct.prestressed_member"]);
+    expect(spec?.calc?.options).toMatchObject({ strand_count: 12, live_plf: 480, topping_in: 3 });
+    // The hand-worked 12DT34 (c5x-prestressed-member.test.ts): φMn 1,152.9 vs Mu 932.5 kip-ft at 25.5 ft, Class U.
+    expect(report?.[0]?.value).toMatchObject({ phiMnKipFt: 1152.9, muKipFt: 932.5, serviceClass: "U", checksFailed: 0 });
   }, 120_000);
 });

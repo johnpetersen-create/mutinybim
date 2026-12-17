@@ -46,8 +46,11 @@ import {
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
+import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking } from "./working";
+
+export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
 
 /**
  * `parts`: the kit's part helpers. A script builds one size of a part and
@@ -1537,6 +1540,7 @@ export interface RegisteredSystemKind {
 }
 
 export const parts = {
+  previewParameterDefinitions,
   /**
    * The exact registered `systemKind` IDs the active model/pack set accepts on
    * connectors and routes (`"supply_air"`, `"domestic_cold_water"`,

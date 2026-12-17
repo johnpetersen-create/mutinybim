@@ -22,6 +22,7 @@ import {
   type RuleDef,
 } from "@permitzip/bim-pack/runtime";
 import { STRUCTURAL_MANIFEST } from "@permitzip/bim-kernel/packs";
+import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { STRUCTURAL_BODIES } from "./bodies";
 import { SIMPLE_BEAM_CALC } from "./calc";
 import { GRAVITY_LOAD_SERVICE, STRUCT_CLASSES, STRUCT_PARAMETER_SET } from "./catalog";
@@ -29,6 +30,8 @@ import { STRUCTURAL_CLASSES } from "./classes";
 import { STRUCTURAL_FIELD_PROVIDER } from "./fields";
 import { STRUCTURAL_PLAN_GRAPHICS } from "./graphics";
 import { STRUCT_LIBRARY_ROWS } from "./library-rows";
+import { PRESTRESSED_MEMBER_CALC } from "./prestressed-calc";
+import { PRESTRESSED_MEMBER_SHEET } from "./prestressed-sheet";
 import { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 import { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
 import { FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, footingUnsupported } from "./lint";
@@ -75,7 +78,8 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(SPACE_USE_POINT, STRUCT_SPACE_USES),
   contribute(SPACE_USE_RATE_VALUE_POINT, STRUCT_RATE_VALUES),
   contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE]),
-  contribute(CALC_POINT, [SIMPLE_BEAM_CALC]),
+  contribute(CALC_POINT, [SIMPLE_BEAM_CALC, PRESTRESSED_MEMBER_CALC]),
+  contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET]),
   contribute(LIBRARY_ROWS_POINT, [...STRUCT_LIBRARY_ROWS, ...STRUCTURAL_SCHEDULE_TEMPLATES]),
   contribute(CLASS_PLAN_GRAPHICS_POINT, STRUCTURAL_PLAN_GRAPHICS),
   contribute(CLASS_SOLIDS_POINT, STRUCTURAL_BODIES),

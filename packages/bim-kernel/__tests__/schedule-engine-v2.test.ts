@@ -12,6 +12,7 @@
 import { toSI } from "@permitzip/bim-units";
 import { asElementId, builtinRegistryBuilder, draftElements, drawScheduleV2, elementValues, evaluateScheduleV2, freezeElements, scheduleV2Paper, type BimElement, type FieldProvider, type ModelState, type PartTypeDefinition, type Primitive, type Registry, type ScheduleDefinitionV2, type SchedulePin } from "../src";
 import { applyRowPatch, buildRowSet, openSchedule, validateScheduleDefinition, type RowSet, type ScheduleChange } from "../src/schedules/engine";
+import { foldTotal } from "../src/schedules/engine/session";
 
 type Elements = ModelState["elements"];
 
@@ -248,6 +249,13 @@ describe("schedule engine v2", () => {
       HEATERS_AND_PUMPS,
       { ...HEATERS_AND_PUMPS, sort: [{ path: "own.mbh", direction: "desc" }], groups: [{ path: "zone", header: true, footer: true, totals: true }], filters: [{ path: "mark", op: "contains", value: "1" }] },
       { ...HEATERS_AND_PUMPS, itemize: false, columns: [{ id: "zone", kind: "field", path: "zone" }, { id: "mbh", kind: "field", path: "own.mbh", total: true }] },
+      // Grouped rows (itemize off): the summed column and a `<varies>` column must patch exactly as they rebuild.
+      {
+        ...HEATERS_AND_PUMPS,
+        itemize: false,
+        groups: [{ path: "zone", header: true, footer: true, totals: true }],
+        columns: [{ id: "zone", kind: "field", path: "zone" }, { id: "mark", kind: "field", path: "mark" }, { id: "mbh_each", kind: "field", path: "own.mbh" }, { id: "mbh", kind: "field", path: "own.mbh", total: true }],
+      },
     ];
     for (const def of defs) {
       let elements = sample();
@@ -293,6 +301,7 @@ describe("schedule engine v2", () => {
         const rebuilt = buildRowSet({ elements, connections: [] }, def, ctx(revision, registry));
         expect(comparable(rows)).toEqual(comparable(rebuilt));
         expect(comparable(session.rows())).toEqual(comparable(rebuilt));
+        expect(varyingOf(rows)).toEqual(varyingOf(rebuilt));
         const offset = Math.floor(rand() * (rebuilt.rowCount + 1));
         const view = session.window(offset, 3);
         expect(view.window).toEqual({ offset, totalRows: rebuilt.rowCount });
@@ -565,6 +574,11 @@ describe("schedule engine v2 performance (SCHEDULES-PLAN §11)", () => {
 });
 
 /** A RowSet as plain data, for deep equality (typed arrays and maps flattened). Child sets keep the revision they were read at. */
+/** Which grouped rows read `<varies>` in which columns, in a stable order. */
+function varyingOf(rows: RowSet): unknown {
+  return [...(rows.varying ?? new Map<string, ReadonlySet<string>>())].map(([col, set]) => [col, [...set].sort()]).sort();
+}
+
 function comparable(rows: RowSet, child = false): unknown {
   const values = [...rows.values].map(([k, v]) => [k, v.type, Array.from(v.values as ArrayLike<number | string | null>, (x) => (typeof x === "number" && Number.isNaN(x) ? "NaN" : x))]);
   const children = [...rows.children].map(([k, m]) => [k, [...m].map(([key, set]) => [key, comparable(set, true)])]);
@@ -581,3 +595,113 @@ function comparable(rows: RowSet, child = false): unknown {
     rowElementIds: rows.rowElementIds ?? null,
   };
 }
+
+// ---------------------------------------------------------------- totals on combined rows (itemize off)
+
+describe("combined rows (itemize off) show the aggregate of total columns", () => {
+  const registry = testRegistry();
+
+  /** A piece-mark style schedule: one row per zone with a count, the summed input, and the same input without a total. */
+  const BY_ZONE: ScheduleDefinitionV2 = {
+    ...HEATERS_AND_PUMPS,
+    source: { kind: "classes", classes: ["mep.water_heater"], includeSubclasses: true },
+    columns: [
+      { id: "zone", kind: "field", path: "zone" },
+      { id: "count", kind: "field", path: "count", total: true },
+      { id: "mark", kind: "field", path: "mark" },
+      { id: "mbh_each", kind: "field", path: "own.mbh", heading: "MBH EACH" },
+      { id: "mbh", kind: "field", path: "own.mbh", heading: "MBH TOTAL", total: true },
+    ],
+    sort: [{ path: "zone", direction: "asc" }],
+    groups: [{ path: "zone", header: false, footer: false, totals: true }],
+    grandTotals: true,
+    itemize: false,
+  };
+
+  function zoned(): Elements {
+    const r = baseRecord();
+    r["wh-1"] = part("wh-1", "t-wh", "WH-1", { mbh: 199, zone: "North" });
+    r["wh-2"] = part("wh-2", "t-wh", "WH-2", { mbh: 100, zone: "North" });
+    r["wh-3"] = part("wh-3", "t-wh", "WH-3", { mbh: 150, zone: "South" });
+    return freeze(r);
+  }
+
+  const mbh = (n: number) => toSI(n, "MBH");
+
+  it("a grouped row shows the sum of its members; a column without a total still reads <varies>", () => {
+    const rows = buildRowSet({ elements: zoned(), connections: [] }, BY_ZONE, ctx(1, registry));
+    expect(rows.rowKeys).toEqual(["grouped:North", "grouped:South"]);
+    expect(rows.rowElementIds).toEqual([["wh-1", "wh-2"], ["wh-3"]]);
+    expect(cells(rows, "count")).toEqual([2, 1]);
+    expect(cells(rows, "mbh")[0]).toBeCloseTo(mbh(299), 6);
+    expect(cells(rows, "mbh")[1]).toBeCloseTo(mbh(150), 6);
+    // Not totalled: the members disagree, so the cell is `<varies>` (the cell itself holds nothing).
+    expect(rows.varying?.get("mbh_each")).toEqual(new Set(["grouped:North"]));
+    expect(rows.varying?.get("mark")).toEqual(new Set(["grouped:North"]));
+    expect(rows.varying?.has("mbh")).toBe(false);
+    // Group and grand totals still walk element rows: no double counting of the summed cells.
+    expect(rows.groups?.map((g) => g.totals?.mbh?.value)).toEqual([expect.closeTo(mbh(299), 6), expect.closeTo(mbh(150), 6)]);
+    expect(rows.totals?.get("mbh")?.value).toBeCloseTo(mbh(449), 6);
+    expect(rows.totals?.get("count")?.value).toBe(3);
+
+    // Paper prints the sum on the grouped row and `<varies>` only in the untotalled columns.
+    const paper = evaluateScheduleV2(rows, BY_ZONE);
+    expect(paper.rows).toEqual([
+      ["North", "2 ea", "<varies>", "<varies>", "299.0 MBH"],
+      ["South", "1 ea", "WH-3", "150.0 MBH", "150.0 MBH"],
+      ["GRAND TOTAL", "3 ea", "", "", "449.0 MBH"],
+    ]);
+  });
+
+  it("an incremental edit gives the grouped row the same sum as a rebuild", () => {
+    let elements = zoned();
+    const session = openSchedule({ elements, connections: [] }, BY_ZONE, ctx(1, registry));
+    let rows = session.rows();
+    const steps: [BimElement[], string[]][] = [
+      [[part("wh-2", "t-wh", "WH-2", { mbh: 120, zone: "North" }, 2)], []], // edit one member
+      [[part("wh-3", "t-wh", "WH-3", { mbh: 150, zone: "North" }, 2)], []], // move a piece into the group
+      [[part("wh-4", "t-wh", "WH-4", { mbh: 80, zone: "South" })], []], // add one
+      [[], ["wh-1"]], // delete one
+    ];
+    const expected = [[mbh(319), mbh(150)], [mbh(469)], [mbh(469), mbh(80)], [mbh(270), mbh(80)]];
+    steps.forEach(([puts, dels], k) => {
+      elements = commit(elements, puts, dels);
+      rows = applyRowPatch(rows, session.apply({ model: { elements, connections: [] }, revision: k + 2, changedIds: puts.map((p) => p.id), removedIds: dels }));
+      const rebuilt = buildRowSet({ elements, connections: [] }, BY_ZONE, ctx(k + 2, registry));
+      expect(comparable(rows)).toEqual(comparable(rebuilt));
+      expect(varyingOf(rows)).toEqual(varyingOf(rebuilt));
+      expect(cells(rows, "mbh").map((v) => (v === null ? null : Math.round((v as number) * 1e6) / 1e6))).toEqual(expected[k]?.map((v) => Math.round(v * 1e6) / 1e6));
+    });
+  });
+
+  it("rows combined without groups show the members' sum too, consistent with grouped rows", () => {
+    const r = baseRecord();
+    for (let i = 1; i <= 3; i++) r[`wh-${i}`] = part(`wh-${i}`, "t-wh", "WH-A", { mbh: 50 });
+    r["wh-9"] = part("wh-9", "t-wh", "WH-B", { mbh: 75 });
+    const def: ScheduleDefinitionV2 = { ...BY_ZONE, groups: [], columns: BY_ZONE.columns.filter((c) => c.id !== "zone" && c.id !== "mbh_each") };
+    const rows = buildRowSet({ elements: freeze(r), connections: [] }, def, ctx(1, registry));
+    expect(rows.rowElementIds).toEqual([["wh-1", "wh-2", "wh-3"], ["wh-9"]]);
+    expect(cells(rows, "count")).toEqual([3, 1]);
+    expect(cells(rows, "mbh")[0]).toBeCloseTo(mbh(150), 6);
+    expect(cells(rows, "mbh")[1]).toBeCloseTo(mbh(75), 6);
+    expect(rows.varying).toBeUndefined();
+    expect(rows.totals?.get("mbh")?.value).toBeCloseTo(mbh(225), 6);
+  });
+
+  it("refuses to type into a summed cell of several elements, and still edits a single-element row", () => {
+    const session = openSchedule({ elements: zoned(), connections: [] }, BY_ZONE, ctx(1, registry));
+    const refused = session.planEdit({ rowKey: "grouped:North", columnId: "mbh", value: 10 });
+    expect(refused).toEqual({ ok: false, reason: `"MBH TOTAL" shows the total of the 2 elements on this row, so it can't be typed in. Itemize the schedule to edit each one.` });
+    // The same field without a total still edits every member (the `<varies>` path).
+    expect(session.planEdit({ rowKey: "grouped:North", columnId: "mbh_each", value: 10 }).ok).toBe(true);
+    expect(session.planEdit({ rowKey: "grouped:South", columnId: "mbh", value: 10 }).ok).toBe(true);
+  });
+
+  it("folds totals by the column's rule: sum, max and min", () => {
+    const fold = (rule: "sum" | "max" | "min", xs: number[]) => xs.reduce<number | null>((acc, v) => foldTotal(rule, acc, v), null);
+    expect(fold("sum", [3, 9, 4])).toBe(16);
+    expect(fold("max", [3, 9, 4])).toBe(9);
+    expect(fold("min", [3, 9, 4])).toBe(3);
+    expect(fold("max", [])).toBeNull();
+  });
+});

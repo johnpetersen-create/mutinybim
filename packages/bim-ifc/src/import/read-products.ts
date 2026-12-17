@@ -417,7 +417,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   const boxSchema = file.schemas.length === 1 ? file.schemas[0]?.toUpperCase() : undefined;
   const legacy = file.schemas.some((name) => name.toUpperCase().startsWith("IFC2X3"));
   const scale = lengthScale(file);
-  const geo = new GeometryReader(file, scale);
+  const geo = new GeometryReader(file, scale, () => projectUnit("PLANEANGLEUNIT"));
   const host = hostFrame(opts.placement);
   const byType = new Map<string, ReadEntity[]>();
   for (const e of file.entities.values()) {
@@ -1159,6 +1159,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // A wall, column, slab or ceiling drawn as a brep that is a straight upright prism reads as that prism (a wall's, thin slots and all; hollow tubes/walls stay linked as "an outline with holes"); a beam, as a prism along its length.
     const column = entity === "IfcColumn" || entity === "IfcColumnStandardCase" || general.includes("IfcColumn");
     const slab = /^IfcSlab(StandardCase|ElementedCase)?$/.test(entity) || general.includes("IfcSlab");
+    const fileMaterial = materialOf.get(e.id) ?? (type ? (materialOf.get(type.id) ?? null) : null);
     const readOpts = {
       boundsFrame: frame,
       meshPrisms: column || slab || entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall") || (entity === "IfcCovering" && predefinedType === "CEILING"),
@@ -1168,6 +1169,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       slottedPrisms: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall"),
       notchedPrisms: slab,
       footprints: entity === "IfcSpace",
+      arcOutlines: true,
+      memberSections: column || entity === "IfcBeam" || entity === "IfcBeamStandardCase" || general.includes("IfcBeam") || entity === "IfcMember" || entity === "IfcMemberStandardCase" || general.includes("IfcMember"),
       topCuts: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall"),
     };
     const shape = geo.readShape(e.args[6], frame, readOpts);
@@ -1247,7 +1250,6 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const runLength = pipe || entity === "IfcDuctSegment" || general.includes("IfcDuctSegment") || general.includes("IfcFlowSegment") ? statedRunLengthMm(lengths) : undefined;
     // A box read from flat faces runs along the one edge its stated length names; with no such edge, which way it runs is unknown.
     if (shape.facedBoxEdges && shape.facedBoxEdges.filter((edge) => runLength !== undefined && Math.abs(edge - runLength) <= FACED_BOX_LENGTH_MM).length !== 1) shape.unread ??= FACED_BOX_UNREAD;
-    const fileMaterial = materialOf.get(e.id) ?? (type ? (materialOf.get(type.id) ?? null) : null);
     // A pipe the file names no material for, whose Revit properties do (`revitPipeMaterialOf`).
     const revitMaterial = pipe && fileMaterial === null && typeof storedRun?.material !== "string" && typeof storedRun?.materialId !== "string" ? revitPipeMaterialOf(sets) : null;
     const runSizing = labelNominalMm === null || nominalMm !== undefined || storedRun || revitMaterial?.material ? {
@@ -1339,6 +1341,14 @@ function materialName(file: StepFile, id: number, depth = 0): string | null {
   switch (m.type) {
     case "IFCMATERIAL":
       return str(m.args[0]);
+    case "IFCMATERIALPROFILESETUSAGE":
+      return materialName(file, refs(m.args[0])[0] ?? -1, depth + 1);
+    case "IFCMATERIALPROFILESET": {
+      const profiles = refs(m.args[2]);
+      return profiles.length === 1 ? materialName(file, profiles[0] ?? -1, depth + 1) : null;
+    }
+    case "IFCMATERIALPROFILE":
+      return materialName(file, refs(m.args[2])[0] ?? -1, depth + 1);
     case "IFCMATERIALLAYERSETUSAGE":
       return materialName(file, refs(m.args[0])[0] ?? -1, depth + 1);
     case "IFCMATERIALLAYERSET":

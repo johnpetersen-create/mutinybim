@@ -55,6 +55,8 @@ function quantityField(key: string, label: string, kind: Kind, unit: UnitCode, f
     valueType: "quantity",
     kind,
     unit,
+    // Takeoff quantities add: a schedule total (and a combined row) sums them, and `totals: true` picks them up.
+    aggregation: "sum",
     writer: READ_ONLY,
     deps: { elementKinds: ["opening", "element_type", "room"] },
     group: "Quantities",

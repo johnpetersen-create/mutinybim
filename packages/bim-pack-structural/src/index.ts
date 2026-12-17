@@ -18,6 +18,25 @@ export { WIDE_FLANGE_SECTIONS, sectionById, type WideFlangeSection } from "./sec
 export { LIVE_LOAD_RATES, LIVE_LOAD_RATE_KEY, LIVE_LOAD_RATE_TARGET, ROOF_ORDINARY_USE, STRUCT_RATE_VALUES, STRUCT_SPACE_USES, liveLoadRate, type LiveLoadRate } from "./live-loads";
 export { simpleBeam, simpleBeamCalcInputSchema, SimpleBeamInputError, SIMPLE_BEAM_CALC_ID, SIMPLE_BEAM_CALC_VERSION, type PointLoad, type SimpleBeamInput, type SimpleBeamResult, type SimpleBeamCalcInput } from "./simple-beam";
 export { SIMPLE_BEAM_CALC, SIMPLE_BEAM_METHOD, runSimpleBeam } from "./calc";
+export {
+  prestressedMember,
+  prestressedMemberInputSchema,
+  concreteModulusKsi,
+  beta1,
+  gammaP,
+  LONG_TIME_MULTIPLIERS,
+  PrestressedMemberInputError,
+  PRESTRESSED_MEMBER_CALC_ID,
+  PRESTRESSED_MEMBER_CALC_VERSION,
+  PRESTRESSED_MEMBER_TYPES,
+  type PrestressedCheck,
+  type PrestressedMemberCalcInput,
+  type PrestressedMemberInput,
+  type PrestressedMemberResult,
+  type PrestressedMemberType,
+} from "./prestressed";
+export { PRESTRESSED_MEMBER_CALC, PRESTRESSED_MEMBER_EXAMPLE, PRESTRESSED_CITES, PRESTRESSED_REVIEW_NOTICE, runPrestressedMember } from "./prestressed-calc";
+export { PRESTRESSED_MEMBER_SHEET, PRESTRESSED_MEMBER_SHEET_ID, prestressedMemberSheetSpec } from "./prestressed-sheet";
 export { tributaryStrips, carriesDeck, deckPointShares, type DeckSpan, type SpanSupport, type TributaryStrip, type DeckPointShare } from "./tributary";
 export { TRIBUTARY_RULE, TRIBUTARY_RULE_ID, TRIBUTARY_PURPOSE, beamStrips, deckStrips } from "./tributary-zone";
 export { frameOf, frameSupportsOf, STRUCT_KEYS, OPERATING_WEIGHT_STORAGE, STANDARD_GRAVITY, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameEquipment, type FrameFooting, type FrameSupportColumn, type FrameSupports } from "./frame";

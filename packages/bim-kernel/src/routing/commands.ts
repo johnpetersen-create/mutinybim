@@ -48,7 +48,7 @@ import { shortestStraightMm } from "./pipe/geometry";
 import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
 import { branchStation, straightVerticalJoin } from "./route-alignment";
-import { withRouteHeight } from "./route-height";
+import { heightIfLeftOut, withRouteHeight } from "./route-height";
 import { systemKindLabel } from "./system-label";
 import { refitTouched } from "./fitting-follow";
 import { joinParts, joinPartsCommandSchema } from "./join-parts";
@@ -417,7 +417,7 @@ function turnDepthMm(system: MepSystem, size: RunSize, domain: RouteRun["domain"
 }
 
 /** Nodes of the route in 3D, anchors included, before fittings are chosen. */
-function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, turnDepth: (a: Anchor) => number, slopeAngles: readonly number[] = [45]): RunPoint[] {
+function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, turnDepth: (a: Anchor) => number, slopeAngles: readonly number[] = [45], heightGiven = false): RunPoint[] {
   const { cmd } = b;
   const tol = b.model.settings.connectorToleranceMm;
   const len = (mm: number): string => lengthText(mm, unitSystemOf(b.model));
@@ -475,7 +475,15 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
       }
       return [P, round3(p3(P.x, P.y, elev))];
     }
-    if (Math.abs(P.z - elev) > tol) refuse("unsupported_geometry", `${a.label} is at ${len(P.z)}; route at that height to meet it, or leave out elevation_ft and the route takes the connector's height`);
+    if (Math.abs(P.z - elev) > tol) {
+      // A waypoint sets the final height independently of the route's
+      // starting height. Omitting the latter cannot change that waypoint.
+      const fixedEnd = a === end && lastRise !== undefined;
+      const inherited = heightGiven && !fixedEnd ? heightIfLeftOut(b.model, cmd) : undefined;
+      const offer = inherited !== undefined && Math.abs(inherited - P.z) <= tol;
+      const action = fixedEnd ? "set the last height change to that height" : "route at that height";
+      refuse("unsupported_geometry", `${a.label} is at ${len(P.z)}; ${action} to meet it${offer ? ", or leave the height out and the route takes the connector's height" : ""}`);
+    }
     return [P];
   };
 
@@ -591,7 +599,7 @@ function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pip
   const slopes = riseSlopes ?? (pipe && pipeAngles ? pipeAngles.filter((a) => a < 90) : [45]);
   if (!flat && !plumb && !isSlope45(v) && !isSlopeAt(v, slopes)) {
     const at = `at a ${turnAnglesWords(slopes.length > 0 ? slopes : [45])} slope`;
-    if (Math.abs(v.z) < 25.4) return geometry(`Leg ${i + 1} is ${fineLengthText(Math.abs(v.z), units)} off level, so it reads as a slope; legs run level, straight up and down, or ${at}. Meeting a connector, leave out elevation_ft and the route takes the connector's height`);
+    if (Math.abs(v.z) < 25.4) return geometry(`Leg ${i + 1} is ${fineLengthText(Math.abs(v.z), units)} off level, so it reads as a slope; legs run level, straight up and down, or ${at}. Check the heights of the endpoints and any intermediate points`);
     return geometry(`Leg ${i + 1} climbs at an angle; legs run level, straight up and down, or ${at}`);
   }
   if (!plumb) {
@@ -656,7 +664,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const maxTurn = anyAngleTurnLimit(cmd.domain) ?? undefined;
   // Rises slope at the angles the run's elbow families are made for (`runSlopeAngles`).
   const riseSlopes = runSlopeAngles(cmd.domain, system.systemKind, cmd.size);
-  let nodes = routeNodes(b, start, end, turnDepth, riseSlopes);
+  let nodes = routeNodes(b, start, end, turnDepth, riseSlopes, given.elevationMm !== undefined);
   if (nodes.length < 2) refuse("invalid_value", "A route needs at least two points far enough apart");
   if (profile && (b.otherLevels.size > 0 || nodes.some((point) => Math.abs(point.z - (nodes[0]?.z ?? point.z)) > 0.001))) {
     refuse("unsupported_geometry", "A profile path stays level. Use separate level runs instead of a riser or slope");

@@ -476,6 +476,9 @@ export const routes = {
   /**
    * The kernel places a tap, tee or wye where the branch leaves the trunk.
    * For a side branch on a level trunk, put the first point on the trunk in plan.
+   * Off a vertical riser, a side branch that ends on `to` (a fixture's waste)
+   * takes that connector's height when `height` is left out, and a drain's
+   * fall slides its tee down the riser; with no `to`, give `height`.
    * The connector tolerance applies at the trunk's edges, or at its centreline
    * for single-line pipe. `face` top or bottom leaves a level trunk straight up
    * or down — pass `height` below/above the face plus horizontal waypoints to

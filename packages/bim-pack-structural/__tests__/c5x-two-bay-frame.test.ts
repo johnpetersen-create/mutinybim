@@ -32,7 +32,7 @@
  *          live 30,000 = 20 psf × 30 × 50 ft; equipment 2,000; total 37,130 lbf.
  */
 import { to } from "@permitzip/bim-units";
-import { CALC_POINT, CLASS_POINT, DERIVED_ZONE_RULE_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PARAMETER_SET_POINT, PackSet, SERVICE_POINT, SPACE_USE_POINT, SPACE_USE_RATE_POINT, SPACE_USE_RATE_VALUE_POINT, ZONE_PURPOSE_POINT, adapterForService, bindModelPacks, unbindModelPacks, contribute, definePack, evaluateParameterRates, networkForService, packFieldRegistry, runPackConformance, runPackLint, runPackNetwork, withPackSet } from "@permitzip/bim-pack";
+import { CALC_POINT, CALC_SHEET_POINT, CLASS_POINT, DERIVED_ZONE_RULE_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PARAMETER_SET_POINT, PackSet, SERVICE_POINT, SPACE_USE_POINT, SPACE_USE_RATE_POINT, SPACE_USE_RATE_VALUE_POINT, ZONE_PURPOSE_POINT, adapterForService, bindModelPacks, unbindModelPacks, contribute, definePack, evaluateParameterRates, networkForService, packFieldRegistry, runPackConformance, runPackLint, runPackNetwork, withPackSet } from "@permitzip/bim-pack";
 import { installedFirstPartyPacks } from "@permitzip/bim-pack";
 import { installFirstPartyPacks } from "@permitzip/bim-kernel/packs";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
@@ -112,7 +112,8 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(addedBy(NETWORK_ADAPTER_POINT, (r) => r.id)).toEqual(["struct.load_path"]);
     expect(addedBy(PARAMETER_SET_POINT, (r) => r.id)).toEqual(["struct.framing"]);
     expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported"]);
-    expect(addedBy(CALC_POINT, (c) => c.info.id)).toEqual(["struct.simple_beam"]);
+    expect(addedBy(CALC_POINT, (c) => c.info.id)).toEqual(["struct.simple_beam", "struct.prestressed_member"]);
+    expect(addedBy(CALC_SHEET_POINT, (r) => r.id)).toEqual(["struct.prestressed_member"]);
     // The beam class is the pack's own since round 14 (first-party, so built-in in a host that installs it); the electrical adapter is still there.
     expect(inPack(() => activeClassRegistry().getClass("struct.beam")?.source)).toBe("provider:pack:struct");
     expect(inPack(() => adapterForService("power"))).not.toBeNull();

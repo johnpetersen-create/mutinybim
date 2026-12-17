@@ -99,10 +99,10 @@ export function DraftOverlay({ draft, pointer, snap, elements, toScreen }: Props
       {last && pointer ? lengthLabel(last, pointer, toScreen) : null}
       {ghost}
       {mark && (
-        <g data-testid="architecture-snap-marker" data-kind={snap?.kind}>
+        <g data-testid="architecture-snap-marker" data-kind={snap?.kind} data-target={snap?.targetId}>
           <rect x={mark.x - 5} y={mark.y - 5} width={10} height={10} className="fill-none stroke-warning-500" strokeWidth={2} transform={snap?.kind === 'middle' || snap?.kind === 'crossing' ? `rotate(45 ${mark.x} ${mark.y})` : undefined} />
           {snap?.kind === 'perpendicular' && <path d={`M${mark.x - 12} ${mark.y - 14} L${mark.x - 12} ${mark.y - 6} L${mark.x - 4} ${mark.y - 6}`} className="fill-none stroke-warning-500" strokeWidth={1.5} data-testid="architecture-perpendicular-mark" />}
-          {snap && snap.kind !== 'grid' && (
+          {snap && (
             <text x={mark.x + 10} y={mark.y + 18} className="fill-foreground stroke-background text-xs" paintOrder="stroke" strokeWidth={3} data-testid="architecture-snap-label">
               {snap.label}
             </text>

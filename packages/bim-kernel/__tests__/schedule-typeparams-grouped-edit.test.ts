@@ -378,8 +378,16 @@ describe("grouped (itemize: false) schedule rows: <varies>, inline editing, and 
     expect(rows.rowElementIds?.[row24Idx]?.slice().sort()).toEqual(["sd-1", "sd-2"]);
     expect(rows.rowElementIds?.[row12Idx]).toEqual(["sd-3"]);
 
-    // 24x24 Plaque has differing airflow (220 vs 340) and zone_note (North vs South)
-    expect(rows.varying?.get("airflow")?.has(row24Key)).toBe(true);
+    // 24x24 Plaque has differing airflow (220 vs 340) and zone_note (North vs South).
+    // Airflow totals, so the grouped row shows the members' sum (560 cfm), never `<varies>`;
+    // zone_note has no total, so it still varies.
+    expect(rows.varying?.get("airflow")?.has(row24Key) ?? false).toBe(false);
+    const airflow = rows.values.get("airflow");
+    expect(airflow?.type).toBe("quantity");
+    if (airflow?.type === "quantity") {
+      expect(airflow.values[row24Idx]).toBeCloseTo(toSI(560, "cfm"), 5);
+      expect(airflow.values[row12Idx]).toBeCloseTo(toSI(150, "cfm"), 5);
+    }
     expect(rows.varying?.get("zone_note")?.has(row24Key)).toBe(true);
     expect(rows.varying?.get("neck_diameter")?.has(row24Key) ?? false).toBe(false);
     // 12x12 Plaque has 1 item -> nothing varies
@@ -397,6 +405,12 @@ describe("grouped (itemize: false) schedule rows: <varies>, inline editing, and 
     expect(rows.columns.find((c) => c.id === "count")?.writer).toBeNull();
     expect(session.planEdit({ rowKey: row24Key, columnId: "double_airflow", value: 100 }).ok).toBe(false);
     expect(session.planEdit({ rowKey: row24Key, columnId: "count", value: 5 }).ok).toBe(false);
+    // A total column on a row of several elements shows their sum, so typing one value into it is refused;
+    // the single-element row still edits its one element.
+    const summed = session.planEdit({ rowKey: row24Key, columnId: "airflow", value: 300 });
+    expect(summed.ok).toBe(false);
+    if (!summed.ok) expect(summed.reason).toBe('"Airflow" shows the total of the 2 elements on this row, so it can\'t be typed in. Itemize the schedule to edit each one.');
+    expect(session.planEdit({ rowKey: row12Key, columnId: "airflow", value: 300 }).ok).toBe(true);
   });
 
   it("edits a <varies> instance column across all items on a grouped row as one undo step and restores <varies> on undo", () => {
@@ -423,13 +437,13 @@ describe("grouped (itemize: false) schedule rows: <varies>, inline editing, and 
     expect(sd1?.kind === "part" && sd1.values.zone_note).toBe("West Wing");
     expect(sd2?.kind === "part" && sd2.values.zone_note).toBe("West Wing");
 
-    // Incremental patch clears `zone_note` from `varying`, keeps `airflow` varying, and matches a full rebuild
+    // Incremental patch clears `zone_note` from `varying`, keeps the summed `airflow`, and matches a full rebuild
     const patch = session.apply(scheduleChangeFromChangeset(editCs, h.head));
     const patched = applyRowPatch(initial, patch);
     const rebuilt = buildRowSet(h.head, groupedDef, { registry, viewId: "sched-grouped", revision: h.head.revision });
     sameRowSetSummary(patched, rebuilt);
     expect(patched.varying?.get("zone_note")?.has(row24Key) ?? false).toBe(false);
-    expect(patched.varying?.get("airflow")?.has(row24Key)).toBe(true);
+    expect(patched.varying?.get("airflow")?.has(row24Key) ?? false).toBe(false);
     const zoneCol = patched.values.get("zone_note");
     expect(zoneCol?.type).toBe("text");
     if (zoneCol?.type === "text") expect(zoneCol.values[row24Idx]).toBe("West Wing");

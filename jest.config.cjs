@@ -1,6 +1,7 @@
 /** Jest for every package and the model server. TypeScript is compiled by esbuild (tools/jest). */
 module.exports = {
   testEnvironment: "jsdom",
+  testSequencer: "<rootDir>/tools/jest/sequencer.cjs",
   testMatch: ["**/__tests__/**/*.test.[jt]s?(x)", "**/?(*.)+(spec|test).[jt]s?(x)"],
   testPathIgnorePatterns: ["/node_modules/"],
   transform: { "^.+\\.(c|m)?[jt]sx?$": "<rootDir>/tools/jest/esbuild-transform.cjs" },

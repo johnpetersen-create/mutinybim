@@ -48,6 +48,8 @@ import type { ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll, type ModelSlice } from "./slice";
 import { ScriptBuildError, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
+import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
+export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -95,7 +97,10 @@ export interface ClashCheckSpec {
   readonly scope?: ClashScope;
   /** One level's findings only (its name). */
   readonly level?: string;
-  /** Only findings near these elements. */
+  /**
+   * Only findings near these elements: within the scope radius (10 ft by default) of each one,
+   * plus findings that depend on them. Scattered ids never widen the check to the span between them.
+   */
   readonly ids?: readonly string[];
   /** Include clashes and clearances against linked IFC/reference models attached to the run (default true when linked models are present). */
   readonly includeLinked?: boolean;
@@ -927,6 +932,10 @@ export const checks = {
   /** Build a deterministic Git-style branch, commit & version DAG (`lanes`, `nodes`, `edges` incl. fork & merge curves, ahead/behind counts) from Main + branch history. */
   historyGraph(_ctx: ScriptContext, spec: BuildHistoryGraphInput): HistoryGraph {
     return buildHistoryGraph(spec);
+  },
+  /** Bounded findings grouped by rule and level, with actual rule coverage on the native model the script read. */
+  groupedClashReport(ctx: ScriptContext, spec: GroupedLintOptions = {}): GroupedLintReport {
+    return onWorking(ctx, "checks.groupedClashReport", (model) => evaluateGroupedLint(model, spec, sliceOf(ctx)?.complete === true));
   },
   /** Collapse consecutive repetitive micro-commits on the same lane & actor into expandable groups while preserving tips, tags, fork points, and merge endpoints. */
   collapseHistoryRows(

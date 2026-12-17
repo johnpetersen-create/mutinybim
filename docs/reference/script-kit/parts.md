@@ -14,6 +14,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`parts.circle`](#partscircle): A circle profile of a diameter, centred unless center moves it.
 - [`parts.polygon`](#partspolygon): Any closed polygon profile of fixed corners (wound either way); corners filleted or chamfered.
 - [`parts.views`](#partsviews): The views a profile is drawn in: plan (x right, y up; bodies go up), front (y right, z up; bodies go toward the front, +x), side (x right, z up; bodies go left, +y).
+- [`parts.previewParameterDefinitions`](#partspreviewparameterdefinitions): Preview the parameter definitions in one portable parts/<id>.json library item (up to 262144 text characters) against an existing project part type with the exact same key.
 - [`parts.systemKinds`](#partssystemkinds): Lists the exact registered `systemKind` IDs accepted by connectors, routes, and part validation (`"supply_air"`, `"domestic_cold_water"`, `"compressed_air"`, `"vacuum"`, `"process_water"`, `"other"`, …), optionally filtered by connector domain (`"duct"`, `"pipe"`, `"electrical"`).
 - [`parts.starterTypes`](#partsstartertypes): The starter library's part types in every discipline, filtered by words in the family, type, category or id.
 - [`parts.refreshBuiltins`](#partsrefreshbuiltins): Upgrades stale built-in part types already pinned in an existing model to the latest library symbols and missing wall hosting (`mode: "symbols"`, default) or full definitions (`mode: "full"`) as one atomic edit, leaving placed parts and custom types untouched.
@@ -250,6 +251,47 @@ export default defineScript({
     const b = parts.part("Plate", { type: "24", category: "generic" });
     for (const view of parts.views) if (view === "front") b.extrude(parts.rect(v.width, units.in(12)), { on: view, to: units.in(0.5) });
     ctx.parts.define("acme.plate.24", b.build());
+  },
+});
+```
+
+</details>
+
+## parts.previewParameterDefinitions
+
+Preview the parameter definitions in one portable parts/<id>.json library item (up to 262144 text characters) against an existing project part type with the exact same key. Reports additions, unchanged definitions and conflicts by native name and field key, not by label. The receipt includes original and resolved units, item revision/hash, and known value and tag use on the type and up to 24 explicitly named part IDs. It counts every submitted declaration key and samples up to 24 rows, with conflicts first. A locally changed type or part is marked working, not input. Type and instance values, geometry, target-only declarations and the library do not change. This does not verify a package signature, stage a save, or assess every use.
+
+```ts
+previewParameterDefinitions(ctx: ScriptContext, spec: PartParameterReviewSpec): PartParameterReview
+```
+
+Topics: portable part item, library, definitions, parameter identity, schema preview, units
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part_type"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Set up a sample part to compare portable parameter definitions." });
+    const typeId = "demo.portable_box";
+    const make = (unit: "kw" | "w") => {
+      const box = parts.part("Portable box", { type: "Standard", category: "generic" });
+      box.param("declared_power", { label: "Declared load", value: 10, unit });
+      return box;
+    };
+    const previous = make("kw");
+    previous.box({ length: units.mm(800), width: units.mm(400), height: units.mm(400) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId, definition: previous.build() }] });
+    const incoming = make("w");
+    incoming.box({ length: units.mm(800), width: units.mm(400), height: units.mm(400) });
+    incoming.instanceParam("review_tag", { label: "Review tag", kind: "text" });
+    const sourceJson = JSON.stringify({ id: "demo.portable_box", key: typeId, name: "Portable box", revision: 2, definition: incoming.build() });
+    // The sample creates the prior type only. Matching identities with different units conflict, and no proposed definitions are saved.
+    ctx.report("Review portable parameter definitions", parts.previewParameterDefinitions(ctx, { typeId, sourceJson }));
   },
 });
 ```

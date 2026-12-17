@@ -13,6 +13,48 @@ const rows = [
   { outcome: 'unreadable', sourceId: '000000000000000000001C', entity: 'IfcCurtainWall', name: null, reason: 'it has no shape of its own' },
 ] as const
 
+it('reports a single linked member and multiple linked members separately', () => {
+  const linked = [{ count: 1, reason: "its section isn't a solid rectangle or circle" }, { count: 2, reason: 'of cuts' }]
+  const classes = [{ classId: 'struct.beam', label: 'Beams', converted: 0, linked }]
+  const report = importReportSchema.parse({ ...summary, stayLinked: 3, classes })
+  render(<MutinyThemeProvider><ImportReport report={report} /></MutinyThemeProvider>)
+  expect(screen.getByText(/1 stays linked because its section/)).toHaveTextContent('2 stay linked because of cuts')
+})
+
+it.each(['light', 'dark'] as const)('keeps section warnings after the fifth import note accessible in %s mode', (colorScheme) => {
+  const notes = ['Levels matched', 'Steel A', 'Steel B', 'Steel C', 'Steel D']
+  const view = (messages: string[]) => (
+    <MutinyThemeProvider colorScheme={colorScheme}>
+      <ImportReport report={importReportSchema.parse({ ...summary, notes: messages })} />
+    </MutinyThemeProvider>
+  )
+  const { rerender } = render(view(notes))
+  expect(screen.queryByText(/more import notes?/)).toBeNull()
+  rerender(view([...notes, 'Beam E was converted as its box']))
+  expect(screen.getByText(/Levels matched.*Steel D/)).toBeVisible()
+  const toggle = screen.getByText('1 more import note')
+  expect(screen.getByText(/Beam E was converted/)).not.toBeVisible()
+  fireEvent.click(toggle)
+  expect(screen.getByText(/Beam E was converted/)).toBeVisible()
+  rerender(view([...notes, 'Beam E was converted as its box', 'Column F was converted as its box']))
+  expect(screen.getByText('2 more import notes')).toBeVisible()
+  expect(screen.getByText(/Beam E.*Column F/)).toBeVisible()
+  fireEvent.click(screen.getByText('2 more import notes'))
+  expect(screen.getByText(/Column F/)).not.toBeVisible()
+})
+
+it('preserves the full section warning and final note in a long report without doubling punctuation', () => {
+  const warning = 'The solid box can overstate material volume.'
+  const notes = ['Levels matched.', 'Beam A', 'Beam B', 'Beam C', 'Beam D', warning,
+    ...Array.from({ length: 193 }, (_, i) => `Section ${i + 1}`), 'Check the last beam!']
+  render(<MutinyThemeProvider><ImportReport report={importReportSchema.parse({ ...summary, notes })} /></MutinyThemeProvider>)
+  expect(screen.getByText('Levels matched. Beam A. Beam B. Beam C. Beam D.')).toBeVisible()
+  fireEvent.click(screen.getByText('195 more import notes'))
+  const rest = screen.getByText(/^The solid box can overstate material volume\. Section 1\./)
+  expect(rest).toBeVisible()
+  expect(rest).toHaveTextContent(/Section 193\. Check the last beam!$/)
+})
+
 it.each(['light', 'dark'] as const)('shows bounded source slope evidence without implying it landed in %s mode', (colorScheme) => {
   const bands = [{ maxNominalIn: 3, inPerFt: 0.125 }]
   const report = importReportSchema.parse({ ...summary, pipeSlopeReview: { total: 4, groups: [

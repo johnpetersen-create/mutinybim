@@ -13,7 +13,8 @@ const group = {
 }
 const report = {
   source: { id: 'v1', label: 'Water', disciplines: [] }, converted: 0, stayLinked: 9,
-  levelsAdded: [], classes: [], notes: [], summary: 'Pipes remain linked.',
+  levelsAdded: [], classes: [], summary: 'Pipes remain linked.',
+  notes: ['Levels matched', 'Wall A', 'Wall B', 'Wall C', 'Wall D', 'Beam E stays linked because its section has cuts.'],
   pipeSizeReview: { total: 5, groups: [
     group,
     { ...group, product: 'Steel', id: 'steel', count: 2 },
@@ -67,6 +68,11 @@ it.each(['done', 'failed', 'cancelled'])('limits size retries to an explicit sel
   const option = screen.getByRole('checkbox', { name: /PVC Schedule 40.*50 mm nominal.*4 pipes/ })
   expect(option).not.toBeChecked()
   fireEvent.click(option)
+  // Size review remains usable alongside warnings for other imported classes.
+  expect(screen.getByText(/Beam E stays linked/)).not.toBeVisible()
+  fireEvent.click(screen.getByText('1 more import note'))
+  expect(screen.getByText(/Beam E stays linked/)).toBeVisible()
+  expect(option).toBeChecked()
   expect(submit).toBeEnabled()
   expect(start).toHaveBeenCalledTimes(1)
   const name = screen.getByRole('textbox', { name: 'New proposal branch name' })

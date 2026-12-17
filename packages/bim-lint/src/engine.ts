@@ -57,6 +57,11 @@ export interface LintRunOptions {
 export interface LintScope {
   /** Bodies whose boxes meet this box are in scope. Null: no spatial scope (documents only). */
   readonly box: Aabb | null;
+  /**
+   * When set, only bodies meeting one of these boxes are in scope, and `box` is just their
+   * bounds. A check on scattered elements looks around each one, not across the span between them.
+   */
+  readonly regions?: readonly Aabb[];
   /** Views, sheets, viewports and drawing items to run document rules on (expanded to related ones). */
   readonly documents: readonly string[];
   /** Elements the edit changed (edit-scope rules), and our elements with no body to test anyway (a view's crop). */
@@ -311,11 +316,12 @@ export class LintEngine {
     if (scope.all) {
       for (const el of elementValues(model.elements)) inScope.set(el.id, el);
     } else {
-      if (scope.box) {
-        for (const slot of state.grid.query(scope.box)) {
+      for (const region of scope.regions ?? (scope.box ? [scope.box] : [])) {
+        tick();
+        for (const slot of state.grid.query(region)) {
           const id = state.elementIdAt(slot);
           const kind = state.elementKindAt(slot);
-          if (!id || kind === null || (rulesHere(id, kind).length === 0 && !opensSystem(kind))) continue;
+          if (!id || kind === null || inScope.has(id) || (rulesHere(id, kind).length === 0 && !opensSystem(kind))) continue;
           inScope.set(id, model.elements[id] as BimElement);
         }
       }
@@ -417,13 +423,21 @@ export class LintEngine {
     return out;
   }
 
-  /** Every finding on the model (or one level), for bim_lint_check and the Coordination panel. */
+  /**
+   * Every finding on the model (or one level), for bim_lint_check and the Coordination panel.
+   * With `ids`: the findings within the scope radius of each of those elements (and the
+   * readers that depend on them), never the span between scattered ids.
+   */
   check(opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Finding[] {
     const model = this.current;
     if (!model) throw new Error("The lint engine has not read a model yet");
     if (opts.ids && opts.ids.length > 0) {
-      const boxes = this.boxesIn(model, opts.ids);
-      return this.run({ ...this.scopeFor(opts.ids, boxes, [], opts.config.scope_radius_ft * MM_PER_FT), changed: opts.ids }, opts);
+      // Each element's own neighbourhood: one box around scattered ids would scope the span between them.
+      const radiusMm = opts.config.scope_radius_ft * MM_PER_FT;
+      const ids = [...new Set(opts.ids)];
+      const boxes = this.boxesIn(model, ids);
+      const regions = boxes.map((b) => growAabb(b, radiusMm));
+      return this.run({ ...this.scopeFor(ids, boxes, [], radiusMm), regions }, opts);
     }
     const all = this.run({ box: null, documents: [], changed: [], all: true }, opts);
     if (!opts.level) return all;
@@ -690,6 +704,7 @@ export class LintEngine {
 
   /** True when the scope box meets any of these boxes (callers decide whether an edit can matter). */
   static touches(scope: LintScope, box: Aabb): boolean {
+    if (scope.regions) return scope.regions.some((region) => aabbOverlap(region, box));
     return scope.box !== null && aabbOverlap(scope.box, box);
   }
 }

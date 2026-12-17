@@ -2169,6 +2169,38 @@ export type PartReloadImpact = { readonly scope: "selected_instance"; readonly m
     readonly references: PartReloadRows<{ readonly id: string; readonly kind: "route" | "served_by" | "feeds"; readonly port?: string; readonly status: "read" | "not_read" | "not_confirmed" }>;
     readonly connectedRun?: { readonly connectorId: string; readonly reason: string };
   });
+export interface PartParameterReviewSpec { readonly typeId: string; readonly sourceJson: string; readonly partIds?: readonly string[] }
+export interface PartParameterSide {
+  readonly label: string;
+  readonly kind: "number" | "length" | "angle" | "text" | "boolean" | "choice" | "material";
+  readonly binding: "type" | "instance";
+  readonly computed: boolean;
+  readonly unitToken: string | null;
+  readonly quantity: { readonly kind: string; readonly unit: string } | null;
+}
+export interface PartParameterReviewRow {
+  readonly name: string;
+  readonly fieldKey: string;
+  readonly status: "added" | "unchanged" | "conflicting";
+  readonly reason?: "duplicate_source_key" | "duplicate_target_key" | "different_definition";
+  readonly changedFields: readonly string[];
+  readonly proposed: readonly PartParameterSide[];
+  readonly existing: readonly PartParameterSide[];
+  readonly proposalCount: number;
+  readonly existingCount: number;
+  readonly sameLabelOtherKeys: readonly string[];
+  readonly usage: { readonly storedTypeValue: boolean; readonly typeTagField: boolean; readonly selectedPartsWithStoredValue: readonly string[] };
+}
+export type PartParameterReview = { readonly mode: "preview_only"; readonly modelId: string; readonly revision: number; readonly typeId: string } & (
+  { readonly status: "not_checked"; readonly reason: string } | {
+    readonly status: "review"; readonly targetVersion: number; readonly targetSnapshot: "input" | "working";
+    readonly source: { readonly itemId: string; readonly key: string; readonly revision: number; readonly contentHash: string; readonly itemHash: "matches" | "not_declared"; readonly packageVerification: "not_checked" };
+    readonly counts: { readonly added: number; readonly unchanged: number; readonly conflicting: number };
+    readonly targetOnlyCount: number;
+    readonly rows: readonly PartParameterReviewRow[];
+    readonly sourceIssues: { readonly total: number; readonly messages: readonly string[] };
+    readonly usage: { readonly scope: "supplied_parts_only"; readonly otherUses: "not_checked"; readonly parts: readonly { readonly id: string; readonly status: "matching_part" | "other_type" | "not_a_part" | "not_read"; readonly snapshot?: "input" | "working" }[] };
+  });
 export type PartCategory = PartTypeDefinition["category"];
 export type Mechanism = Pick<Extract<NonNullable<PartTypeDefinition["model"]>, { schema: 3 }>, "bodies" | "joints" | "closures">;
 export type PartPosition = NonNullable<PartTypeDefinition["positions"]>[number];
@@ -2880,6 +2912,7 @@ export interface ClashCheckSpec {
   readonly minSeverity?: "error" | "warning" | "info";
   readonly scope?: "touched" | "level" | "all";
   readonly level?: string;
+  /** Only findings within the scope radius (10 ft) of each id, or that depend on one. Scattered ids never check the span between them. */
   readonly ids?: readonly string[];
   readonly includeLinked?: boolean;
   readonly tolerance?: Measure;
@@ -2916,6 +2949,43 @@ export interface ClashReport {
   readonly by_rule: Readonly<Record<string, number>>;
   readonly turned_off?: readonly { readonly rule: string; readonly title: string; readonly setBy: "firm" | "project"; readonly note?: string }[];
   readonly findings?: readonly (CompactClashFinding | Finding)[];
+}
+export interface GroupedLintOptions {
+  readonly ruleset?: "default" | "coordination" | "documents" | "issue";
+  readonly skipRules?: readonly string[];
+}
+export interface LintFindingSample {
+  readonly id: string;
+  readonly severity: "error" | "warning" | "info";
+  readonly elements: readonly string[];
+  readonly message: string;
+}
+export interface LintFindingGroup {
+  readonly rule: string;
+  readonly level: string;
+  readonly count: number;
+  readonly bySeverity: Readonly<Record<"error" | "warning" | "info", number>>;
+  readonly sample?: LintFindingSample;
+}
+export type LintRuleCheck =
+  | { readonly rule: string; readonly status: "checked"; readonly subjects: number }
+  | { readonly rule: string; readonly status: "skipped"; readonly reason: "disabled" | "outside_ruleset" | "no_targets" }
+  | { readonly rule: string; readonly status: "unsupported"; readonly reason: string };
+export interface GroupedLintReport {
+  readonly ruleset: "default" | "coordination" | "documents" | "issue";
+  readonly modelCoverage: "complete_native_model" | "script_slice_only";
+  readonly linkedModels: "excluded";
+  readonly total: number;
+  readonly groups: readonly LintFindingGroup[];
+  readonly omittedGroups: number;
+  readonly omittedFindings: number;
+  readonly coverage: {
+    readonly checked: number;
+    readonly skipped: number;
+    readonly unsupported: number;
+    readonly rules: readonly LintRuleCheck[];
+    readonly omittedRules: number;
+  };
 }
 export interface OpenEndDisposition {
   readonly status: ConnectorDispositionStatus;

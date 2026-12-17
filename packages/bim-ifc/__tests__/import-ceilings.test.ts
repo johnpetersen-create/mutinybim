@@ -206,13 +206,13 @@ describe("importIfc: ceilings (#59)", () => {
     expect(ceilingsLine(plan.report)).toEqual(linked(reason));
   });
 
-  it("still reads a hollow section by its size where that is what the kind is: a column", () => {
+  it("keeps a hollow column linked to preserve its void", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     const hollow = t.add("IFCRECTANGLEHOLLOWPROFILEDEF", `.AREA.,$,#${t.axis2([0, 0])},300.,300.,12.,$,$`);
     t.product("Level 1", "IFCCOLUMN", "C1", [1000, 1000, 0], t.body([t.extrude(hollow, 3000)]), ".COLUMN.");
     const plan = read(t, ["architecture", "structure"]);
-    expect(ofKind(plan.records, "column")).toHaveLength(1);
+    expect(ofKind(plan.records, "column")).toEqual([]);
   });
 
   it.each([

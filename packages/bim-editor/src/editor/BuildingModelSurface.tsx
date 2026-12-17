@@ -2916,7 +2916,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       }
       if (e.key === 'Tab' && tool === 'select' && session?.hovering()) {
         e.preventDefault()
-        setToolHint(session.tabCycle(e.shiftKey ? -1 : 1))
+        const hint = session.tabCycle(e.shiftKey ? -1 : 1)
+        hoverHintRef.current = hint
+        setToolHint(hint)
+        setGrabHandle(session.grabHandle())
         return
       }
       // Holding Alt (Option) temporarily overrides snap increment to Free (1 mm) while dragging, placing, moving, or routing.

@@ -7,6 +7,8 @@
 export type StepToken =
   | { readonly kind: "ref"; readonly id: number }
   | { readonly kind: "string"; readonly value: string }
+  /** A binary literal (`"0FF00"`): the hex digits as written, the first giving how many leading bits are unused. */
+  | { readonly kind: "binary"; readonly value: string }
   | { readonly kind: "enum"; readonly value: string }
   | { readonly kind: "number"; readonly value: number }
   | { readonly kind: "null" }
@@ -25,7 +27,11 @@ export interface StepFile {
   readonly entities: ReadonlyMap<number, ReadEntity>;
 }
 
-/** Decode a STEP string body (between the apostrophes): `''`, `\\`, `\X2\…\X0\` and `\X4\…\X0\`. */
+/**
+ * Decode a STEP string body (between the apostrophes): `''`, `\\`, `\X2\…\X0\`, `\X4\…\X0\`, and the
+ * ISO 8859 escapes `\X\hh` (one byte) and `\S\c` (the character plus 128). A code page switch `\P?\` is dropped:
+ * the escapes are read as Latin-1, which is what IFC writers use them for.
+ */
 export function decodeStepString(body: string): string {
   return decodeString(body, false);
 }
@@ -49,6 +55,16 @@ function decodeString(body: string, strict: boolean): string {
         out += width === 4 ? String.fromCharCode(value) : String.fromCodePoint(value);
       }
       i = end + 3;
+    } else if (ch === "\\" && body.startsWith("\\X\\", i) && /^[0-9A-Fa-f]{2}$/.test(body.slice(i + 3, i + 5))) {
+      out += String.fromCharCode(Number.parseInt(body.slice(i + 3, i + 5), 16));
+      i += 4;
+    } else if (ch === "\\" && body.startsWith("\\S\\", i) && i + 3 < body.length) {
+      // The character may itself be written doubled (`''` or `\\`): it is still one character.
+      const c = body.charAt(i + 3);
+      out += String.fromCharCode(c.charCodeAt(0) + 128);
+      i += (c === "'" || c === "\\") && body.charAt(i + 4) === c ? 4 : 3;
+    } else if (ch === "\\" && body.charAt(i + 1) === "P" && body.charAt(i + 3) === "\\" && /[A-I]/.test(body.charAt(i + 2))) {
+      i += 3;
     } else if (ch === "\\" && body.charAt(i + 1) === "\\") {
       out += "\\";
       i++;
@@ -133,6 +149,14 @@ class Cursor {
       const value = this.s.slice(this.i + 1, k);
       this.i = k + 1;
       return { kind: "enum", value };
+    }
+    if (c === '"') {
+      const end = this.s.indexOf('"', this.i + 1);
+      if (end < 0) throw new Error(`STEP: unterminated binary at ${this.i}`);
+      const value = this.s.slice(this.i + 1, end).replace(/\s+/g, "");
+      if (!/^[0-3][0-9A-Fa-f]*$/.test(value)) throw new Error(`STEP: bad binary at ${this.i}`);
+      this.i = end + 1;
+      return { kind: "binary", value };
     }
     if (c === "(") return { kind: "list", items: this.items() };
     const num = /^[+-]?(\d+\.?\d*(?:E[+-]?\d+)?)/i.exec(this.s.slice(this.i));

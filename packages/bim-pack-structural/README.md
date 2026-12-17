@@ -33,6 +33,17 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
 - **A lint rule** (`struct.footing_unsupported`) and **a calc**
   (`struct.simple_beam`: reactions, largest moment, utilisation and, given
   E and I, the largest elastic deflection and where it is).
+- **A prestressed member calc** (`struct.prestressed_member`, #1224): a
+  simply supported pretensioned member (double tee, inverted tee, rectangular
+  or L beam) with or without a composite topping, to ACI 318-19: strand
+  stresses (Table 20.3.2.5.1), stresses at transfer (24.5.3) and service with
+  the Class U / T / C (24.5.2, 24.5.4), φMn with the approximate fps
+  (20.3.2.3.1) against Mu from given load factors, 1.2 Mcr (9.6.2), simplified
+  shear at h/2 (Table 22.5.6.2), camber with Martin's long-time multipliers as
+  the PCI Design Handbook tabulates them and live-load deflection (Table
+  24.2.2). The same check is a live calculation sheet block
+  (`CALC_SHEET_POINT`) that reads the span from a beam subject and, unless
+  given, the live load from the gravity load path. Needs licensed review.
 
 ## Limits
 
@@ -48,6 +59,13 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   than reporting zero. No deflection limit is checked.
 - One-way rectangular decks; beams square to the span; simple spans only.
 - Footing and deck self-weight are not counted.
+- `struct.prestressed_member`: gross (uncracked) sections; a lump-sum
+  long-term loss with elastic shortening computed; one depression point at
+  midspan or straight strands; normalweight concrete; no Vci / Vcw, stirrup
+  design, horizontal shear at the topping, strain compatibility, mild steel,
+  sections inside the development length, ledges, bearing, connections or
+  handling. Section properties are typed until precast sections are in the
+  catalogue (#1209); load factors are plain numbers (no combination engine).
 - Beam ends are network nodes of their own (`<beamId>@start`), because one
   edge factor can't split a beam's loads case by case. Open gaps are listed in
   the internal design note, "Foundation gaps found".

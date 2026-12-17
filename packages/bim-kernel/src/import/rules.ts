@@ -515,6 +515,8 @@ const slab: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    // IfcRelVoidsElement can remove material even when the slab's own profile is complete.
+    if ((p.openings ?? 0) > 0) return fail("the file cuts openings separately, so importing the slab outline alone would fill them in");
     const prism = slabPrism(p.geometry);
     if (typeof prism === "string") return fail(prism);
     const outline = prism.outline.map(roundPlan);
@@ -646,6 +648,15 @@ function rectangularTurn(p: ImportProduct, outline: readonly Vec2[]): { readonly
   return { rotationDeg: ((deg % 360) + 360) % 360, size: firstIsX ? { x: first, y: second } : { x: second, y: first } };
 }
 
+/** Native members are solid. A rolled or hollow profile's outer dimensions cannot stand in for its section (#923). */
+function incompleteMemberSection(p: ImportProduct): boolean {
+  const [only] = p.geometry.extrusions;
+  return p.geometry.extrusions.length === 1 && !!(only?.outerBound || only?.holes?.length || only?.topCuts?.length);
+}
+
+/** A separate IfcRelVoidsElement cuts the member even if its own body is a complete prism. */
+const MEMBER_CUT = "the file cuts openings in it separately, and a beam or column here can't have those cuts";
+
 const column: ImportRuleDef = {
   id: "kernel.column",
   label: "Straight columns",
@@ -653,8 +664,10 @@ const column: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    if ((p.openings ?? 0) > 0) return fail(MEMBER_CUT);
     const prism = verticalPrism(p.geometry);
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
+    if (incompleteMemberSection(p)) return fail("its section isn't a solid rectangle");
     const turn = rectangularTurn(p, prism.outline);
     if (!turn) return fail("its section isn't a rectangle");
     const material = p.material?.trim().slice(0, 80);
@@ -683,10 +696,13 @@ const beam: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    if ((p.openings ?? 0) > 0) return fail(MEMBER_CUT);
     // Pushed straight up, a beam is its plan footprint (a flat strip) when that is longer than the push: it lies along it.
     const along = straightSweep(p.geometry);
     const sweep = along && Math.abs(along.end.z - along.start.z) > 1 ? (lyingSweep(p.geometry) ?? along) : along;
-    if (!sweep) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight piece with a constant section");
+    if (!sweep && p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
+    if (incompleteMemberSection(p) || (!sweep && p.geometry.extrusions.length === 1)) return fail("its section isn't a solid rectangle or circle");
+    if (!sweep) return fail("it isn't one straight piece with a constant section");
     if (Math.abs(sweep.end.z - sweep.start.z) > 1) return fail("it slopes");
     if (!sweep.upright) return fail("its section is turned about its own length");
     // The sweep runs along the middle of the section. The beam's line is the face the file says (the top when it
@@ -757,7 +773,7 @@ const opening: ImportRuleDef = {
     const p = found ? { ...product, hostId: found.sourceId } : product;
     if (!p.hostId) return fail(NO_HOST_IN_FILE);
     const host = ctx.converted(p.hostId);
-    if (!host || host.kind !== "wall") return fail(LINKED_HOST);
+    if (!host || host.kind !== "wall") return fail(notWallHost(ctx.product?.(p.hostId) ?? null) ?? LINKED_HOST);
     const openingType = ctx.fields.openingType;
     if (typeof openingType !== "string") return fail(`${ctx.cls.label} doesn't say what kind of opening it is`);
     const b = p.geometry.bounds;
@@ -789,6 +805,18 @@ const opening: ImportRuleDef = {
     return { ok: true, records: [sill === null ? plain : { ...plain, values: { ...plain.values, [OPENING_SILL_KEY]: sill } }] };
   },
 };
+
+/**
+ * Why a door or window isn't in a wall when the file puts it in an element that isn't one (a window frame written as
+ * a building element proxy): "the file puts it in a building element proxy, not a wall". Null when it is a wall.
+ */
+function notWallHost(host: ImportProduct | null): string | null {
+  if (!host) return null;
+  const entities = [host.entity, ...(host.generalEntities ?? [])];
+  if (entities.some((e) => /^IfcWall/i.test(e))) return null;
+  const words = host.entity.replace(/^Ifc/i, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  return `the file puts it in ${/^[aeiou]/.test(words) ? "an" : "a"} ${words}, not a wall`;
+}
 
 /**
  * The level a converted host wall stands on: the one `kernel.wall` read for it, else the opening's own when the wall

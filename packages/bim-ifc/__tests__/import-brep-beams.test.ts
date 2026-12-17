@@ -144,7 +144,7 @@ describe("a beam extruded from a closed polyline", () => {
     beamOf(f, "Ell", [0, 0, 2600], f.extrude(f.polygon([[-100, -200], [100, -200], [100, 0], [0, 0], [0, 200], [-100, 200]]), 4000, f.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0])), undefined, "SweptSolid");
     const plan = importIfc(f.text(), opts);
     expect(beams(plan)).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(["it isn't one straight piece with a constant section"]);
+    expect(linkedReasons(plan)).toEqual(["its section isn't a solid rectangle or circle"]);
   });
 
   it("converts a non-400mm rectangular brep beam with its own widthMm and depthMm and preserves exact dimensions on solid/export", () => {

@@ -31,8 +31,8 @@ export interface ImportExtrusion {
   readonly holes?: readonly (readonly ImportPoint[])[];
   /**
    * Set when `base` is only the profile's outer bound, not its true outline: a hollow section's outside edge, a
-   * rounded rectangle with its corners squared, or a rolled shape (I, L, T, U, C, Z) as the box around it. Right for
-   * a member read by its size; a rule whose kind is its plan outline should not take `base` for that outline.
+   * rounded rectangle with its corners squared, or a rolled shape (I, L, T, U, C, Z) as the box around it. Only suitable
+   * for rules that need outside dimensions alone. A solid member would overstate the material volume.
    */
   readonly outerBound?: true;
   /** Planes cutting the top off, set with `TOP_CUTS` (see `ImportTopCut`). Set only when every cut was read. */

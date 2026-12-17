@@ -46,6 +46,38 @@ describe("STEP record layout", () => {
     expect(file.entities.get(2)?.args[0]).toEqual({ kind: "list", items: [{ kind: "number", value: 1 }, { kind: "number", value: 2 }] });
   });
 
+  it("reads binary literals, as texture records write them, instead of stopping the file", () => {
+    const file = readStep([
+      "ISO-10303-21;", "HEADER;", "FILE_SCHEMA(('IFC4'));", "ENDSEC;", "DATA;",
+      "#1=IFCBLOBTEXTURE(.T.,.T.,'TEXTURE',$,$,'PNG',\"089504E470D0A\");",
+      "#2=IFCPIXELTEXTURE(.T.,.T.,'TEXTURE',$,$,2,1,4,(\"0FF000000\",\"3A\"));",
+      "#3=IFCCARTESIANPOINT((1.,2.));",
+      "ENDSEC;", "END-ISO-10303-21;",
+    ].join("\n"));
+    expect([...file.entities.keys()]).toEqual([1, 2, 3]);
+    expect(file.entities.get(1)?.args[6]).toEqual({ kind: "binary", value: "089504E470D0A" });
+    expect(file.entities.get(2)?.args[8]).toEqual({ kind: "list", items: [{ kind: "binary", value: "0FF000000" }, { kind: "binary", value: "3A" }] });
+  });
+
+  it("decodes the ISO 8859 escapes \\S\\ and \\X\\ in strings", () => {
+    const file = readStep([
+      "ISO-10303-21;", "HEADER;", "FILE_SCHEMA(('IFC2X3'));", "ENDSEC;", "DATA;",
+      "#1=IFCMATERIAL('Caf\\X\\E9 \\S\\Dtage\\PA\\',$,$);",
+      "ENDSEC;", "END-ISO-10303-21;",
+    ].join("\n"));
+    expect(file.entities.get(1)?.args[0]).toEqual({ kind: "string", value: "Caf\u00e9 \u00c4tage" });
+  });
+
+  it("reads \\S\\ before an apostrophe or a backslash, each written doubled, as one character", () => {
+    const file = readStep([
+      "ISO-10303-21;", "HEADER;", "FILE_SCHEMA(('IFC2X3'));", "ENDSEC;", "DATA;",
+      "#1=IFCMATERIAL('\\S\\''1 \\S\\\\\\x',$,$);",
+      "ENDSEC;", "END-ISO-10303-21;",
+    ].join("\n"));
+    // ' is 0x27 and \ is 0x5C: plus 128, the section sign and U with diaeresis.
+    expect(file.entities.get(1)?.args[0]).toEqual({ kind: "string", value: "\u00a71 \u00dcx" });
+  });
+
   it("accepts an empty DATA section", () => {
     expect(readStep("ISO-10303-21; HEADER; ENDSEC; DATA; ENDSEC; END-ISO-10303-21;").entities.size).toBe(0);
   });

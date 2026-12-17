@@ -448,6 +448,27 @@ function sameCell(a: CellValue, b: CellValue): boolean {
   return a === b;
 }
 
+const TOTAL_WORDS: Readonly<Record<AggregationRule, string>> = { sum: "total", max: "largest value", min: "smallest value", none: "value" };
+
+/** One step of a column total: the first value starts it, then the rule folds each next one in. */
+export function foldTotal(rule: AggregationRule, acc: number | null, v: number): number {
+  if (acc === null) return v;
+  if (rule === "sum") return acc + v;
+  if (rule === "max") return Math.max(acc, v);
+  if (rule === "min") return Math.min(acc, v);
+  return acc;
+}
+
+/** A combined row's cell for a total column: its member element rows folded by the rule (null when none has a number). */
+function aggregateCells(rule: AggregationRule, members: readonly Row[], i: number): number | null {
+  let acc: number | null = null;
+  for (const r of members) {
+    const v = r.cells[i];
+    if (typeof v === "number" && !Number.isNaN(v)) acc = foldTotal(rule, acc, v);
+  }
+  return acc;
+}
+
 function valueColumnCell(col: ValueColumn, i: number): CellValue {
   if (col.type === "quantity") {
     const v = col.values[i] ?? Number.NaN;
@@ -921,7 +942,15 @@ class Session implements ScheduleSession {
 
   // ------------------------------------------------------------ output rows, groups, totals
 
-  /** Element rows to printed rows (combining when itemize is off), then groups and totals. */
+  /**
+   * Element rows to printed rows (combining when itemize is off), then groups and totals.
+   *
+   * On a combined row (itemize off, grouped or not) a column with a total
+   * (`total: true` and a kind that adds, see `totalRule`) shows the aggregate
+   * of its member element rows by that rule, as Revit's "Calculate totals"
+   * does on a non-itemized row; it never reads `<varies>`. Every other column
+   * shows the members' shared value, or `<varies>` when they disagree.
+   */
   private recombine(): void {
     if (this.definition.itemize) {
       // One printed row per element row: the order and the row index are the output.
@@ -950,6 +979,10 @@ class Session implements ScheduleSession {
             continue;
           }
           if (plan.expand) continue;
+          if (plan.totalRule && plan.kind) {
+            cells[i] = aggregateCells(plan.totalRule, g.rows, i);
+            continue;
+          }
           const firstVal = g.first.cells[i] ?? null;
           const uniform = g.rows.every((r) => sameCell(r.cells[i] ?? null, firstVal));
           if (uniform) cells[i] = firstVal;
@@ -975,15 +1008,23 @@ class Session implements ScheduleSession {
       });
       this.outByKey = new Map(this.out.map((r) => [r.key, r]));
     } else {
-      const byShown = new Map<string, { first: Row; ids: string[] }>();
+      // Rows combine when every element's own shown text matches; a total column then shows the members' aggregate.
+      const byShown = new Map<string, { first: Row; rows: Row[]; ids: string[] }>();
       for (const r of this.order) {
         const shown = this.plans.map((p, i) => (i === this.countColumn ? "" : cellText(r.cells[i] ?? null, p.kind, this.profile))).join("\u0001");
         const g = byShown.get(shown);
-        if (g) g.ids.push(r.el.id);
-        else byShown.set(shown, { first: r, ids: [r.el.id] });
+        if (g) {
+          g.rows.push(r);
+          g.ids.push(r.el.id);
+        } else byShown.set(shown, { first: r, rows: [r], ids: [r.el.id] });
       }
       this.out = [...byShown.values()].map((g) => {
         const cells = [...g.first.cells];
+        if (g.rows.length > 1) {
+          this.plans.forEach((p, i) => {
+            if (i !== this.countColumn && !p.expand && p.totalRule && p.kind) cells[i] = aggregateCells(p.totalRule, g.rows, i);
+          });
+        }
         if (this.countColumn >= 0) cells[this.countColumn] = g.ids.length;
         return { key: `combined:${g.ids[0]}`, elementId: g.first.el.id, elementIds: g.ids, cells, varying: EMPTY_VARYING, children: g.first.children, highlights: g.first.highlights, groupKeys: g.first.groupKeys };
       });
@@ -997,12 +1038,10 @@ class Session implements ScheduleSession {
     const out = new Map<ColumnId, Measure | null>();
     this.plans.forEach((p, i) => {
       if (!p.totalRule || !p.kind) return;
+      const rule = p.totalRule;
       let acc: number | null = null;
       const accumulate = (v: number): void => {
-        if (acc === null) acc = v;
-        else if (p.totalRule === "sum") acc += v;
-        else if (p.totalRule === "max") acc = Math.max(acc, v);
-        else if (p.totalRule === "min") acc = Math.min(acc, v);
+        acc = foldTotal(rule, acc, v);
       };
       for (let k = start; k < start + count; k++) {
         const row = this.out[k];
@@ -1291,6 +1330,9 @@ class Session implements ScheduleSession {
     const plan = this.plans.find((p) => p.def.id === edit.columnId);
     if (!plan) return { ok: false, reason: `There is no column "${edit.columnId}".` };
     if (!plan.path) return { ok: false, reason: plan.out.lockedReason ?? `"${plan.out.heading}" is calculated, so it can't be typed in.` };
+    if (!this.definition.itemize && plan.totalRule && out.elementIds.length > 1) {
+      return { ok: false, reason: `"${plan.out.heading}" shows the ${TOTAL_WORDS[plan.totalRule]} of the ${out.elementIds.length} elements on this row, so it can't be typed in. Itemize the schedule to edit each one.` };
+    }
     const rows = out.elementIds.flatMap((id) => {
       const r = this.rowsByKey.get(id);
       return r ? [r] : [];

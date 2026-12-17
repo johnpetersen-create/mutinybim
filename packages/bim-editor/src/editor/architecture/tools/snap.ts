@@ -25,6 +25,8 @@ export interface Snap {
   readonly kind: SnapKind
   /** What it snapped to, as the marker says it. */
   readonly label: string
+  /** The authored line whose point won, where the winner is on one. */
+  readonly targetId?: ElementId
   /** The line it lies on (a wall, a grid line, the square guide), drawn faint while it holds. */
   readonly guide?: { readonly start: Vec2; readonly end: Vec2 }
 }
@@ -167,7 +169,7 @@ export function snapPoint(input: SnapInput): Snap {
   // A linked model's walls snap like ours, and the marker says they are the link's.
   const linkedLines: Line[] = (input.linked?.lines ?? []).map((l) => ({ start: l.start, end: l.end, label: l.label }))
   const linkedPoints: Snap[] = (input.linked?.points ?? []).map((p) => ({ point: p.at, kind: 'end' as const, label: p.label }))
-  const ends = best([...walls.flatMap((w) => [{ point: w.start, kind: 'end' as const, label: 'Wall end' }, { point: w.end, kind: 'end' as const, label: 'Wall end' }]), ...corners.slice(0, -1).map((c) => ({ point: c, kind: 'end' as const, label: 'Corner' })), ...linkedPoints])
+  const ends = best([...walls.flatMap((w) => [{ point: w.start, kind: 'end' as const, label: 'Wall endpoint', targetId: w.id }, { point: w.end, kind: 'end' as const, label: 'Wall endpoint', targetId: w.id }]), ...corners.slice(0, -1).map((c) => ({ point: c, kind: 'end' as const, label: 'Corner' })), ...linkedPoints])
   if (ends) return { ...ends, point: round(ends.point) }
 
   const datums: Line[] = datumSnapLines(model, levelId as ElementId).map((d) => ({ start: d.start, end: d.end, label: d.label }))
@@ -187,7 +189,7 @@ export function snapPoint(input: SnapInput): Snap {
   const cross = best(crossings)
   if (cross) return { ...cross, point: round(cross.point) }
 
-  const middle = best(walls.map((w) => ({ point: { x: (w.start.x + w.end.x) / 2, y: (w.start.y + w.end.y) / 2 }, kind: 'middle' as const, label: 'Wall midpoint' })))
+  const middle = best(walls.map((w) => ({ point: { x: (w.start.x + w.end.x) / 2, y: (w.start.y + w.end.y) / 2 }, kind: 'middle' as const, label: 'Wall midpoint', targetId: w.id })))
   if (middle) return { ...middle, point: round(middle.point) }
 
   const last = corners[corners.length - 1]
@@ -243,7 +245,7 @@ export function snapPoint(input: SnapInput): Snap {
   const onDatum = best(datums.map((d) => ({ point: closestOn(d, raw, false), kind: 'datum' as const, label: `On ${d.label}`, guide: { start: d.start, end: d.end } })))
   if (onDatum) return { ...onDatum, point: round(onDatum.point) }
 
-  const onWall = best([...walls.map((w) => ({ point: closestOn(w, raw, true), kind: 'along' as const, label: 'On the wall', guide: { start: w.start, end: w.end } })), ...linkedLines.map((l) => ({ point: closestOn(l, raw, true), kind: 'along' as const, label: l.label, guide: { start: l.start, end: l.end } }))])
+  const onWall = best([...walls.map((w) => ({ point: closestOn(w, raw, true), kind: 'along' as const, label: 'Wall centreline', targetId: w.id, guide: { start: w.start, end: w.end } })), ...linkedLines.map((l) => ({ point: closestOn(l, raw, true), kind: 'along' as const, label: l.label, guide: { start: l.start, end: l.end } }))])
   if (onWall) return { ...onWall, point: round(onWall.point) }
 
   if (last && square) return { point: round(square.along), kind: 'square', label: `${square.deg}°`, guide: { start: last, end: square.along } }

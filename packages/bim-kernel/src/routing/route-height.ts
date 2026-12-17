@@ -1,5 +1,6 @@
 import { lengthText, unitSystemOf } from "../display-units";
 import { refuse } from "../command-core";
+import { KernelError } from "../model";
 import { asElementId, type ModelState, type Vec2 } from "../types";
 import { branchStation, straightVerticalJoin } from "./route-alignment";
 import { hostHalfHeight, hostedPoints, isVertical, segmentAxis, type PortInfo } from "./geometry";
@@ -22,7 +23,8 @@ export interface RouteHeightInput {
  * The height (mm above the level floor) a route without one starts at, taken
  * from what it starts on: the trunk a branch leaves (its centreline where the
  * branch's first point is), or the open end or connector it continues. With
- * no start, the same from what it finishes on. Refuses with the reason when
+ * no start, the same from what it finishes on; so does a side branch off a
+ * vertical riser, which has no one height of its own. Refuses with the reason when
  * that thing has no single height to inherit (a stack, a connector facing up
  * or down without a facing end, or a free route).
  */
@@ -36,7 +38,11 @@ export function inheritedRouteHeight(model: ModelState, cmd: RouteHeightInput): 
     const ax = host.end.x - host.start.x;
     const ay = host.end.y - host.start.y;
     const plan2 = ax * ax + ay * ay;
-    if (plan2 < 1e-6) refuse("invalid_value", `The ${runLabel(model.elements, host)} runs straight up and down, so a branch can leave it at any height; give the branch its height`, [host.id]);
+    if (plan2 < 1e-6) {
+      // A side branch off a riser that ends on something takes that end's height; a sloped drain then slides its tee down the riser by the fall.
+      if (cmd.from === ep && cmd.to) return inheritedRouteHeight(model, { ...cmd, from: undefined });
+      refuse("invalid_value", `The ${runLabel(model.elements, host)} runs straight up and down, so a branch can leave it at any height; give the branch its height, or end it on a connector or open end and it takes that height`, [host.id]);
+    }
     if (!point) {
       if (ep.face === "top" || ep.face === "bottom") {
         const half = hostHalfHeight(host.size);
@@ -81,6 +87,16 @@ function facesStraightAcross(model: ModelState, cmd: RouteHeightInput, from: Por
   }
   const to = portInfoIn(model.elements, portRefOf(cmd.to), cmd.levelId ?? null);
   return !!to && straightVerticalJoin(start, { position: to.position, outward: to.direction }, cmd.points, tol);
+}
+
+/** The height leaving the route's height out would give it, or `undefined` when that is refused. */
+export function heightIfLeftOut(model: ModelState, cmd: RouteHeightInput): number | undefined {
+  try {
+    return inheritedRouteHeight(model, { ...cmd, elevationMm: undefined });
+  } catch (e) {
+    if (e instanceof KernelError) return undefined;
+    throw e;
+  }
 }
 
 /** The route with its height filled in: as given, or inherited (see `inheritedRouteHeight`). */
