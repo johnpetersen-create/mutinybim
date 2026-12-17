@@ -18,6 +18,7 @@ import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
 import { partGeometryReady, partMesh } from "../part-model/engine";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
+import { triangulateSimplePolygon } from "./polygon-clip";
 import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
 import { wallBodyProfile } from "../placement/surface-bind";
@@ -116,6 +117,54 @@ export function hull2(points: readonly Vec2[]): Vec2[] {
     upper.push(p);
   }
   return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+}
+
+/** Whether a plan outline turns one way only at every corner (convex), whichever way round it runs. */
+function convex(outline: readonly Vec2[]): boolean {
+  let sign = 0;
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i]!, b = outline[(i + 1) % outline.length]!, c = outline[(i + 2) % outline.length]!;
+    const turn = Math.sign((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x));
+    if (turn !== 0 && sign !== 0 && turn !== sign) return false;
+    if (turn !== 0) sign = turn;
+  }
+  return true;
+}
+
+/**
+ * A simple outline pushed up from z0 to z1 as a closed mesh, faces turned out: its top and bottom triangulated, one
+ * quad per side. Null when the triangles don't cover it exactly from its own corners (then the caller draws its hull).
+ */
+function prismMesh(outline: readonly Vec2[], z0: number, z1: number): { positions: Float64Array; indices: Uint32Array } | null {
+  const area = (pts: readonly Vec2[]) => pts.reduce((sum, p, i) => sum + p.x * pts[(i + 1) % pts.length]!.y - pts[(i + 1) % pts.length]!.x * p.y, 0) / 2;
+  const ring = area(outline) < 0 ? [...outline].reverse() : [...outline];
+  const n = ring.length;
+  const at = new Map(ring.map((p, i) => [`${p.x},${p.y}`, i]));
+  const tris = triangulateSimplePolygon(ring);
+  const caps: number[] = [];
+  let covered = 0;
+  for (const tri of tris) {
+    const ids = tri.map((p) => at.get(`${p.x},${p.y}`));
+    if (ids.some((i) => i === undefined)) return null;
+    caps.push(...(ids as number[]));
+    covered += area(tri);
+  }
+  if (!(z1 > z0) || Math.abs(covered - area(ring)) > 1e-6 * Math.max(1, area(ring))) return null;
+  const positions = new Float64Array(n * 6);
+  ring.forEach((p, i) => {
+    positions.set([p.x, p.y, z0], i * 3);
+    positions.set([p.x, p.y, z1], (n + i) * 3);
+  });
+  const indices: number[] = [];
+  for (let t = 0; t < caps.length; t += 3) {
+    const [a, b, c] = [caps[t]!, caps[t + 1]!, caps[t + 2]!];
+    indices.push(a, c, b, n + a, n + b, n + c);
+  }
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    indices.push(i, j, n + j, i, n + j, n + i);
+  }
+  return { positions, indices: Uint32Array.from(indices) };
 }
 
 /**
@@ -217,6 +266,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       const modeled = type.definition.model !== undefined && partGeometryReady();
       const pieces: Piece[] = [...curb];
       const world = (x: number, y: number) => partToWorld(el, { x, y });
+      let mesh: { readonly positions: Float64Array; readonly indices: Uint32Array } | null = null;
       // A modeled part is its mesh; its hoods, louvers and screens are drawn beside it as primitives.
       for (const prim of modeled ? placedIntakePrimitives(type, el) : placedGeometry(type, el)) {
         if (prim.kind === "box") {
@@ -241,9 +291,14 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
           };
           pieces.push(loft(ring(c0), ring(c1), true, true));
         } else {
-          pieces.push(prism(hull2(prim.profile.map((q) => world(q.x, q.y))), z + prim.z, z + prim.z + prim.height));
+          const outline = prim.profile.map((q) => world(q.x, q.y));
+          // An outline with a notch (an L, a T) is a mesh of itself; a piece is convex, so it would fill the notch.
+          const shape = modeled || mesh || convex(outline) ? null : prismMesh(outline, z + prim.z, z + prim.z + prim.height);
+          if (shape) mesh = shape;
+          else pieces.push(prism(hull2(outline), z + prim.z, z + prim.z + prim.height));
         }
       }
+      if (mesh) return { owner: el.id, category, role, pieces, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
       if (modeled) {
         const local = partMesh(type.definition, el.values, "fine");
         const mounted = mountedPositions(local.positions, el.mount);
