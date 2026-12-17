@@ -390,3 +390,39 @@ describe("what a room keeps of the file", () => {
     expect(plan.report.notes).toContain("O1: the file cuts 1 opening out of it, and a room here keeps none, so its area doesn't take it off");
   });
 });
+
+describe("a room far out, or wound unevenly, gets the same answer wherever it is", () => {
+  it("10 km out, each face writing its corners 0.003 mm apart, it is still the room", () => {
+    const jitter = (faces: P3[][]) => faces.map((face, i) => face.map(([x, y, z], j): P3 => [x + ((i + j) % 3 - 1) * 0.003, y - ((i * j) % 3 - 1) * 0.003, z + ((i + 2 * j) % 3 - 1) * 0.003]));
+    const f = start();
+    space(f, "1", brep(f, jitter(prismFaces(SQ))), [10_000_000, 10_000_000, 0]);
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(rooms(plan).map((r) => r.areaSqM)).toEqual([12]);
+  });
+
+  it("only its floor wound the wrong way, at z = 0 or above it, stays linked and says so", () => {
+    for (const z0 of [0, 1000]) {
+      const [, ...rest] = prismFaces(SQ, z0) as [P3[], ...P3[][]];
+      const floorUp = SQ.map(([x, y]): P3 => [x, y, z0]);
+      for (const got of each([floorUp, ...rest], ["Brep", "Tessellation"])) {
+        expect(got).toEqual({ kind: got.kind, areas: [], linked: [`its shape is faces that don't all face the same way (some point into the room)${ROOM_RULE}`] });
+      }
+    }
+  });
+});
+
+it("a shaft's hole loops count whichever way the file winds them", () => {
+  const walls = sideFaces([...SHAFT].reverse(), 0, H);
+  for (const flip of [false, true]) {
+    const loop = (z: number, down: boolean) => {
+      const pts = (down ? [...SHAFT].reverse() : SHAFT).map(([x, y]): P3 => [x, y, z]);
+      return flip ? [...pts].reverse() : pts;
+    };
+    const f = start();
+    space(f, "1", brep(f, [...prismFaces(L), ...walls], new Map([[0, [loop(0, true)]], [1, [loop(H, false)]]])));
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(rooms(plan).map((r) => r.areaSqM)).toEqual([13]);
+  }
+});

@@ -27,6 +27,19 @@ const keyOf = (p: ImportPoint): string => `${Math.round(p.x / SAME_CORNER_MM)},$
 const sub = (a: ImportPoint, b: ImportPoint): ImportPoint => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
 const dot = (a: ImportPoint, b: ImportPoint): number => a.x * b.x + a.y * b.y + a.z * b.z;
 
+/** A loop's area vector (Newell's), measured from its first corner. */
+function newell(loop: readonly ImportPoint[]): ImportPoint {
+  const o = loop[0] ?? { x: 0, y: 0, z: 0 };
+  const v = { x: 0, y: 0, z: 0 };
+  loop.forEach((corner, i) => {
+    const p = sub(corner, o), q = sub(loop[(i + 1) % loop.length] as ImportPoint, o);
+    v.x += (p.y - q.y) * (p.z + q.z);
+    v.y += (p.z - q.z) * (p.x + q.x);
+    v.z += (p.x - q.x) * (p.y + q.y);
+  });
+  return v;
+}
+
 /**
  * Each face's edges, each split at every corner of the mesh that lies on it (where a side split across or along meets
  * it in a T), as undirected keys with the corner each runs from. Zero-length edges are left out.
@@ -40,7 +53,14 @@ function faceEdges(faces: readonly MeshFace[]): Edge[][] {
   }
   const search = corners.size * edgeCount <= SPLIT_SEARCH_MAX;
   const all = [...corners.entries()];
-  return faces.map((f) => f.loops.flatMap((loop) => loop.flatMap((a, i): Edge[] => {
+  // A hole runs the other way round from its face's outline. Its own winding isn't read (a bound's Orientation flag
+  // isn't), so it is set from the outline's.
+  const turned = (f: MeshFace): (readonly ImportPoint[])[] => {
+    const [outer, ...holes] = f.loops;
+    const o = outer ? newell(outer) : null;
+    return [outer ?? [], ...holes.map((h) => (o && dot(newell(h), o) > 0 ? [...h].reverse() : h))];
+  };
+  return faces.map((f) => turned(f).flatMap((loop) => loop.flatMap((a, i): Edge[] => {
     const b = loop[(i + 1) % loop.length] as ImportPoint;
     const ka = keyOf(a), kb = keyOf(b);
     if (ka === kb) return [];
@@ -95,11 +115,12 @@ export function closedRoomFaces(faces: readonly MeshFace[]): boolean {
 }
 
 /** Each face's outer loop's unit normal by the right hand (Newell's), and its area net of its holes; null when flat to nothing. */
-function faceArea(face: MeshFace): { n: ImportPoint; area: number; at: ImportPoint } | null {
+function faceArea(face: MeshFace, origin: ImportPoint = { x: 0, y: 0, z: 0 }): { n: ImportPoint; area: number; at: ImportPoint } | null {
   const vec = (loop: readonly ImportPoint[]) => {
     const v = { x: 0, y: 0, z: 0 };
-    loop.forEach((p, i) => {
-      const q = loop[(i + 1) % loop.length] as ImportPoint;
+    loop.forEach((corner, i) => {
+      const p = sub(corner, origin);
+      const q = sub(loop[(i + 1) % loop.length] as ImportPoint, origin);
       v.x += (p.y - q.y) * (p.z + q.z);
       v.y += (p.z - q.z) * (p.x + q.x);
       v.z += (p.x - q.x) * (p.y + q.y);
@@ -113,14 +134,18 @@ function faceArea(face: MeshFace): { n: ImportPoint; area: number; at: ImportPoi
   if (l < 1e-9) return null;
   // Holes are taken off whichever way the file winds them.
   const holed = holes.reduce((sum, h) => sum + Math.hypot(...Object.values(vec(h))) / 2, 0);
-  return { n: { x: v.x / l, y: v.y / l, z: v.z / l }, area: l / 2 - holed, at: outer[0] as ImportPoint };
+  return { n: { x: v.x / l, y: v.y / l, z: v.z / l }, area: l / 2 - holed, at: sub(outer[0] as ImportPoint, origin) };
 }
 
-/** The faces' signed volume (outward-facing faces give a positive one), and their total area. */
+/**
+ * The faces' signed volume (outward-facing faces give a positive one), and their total area. Measured from one of the
+ * room's own corners: from the file's origin, a room kilometres out loses the 0.5 mm tolerance in rounding.
+ */
 function volumeOf(faces: readonly MeshFace[]): { volume: number; area: number } {
+  const origin = faces[0]?.loops[0]?.[0] ?? { x: 0, y: 0, z: 0 };
   let volume = 0, area = 0;
   for (const f of faces) {
-    const a = faceArea(f);
+    const a = faceArea(f, origin);
     if (!a) continue;
     volume += (dot(a.at, a.n) * a.area) / 3;
     area += a.area;
@@ -128,13 +153,31 @@ function volumeOf(faces: readonly MeshFace[]): { volume: number; area: number } 
   return { volume, area };
 }
 
-const planArea = (loop: readonly ImportPoint[]): number => Math.abs(loop.reduce((s, p, i) => {
-  const q = loop[(i + 1) % loop.length] as ImportPoint;
-  return s + p.x * q.y - q.x * p.y;
-}, 0)) / 2;
+const planArea = (loop: readonly ImportPoint[]): number => {
+  const o = loop[0];
+  if (!o) return 0;
+  return Math.abs(loop.reduce((s, corner, i) => {
+    const p = sub(corner, o), q = sub(loop[(i + 1) % loop.length] as ImportPoint, o);
+    return s + p.x * q.y - q.x * p.y;
+  }, 0)) / 2;
+};
+
+const WOUND_BOTH_WAYS = "faces that don't all face the same way (some point into the room)";
+
+/** Whether every face faces the same way: in closed faces, each edge piece is then run once each way. */
+function windsOneWay(edges: readonly Edge[][]): boolean {
+  const runs = new Map<string, Set<string>>();
+  for (const face of edges) for (const e of face) {
+    const set = runs.get(e.key) ?? new Set<string>();
+    if (set.has(e.from)) return false;
+    set.add(e.from);
+    runs.set(e.key, set);
+  }
+  return true;
+}
 
 /**
- * Null when `faces` prove `prism`: they close round one solid, and enclose the prism's volume (to
+ * Null when `faces` prove `prism`: they close round one solid, all face the same way, and enclose the prism's volume (to
  * the reader's 0.5 mm over their area). Else why not. Two solids in one shell (a box inside another, both facing out)
  * pass the prism reader as a room with a hole; their volume doesn't.
  */
@@ -144,6 +187,8 @@ export function roomPrismProblem(faces: readonly MeshFace[] | string, prism: Imp
   const uses = edgeUses(edges);
   if (uses.size === 0 || [...uses.values()].some((n) => n !== 2)) return NOT_CLOSED;
   if (shells(edges) > 1) return MORE_THAN_ONE;
+  // Before the volume: a face wound the wrong way adds nothing to it when its plane passes the point it's measured from.
+  if (!windsOneWay(edges)) return WOUND_BOTH_WAYS;
   const { volume, area } = volumeOf(faces);
   const net = planArea(prism.base) - (prism.holes ?? []).reduce((s, h) => s + planArea(h), 0);
   const want = net * Math.abs(prism.along.z);
@@ -173,7 +218,7 @@ export function roomFacesWhy(faces: readonly MeshFace[] | string, fitted: string
   if (shells(edges) > 1) return MORE_THAN_ONE;
   const heights: number[] = [];
   for (const face of faces) {
-    const a = faceArea(face);
+    const a = faceArea(face, face.loops[0]?.[0]);
     const pts = face.loops.flat();
     if (!a || pts.length === 0) continue;
     const zs = pts.map((p) => p.z);
@@ -191,13 +236,7 @@ export function roomFacesWhy(faces: readonly MeshFace[] | string, fitted: string
     if (wide < PRISM_MM) return "faces with a jog or sliver in the outline narrower than 0.5 mm";
   }
   if (heights.length > 2) return "faces with a ceiling or floor at more than one height";
-  // Closed and otherwise a prism: each edge piece is run once each way when every face faces the same way.
-  const runs = new Map<string, Set<string>>();
-  for (const face of edges) for (const e of face) {
-    const set = runs.get(e.key) ?? new Set<string>();
-    if (set.has(e.from)) return "faces that don't all face the same way (some point into the room)";
-    set.add(e.from);
-    runs.set(e.key, set);
-  }
+  // Closed and otherwise a prism: what still blocks it is faces that don't all face the same way.
+  if (!windsOneWay(edges)) return WOUND_BOTH_WAYS;
   return `faces that aren't one upright prism (${fitted || "not read as one"})`;
 }
