@@ -72,7 +72,7 @@ export const VENDOR_PARAM_NAMES = {
   heating: ["heating_mbh", "heat_output_mbh"],
   weight: ["operating_weight", "weight"],
   curb: ["curb_size"],
-  clearance: ["service_clearance"],
+  clearance: ["service_clearance", "service_depth"],
   sequence: ["sequence_of_operation"],
 } as const satisfies Readonly<Record<string, readonly [string, ...string[]]>>;
 

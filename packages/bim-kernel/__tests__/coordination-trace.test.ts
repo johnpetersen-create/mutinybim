@@ -6,6 +6,7 @@ import {
   sheetsShowingElements,
 } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { releaseBuswaySegment } from "./fixtures/shared-busway";
 
 describe("bidirectional coordination traceability & edit/delete impacts", () => {
   const model = createShowcaseDemoModel("coord-trace-showcase");
@@ -41,7 +42,12 @@ describe("bidirectional coordination traceability & edit/delete impacts", () => 
     expect(impacts.some((i) => i.recordKind === "submittal" && i.severity === "orphan")).toBe(true);
     expect(impacts.some((i) => i.recordKind === "divergence" && i.severity === "orphan")).toBe(true);
 
-    const preview = previewEdit(model, { type: "delete_elements", ids: [targetId!] });
+    const remove = { type: "delete_elements" as const, ids: [targetId!] };
+    const assigned = previewEdit(model, remove);
+    expect(assigned.status).toBe("refused");
+    if (assigned.status === "refused") expect(assigned.message).toContain(`needs run segment ${targetId}`);
+
+    const preview = previewEdit(releaseBuswaySegment(model, targetId!), remove);
     expect(preview.status).toBe("checked");
     if (preview.status === "checked") {
       expect(preview.removedIds).toContain(targetId);

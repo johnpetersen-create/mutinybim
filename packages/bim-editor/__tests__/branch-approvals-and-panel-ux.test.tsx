@@ -390,6 +390,10 @@ describe('branch approvals normalization, schedule pane resilience, and properti
     await waitFor(() => {
       expect(screen.getByTestId('graph-merge-badge-main@205')).toHaveTextContent('Merged Sheet Cleanup')
     })
+    // Main retains its merge label while the merged branch is hidden by default.
+    expect(screen.queryByTestId('graph-lane-br-sheets')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(screen.getByTestId('graph-lane-br-sheets')).toHaveTextContent('Merged')
     expect(container.querySelector('path[data-edge-kind="merge"]')).not.toBeNull()
     const groupRow = screen.getByTestId('graph-group-group:main:202-204')
     expect(groupRow).toHaveTextContent('Delete drawing item ×3')

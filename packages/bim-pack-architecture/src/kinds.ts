@@ -1,6 +1,5 @@
 import { elementsOfKind, hostVoidsOf, nextStoryLevel, type BimElement, type ElementKindItem, type FacePair, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
 import { creationOnlyValueRefusal } from "./creation-only";
-import { RAILING_KIND_ROW } from "./railing";
 
 /**
  * The Architecture add-on's own kinds: roofs and stairs.
@@ -1155,5 +1154,3 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     return out;
   },
 };
-
-export const ARCHITECTURE_KIND_ROWS: readonly ElementKindItem[] = [ROOF_KIND_ROW, STAIR_KIND_ROW, RAILING_KIND_ROW];

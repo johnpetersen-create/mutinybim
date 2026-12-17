@@ -2,7 +2,7 @@ import { organizationOf, paramValue, phaseDemolishedOf, resolveConnectors, type 
 import { electricalLinkDesign } from "../catalog/feeder-types";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 import { loadClassContinuousByDefault, parseLoadClass, type LoadClassId } from "../catalog/load-classes";
-import { distributionOf, electricalConnectorOf, ratedVoltageOn } from "./systems";
+import { distributionOf, electricalConnectorOf, isElectricalCircuitConnector, ratedVoltageOn } from "./systems";
 import type { ElectricalRules } from "./rules";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -115,7 +115,9 @@ export function electricalLoadOf(elements: Elements, link: ServiceLink | Pick<Se
   const base = { elementId: member.elementId, connector: member.connector, name, ...(part && isDemolished(elements, part) ? { demolished: true as const } : {}) };
   const type = part?.kind === "part" ? typeOf(elements, part) : null;
   if (part?.kind !== "part" || !type) return { ...base, va: 0, loadClass: "other", continuous: false, classFrom: "category", from: "none" };
-  const connectors = resolveConnectors(type.definition, part.values).filter((c) => c.domain === "electrical");
+  const resolved = resolveConnectors(type.definition, part.values);
+  if (resolved.some(c => c.id === member.connector && !isElectricalCircuitConnector(c))) return { ...base, va: 0, loadClass: "other", continuous: false, classFrom: "category", from: "none" };
+  const connectors = resolved.filter(isElectricalCircuitConnector);
   const connector = connectors.find((c) => c.id === member.connector);
   const ctValue = partConnectionTypeName(elements, part);
   const ct = ctValue !== null && (connectors.length === 0 || connectors[0]?.id === member.connector) ? connectionTypeOf(elements, ctValue) : null;

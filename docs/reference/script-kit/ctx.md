@@ -18,6 +18,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.edit`](#ctxedit): One kernel command, applied at once to the script's working copy (later steps see it).
 - [`ctx.label`](#ctxlabel): What the edits do, in words, for the Approve card ("Receptacles every 12 ft, Level 2").
 - [`ctx.reviewActions`](#ctxreviewactions): Require an exact model action review.
+- [`ctx.partTravelContact`](#ctxparttravelcontact): Check one rigid slide or hinge swing from the current driver to the requested target.
 - [`ctx.report`](#ctxreport): Shows a value the script read or worked out to the agent: it comes back as `report` in bim_run_script's answer, beside the preview.
 - [`ctx.render`](#ctxrender): Queues a sheet or view PNG image (up to 6 per run) to be rasterized by the host and attached directly to bim_run_script's response so a vision-capable agent can inspect rendered sheets and human markups.
 - [`ctx.export`](#ctxexport): Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format).
@@ -358,6 +359,32 @@ export default defineScript({
     ctx.reviewActions();
     const sheet = documents.sheet(ctx, { number: "G-707", name: "Synthetic action receipt" });
     ctx.report("Proposed sheet", sheet);
+  },
+});
+```
+
+</details>
+
+## ctx.partTravelContact
+
+Check one rigid slide or hinge swing from the current driver to the requested target. A contact bracket gives the last proved-clear value and a tested contact pose. An incomplete read or unsupported solid can return not-checked.
+
+```ts
+partTravelContact(partId: string, positionId: string, target: number): {kind: "clear"} | {kind: "contact-bracket"; clearValue: number; contactValue: number; obstacleId: string} | {kind: "not-checked"; reason: string}
+```
+
+Topics: door, swing, hinge, slide, travel, first contact
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Door swing", ctx.partTravelContact("showcase-hinge-door", "swing", 1));
   },
 });
 ```

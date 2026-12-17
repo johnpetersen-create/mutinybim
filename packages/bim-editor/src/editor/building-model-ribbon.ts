@@ -520,7 +520,7 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
           id: 'display',
           label: 'Display',
           commands: [
-            { id: 'fit', label: 'Fit', icon: Maximize, description: 'Fit everything in view', shortcut: 'F', keywords: ['zoom', 'extents', 'home'], disabledReason: ctx.drawingOpen ? `${ctx.drawingOpen === 'sheet' ? 'Sheets' : 'Drawings'} fit with the zoom control above the drawing (0).` : null, run: ctx.fit },
+            { id: 'fit', label: 'Fit', icon: Maximize, description: 'Fit everything in view', shortcut: 'F', keywords: ['zoom', 'extents', 'home'], disabledReason: ctx.drawingOpen ? `${ctx.drawingOpen === 'sheet' ? 'Sheets' : 'Drawings'} fit with the Fit drawing button (F).` : null, run: ctx.fit },
             { id: 'roof', label: 'Lift the roof off', icon: Eye, description: 'Cut the model just above the new work so you can see in', keywords: ['section box', 'hide roof'], pressed: ctx.roofOff, disabledReason: ctx.model3dOpen ? null : 'Works in the 3D model. Open it from the Views and sheets panel.', run: () => ctx.setRoofOff(!ctx.roofOff) },
             {
               id: 'projection',

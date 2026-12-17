@@ -5,6 +5,7 @@
  * through cross-bus links stored as branches (the sections name no input).
  * The main's schedule must still carry both sections' loads.
  */
+import { partTypeImportReport } from "@permitzip/bim-kernel";
 import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine } from "@permitzip/bim-pack-electrical";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { CROSS_BUS_MAIN, CROSS_BUS_SHEET, CROSS_BUS_VIEW } from "../src/seed/showcase-cross-bus";
@@ -22,6 +23,17 @@ describe("Showcase E-205 cross-bus lineup", () => {
     ]);
     expect(engine.report(model, "swbd-x1")?.connectedVa).toBeCloseTo(2_345, 6);
     expect(engine.report(model, "swbd-x2")?.connectedVa).toBeCloseTo(1_000, 6);
+  });
+
+  it("exposes all six connections on enclosure faces with explicit flow directions", () => {
+    const ids = ["type-showcase-swbd-main", "type-showcase-swbd-section", "type-showcase-xbus-wh", "type-showcase-xbus-rec"];
+    const ports = ids.flatMap(id => {
+      const type = model.elements[id];
+      if (type?.kind !== "part_type") throw new Error("Missing " + id);
+      expect(partTypeImportReport(type.definition).problems).toEqual([]);
+      return type.definition.connectors;
+    });
+    expect(ports.map(p => p.flowDirection)).toEqual(["in", "bidirectional", "bidirectional", "bidirectional", "in", "in"]);
   });
 
   it("puts the SWBD-X panel schedule on sheet E-205", () => {

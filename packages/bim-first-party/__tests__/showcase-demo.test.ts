@@ -12,7 +12,7 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementValues, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementValues, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { decodeFeatureLineRecord } from "@permitzip/bim-pack-civil";
@@ -25,6 +25,7 @@ import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-variants";
 import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
 import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
+import { REJOIN_DIFFUSER } from "../src/seed/showcase-typical-floor-rejoin";
 import { AIRFLOW_GRILLES, AIRFLOW_SYSTEM } from "../src/seed/showcase-air-terminal-airflow";
 import { NECK_SWAP_GRILLES } from "../src/seed/showcase-terminal-neck-swap";
 import { highestRoofTopAt, technicalRoomFitSchedule } from "@permitzip/bim-kernel";
@@ -33,6 +34,24 @@ import { SHOWCASE_TECHNICAL_ROOM_FIT } from "../src/seed/showcase-technical-room
 describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
+
+  it("keeps both G-905 demonstration moves inside the plotted slab", () => {
+    const outline = (frame: number, row: number) => {
+      const item = model.elements[`sheet-design-option-brief-outline-${frame}-${row}`];
+      if (item?.kind !== "drawing_item" || item.shape !== "polyline" || !item.closed) throw new Error("Missing G-905 outline");
+      return item.points;
+    };
+    for (const frame of [0, 1]) {
+      const slab = outline(frame, 0);
+      for (const row of [1, 2]) {
+        expect(outline(frame, row).every((p) => pointInPolygon(p, slab))).toBe(true);
+      }
+    }
+    const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-design-option-brief", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+    expect(svg).toContain("studio 300 mm left");
+    expect(svg).toContain("retained room 300 mm right");
+    expect(svg).toContain("lock changed");
+  });
 
   it("keeps both M-303 schedules visible below the design-day evidence note", () => {
     const scene = buildSheetSceneFor(model, "sheet-m303", { projectName: "Showcase" });
@@ -599,7 +618,7 @@ describe("createShowcaseDemoModel", () => {
 
     const l1CeilingLights = parts.filter((p) => partCategory(p) === "lighting_fixture" && p.levelId === "L1" && !p.host);
     // The M-401 grilles, M-402 grilles and M-205 diffusers are standalone examples outside the campus.
-    const detail = new Set<string>([...AIRFLOW_GRILLES, ...NECK_SWAP_GRILLES, ...TYPICAL_FLOOR_DIFFUSERS]);
+    const detail = new Set<string>([...AIRFLOW_GRILLES, ...NECK_SWAP_GRILLES, ...TYPICAL_FLOOR_DIFFUSERS, REJOIN_DIFFUSER]);
     const l1AirTerminals = parts.filter((p) => partCategory(p) === "air_terminal" && p.levelId === "L1" && !detail.has(p.id));
     expect(l1CeilingLights.length).toBeGreaterThanOrEqual(10);
     expect(l1AirTerminals.length).toBe(7);
@@ -811,6 +830,7 @@ describe("createShowcaseDemoModel", () => {
 
   it("renders all expected sheets cleanly with resolved callouts and passing normal + egress photometrics", () => {
     const sheets = active.filter((el): el is Extract<typeof el, { kind: "sheet" }> => el.kind === "sheet");
+    const regionSheet = "G-907";
     expect(sheets.map((s) => s.number).sort()).toEqual([
       "A-101",
       "A-102",
@@ -851,14 +871,17 @@ describe("createShowcaseDemoModel", () => {
       "G-058",
       "G-439",
       "G-700",
+      "G-704",
       "G-706",
       "G-707",
       "G-708",
+      "G-710",
       "G-721",
       "G-901",
       "G-902",
       "G-903",
       "G-904",
+      "G-905",
       "M-101",
       "M-152",
       "M-201",
@@ -867,6 +890,7 @@ describe("createShowcaseDemoModel", () => {
       "M-204",
       "M-205",
       "M-206",
+      "M-207",
       "M-301",
       "M-302",
       "M-303",
@@ -885,6 +909,7 @@ describe("createShowcaseDemoModel", () => {
       "P-109",
       "P-110",
       "P-111",
+      "P-112",
       "P-501",
       "Q-001",
       "Q-005",
@@ -901,7 +926,8 @@ describe("createShowcaseDemoModel", () => {
       "S-503",
       "S-504",
       "S-601",
-    ]);
+      regionSheet,
+    ].sort());
 
     const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
     expect(normal.spaces.length).toBe(21); // 19 spaces + architect rooms Stair 1 and Roof Mechanical
@@ -920,16 +946,20 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThan(0);
       } else if (sh.number === "E-001") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
-      } else if (sh.number === "M-152" || sh.number === "A-151" || sh.number === "S-151" || sh.number === "E-152") {
+      } else if (sh.number === "M-152" || sh.number === "A-151" || sh.number === "S-151" || sh.number === "E-152" || sh.number === "G-905") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
       } else if (sh.number === "G-023" || sh.number === "G-024" || sh.number === "G-025" || sh.number === "G-027" || sh.number === "G-700" || sh.number === "G-903" || sh.number === "G-904" || sh.number === "Q-001" || sh.number === "Q-005") {
         // Drawing-control and review notes sheets: text, title block and selected viewports only.
         expect((scene.textBlocks?.length ?? 0) + scene.primitives.length).toBeGreaterThanOrEqual(1);
+      } else if (sh.number === "G-704") {
+        expect(scene.textBlocks).toHaveLength(1);
       } else if (sh.number === "G-026" || sh.number === "G-721" || sh.number === "G-901" || sh.number === "G-902") {
         // Expanded into bordered CAD table primitives (plus live graphical plan viewports on G-721 and G-901)
         expect(scene.primitives.length).toBeGreaterThan(60);
-      } else if (sh.number === "G-706" || sh.number === "G-707" || sh.number === "G-708") {
+      } else if (sh.number === "G-706" || sh.number === "G-707" || sh.number === "G-708" || sh.number === "G-710") {
         expect(scene.textBlocks).toHaveLength(1);
+      } else if (sh.number === regionSheet) {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
       } else if (sh.number === "G-439") {
         expect(scene.primitives.length).toBeGreaterThanOrEqual(10);
         const svg = sceneToSvg(scene);
@@ -968,9 +998,20 @@ describe("createShowcaseDemoModel", () => {
       const svg = sceneToSvg(scene);
       expect(svg).toContain("<svg");
       expect(svg).not.toContain("?? DIMENSION REFERENCE MISSING");
+      if (sh.number === "G-905") {
+        const plain = svg.replace(/\u00a0/g, " ");
+        expect(plain).toContain("SAME-SCALE PLAN REVIEW");
+        expect(plain).toContain("move the studio");
+        expect(plain).toContain("lock changed");
+      }
       if (sh.number === "A-105") {
         expect(sh.props?.titleBlock).toBe("iso_a3_mutinybim");
         expect(svg).toContain('viewBox="0 0 420 297"');
+      }
+      if (sh.number === regionSheet) {
+        const plain = svg.replace(/\u00a0/g, " ");
+        expect(plain).toContain("Outside proposal refused");
+        expect(plain).toContain("Inside proposal changes only sp-105");
       }
       if (sh.number === "G-024") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
@@ -999,6 +1040,14 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("Section drawing: candidate");
         expect(plainSvg).toContain("Supplier reactions: missing");
         expect(plainSvg).toContain("Unseen instructions were not reviewed.");
+      }
+      if (sh.number === "G-704") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("Client correspondence address: masked");
+        expect(plainSvg).toContain("Contract identifier: unconfirmed");
+        expect(plainSvg).toContain("SAMPLE-A17");
+        expect(plainSvg).toContain("Physical site for this draft: Fictional Parcel West");
+        expect(plainSvg).not.toContain("Internal contact example");
       }
       if (sh.number === "G-700") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
@@ -1042,6 +1091,14 @@ describe("createShowcaseDemoModel", () => {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("A-151");
         expect(plainSvg).toContain("M-152");
+      }
+      if (sh.number === "G-710") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("survey: read-only");
+        expect(plainSvg).toContain("structure: ambiguous");
+        expect(plainSvg).toContain("Review/Base.dxf: ready (copy)");
+        expect(plainSvg).toContain("review/notes.TXT: collision (link)");
+        expect(plainSvg).toContain("Review/Grid.dxf: source-unavailable (link)");
       }
       if (sh.number === "Q-211") {
         expect(svg.replace(/\u00a0/g, " ")).toContain("TWO PLAN REGIONS");
@@ -1168,7 +1225,7 @@ describe("createShowcaseDemoModel", () => {
       }
       if (sh.number === "M-501") {
         const plain = svg.replace(/\u00a0/g, " ");
-        expect(plain).toContain("CARRIER 50FC-A06");
+        expect(plain).toContain("CARRIER 48FCDA06");
         expect(plain).toContain("INSULATED ROOF CURB");
         expect(plain).toContain("HOODED WALL CAP");
       }
@@ -1415,7 +1472,7 @@ describe("createShowcaseDemoModel", () => {
       expect(resolveViewProps(model.elements, powerView).props.hideDeviceMarks).toBe(true);
     }
 
-    // Verify per-equipment includeEquipmentIds pins RTU-1 (25A) onto the >=60A Distribution One-Line
+    // Verify per-equipment includeEquipmentIds pins RTU-1 (15A) onto the >=60A Distribution One-Line
     const dist60 = model.elements["view-oneline-dist"];
     expect(dist60?.kind).toBe("view");
     if (dist60?.kind === "view") {
@@ -1451,7 +1508,10 @@ describe("createShowcaseDemoModel", () => {
       expect(s301Svg).toContain("TOTAL DEFL.");
       expect(s301Svg).toContain("TOTAL L/Δ");
       expect(s301Svg).toContain("L/1032");
-      expect(s301Svg).toContain("L/877");
+      // G2-B4 takes the 556 lb gas-heat RTU's share of roof equipment load.
+      // The 6.706 m span and 7.703 mm total deflection round to L/871.
+      expect(Math.round(g2b4!.span / g2b4!.maxDeflection!)).toBe(871);
+      expect(s301Svg).toContain("L/871");
       expect(s301Svg).toContain("L/754");
       expect(s301Svg.replace(/\u00a0/g, " ")).toContain("STRUCTURAL DEFLECTION &amp; LOAD PATH BASIS");
       // Verify the two placed schedule viewports on Arch D Sheet S-301 do not overlap horizontally and fit inside the titleblock margin

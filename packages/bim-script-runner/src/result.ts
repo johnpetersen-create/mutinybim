@@ -12,7 +12,7 @@ const stopped = z.object({ ok: z.literal(false), message: z.string().max(4000), 
 
 export const RUNNER_RESULT_SCHEMA = z.union([
   z.object({ ok: z.literal(true), output: z.unknown(), manifest: z.unknown().optional(), bytes: z.number().int().min(0), ms: z.number().min(0) }),
-  stopped.extend({ code: z.enum(["cap_memory", "cap_time", "cap_output", "script_error", "runner_error"]) }),
+  stopped.extend({ manifest: scriptManifestSchema.optional(), code: z.enum(["cap_memory", "cap_time", "cap_output", "script_error", "runner_error"]) }),
   stopped.extend({ code: z.literal("step_refused"), ...scriptRefusalSchema.shape }),
 ]);
 

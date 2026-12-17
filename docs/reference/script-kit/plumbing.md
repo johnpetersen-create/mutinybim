@@ -9,7 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`plumbing.setSystemDesign`](#plumbingsetsystemdesign): Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR (`dhwr` loop settings), storm (`rainfallInPerHr`), and drainage slopes/rules.
 - [`plumbing.sizeSystem`](#plumbingsizesystem): Runs `plumbing.gas_system` (for fuel gas) or `plumbing.size_system` (for water, sanitary, vent, storm, DHWR), optionally applies `set_pipe_sizes` (`apply: true`, `allowSmaller`), and returns structured before/after pipe size changes and findings.
 - [`plumbing.placeAccessory`](#plumbingplaceaccessory): Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`.
-- [`plumbing.proposeCleanouts`](#plumbingproposecleanouts): Invokes the `plumbing.cleanouts` spacing & direction-change proposer on horizontal drainage piping and returns proposed cleanout spots (or inserts them in-line when `apply: true`).
+- [`plumbing.proposeCleanouts`](#plumbingproposecleanouts): Proposes the cleanouts the project's code asks for on sanitary and grease waste drains, and inserts them in line when `apply: true`.
 - [`plumbing.moveStack`](#plumbingmovestack): Moves a whole sanitary, vent, storm or condensate stack in plan in one undo step, without a delete and re-lay. `stack` is any one of its pipes, a takeoff or stub on it, the route that drew it, or a named stack's id, number or name.
 - [`plumbing.manageStack`](#plumbingmanagestack): Typed wrapper for vertical plumbing stacks (sanitary, vent, storm, and condensate `CD`): name/create stacks (`name_stacks`), edit or reassign stack tags/rooms/pipes (`edit_stack`), remove stack names (`delete_stacks`), set base-of-stack clearance checks (`set_stack_checks`), or list stacks (`bim_plumbing_catalog`).
 - [`plumbing.setInsulationSchedule`](#plumbingsetinsulationschedule): Saves the project pipe insulation schedule (`plumbing_settings` catalog entry) with typed nominal size bands and wrap thicknesses, and optionally applies `set_pipe_insulation` to routed pipe systems.
@@ -109,13 +109,13 @@ export default defineScript({
 
 ## plumbing.proposeCleanouts
 
-Invokes the `plumbing.cleanouts` spacing & direction-change proposer on horizontal drainage piping and returns proposed cleanout spots (or inserts them in-line when `apply: true`).
+Proposes the cleanouts the project's code asks for on sanitary and grease waste drains, and inserts them in line when `apply: true`. It proposes exactly what the `cleanout-required-missing` check flags, from the same rule: spacing (IPC 708.1.1), each change of direction over 45° (708.1.4, where the cleanout at the first change serves the changes in the next 40 ft), and the building drain/sewer junction (708.1.3). It adds the base of a stack (IPC 2015 708.3.4) or a drain's upper end (UPC 707.4) only when `plumbing.getCodeRules(ctx).cleanouts` asks for them. Those spots follow `codeBasis`, and the VPC 2021 asks for neither. Cleanout equivalents count (708.1.6): a water closet's integral trap, and a removable P-trap (a lavatory or sink) for drain piping up to one size larger than the trap (708.1.5 Exception 1). Neither counts at the sewer junction. Confirm removal without disturbing concealed piping on each fixture using `plumbing_gas.cleanout_access` (integral_trap or removable_trap) and verify `plumbing_gas.cleanout_first_turn_mm` along its horizontal drain. Without both, the first change needs a cleanout. The 40 ft grouping begins at that change. Condensate and storm drains are left out, with a note. `passes` is true only when nothing required is unserved. Include `service_catalog` in reads.kinds so the project's code rules are read.
 
 ```ts
 proposeCleanouts(ctx: ScriptContext, spec?: ProposeCleanoutsSpec): ProposeCleanoutsResult
 ```
 
-Topics: plumbing, cleanouts, cleanout spacing, drainage, dwv, ipc 708, propose cleanouts
+Topics: plumbing, cleanouts, cleanout spacing, drainage, dwv, ipc 708, propose cleanouts, cleanout equivalent, 708.1.6, 708.1.4, 708.1.3, removable trap, water closet, base of stack, vpc, virginia
 
 <details><summary>Example script</summary>
 
@@ -123,7 +123,7 @@ Topics: plumbing, cleanouts, cleanout spacing, drainage, dwv, ipc 708, propose c
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
-  reads: { levels: true },
+  reads: { levels: true, kinds: ["service_catalog"] },
   parameters: {},
   run(ctx) {
     routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(4), "pvc"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.ft(-2), slope: { rise: units.in(0.125), per: units.ft(1) }, flow: "with_points", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(120), y: units.ft(0) }] });

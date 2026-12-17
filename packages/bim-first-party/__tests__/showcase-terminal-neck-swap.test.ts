@@ -29,6 +29,16 @@ describe("Showcase M-402 terminal neck size swap (#1327)", () => {
   const transitionsBeside = (partId: string) =>
     onSystem.filter((e): e is RunFitting => e.kind === "run_fitting" && e.fittingType === "transition" && e.ports.some((p) => p.link?.elementId === partId));
 
+  it("keeps a flanged exhaust outlet on both sides of the neck swap", () => {
+    for (const id of NECK_SWAP_GRILLES) {
+      const grille = model.elements[id];
+      const type = grille?.kind === "part" ? model.elements[grille.typeId] : undefined;
+      expect(type?.kind === "part_type" && type.definition.connectors).toMatchObject([
+        { id: "inlet", systemKind: "exhaust_air", flowDirection: "out", endType: "mechanical.flanged" },
+      ]);
+    }
+  });
+
   it("swaps EK-2 with its branch: new type, 6x4 branch, no transition", () => {
     const ek2 = model.elements[NECK_SWAP_GRILLES[1]];
     expect(ek2?.kind === "part" && ek2.typeId).toBe(NECK_SWAP_LARGE_TYPE);

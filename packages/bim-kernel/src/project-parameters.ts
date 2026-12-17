@@ -149,6 +149,7 @@ export function projectParametersOf(model: Pick<ModelState, "elements" | "connec
   const byKey = new Map<string, ProjectParameterDef>(STANDARD_BY_KEY);
   const values: Record<string, string> = {};
   for (const { entry } of organizationOf(model).projectParameters) {
+    if (entry.publication) continue;
     if (!byKey.has(entry.key) && entry.def) {
       const def: ProjectParameterDef = { key: entry.key, label: entry.def.label, valueType: (PARAMETER_VALUE_TYPES as readonly string[]).includes(entry.def.valueType) ? entry.def.valueType : "text", group: "project", ...(entry.def.choices ? { choices: entry.def.choices } : {}) };
       defs.push(def);

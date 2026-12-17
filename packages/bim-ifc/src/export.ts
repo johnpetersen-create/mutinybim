@@ -31,6 +31,7 @@ import {
   linkAdapterId,
   loadAnchorOf,
   materialOf,
+  resolveElementMaterial,
   hostedPoints,
   localBounds,
   mountPoint,
@@ -93,9 +94,10 @@ import { derivedIfcGuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGui
 import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./mapping";
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
-import { CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
+import { CONNECTOR_KIND, CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
 import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
+import { IFC4_ARCHITECTURE_SCHEMA, IFC_LABEL_MAX, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
 
@@ -158,8 +160,8 @@ export interface IfcExportCounts {
   readonly quantitySets: number;
 }
 
-export interface IfcExportReport {
-  readonly schema: typeof IFC_SCHEMA;
+export interface IfcExportReport<Schema extends string = typeof IFC_SCHEMA> {
+  readonly schema: Schema;
   readonly counts: IfcExportCounts;
   /** Building elements by IFC entity. */
   readonly byEntity: Readonly<Record<string, number>>;
@@ -171,10 +173,10 @@ export interface IfcExportReport {
   readonly globalIds: Readonly<Record<string, string>>;
 }
 
-export interface IfcExportResult {
+export interface IfcExportResult<Schema extends string = typeof IFC_SCHEMA> {
   readonly text: string;
   readonly bytes: Uint8Array;
-  readonly report: IfcExportReport;
+  readonly report: IfcExportReport<Schema>;
 }
 
 /** Records the exporter writes in their own way (spatial tree, groups, ports). */
@@ -368,8 +370,6 @@ function byId<T extends { readonly id: string }>(a: T, b: T): number {
 }
 
 /** IfcLabel and IfcIdentifier (a Tag) hold up to 255 characters; the model's MARK_MAX_LENGTH is the same, so a mark is written whole. */
-const IFC_LABEL_MAX = 255;
-
 function str255(s: string): StepValue {
   return s === "" ? $ : str(s.length > IFC_LABEL_MAX ? s.slice(0, IFC_LABEL_MAX) : s);
 }
@@ -621,7 +621,19 @@ const SPACE_DISPLAY_HEIGHT_MM = 2743.2;
 
 /** Export a model to IFC 4.3 ADD2 STEP text. Throws only on a writer defect; anything odd in the model is a warning in the report. */
 export function exportIfc(opts: IfcExportOptions): IfcExportResult {
+  return writeIfc(opts, IFC_SCHEMA);
+}
+
+/** Export a bounded IFC4 architecture profile, refusing unsupported native data. */
+export function exportIfc4Architecture(opts: IfcExportOptions): IfcExportResult<typeof IFC4_ARCHITECTURE_SCHEMA> {
+  return writeIfc(opts, IFC4_ARCHITECTURE_SCHEMA);
+}
+
+function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>(opts: IfcExportOptions, schema: Schema): IfcExportResult<Schema> {
   const { model } = opts;
+  const projectName = opts.project.name || "Project";
+  const buildingName = [opts.project.number, opts.project.name].filter((s): s is string => !!s && s.trim() !== "").join(" ") || "Building";
+  if (schema === IFC4_ARCHITECTURE_SCHEMA) assertIfc4ArchitectureSource(model, projectName, opts.project.number, buildingName);
   const registry = opts.registry ?? activeClassRegistry();
   const fields = opts.registry ?? fieldProviderRegistry();
   const services = opts.services ?? activeServiceRegistry();
@@ -765,7 +777,6 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const siteRef = g.add("IFCSITE", [str(siteGuid), $, str("Site"), $, $, sitePlacement, $, $, en("ELEMENT"), $, $, $, $, $]);
   const buildingGuid = guids.derived("building");
   const buildingPlacement = geo.placement(sitePlacement, geo.axis({ x: 0, y: 0, z: 0 }));
-  const buildingName = [opts.project.number, opts.project.name].filter((s): s is string => !!s && s.trim() !== "").join(" ") || "Building";
   const buildingRef = g.add("IFCBUILDING", [str(buildingGuid), $, str255(buildingName), $, $, buildingPlacement, $, $, en("ELEMENT"), $, $, $]);
   const aggregate = (relating: StepRef, relatingGuid: string, related: readonly StepRef[]) => {
     if (related.length === 0) return;
@@ -1346,6 +1357,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       }
       if (s.shape === "rect" && s.openWallMm !== undefined) bag.set("MutinyBIM_Run",
         { kind: "number", name: "openWallMm", value: s.openWallMm, unit: "mm", measure: "IFCPOSITIVELENGTHMEASURE" });
+      // The declared diameter is the trade size. The body uses an envelope, which cannot identify the product.
+      if (s.shape === "conduit") bag.set("MutinyBIM_Run", { kind: "text", name: "conduitType", value: s.conduitType });
       if (s.shape === "pipe" && cls.entity === "IfcPipeSegment") {
         if (s.nominalMm > 0) bag.set("Pset_PipeSegmentTypeCommon", { kind: "number", name: "NominalDiameter", value: s.nominalMm, unit: "mm", measure: "IFCPOSITIVELENGTHMEASURE" });
         bag.set("MutinyBIM_Run", { kind: "text", name: "material", value: s.material });
@@ -1553,6 +1566,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const material = pipeMaterialOf(el.size);
       const spec = specOfSize(el.size);
       materialName = spec?.materialId === material.id ? spec.name : material.label;
+    } else if (cls.entity === "IfcCovering" && cls.predefinedType === "INSULATION") {
+      materialName = resolveElementMaterial(model, el)?.name;
     } else if (el.kind === "column" || el.kind === "beam" || (el.kind === "component" && el.category === "footing")) {
       const materialId = elementTypeValue(els, el, MATERIAL_ID_KEY);
       if (el.kind === "column" && el.material !== "unspecified") materialName = el.material;
@@ -1823,6 +1838,17 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   // so its ports have none.
   const ports = new Map<string, { readonly ref: StepRef; readonly guid: string }>();
   const nests = new Map<string, { readonly host: Product; readonly items: StepRef[] }>();
+  // IFC can collapse distinct services into one port type. Keep the registry id
+  // only for those collisions, independent of the display name or discipline.
+  const byPortType = new Map<string, string[]>();
+  for (const row of services.rows) {
+    if (!row.asSystem || row.routeProfile || row.connector === "none" || row.ifc.system !== "IfcDistributionSystem" || !predefinedTypes("IfcDistributionSystem").has(row.ifc.predefinedType)) continue;
+    const key = JSON.stringify([row.connector, row.ifc.predefinedType]);
+    const ids = byPortType.get(key) ?? [];
+    ids.push(row.id);
+    byPortType.set(key, ids);
+  }
+  const sharedPortKinds = new Set([...byPortType.values()].filter((ids) => ids.length > 1).flat());
   // Size and flow go in the IFC 4.3 standard port sets, by the port's kind. Ports with the same values share one set.
   const portSets = new Map<string, { readonly ref: StepRef; readonly guid: string; readonly ports: StepRef[] }>();
   const sharePortSet = (port: StepRef, setName: string, props: readonly PropertyInput[]) => {
@@ -1976,10 +2002,16 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const port = writePort(el.id, c.id, c.label, def?.flowDirection, c.domain, c.systemKind, placement, facts);
         // Keep the standard single Voltage. Discrete nameplate ratings belong only to this port,
         // never the shared cable set reused by other connectors with the same voltage and poles.
-        const ratings = c.values?.[RATED_VOLTAGES];
-        if (port && c.domain === "electrical" && typeof ratings === "string" && ratings.trim()) {
-          sharePortSet(port, CONNECTOR_SET, [{ kind: "text", name: RATED_VOLTAGES, value: ratings }]);
+        if (!port) continue;
+        const props: PropertyInput[] = [];
+        if (sharedPortKinds.has(c.systemKind) && services.byId.get(c.systemKind)?.connector === c.domain) {
+          props.push({ kind: "text", name: CONNECTOR_KIND, value: c.systemKind });
         }
+        const ratings = c.values?.[RATED_VOLTAGES];
+        if (c.domain === "electrical" && typeof ratings === "string" && ratings.trim()) {
+          props.push({ kind: "text", name: RATED_VOLTAGES, value: ratings });
+        }
+        sharePortSet(port, CONNECTOR_SET, props);
       }
       for (const [connector, link] of Object.entries(el.links ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) connections.push([`${el.id}|${connector}`, `${link.elementId}|${link.port}`]);
     } else if (el.kind === "run_segment") {
@@ -2311,33 +2343,32 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     if (missing.length > 0) throw new Error(`IFC export left out a record that the file still points at (#${missing.slice(0, 5).join(", #")})`);
   }
   const unitAssignment = units.write(g);
-  g.fill(projectHandle, "IFCPROJECT", [str(projectGuid), $, str255(opts.project.name || "Project"), opt(opts.project.description), $, opt(opts.project.number), $, list([context]), unitAssignment]);
+  g.fill(projectHandle, "IFCPROJECT", [str(projectGuid), $, str255(projectName), opt(opts.project.description), $, opt(opts.project.number), $, list([context]), unitAssignment]);
 
-  const text = serializeStep(
-    {
-      description: ["ViewDefinition [ReferenceView]"],
-      implementationLevel: "2;1",
-      fileName: opts.fileName ?? `${model.modelId}.ifc`,
-      timeStamp: opts.timeStamp,
-      author: [opts.author ?? ""],
-      organization: [opts.organization ?? ""],
-      preprocessor: `MutinyBIM bim-ifc ${BIM_IFC_VERSION}`,
-      originatingSystem: "MutinyBIM",
-      authorization: "",
-      schemas: [IFC_SCHEMA],
-    },
-    g,
-  );
   for (const [classId, count] of missingProxyClasses) {
     warn(`IFC export used ${PROXY} for ${count} building element${count === 1 ? "" : "s"} because class "${classId}" is unavailable. Check that the export host has the add-on or library that provides this class.`);
   }
   // Only fittings that are in the file: one whose writer failed was taken back with its covering.
   const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined).length;
   if (shapeless > 0) warn(`Insulation on ${shapeless} fitting${shapeless === 1 ? " is" : "s is"} in the file with its thickness and material but no shape: a shape around a fitting isn't written yet.`);
+  const header = {
+    description: [schema === IFC4_ARCHITECTURE_SCHEMA ? "MutinyBIM IFC4 architectural subset" : "ViewDefinition [ReferenceView]"],
+    implementationLevel: "2;1",
+    fileName: opts.fileName ?? `${model.modelId}.ifc`,
+    timeStamp: opts.timeStamp,
+    author: [opts.author ?? ""],
+    organization: [opts.organization ?? ""],
+    preprocessor: `MutinyBIM bim-ifc ${BIM_IFC_VERSION}`,
+    originatingSystem: "MutinyBIM",
+    authorization: "",
+    schemas: [schema],
+  };
+  if (schema === IFC4_ARCHITECTURE_SCHEMA) assertIfc4ArchitectureGraph(model, g, warnings, guids.byRecord, header);
+  const text = serializeStep(header, g);
   return {
     text,
     bytes: new TextEncoder().encode(text),
-    report: { schema: IFC_SCHEMA, counts, byEntity, skipped, warnings, globalIds: guids.byRecord },
+    report: { schema, counts, byEntity, skipped, warnings, globalIds: guids.byRecord },
   };
 }
 

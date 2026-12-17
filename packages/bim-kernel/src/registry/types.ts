@@ -79,6 +79,8 @@ export interface Recognition {
  * IFC4X3_ADD2). Readers ignore fields they do not know.
  */
 export interface ObjectClassIfc {
+  /** Write this classification without claiming incoming products that lack this class's authoring inputs. */
+  readonly exportOnly?: boolean;
   readonly entity: string;
   readonly predefinedType?: string;
   readonly objectType?: string;

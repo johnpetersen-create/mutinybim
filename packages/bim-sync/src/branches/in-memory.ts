@@ -452,7 +452,7 @@ export class InMemoryBranchHost {
           source,
           sides: async () => ({ branch: service.current() ?? ref, mainHistory: parentHistory, branchHistory: ownHistory, branchHead: await sequencer.head() }),
           // In process, the admitted actor is the person and the host reads its records without a token. A merge lands on the parent: edit there, never edit here, decides.
-          who: (_connectionId, principal) => ({ userId: principal.actorId, token: "", canEdit: principal.lineage ? (principal.lineage.rights.get(parentRow.lineage.id)?.has("edit") ?? false) : principal.canWrite }),
+          who: (_connectionId, principal, actor) => ({ userId: principal.actorId === "*" && actor ? actor.id : principal.actorId, token: "", canEdit: principal.lineage ? (principal.lineage.rights.get(parentRow.lineage.id)?.has("edit") ?? false) : principal.canWrite }),
           lander: (actor) => sequencerLander({ sequencer: parent.sequencer, actor, branchModelId: modelId }),
           onAnswered: async (_msg, reply) => {
             if (reply.type === "merge_apply_result" && reply.allLanded) this.registry.markMerged(modelId);

@@ -1,0 +1,82 @@
+'use client'
+
+import { useMemo, useState } from 'react'
+import { Link2, Plus } from 'lucide-react'
+import { Button } from '../../ui/button'
+import { Input } from '../../ui/input'
+import { MM_PER_IN, sizedDefinition, type Draft } from './draft'
+import { createDriver, featureLink, featureRows } from './feature-links'
+import type { ResizeHandle } from './resize-handles'
+
+type Props = {
+  draft: Draft
+  edit: (next: Draft) => void
+  unit?: 'in' | 'mm'
+  canEdit?: boolean
+}
+const measure = (mm: number, unit: 'in' | 'mm') => +(mm / (unit === 'in' ? MM_PER_IN : 1)).toFixed(3) + ' ' + unit
+
+export function DimensionLink({ draft, edit, handle, unit = 'in', canEdit = true }: Props & { handle: ResizeHandle }) {
+  const link = useMemo(() => featureLink(draft, handle), [draft, handle])
+  if (!link) return null
+  return <div className="space-y-1"><p className="text-xs font-medium">Drive with a parameter</p>
+    <LinkPicker draft={draft} edit={edit} unit={unit} canEdit={canEdit} handle={handle} link={link} />
+  </div>
+}
+
+function LinkPicker({ draft, edit, handle, unit = 'in', canEdit = true, link }: Props & {
+  handle: Pick<ResizeHandle, 'label' | 'mm' | 'param'>
+  link: NonNullable<ReturnType<typeof featureLink>>
+}) {
+  const [label, setLabel] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  const def = sizedDefinition(draft)
+  const create = () => {
+    if (label === null || !canEdit) return
+    const next = createDriver(draft, handle, label, link)
+    if (typeof next === 'string') return setError(next)
+    setLabel(null)
+    setError('')
+    edit(next)
+  }
+  return <div className="min-w-0 space-y-1.5 text-xs">
+    <div className="flex min-w-0 items-center gap-1.5">
+      <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
+      <select aria-label={'Link ' + handle.label + ' to parameter'} className="h-8 min-w-0 flex-1 rounded-md border bg-background px-1 disabled:opacity-60"
+        value={label === null ? handle.param ?? '' : '+'} disabled={!canEdit}
+        onChange={e => {
+          const name = e.target.value
+          setError('')
+          setLabel(name === '+' ? '' : null)
+          if (name !== '+' && name !== (handle.param ?? '')) edit(link.apply(draft, name || null))
+        }}>
+        <option value="">{handle.param ? 'Unlink · keep this size' : 'Link to parameter…'}</option>
+        <option value="+">+ New parameter…</option>
+        {def.typeParams.filter(p => p.kind === 'length' && !p.formula).map(p => {
+          const mm = Number(def.typeValues[p.name] ?? p.default)
+          return <option key={p.name} value={p.name} disabled={!(mm > 0)}>{p.label}{mm > 0 ? ' · ' + measure(mm, unit) : ''}</option>
+        })}
+      </select>
+    </div>
+    {label !== null && <div className="flex min-w-0 gap-1">
+      <Input aria-label={'New parameter for ' + handle.label} className="h-8 min-w-0 flex-1 text-xs" maxLength={80} disabled={!canEdit}
+        placeholder="e.g. Casing depth" value={label} onChange={e => { setLabel(e.target.value); setError('') }}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); create() } }} />
+      <Button size="sm" type="button" disabled={!canEdit || !label.trim()} onClick={create}><Plus />Link</Button>
+    </div>}
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+    {link.shared && <p className="text-muted-foreground">Other sketches use these planes and will resize too.</p>}
+  </div>
+}
+
+export function FeatureLinks({ draft, selected, unit = 'in', ...rest }: Props & { selected: string | null }) {
+  const rows = useMemo(() => featureRows(draft, selected), [draft, selected])
+  if (!rows.length) return null
+  return <section className="space-y-2.5 border-b pb-3">
+    <h3 className="text-sm font-medium">Dimension links</h3>
+    {rows.map(h => <div key={selected + h.label} className="space-y-1">
+      <div className="flex justify-between text-xs"><span>{h.label}</span><span className="tabular-nums">{measure(h.mm, unit)}</span></div>
+      <LinkPicker draft={draft} handle={h} link={h} unit={unit} {...rest} />
+    </div>)}
+  </section>
+}

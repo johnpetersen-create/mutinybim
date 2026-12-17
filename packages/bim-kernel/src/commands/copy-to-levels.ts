@@ -4,11 +4,16 @@ import { finish, guard, refuse, type ExecuteResult, type IntentPredicate } from 
 import { CEILINGS_NOT_YET, ceilingsWritable } from "../ceilings/feature";
 import type { Ceiling } from "../ceilings/types";
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
-import { TrackedReader } from "../model";
-import { leavesStorey, levelsByHeight } from "../routing/levels-across";
+import { peerReads } from "../elements/feature";
+import { TrackedReader, type KernelErrorCode } from "../model";
+import { integrityPortsOf, jointIntegrityIssues, openPortIndex } from "../connections/integrity";
+import { dist3, dot3, withLink } from "../routing/geometry";
+import { JOIN_PARTS_FEATURE } from "../routing/join-parts";
+import { leavesStorey, levelsByHeight, portInfoIn } from "../routing/levels-across";
 import type { PortRef, RunFitting, RunSegment } from "../routing/types";
+import { linkProblem } from "../routing/validate";
 import { unlinkedCopyValues } from "../part-commands";
-import { draftElements } from "../store";
+import { draftElements, elementsOfKind } from "../store";
 import { MARK_MAX_LENGTH, asElementId, type BimElement, type ElementId, type Level, type ModelState, type PartInstance } from "../types";
 
 /**
@@ -20,7 +25,15 @@ import { MARK_MAX_LENGTH, asElementId, type BimElement, type ElementId, type Lev
  *   ceiling's `heightMm` are already measured from their own level's floor, so
  *   a copy keeps them and takes the target level.
  * - Links inside the copied set are rewired to the copies. A link that leaves
- *   the set is dropped on the copy and reported as an open end.
+ *   the set is dropped on the copy and reported as an open end, unless it is
+ *   rejoined (#1372): a target's `linkTo` names the element on that level
+ *   that takes it (the source's equipment 1B-AH → that floor's 2B-AH, same-named
+ *   connector), or `rejoin: "coincident"` joins it to the one compatible part
+ *   connector at the same place on that level. A `linkTo` join that isn't
+ *   coincident, facing the same way or compatible is refused in words; a
+ *   coincident search that finds none or several leaves the end open and says
+ *   why. Run compatibility uses routing validation (`linkProblem`); direct
+ *   part connections also require matching joint profiles and services.
  * - New ids are deterministic: the caller's `idMap`, or the source id with its
  *   level token replaced (`sa-1b-main` → `sa-2b-main`).
  * - Refused, in words: an id that already exists, a target that is the source
@@ -53,6 +66,8 @@ export const copyToLevelsSchema = z
             token: token.optional(),
             /** New ids by source id; wins over the token. */
             idMap: z.record(id, id).optional(),
+            /** Outside links to rejoin on this level: the element the source links to → the element on this level whose same-named connector takes the copy's port (#1372). */
+            linkTo: z.record(id, id).optional(),
           })
           .strict(),
       )
@@ -62,6 +77,8 @@ export const copyToLevelsSchema = z
     fromToken: token.optional(),
     /** `clear` (default): copies start without a mark. `renumber`: the level token in the mark is replaced too (`1B-S1-1` → `2B-S1-1`). */
     marks: z.enum(["clear", "renumber"]).optional(),
+    /** `coincident`: join each open copied port to the one compatible, unjoined part connector at the same place on its target level (#1372). */
+    rejoin: z.enum(["coincident"]).optional(),
   })
   .strict();
 
@@ -78,6 +95,19 @@ export interface CopyOpenEnd {
   readonly port: string;
   readonly sourceId: string;
   readonly wasLinkedTo: PortRef;
+  /** Why `rejoin: "coincident"` left it open: what sits there and doesn't fit, or several that do. */
+  readonly note?: string;
+}
+
+/** An outside link rejoined on a target level: the copy's port now meets `to`, which links back. */
+export interface CopyRejoined {
+  readonly copyId: string;
+  readonly port: string;
+  readonly sourceId: string;
+  readonly wasLinkedTo: PortRef;
+  readonly to: PortRef;
+  /** `linkTo`: named by the target's map. `coincident`: found at the same place. */
+  readonly by: "linkTo" | "coincident";
 }
 
 /** A host or space reference a copy can't keep, because it names something on the source level. */
@@ -92,7 +122,10 @@ export interface LevelCopy {
   readonly levelName: string;
   /** New id by source id, in the order the ids were given. */
   readonly ids: Readonly<Record<string, string>>;
+  /** Outside links still open on this level. */
   readonly openEnds: readonly CopyOpenEnd[];
+  /** Outside links joined to an element already on this level. */
+  readonly rejoined: readonly CopyRejoined[];
   readonly detached: readonly CopyDetached[];
 }
 
@@ -102,6 +135,8 @@ export interface CopyToLevelsPlan {
   readonly copies: readonly LevelCopy[];
   /** Every new record, ready to store (version 0, no authored revisions). */
   readonly records: readonly BimElement[];
+  /** Elements already on the target levels whose connectors now take a copied port (the rejoined ones), as they will be stored. */
+  readonly joined: readonly BimElement[];
 }
 
 type Copyable = PartInstance | RunSegment | RunFitting | Ceiling;
@@ -210,6 +245,8 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
 
   const allNew = new Set<string>();
   const records: BimElement[] = [];
+  const rejoining = command.rejoin !== undefined || targets.some(({ t }) => t.linkTo && Object.keys(t.linkTo).length > 0);
+  const join = rejoining ? rejoiner(model, reader, source, command.rejoin === "coincident") : null;
   const copies: LevelCopy[] = targets.map(({ t, level }) => {
     const map = new Map<string, string>();
     for (const src of ids) {
@@ -241,6 +278,7 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
       const next = replaceLevelToken(was, command.fromToken, t.token);
       return next && next.length <= MARK_MAX_LENGTH ? next : "";
     };
+    const levelStart = records.length;
     for (const src of sources) {
       const newId = asElementId(map.get(src.id) as string);
       const fresh = { id: newId, version: 0, authoredRev: {}, levelId: level.id, ...partition(src) };
@@ -285,9 +323,201 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
         }
       }
     }
-    return { levelId: level.id, levelName: level.name, ids: Object.fromEntries(map), openEnds, detached };
+    if (!join) return { levelId: level.id, levelName: level.name, ids: Object.fromEntries(map), openEnds, rejoined: [], detached };
+    const linkTo = t.linkTo ?? {};
+    for (const [from, to] of Object.entries(linkTo)) {
+      if (inSet.has(from)) refuse("invalid_value", `${from} is being copied, so its links go with the copy; linkTo names elements the copied set meets outside itself`, [asElementId(from)]);
+      if (!openEnds.some((e) => e.wasLinkedTo.elementId === from)) {
+        refuse("invalid_value", `Nothing being copied is linked to ${from}, so linkTo has nothing to join to ${to} on ${level.name}; name an element the copied set meets outside itself`, [asElementId(from)]);
+      }
+    }
+    const { open, rejoined } = join(level, records, levelStart, openEnds, linkTo);
+    return { levelId: level.id, levelName: level.name, ids: Object.fromEntries(map), openEnds: open, rejoined, detached };
   });
-  return { sourceLevelId: source.id, sourceLevelName: source.name, copies, records };
+  return { sourceLevelId: source.id, sourceLevelName: source.name, copies, records, joined: join ? join.joined() : [] };
+}
+
+/** A connector, end or port on an element already on a target level that a copied port can meet. */
+type Joinable = PartInstance | RunSegment | RunFitting;
+
+function isJoinable(el: BimElement): el is Joinable {
+  return el.kind === "part" || el.kind === "run_segment" || el.kind === "run_fitting";
+}
+
+function linkAt(el: Joinable, port: string): PortRef | undefined {
+  if (el.kind === "part") return el.links?.[port];
+  if (el.kind === "run_segment") return port === "start" || port === "end" ? el.links[port] : undefined;
+  return el.ports.find((p) => p.id === port)?.link;
+}
+
+/** The copy faces the way the original did, so what it meets must too: within about 2.5°. */
+const SAME_FACING = 0.999;
+
+interface Refusal {
+  readonly code: KernelErrorCode;
+  readonly message: string;
+  readonly ids: readonly ElementId[];
+}
+
+/**
+ * Rejoins a level's open ends (#1372) on a working copy of the model: every
+ * copy of the level and every element already joined are written there, so a
+ * candidate link is checked by validation's own rule (`linkProblem`) exactly
+ * as the stored edit will be. `linkTo` ends refuse; coincident ends that fit
+ * none or several stay open with a note.
+ */
+function rejoiner(model: ModelState, reader: TrackedReader, source: Level, coincident: boolean) {
+  const working = draftElements(model.elements);
+  const units = unitSystemOf(model);
+  const tol = model.settings.connectorToleranceMm;
+  const joined = new Map<string, BimElement>();
+  let partsByLevel: Map<string, PartInstance[]> | null = null;
+  const partsOn = (levelId: string): PartInstance[] => {
+    // One pass over the per-kind index, only when a coincident search asks.
+    partsByLevel ??= elementsOfKind(model.elements, "part").reduce((by, p) => {
+      if (p.planned !== undefined) return by;
+      const list = by.get(p.levelId);
+      if (list) list.push(p);
+      else by.set(p.levelId, [p]);
+      return by;
+    }, new Map<string, PartInstance[]>());
+    return partsByLevel.get(levelId) ?? [];
+  };
+  const nameOf = (el: BimElement, port: string): string => `${labelOf(el)}'s ${port}`;
+
+  /** Join `end`'s copy to `to`, on `working`; on a problem, nothing is written and the refusal is returned. */
+  const tryJoin = (level: Level, end: CopyOpenEnd, to: PortRef, write: boolean): Refusal | null => {
+    const found = reader.find(asElementId(to.elementId));
+    if (!found) return { code: "element_not_found", message: `${to.elementId} isn't in this model`, ids: [asElementId(to.elementId)] };
+    const other = working[found.id] ?? found;
+    if (!isJoinable(other)) return { code: "wrong_kind", message: `${other.id} is a ${other.kind}; a copied port rejoins a part's connector or a run's end`, ids: [other.id] };
+    if (other.levelId !== level.id) {
+      const on = model.elements[other.levelId];
+      return { code: "invalid_value", message: `${labelOf(other)} is on ${on?.kind === "level" ? on.name : other.levelId}, not ${level.name}; name the element on ${level.name}`, ids: [other.id] };
+    }
+    if (other.kind === "part" && other.planned !== undefined) return { code: "unsupported_geometry", message: `${labelOf(other)} isn't placed yet; place it before joining to it`, ids: [other.id] };
+    const copy = working[end.copyId] as Joinable;
+    const original = reader.find(end.wasLinkedTo.elementId);
+    const was = portInfoIn(model.elements, end.wasLinkedTo, source.id);
+    if (!original || !was || was.link?.elementId !== end.sourceId || was.link.port !== end.port) {
+      return { code: "disconnected", message: `Check ${end.wasLinkedTo.elementId}'s ${end.wasLinkedTo.port} on ${source.name}; its link to ${end.sourceId} is missing`, ids: [asElementId(end.sourceId), end.wasLinkedTo.elementId] };
+    }
+    const there = portInfoIn(working, to, level.id);
+    const here = portInfoIn(working, { elementId: copy.id, port: end.port }, level.id);
+    if (!there) return { code: "element_not_found", message: `${labelOf(other)} has no connector ${to.port}, the one ${labelOf(original)} joined on ${source.name}`, ids: [other.id] };
+    if (!here) return { code: "element_not_found", message: `${end.copyId} has no port ${end.port}`, ids: [copy.id] };
+    const already = linkAt(other, to.port);
+    if (already) return { code: "already_exists", message: `${nameOf(other, to.port)} is already joined to ${already.elementId}; disconnect it first`, ids: [other.id] };
+    const gap = dist3(here.position, there.position);
+    if (gap > tol) {
+      return { code: "disconnected", message: `${nameOf(other, to.port)} is ${lengthText(gap, units)} from ${nameOf(copy, end.port)}; it must sit where ${labelOf(original)}'s ${end.wasLinkedTo.port} sits on ${source.name}`, ids: [other.id, copy.id] };
+    }
+    if (dot3(was.direction, there.direction) < SAME_FACING) {
+      return { code: "unsupported_geometry", message: `${nameOf(other, to.port)} faces another way than ${nameOf(original, end.wasLinkedTo.port)} on ${source.name}; turn it to match`, ids: [other.id] };
+    }
+    if (copy.kind === "part" && other.kind === "part" && !peerReads(JOIN_PARTS_FEATURE)) {
+      return { code: "invalid_value", message: "Parts can't be joined end to end yet: the model server this model is open on is an older version that doesn't store direct joins", ids: [other.id, copy.id] };
+    }
+    if (copy.kind === "part" && other.kind === "part") {
+      // A manual join may accept a mismatch with advice. A copy must not
+      // infer such a connection or claim it fits.
+      const a = integrityPortsOf(working, copy).find((p) => p.ref.port === end.port);
+      const b = integrityPortsOf(working, other).find((p) => p.ref.port === to.port);
+      if (!a || !b || dot3(a.direction, b.direction) > -SAME_FACING) {
+        return { code: "unsupported_geometry", message: `${nameOf(copy, end.port)} and ${nameOf(other, to.port)} must face each other`, ids: [copy.id, other.id] };
+      }
+      const issue = jointIntegrityIssues(a, b)[0];
+      if (issue) return { code: "profile_incompatible", message: issue.message, ids: issue.elementIds };
+    }
+    const nextCopy = withLink(copy, end.port, to);
+    const nextOther = withLink(other, to.port, { elementId: copy.id, port: end.port });
+    if (!nextCopy || !nextOther) return { code: "wrong_kind", message: `${labelOf(other)} can't take a link on ${to.port}`, ids: [other.id] };
+    const before = [working[copy.id], working[other.id]] as const;
+    working[copy.id] = nextCopy;
+    working[other.id] = nextOther;
+    // From both sides: a run's side checks domain, system and size; either side checks distance and fold-back.
+    const problem = linkProblem(working, nextCopy, end.port, model.settings) ?? linkProblem(working, nextOther, to.port, model.settings);
+    if (problem || !write) {
+      working[copy.id] = before[0] as BimElement;
+      working[other.id] = before[1] as BimElement;
+      if (problem) return { code: problem.code, message: problem.message, ids: problem.elementIds };
+      return null;
+    }
+    joined.set(other.id, nextOther);
+    return null;
+  };
+
+  const run = (level: Level, records: BimElement[], from: number, openEnds: readonly CopyOpenEnd[], linkTo: Readonly<Record<string, string>>) => {
+    const index = new Map<string, number>();
+    for (let i = from; i < records.length; i++) {
+      const r = records[i] as BimElement;
+      index.set(r.id, i);
+      working[r.id] = r;
+    }
+    const open: CopyOpenEnd[] = [];
+    const rejoined: CopyRejoined[] = [];
+    const joinedTo = (end: CopyOpenEnd, to: PortRef, by: CopyRejoined["by"]) => rejoined.push({ copyId: end.copyId, port: end.port, sourceId: end.sourceId, wasLinkedTo: end.wasLinkedTo, to, by });
+    // Explicit assignments reserve their ports before any automatic search.
+    const namedFor = (end: CopyOpenEnd) => Object.hasOwn(linkTo, end.wasLinkedTo.elementId) ? linkTo[end.wasLinkedTo.elementId] : undefined;
+    // The index returns the same port objects for every query on this level.
+    // Defer inferred links until we know a connector has only one claimant.
+    const claims = new Map<PortRef, CopyOpenEnd[]>();
+    let candidates: ReturnType<typeof openPortIndex> | undefined;
+    for (const end of [...openEnds].sort((a, b) => Number(!!namedFor(b)) - Number(!!namedFor(a)))) {
+      const named = namedFor(end);
+      if (named) {
+        const to: PortRef = { elementId: asElementId(named), port: end.wasLinkedTo.port };
+        const no = tryJoin(level, end, to, true);
+        if (no) refuse(no.code, `Can't rejoin ${end.copyId}'s ${end.port} to ${named} on ${level.name}: ${no.message}`, no.ids);
+        joinedTo(end, to, "linkTo");
+        continue;
+      }
+      if (!coincident) {
+        open.push(end);
+        continue;
+      }
+      // Resolve connectors once per level after all named joins.
+      if (!candidates) {
+        candidates = openPortIndex(tol, "position");
+        for (const part of partsOn(level.id)) {
+          for (const port of integrityPortsOf(working, working[part.id])) candidates.add(port);
+        }
+      }
+      const here = portInfoIn(working, { elementId: asElementId(end.copyId), port: end.port }, level.id);
+      const near = here ? candidates.near(here.position)
+        .filter((p) => dist3(p.position, here.position) <= tol)
+        .map((p) => p.ref) : [];
+      const fits = near.map((to) => ({ to, no: tryJoin(level, end, to, false) }));
+      const ok = fits.filter((f) => f.no === null);
+      const only = ok.length === 1 ? ok[0] : undefined;
+      if (only) {
+        const prior = claims.get(only.to);
+        if (prior) prior.push(end);
+        else claims.set(only.to, [end]);
+      } else if (ok.length > 1) {
+        open.push({ ...end, note: `${ok.map((f) => nameOf(working[f.to.elementId] as BimElement, f.to.port)).join(" and ")} all meet it there; name one with linkTo` });
+      } else if (fits[0]?.no) {
+        open.push({ ...end, note: `${fits[0].no.message}; left open` });
+      } else {
+        open.push({ ...end, note: `No unjoined part connector meets this port on ${level.name}; left open` });
+      }
+    }
+    for (const [to, ends] of claims) {
+      if (ends.length > 1) {
+        const note = `Several copied ports meet ${nameOf(working[to.elementId] as BimElement, to.port)}; choose one with linkTo`;
+        for (const end of ends) open.push({ ...end, note });
+        continue;
+      }
+      const end = ends[0]!;
+      const no = tryJoin(level, end, to, true);
+      if (no) open.push({ ...end, note: `${no.message}; left open` });
+      else joinedTo(end, to, "coincident");
+    }
+    // The copies now carry their rejoined links.
+    for (const [id, i] of index) records[i] = working[id] as BimElement;
+    return { open, rejoined };
+  };
+  return Object.assign(run, { joined: (): BimElement[] => [...joined.values()] });
 }
 
 export function executeCopyToLevelsCommand(model: ModelState, command: CopyToLevels): ExecuteResult {
@@ -299,12 +529,16 @@ export function executeCopyToLevelsCommand(model: ModelState, command: CopyToLev
     if (ceiling && !ceilingsWritable()) refuse("invalid_value", CEILINGS_NOT_YET, [ceiling.id]);
     const working = draftElements(model.elements);
     for (const r of plan.records) working[r.id] = r;
+    for (const r of plan.joined) working[r.id] = r;
     const open = plan.copies.reduce((n, c) => n + c.openEnds.length, 0);
+    const rejoined = plan.copies.reduce((n, c) => n + c.rejoined.length, 0);
     const per = plan.copies[0] ? Object.keys(plan.copies[0].ids).length : 0;
     const summary = [
       `Copied ${per} element${per === 1 ? "" : "s"} from ${plan.sourceLevelName} to ${plan.copies.map((c) => c.levelName).join(", ")}`,
+      ...(rejoined > 0 ? [`Rejoined ${rejoined} link${rejoined === 1 ? "" : "s"} to elements already on the target levels`] : []),
       ...(open > 0 ? [`${open} open end${open === 1 ? "" : "s"} where the originals connect to elements that weren't copied`] : []),
     ];
-    return finish(reader, working, plan.records.map((r) => r.id as ElementId), [], (): IntentPredicate[] => [], { summary });
+    const touched = [...plan.records, ...plan.joined].map((r) => r.id as ElementId);
+    return finish(reader, working, touched, [], (): IntentPredicate[] => [], { summary });
   });
 }

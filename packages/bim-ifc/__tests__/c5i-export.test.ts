@@ -20,6 +20,7 @@ import {
 } from "@permitzip/bim-kernel";
 import {
   danglingReferences,
+  decodeStepString,
   entityCounts,
   exportIfc,
   ifcEntityName,
@@ -359,11 +360,18 @@ describe("typicals", () => {
 describe("STEP text", () => {
   it("escapes apostrophes, backslashes and every character outside printable ASCII", () => {
     expect(stepString("Acme's \\ duct")).toBe("'Acme''s \\\\ duct'");
-    expect(stepString("Café ½ 😀")).toBe("'Caf\\X2\\00E9\\X0\\ \\X2\\00BD\\X0\\ \\X2\\D83DDE00\\X0\\'");
+    expect(stepString("Café ½ 😀")).toBe("'Caf\\X2\\00E9\\X0\\ \\X2\\00BD\\X0\\ \\X4\\0001F600\\X0\\'");
     const file = readStep(exportIfc(opts()).text);
     const manufacturer = ofType(file, "IFCPROPERTYSINGLEVALUE").find((p) => p.args[0]?.kind === "string" && p.args[0].value === "Manufacturer");
     expect(manufacturer?.args[2]).toEqual({ kind: "typed", type: "IFCLABEL", value: { kind: "string", value: 'Acme\'s "Air" Co.' } });
     expect(named(file, "IFCWALLTYPE", 'Partition 4 1/2"')).toBeDefined();
+  });
+
+  it("round-trips adjacent BMP and supplementary characters alongside STEP escapes", () => {
+    const mixed = "Café🏢🚪東京\\X4\\0001F600\\X0\\'Δ\t";
+    const literal = stepString(mixed);
+    expect(literal).toMatch(/^[ -~]+$/);
+    expect(decodeStepString(literal.slice(1, -1))).toBe(mixed);
   });
 
   it("writes reals with a decimal point and no negative zero", () => {

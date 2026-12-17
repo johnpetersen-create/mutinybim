@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   buildHistoryGraph,
   collapseHistoryRows,
@@ -13,7 +13,10 @@ import {
 } from '@permitzip/bim-kernel'
 import {
   Bot,
+  ChevronLeft,
   ChevronRight,
+  Star,
+  Search,
   Focus,
   GitBranch,
   GitCommitHorizontal,
@@ -30,7 +33,7 @@ import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
 import { Spinner } from '../../ui/spinner'
-import { ask, type BranchChannel } from '../branches/useBranches'
+import { ask, branchParent, isOpenBranch, type BranchChannel } from '../branches/useBranches'
 
 export interface BranchHistoryGraphProps {
   readonly model: ModelState | null
@@ -50,13 +53,27 @@ export interface BranchHistoryGraphProps {
 }
 
 interface HistoryLogPayload {
+  readonly hasOlder?: boolean
   readonly mainHead: number
   readonly mainCommits: readonly HistoryCommitSummary[]
   readonly branchCommits: Readonly<Record<string, readonly HistoryCommitSummary[]>>
 }
 
-const ROW_H = 44
-const LANE_W = 22
+const ROW_H = 52
+const LANE_W = 17
+const PAGE_SIZE = 4
+const HISTORY_LIMIT = 80
+const MAX_HISTORY_LIMIT = 200 // history_log protocol ceiling
+type Scope = 'Open' | 'Watching' | 'All'
+
+function readWatchlist(key: string): ReadonlySet<string> {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+    if (Array.isArray(ids)) return new Set(ids.filter((id): id is string => typeof id === 'string'))
+  } catch { /* Storage may be unavailable in private windows. */ }
+  return new Set()
+}
+
 const PAD_X = 16
 
 function laneX(laneIndex: number): number {
@@ -76,7 +93,7 @@ export function historyGraphEdgePath(x0: number, y0: number, x1: number, y1: num
   if (x0 === x1) return `M ${x0} ${y0} L ${x1} ${y1}`
   const span = Math.abs(y0 - y1)
   const dir = y1 < y0 ? -1 : 1
-  const bendSpan = Math.min(ROW_H, span)
+  const bendSpan = Math.min(44, span)
   const bendY = y0 + dir * bendSpan
   const midY = y0 + dir * (bendSpan / 2)
   const curve = `M ${x0} ${y0} C ${x0} ${midY}, ${x1} ${midY}, ${x1} ${bendY}`
@@ -93,7 +110,12 @@ function formatShortTime(iso: string): string {
   return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-export function BranchHistoryGraph({
+// Project changes must clear the old socket response and preferences before paint.
+export function BranchHistoryGraph(props: BranchHistoryGraphProps) {
+  return <HistoryBrowser key={props.model?.modelId} {...props} />
+}
+
+function HistoryBrowser({
   model,
   channel,
   connected,
@@ -114,7 +136,32 @@ export function BranchHistoryGraph({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
-  const [filterLane, setFilterLane] = useState<string | null>(null)
+  const [historyLimit, setHistoryLimit] = useState(HISTORY_LIMIT)
+  const [scope, setScope] = useState<Scope>('Open')
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
+  const scroller = useRef<HTMLDivElement>(null)
+  const mainModelId = currentBranch?.baseModelId ?? model?.modelId?.split('~')[0] ?? 'main'
+  const watchKey = 'mutiny.history.watch.' + mainModelId
+  const [watching, setWatching] = useState(() => readWatchlist(watchKey))
+
+  function toggleWatch(id: string) {
+    const next = new Set(watching)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setWatching(next)
+    try {
+      localStorage.setItem(watchKey, JSON.stringify([...next]))
+    } catch {
+      toast.info('Watch list changes will last only while this screen is open.')
+    }
+  }
+
+  function showPage(index: number) {
+    setPage(index)
+    setSelectedNodeId(null)
+    if (scroller.current) scroller.current.scrollTop = 0
+  }
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())
   const [tagName, setTagName] = useState('')
   const [savingTag, setSavingTag] = useState(false)
@@ -124,7 +171,7 @@ export function BranchHistoryGraph({
   const refresh = useCallback(() => setNonce((n) => n + 1), [])
 
   const branchesKey = useMemo(
-    () => branches.map((b) => `${b.branchId}:${b.state}:${b.baseRevision}:${b.name}`).join('|'),
+    () => branches.map((b) => `${b.branchId}:${b.state}:${b.baseRevision}:${b.parentBranchId ?? ""}:${b.name}`).join('|'),
     [branches],
   )
 
@@ -133,40 +180,13 @@ export function BranchHistoryGraph({
   }, [currentBranch?.branchId])
 
   useEffect(() => {
-    if (!channel || !connected) return
+    if (!channel || !connected || !channel.branchesAvailable()) return
     let live = true
-    setLoading(true)
-    setError(null)
-    const shouldRefreshBranches = channel.branchesAvailable()
-    const branchListPromise = shouldRefreshBranches
-      ? ask(channel, { type: 'branch_list' }, 'branches')
-          .then((r) => r.branches)
-          .catch(() => null)
-      : Promise.resolve(null)
-    Promise.all([
-      ask(channel, { type: 'history_log', limit: 80, includeBranches: true }, 'history_log_result'),
-      branchListPromise,
-    ])
-      .then(([res, freshBranches]) => {
-        if (!live) return
-        setLog({
-          mainHead: res.mainHead,
-          mainCommits: res.mainCommits,
-          branchCommits: res.branchCommits,
-        })
-        if (freshBranches) setFetchedBranches(freshBranches)
-      })
-      .catch((err: unknown) => {
-        if (!live) return
-        setError(err instanceof Error ? err.message : 'Could not load revision history.')
-      })
-      .finally(() => {
-        if (live) setLoading(false)
-      })
-    return () => {
-      live = false
-    }
-  }, [channel, connected, model?.modelId, model?.revision, currentBranch?.branchId, currentBranch?.state, currentBranch?.baseRevision, branches.length, branchesKey, versions.length, nonce])
+    ask(channel, { type: 'branch_list' }, 'branches')
+      .then(r => { if (live) setFetchedBranches(r.branches) })
+      .catch(() => { if (live) setFetchedBranches(null) })
+    return () => { live = false }
+  }, [channel, connected, model?.modelId, model?.revision, branchesKey, nonce])
 
   const effectiveBranches = useMemo(() => {
     const byId = new Map<string, BranchRef>()
@@ -175,41 +195,116 @@ export function BranchHistoryGraph({
       for (const b of fetchedBranches) byId.set(b.branchId, b)
     }
     if (currentBranch) {
-      byId.set(currentBranch.branchId, currentBranch)
+      // The live session owns state and revision. Older session messages
+      // omit the parent carried by the authoritative branch list.
+      const parentBranchId = currentBranch.parentBranchId ?? byId.get(currentBranch.branchId)?.parentBranchId
+      byId.set(currentBranch.branchId, parentBranchId ? { ...currentBranch, parentBranchId } : currentBranch)
     }
     return [...byId.values()]
   }, [branches, fetchedBranches, currentBranch])
 
-  const mainModelId = useMemo(() => {
-    const raw = model?.modelId ?? 'main'
-    const idx = raw.indexOf('~')
-    return idx > 0 ? raw.slice(0, idx) : raw
-  }, [model?.modelId])
+  const branchById = useMemo(() => new Map(effectiveBranches.map((b) => [b.branchId, b])), [effectiveBranches])
+  const { id: rootId, name: rootName } = branchParent(currentBranch, effectiveBranches)
+  const branchLabels = useMemo(() => {
+    const labels = new Map(effectiveBranches.map(b => [b.branchId, b.name]))
+    for (const b of effectiveBranches) {
+      if (b.parentBranchId && !labels.has(b.parentBranchId)) labels.set(b.parentBranchId, 'Parent branch')
+    }
+    return labels
+  }, [effectiveBranches])
+  const matches = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return effectiveBranches.filter(b => {
+      if (b.branchId === rootId) return false
+      if (scope === 'Open' && !isOpenBranch(b)) return false
+      if (scope === 'Watching' && !watching.has(b.branchId)) return false
+      return !needle || [b.name, b.createdBy, b.branchId].some(label => label.toLowerCase().includes(needle))
+    }).sort((a, b) =>
+      Number(b.branchId === currentBranch?.branchId) - Number(a.branchId === currentBranch?.branchId)
+      || b.createdAt.localeCompare(a.createdAt) || a.name.localeCompare(b.name) || a.branchId.localeCompare(b.branchId))
+  }, [effectiveBranches, rootId, scope, watching, query, currentBranch?.branchId])
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1))
+  const offset = currentPage * PAGE_SIZE
+  // Recompute lane numbers, fork anchors and edges together. Hiding individual
+  // nodes in a project-wide layout still allocates space for every old lane.
+  const pageBranches = useMemo(() => matches.slice(offset, offset + PAGE_SIZE), [matches, offset])
+
+  // The request depends on lane identities, not on every keystroke or list refresh.
+  const pageKey = JSON.stringify(pageBranches.map(b => b.branchId))
+  const requestGeneration = useRef(0)
+  useEffect(() => {
+    if (!channel || !connected) return
+    const generation = ++requestGeneration.current
+    setLoading(true)
+    setError(null)
+    setHistoryLimit(HISTORY_LIMIT)
+    const lanes = (JSON.parse(pageKey) as string[]).map(branchId => ({ branchId }))
+    ask(channel, { type: 'history_log', limit: HISTORY_LIMIT, lanes }, 'history_log_result')
+      .then(res => { if (generation === requestGeneration.current) setLog(res) })
+      .catch((err: unknown) => {
+        if (generation !== requestGeneration.current) return
+        setLog(null)
+        setError(err instanceof Error ? err.message : 'Could not load revision history.')
+      })
+      .finally(() => { if (generation === requestGeneration.current) setLoading(false) })
+    return () => { requestGeneration.current++ }
+  }, [pageKey, channel, connected, model?.modelId, model?.revision, currentBranch?.branchId, currentBranch?.state, currentBranch?.baseRevision, branchesKey, versions.length, nonce])
+
+  async function loadOlder() {
+    if (!channel || !connected || !log || loading) return
+    const generation = ++requestGeneration.current
+    setLoading(true)
+    setError(null)
+    try {
+      const lanes = pageBranches.map(({ branchId }) => ({ branchId, before: log.branchCommits[branchId]?.[0]?.revision ?? 0 }))
+      const res = await ask(channel, {
+        type: 'history_log', limit: MAX_HISTORY_LIMIT,
+        ...(log.hasOlder !== undefined ? { mainBefore: log.mainCommits[0]?.revision ?? 0, lanes } : { lanes: lanes.map(({ branchId }) => ({ branchId })) }),
+      }, 'history_log_result')
+      if (generation !== requestGeneration.current) return
+      // Older servers return a replacement window, without cursor support.
+      if (log.hasOlder === undefined || res.hasOlder === undefined) {
+        setLog({ ...res, hasOlder: false })
+        setHistoryLimit(MAX_HISTORY_LIMIT)
+        return
+      }
+      if (res.mainHead !== log.mainHead) { refresh(); return }
+      const branchCommits = Object.fromEntries(lanes.flatMap(({ branchId }) => {
+        const earlier = res.branchCommits[branchId]
+        return earlier ? [[branchId, [...earlier, ...(log.branchCommits[branchId] ?? [])]]] : []
+      }))
+      setLog({ ...res, mainCommits: [...res.mainCommits, ...log.mainCommits], branchCommits })
+      setHistoryLimit(n => n + MAX_HISTORY_LIMIT)
+    } catch (err) {
+      if (generation === requestGeneration.current) setError(err instanceof Error ? err.message : 'Could not load older edits.')
+    } finally {
+      if (generation === requestGeneration.current) setLoading(false)
+    }
+  }
 
   const graph = useMemo(() => {
     const mainHead = log?.mainHead ?? (currentBranch ? currentBranch.baseRevision : Number(model?.revision ?? 0))
     return buildHistoryGraph({
-      mainModelId,
+      mainModelId: rootId ? branchById.get(rootId)?.modelId ?? mainModelId + '~' + rootId : mainModelId,
+      rootBranch: rootId ? { branchId: rootId, name: rootName } : undefined,
+      branchLabels,
       mainHead,
       mainCommits: log?.mainCommits ?? [],
-      branches: effectiveBranches,
+      branches: pageBranches,
       branchCommits: log?.branchCommits ?? {},
       versions,
       activeLineageId: currentBranch ? currentBranch.branchId : HISTORY_MAIN_LINEAGE_ID,
     })
-  }, [log, mainModelId, currentBranch, model?.revision, effectiveBranches, versions])
+  }, [log, mainModelId, rootId, rootName, branchById, branchLabels, currentBranch, model?.revision, pageBranches, versions])
 
+  const hasOlderEdits = log?.hasOlder ?? (graph.lanes.some(lane => lane.laneIndex > 0 && lane.headRevision - (lane.baseRevision ?? 0) > lane.aheadCount)
+    || (log?.mainCommits.length ?? 0) >= historyLimit)
   const laneMap = useMemo(() => new Map(graph.lanes.map((l) => [l.lineageId, l])), [graph.lanes])
-  const branchById = useMemo(() => new Map(effectiveBranches.map((b) => [b.branchId, b])), [effectiveBranches])
-  const activeBranchLane = currentBranch ? laneMap.get(currentBranch.branchId) ?? null : null
-  const activeBranchHeadRev = currentBranch
-    ? Math.max(Number(model?.revision ?? currentBranch.baseRevision), activeBranchLane?.headRevision ?? currentBranch.baseRevision)
-    : null
-
-  const visibleNodes = useMemo(() => {
-    if (!filterLane) return graph.nodes
-    return graph.nodes.filter((n) => n.lineageId === filterLane || n.lineageId === HISTORY_MAIN_LINEAGE_ID)
-  }, [graph.nodes, filterLane])
+  const activeBranchHeadRev = currentBranch ? Math.max(
+    Number(model?.revision ?? currentBranch.baseRevision),
+    laneMap.get(currentBranch.branchId)?.headRevision ?? currentBranch.baseRevision,
+  ) : null
+  const tips = useMemo(() => new Map(graph.nodes.filter(n => n.branchTips.length).map(n => [n.lineageId, n])), [graph.nodes])
 
   const selectedNode: HistoryGraphNode | null = useMemo(() => {
     if (selectedNodeId) {
@@ -220,13 +315,16 @@ export function BranchHistoryGraph({
   }, [graph.nodes, selectedNodeId])
 
   const selectedLane = selectedNode ? laneMap.get(selectedNode.lineageId) ?? null : null
+  const parentId = selectedLane?.parentLineageId
+  const parentName = parentId && parentId !== HISTORY_MAIN_LINEAGE_ID ? branchLabels.get(parentId) ?? 'Parent branch' : 'Main'
+  const parentVisible = parentId && laneMap.has(parentId)
   const selectedBranch = selectedNode && selectedNode.lineageId !== HISTORY_MAIN_LINEAGE_ID
     ? branchById.get(selectedNode.lineageId) ?? null
     : null
 
   const collapsed = useMemo(
-    () => collapseHistoryRows(visibleNodes, graph.edges, { expandedGroupIds: expandedGroups }),
-    [visibleNodes, graph.edges, expandedGroups],
+    () => collapseHistoryRows(graph.nodes, graph.edges, { expandedGroupIds: expandedGroups }),
+    [graph.nodes, graph.edges, expandedGroups],
   )
 
   const toggleGroup = useCallback((groupId: string) => {
@@ -238,9 +336,22 @@ export function BranchHistoryGraph({
     })
   }, [])
 
-  const svgWidth = Math.max(64, PAD_X * 2 + Math.max(1, graph.lanes.length) * LANE_W)
+  const svgWidth = PAD_X * 2 + (graph.lanes.length - 1) * LANE_W
   const svgHeight = Math.max(ROW_H, collapsed.rows.length * ROW_H)
   const visibleRowById = collapsed.rowIndexByNodeId
+
+  function selectTip(id: string) {
+    const node = tips.get(id)
+    if (!node) return
+    setSelectedNodeId(node.id)
+    const row = visibleRowById.get(node.id)
+    const view = scroller.current
+    if (row !== undefined && view) view.scrollTop = Math.max(0, rowY(row) - view.clientHeight / 2)
+  }
+
+  const canForkHere = selectedLane?.lineageId === (currentBranch?.branchId ?? HISTORY_MAIN_LINEAGE_ID)
+  const openCount = effectiveBranches.filter(isOpenBranch).length
+  const watchedCount = effectiveBranches.filter(b => watching.has(b.branchId)).length
 
   async function handleSaveCheckpoint() {
     const trimmed = tagName.trim()
@@ -272,38 +383,38 @@ export function BranchHistoryGraph({
       }
       refresh()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not update branch from Main.')
+      toast.error(err instanceof Error ? err.message : `Could not update branch from ${rootName}.`)
     } finally {
       setRebasing(false)
     }
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border bg-card/40 p-4" data-testid="branch-history-graph">
+    <div className="@container flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-card/40 p-3" data-testid="branch-history-graph">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <GitBranch className="size-4 text-primary" aria-hidden />
-          <h2 className="text-sm font-semibold">Branch &amp; Revision Graph</h2>
-          <Badge variant="outline" className="font-mono text-[11px]">
-            main @ Rev {graph.mainHead}
+          <h2 className="text-sm font-semibold">Revision history</h2>
+          <Badge variant="outline" className="max-w-full whitespace-normal break-all font-mono text-[11px]">
+            {rootName} @ Rev {graph.mainHead}
           </Badge>
           {currentBranch && activeBranchHeadRev !== null ? (
-            <Badge variant="outline" className="font-mono text-[11px]" data-testid="graph-active-branch-badge">
+            <Badge variant="outline" className="max-w-full whitespace-normal break-all font-mono text-[11px]" data-testid="graph-active-branch-badge">
               {currentBranch.name} @ Rev {activeBranchHeadRev}
             </Badge>
           ) : null}
           <Badge variant="secondary" className="text-[11px]">
-            {effectiveBranches.filter((b) => b.state === 'open').length} open branch{effectiveBranches.filter((b) => b.state === 'open').length === 1 ? '' : 'es'}
+            {openCount} open branch{openCount === 1 ? '' : 'es'}
           </Badge>
           <Badge variant="secondary" className="text-[11px]">
             {versions.length} saved version{versions.length === 1 ? '' : 's'}
           </Badge>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {onSaveVersion && canEdit ? (
             <form
-              className="flex items-center gap-1.5"
+              className="flex min-w-0 items-center gap-1.5"
               onSubmit={(e) => {
                 e.preventDefault()
                 void handleSaveCheckpoint()
@@ -312,7 +423,7 @@ export function BranchHistoryGraph({
               <Input
                 value={tagName}
                 onChange={(e) => setTagName(e.target.value)}
-                placeholder="Save checkpoint tag…"
+                aria-label="Checkpoint name" placeholder="Checkpoint name"
                 className="h-7 w-44 text-xs"
                 data-testid="graph-save-version-input"
               />
@@ -336,7 +447,7 @@ export function BranchHistoryGraph({
               variant="outline"
               className="h-7 text-xs"
               disabled={!canEdit}
-              onClick={() => onCreateBranchFrom(selectedNode?.revision ?? graph.mainHead)}
+              onClick={() => onCreateBranchFrom(Number(model?.revision ?? graph.mainHead))}
               data-testid="graph-new-branch"
             >
               <Plus className="mr-1 size-3" aria-hidden />
@@ -357,82 +468,68 @@ export function BranchHistoryGraph({
         </div>
       </div>
 
-      {/* Lane legend & quick filter pills */}
-      <div className="flex flex-wrap items-center gap-1.5" data-testid="graph-lane-pills">
-        <Button
-          type="button"
-          size="sm"
-          variant={filterLane === null ? 'secondary' : 'ghost'}
-          className="h-6 px-2 text-[11px]"
-          onClick={() => setFilterLane(null)}
-        >
-          All lanes ({graph.lanes.length})
-        </Button>
-        {graph.lanes.map((lane) => {
-          const isFiltered = filterLane === lane.lineageId
-          return (
-            <Button
-              key={lane.lineageId}
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setFilterLane((cur) => (cur === lane.lineageId ? null : lane.lineageId))
-                const tip = graph.nodes.find((n) => n.branchTips.includes(lane.lineageId))
-                if (tip) setSelectedNodeId(tip.id)
-              }}
-              className={`h-auto inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                isFiltered ? 'border-foreground bg-accent text-foreground' : 'border-border bg-background text-muted-foreground hover:text-foreground'
-              }`}
-              data-testid={`graph-lane-${lane.lineageId}`}
-            >
-              <span className="size-2 rounded-full shrink-0" style={{ backgroundColor: lane.colorToken }} />
-              <span className="max-w-[180px] truncate">{lane.label}</span>
-              {!lane.isMain ? (
-                <span className="font-mono text-[10px] opacity-80">
-                  +{lane.aheadCount}
-                  {lane.behindCount > 0 ? ` / -${lane.behindCount}` : ''}
-                </span>
-              ) : (
-                <span className="font-mono text-[10px] opacity-80">r{lane.headRevision}</span>
-              )}
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="relative min-w-32 flex-1">
+          <Search className="absolute top-2 left-2.5 size-3.5 text-muted-foreground" aria-hidden />
+          <Input type="search" value={query} aria-label="Search branches" placeholder="Find a branch or author"
+            onChange={event => { setQuery(event.target.value); showPage(0) }} className="h-8 pl-8 text-xs" />
+        </div>
+        <div className="flex flex-wrap gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="Branch visibility">
+          {(['Open', 'Watching', 'All'] as const).map(label => (
+            <Button key={label} size="sm" variant="ghost" aria-pressed={scope === label}
+              className="px-2 text-xs aria-pressed:bg-background aria-pressed:shadow-sm"
+              title={label === 'All' ? 'Include closed and merged branches' : undefined}
+              onClick={() => { setScope(label); showPage(0) }}>
+              {label}{label === 'Watching' ? ' · ' + watchedCount : ''}
             </Button>
-          )
-        })}
+          ))}
+        </div>
+        {matches.length > PAGE_SIZE && <div className="flex items-center gap-1 text-xs tabular-nums">
+          <Button variant="outline" size="icon-sm" aria-label="Previous branches" disabled={!offset} onClick={() => showPage(currentPage - 1)}><ChevronLeft /></Button>
+          <span>{offset + 1}–{offset + pageBranches.length} of {matches.length}</span>
+          <Button variant="outline" size="icon-sm" aria-label="Next branches" disabled={offset + PAGE_SIZE >= matches.length} onClick={() => showPage(currentPage + 1)}><ChevronRight /></Button>
+        </div>}
       </div>
 
-      {error ? (
-        <div className="rounded border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-          {error}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <div className="grid min-w-0 grid-cols-1 gap-2 @[680px]:grid-cols-[minmax(0,1fr)_268px] @[960px]:grid-cols-[220px_minmax(0,1fr)_272px]">
+        <div className="grid min-w-0 content-start gap-1 @[480px]:grid-cols-2 @[680px]:col-span-2 @[960px]:col-span-1 @[960px]:grid-cols-1" data-testid="graph-lane-pills">
+          {graph.lanes.map(lane => {
+            const id = lane.lineageId
+            const watched = watching.has(id)
+            const active = selectedLane?.lineageId === id
+            return (
+              <div key={id} className={`flex min-w-0 items-center rounded-md border pr-1 ${active ? 'border-(--mutiny-selection) bg-(--mutiny-accent-subtle)' : 'border-border bg-background'}`}>
+                <Button variant="ghost" size="sm" className="h-auto min-w-0 flex-1 shrink items-start justify-start gap-2 px-2 py-2 text-left"
+                  onClick={() => selectTip(id)} aria-pressed={active} title={lane.label} data-testid={`graph-lane-${id}`}>
+                  <svg className="mt-1 size-2.5" aria-hidden><circle cx="5" cy="5" r="4" fill={lane.colorToken} /></svg>
+                  <span className="min-w-0 text-xs">
+                    <span className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere] font-semibold">{lane.label}</span>
+                    <span className="mt-0.5 block text-[11px] font-normal whitespace-normal text-muted-foreground tabular-nums">
+                      {lane.laneIndex === 0 ? `Revision ${lane.headRevision}` :
+                        lane.state === 'closed' || lane.state === 'merged' ? lane.state === 'merged' ? 'Merged' : 'Closed' :
+                        lane.parentLineageId && !laneMap.has(lane.parentLineageId)
+                          ? `From ${branchLabels.get(lane.parentLineageId) ?? 'Main'} · r${lane.baseRevision}`
+                          : `+${lane.headRevision - (lane.baseRevision ?? 0)} ahead · ${lane.behindCount} behind`}
+                      {lane.state === 'merge_proposed' && ' · In review'}
+                    </span>
+                  </span>
+                </Button>
+                {!lane.isMain && <Button variant="ghost" size="icon-sm" aria-label={`Watch ${lane.label}`} aria-pressed={watched}
+                  title={watched ? 'Stop watching' : 'Watch on this device'} onClick={() => toggleWatch(id)}>
+                  <Star className="size-3.5" fill={watched ? 'currentColor' : 'none'} />
+                </Button>}
+              </div>
+            )
+          })}
+          {matches.length === 0 && <p className="px-1 py-2 text-xs text-muted-foreground" role="status">
+            {query ? 'No matching branches in this view.' : scope === 'Watching' ? 'Star branches in Open or All to follow them here.' : 'No branches in this view.'}
+          </p>}
         </div>
-      ) : null}
-
-      {/* Main GitKraken-style split: SVG DAG + commit list on left, live inspector on right */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="max-h-[420px] overflow-auto rounded-md border border-border bg-background" data-testid="graph-dag-scroll">
-          <div className="relative flex min-w-[520px]">
-            {/* SVG Swimlanes, Bezier fork curves & commit nodes */}
-            <svg
-              width={svgWidth}
-              height={svgHeight}
-              className="shrink-0 select-none"
-              aria-label="Branch and revision DAG"
-            >
-              {/* Faint vertical lane guide rails */}
-              {graph.lanes.map((lane) => (
-                <line
-                  key={`guide-${lane.lineageId}`}
-                  x1={laneX(lane.laneIndex)}
-                  y1={0}
-                  x2={laneX(lane.laneIndex)}
-                  y2={svgHeight}
-                  stroke={lane.colorToken}
-                  strokeOpacity={0.14}
-                  strokeWidth={1.5}
-                />
-              ))}
-
-              {/* Commit chains, smooth cubic Bezier fork curves & solid merge curves back to Main */}
+        <div ref={scroller} className="max-h-[min(60vh,520px)] min-w-0 overflow-x-hidden overflow-y-auto rounded-md border border-border bg-background" data-testid="graph-dag-scroll">
+          <div className="relative flex min-w-0">
+            <svg width={svgWidth} height={svgHeight} className="shrink-0 select-none" aria-label="Branch and revision DAG">
+              {/* Commit chains, smooth cubic Bezier fork curves & solid merge curves to the receiving lane */}
               {graph.edges.map((edge) => {
                 const r0 = visibleRowById.get(edge.fromNodeId)
                 const r1 = visibleRowById.get(edge.toNodeId)
@@ -442,7 +539,10 @@ export function BranchHistoryGraph({
                 const y0 = rowY(r0)
                 const x1 = laneX(edge.toLane)
                 const y1 = rowY(r1)
-                const d = historyGraphEdgePath(x0, y0, x1, y1)
+                // Only draw recorded merges. A target estimated outside the
+                // history window would imply that an unrelated commit merged it.
+                if (edge.kind === 'merge' && graph.nodes[edge.toRow]?.commit.mergedFromBranchId !== edge.lineageId) return null
+                const d = edge.kind === 'merge' ? historyGraphEdgePath(x1, y1, x0, y0) : historyGraphEdgePath(x0, y0, x1, y1)
                 return (
                   <path
                     key={edge.id}
@@ -453,6 +553,8 @@ export function BranchHistoryGraph({
                     strokeDasharray={edge.kind === 'fork' ? '4 2.5' : undefined}
                     strokeLinecap="round"
                     data-edge-kind={edge.kind}
+                    data-edge-from={edge.fromNodeId}
+                    data-edge-to={edge.toNodeId}
                   />
                 )
               })}
@@ -462,7 +564,7 @@ export function BranchHistoryGraph({
                 const cy = rowY(rowIdx)
                 if (row.kind === 'group') {
                   const lane = laneMap.get(row.lineageId)
-                  const color = lane?.colorToken ?? '#2563eb'
+                  const color = lane?.colorToken ?? 'currentColor'
                   const cx = laneX(row.laneIndex)
                   return (
                     <g
@@ -485,15 +587,19 @@ export function BranchHistoryGraph({
                 }
                 const node = row.node
                 const lane = laneMap.get(node.lineageId)
-                const color = lane?.colorToken ?? '#2563eb'
+                const color = lane?.colorToken ?? 'currentColor'
                 const cx = laneX(node.laneIndex)
                 const isSelected = selectedNode?.id === node.id
+                const source = node.commit.mergedFromBranchId
                 return (
                   <g
                     key={node.id}
                     className="cursor-pointer"
                     onClick={() => setSelectedNodeId(node.id)}
                   >
+                    {source && !laneMap.has(source) && (
+                      <path data-edge-kind="merge" d={`M ${cx} ${cy} q 11 0 11 14`} stroke={color} strokeWidth={2} fill="none" />
+                    )}
                     {node.isActiveHead || isSelected ? (
                       <circle
                         cx={cx}
@@ -521,116 +627,36 @@ export function BranchHistoryGraph({
               })}
             </svg>
 
-            {/* Aligned interactive commit rows */}
             <div className="min-w-0 flex-1 divide-y divide-border/50">
-              {collapsed.rows.map((row) => {
-                if (row.kind === 'group') {
-                  return (
-                    <Button
-                      key={row.id}
-                      type="button"
-                      variant="ghost"
-                      onClick={() => toggleGroup(row.id)}
-                      style={{ height: `${ROW_H}px` }}
-                      className="flex w-full items-center justify-between gap-2 rounded-none px-3 text-left text-xs font-normal text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-                      data-testid={`graph-group-${row.id}`}
-                    >
-                      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-                        <ChevronRight className="size-3.5 shrink-0" aria-hidden />
-                        <span className="inline-flex shrink-0 items-center rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium">
-                          {row.count} commits
-                        </span>
-                        <span className="truncate font-medium text-foreground">{row.summary}</span>
-                        <span className="truncate text-[11px] text-muted-foreground">by {row.actorName}</span>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
-                        {row.elementCount > 0 ? (
-                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-                            {row.elementCount} el
-                          </span>
-                        ) : null}
-                        <span className="font-mono text-[10px]">r{row.fromRevision}–r{row.toRevision}</span>
-                      </div>
-                    </Button>
-                  )
-                }
-                const node = row.node
-                const isSelected = selectedNode?.id === node.id
-                const mergedSourceLane = node.commit.mergedFromBranchId ? laneMap.get(node.commit.mergedFromBranchId) : undefined
+              {collapsed.rows.map(row => {
+                const node = row.kind === 'node' ? row.node : null
+                const lane = laneMap.get(row.kind === 'node' ? row.node.lineageId : row.lineageId)
+                const source = node?.commit.mergedFromBranchId
+                const sourceLabel = source ? branchById.get(source)?.name : undefined
+                const selected = selectedNode?.id === row.id
+                const summary = row.kind === 'node' ? row.node.commit.summary : row.summary
                 return (
-                  <Button
-                    key={node.id}
-                    type="button"
-                    variant="ghost"
-                    onClick={() => setSelectedNodeId(node.id)}
-                    style={{ height: `${ROW_H}px` }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-none px-3 text-left text-xs font-normal transition-colors ${
-                      isSelected ? 'bg-accent/70 text-foreground' : 'hover:bg-muted/50 text-foreground'
-                    }`}
-                    data-testid={`graph-node-${node.id}`}
-                  >
-                    <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-                      {node.branchTips.map((tipId) => {
-                        const tipLane = laneMap.get(tipId)
-                        if (!tipLane) return null
-                        return (
-                          <span
-                            key={tipId}
-                            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold text-white"
-                            style={{ backgroundColor: tipLane.colorToken }}
-                          >
-                            <GitBranch className="size-2.5" aria-hidden />
-                            <span className="max-w-[130px] truncate">{tipLane.label}</span>
-                          </span>
-                        )
-                      })}
-                      {node.isMergeCommit ? (
-                        <span
-                          className="inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold"
-                          style={
-                            mergedSourceLane
-                              ? { borderColor: mergedSourceLane.colorToken, color: mergedSourceLane.colorToken }
-                              : undefined
-                          }
-                          data-testid={`graph-merge-badge-${node.id}`}
-                        >
-                          <GitMerge className="size-2.5" aria-hidden />
-                          <span className="max-w-[140px] truncate">
-                            {mergedSourceLane ? `Merged ${mergedSourceLane.label}` : 'Merged'}
-                          </span>
-                        </span>
-                      ) : null}
-                      {node.tags.map((v) => (
-                        <span
-                          key={v.versionId}
-                          className="inline-flex shrink-0 items-center gap-1 rounded border border-warning-500/40 bg-warning-500/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-700 dark:text-warning-300"
-                        >
-                          <Tag className="size-2.5" aria-hidden />
-                          <span className="max-w-[120px] truncate">{v.name}</span>
-                        </span>
-                      ))}
-                      {node.commit.rebased ? (
-                        <span
-                          className="inline-flex shrink-0 items-center rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-                          data-testid={`graph-rebased-badge-${node.id}`}
-                        >
-                          updated
-                        </span>
-                      ) : null}
-                      <span className={`truncate ${node.commit.synthetic ? 'text-muted-foreground italic' : 'font-medium'}`}>
-                        {node.commit.summary}
-                      </span>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
-                      {node.commit.elementCount > 0 ? (
-                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-                          {node.commit.elementCount} el
-                        </span>
-                      ) : null}
-                      <span className="font-mono text-[10px]">r{node.revision}</span>
-                      <span className="hidden w-16 truncate text-right sm:inline">{formatShortTime(node.commit.committedAt)}</span>
-                    </div>
+                  <Button key={row.id} type="button" variant="ghost"
+                    onClick={() => row.kind === 'group' ? toggleGroup(row.id) : setSelectedNodeId(row.id)}
+                    style={{ height: ROW_H }} title={summary}
+                    aria-pressed={node ? selected : undefined}
+                    className={`flex w-full min-w-0 flex-col items-stretch justify-center gap-0.5 rounded-none px-2 text-left text-xs font-normal ${selected ? 'bg-(--mutiny-accent-subtle)' : ''}`}
+                    data-testid={`graph-${row.kind}-${row.id}`}>
+                    <span className="flex min-w-0 items-center gap-1">
+                      {row.kind === 'group' && <ChevronRight className="size-3.5" />}
+                      {node?.branchTips.length ? <GitBranch className="size-3" /> : null}
+                      <span className="truncate font-medium">{summary}</span>
+                      {node?.tags.length ? <Tag className="size-3" /> : null}
+                    </span>
+                    <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+                      <span className="truncate font-medium" title={lane?.label}>{lane?.label}</span>
+                      {node?.isMergeCommit && <span className="truncate" data-testid={`graph-merge-badge-${node.id}`}>
+                        {sourceLabel ? 'Merged ' + sourceLabel : 'Merged'}
+                      </span>}
+                      {node?.commit.rebased && <span data-testid={`graph-rebased-badge-${node.id}`}>updated</span>}
+                      {row.kind === 'group' && <span className="shrink-0">{row.count} commits</span>}
+                      <span className="ml-auto shrink-0 font-mono">{row.kind === 'group' ? `r${row.fromRevision}–${row.toRevision}` : `r${row.node.revision}`}</span>
+                    </span>
                   </Button>
                 )
               })}
@@ -639,16 +665,16 @@ export function BranchHistoryGraph({
         </div>
 
         {/* Right: Commit & Branch Inspector */}
-        <div className="flex flex-col justify-between gap-3 rounded-md border border-border bg-background p-3.5 text-xs" data-testid="graph-node-inspector">
+        <div className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-background p-3 text-xs [overflow-wrap:anywhere]" data-testid="graph-node-inspector">
           {selectedNode && selectedLane ? (
             <>
               <div className="space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span className="size-2.5 rounded-full shrink-0" style={{ backgroundColor: selectedLane.colorToken }} />
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <svg className="size-2.5 shrink-0" aria-hidden><circle cx="5" cy="5" r="4" fill={selectedLane.colorToken} /></svg>
                     <strong className="text-xs font-semibold">{selectedLane.label}</strong>
                   </div>
-                  <Badge variant="outline" className="font-mono text-[10px]">
+                  <Badge variant="outline" className="shrink-0 whitespace-nowrap font-mono text-[10px]">
                     Rev {selectedNode.revision}
                   </Badge>
                 </div>
@@ -668,18 +694,30 @@ export function BranchHistoryGraph({
                     <GitCommitHorizontal className="size-3" aria-hidden />
                     <code>{selectedNode.commit.commandType}</code>
                   </span>
+                  <span title={selectedNode.commit.committedAt}>
+                    {formatShortTime(selectedNode.commit.committedAt)}
+                  </span>
                 </div>
 
-                {!selectedLane.isMain ? (
+                {selectedNode.isMergeCommit && selectedNode.commit.mergedFromBranchId && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Merged from {branchLabels.get(selectedNode.commit.mergedFromBranchId) ?? 'another branch'}
+                    {selectedNode.commit.mergedFromRevision !== undefined && ` Rev ${selectedNode.commit.mergedFromRevision}`}
+                  </p>
+                )}
+
+                {selectedLane.laneIndex > 0 ? (
                   <div className="rounded border border-border bg-muted/40 p-2 text-[11px] text-muted-foreground">
-                    Forked from <strong className="text-foreground">Main Rev {selectedLane.baseRevision}</strong> ·{' '}
-                    <span className="font-mono text-foreground">+{selectedLane.aheadCount} ahead</span>
-                    {selectedLane.behindCount > 0 ? (
+                    Forked from <strong className="text-foreground">{parentName} Rev {selectedLane.baseRevision}</strong> ·{' '}
+                    <span className="font-mono text-foreground">+{selectedLane.headRevision - (selectedLane.baseRevision ?? 0)} ahead</span>
+                    {!parentVisible ? (
+                      <> · {parentName} outside this view</>
+                    ) : selectedLane.behindCount > 0 ? (
                       <>
-                        {' '}· <span className="font-mono text-warning-600 dark:text-warning-400">-{selectedLane.behindCount} behind Main</span>
+                        {' '}· <span className="font-mono text-warning-600 dark:text-warning-400">-{selectedLane.behindCount} behind {parentName}</span>
                       </>
                     ) : (
-                      <> · up to date with Main</>
+                      <> · up to date with {parentName}</>
                     )}
                   </div>
                 ) : null}
@@ -687,7 +725,7 @@ export function BranchHistoryGraph({
                 {selectedNode.tags.length > 0 ? (
                   <div className="flex flex-wrap gap-1">
                     {selectedNode.tags.map((t) => (
-                      <Badge key={t.versionId} variant="secondary" className="text-[10px]">
+                      <Badge key={t.versionId} variant="secondary" className="max-w-full whitespace-normal break-all text-[10px]">
                         <Tag className="mr-1 size-2.5" aria-hidden />
                         {t.name}
                       </Badge>
@@ -696,28 +734,21 @@ export function BranchHistoryGraph({
                 ) : null}
 
                 {selectedNode.commit.changedIds.length > 0 ? (
-                  <div className="space-y-1">
-                    <div className="text-[11px] font-medium text-muted-foreground">
-                      Touched records ({selectedNode.commit.elementCount})
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {selectedNode.commit.changedIds.slice(0, 8).map((id) => (
-                        <code key={id} className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-foreground">
-                          {id}
-                        </code>
+                  <details key={selectedNode.id}>
+                    <summary className="cursor-pointer text-muted-foreground">Touched records ({selectedNode.commit.elementCount})</summary>
+                    <div className="mt-2 flex max-h-28 flex-wrap gap-1 overflow-y-auto">
+                      {selectedNode.commit.changedIds.map(id => (
+                        <code key={id} className="rounded bg-muted px-1.5 py-0.5 text-[10px]">{id}</code>
                       ))}
-                      {selectedNode.commit.changedIds.length > 8 ? (
-                        <span className="text-[10px] text-muted-foreground">
-                          +{selectedNode.commit.changedIds.length - 8} more
-                        </span>
-                      ) : null}
                     </div>
-                  </div>
+                    {selectedNode.commit.changedIds.length < selectedNode.commit.elementCount &&
+                      <p className="mt-1 text-muted-foreground">Showing the first {selectedNode.commit.changedIds.length} records.</p>}
+                  </details>
                 ) : null}
               </div>
 
-              <div className="flex flex-col gap-1.5 border-t border-border pt-2.5">
-                {selectedBranch && selectedBranch.state === 'open' && currentBranch?.branchId === selectedBranch.branchId && selectedLane.behindCount > 0 && canEdit ? (
+              <div className="flex flex-col gap-1.5 border-t border-border pt-2.5 [&_button]:h-auto [&_button]:min-h-7 [&_button]:max-w-full [&_button]:whitespace-normal">
+                {selectedBranch && isOpenBranch(selectedBranch) && currentBranch?.branchId === selectedBranch.branchId && selectedLane.behindCount > 0 && canEdit ? (
                   <Button
                     type="button"
                     size="sm"
@@ -727,11 +758,11 @@ export function BranchHistoryGraph({
                     data-testid="graph-inspect-rebase"
                   >
                     {rebasing ? <Spinner /> : <GitPullRequestArrow className="mr-1.5 size-3.5" aria-hidden />}
-                    {rebasing ? 'Updating from Main…' : `Update from Main (-${selectedLane.behindCount} behind)`}
+                    {rebasing ? `Updating from ${rootName}…` : `Update from ${rootName} (-${selectedLane.behindCount} behind)`}
                   </Button>
                 ) : null}
 
-                {selectedBranch && selectedBranch.state === 'open' && currentBranch?.branchId === selectedBranch.branchId && onProposeMerge && canEdit ? (
+                {selectedBranch && isOpenBranch(selectedBranch) && currentBranch?.branchId === selectedBranch.branchId && onProposeMerge && canEdit ? (
                   <Button
                     type="button"
                     size="sm"
@@ -740,11 +771,11 @@ export function BranchHistoryGraph({
                     data-testid="graph-inspect-merge"
                   >
                     <GitMerge className="mr-1.5 size-3.5" aria-hidden />
-                    Merge into Main
+                    Merge into {rootName}
                   </Button>
                 ) : null}
 
-                {selectedBranch && onCompareBranch ? (
+                {selectedBranch && selectedLane.laneIndex > 0 && onCompareBranch ? (
                   <Button
                     type="button"
                     size="sm"
@@ -752,11 +783,11 @@ export function BranchHistoryGraph({
                     data-testid="graph-inspect-compare"
                   >
                     <GitCompare className="mr-1.5 size-3.5" aria-hidden />
-                    Compare vs Main (3D + Sheets)
+                    Compare vs {rootName} (3D + Sheets)
                   </Button>
                 ) : null}
 
-                {selectedBranch && onOpenBranch ? (
+                {selectedBranch && selectedBranch.branchId !== currentBranch?.branchId && onOpenBranch ? (
                   <Button
                     type="button"
                     size="sm"
@@ -765,7 +796,7 @@ export function BranchHistoryGraph({
                     data-testid="graph-inspect-open-branch"
                   >
                     <GitBranch className="mr-1.5 size-3.5" aria-hidden />
-                    Switch to {selectedBranch.name}
+                    Switch to branch
                   </Button>
                 ) : currentBranch && selectedLane.isMain && onOpenBranch ? (
                   <Button
@@ -794,8 +825,8 @@ export function BranchHistoryGraph({
                   </Button>
                 ) : null}
 
-                <div className="flex items-center gap-1.5">
-                  {onCreateBranchFrom ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {onCreateBranchFrom && canForkHere ? (
                     <Button
                       type="button"
                       size="sm"
@@ -826,6 +857,15 @@ export function BranchHistoryGraph({
             <p className="text-muted-foreground">Select any node in the graph to inspect its commit details, compare branches, or fork.</p>
           )}
         </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground">
+        <span>Up to {historyLimit} recent edits per branch · {rootName} always shown</span>
+        {hasOlderEdits && (
+          <Button size="xs" variant="outline" disabled={loading || !connected} onClick={() => void loadOlder()}>
+            Load older edits
+          </Button>
+        )}
+        {expandedGroups.size > 0 && <Button size="xs" variant="ghost" onClick={() => setExpandedGroups(new Set())}>Collapse groups</Button>}
       </div>
     </div>
   )

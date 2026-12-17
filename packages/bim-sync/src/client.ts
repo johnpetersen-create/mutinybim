@@ -3,15 +3,18 @@ import {
   applyChangeset,
   asRevision,
   commandIssueMessage,
+  commandRequestSchema,
   commandSchema,
   draftElements,
   executeCommand,
   parseBranchModelId,
   readModelSettings,
+  sha256HexOf,
   sliceChangeset,
   sliceModel,
   type Actor,
   type BranchRef,
+  type BranchBase,
   type Changeset,
   type Command,
   type CommandError,
@@ -28,7 +31,7 @@ import { clientProtocol, peerHas, PROTOCOL_FEATURES, type Protocol } from "./pro
 import { commandDigest } from "./command-digest";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { SCHEDULE_SERVER_TYPES, type ScheduleClientMessage, type ScheduleServerMessage } from "./schedules/protocol";
-import { BRANCH_SERVER_TYPES, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
+import { BRANCH_SERVER_TYPES, BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE, type MergeClientMessage, type MergeServerMessage } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE, type QuantityDeltaRequest, type QuantityDeltaServerMessage } from "./delta/messages";
@@ -277,7 +280,12 @@ function newKey(actorId: string): string {
     keyEntropyCounter += 1;
     rand = keyEntropyCounter.toString(36);
   }
-  return `${actorId}-${Date.now().toString(36)}-${keyCounter}-${rand}`;
+  // A valid actor ID may be longer than a whole save key. Compact just its
+  // prefix, preserving the nonce and the full actor on the command itself.
+  const suffix = `-${Date.now().toString(36)}-${keyCounter}-${rand}`;
+  const limit = commandRequestSchema.shape.idempotencyKey.maxLength;
+  const prefix = limit !== null && actorId.length + suffix.length > limit ? sha256HexOf(actorId) : actorId;
+  return prefix + suffix;
 }
 
 export class SyncClient implements SyncAdapter {
@@ -290,7 +298,7 @@ export class SyncClient implements SyncAdapter {
   private readonly receiptOnly = new Set<string>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   /** Confirmed revision at each unanswered head check: an answer may be older than newer live updates. */
-  private headCheckBases: number[] = [];
+  private headChecks: { revision: number; refused: number }[] = [];
   private status: ConnectionStatus = "connecting";
   /** Set while reloading after the server's model went backwards; reported on the next welcome. */
   private resetFrom: { readonly revision: number; readonly droppedEdits: number } | null = null;
@@ -397,7 +405,7 @@ export class SyncClient implements SyncAdapter {
 
   /** Call when the transport opens (first connect or reconnect). */
   opened(): void {
-    this.headCheckBases = [];
+    this.headChecks = [];
     // Status first: some transports answer hello synchronously (from a local cache).
     this.setStatus(this.confirmed ? "catching_up" : "connecting");
     this.helloAt = now();
@@ -525,10 +533,14 @@ export class SyncClient implements SyncAdapter {
   }
 
   checkHead(): void {
+    this.requestHead(0);
+  }
+
+  private requestHead(refused: number): void {
     // A reconnect keeps the old view until its welcome. Don't compare this socket's head with that old view.
     if (!this.confirmed || this.helloAt !== null) return;
-    this.headCheckBases.push(this.confirmed.revision);
-    if (this.headCheckBases.length > 32) this.headCheckBases.shift();
+    this.headChecks.push({ revision: this.confirmed.revision, refused });
+    if (this.headChecks.length > 32) this.headChecks.shift();
     this.send({ type: "heartbeat", lastRevision: this.confirmed.revision, sentAt: Date.now() });
   }
 
@@ -721,9 +733,12 @@ export class SyncClient implements SyncAdapter {
           else this.events.onOutcome?.(req, outcome);
           for (const channel of this.scheduleChannels) channel.outcome(req, outcome);
         }
-        // "Base is ahead of the model": the server's model went backwards under us.
-        // Only for an edit we still track: a repeated delivery after the reload is ignored.
-        if (req && outcome.status === "rejected" && outcome.error.code === "stale_base") this.reloadAfterReset(1);
+        if (req && outcome.status === "rejected" && outcome.error.code === "stale_base") {
+          // A reviewed batch also gets stale_base when another edit advances the head.
+          // Check the actual head: catch up on forward progress, reload on a real reset.
+          if (req.command.type === "batch_edits" && req.command.expectedHeadRevision !== undefined) this.requestHead(1);
+          else this.reloadAfterReset(1);
+        }
         this.emitSaveState();
         return;
       }
@@ -747,12 +762,12 @@ export class SyncClient implements SyncAdapter {
         if (msg.serverTime !== undefined && msg.sentAt !== undefined) this.meter?.recordClockSample(msg.sentAt, Date.now(), msg.serverTime);
         // A server never goes backwards except when the model is reset, so compare with
         // what we held when we asked: an answer that is only older than later live updates is not a reset.
-        const askedAt = this.headCheckBases.length > 0 ? Math.min(...this.headCheckBases) : (this.confirmed?.revision ?? -1);
-        this.headCheckBases.shift();
+        const askedAt = this.headChecks.length > 0 ? Math.min(...this.headChecks.map(check => check.revision)) : (this.confirmed?.revision ?? -1);
         if (this.confirmed && msg.revision < askedAt) {
           this.reloadAfterReset();
           return;
         }
+        this.headChecks.shift();
         if (this.confirmed && msg.revision > this.confirmed.revision) {
           this.setStatus("catching_up");
           this.send({ type: "sync", fromRevision: this.confirmed.revision });
@@ -788,6 +803,7 @@ export class SyncClient implements SyncAdapter {
       case "state_at_result":
       case "changed_between_result":
       case "undo_history_result":
+      case "branch_base_result":
       case "history_log_result":
       case "coverage_result":
       case "request_refused":
@@ -870,13 +886,25 @@ export class SyncClient implements SyncAdapter {
     this.history = [...this.history, ...added].sort((a, b) => a.revision - b.revision);
   }
 
-  private commandContext(): { history: readonly Changeset[]; actorId: string } {
-    return { history: this.history, actorId: this.actor.id };
+  private commandContext(): { history: readonly Changeset[]; actorId: string; branchBase?: BranchBase } {
+    return { history: this.history, actorId: this.actor.id, ...(this.branchBase ? { branchBase: this.branchBase } : {}) };
   }
 
-  /** What this client decides an undo on (its kept history and actor), so a wrapper predicts it as `submit` does. */
-  undoContext(): { readonly history: readonly Changeset[]; readonly actorId: string } {
+  /** What this client decides an undo or a discard on (its kept history, actor and last branch base read), so a wrapper predicts it as `submit` does. */
+  predictionContext(): { readonly history: readonly Changeset[]; readonly actorId: string; readonly branchBase?: BranchBase } {
     return this.commandContext();
+  }
+
+  private branchBase: BranchBase | null = null;
+
+  /** Keep Main's base the server read for a discard (`branch_base`), so the discard is predicted as the server decides it. */
+  rememberBranchBase(base: BranchBase): void {
+    this.branchBase = base;
+  }
+
+  /** The server answers `branch_base` and decides `discard_branch_changes` (its welcome advertised `branches:discard_changes`). */
+  discardChangesAvailable(): boolean {
+    return peerHas(this.serverProtocol, BRANCHES_DISCARD_CHANGES_FEATURE);
   }
 
   /** What the server advertised in its welcome (undefined: a server from before round 5). */
@@ -1065,9 +1093,11 @@ export class SyncClient implements SyncAdapter {
    * built on: drop confirmed state and unsaved edits and ask for a fresh copy.
    */
   private reloadAfterReset(refusedEdits = 0): void {
-    this.headCheckBases = [];
     if (this.resetFrom || !this.confirmed) return;
-    // The refused edit already left `pending`; it was not saved either.
+    // Each refusal already left pending. Count reviewed refusals still awaiting a head check
+    // even if an ordinary stale edit confirms the reset before the heartbeat answers.
+    for (const check of this.headChecks) refusedEdits += check.refused;
+    this.headChecks = [];
     this.resetFrom = { revision: this.confirmed.revision, droppedEdits: this.pending.length + refusedEdits };
     this.confirmed = null;
     this.history = [];

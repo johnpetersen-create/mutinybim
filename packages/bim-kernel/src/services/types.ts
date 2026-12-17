@@ -45,6 +45,9 @@ export interface ServiceIfc {
   /** `IfcDistributionSystemEnum` member, or USERDEFINED with `objectType`. */
   readonly predefinedType: string;
   readonly objectType?: string;
+  /** A specialized service sharing a standard port classification requires
+   * one of these words in the port name to distinguish it from the default. */
+  readonly portKeywords?: readonly string[];
   /** Profile-path products: explicit IFC occurrence class and predefined type. */
   readonly routeProfile?: {
     readonly segment: import("../registry/types").ObjectClassIfc;

@@ -264,6 +264,24 @@ function valuesTarget(reader: TrackedReader, id: string): CoreElement | Classifi
 }
 
 /**
+ * Where a key that isn't a pack parameter (`<pack>.<name>`) is set on a part, named exactly (#1307): an instance
+ * parameter of the part's type is set on the part with set_parameters scope "instance"; a type parameter with
+ * scope "type" (every part of that type changes); a key the type doesn't define is neither.
+ */
+function partTypeParameterRefusal(model: ModelState, part: PartInstance, key: string): string {
+  const type = model.elements[part.typeId];
+  const def = type?.kind === "part_type" ? type.definition : undefined;
+  const call = (scope: "instance" | "type") => `set_parameters { id: "${part.id}", scope: "${scope}", values: { ${key}: … } }`;
+  if (def?.instanceParams.some((p) => p.name === key)) {
+    return `${key} is an instance parameter of ${elementName(part)}'s type: each part keeps its own value. Set it with ${call("instance")}`;
+  }
+  if (def?.typeParams.some((p) => p.name === key)) {
+    return `${key} is a type parameter of ${elementName(part)}: it changes every part of type ${def.typeName}. Set it with ${call("type")}`;
+  }
+  return `${key} isn't a parameter of ${elementName(part)}'s type${def ? ` (${def.typeName})` : ""}, and isn't a pack parameter (<pack>.<name>); add it to the type, or name the pack parameter`;
+}
+
+/**
  * A part's `values` hold its type's instance parameters (set_parameters) and,
  * beside them, pack parameters (`PARAMETER_SET_POINT`) that apply to the
  * part's class: its explicit class, else what the class registry in force
@@ -279,7 +297,7 @@ function packPartValueRefusal(model: ModelState, part: PartInstance, key: string
   if (isKernelMaterialValueKey(key)) {
     return validateKernelMaterialValue(key, value);
   }
-  if (!PACK_PARAMETER_KEY.test(key)) return `${key} is a parameter of ${elementName(part)}'s type; set it with set_parameters`;
+  if (!PACK_PARAMETER_KEY.test(key)) return partTypeParameterRefusal(model, part, key);
   const registry = withPackParameters(builtinRegistry());
   const classes = part.classId !== undefined ? [part.classId] : registry.listClasses().filter((c) => recognizes(c, part, model.elements)).map((c) => c.id);
   const field = classes.map((c) => registry.field(c, key)).find((f) => f !== undefined);

@@ -1,9 +1,9 @@
-import { withExampleTitles } from "./example-index";
+import { compactTaskHints, REFERENCE_INDEX_LIMIT, withExampleTitles } from "./example-index";
 import { stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { DEFAULT_SETTINGS, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, hostedIds, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, recordsOfKinds, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, DISCARD_ON_MAIN, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, hostedIds, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, recordsOfKinds, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { renderNeedsLinked3d } from "./render-images";
 import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
@@ -41,6 +41,8 @@ import {
   partTypeItemsFromRun,
   queryKitNamespace,
   RECENT_UNDO_CHANGESETS,
+  bareOfBatch,
+  discardOfBatch,
   undoOfBatch,
   readsWarnings,
   recipesForStage,
@@ -572,10 +574,14 @@ interface ScriptInput {
   readonly linkedNote?: string;
   /** Element IDs modified on the model server between `baseRevision` and `head.revision` when `head.revision > baseRevision`. */
   readonly interveningChangedIds?: readonly string[];
+  /** Reads Main at this branch's start for a discard's ids, on the script's own branch (#1335). */
+  readonly readBranchBase?: (ids: readonly string[]) => Promise<{ readonly ok: true; readonly base: BranchBase } | { readonly ok: false; readonly reason: string }>;
 }
 
 interface RunOnModel extends ScriptInput {
   readonly result: ScriptRunResult;
+  /** A discard's base, read after the run for exactly the ids its output names; or why it couldn't be. */
+  readonly branchBase?: { readonly ok: true; readonly base: BranchBase } | { readonly ok: false; readonly reason: string };
 }
 
 /** `skip`: answers instead of running (a run already stopped on a cap with this script, values and revision). */
@@ -947,6 +953,8 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       ...(hostLinkedSources !== undefined ? { hostLinkedSources } : {}),
       ...(linkedNote ? { linkedNote } : {}),
       ...(interveningChangedIds ? { interveningChangedIds } : {}),
+      readBranchBase: (ids: readonly string[]) => helpers.withModel(extra, modelArgs, async (s) =>
+        typeof s.branchBase === "function" ? s.branchBase(ids) : { ok: false as const, reason: DISCARD_ON_MAIN }),
     };
   });
 }
@@ -974,6 +982,26 @@ async function readUndoHistory(session: AgentSession, declared: number | true, h
   }
 }
 
+/** The discard a raw runner output is, when it is exactly one discard step (#1335). */
+function discardOfRawOutput(raw: unknown): ReturnType<typeof discardOfBatch> {
+  const batches = (raw as { readonly kind?: unknown; readonly batches?: unknown } | null)?.batches;
+  if ((raw as { kind?: unknown } | null)?.kind !== "edits" || !Array.isArray(batches) || batches.length !== 1) return null;
+  const batch = batches[0] as { readonly commands?: unknown };
+  return Array.isArray(batch?.commands) ? discardOfBatch({ commands: batch.commands as { type: string }[] }) : null;
+}
+
+/** The discard's preview names what it restores, edits back and removes, by id, beside the counts. */
+function withDiscardReport(output: Extract<ScriptOutput, { kind: "edits" }>, head: ModelState, after: ModelState, changedIds: readonly string[], base: BranchBase | undefined): ScriptOutput {
+  const ids = [...new Set(changedIds)].sort();
+  const value = {
+    ...(base?.parentBranchId ? { parentBranchId: base.parentBranchId, parentRevision: base.revision } : base ? { mainRevision: base.revision } : {}),
+    restored: ids.filter((id) => !head.elements[id] && after.elements[id]),
+    edited: ids.filter((id) => head.elements[id] && after.elements[id]),
+    removed: ids.filter((id) => head.elements[id] && !after.elements[id]),
+  };
+  return { ...output, report: [...(output.report ?? []), { label: "Discard branch changes", value }] };
+}
+
 /** Runs against the model (or, with no model, an empty slice: part scripts read nothing). */
 async function runScriptFor(helpers: ScriptToolHelpers, extra: unknown, args: { project_id: string; model_id?: string; branch?: string; level?: string; zone?: string; selection?: string[]; selection_context?: AssistantSelectionContext; seedRevision?: number; baseRevision?: number }, script: ResolvedScript, values: RunValues, skip?: Skip): Promise<RunOnModel> {
   const input = await scriptInputFor(helpers, extra, args, script);
@@ -988,6 +1016,16 @@ async function runScriptInput(helpers: ScriptToolHelpers, extra: unknown, args: 
   const result = await helpers.runner(extra).run({ source: script.source, scriptHash: script.seed, values, slice: input.slice }, helpers.scope(extra, args.project_id));
   if (input.slice.includePrivateNotes && (await helpers.includePrivateNotes?.(extra, args.project_id, input.head.modelId)) !== true) {
     throw new ScriptToolRefusal("Access to this model's internal notes changed while the script ran. Run it again with current access.");
+  }
+  const discard = result.ok ? discardOfRawOutput(result.output) : null;
+  if (discard) {
+    let branchBase: NonNullable<RunOnModel["branchBase"]>;
+    try {
+      branchBase = input.readBranchBase ? await input.readBranchBase(discard.ids) : { ok: false, reason: DISCARD_ON_MAIN };
+    } catch (err) {
+      branchBase = { ok: false, reason: `The model server didn't answer the branch base read (${err instanceof Error ? err.message : String(err)}). Try again.` };
+    }
+    return { ...input, result, branchBase };
   }
   return { ...input, result };
 }
@@ -1104,9 +1142,13 @@ async function checked(
     return clashLinkedSources;
   };
   let reportClashes: (() => Promise<ClashReport>) | undefined;
+  const discardStep = output.kind === "edits" && output.batches.length === 1 ? discardOfBatch(output.batches[0]!) : null;
+  if (discardStep && run.branchBase && !run.branchBase.ok) return { refused: run.branchBase.reason, kernel_code: "invalid_value", element_ids: [...discardStep.ids] };
+  const branchBase = run.branchBase?.ok ? run.branchBase.base : undefined;
   const check = checkScriptOutput(run.head, output, {
     features: run.slice.features,
     slice: run.slice,
+    ...(branchBase ? { branchBase } : {}),
     ...(clashOptions && output.kind === "edits" && output.steps > 0
       ? {
           onAfterEdits: (after, touchedIds) => {
@@ -1148,8 +1190,10 @@ async function checked(
     const linkedForClashes = await resolveClashLinkedSources();
     clashes = withModelStatePacks(model, () => evaluateClashReport(model, clashOptions, [], run.head, linkedForClashes));
   }
-  const change = withModelStatePacks(run.head, () => editsChange(run.head, output, run.slice));
+  const change = withModelStatePacks(run.head, () => editsChange(run.head, output, run.slice, branchBase));
   if ("refused" in change) return change;
+  // What the discard puts back, by id (#1335): restored elements keep their original ids.
+  const reported = discardStep && "after" in change ? withDiscardReport(output, run.head, change.after, change.changedIds, branchBase) : output;
   // WS-5 automatic self-clash guard: when the script creates/edits runs or parts, surface any hard self-clashes automatically.
   let selfClashes: SelfClashReport | undefined;
   try {
@@ -1167,10 +1211,10 @@ async function checked(
     // Non-fatal preview enrichment.
   }
   return {
-    output,
+    output: reported,
     check,
     change,
-    hash: outputHash(output),
+    hash: outputHash(reported),
     ...(clashes ? { clashes } : {}),
     ...(clashLinkedNote ? { linkedNote: clashLinkedNote } : {}),
     ...(selfClashes ? { selfClashes } : {}),
@@ -2384,7 +2428,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const answer = () => referenceDetail(args, ignored) ?? json(withExampleTitles({
           script_machine: blocked ? { ready: false, message: blocked } : { ready: true },
           ...referenceIndex(helpers.previews !== undefined),
-        }, KIT_EXAMPLES.map(({ title }) => title)));
+        }, KIT_EXAMPLES.map(({ title }) => title), REFERENCE_INDEX_LIMIT, (index) => compactTaskHints({
+          ...index,
+          module: "@permitzip/bim-script: defineScript",
+          ...(index.send_once ? { send_once: `script_id; topic:"${SENDING_SCRIPTS.name}"` } : {}),
+        }, (task) => kitTopic(task.toLowerCase())?.name)));
         if (!args.target_add_ons) return answer();
         const scope = targetAddOnSet(args.target_add_ons);
         return "refused" in scope ? failure(scope.refused) : withPackSet(scope.set, answer);
@@ -3547,7 +3595,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           analysesForAttempt: readonly ScriptAnalysisRequest[],
         ) => {
           // A script's undo (#1335) lands as the kernel's bare `undo`: the server decides it on its own history, one undo step.
-          const undoStep = undoOfBatch(batchForAttempt);
+          const undoStep = bareOfBatch(batchForAttempt);
           const attemptCommand = undoStep ?? {
             ...batchForAttempt,
             ...(pin ? { expectedRevision: pin.revision } : {}),
@@ -3924,9 +3972,14 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       // A raw undo output (#1335) is checked on the history of the session's branch, as its server will decide it.
       const undoStep = undoOfBatch(batch);
       const undo = undoStep ? await readUndoHistory(session, undoStep.revision, head.revision, session.branch?.()?.baseRevision) : undefined;
+      // A raw discard output (#1335) is checked on Main at this branch's start, as its server will decide it.
+      const discardStep = discardOfBatch(batch);
+      const baseRead = discardStep ? (typeof session.branchBase === "function" ? await session.branchBase(discardStep.ids) : { ok: false as const, reason: DISCARD_ON_MAIN }) : null;
+      if (baseRead && !baseRead.ok) return { refuse: baseRead.reason } as const;
+      const branchBase = baseRead?.ok ? baseRead.base : undefined;
       const outputSlice = sliceModel(head, {}, [], features, {}, undo ? { undo } : {});
-      const check = withModelStatePacks(head, () => checkScriptOutput(head, output, { features, ...(undo ? { slice: outputSlice } : {}) }));
-      const change = withModelStatePacks(head, () => editsChange(head, output, outputSlice));
+      const check = withModelStatePacks(head, () => checkScriptOutput(head, output, { features, ...(undo ? { slice: outputSlice } : {}), ...(branchBase ? { branchBase } : {}) }));
+      const change = withModelStatePacks(head, () => editsChange(head, output, outputSlice, branchBase));
       if (head.revision > args.base_revision) {
         if (!check.ok || "refused" in change || differingFields(args, output.label, output.steps, change.summary).length > 0) {
           return { stale: `The model advanced from Rev ${args.base_revision} to Rev ${head.revision} and this output no longer applies cleanly with the same changes.`, currentRevision: head.revision } as const;

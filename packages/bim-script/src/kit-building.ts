@@ -1,9 +1,11 @@
+import { asRoof, INSULATION_THICKNESS, RAFTER_INSULATION_KIND } from "@permitzip/bim-pack-architecture";
 import { isBuildingStoryLevel, roundBore } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
   ELEMENT_BOUNDARY_CONDITION_KEY,
   ELEMENT_TYPES_FEATURE,
+  HOST_VOID_POINT,
   LOCKABLE_CATEGORIES,
   MATERIAL_ID_KEY,
   MATERIAL_LAYER_SET_KEY,
@@ -19,6 +21,7 @@ import {
   assemblyThermalSummary,
   bagFromTotals,
   builtinPartType,
+  canonicalJson,
   builtinPartTypes,
   supersededBuiltinPartTypes,
   ceilingGrid,
@@ -28,9 +31,13 @@ import {
   elementTypeValue,
   elementValueSource,
   elementsOfKind,
+  executeCommand,
   extractModelAnalyticalBoundaries,
   extractSpaceAnalyticalBoundaries,
   floorRoomCoverage,
+  nativeLevelCoverage,
+  type NativeLevelCoverage,
+  type NativeLevelCoverageRequest,
   isCoreElement,
   isLockableCategory,
   lengthText,
@@ -55,6 +62,7 @@ import {
   siteBarometricPressurePa,
   siteElevationMm,
   siteOf,
+  sha256HexOf,
   starterConnectionType,
   starterElementType,
   surfacesAt,
@@ -106,6 +114,8 @@ import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, to as qtyIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { reviewSpaceRegionEditCarry, spaceRegionEditBasis, type SpaceRegionEditBasis, type SpaceRegionEditCarry } from "./kit-space-edit-carry";
+export type { SpaceRegionEditBasis, SpaceRegionEditCarry } from "./kit-space-edit-carry";
 import { readCampusDisciplineHandoff } from "./kit-campus-disciplines";
 import { copyToLevels } from "./kit-level-copy";
 export type { CampusDisciplineHandoff, CampusDisciplineHandoffResult, CampusMemberCheck, CampusZoneCheck } from "./kit-campus-disciplines";
@@ -118,7 +128,7 @@ export type { CopyTargetSpec, CopyToLevelsResult, CopyToLevelsSpec, LevelCopyRes
 export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } from "./kit-material-flow-alternatives";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
-import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { hasSliceFeature, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
@@ -137,6 +147,7 @@ type CreateElements = Extract<Command, { type: "create_elements" }>;
 type CreateHosted = Extract<Command, { type: "create_hosted" }>;
 type CreateSpace = Extract<Command, { type: "create_space" }>;
 type EditSpace = Extract<Command, { type: "edit_space" }>;
+type RedrawSpacesInRegion = Extract<Command, { type: "redraw_spaces_in_region" }>;
 type CreateElement = Extract<Command, { type: "create_element" }>;
 type PlacePart = Extract<Command, { type: "place_part" }>;
 type SetPartType = Extract<Command, { type: "set_part_type" }>;
@@ -160,6 +171,12 @@ export interface PlanPoint {
   readonly x: Measure;
   readonly y: Measure;
 }
+
+export type { NativeLevelCoverageRequest, NativeLevelCoverageSelection, NativeLevelCoverage, NativeLevelCoverageRow } from "@permitzip/bim-kernel";
+export interface SavedLevelCoverageSpec extends NativeLevelCoverageRequest {
+  readonly expected?: { readonly modelId: string; readonly revision: number };
+}
+export type SavedLevelCoverage = NativeLevelCoverage & { readonly snapshot: { readonly modelId: string; readonly revision: number } };
 
 function mm(m: Measure, what: string): number {
   if (m.kind !== "length") throw new Error(`${what} is a length; the value given is a ${m.kind}.`);
@@ -658,6 +675,45 @@ export interface SpaceSpec {
   readonly id?: string;
 }
 
+export interface SpaceRegionRedraw {
+  readonly levelId: string;
+  readonly region: { readonly min: PlanPoint; readonly max: PlanPoint };
+  readonly keepSpaceIds: readonly string[];
+  readonly spaces: readonly { readonly spaceId: string; readonly outline: readonly PlanPoint[] }[];
+  /** Stage a native edit in the current preview only. Default: report without edits. */
+  readonly stage?: boolean;
+}
+
+export type SpaceRegionReview =
+  | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
+  | { readonly state: "reviewed" | "staged"; readonly baseRevision: number; readonly changedIds: readonly string[]; readonly keptIds: readonly string[] };
+
+/** Generate placements for one drawn space without redesigning its shape. */
+export interface SpaceRegionLayout {
+  readonly levelId: string;
+  readonly region: SpaceRegionRedraw["region"];
+  readonly moveSpaceId: string;
+  readonly keepSpaceIds: readonly string[];
+  /** Carry reviewer-selected changes to saved kept rooms into the next layout. */
+  readonly carry?: SpaceRegionEditCarry;
+  /** Copy the selection from a prior report to stage one option for approval. */
+  readonly stage?: { readonly id: string; readonly inputDigest: string };
+}
+
+export interface SpaceRegionLayoutOption {
+  readonly id: string;
+  readonly min: PlanPoint;
+  readonly max: PlanPoint;
+}
+
+export type SpaceRegionLayoutReport =
+  | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
+  | { readonly state: "reviewed" | "staged"; readonly policy: "rectangular-anchors-v1"; readonly modelId: string; readonly baseRevision: number;
+    readonly inputDigest: string; readonly moveSpaceId: string; readonly keptIds: readonly string[]; readonly options: readonly SpaceRegionLayoutOption[];
+    readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string;
+    readonly editBasis?: SpaceRegionEditBasis;
+    readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
+
 export interface SpaceEditSpec {
   readonly number?: string;
   readonly name?: string;
@@ -898,7 +954,41 @@ function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T
   return { "architecture.arrival_slab": slabId };
 }
 
+const INSULATION_OPTIONS = knownOptionKeys<Parameters<typeof building.rafterInsulation>[1]>({
+  id: true, roof: true, facetIndex: true, rafters: true, startEdge: true, endEdge: true, material: true, thickness: true,
+});
+
+function insulationThickness(ctx: ScriptContext, thickness: Measure) {
+  const slice = sliceOf(ctx);
+  if (slice && !slice.complete) {
+    const cutters = activePackSet().items(HOST_VOID_POINT).filter(row => row.hostKinds.includes("architecture.roof"));
+    const missing = ["beam", "element_type", "level", ...cutters.map(row => row.kind)].filter(kind => !sliceHoldsAll(slice, kind));
+    if (missing.length) throw new ScriptReadError(`Include ${missing.join(", ")} in reads.kinds to check the roof and framing.`);
+  }
+  if (!thickness) throw new Error("Give the insulation thickness perpendicular to the roof.");
+  return { [INSULATION_THICKNESS]: mm(thickness, "Insulation thickness") };
+}
+
 export const building = {
+  /** Measure only explicitly selected saved native levels; no current script edits. */
+  levelAreaCoverage(ctx: ScriptContext, input: SavedLevelCoverageSpec): SavedLevelCoverage {
+    return onWorking(ctx, "building.levelAreaCoverage", (model) => {
+      const slice = onUneditedInput(ctx, "building.levelAreaCoverage", (saved, source) => saved === model ? source : undefined);
+      const snapshot = { modelId: model.modelId, revision: model.revision };
+      if (!slice || slice.modelId !== snapshot.modelId || slice.revision !== snapshot.revision) {
+        return { state: "not_checked", reason: "Read a saved model without proposing edits in the same script.", ids: [], snapshot };
+      }
+      if (input.expected && (input.expected.modelId !== snapshot.modelId || input.expected.revision !== snapshot.revision)) {
+        return { state: "not_checked", reason: "The model or saved revision changed. Select the level evidence again.", ids: [], snapshot };
+      }
+      // Match ctx.model.levels() declarations even when IDs happen to cover this snapshot.
+      if (!sliceHoldsAll({ reads: slice.reads }, "level")) {
+        return { state: "not_checked", reason: "The native levels are not in this read. Add reads.levels.", ids: [], snapshot };
+      }
+      return { ...nativeLevelCoverage((id) => ctx.model.find(id), ctx.model.levels().filter((el) => el.kind === "level"), input), snapshot };
+    });
+  },
+
   /** Copies parts, runs, fittings (hosted taps included) and ceilings or soffits to other levels as one edit: typical floors. Links inside the set are rewired; links leaving it are reported as open ends. */
   copyToLevels,
   readCampusFootprints,
@@ -1192,6 +1282,47 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /** One clear rafter bay with plumb ends. Edges are pairs of plan points on the inner rafter faces. */
+  rafterInsulation(ctx: ScriptContext, spec: {
+    readonly id?: string;
+    readonly roof: string;
+    readonly facetIndex?: number;
+    readonly rafters: readonly [string, string];
+    readonly startEdge: readonly [PlanPoint, PlanPoint];
+    readonly endEdge: readonly [PlanPoint, PlanPoint];
+    readonly material: string;
+    readonly thickness: Measure;
+  }): string {
+    assertKnownOptions(spec, INSULATION_OPTIONS, "rafterInsulation");
+    const roof = spec.roof && asRoof(ctx.model.get(spec.roof));
+    if (!roof) throw new Error("Give a roof id for the insulation.");
+    if (!Array.isArray(spec.rafters) || spec.rafters.length !== 2 || spec.rafters.some(id => typeof id !== "string" || !id))
+      throw new Error("Give two rafter ids.");
+    const edge = (pair: readonly [PlanPoint, PlanPoint], label: string) => {
+      if (!Array.isArray(pair) || pair.length !== 2 || !pair[0]?.x || !pair[0]?.y || !pair[1]?.x || !pair[1]?.y)
+        throw new Error(`Give two plan points for the ${label} edge.`);
+      return pair.map(p => planMm(p, label + " edge"));
+    };
+    const outline = [...edge(spec.startEdge, "start"), ...edge(spec.endEdge, "end").reverse()];
+    if (!spec.material) throw new Error("Give an insulation material id.");
+    const elementId = spec.id ?? ctx.id("insulation");
+    ctx.edit({
+      type: "create_element", kind: RAFTER_INSULATION_KIND, elementId, levelId: roof.levelId,
+      placement: { kind: "area", outline },
+      values: {
+        "architecture.roof_id": spec.roof, "architecture.rafter_a": spec.rafters[0], "architecture.rafter_b": spec.rafters[1],
+        ...(spec.facetIndex !== undefined ? { "architecture.facet_index": spec.facetIndex } : {}),
+        [MATERIAL_ID_KEY]: spec.material, ...insulationThickness(ctx, spec.thickness),
+      },
+    });
+    return elementId;
+  },
+  /** Resize the field along the roof normal, keeping its underside in place. */
+  setRafterInsulationThickness(ctx: ScriptContext, elementId: string, thickness: Measure): void {
+    const kind: string = ctx.model.get(elementId).kind;
+    if (kind !== RAFTER_INSULATION_KIND) throw new Error(`${elementId} is not a rafter insulation field.`);
+    ctx.edit({ type: "set_element_values", elementIds: [elementId], values: insulationThickness(ctx, thickness) });
   },
   /** A stair (`architecture.stair`) rising to `topLevel` or the next level. For L/U stairs `to` sets the first flight's direction. Use `arrivalSlabId` to check the actual exit against a floor. Returns the stair id. */
   stair(
@@ -1888,6 +2019,103 @@ export const building = {
     };
     ctx.edit({ type: "create_space", spaces: [space] });
     return spaceId;
+  },
+  /** Review or stage a bounded redraw of explicitly selected drawn spaces. */
+  redrawSpaceRegion(ctx: ScriptContext, input: SpaceRegionRedraw): SpaceRegionReview {
+    const planned = onWorking(ctx, "building.redrawSpaceRegion", (model) => {
+      const step: RedrawSpacesInRegion = { type: "redraw_spaces_in_region", modelId: model.modelId, baseRevision: model.revision,
+        levelId: input.levelId, region: { min: planMm(input.region.min, "region min"), max: planMm(input.region.max, "region max") },
+        keepSpaceIds: [...input.keepSpaceIds],
+        spaces: input.spaces.map(({ spaceId, outline }) => ({ spaceId, outline: outline.map((point) => planMm(point, "space outline")) })),
+      };
+      return { step, result: executeCommand(model, step) };
+    });
+    if (!planned.result.ok) return { state: "refused", reason: planned.result.error.message, elementIds: planned.result.error.elementIds ?? [] };
+    if (input.stage) ctx.edit(planned.step);
+    return { state: input.stage ? "staged" : "reviewed", baseRevision: planned.step.baseRevision,
+      changedIds: planned.result.changedIds, keptIds: planned.step.keepSpaceIds };
+  },
+  /** Generate native translated options using the redraw guard on every candidate. */
+  layoutSpaceRegion(ctx: ScriptContext, input: SpaceRegionLayout): SpaceRegionLayoutReport {
+    const policy = "rectangular-anchors-v1";
+    const planned = onWorking(ctx, "building.layoutSpaceRegion", (model): { report: SpaceRegionLayoutReport; step?: RedrawSpacesInRegion } => {
+      const refusal = (reason: string, elementIds: readonly string[] = []) => ({ report: { state: "refused", reason, elementIds } } as const);
+      const region = { min: planMm(input.region.min, "region min"), max: planMm(input.region.max, "region max") };
+      if (![region.min.x, region.min.y, region.max.x, region.max.y].every(Number.isFinite) ||
+        !(region.min.x < region.max.x && region.min.y < region.max.y)) return refusal("Draw a finite region with positive width and height.");
+      const keptIds = [...input.keepSpaceIds].sort();
+      if (keptIds.length > 16 || new Set(keptIds).size !== keptIds.length || keptIds.includes(input.moveSpaceId)) {
+        return refusal("Choose one space to move and up to 16 different spaces to keep.");
+      }
+      const drawnOutline = (id: string) => {
+        const space = model.elements[id];
+        return space?.kind === "space" && space.origin.kind === "drawn" && space.levelId === input.levelId &&
+          space.bounds.kind === "outline" && space.bounds.outline.length >= 3 && space.bounds.outline.length <= 128 &&
+          space.bounds.outline.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y)) ? space.bounds.outline : undefined;
+      };
+      const outline = drawnOutline(input.moveSpaceId);
+      if (!outline) return refusal("Read one explicitly drawn space on the reviewed level before laying it out.", [input.moveSpaceId]);
+      const held = keptIds.map((id) => ({ id, outline: drawnOutline(id) }));
+      const missing = held.filter((space) => !space.outline).map((space) => space.id);
+      if (missing.length) return refusal("Read each kept space as an explicitly drawn space on the reviewed level.", missing);
+      const baseRevision = model.revision;
+      const modelId = model.modelId;
+      // Settings edits can leave the touched element list empty. Only the original input can issue a saved basis.
+      const savedSlice = onUneditedInput(ctx, "building.layoutSpaceRegion", (saved, slice) => saved === model ? slice : undefined);
+      const level = ctx.model.find(input.levelId);
+      const scope = { policy, levelId: input.levelId, elevation: level?.kind === "level" ? level.elevationMm : null,
+        region, moveSpaceId: input.moveSpaceId, keptIds };
+      const editBasis = savedSlice?.modelId === modelId && savedSlice.revision === baseRevision &&
+        scope.elevation !== null && Number.isFinite(scope.elevation) ? spaceRegionEditBasis(modelId, baseRevision, scope, outline,
+          held.flatMap(({ id, outline }) => outline ? [{ id, outline }] : [])) : undefined;
+      if (input.carry !== undefined && !editBasis) return refusal("Carry edits only from the saved model, without editing in the same script.");
+      const carry = input.carry !== undefined && editBasis ? reviewSpaceRegionEditCarry(input.carry, editBasis) : undefined;
+      if (carry?.state === "conflict") return refusal(carry.reason, carry.ids.length ? carry.ids : [input.moveSpaceId]);
+      const inputDigest = "sha256:" + sha256HexOf(canonicalJson({ policy, modelId, baseRevision, levelId: input.levelId, region,
+        moveSpaceId: input.moveSpaceId, outline, held, ...(carry ? { carry } : {}) }));
+      if (input.stage && input.stage.inputDigest !== inputDigest) return refusal("The model, saved revision or layout inputs changed. Review the options again.");
+      const minX = Math.min(...outline.map((p) => p.x));
+      const minY = Math.min(...outline.map((p) => p.y));
+      const maxX = Math.max(...outline.map((p) => p.x));
+      const maxY = Math.max(...outline.map((p) => p.y));
+      const width = maxX - minX;
+      const depth = maxY - minY;
+      if (minX < region.min.x || minY < region.min.y || maxX > region.max.x || maxY > region.max.y) {
+        return refusal("The selected space must already be inside the reviewed region.", [input.moveSpaceId]);
+      }
+      // Up to nine explicit sample anchors, not an exhaustive layout search.
+      const anchors = (lo: number, hi: number, size: number) => [lo, lo + (hi - lo - size) / 2, hi - size];
+      const options: SpaceRegionLayoutOption[] = [];
+      const rejected: { id: string; reason: string }[] = [];
+      const tried = new Set<string>();
+      const point = (x: number, y: number): PlanPoint => ({ x: measure("length", x, "mm"), y: measure("length", y, "mm") });
+      let selected: RedrawSpacesInRegion | undefined;
+      anchors(region.min.y, region.max.y, depth).forEach((y, row) => {
+        anchors(region.min.x, region.max.x, width).forEach((x, col) => {
+          const key = canonicalJson([x, y]);
+          if (tried.has(key)) return;
+          tried.add(key);
+          const id = `x${col + 1}-y${row + 1}`;
+          const step: RedrawSpacesInRegion = { type: "redraw_spaces_in_region", modelId, baseRevision, levelId: input.levelId,
+            region, keepSpaceIds: keptIds, spaces: [{ spaceId: input.moveSpaceId,
+              outline: outline.map((p) => ({ x: x + (p.x - minX), y: y + (p.y - minY) })) }] };
+          const result = executeCommand(model, step);
+          if (!result.ok) {
+            rejected.push({ id, reason: result.error.message });
+            return;
+          }
+          options.push({ id, min: point(x, y), max: point(x + width, y + depth) });
+          if (input.stage?.id === id) selected = step;
+        });
+      });
+      if (input.stage && !selected) return refusal("That option is not eligible. Choose an accepted ID and its current layout digest.", [input.moveSpaceId]);
+      return { ...(selected ? { step: selected } : {}), report: { state: selected ? "staged" : "reviewed", policy, modelId, baseRevision,
+        inputDigest, moveSpaceId: input.moveSpaceId, keptIds, options, rejected, ...(input.stage ? { selectedId: input.stage.id } : {}),
+        ...(editBasis ? { editBasis } : {}), ...(carry ? { carried: { adoptedSpaceIds: carry.adoptedSpaceIds,
+          fromRevision: carry.fromRevision, toRevision: carry.toRevision } } : {}) } };
+    });
+    if (planned.step) ctx.edit(planned.step);
+    return planned.report;
   },
   /** Edits an existing space's number, name, level, outline, pinned use (`null` clears), occupants (`null` reverts to use default), heights, or note. */
   editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void {

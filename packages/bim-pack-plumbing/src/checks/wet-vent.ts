@@ -1,6 +1,7 @@
 import { isVerticalLeg, loadPointTotals, sub3, nominalInOf, runLabel, runNeighbours, serviceOf, type BimElement, type Command, type ElementId, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { lookupTable, type LookupTable } from "@permitzip/bim-kernel/policy";
 import { projectPlumbingSettings } from "../routing/pipe/plumbing-catalog";
+import { throughInlineDrainPart } from "./venting";
 import { resolvePlumbingCodeRulesFromEntry } from "../routing/pipe/plumbing-settings";
 
 /**
@@ -83,7 +84,8 @@ export function wetVentStretch(elements: Elements, segmentId: string): WetVentSt
       if (upright(el)) continue;
       segments.push(el.id);
     }
-    for (const n of runNeighbours(elements, id)) {
+    // A cleanout or backwater valve on the branch is part of the pipe: its far side is next.
+    for (const n of runNeighbours(elements, id).flatMap((nb) => (nb.includes("#") ? throughInlineDrainPart(elements, nb) : [nb]))) {
       if (n.includes("#") || seen.has(n)) continue;
       seen.add(n);
       const next = elements[n];

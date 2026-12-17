@@ -86,6 +86,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`delete_zones`](#delete_zones) | kernel |
 | [`demolish_elements`](#demolish_elements) | kernel |
 | [`detach_part_from_load_point`](#detach_part_from_load_point) | kernel |
+| [`discard_branch_changes`](#discard_branch_changes) | kernel |
 | [`disconnect_run`](#disconnect_run) | kernel |
 | [`drag_run`](#drag_run) | kernel |
 | [`duplicate_view`](#duplicate_view) | kernel |
@@ -140,6 +141,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`record_finding_disposition`](#record_finding_disposition) | kernel |
 | [`record_issued_artifact`](#record_issued_artifact) | kernel |
 | [`record_reference_measurement`](#record_reference_measurement) | kernel |
+| [`redraw_spaces_in_region`](#redraw_spaces_in_region) | kernel |
 | [`remove_link_members`](#remove_link_members) | kernel |
 | [`remove_viewport`](#remove_viewport) | kernel |
 | [`rename_view`](#rename_view) | kernel |
@@ -193,6 +195,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_print_black_only`](#set_print_black_only) | kernel |
 | [`set_project_origin`](#set_project_origin) | kernel |
 | [`set_project_parameters`](#set_project_parameters) | kernel |
+| [`set_project_publication`](#set_project_publication) | kernel |
 | [`set_question_status`](#set_question_status) | kernel |
 | [`set_record_notes`](#set_record_notes) | kernel |
 | [`set_requirement_state`](#set_requirement_state) | kernel |
@@ -496,9 +499,10 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## copy_to_levels
 
 - ids: string[]
-- targets: { levelId: string; token?: string; idMap?: object }[]
+- targets: { levelId: string; token?: string; idMap?: object; linkTo?: object }[]
 - fromToken?: string
 - marks?: "clear"|"renumber"
+- rejoin?: "coincident"
 
 ## create_3d_view
 
@@ -844,6 +848,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## detach_part_from_load_point
 
 - loadPointId: string
+
+## discard_branch_changes
+
+- ids: string[]
+- reason?: string
 
 ## disconnect_run
 
@@ -1342,6 +1351,15 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - pageSize: { x: number; y: number }
 - points: { x: number; y: number }[]
 
+## redraw_spaces_in_region
+
+- modelId: string
+- baseRevision: number
+- levelId: string
+- region: { min: { x: number; y: number }; max: { x: number; y: number } }
+- keepSpaceIds: string[]
+- spaces: { spaceId: string; outline: { x: number; y: number }[] }[]
+
 ## remove_link_members
 
 - linkId: string
@@ -1679,6 +1697,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - values: object
 - define?: { key: string; label: string; valueType: "text"|"date"|"choice"; choices?: string[] }[]
+
+## set_project_publication
+
+- claims: { field: "client_address"|"site_location"|"official_contact"|"contract_id"|"drawing_project_code"; source: { documentId: string; revision: string; digest: string; locator: {…} | {…} }; state: "confirmed"; value: string; use: "registry-only"|"draft-paper"; reviewRef: string } | { field: "client_address"|"site_location"|"official_contact"|"contract_id"|"drawing_project_code"; source: { documentId: string; revision: string; digest: string; locator: {…} | {…} }; state: "unconfirmed"; aliasOf?: "client_address"|"site_location"|"official_contact"|"contract_id"|"drawing_project_code" } | { field: "client_address"|"site_location"|"official_contact"|"contract_id"|"drawing_project_code"; source: { documentId: string; revision: string; digest: string; locator: {…} | {…} }; state: "masked" }[]
+- draft?: { number: string; name: string }
+- expectedRevision: number
+- reviewDigest: string
 
 ## set_question_status
 

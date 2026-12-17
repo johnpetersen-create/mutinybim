@@ -1,6 +1,8 @@
 import {
   allPlanes,
   isSolidProgramModel,
+
+  sizeNameCollision,
   partDefinition,
   partGroupName,
   resolveDim,
@@ -12,12 +14,14 @@ import {
   type PartConnector,
   type PartFeature,
   type PartModel,
+
   type PartTypeDefinition,
   type PlaneAxis,
   type ReferencePlane,
   type Sketch,
   type SketchConstraint,
 } from '@permitzip/bim-kernel'
+import { sketchControls, writeSketchControls } from './program-model'
 import { newElementId } from '../placement'
 
 /**
@@ -73,20 +77,39 @@ export function blankDraft(groupName = 'New part', category: PartCategory = 'mec
   return { groupName, definition, typeName: 'Standard' }
 }
 
-/**
- * The editor draws and edits part-editor models (schema 1). A script's part
- * (solid program 2: sweeps, lofts, patterns) is changed by running its
- * script again; PartsPanel says so instead of opening it here.
- */
-export function editorModel(def: PartTypeDefinition): PartModel | undefined {
-  const m = def.model
-  if (m && isSolidProgramModel(m)) throw new Error(`${partGroupName(def)} is made by a script; change it by running its script again`)
-  return m
+// A script owns its type IDs. Only edit an independent project copy, never a
+// script output in place. Keep the actual schema 2 program for preview and
+// persistence, including profile IDs, holes, materials and detail settings.
+const PROGRAM_COPY = 'part-editor-solid-copy'
+function ownsProgram(def: PartTypeDefinition) {
+  return def.source.kind === 'builtin' && [PROGRAM_COPY,'part-editor'].includes(def.source.libraryVersion)
 }
 
-/** Whether the part editor can open a definition (a script's solid can't be edited here yet). */
+export function canSketchScript(def: PartTypeDefinition): boolean {
+  const m = def.model
+  return !!m && isSolidProgramModel(m) && !ownsProgram(def) && Array.isArray(m.profiles) &&
+    Array.isArray(m.symbols) && !!m.features.length && !sizeNameCollision(m.types)
+}
+
+export function scriptSketchCopy(def: PartTypeDefinition): PartTypeDefinition {
+  if (!canSketchScript(def) || !def.model || !isSolidProgramModel(def.model)) throw new Error('This part needs its original script to edit its shape.')
+  const types = def.model.types.length ? def.model.types : [{ name: def.typeName, values: { ...def.typeValues } }]
+  return {
+    ...def, familyName: partGroupName(def).slice(0, 147) + ' · Copy',
+    source: { kind: 'builtin', libraryVersion: PROGRAM_COPY },
+    model: { ...def.model, id: newElementId('part'), types },
+  }
+}
+
+export function editorModel(def: PartTypeDefinition): PartModel | undefined {
+  const m = def.model
+  if (!m || !isSolidProgramModel(m)) return m
+  if (!ownsProgram(def)) throw new Error(`${partGroupName(def)} is made by a script. Open an independent copy from the library.`)
+  return sketchControls(m)
+}
+
 export function editableInPartEditor(def: PartTypeDefinition): boolean {
-  return def.model !== undefined && !isSolidProgramModel(def.model)
+  return def.model !== undefined && (!isSolidProgramModel(def.model) || ownsProgram(def))
 }
 
 export function draftFromDefinition(def: PartTypeDefinition): Draft {
@@ -115,7 +138,8 @@ function model(d: Draft): PartModel {
 }
 
 function withModel(d: Draft, next: PartModel): Draft {
-  return { ...d, definition: { ...d.definition, model: next } }
+  const before = d.definition.model
+  return { ...d, definition: { ...d.definition, model: before && isSolidProgramModel(before) ? writeSketchControls(before, next) : next } }
 }
 
 /** A fresh id with a readable prefix that isn't used yet. */
@@ -141,7 +165,7 @@ export function updateReferencePlane(d: Draft, id: string, patch: Partial<Omit<R
 
 export function addSketch(d: Draft, plane: string, name: string): { draft: Draft; id: string } {
   const m = model(d)
-  const id = freshId('sketch', modelIds(m))
+  const id = freshId('sketch', [...modelIds(m), ...(d.definition.model?.sketches ?? []).map(s => s.id)])
   return { draft: withModel(d, { ...m, sketches: [...m.sketches, { id, name, plane, points: [], entities: [], constraints: [] }] }), id }
 }
 
@@ -277,14 +301,14 @@ export function addAxisLine(d: Draft, sketchId: string, a: { u: number; v: numbe
 
 export function addExtrude(d: Draft, sketch: string, operation: PartFeature['operation'], start: Dim, end: Dim): { draft: Draft; id: string } {
   const m = model(d)
-  const id = freshId('extrude', modelIds(m))
+  const id = freshId('extrude', [...modelIds(m), ...(d.definition.model?.features ?? []).map(f => f.id)])
   const name = `${operation === 'cut' ? 'Void' : 'Extrusion'} ${m.features.length + 1}`
   return { draft: withModel(d, { ...m, features: [...m.features, { kind: 'extrude', id, name, operation, sketch, start, end }] }), id }
 }
 
 export function addRevolve(d: Draft, sketch: string, axis: string, operation: PartFeature['operation']): { draft: Draft; id: string } {
   const m = model(d)
-  const id = freshId('revolve', modelIds(m))
+  const id = freshId('revolve', [...modelIds(m), ...(d.definition.model?.features ?? []).map(f => f.id)])
   const name = `${operation === 'cut' ? 'Void revolve' : 'Revolve'} ${m.features.length + 1}`
   return { draft: withModel(d, { ...m, features: [...m.features, { kind: 'revolve', id, name, operation, sketch, axis, startAngle: 0, endAngle: 360 }] }), id }
 }
@@ -313,7 +337,7 @@ export function addParameter(d: Draft, p: ParamDef, value: ParamValue | undefine
   const typeParams = [...def.typeParams, p]
   const typeValues = value !== undefined && !p.formula ? { ...def.typeValues, [p.name]: value } : def.typeValues
   const types = value !== undefined && !p.formula ? m.types.map((t) => ({ ...t, values: { ...t.values, [p.name]: value } })) : m.types
-  return { ...d, definition: { ...def, typeParams, typeValues, model: { ...m, types } } }
+  return withModel({ ...d, definition: { ...def, typeParams, typeValues } }, { ...m, types })
 }
 
 export function setTypeValue(d: Draft, typeName: string, name: string, value: ParamValue): Draft {
@@ -401,7 +425,7 @@ export function addStarterBox(d: Draft): { draft: Draft; sketchId: string; featu
   const lines = planeLines(next, 'z')
   const at = (id: string) => lines.find((l) => l.id === id)?.value ?? 0
   const m = model(next)
-  const sketchId = freshId('sketch', modelIds(m))
+  const sketchId = freshId('sketch', [...modelIds(m), ...(d.definition.model?.sketches ?? []).map(s => s.id)])
   const p = (k: string) => `${sketchId}_${k}`
   const sketch: Sketch = {
     id: sketchId,
@@ -601,6 +625,11 @@ export function paramKey(label: string): string | null {
 }
 
 // ---------------------------------------------------------------- dimension text
+
+/** Bare editable length in the chosen unit. Hide binary conversion noise without changing the stored value. */
+export function lengthInputText(value: number): string {
+  return String(Number(value.toPrecision(12)))
+}
 
 /** How a dimension reads in a field: inches for numbers, the parameter's name, or the formula. */
 export function dimText(d: Dim): string {

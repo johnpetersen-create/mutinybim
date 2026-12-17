@@ -26,15 +26,15 @@ function text(name: string, label: string): ParamDef {
 }
 
 function power(id: string, z: Dim, voltage: Dim, poles: number, load: Dim): PartConnector {
-  return { id, label: id === "power" ? "Power" : id === "primary" ? "Primary" : "Feeder", domain: "electrical", systemKind: "power", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
+  return { id, label: id === "power" ? "Power" : id === "primary" ? "Primary" : "Feeder", domain: "electrical", systemKind: "power", flowDirection: "in", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
 }
 
 function wallBoxPower(voltage: Dim, poles: number, load: Dim): PartConnector {
-  return { id: "power", label: "Power", domain: "electrical", systemKind: "power", position: [0, -20, 60], direction: [0, -1, 0], shape: "none", voltage, poles, flow: load };
+  return { id: "power", label: "Power", domain: "electrical", systemKind: "power", flowDirection: "in", position: [0, -20, 60], direction: [0, -1, 0], shape: "none", voltage, poles, flow: load };
 }
 
 function floorBoxPower(voltage: Dim, poles: number, load: Dim): PartConnector {
-  return { id: "power", label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, -80], direction: [0, 0, -1], shape: "none", voltage, poles, flow: load };
+  return { id: "power", label: "Power", domain: "electrical", systemKind: "power", flowDirection: "in", position: [0, 0, -80], direction: [0, 0, -1], shape: "none", voltage, poles, flow: load };
 }
 
 /** NEMA enclosure types offered for distribution equipment (V3: exterior panels go NEMA 3R). */
@@ -386,7 +386,7 @@ function makeupAirUnitV1(version: string): LibraryEntry {
       typeValues: { length: 2000, width: 1200, height: 1100, supply_cfm: 3000, voltage: 480, load_va: 10000, mca: 16, mocp: 20 },
       instanceParams: [text("serves", "Serves")],
       connectors: [
-        { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", position: [-600, 0, 0], direction: [0, 0, -1], shape: "rect", width: 24 * IN, height: 12 * IN, endType: "mechanical.flanged", flow: p("supply_cfm") },
+        { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", flowDirection: "out", position: [-600, 0, 0], direction: [0, 0, -1], shape: "rect", width: 24 * IN, height: 12 * IN, endType: "mechanical.flanged", flow: p("supply_cfm") },
         power("power", p("height"), p("voltage"), 3, p("load_va")),
       ],
       geometry: [{ kind: "box", center: [0, 0, half("height")], size: [p("length"), p("width"), p("height")] }],

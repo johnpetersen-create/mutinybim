@@ -43,7 +43,7 @@ import { MECHANICAL_SCHEDULE_TEMPLATES } from "./schedules/templates";
 import { MECHANICAL_KEYNOTE_TABLES } from "./keynotes";
 import { ROUTE_CONSTRAINT_POINT } from "@permitzip/bim-kernel/rated-routes";
 import { MECHANICAL_AIR_LOAD_SECTION } from "./facets/air";
-import { MECHANICAL_SERVICE_LINE_CODES, MECHANICAL_SERVICE_ROWS } from "./services/rows";
+import { COMBUSTION_SERVICES, MECHANICAL_SERVICE_LINE_CODES, MECHANICAL_SERVICE_ROWS } from "./services/rows";
 import { DUCT_FITTING_FAMILY_ROWS } from "./routing/duct-families";
 import { MECHANICAL_END_TYPES } from "./connections/end-types";
 import { MECHANICAL_KINDS, TERMINAL_AIRFLOW_COMMAND } from "./kinds";
@@ -177,7 +177,7 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(CONNECTOR_FACE_POINT, MECHANICAL_CONNECTOR_FACE_ROWS),
   contribute(ROUTE_CONSTRAINT_POINT, MECHANICAL_ROUTE_RULES),
   contribute(DESIGN_LIMIT_DEFAULT_POINT, MECHANICAL_DESIGN_LIMIT_DEFAULTS),
-  contribute(SERVICE_POINT, MECHANICAL_SERVICE_ROWS),
+  contribute(SERVICE_POINT, [...MECHANICAL_SERVICE_ROWS, ...COMBUSTION_SERVICES]),
   contribute(SERVICE_LINE_CODE_POINT, MECHANICAL_SERVICE_LINE_CODES),
   contribute(LOAD_SECTION_POINT, [MECHANICAL_AIR_LOAD_SECTION]),
   contribute(CONNECTOR_END_TYPE_POINT, MECHANICAL_END_TYPES),

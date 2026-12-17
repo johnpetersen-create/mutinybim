@@ -19,7 +19,19 @@ export const CROSS_BUS_SHEET = "sheet-e205";
 
 const num = (name: string, label: string, unit: ParamDef["unit"], defaultValue?: number): ParamDef => ({ name, label, kind: "number", unit, min: 0, ...(defaultValue !== undefined ? { default: defaultValue } : {}) });
 const text = (name: string, label: string): ParamDef => ({ name, label, kind: "text" });
-const power = (id: string, poles: number, voltage: PartConnector["voltage"], flow?: PartConnector["flow"]): PartConnector => ({ id, label: id, domain: "electrical", systemKind: "power", position: [0, 0, 300], direction: [0, 0, 1], shape: "none", voltage, poles, ...(flow !== undefined ? { flow } : {}) });
+// Synthetic entry points on the actual enclosure faces. A tie can carry
+// current either way, so none of the three ties is a dedicated feeder.
+const power = (id: string, poles: number, voltage: PartConnector["voltage"], flow?: PartConnector["flow"]): PartConnector => {
+  const side = id === "bus_left" ? -1 : id === "bus_right" ? 1 : 0;
+  const bus = id.startsWith("bus_");
+  return {
+    id, label: id, domain: "electrical", systemKind: "power", shape: "none",
+    position: side ? [side * 450, 0, 1143] : bus ? [-450, 0, 1524] : [0, 0, id === "power" ? 400 : 2286],
+    direction: bus ? [side || -1, 0, 0] : [0, 0, 1],
+    flowDirection: bus ? "bidirectional" : "in",
+    voltage, poles, ...(flow !== undefined ? { flow } : {}),
+  };
+};
 const box = (w: number, d: number, h: number): Pick<PartTypeDefinition, "geometry" | "symbol"> => ({ geometry: [{ kind: "box", center: [0, 0, h / 2], size: [w, d, h] }], symbol: [{ kind: "rect", center: [0, 0], size: [w, d] }] });
 const source = { kind: "builtin", libraryVersion: "showcase" } as const;
 

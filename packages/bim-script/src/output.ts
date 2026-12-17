@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_EDIT_BATCH_STEPS, SHEET_SETS_NOT_BUILT, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { MAX_EDIT_BATCH_STEPS, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 
 /**
@@ -434,20 +434,38 @@ export function undoOfBatch(batch: { readonly commands: readonly { readonly type
   return typeof revision === "number" ? { type: "undo", revision } : null;
 }
 
+/** The kernel's bare `discard_branch_changes` a script's one-step discard batch lands as, or null for any other batch (#1335). */
+export function discardOfBatch(batch: { readonly commands: readonly { readonly type: string }[] }): { readonly type: "discard_branch_changes"; readonly ids: readonly string[]; readonly reason?: string } | null {
+  const [only] = batch.commands;
+  if (batch.commands.length !== 1 || only?.type !== "discard_branch_changes") return null;
+  const { ids, reason } = only as { readonly ids?: unknown; readonly reason?: unknown };
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) return null;
+  return { type: "discard_branch_changes", ids: ids as string[], ...(typeof reason === "string" ? { reason } : {}) };
+}
+
+/** The bare command a script's one-step undo or discard batch lands as (the kernel batches neither), or null. */
+export function bareOfBatch(batch: { readonly commands: readonly { readonly type: string }[] }): Command | null {
+  return (undoOfBatch(batch) ?? discardOfBatch(batch)) as Command | null;
+}
+
+/** What the host read for a batch that lands bare: the history an undo is decided on, Main's base a discard is decided on. */
+export interface LandingReads {
+  readonly undo?: { readonly actorId: string; readonly history: readonly Changeset[] } | { readonly refused: string };
+  readonly branchBase?: BranchBase;
+}
+
 /**
  * The command a script batch is decided and landed as, and its context: a
- * one-step undo batch is the kernel's bare `undo` (the kernel never batches
- * an undo), decided on the history and actor the run's `reads.undo` read;
- * every other batch as it is, in `base`. The server decides it again on its own history.
+ * one-step undo or discard batch is the kernel's bare command (the kernel
+ * never batches either), decided on what the host read for it (`reads`);
+ * every other batch as it is, in `base`. The server decides it again on its own reads.
  */
-export function landingOf<C extends CommandContext>(
-  batch: EditBatch,
-  base: C,
-  undo?: { readonly actorId: string; readonly history: readonly Changeset[] } | { readonly refused: string },
-): { readonly command: Command; readonly context: CommandContext } {
-  const bare = undoOfBatch(batch);
-  if (!bare) return { command: batch, context: base };
-  return { command: bare, context: undo && "history" in undo ? { ...base, history: undo.history, actorId: undo.actorId } : base };
+export function landingOf<C extends CommandContext>(batch: EditBatch, base: C, reads: LandingReads = {}): { readonly command: Command; readonly context: CommandContext } {
+  const undo = undoOfBatch(batch);
+  if (undo) return { command: undo, context: reads.undo && "history" in reads.undo ? { ...base, history: reads.undo.history, actorId: reads.undo.actorId } : base };
+  const discard = discardOfBatch(batch);
+  if (discard) return { command: discard as Command, context: reads.branchBase ? { ...base, branchBase: reads.branchBase } : base };
+  return { command: batch, context: base };
 }
 
 /** Steps as `batch_edits` of at most 500 (the kernel's limit), labelled "label (part i of n)" when there are several. */

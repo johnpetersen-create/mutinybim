@@ -312,7 +312,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
 }
 
 /** A row's solid shape as pieces: a run lofted end to end, a prism as one box piece, or an indexed world triangle mesh. */
-function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid | null {
+export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid | null {
   if (shape.form === "prism") return { owner, category: shape.category, role: shape.role, pieces: [prism(shape.outline, shape.z0, shape.z1)] };
   if (shape.form === "prisms") return { owner, category: shape.category, role: shape.role, pieces: shape.blocks.map((b) => prism(b.outline, b.z0, b.z1, b.tilt0, b.tilt1)) };
   if (shape.form === "mesh") {

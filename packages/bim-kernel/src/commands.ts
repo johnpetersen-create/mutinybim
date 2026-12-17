@@ -513,6 +513,8 @@ function executeEditBatch(model: ModelState, command: EditBatchCommand, context:
   const steps = command.commands;
   const undoAt = steps.findIndex((step) => step.type === "undo");
   if (undoAt >= 0) return { ok: false, error: { code: "invalid_value", message: `Step ${undoAt + 1} of ${steps.length} is an undo; undo the batch's revision on its own instead`, elementIds: [] } };
+  const discardAt = steps.findIndex((step) => step.type === "discard_branch_changes");
+  if (discardAt >= 0) return { ok: false, error: { code: "invalid_value", message: `Step ${discardAt + 1} of ${steps.length} discards branch changes; send that on its own instead`, elementIds: [] } };
   // Each step is decided as the same person at the same time (questions record who replied).
   const who: CommandContext = { actorId: context.actorId, actor: context.actor, at: context.at };
   // Inner steps skip per-step strict provenance so a batch may supersede a determination in any order;
@@ -577,6 +579,7 @@ function executeCommandInternal(
   if (
     command.type === "batch_edits" ||
     command.type === "undo" ||
+    command.type === "discard_branch_changes" ||
     command.type === "merge_branch_part" ||
     command.type === "import_elements" ||
     command.type === "record_determination" ||

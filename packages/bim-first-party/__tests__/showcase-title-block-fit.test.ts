@@ -6,6 +6,7 @@
  * prints as it did unless its value overflowed its slot at its own size, which is the only case the fit changes.
  */
 import { buildSheetSceneFor, frameForViewport, sheetProof, sheetViewports, titleBlockTextWidthMm, type Primitive } from "@permitzip/bim-kernel";
+import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 
 const PROJECT = "MutinyBIM Showcase";
@@ -51,6 +52,38 @@ describe("Showcase title blocks fit their slots", () => {
     if (!column) throw new Error("missing S-301 column schedule");
     const frame = frameForViewport(model, column.viewport, column.view);
     expect(frame.center.y + frame.size.y / 2).toBeLessThan(note.points[0]!.y);
+  });
+
+  it("keeps the complete P-101 fixture schedule above the Hunter curve", () => {
+    const sheet = model.elements["sheet-p101"];
+    const chart = model.elements["fig-hunter-curve"];
+    if (sheet?.kind !== "sheet" || chart?.kind !== "drawing_item") throw new Error("missing P-101 or its Hunter curve");
+    const fixtures = sheetViewports(model, sheet).find(({ viewport }) => viewport.id === "vp-sched-plumb");
+    if (!fixtures) throw new Error("missing P-101 fixture schedule");
+    const frame = frameForViewport(model, fixtures.viewport, fixtures.view);
+    expect(frame.center.y + frame.size.y / 2).toBeLessThan(chart.points[0]!.y);
+  });
+
+  it("counts every system once on G-026 and retains an itemized directory in the browser", () => {
+    const sheet = model.elements["sheet-g026"];
+    expect(sheet?.kind === "sheet" && sheet.viewIds).toContain("sched-mep-systems-summary");
+    const systems = Object.values(model.elements).flatMap(e => e.kind === "mep_system" ? [e] : []);
+    const ids = systems.map(e => e.id).sort();
+    const schedule = (viewId: string) => {
+      const view = model.elements[viewId];
+      if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("missing " + viewId);
+      return openScheduleWithFallback(model, view.props.scheduleV2, { viewId, revision: model.revision }).rows();
+    };
+    const summary = schedule("sched-mep-systems-summary");
+    const directory = schedule("sched-mep-systems-directory");
+    expect(summary.rowElementIds?.flat().sort()).toEqual(ids);
+    expect(summary.totals?.get("count")?.value).toBe(ids.length);
+    expect(summary.rowCount).toBe(new Set(systems.map(s => s.domain + "/" + s.systemKind)).size);
+    expect(directory.rowCount).toBe(ids.length);
+    expect([...directory.elementIds].sort()).toEqual(ids);
+    const names = directory.values.get("name");
+    if (names?.type !== "text") throw new Error("missing system names in directory");
+    expect([...names.values].sort()).toEqual(systems.map(s => s.name).sort());
   });
 
   it("only values that overflowed their slot at their own size changed, and every one now fits", () => {

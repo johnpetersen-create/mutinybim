@@ -4,6 +4,8 @@
  * and reads what the agent reported back. Pure: no process is started here.
  */
 
+import { readFeedbackTokenCounts, type FeedbackTokenCounts } from "./feedback-tokens";
+
 /** What one run hands to the agent. Every key is a `{placeholder}` and a `MUTINYBENCH_<KEY>` variable. */
 export interface AgentVars {
   /** The request, word for word as the person typed it. */
@@ -98,6 +100,7 @@ export const DEFAULT_PROMPT_TEMPLATE =
 
 export interface AgentUsage {
   readonly input_tokens?: number;
+  readonly token_breakdown?: FeedbackTokenCounts;
   readonly output_tokens?: number;
   readonly cost_usd?: number;
   readonly model?: string;
@@ -118,7 +121,9 @@ function usageOf(raw: unknown): AgentUsage | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   const nested = (r.usage && typeof r.usage === "object" ? r.usage : {}) as Record<string, unknown>;
+  const tokenBreakdown = readFeedbackTokenCounts(r.token_breakdown ?? nested.token_breakdown);
   const usage: AgentUsage = {
+    ...(tokenBreakdown ? { token_breakdown: tokenBreakdown } : {}),
     ...(num(r.input_tokens ?? nested.input_tokens) !== undefined ? { input_tokens: num(r.input_tokens ?? nested.input_tokens) } : {}),
     ...(num(r.output_tokens ?? nested.output_tokens) !== undefined ? { output_tokens: num(r.output_tokens ?? nested.output_tokens) } : {}),
     ...(num(r.cost_usd ?? r.total_cost_usd) !== undefined ? { cost_usd: num(r.cost_usd ?? r.total_cost_usd) } : {}),

@@ -67,6 +67,20 @@ describe('views and sheets browser', () => {
     expect(screen.getByRole('button', { name: /Floor plans/ })).toHaveAttribute('aria-expanded', 'false')
   })
 
+  test('pages in browser order and stops at the edge of a drawing set', () => {
+    const model = run(modelWithViewAndSheet(), { type: 'create_sheet', sheetId: 's-m102', number: 'M1.02', name: 'Second floor HVAC' })
+    const onOpen = jest.fn()
+    render(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={model} canEdit blockedReason="" open={{ kind: 'sheet', id: 's-m101' }} onOpen={onOpen} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    const pager = within(screen.getByRole('group', { name: 'Browse drawing set' }))
+    expect(pager.getByRole('button', { name: 'Previous sheet' })).toBeDisabled()
+    fireEvent.click(pager.getByRole('button', { name: 'Next sheet' }))
+    expect(onOpen).toHaveBeenCalledWith({ kind: 'sheet', id: 's-m102' })
+  })
+
   test('a large drawing set starts with folders, keeping only the active branch open', () => {
     let model = modelWithViewAndSheet()
     for (let i = 1; i <= 20; i++) {

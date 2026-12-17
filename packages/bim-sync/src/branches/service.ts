@@ -1,4 +1,5 @@
 import {
+  DISCARD_ON_MAIN,
   ForkHistoryError,
   HISTORY_MAIN_LINEAGE_ID,
   MERGE_INTO_MAIN_REFUSED,
@@ -10,6 +11,7 @@ import {
   mergeIntoPlanHasWrites,
   parseBranchModelId,
   summarizeChangeset,
+  type BranchBase,
   type BranchRef,
   type HistoryCommitSummary,
   type MergeResolution,
@@ -133,6 +135,22 @@ export class BranchService {
     }
   }
 
+  /**
+   * Main's records and connections at this branch's start, for `ids` (#1335):
+   * the "base version of an element on this branch" the history reads use
+   * (revisions at or below the base are Main's). Null on Main.
+   */
+  async branchBase(ids: readonly string[]): Promise<BranchBase | null> {
+    const branch = this.branch;
+    if (!branch) return null;
+    const history = this.opts.history;
+    if (!history.connectionsAt) throw new BranchRefusal("This model server can't read Main's connections at a branch's start yet.");
+    const unique = [...new Set(ids)];
+    const [elements, connections] = await Promise.all([history.elementsAt(branch.baseRevision, unique), history.connectionsAt(branch.baseRevision, unique)]);
+    const { parentBranchId } = await this.withParent(branch);
+    return { revision: branch.baseRevision, ...(parentBranchId ? { parentBranchId } : {}), elements, connections };
+  }
+
   /** Called once per change of this branch's state (the hub tells its connections). */
   onStateChange(listener: (ref: BranchRef) => void): () => void {
     this.stateListeners.add(listener);
@@ -244,6 +262,11 @@ export class BranchService {
         if (visible && visible(at) < at) throw new BranchRefusal(HISTORY_EDIT_PENDING);
         return { type: "state_at_result", requestId, revision: at, elements: await history.elementsAt(at, msg.ids) };
       }
+      case "branch_base": {
+        const base = await this.branchBase(msg.ids);
+        if (!base) throw new BranchRefusal(DISCARD_ON_MAIN);
+        return { type: "branch_base_result", requestId, base };
+      }
       case "undo_history":
         return answerUndoHistory(requestId, msg.revision, this.opts.history, this.branch, visibleRevision, msg.recent === true);
       case "changed_between": {
@@ -335,16 +358,22 @@ export class BranchService {
         const includeBranches = msg.includeBranches ?? true;
         const main = this.branch ? this.mainHistory() : this.opts.history;
         const mainHead = await main.headRevision();
-        const mainFrom = Math.max(0, mainHead - limit);
-        const rawMain = await main.changesBetween(mainFrom, mainHead);
+        // Cursors are exclusive revisions. New edits cannot shift the page boundary.
+        const lanes = msg.lanes && new Map(msg.lanes.map(lane => [lane.branchId, lane.before]));
+        const mainTo = Math.max(0, Math.min(mainHead, (msg.mainBefore ?? mainHead + 1) - 1));
+        const mainFrom = Math.max(0, mainTo - limit);
+        const rawMain = mainTo > mainFrom ? await main.changesBetween(mainFrom, mainTo) : [];
+        let hasOlder = mainFrom > 0 && rawMain.length === limit;
         const mainCommits = rawMain.slice(-limit).map((cs) => summarizeChangeset(cs, HISTORY_MAIN_LINEAGE_ID));
         const branchCommits: Record<string, readonly HistoryCommitSummary[]> = {};
         if (includeBranches) {
           const readBranchOwn = async (branch: BranchRef, history: HistoryReader): Promise<readonly HistoryCommitSummary[]> => {
-            const bHead = await history.headRevision();
-            if (bHead <= branch.baseRevision) return [];
-            const from = Math.max(branch.baseRevision, bHead - limit);
-            const rawB = await history.changesBetween(from, bHead);
+            const head = await history.headRevision();
+            const to = Math.min(head, (lanes?.get(branch.branchId) ?? head + 1) - 1);
+            if (to <= branch.baseRevision) return [];
+            const from = Math.max(branch.baseRevision, to - limit);
+            const rawB = await history.changesBetween(from, to);
+            if (from > branch.baseRevision && rawB.length === limit) hasOlder = true;
             return rawB
               .filter((cs) => Number(cs.revision) > branch.baseRevision)
               .slice(-limit)
@@ -355,6 +384,7 @@ export class BranchService {
               ? await this.readableBranches(registry, who.lineage)
               : await registry.list(this.baseModelId);
             for (const b of visible) {
+              if (lanes && !lanes.has(b.branchId)) continue;
               try {
                 if (this.branch && b.branchId === this.branch.branchId) {
                   branchCommits[b.branchId] = await readBranchOwn(b, this.opts.history);
@@ -366,7 +396,7 @@ export class BranchService {
                 branchCommits[b.branchId] = [];
               }
             }
-          } else if (this.branch) {
+          } else if (this.branch && (!lanes || lanes.has(this.branch.branchId))) {
             try {
               branchCommits[this.branch.branchId] = await readBranchOwn(this.branch, this.opts.history);
             } catch {
@@ -374,7 +404,7 @@ export class BranchService {
             }
           }
         }
-        return { type: "history_log_result", requestId, mainHead, mainCommits, branchCommits };
+        return { type: "history_log_result", requestId, mainHead, mainCommits, branchCommits, hasOlder };
       }
       case "coverage_check": {
         const head = this.opts.head;

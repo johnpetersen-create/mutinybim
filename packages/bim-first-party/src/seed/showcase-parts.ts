@@ -1,4 +1,7 @@
-import { BUILTIN_LIBRARY_VERSION, type ParamDef, type PartTypeDefinition, type SymbolPrimitive } from "@permitzip/bim-kernel";
+import { projectPiece } from "./showcase-fitout";
+import { basin, basinNotes, kitchenette, vanity } from "./showcase-casework";
+import { downlight, sconce, troffer } from "./showcase-lighting";
+import { builtinPartType, BUILTIN_LIBRARY_VERSION, type ParamDef, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import {
   SHOWCASE_CAFE_ISLAND_VISUAL,
   SHOWCASE_COFFEE_TABLE,
@@ -13,15 +16,15 @@ import {
 export { SHOWCASE_LOUNGE_SOFA, SHOWCASE_LOUNGE_ARMCHAIR, SHOWCASE_COFFEE_TABLE, SHOWCASE_OLIVE_TREE, SHOWCASE_HERO_FURNITURE_TYPES };
 
 /**
- * Cut-sheet-accurate commercial MEP equipment, fixtures, luminaires, and millwork
+ * Commercial MEP equipment, fixtures, luminaires, and millwork
  * authored for MutinyBIM's default showcase building (`createShowcaseDemoModel`).
  *
  * Orientation convention across every wall-facing fixture/casework part:
  * - Local `y = 0` is the rear mounting wall face; the fixture projects into `+Y`.
  * - `rotationDeg = 0` faces North (+Y); `90` faces West (-X); `180` faces South (-Y); `270` faces East (+X).
  *
- * All dimensions are derived from published commercial cut sheets (Carrier 50FC-A06,
- * Greenheck G-085, Titus TMS-3-8-24X24, A.O. Smith DRE-52, Kohler K-4350 Highcliff,
+ * References and project allowances are distinguished in the type records (Carrier 48FCDA06,
+ * Project exhaust, Titus TMS-3-8-24X24, A.O. Smith DRE-52, Kohler K-4350 Wellcomme,
  * Kohler K-2210 Caxton, Elkay LR2522 Lustertone, Lithonia 2GTL4 / LDN6 / WDGE2).
  */
 
@@ -55,35 +58,18 @@ const halfCircleLeft = (r: number, steps = 20): Array<[number, number]> =>
     return [Number((r * Math.cos(a)).toFixed(3)), Number((r * Math.sin(a)).toFixed(3))] as [number, number];
   });
 
-/** Helper: smooth rounded-rectangle 2D contour using 4 corner arcs + 4 straight tangents. */
-function roundedRect2d(cx: number, cy: number, w: number, h: number, r: number, pen: "thin" | "medium" = "thin"): SymbolPrimitive[] {
-  const hw = w / 2;
-  const hh = h / 2;
-  const cr = Math.min(r, hw, hh);
-  return [
-    { kind: "line", from: [cx - hw + cr, cy - hh], to: [cx + hw - cr, cy - hh], pen },
-    { kind: "line", from: [cx + hw, cy - hh + cr], to: [cx + hw, cy + hh - cr], pen },
-    { kind: "line", from: [cx + hw - cr, cy + hh], to: [cx - hw + cr, cy + hh], pen },
-    { kind: "line", from: [cx - hw, cy + hh - cr], to: [cx - hw, cy - hh + cr], pen },
-    { kind: "arc", center: [cx + hw - cr, cy - hh + cr], radius: cr, startDeg: 270, sweepDeg: 90, pen },
-    { kind: "arc", center: [cx + hw - cr, cy + hh - cr], radius: cr, startDeg: 0, sweepDeg: 90, pen },
-    { kind: "arc", center: [cx - hw + cr, cy + hh - cr], radius: cr, startDeg: 90, sweepDeg: 90, pen },
-    { kind: "arc", center: [cx - hw + cr, cy - hh + cr], radius: cr, startDeg: 180, sweepDeg: 90, pen },
-  ];
-}
-
 // =============================================================================
-// 1. Carrier 50FC-A06 — 5-Ton Packaged Rooftop Unit (RTU-1)
+// 1. Carrier 48FCDA06 — 5-Ton Packaged Rooftop Unit (RTU-1)
 //    Cut sheet: 74-3/8" L × 46-5/8" W × 33-3/8" H (1889 × 1184 × 848 mm)
-//    14" (356 mm) roof curb; bottom supply & return drops; 511 lb operating weight
+//    14" (356 mm) roof curb; bottom supply & return drops; 556 lb base weight
 // =============================================================================
 export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:rtu-carrier-50fc06@1",
   definition: {
     familyName: "Rooftop unit, packaged DX",
-    typeName: "Carrier 50FC-A06 (5 Ton, 2000 CFM, 480V/3Ø)",
+    typeName: "Carrier 48FCDA06 (5 Ton, 2000 CFM, 480V/3Ø)",
     category: "mechanical_equipment",
-    description: "5-ton single-package rooftop air conditioner on 14\" roof curb with economizer and CO2 DCV.",
+    description: "5-ton gas/electric with low gas heat and economizer. 460 V equipment on 480 V project service. Curb, transitions, airflow and circuit load are project allowances. Verify final accessories and clearances.",
     typeParams: [
       txt("manufacturer", "Manufacturer"),
       txt("model", "Model"),
@@ -97,7 +83,7 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
       num("voltage", "Voltage", "v"),
       num("mca", "MCA", "a"),
       num("mocp", "MOCP", "a"),
-      num("operating_weight", "Operating weight (lb)", "none"),
+      num("operating_weight", "Base weight (lb)", "none"),
       txt("curb_size", "Roof curb size"),
       len("service_clearance", "Service clearance"),
       txt("sequence_of_operation", "Sequence of operation"),
@@ -105,22 +91,22 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
     ],
     typeValues: {
       manufacturer: "Carrier",
-      model: "50FC-A06",
+      model: "48FCDA06",
       "material_id": "architecture.galvanized_steel",
       cooling_tons: 5,
-      heating_mbh: 72,
-      input_mbh: 72,
+      heating_mbh: 54,
+      input_mbh: 67,
       supply_cfm: 2000,
       outdoor_cfm: 400,
       hp: 2,
       voltage: 480,
-      mca: 16,
-      mocp: 25,
-      operating_weight: 511,
+      mca: 13,
+      mocp: 15,
+      operating_weight: 556,
       curb_size: "74 x 47 in",
       service_clearance: 36 * IN,
       sequence_of_operation: "Occupied 68F/74F w/ economizer, CO2 DCV & night setback",
-      cut_sheet: "[Carrier 50FC-A06](https://www.shareddocs.com/hvac/docs/1009/Public/0A/50FC-A06-03PD.pdf)",
+      cut_sheet: "[Carrier 48FCDA06](https://brandportal.carrier.com/asset/1b93ce80-5078-457f-a16f-11afbb1d7e9e/48-50FC-4-7-07PD.pdf)",
     },
     instanceParams: [txt("circuit", "Circuit"), txt("serves", "Serves"), txt("room", "Location")],
     connectors: [
@@ -172,6 +158,7 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
         label: "Power",
         domain: "electrical",
         systemKind: "power",
+        flowDirection: "in",
         role: "load",
         position: [945, -300, 500],
         direction: [1, 0, 0],
@@ -233,14 +220,14 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
 };
 
 // =============================================================================
-// 2. Greenheck Model G-085 — Spun Aluminum Centrifugal Roof Exhaust Fan (EF-1)
+// 2. Project roof exhaust — Spun Aluminum Centrifugal Roof Exhaust Fan (EF-1)
 //    Cut sheet: 18"×18" curb, 24" Ø spun hood, 300 CFM, 1/6 HP, 120V/1Ø, 42 lb
 // =============================================================================
 export const SHOWCASE_EXHAUST_FAN: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:ef-greenheck-g085@1",
   definition: {
     familyName: "Exhaust fan, centrifugal roof",
-    typeName: "Greenheck G-085-VG (300 CFM, 120V/1Ø)",
+    typeName: "Project roof exhaust (300 CFM, 120V/1Ø)",
     category: "mechanical_equipment",
     description: "Direct-drive spun-aluminum downblast centrifugal roof exhaust fan serving stacked restrooms.",
     typeParams: [
@@ -258,8 +245,8 @@ export const SHOWCASE_EXHAUST_FAN: { readonly id: string; readonly definition: P
       txt("sequence_of_operation", "Sequence of operation"),
     ],
     typeValues: {
-      manufacturer: "Greenheck",
-      model: "G-085-VG",
+      manufacturer: "Project allowance",
+      model: "Downblast roof exhaust",
       "material_id": "architecture.brushed_stainless",
       exhaust_cfm: 300,
       hp: 0.17,
@@ -292,6 +279,7 @@ export const SHOWCASE_EXHAUST_FAN: { readonly id: string; readonly definition: P
         label: "Power",
         domain: "electrical",
         systemKind: "power",
+        flowDirection: "in",
         role: "load",
         position: [228.5, 0, 200],
         direction: [1, 0, 0],
@@ -324,15 +312,17 @@ export const SHOWCASE_EXHAUST_FAN: { readonly id: string; readonly definition: P
 };
 
 // =============================================================================
-// 2B. Greenheck CSP-B150 — Indoor Inline Cabinet Exhaust Fan (IMC 306.5 compliant)
+// 2B. Project inline — Indoor Inline Cabinet Exhaust Fan (IMC 306.5 compliant)
 //     Mounted inside Mechanical Room 103 ceiling space with 36" service access;
-//     discharges vertically up through passive roof gravity hood GRS-8.
+//     discharges vertically up through passive roof gravity hood GV-1.
 // =============================================================================
 export const SHOWCASE_INLINE_FAN: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:ef-greenheck-csp-b150@1",
   definition: {
     familyName: "Exhaust fan, inline cabinet",
-    typeName: "Greenheck CSP-B150 (300 CFM, 120V/1Ø, Indoor)",
+    // The inlet and power labels share the left side of the M-202 symbol.
+    schematic: { mode: "auto", heightMm: 20 },
+    typeName: "Project inline (300 CFM, 120V/1Ø, Indoor)",
     category: "mechanical_equipment",
     description: "Acoustically lined indoor inline cabinet exhaust fan with 36\" bottom/front service clearance (IMC 306.3/306.5 compliant — keeps serviceable equipment off sloped roof).",
     typeParams: [
@@ -349,8 +339,8 @@ export const SHOWCASE_INLINE_FAN: { readonly id: string; readonly definition: Pa
       txt("sequence_of_operation", "Sequence of operation"),
     ],
     typeValues: {
-      manufacturer: "Greenheck",
-      model: "CSP-B150",
+      manufacturer: "Project allowance",
+      model: "Indoor cabinet with round transitions",
       "material_id": "architecture.galvanized_steel",
       exhaust_cfm: 300,
       hp: 0.17,
@@ -396,6 +386,7 @@ export const SHOWCASE_INLINE_FAN: { readonly id: string; readonly definition: Pa
         label: "Power",
         domain: "electrical",
         systemKind: "power",
+        flowDirection: "in",
         role: "load",
         position: [296, 0, 0],
         direction: [1, 0, 0],
@@ -436,14 +427,14 @@ export const SHOWCASE_INLINE_FAN: { readonly id: string; readonly definition: Pa
 };
 
 // =============================================================================
-// 2C. Greenheck GRS-8 — Passive Spun-Aluminum Roof Gravity Ventilator Hood (GV-1)
+// 2C. Project gravity hood — Passive Spun-Aluminum Roof Gravity Ventilator Hood (GV-1)
 //     Non-mechanical roof discharge hood (no motor/fall-protection trigger on 1:12 roof).
 // =============================================================================
 export const SHOWCASE_GRAVITY_HOOD: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:hood-greenheck-grs8@1",
   definition: {
     familyName: "Roof ventilator, gravity hood",
-    typeName: "Greenheck GRS-8 (Passive Relief / Exhaust Hood)",
+    typeName: "Project gravity hood (Passive Relief / Exhaust Hood)",
     category: "duct_accessory",
     description: "Passive spun-aluminum roof gravity ventilator hood with birdscreen and backdraft damper (no roof-mounted motor).",
     typeParams: [
@@ -453,8 +444,8 @@ export const SHOWCASE_GRAVITY_HOOD: { readonly id: string; readonly definition: 
       txt("curb_size", "Roof curb size"),
     ],
     typeValues: {
-      manufacturer: "Greenheck",
-      model: "GRS-8",
+      manufacturer: "Project allowance",
+      model: "Passive relief hood with round transition",
       "material_id": "architecture.brushed_stainless",
       curb_size: "16 x 16 in",
     },
@@ -567,9 +558,9 @@ export const SHOWCASE_WATER_HEATER: { readonly id: string; readonly definition: 
   id: "showcase:wh-aosmith-dre52@1",
   definition: {
     familyName: "Water heater, commercial electric",
-    typeName: "A.O. Smith DRE-52 (50 Gal, 18 kW, 480V/3Ø)",
+    typeName: "A.O. Smith DRE-52-18 (50 Gal, 18 kW, 480V/3Ø)",
     category: "plumbing_fixture",
-    description: "50-gallon commercial electric storage water heater with 1-1/4\" top CW/HW connections.",
+    description: "50-gallon commercial electric storage water heater with project manifold. Route the field cold drop to the low 1¼ in inlet. Return connection is field piping.",
     typeParams: [
       txt("manufacturer", "Manufacturer"),
       txt("model", "Model"),
@@ -583,14 +574,14 @@ export const SHOWCASE_WATER_HEATER: { readonly id: string; readonly definition: 
     ],
     typeValues: {
       manufacturer: "A.O. Smith",
-      model: "DRE-52",
+      model: "DRE-52-18",
       "material_id": "plumbing_gas.equipment_enamel_blue",
       heater_kind: "tank",
       capacity_gal: 50,
       input_kw: 18,
       voltage: 480,
       connection_size: 1.25 * IN,
-      cut_sheet: "[A.O. Smith DRE-52](https://www.hotwater.com/products/commercial-electric/dre-52.html)",
+      cut_sheet: "[A.O. Smith DRE-52](https://assets.hotwater.com/damroot/Original/10001/AOSCE15300.pdf)",
     },
     instanceParams: [txt("room", "Room"), txt("circuit", "Circuit")],
     connectors: [
@@ -638,6 +629,7 @@ export const SHOWCASE_WATER_HEATER: { readonly id: string; readonly definition: 
         label: "Power",
         domain: "electrical",
         systemKind: "power",
+        flowDirection: "in",
         role: "load",
         position: [0, -155, 1546],
         direction: [0, 0, 1],
@@ -674,7 +666,7 @@ export const SHOWCASE_WATER_HEATER: { readonly id: string; readonly definition: 
 };
 
 // =============================================================================
-// 5. Kohler Highcliff K-4350 — Commercial Flushometer Elongated WC
+// 5. Kohler Wellcomme K-4350 — Commercial Flushometer Elongated WC
 //    Cut sheet: 14-5/8" W × 26-1/8" D × 16-5/8" ADA rim (372 × 664 × 422 mm)
 //    2D CAD symbol uses true smooth kernel `arc` curves at crisp `pen: "thin"`.
 // =============================================================================
@@ -682,9 +674,9 @@ export const SHOWCASE_WC_COMMERCIAL: { readonly id: string; readonly definition:
   id: "showcase:wc-kohler-k4350@1",
   definition: {
     familyName: "Water closet, flushometer",
-    typeName: "Kohler K-4350 Highcliff ADA (1.28 gpf)",
+    typeName: "Kohler K-4350 Wellcomme (1.28 gpf)",
     category: "plumbing_fixture",
-    description: "Floor-mounted commercial elongated flushometer bowl (ADA 16-5/8\" rim) with Sloan valve.",
+    description: "Floor-mounted commercial elongated flushometer bowl with project flush valve and supply rough-in. Verify installed seat height.",
     typeParams: [
       txt("manufacturer", "Manufacturer"),
       txt("model", "Model"),
@@ -713,8 +705,8 @@ export const SHOWCASE_WC_COMMERCIAL: { readonly id: string; readonly definition:
     },
     instanceParams: [txt("room", "Room"), bool("accessible", "ADA Accessible", true)],
     connectors: [
-      { id: "w", label: "Waste", domain: "pipe", systemKind: "sanitary", position: [0, 305, 0], direction: [0, 0, -1], shape: "round", diameter: 3 * IN, endType: "plumbing_gas.no_hub" },
-      { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", position: [-120, 0, 520], direction: [0, -1, 0], shape: "round", diameter: 1 * IN, endType: "plumbing_gas.threaded" },
+      { id: "w", label: "Waste", domain: "pipe", systemKind: "sanitary", flowDirection: "out", position: [0, 305, 0], direction: [0, 0, -1], shape: "round", diameter: 3 * IN, endType: "plumbing_gas.no_hub" },
+      { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", flowDirection: "in", position: [-120, 0, 520], direction: [0, -1, 0], shape: "round", diameter: 1 * IN, endType: "plumbing_gas.threaded" },
     ],
     geometry: [
       // Contoured vitreous-china pedestal foot
@@ -755,18 +747,17 @@ export const SHOWCASE_WC_COMMERCIAL: { readonly id: string; readonly definition:
 };
 
 // =============================================================================
-// 6. Kohler Caxton K-2210 — 20"×17" Commercial Undermount Lavatory
-//    REAL RECESSED BASIN (4 walls + recessed bottom + drain + chrome faucet)
-//    Rim sits flush at z = 864 mm (34" ADA vanity height) inside vanity cutout.
+// 6. Kohler Caxton K-2210. Undermount bowl at the underside of the 40 mm deck.
 // =============================================================================
 export const SHOWCASE_LAV_UNDERMOUNT: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:lav-kohler-k2210@1",
   definition: {
     familyName: "Lavatory, undermount vitreous china",
-    typeName: 'Kohler Caxton K-2210 (20"×17", 0.5 gpm)',
+    typeName: 'Kohler Caxton K-2210 (492 × 411 mm, project faucet)',
     category: "plumbing_fixture",
     description: "Vitreous china recessed undermount lavatory with ADA metering faucet.",
     typeParams: [
+      ...basinNotes(true).params,
       txt("manufacturer", "Manufacturer"),
       txt("model", "Model"),
       txt("material_id", "Material"),
@@ -774,13 +765,9 @@ export const SHOWCASE_LAV_UNDERMOUNT: { readonly id: string; readonly definition
       num("fixture_units", "Drainage fixture units (DFU)", "count"),
       num("wsfu_cold", "Cold WSFU", "none"),
       num("wsfu_hot", "Hot WSFU", "none"),
-      len("connection_size", "Waste connection"),
-      len("cw_connection_size", "Cold water connection"),
-      len("hw_connection_size", "Hot water connection"),
-      len("vent_size", "Vent connection"),
-      len("rim_height", "Flood-level rim height"),
     ],
     typeValues: {
+      ...basinNotes(true).values,
       manufacturer: "Kohler",
       model: "K-2210",
       "material_id": "architecture.vitreous_china",
@@ -796,51 +783,29 @@ export const SHOWCASE_LAV_UNDERMOUNT: { readonly id: string; readonly definition
     },
     instanceParams: [txt("room", "Room")],
     connectors: [
-      { id: "w", label: "Waste", domain: "pipe", systemKind: "sanitary", position: [0, 315, 682], direction: [0, 0, -1], shape: "round", diameter: 1.5 * IN, endType: "plumbing_gas.solvent_weld" },
-      { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", position: [100, 110, 700], direction: [0, -1, 0], shape: "round", diameter: 0.5 * IN, endType: "plumbing_gas.threaded" },
-      { id: "hw", label: "Hot water", domain: "pipe", systemKind: "domestic_hot_water", position: [-100, 110, 700], direction: [0, -1, 0], shape: "round", diameter: 0.5 * IN, endType: "plumbing_gas.threaded" },
-      { id: "v", label: "Vent", domain: "pipe", systemKind: "vent", position: [0, 50, 880], direction: [0, 0, 1], shape: "round", diameter: 1.5 * IN, endType: "plumbing_gas.solvent_weld" },
+      { id: "w", label: "Waste", domain: "pipe", systemKind: "sanitary", flowDirection: "out", position: [0, 315, 682], direction: [0, 0, -1], shape: "round", diameter: { param: "connection_size" }, endType: "plumbing_gas.solvent_weld" },
+      { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", flowDirection: "in", position: [100, 110, 700], direction: [0, -1, 0], shape: "round", diameter: { param: "cw_connection_size" }, endType: "plumbing_gas.threaded" },
+      { id: "hw", label: "Hot water", domain: "pipe", systemKind: "domestic_hot_water", flowDirection: "in", position: [-100, 110, 700], direction: [0, -1, 0], shape: "round", diameter: { param: "hw_connection_size" }, endType: "plumbing_gas.threaded" },
+      { id: "v", label: "Vent", domain: "pipe", systemKind: "vent", flowDirection: "bidirectional", position: [0, 50, 880], direction: [0, 0, 1], shape: "round", diameter: { param: "vent_size" }, endType: "plumbing_gas.solvent_weld" },
     ],
-    geometry: [
-      // Recessed porcelain basin: 4 perimeter walls surrounding a REAL 170 mm deep open basin!
-      // Outer: x ∈ [-254, +254] (508 mm), y ∈ [110, 520] (410 mm), z ∈ [694, 864]
-      { kind: "box", center: [0, 128, 779], size: [508, 36, 170] }, // back basin wall
-      { kind: "box", center: [0, 502, 779], size: [508, 36, 170] }, // front basin wall
-      { kind: "box", center: [-236, 315, 779], size: [36, 338, 170] }, // left basin wall
-      { kind: "box", center: [236, 315, 779], size: [36, 338, 170] }, // right basin wall
-      // Recessed basin bottom floor (z = 682..704 mm)
-      { kind: "box", center: [0, 315, 693], size: [508, 410, 22] },
-      // Centered grid drain collar at bottom of basin
-      { kind: "cylinder", center: [0, 315, 709], radius: 28, height: 10, axis: "z" },
-      // ADA commercial faucet deck base, stem & angled spout above rear rim
-      { kind: "box", center: [0, 74, 872], size: [110, 48, 16] },
-      { kind: "cylinder", center: [0, 74, 934], radius: 18, height: 115, axis: "z" },
-      { kind: "box", center: [0, 145, 984], size: [28, 150, 22] },
-    ],
-    symbol: [
-      { kind: "rect", center: [0, 315], size: [508, 410], fill: "mask", pen: "thin" },
-      ...roundedRect2d(0, 315, 440, 340, 145, "thin"),
-      { kind: "circle", center: [0, 315], radius: 24, pen: "thin" },
-      { kind: "line", from: [0, 74], to: [0, 200], pen: "thin" },
-    ],
+    ...basin(true),
     tagFields: ["mark"],
     source: src(),
   },
 };
 
 // =============================================================================
-// 7. Elkay Lustertone LR2522 — 25"×22"×8" Brushed Stainless Kitchenette Sink
-//    REAL 8" DEEP RECESSED BASIN (4 vertical walls + recessed bottom + drain
-//    strainer + high-arc commercial gooseneck faucet). Rim at z = 914 mm (36").
+// 7. Elkay Lustertone LR2522. Separate faucet and field rough-ins.
 // =============================================================================
 export const SHOWCASE_SINK_KITCHENETTE: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:sink-elkay-lr2522@1",
   definition: {
     familyName: "Sink, commercial kitchenette",
-    typeName: 'Elkay Lustertone LR2522 (25"×22"×8" Stainless)',
+    typeName: 'Elkay Lustertone LR2522 (25"×22"×8⅛" Stainless)',
     category: "plumbing_fixture",
-    description: "18-gauge brushed 304 stainless steel single-bowl kitchenette sink with 8\" deep recessed basin.",
+    description: "18-gauge brushed 304 stainless steel single-bowl kitchenette sink with 7¾\" deep recessed basin.",
     typeParams: [
+      ...basinNotes(false).params,
       txt("manufacturer", "Manufacturer"),
       txt("model", "Model"),
       txt("material_id", "Material"),
@@ -848,13 +813,9 @@ export const SHOWCASE_SINK_KITCHENETTE: { readonly id: string; readonly definiti
       num("fixture_units", "Drainage fixture units (DFU)", "count"),
       num("wsfu_cold", "Cold WSFU", "none"),
       num("wsfu_hot", "Hot WSFU", "none"),
-      len("connection_size", "Waste connection"),
-      len("cw_connection_size", "Cold water connection"),
-      len("hw_connection_size", "Hot water connection"),
-      len("vent_size", "Vent connection"),
-      len("rim_height", "Flood-level rim height"),
     ],
     typeValues: {
+      ...basinNotes(false).values,
       manufacturer: "Elkay",
       model: "LR2522",
       "material_id": "architecture.brushed_stainless",
@@ -870,41 +831,12 @@ export const SHOWCASE_SINK_KITCHENETTE: { readonly id: string; readonly definiti
     },
     instanceParams: [txt("room", "Room")],
     connectors: [
-      { id: "w", label: "Waste", domain: "pipe", systemKind: "sanitary", position: [0, 349, 700], direction: [0, 0, -1], shape: "round", diameter: 2 * IN, endType: "plumbing_gas.solvent_weld" },
-      { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", position: [120, 35, 916], direction: [0, -1, 0], shape: "round", diameter: 0.5 * IN, endType: "plumbing_gas.threaded" },
-      { id: "hw", label: "Hot water", domain: "pipe", systemKind: "domestic_hot_water", position: [-120, 35, 916], direction: [0, -1, 0], shape: "round", diameter: 0.5 * IN, endType: "plumbing_gas.threaded" },
-      { id: "v", label: "Vent", domain: "pipe", systemKind: "vent", position: [0, 35, 916], direction: [0, -1, 0], shape: "round", diameter: 1.5 * IN, endType: "plumbing_gas.solvent_weld" },
+      { id: "w", label: "Waste", domain: "pipe", systemKind: "sanitary", flowDirection: "out", position: [0, 349, 700], direction: [0, 0, -1], shape: "round", diameter: { param: "connection_size" }, endType: "plumbing_gas.solvent_weld" },
+      { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", flowDirection: "in", position: [120, 35, 916], direction: [0, -1, 0], shape: "round", diameter: { param: "cw_connection_size" }, endType: "plumbing_gas.threaded" },
+      { id: "hw", label: "Hot water", domain: "pipe", systemKind: "domestic_hot_water", flowDirection: "in", position: [-120, 35, 916], direction: [0, -1, 0], shape: "round", diameter: { param: "hw_connection_size" }, endType: "plumbing_gas.threaded" },
+      { id: "v", label: "Vent", domain: "pipe", systemKind: "vent", flowDirection: "bidirectional", position: [0, 35, 916], direction: [0, -1, 0], shape: "round", diameter: { param: "vent_size" }, endType: "plumbing_gas.solvent_weld" },
     ],
-    geometry: [
-      // Self-rimming stainless top flange (4 frame rails around OPEN 535 × 410 mm basin!)
-      // Outer: x ∈ [-317.5, +317.5] (635 mm), y ∈ [35, 594] (559 mm), flange at z = 910..922 mm
-      { kind: "box", center: [0, 90, 916], size: [635, 110, 12] }, // rear faucet deck ledge
-      { kind: "box", center: [0, 574, 916], size: [635, 40, 12] }, // front lip
-      { kind: "box", center: [-292.5, 349, 916], size: [50, 410, 12] }, // left lip
-      { kind: "box", center: [292.5, 349, 916], size: [50, 410, 12] }, // right lip
-      // 4 vertical stainless steel recessed basin walls (8" = 203 mm deep: z = 711..914 mm)
-      { kind: "box", center: [0, 148, 812], size: [545, 16, 203] }, // back basin wall
-      { kind: "box", center: [0, 550, 812], size: [545, 16, 203] }, // front basin wall
-      { kind: "box", center: [-267, 349, 812], size: [16, 402, 203] }, // left basin wall
-      { kind: "box", center: [267, 349, 812], size: [16, 402, 203] }, // right basin wall
-      // Recessed stainless basin floor (z = 700..716 mm)
-      { kind: "box", center: [0, 349, 708], size: [550, 418, 16] },
-      // 3-1/2" stainless basket strainer in basin floor
-      { kind: "cylinder", center: [0, 349, 720], radius: 44, height: 10, axis: "z" },
-      // High-arc commercial gooseneck faucet (base + riser + top arch + downward aerator nozzle)
-      { kind: "cylinder", center: [0, 88, 932], radius: 28, height: 22, axis: "z" },
-      { kind: "cylinder", center: [0, 88, 1068], radius: 14, height: 260, axis: "z" },
-      { kind: "box", center: [0, 178, 1192], size: [26, 180, 24] },
-      { kind: "cylinder", center: [0, 258, 1164], radius: 13, height: 48, axis: "z" },
-      // Side mixing lever handle
-      { kind: "box", center: [62, 88, 972], size: [85, 16, 16] },
-    ],
-    symbol: [
-      { kind: "rect", center: [0, 315], size: [635, 559], fill: "mask", pen: "thin" },
-      ...roundedRect2d(0, 349, 535, 402, 42, "thin"),
-      { kind: "circle", center: [0, 349], radius: 34, pen: "thin" },
-      { kind: "line", from: [0, 88], to: [0, 245], pen: "thin" },
-    ],
+    ...basin(false),
     tagFields: ["mark"],
     source: src(),
   },
@@ -920,31 +852,8 @@ export const SHOWCASE_TROFFER_2X4: { readonly id: string; readonly definition: P
   id: "showcase:light-lithonia-2gtl4@1",
   definition: {
     familyName: "Troffer, recessed volumetric LED",
-    typeName: "Lithonia 2GTL4 (2x4, 4000 lm, 32W, 277V)",
+    ...troffer(),
     category: "lighting_fixture",
-    description: "2x4 architectural recessed volumetric LED troffer with 0-10V dimming driver.",
-    typeParams: [
-      txt("manufacturer", "Manufacturer"),
-      txt("model", "Model"),
-      txt("material_id", "Material"),
-      len("length", "Length"),
-      len("width", "Width"),
-      num("watts", "Input power", "w"),
-      num("lumens", "Output", "lumens"),
-      num("voltage", "Voltage", "v"),
-      txt("cut_sheet", "Cut sheet"),
-    ],
-    typeValues: {
-      manufacturer: "Lithonia Lighting",
-      model: "2GTL4-40L-HE",
-      "material_id": "architecture.powder_coat_white",
-      length: 4 * FT,
-      width: 2 * FT,
-      watts: 32,
-      lumens: 4000,
-      voltage: 277,
-      cut_sheet: "2GTL4 PDF|https://lithonia.acuitybrands.com/products/detail/673764/lithonia-lighting/2gtl4-led",
-    },
     instanceParams: [
       txt("circuit", "Circuit"),
       txt("switch_leg", "Switch leg"),
@@ -953,19 +862,8 @@ export const SHOWCASE_TROFFER_2X4: { readonly id: string; readonly definition: P
       choice("control_type", "Control wiring", CONTROL_PROTOCOLS, "0-10v"),
       txt("type_mark", "Fixture type"),
     ],
-    connectors: [
-      { id: "power", label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, 92], direction: [0, 0, 1], shape: "none", voltage: 277, poles: 1, flow: 32, loadClass: "lighting", continuous: true },
-    ],
-    geometry: [
-      // Flush T-bar ceiling flange (z = -6..+8 mm)
-      { kind: "box", center: [0, 0, 1], size: [1214, 604, 14] },
-      // Recessed plenum housing extending UP into ceiling plenum (z = +8..+92 mm)
-      { kind: "box", center: [0, 0, 50], size: [1150, 540, 84] },
-      // Central volumetric LED acrylic diffuser strip (subtle 6 mm reveal below ceiling)
-      { kind: "box", center: [0, 0, -9], size: [1150, 190, 8] },
-    ],
     symbol: [
-      { kind: "rect", center: [0, 0], size: [4 * FT, 2 * FT], fill: "mask", pen: "medium", minPaperMm: 4 },
+      { kind: "rect", center: [0, 0], size: [47.75 * IN, 23.75 * IN], fill: "mask", pen: "medium", minPaperMm: 4 },
       { kind: "rect", center: [-1 * FT, 0], size: [2 * FT, 2 * FT], fill: "solid", pen: "medium", when: { param: "emergency", truthy: true } },
       { kind: "line", from: [-2 * FT, 0], to: [2 * FT, 0], pen: "thin", detailLevels: ["medium", "fine"] },
     ],
@@ -979,31 +877,8 @@ export const SHOWCASE_DOWNLIGHT_6: { readonly id: string; readonly definition: P
   id: "showcase:light-lithonia-ldn6@1",
   definition: {
     familyName: "Downlight, recessed architectural LED",
-    typeName: 'Lithonia LDN6 (6", 1500 lm, 15W, 277V)',
+    ...downlight(),
     category: "lighting_fixture",
-    description: "6-inch architectural recessed LED downlight with satin white self-flanged reflector.",
-    typeParams: [
-      txt("manufacturer", "Manufacturer"),
-      txt("model", "Model"),
-      txt("material_id", "Material"),
-      len("length", "Diameter"),
-      len("width", "Width"),
-      num("watts", "Input power", "w"),
-      num("lumens", "Output", "lumens"),
-      num("voltage", "Voltage", "v"),
-      txt("cut_sheet", "Cut sheet"),
-    ],
-    typeValues: {
-      manufacturer: "Lithonia Lighting",
-      model: "LDN6-35/15-MVOLT",
-      "material_id": "architecture.powder_coat_white",
-      length: 7.25 * IN,
-      width: 7.25 * IN,
-      watts: 15,
-      lumens: 1500,
-      voltage: 277,
-      cut_sheet: "LDN6 PDF|https://lithonia.acuitybrands.com/products/detail/655589/lithonia-lighting/ldn6",
-    },
     instanceParams: [
       txt("circuit", "Circuit"),
       txt("switch_leg", "Switch leg"),
@@ -1011,15 +886,6 @@ export const SHOWCASE_DOWNLIGHT_6: { readonly id: string; readonly definition: P
       choice("emergency_mode", "Emergency mode", ["none", "unswitched", "switched"], "none"),
       choice("control_type", "Control wiring", CONTROL_PROTOCOLS, "0-10v"),
       txt("type_mark", "Fixture type"),
-    ],
-    connectors: [
-      { id: "power", label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, 120], direction: [0, 0, 1], shape: "none", voltage: 277, poles: 1, flow: 15, loadClass: "lighting", continuous: true },
-    ],
-    geometry: [
-      // Ultra-slim circular ceiling flange flush at ceiling (z = -5..+5 mm)
-      { kind: "cylinder", center: [0, 0, 0], radius: 95, height: 10, axis: "z" },
-      // Recessed reflector can extending UP into soffit (z = +5..+120 mm)
-      { kind: "cylinder", center: [0, 0, 62], radius: 78, height: 115, axis: "z" },
     ],
     symbol: [
       { kind: "circle", center: [0, 0], radius: 1.8, fill: "mask", pen: "medium", units: "paper", detailLevels: ["coarse", "medium"] },
@@ -1038,32 +904,9 @@ export const SHOWCASE_EXTERIOR_SCONCE: { readonly id: string; readonly definitio
   id: "showcase:light-lithonia-wdge2@1",
   definition: {
     familyName: "Wall sconce, exterior architectural LED",
-    typeName: "Lithonia WDGE2 (1200 lm, 12W, 277V, Dark-Sky)",
+    ...sconce(),
     category: "lighting_fixture",
     hosting: "wall_face",
-    description: "Dark-sky compliant exterior architectural LED wall sconce with photocell/timeclock control.",
-    typeParams: [
-      txt("manufacturer", "Manufacturer"),
-      txt("model", "Model"),
-      txt("material_id", "Material"),
-      len("length", "Width"),
-      len("width", "Projection"),
-      num("watts", "Input power", "w"),
-      num("lumens", "Output", "lumens"),
-      num("voltage", "Voltage", "v"),
-      txt("cut_sheet", "Cut sheet"),
-    ],
-    typeValues: {
-      manufacturer: "Lithonia Lighting",
-      model: "WDGE2-LED-P2-35K",
-      "material_id": "architecture.bronze_fixture",
-      length: 9 * IN,
-      width: 5.5 * IN,
-      watts: 12,
-      lumens: 1200,
-      voltage: 277,
-      cut_sheet: "WDGE2 PDF|https://lithonia.acuitybrands.com/products/detail/773440/lithonia-lighting/wdge2-led",
-    },
     instanceParams: [
       txt("circuit", "Circuit"),
       txt("switch_leg", "Switch leg"),
@@ -1071,17 +914,6 @@ export const SHOWCASE_EXTERIOR_SCONCE: { readonly id: string; readonly definitio
       choice("emergency_mode", "Emergency mode", ["none", "unswitched", "switched"], "switched"),
       choice("control_type", "Control wiring", CONTROL_PROTOCOLS, "low_voltage"),
       txt("type_mark", "Fixture type"),
-    ],
-    connectors: [
-      { id: "power", label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, 120], direction: [0, -1, 0], shape: "none", voltage: 277, poles: 1, flow: 12, loadClass: "lighting", continuous: true },
-    ],
-    geometry: [
-      // Die-cast architectural backplate against exterior wall (y = 0..22 mm)
-      { kind: "box", center: [0, 11, 120], size: [216, 22, 240] },
-      // Architectural wedge luminaire housing projecting outward (+Y)
-      { kind: "box", center: [0, 82, 130], size: [228, 126, 175] },
-      // Crisp top rain brow cap
-      { kind: "box", center: [0, 92, 226], size: [236, 146, 22] },
     ],
     symbol: [
       { kind: "line", from: [0, 0], to: [0, 1.4], pen: "medium", units: "paper" },
@@ -1095,11 +927,22 @@ export const SHOWCASE_EXTERIOR_SCONCE: { readonly id: string; readonly definitio
   },
 };
 
+/** Separate schedule entries keep the lower-output roof and balcony trims tied to their own driver ratings. */
+export const SHOWCASE_ROOF_DOWNLIGHT = {
+  id: "showcase:light-lithonia-ldn6-35-10@1",
+  definition: { ...SHOWCASE_DOWNLIGHT_6.definition, ...downlight(1000) },
+};
+
+export const SHOWCASE_BALCONY_SCONCE = {
+  id: "showcase:light-lithonia-wdge2-p1@1",
+  definition: { ...SHOWCASE_EXTERIOR_SCONCE.definition, ...sconce("P1") },
+};
+
 // =============================================================================
 // 9. Real Architectural Millwork & Casework (With Cut-Out Countertop Openings!)
 // =============================================================================
 
-/** 6'-8" Commercial ADA Dual-Lavatory Quartz Vanity with TWO real 508×410 mm cutouts at x = ±549 mm (clears toilet stall!). */
+/** 6'-8" Commercial ADA Dual-Lavatory Quartz Vanity with TWO real 432×356 mm cutouts at x = ±549 mm (clears toilet stall!). */
 export const SHOWCASE_VANITY_DUAL: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:vanity-dual-quartz@1",
   definition: {
@@ -1107,26 +950,9 @@ export const SHOWCASE_VANITY_DUAL: { readonly id: string; readonly definition: P
     typeName: "6'-8\" × 2'-0\" ADA Dual-Lavatory Quartz Vanity",
     category: "generic",
     description: "Floating ADA commercial quartz vanity top with two undermount cutouts and 4\" backsplash.",
-    typeParams: [txt("material_id", "Material")],
-    typeValues: { "material_id": "architecture.quartz_counter" },
+    ...vanity(),
     instanceParams: [txt("room", "Room")],
     connectors: [],
-    geometry: [
-      // Vanity span: x ∈ [-1016, +1016] (2032 mm = 6'-8"), y ∈ [0, 610] (610 mm), deck z = 824..864 mm
-      // Cutout 1: x ∈ [-803, -295], y ∈ [110, 520] (center x = -549)
-      // Cutout 2: x ∈ [+295, +803], y ∈ [110, 520] (center x = +549)
-      { kind: "box", center: [0, 55, 844], size: [2032, 110, 40], material: "architecture.marble_carrara" }, // continuous rear deck behind cutouts
-      { kind: "box", center: [0, 565, 844], size: [2032, 90, 40], material: "architecture.marble_carrara" }, // continuous front rail in front of cutouts
-      { kind: "box", center: [-909.5, 315, 844], size: [213, 410, 40], material: "architecture.marble_carrara" }, // left marble wing
-      { kind: "box", center: [0, 315, 844], size: [590, 410, 40], material: "architecture.marble_carrara" }, // center bridge between basins
-      { kind: "box", center: [909.5, 315, 844], size: [213, 410, 40], material: "architecture.marble_carrara" }, // right marble wing
-      // 4" (102 mm) rear marble backsplash (z = 864..966 mm)
-      { kind: "box", center: [0, 12, 915], size: [2032, 24, 102], material: "architecture.marble_carrara" },
-      // Front ADA concealed-trap walnut apron skirt (z = 690..824 mm, keeps knee space open below 27"!)
-      { kind: "box", center: [0, 592, 757], size: [2032, 36, 134], material: "architecture.walnut_wood" },
-      { kind: "box", center: [-998, 305, 757], size: [36, 610, 134], material: "architecture.walnut_wood" },
-      { kind: "box", center: [998, 305, 757], size: [36, 610, 134], material: "architecture.walnut_wood" },
-    ],
     symbol: [
       { kind: "rect", center: [0, 305], size: [2032, 610], pen: "thin" },
     ],
@@ -1135,36 +961,17 @@ export const SHOWCASE_VANITY_DUAL: { readonly id: string; readonly definition: P
   },
 };
 
-/** 8'-6" Break Room Kitchenette Base Cabinet & Countertop with REAL 635×559 mm sink cutout at x = 0. */
+/** 8'-6" Break Room Kitchenette Base Cabinet & Countertop with REAL 24⅜ × 21⅜ in sink cutout at x = 0. */
 export const SHOWCASE_KITCHENETTE_COUNTER: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:kitchenette-counter@1",
   definition: {
     familyName: "Casework, kitchenette counter",
-    typeName: "8'-6\" × 2'-1\" Oak Kitchenette Base & Counter",
+    typeName: "8'-6\" × 2'-1\" Walnut Kitchenette Base & Counter",
     category: "generic",
     description: "Break room walnut & Carrara marble kitchenette cabinet run with open sink cutout for Elkay LR2522.",
-    typeParams: [txt("material_id", "Material")],
-    typeValues: { "material_id": "architecture.walnut_wood" },
+    ...kitchenette(),
     instanceParams: [txt("room", "Room")],
     connectors: [],
-    geometry: [
-      // Overall run: x ∈ [-1295, +1295] (2590 mm), y ∈ [0, 635] (635 mm), counter top z = 914 mm (36")
-      // Open cutout for Elkay LR2522 basin: x ∈ [-275, +275] (550 mm), y ∈ [140, 558] (418 mm)
-      // Left & right full-height base cabinet bays (z = 100..874 mm, recessed 75 mm toe-kick below)
-      { kind: "box", center: [-785, 310, 487], size: [1020, 600, 774], material: "architecture.walnut_wood" },
-      { kind: "box", center: [785, 310, 487], size: [1020, 600, 774], material: "architecture.walnut_wood" },
-      // Center sink-base cabinet stopping cleanly BELOW the 8"-deep stainless basin (z = 100..692 mm)
-      { kind: "box", center: [0, 310, 396], size: [550, 600, 592], material: "architecture.walnut_wood" },
-      // Recessed brushed-brass toe-kick plinth across full run (z = 0..100 mm)
-      { kind: "box", center: [0, 265, 50], size: [2590, 530, 100], material: "architecture.brass_brushed" },
-      // Honed Carrara marble countertop slab around the open sink cutout (z = 874..914 mm)
-      { kind: "box", center: [-785, 317.5, 894], size: [1020, 635, 40], material: "architecture.marble_carrara" }, // left counter
-      { kind: "box", center: [785, 317.5, 894], size: [1020, 635, 40], material: "architecture.marble_carrara" }, // right counter
-      { kind: "box", center: [0, 70, 894], size: [550, 140, 40], material: "architecture.marble_carrara" }, // rear strip behind sink
-      { kind: "box", center: [0, 596.5, 894], size: [550, 77, 40], material: "architecture.marble_carrara" }, // front rail in front of sink
-      // 4" rear Carrara marble backsplash
-      { kind: "box", center: [0, 12, 965], size: [2590, 24, 102], material: "architecture.marble_carrara" },
-    ],
     symbol: [
       { kind: "rect", center: [0, 317.5], size: [2590, 635], pen: "thin" },
     ],
@@ -1181,8 +988,7 @@ export const SHOWCASE_WORKTABLE: { readonly id: string; readonly definition: Par
     typeName: "8'-0\" × 3'-0\" Oak Studio Worktable",
     category: "generic",
     description: "Architectural studio drafting and team worktable with 30\" height beveled oak tabletop and matte steel frame.",
-    typeParams: [txt("material_id", "Material")],
-    typeValues: { "material_id": "architecture.wood_oak" },
+    ...projectPiece("architecture.wood_oak", 914, "2438 × 914 mm oak work surface on four charcoal steel legs."),
     instanceParams: [txt("room", "Room")],
     connectors: [],
     geometry: [
@@ -1214,8 +1020,7 @@ export const SHOWCASE_CAFE_ISLAND: { readonly id: string; readonly definition: P
     typeName: "6'-6\" × 2'-6\" Marble & Walnut Break Island",
     category: "generic",
     description: "Reception break room waterfall Carrara marble island with fluted walnut cabinet, brushed brass plinth, and sculpted stools.",
-    typeParams: [txt("material_id", "Material")],
-    typeValues: { "material_id": "architecture.marble_carrara" },
+    ...projectPiece("architecture.marble_carrara", 1067, "1981 × 762 mm marble top and walnut case over a brass plinth. Dry island, no equipment."),
     instanceParams: [txt("room", "Room")],
     connectors: [],
     geometry: [
@@ -1240,9 +1045,8 @@ export const SHOWCASE_CONF_TABLE: { readonly id: string; readonly definition: Pa
     familyName: "Furniture, conference table",
     typeName: "10'-0\" × 4'-0\" Walnut & Brass Conference Table",
     category: "generic",
-    description: "Commercial 10-seat boat-shaped chamfered walnut conference table with twin brushed-brass pedestals and inlaid power grommet.",
-    typeParams: [txt("material_id", "Material")],
-    typeValues: { "material_id": "architecture.walnut_wood" },
+    description: "Commercial 10-seat boat-shaped chamfered walnut conference table with twin brushed-brass pedestals and inlaid cable grommet.",
+    ...projectPiece("architecture.walnut_wood", 1067, "3048 × 1219 mm walnut table with brass pedestals. Empty grommet, no power unit supplied."),
     instanceParams: [txt("room", "Room")],
     connectors: [],
     geometry: [
@@ -1264,48 +1068,11 @@ export const SHOWCASE_CONF_TABLE: { readonly id: string; readonly definition: Pa
 /** Exterior Utility Gas Service Pressure Regulator (25 PSI street -> 2 PSI meter delivery) mounted on vertical riser at GM-1. */
 export const SHOWCASE_GAS_SERVICE_REGULATOR: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:gas-service-regulator@1",
-  definition: {
-    familyName: "Utility gas service pressure reducer",
-    typeName: "Utility Service Pressure Regulator (25 PSI → 2 PSI)",
-    category: "pipe_accessory",
-    description: "Exterior utility-side gas service pressure regulator stepping 25 psig distribution main down to 2 psig delivery at GM-1.",
-    typeParams: [
-      txt("manufacturer", "Manufacturer"),
-      txt("model", "Model"),
-      txt("material_id", "Material"),
-      num("inlet_pressure_psi", "Utility inlet pressure", "psi"),
-      num("outlet_pressure_psi", "Delivery outlet pressure", "psi"),
-      txt("service_stage", "Pressure regulation stage"),
-    ],
-    typeValues: {
-      manufacturer: "Itron / Actaris",
-      model: "B34SR (25 PSI → 2 PSI)",
-      "material_id": "plumbing_gas.equipment_enamel_grey",
-      inlet_pressure_psi: 25,
-      outlet_pressure_psi: 2,
-      service_stage: "utility_25psi_to_2psi",
-    },
-    instanceParams: [txt("room", "Location")],
-    connectors: [],
-    geometry: [
-      // Vertical steel valve body along Z (-140..+140 mm)
-      { kind: "cylinder", center: [0, 0, 0], radius: 26, height: 280, axis: "z" },
-      // Bottom & top threaded hex union collars
-      { kind: "cylinder", center: [0, 0, -124], radius: 34, height: 32, axis: "z" },
-      { kind: "cylinder", center: [0, 0, 124], radius: 34, height: 32, axis: "z" },
-      // Side diaphragm neck & circular pancake housing projecting outward (-Y / west when rotated 90°)
-      { kind: "cylinder", center: [0, 46, 0], radius: 30, height: 52, axis: "y" },
-      { kind: "cylinder", center: [0, 82, 0], radius: 88, height: 38, axis: "y" },
-      // Spring bonnet housing + relief vent cap
-      { kind: "cylinder", center: [0, 128, 0], radius: 30, height: 64, axis: "y" },
-      { kind: "cylinder", center: [0, 82, -96], radius: 14, height: 28, axis: "z" },
-    ],
-    symbol: [
-      { kind: "circle", center: [0, 0], radius: 75, fill: "mask", pen: "medium" },
-      { kind: "circle", center: [0, 0], radius: 32, pen: "thin" },
-    ],
-    tagFields: ["mark"],
-    source: src(),
+  // The registry is populated during first-party bootstrap, after module evaluation.
+  get definition() {
+    const service = builtinPartType("builtin:gas-service-regulator-125-belgas-p302h-1-25-1-5-in-npt@1");
+    if (!service) throw new Error("Missing utility service regulator");
+    return service.definition;
   },
 };
 
@@ -1322,6 +1089,8 @@ export const SHOWCASE_PART_TYPES = [
   SHOWCASE_TROFFER_2X4,
   SHOWCASE_DOWNLIGHT_6,
   SHOWCASE_EXTERIOR_SCONCE,
+  SHOWCASE_ROOF_DOWNLIGHT,
+  SHOWCASE_BALCONY_SCONCE,
   SHOWCASE_VANITY_DUAL,
   SHOWCASE_KITCHENETTE_COUNTER,
   SHOWCASE_WORKTABLE,

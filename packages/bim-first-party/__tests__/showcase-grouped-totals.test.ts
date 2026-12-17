@@ -85,14 +85,15 @@ describe("Showcase: grouped schedule rows show the aggregate of their total colu
       if (Number.isNaN(each[i] ?? Number.NaN)) return;
       expect(t).toBeCloseTo((each[i] ?? 0) * (count[i] ?? 0), 6);
     });
-    // Each fixture's input still prints per fixture, so the troffer row of 116 reads 32 W, not 3,712 W.
+    // Lithonia GTL performance data, 2GTL4 40L LP835. Use full input precision before multiplying.
     const view = model.elements["view-sched-ltg"] as ViewElement;
     const paper = scheduleV2Paper(model, view.props!.scheduleV2!);
     if (paper.kind !== "list") throw new Error("expected a list schedule");
     const { headings, rows: printed } = paper.table.evaluated;
-    const troffers = printed.find((r) => r[headings.indexOf("QTY")] === "116 ea");
-    expect(troffers?.[headings.indexOf("WATTS")]).toBe("32 W");
-    expect(troffers?.[headings.indexOf("TOTAL W")]).toBe("3,712 W");
+    const troffers = printed.find((r) => r[headings.indexOf("TYPE")] === "Lithonia 2GTL4 40L LP835");
+    expect(troffers?.[headings.indexOf("QTY")]).toBe("116 ea");
+    expect(troffers?.[headings.indexOf("WATTS")]).toBe("29.83 W");
+    expect(troffers?.[headings.indexOf("TOTAL W")]).toBe("3,460.28 W");
     expect(rows.totals?.get("total_watts")?.value).toBeCloseTo(total.filter((t) => !Number.isNaN(t)).reduce((a, b) => a + b, 0), 6);
   });
 });

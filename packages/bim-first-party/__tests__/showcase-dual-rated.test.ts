@@ -22,6 +22,15 @@ describe("Showcase E-205 dual-rated air handler", () => {
     expect(fieldText(model.elements, DUAL_RATED_UNIT, "voltage_phase")).toBe("208/230 V 1PH");
   });
 
+  it("exposes both electrical inlets on their enclosure tops", () => {
+    for (const [id, height] of [["type-showcase-unit-panel-208-1ph", 760], ["type-showcase-ah-208-230", 1140]] as const) {
+      const type = model.elements[id];
+      expect(type?.kind === "part_type" && type.definition.connectors[0]).toMatchObject({
+        position: [0, 0, height], direction: [0, 0, 1], flowDirection: "in",
+      });
+    }
+  });
+
   it("puts the LP-U1 panel schedule on sheet E-205", () => {
     const vp = Object.values(model.elements).find((el) => el.kind === "viewport" && el.viewId === DUAL_RATED_VIEW);
     expect(vp && vp.kind === "viewport" && vp.sheetId).toBe(DUAL_RATED_SHEET);

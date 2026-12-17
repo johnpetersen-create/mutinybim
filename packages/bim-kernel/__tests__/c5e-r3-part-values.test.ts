@@ -81,7 +81,7 @@ describe("pack parameters on parts", () => {
     const tries: [unknown, string][] = [
       [{ type: "set_element_values", elementIds: ["mh1"], values: { "civtest.cover": "plastic" } }, "Cover is one of solid, grate"],
       [{ type: "set_element_values", elementIds: ["mh1"], values: { "civtest.invert_elevation": "low" } }, "Invert is a number in mm"],
-      [{ type: "set_element_values", elementIds: ["mh1"], values: { inlet_capacity: 3 } }, "inlet_capacity is a parameter of Part MH-1's type; set it with set_parameters"],
+      [{ type: "set_element_values", elementIds: ["mh1"], values: { inlet_capacity: 3 } }, 'inlet_capacity is an instance parameter of Part MH-1\'s type: each part keeps its own value. Set it with set_parameters { id: "mh1", scope: "instance", values: { inlet_capacity: … } }'],
       [{ type: "set_parameters", id: "mh1", scope: "instance", values: { "civtest.cover": "grate" } }, "civtest.cover is a pack parameter, not one of the part type's; set it with set_element_values"],
     ];
     for (const [cmd, why] of tries) {

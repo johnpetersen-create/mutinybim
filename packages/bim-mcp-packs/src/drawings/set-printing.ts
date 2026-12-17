@@ -64,6 +64,8 @@ export interface DrawingSetContext {
 export type { IssueCheckResult, IssueSetInput, IssueSetResult, IssueSheetSummary, IssueSummary, PrintSetResult, SetHistory, SetSheetPage } from "@permitzip/bim-editor/contracts/bim/drawing-set-results";
 
 export type OpenSession = <T>(work: (session: AgentSession) => Promise<T>) => Promise<T>;
+/** A preflight needs only the committed model. In-process hosts can supply their own head. */
+type ReadSession = <T>(work: (session: Pick<AgentSession, "model">) => Promise<T>) => Promise<T>;
 
 ensureBimChartKinds();
 
@@ -167,7 +169,7 @@ async function printCheck(ctx: DrawingSetContext, model: ModelState, sheets: rea
 }
 
 /** What issuing these sheets now would find, without issuing: the print check, the revision, the next revision number. */
-export async function checkDrawingSetIssue(ctx: DrawingSetContext, open: OpenSession, input: { readonly sheets?: readonly string[] }): Promise<IssueCheckResult> {
+export async function checkDrawingSetIssue(ctx: DrawingSetContext, open: ReadSession, input: { readonly sheets?: readonly string[] }): Promise<IssueCheckResult> {
   return open(async (s) => {
     const model = s.model();
     const { sheets, missing } = resolveSetSheets(model, input.sheets);

@@ -378,6 +378,10 @@ export function ProjectHubSurface({
               </div>
             </div>
             <UnifiedStorybookBoard
+              projectId={projectId}
+              userId={host.identity?.userId}
+              sampleTemplates={host.data.sampleDecisionTemplates === true}
+              lineageId={currentBranch?.branchId ?? 'main'}
               model={model}
               readerPartyId={readerPartyId}
               canEdit={canEdit}

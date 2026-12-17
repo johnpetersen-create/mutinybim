@@ -14,12 +14,12 @@
  * The runner here answers every run with one fixed output (the real runner is
  * proved by oss-local-end-to-end), so the cases read what the tools sent it.
  */
-import { withExampleTitles } from "../src/scripts/example-index";
+import { compactTaskHints, withExampleTitles } from "../src/scripts/example-index";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { KIT_EXAMPLES, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
+import { allKitRecipes, KIT_EXAMPLES, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
 import { KEPT_SCRIPT_ID, KEPT_SCRIPT_KEEP_MS, LOCAL_SCHEMAS, SCRIPT_EXPIRED_WORDS, createBimToolServer, type BimToolHost } from "@permitzip/bim-mcp";
 import { createLocalHost, startInMemoryModelServer, starterModel, type LocalHostOptions, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
@@ -313,6 +313,62 @@ describe("script-sent-once", () => {
     const full = withExampleTitles(input, titles);
     expect(full.examples).toEqual(['one: Long "quoted" title', "two: OK", "last-key"]);
     expect(withExampleTitles(input, titles, JSON.stringify(full).length).examples[1]).toBe("two");
+  });
+
+  it("shortens hints only when the lookup keys alone exhaust the serialized budget", () => {
+    const input = { examples: ["one", "two"], tasks: { room: "Room layout" }, kit: ["routes (2): pipe"],
+      module: "Detailed defineScript example", send_once: 'script_id and replace; topic:"Sending scripts"' };
+    const compact = (index: typeof input) => ({ ...index, module: "defineScript", send_once: "script_id" });
+    const size = JSON.stringify(input).length;
+    expect(withExampleTitles(input, [], size + 1, compact)).toEqual(input);
+    const reduced = withExampleTitles(input, [], size, compact);
+    expect(reduced).toEqual(compact(input));
+    const budget = JSON.stringify(reduced).length + JSON.stringify('A "title"').length + 1;
+    const result = withExampleTitles(input, ['A "title"', "Longer title"], budget, compact);
+    expect(result).toEqual({ ...reduced, examples: ['one: A "title"', "two"] });
+    expect(JSON.stringify(result).length).toBe(budget - 1);
+  });
+
+  it("prefers redundant task hints and only compacts tasks resolving to the same recipe", () => {
+    const tasks = {
+      "floor area": "Floor and room area",
+      "cost plan": "Cost plan with a conflicting alias",
+      "phase review": "Review a phase",
+      ducts: "Ducts and sizing",
+    };
+    const index = { tasks, examples: ["a".repeat(100)] };
+    const resolve = (task: string) => task === "cost plan" ? "Other recipe" : tasks[task as keyof typeof tasks];
+    const size = JSON.stringify(index).length;
+    expect(compactTaskHints(index, resolve, size + 1)).toBe(index);
+    const result = compactTaskHints(index, resolve, size);
+    expect(result.tasks).toEqual({ ...tasks, "floor area": "floor area" });
+    expect(JSON.stringify(result).length).toBeLessThan(size);
+    expect(index.tasks["floor area"]).toBe("Floor and room area");
+    const larger = { ...index, examples: ["a".repeat(110)] };
+    const extended = compactTaskHints(larger, resolve, size);
+    expect(extended.tasks).toEqual({ ...result.tasks, "phase review": "phase review" });
+    expect(JSON.stringify(extended).length).toBeLessThan(size);
+    const crowded = compactTaskHints({ ...index, examples: ["a".repeat(120)] }, resolve, size);
+    expect(crowded.tasks).toEqual({ ...extended.tasks, ducts: "ducts" });
+    expect(JSON.stringify(crowded).length).toBeLessThan(size);
+  });
+
+  it("retains the reason scripts are blocked, every example and every task topic within the index budget", async () => {
+    const c = await connect(localHost({ scripts: false }));
+    try {
+      const index = await c.call("bim_script_reference", {});
+      expect(JSON.stringify(index).length).toBeLessThan(7_000);
+      expect(index.script_machine).toMatchObject({ ready: false, message: expect.stringContaining("--no-scripts") });
+      expect((index.examples as string[]).map((row) => row.split(": ", 1)[0])).toEqual(KIT_EXAMPLES.map(({ name }) => name));
+      const tasks = index.tasks as Record<string, string>;
+      const recipes = Object.fromEntries(allKitRecipes().map((r) => [r.task, r.name]));
+      expect(Object.keys(tasks)).toEqual(Object.keys(recipes));
+      for (const [task, topic] of Object.entries(tasks)) {
+        expect(await c.call("bim_script_reference", { topic })).toMatchObject({ name: recipes[task] });
+      }
+    } finally {
+      await c.close();
+    }
   });
 
   it("the reference index is short and read once; the rest is fetched one piece at a time", async () => {

@@ -35,7 +35,7 @@ const BARE_EXHAUST_GRILLE: PartTypeDefinition = {
   typeValues: {},
   instanceParams: [],
   tagFields: ["mark"],
-  connectors: [{ id: "neck", label: "Neck", domain: "duct", systemKind: "exhaust_air", position: [0, 0, 2 * IN], direction: [0, 0, 1], shape: "round", diameter: 4 * IN }],
+  connectors: [{ id: "neck", label: "Neck", domain: "duct", systemKind: "exhaust_air", position: [0, 0, 2 * IN], direction: [0, 0, 1], shape: "round", diameter: 4 * IN, endType: "mechanical.flanged", flowDirection: "out" }],
   geometry: [{ kind: "box", center: [0, 0, IN], size: [6 * IN, 6 * IN, 2 * IN] }],
   symbol: [
     { kind: "rect", center: [0, 0], size: [6 * IN, 6 * IN], fill: "mask", pen: "medium" },

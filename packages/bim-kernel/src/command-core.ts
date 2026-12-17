@@ -242,8 +242,10 @@ export function nextConnections(current: readonly Connection[], changes: Structu
   const added = changes.addedConnections ?? [];
   if (cut.length === 0 && added.length === 0) return current;
   const gone = new Set(cut.map((c) => c.id));
-  const present = new Set(current.map((c) => c.id));
-  return [...current.filter((c) => !gone.has(c.id)), ...added.filter((c) => !present.has(c.id))];
+  // A cut and an addition sharing an id replace a joint in one step.
+  const kept = current.filter((c) => !gone.has(c.id));
+  const present = new Set(kept.map((c) => c.id));
+  return [...kept, ...added.filter((c) => !present.has(c.id))];
 }
 
 /** Re-derive, validate and package a command's working copy. Every command ends here. */

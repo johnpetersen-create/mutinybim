@@ -1,4 +1,4 @@
-import { executeCommand, type Actor, type BranchRef, type Changeset, type Command, type CommandError, type Connection, type ElementId, type Interest, type ModelState } from "@permitzip/bim-kernel";
+import { DISCARD_ON_MAIN, executeCommand, type Actor, type BranchBase, type BranchRef, type Changeset, type Command, type CommandError, type Connection, type ElementId, type Interest, type ModelState } from "@permitzip/bim-kernel";
 import { SyncClient, type BranchRequest, type LineageRequest, type MergeRequest } from "./client";
 import type { BranchServerMessage } from "./branches/protocol";
 import type { LineageServerMessage } from "./lineages/protocol";
@@ -250,6 +250,17 @@ export class AgentSession {
     return { ok: false, reason: answer.type === "request_refused" ? answer.reason : UNDO_HISTORY_UNAVAILABLE };
   }
 
+  /**
+   * Main's records and connections at this branch's start for `ids` (#1335),
+   * as the server reads them for `discard_branch_changes`; or the reason in words (on Main: refused).
+   */
+  async branchBase(ids: readonly string[]): Promise<{ readonly ok: true; readonly base: BranchBase } | { readonly ok: false; readonly reason: string }> {
+    if (!this.client.discardChangesAvailable()) return { ok: false, reason: DISCARD_ON_MAIN };
+    const answer = await this.request({ type: "branch_base", ids: [...ids] });
+    if (answer.type === "branch_base_result") return { ok: true, base: answer.base };
+    return { ok: false, reason: answer.type === "request_refused" ? answer.reason : DISCARD_ON_MAIN };
+  }
+
   /** Before an undo: the client learns the history it is decided on, when it didn't see it live. Null when ready. */
   private async readUndoHistory(revision: number): Promise<string | null> {
     if (this.client.committed(revision) || !this.client.undoHistoryAvailable()) return null;
@@ -285,6 +296,11 @@ export class AgentSession {
     if (command.type === "undo") {
       const refused = await this.readUndoHistory(command.revision);
       if (refused) return { status: "refused", code: "undo_refused", message: refused, elementIds: [], latestRevision: this.revision() };
+    }
+    if (command.type === "discard_branch_changes") {
+      const read = await this.branchBase(command.ids);
+      if (!read.ok) return { status: "refused", code: "invalid_value", message: read.reason, elementIds: [], latestRevision: this.revision() };
+      this.client.rememberBranchBase(read.base);
     }
     const model = this.model();
     const planned = this.predict(model, command);
@@ -351,7 +367,7 @@ export class AgentSession {
   private predict(model: ModelState, command: Command) {
     const server = this.client.serverProtocolOf();
     // An undo is decided on the history the client holds (read from the server first when it didn't see it live).
-    return decideWithUpgrades(command, (feature) => peerHas(server, feature), () => executeCommand(model, command, command.type === "undo" ? this.client.undoContext() : {}));
+    return decideWithUpgrades(command, (feature) => peerHas(server, feature), () => executeCommand(model, command, command.type === "undo" || command.type === "discard_branch_changes" ? this.client.predictionContext() : {}));
   }
 
   /** What the server advertised it stores, as an upgrade policy: a host's own preview decides gated shapes the way the server will (round 9 lane Q9). */

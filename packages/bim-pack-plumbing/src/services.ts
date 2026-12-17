@@ -32,9 +32,19 @@ export const PLUMBING_SERVICE_ROWS: readonly ServiceRow[] = [
  * `"other"` on older peers).
  */
 export const PLUMBING_PROCESS_SERVICE_ROWS: readonly ServiceRow[] = [
+  // Keep the existing bare ids first in both the extension point and the registry.
   { id: "compressed_air", label: "Compressed air", discipline: "plumbing", medium: "gas", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("COMPRESSEDAIR"), graphics: { colour: "#00838f", pattern: "dash_dot" }, feature: SERVICES_REGISTRY_FEATURE, flowUnit: "" },
   { id: "vacuum", label: "Vacuum", discipline: "plumbing", medium: "air", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("VACUUM"), graphics: { colour: "#6a1b9a", pattern: "dashed" }, feature: SERVICES_REGISTRY_FEATURE, flowUnit: "" },
   { id: "process_water", label: "Process water", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: ["load.gpm_fixed"], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "ProcessWater"), graphics: { colour: "#00695c", pattern: "dash_dot_dot" }, feature: SERVICES_REGISTRY_FEATURE, pipeFamily: "water", flowUnit: "GPM" },
+  { id: "plumbing_gas.force_main", label: "Sewage force main", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: ["load.gpm_fixed"], asSystem: true, asLoad: false, ifc: dist("SEWAGE"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#765444", pattern: "solid" }, flowUnit: "GPM" },
+  { id: "plumbing_gas.sump_discharge", label: "Pumped stormwater", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: ["load.gpm_fixed"], asSystem: true, asLoad: false, ifc: dist("STORMWATER"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#366392", pattern: "solid" }, flowUnit: "GPM" },
+  // Keep chemical feeds separate from potable water and from one another.
+  { id: "plumbing_gas.detergent", label: "Detergent", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "Detergent"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#9c5eaa", pattern: "dash_dot_dot" }, flowUnit: "GPM" },
+  { id: "plumbing_gas.rinse_agent", label: "Rinse agent", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "RinseAgent"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#5098b7", pattern: "dash_dot_dot" }, flowUnit: "GPM" },
+  { id: "plumbing_gas.diesel_supply", label: "Diesel supply", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "DieselSupply"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#8c6627", pattern: "dash_dot_dot" }, flowUnit: "GPM" },
+  { id: "plumbing_gas.diesel_return", label: "Diesel return", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "DieselReturn"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#a87854", pattern: "dash_dot_dot" }, flowUnit: "GPM" },
+  // A regulator spring case can breathe or relieve gas. It cannot share a drain vent or a gas supply.
+  { id: "plumbing_gas.regulator_vent", label: "Gas regulator vent", discipline: "plumbing", medium: "gas", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "GasRegulatorVent"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#d9a800", pattern: "dashed" }, flowUnit: "" },
 ];
 
 /** Default repeating inline schematic codes for plumbing and gas services. */

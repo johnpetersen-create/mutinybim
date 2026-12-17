@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonicalJson, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, executeCommand, withUpgradePolicy, type BranchBase, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { landingOf, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
@@ -62,14 +62,14 @@ export interface ScriptChangeRefusal {
 }
 
 /** The kernel's words (with its code and element ids) when a batch doesn't apply on `head` (the check says the same). */
-export function editsChange(head: ModelState, output: Extract<ScriptOutput, { kind: "edits" }>, slice: ModelSlice): ScriptEditChangeReport | ScriptChangeRefusal {
+export function editsChange(head: ModelState, output: Extract<ScriptOutput, { kind: "edits" }>, slice: ModelSlice, branchBase?: BranchBase): ScriptEditChangeReport | ScriptChangeRefusal {
   const features = new Set(slice.features);
   return withModelStatePacks(head, () => {
     let model = head;
     const changed = new Set<string>();
     const previewCtx = { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } };
     for (const batch of output.batches) {
-      const landing = landingOf(batch, previewCtx, slice.undo);
+      const landing = landingOf(batch, previewCtx, { ...(slice.undo ? { undo: slice.undo } : {}), ...(branchBase ? { branchBase } : {}) });
       const applied = withUpgradePolicy((f) => features.has(f), () => executeCommand(model, landing.command, landing.context));
       if (!applied.ok) return { refused: applied.error.message, kernel_code: applied.error.code, element_ids: [...applied.error.elementIds] };
       for (const id of applied.changedIds) changed.add(id);

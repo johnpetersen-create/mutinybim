@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isRegistryIdShape, readAuthorRef, type AuthorRef } from "@permitzip/bim-kernel";
-import { KIND_IDS, UNIT_CODES } from "@permitzip/bim-units";
+import { KIND_IDS, UNIT_CODES, unitAllowed } from "@permitzip/bim-units";
 import { itemBase, semver, spdxExpression, text } from "../item-base";
 
 /**
@@ -41,6 +41,9 @@ const quantityParameter = z.object({
   default: z.number().finite().optional(),
   min: z.number().finite().optional(),
   max: z.number().finite().optional(),
+}).refine(({ kind, unit }) => unitAllowed(kind, unit), {
+  path: ["unit"],
+  error: "Choose a display unit that matches the quantity kind",
 });
 
 export const scriptParameterSchema = z.discriminatedUnion("type", [

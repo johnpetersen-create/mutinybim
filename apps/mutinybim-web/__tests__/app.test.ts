@@ -2084,3 +2084,45 @@ test("hosted reviews publish the exact recorded choice independently of recipien
   expect(stale.status).toBe(409);
   expect(await stale.text()).not.toContain(choice.summary);
 }, 60_000);
+
+test("part preview requires the signed-in editor and gives the sealed runner an empty model", async () => {
+  const run = jest.fn(async () => ({
+    ok: false as const, code: "script_error" as const, ms: 1, message: "Provide a length",
+    manifest: { kind: "part" as const, parameters: { length: { type: "number" as const, label: "Length" } }, reads: {}, presets: [] },
+  }));
+  await start({}, undefined, { scripts: { sealed: true, where: "test", availability: async () => ({ ok: true }), run } });
+  const cookie = await signUp("part-designer@example.test");
+  const user = (await app!.db.userByEmail("part-designer@example.test"))!.id;
+  const source = "export default defineScript({ kind: 'part', run() {} })";
+  const send = (body: unknown, headers: Record<string, string> = {}) => fetch(base + "/api/part-preview", {
+    method: "POST", headers: { cookie, origin: base, "content-type": "application/json", "x-part-user": user, ...headers },
+    body: JSON.stringify(body), redirect: "manual",
+  });
+  expect((await send({ source }, { cookie: "" })).status).toBe(401);
+  expect((await send({ source }, { origin: "https://foreign.example" })).status).toBe(403);
+  expect((await send({ source }, { "x-part-user": "different" })).status).toBe(403);
+  expect((await send({ source }, { "content-type": "text/plain" })).status).toBe(415);
+  expect((await send({ source, slice: { modelId: "other" } })).status).toBe(400);
+  expect((await send({ source: "import fs from 'node:fs'" })).status).toBe(400);
+  expect(run).not.toHaveBeenCalled();
+  const response = await send({ source });
+  expect(response.status).toBe(422);
+  expect(await response.json()).toMatchObject({ error: "Provide a length", parameters: { length: { label: "Length" } } });
+  expect(run).toHaveBeenCalledWith(user, expect.objectContaining({
+    source, scriptHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+    slice: expect.objectContaining({ revision: 0, elements: {}, connections: [], features: [], selection: [], reads: {} }),
+  }));
+});
+
+test("part preview refuses an unsealed script host even for its signed-in user", async () => {
+  const run = jest.fn();
+  await start({}, undefined, { scripts: { where: "test", availability: async () => ({ ok: true }), run } });
+  const cookie = await signUp("local-part@example.test");
+  const user = (await app!.db.userByEmail("local-part@example.test"))!.id;
+  const response = await fetch(base + "/api/part-preview", {
+    method: "POST", headers: { cookie, origin: base, "content-type": "application/json", "x-part-user": user },
+    body: JSON.stringify({ source: "export default defineScript({})" }),
+  });
+  expect(response.status).toBe(503);
+  expect(run).not.toHaveBeenCalled();
+});

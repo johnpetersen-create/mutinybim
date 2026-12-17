@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ModelState } from '@permitzip/bim-kernel';
 import { drawings, views } from '@permitzip/bim-mcp-packs';
 import { NOTE_FONTS_DIR } from '@permitzip/bim-sheets';
 import { AgentSession } from '@permitzip/bim-sync';
@@ -11,6 +12,7 @@ const id = z.string().min(1).max(200);
 const target = { projectId: id, modelId: id, byName: z.string().trim().min(1).max(60) };
 const sheets = z.array(id).max(256).optional();
 const request = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('history'), ...target }),
   z.object({ action: z.literal('status'), ...target, sheets }),
   z.object({ action: z.literal('print'), ...target, input: z.object({ sheets, title: z.string().trim().min(1).max(200).optional() }) }),
   z.object({ action: z.literal('issue'), ...target, input: z.object({
@@ -53,7 +55,7 @@ function fileType(projectId: string, file: string): string | null {
 }
 
 /** Use the local host's storage layout and serve its files through this server. */
-export function localDrawingSets(dir: string, projectId: string, servesModel: (id: string) => Promise<boolean>) {
+export function localDrawingSets(dir: string, projectId: string, openModel: (id: string) => Promise<{ sequencer: { head(): Promise<ModelState> } } | null>) {
   const host = drawings.localDrawingSetToolsHost(dir, {
     link: (file) => ({ downloadUrl: `${ROUTE}file?path=${encodeURIComponent(file)}`, expiresInSeconds: views.LOCAL_LINK_SECONDS }),
   });
@@ -76,7 +78,7 @@ export function localDrawingSets(dir: string, projectId: string, servesModel: (i
       res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end(bytes);
       return true;
     }
-    if (action !== 'status' && action !== 'print' && action !== 'issue') return send(res, 404, { error: 'No such drawing set action.' });
+    if (action !== 'history' && action !== 'status' && action !== 'print' && action !== 'issue') return send(res, 404, { error: 'No such drawing set action.' });
     if (req.method !== 'POST' || req.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
       return send(res, 415, { error: 'Send a drawing set request as JSON.' });
     }
@@ -84,7 +86,8 @@ export function localDrawingSets(dir: string, projectId: string, servesModel: (i
     const parsed = request.safeParse(typeof body === 'object' && body !== null && !Array.isArray(body) ? { ...body, action } : null);
     if (!parsed.success) return send(res, 400, { error: "The drawing set request couldn't be read." });
     const { byName, modelId } = parsed.data;
-    if ((parsed.data.projectId !== projectId && parsed.data.projectId !== modelId) || !await servesModel(modelId)) {
+    const served = (parsed.data.projectId === projectId || parsed.data.projectId === modelId) ? await openModel(modelId) : null;
+    if (!served) {
       return send(res, 404, { error: 'This model is not on the local editor server.' });
     }
     const userId = `local-${byName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
@@ -109,9 +112,14 @@ export function localDrawingSets(dir: string, projectId: string, servesModel: (i
       finally { session.close(); }
     };
     try {
+      if (parsed.data.action === 'history') return send(res, 200, await drawings.drawingSetHistory(ctx));
       if (parsed.data.action === 'issue') return send(res, 200, await drawings.issueDrawingSetFor(ctx, open, parsed.data.input));
       if (parsed.data.action === 'print') return send(res, 200, await drawings.printDrawingSet(ctx, open, parsed.data.input));
-      const check = await drawings.checkDrawingSetIssue(ctx, open, { sheets: parsed.data.sheets });
+      // The local single-user host already owns this branch. Opening another
+      // WebSocket just to check status exports and parses the entire project
+      // on every branch switch. Use its committed snapshot for this read only.
+      const model = await served.sequencer.head();
+      const check = await drawings.checkDrawingSetIssue(ctx, (read) => read({ model: () => model }), { sheets: parsed.data.sheets });
       return send(res, 200, { check, history: await drawings.drawingSetHistory(ctx) });
     } catch (error) {
       console.error('[bim-devserver] local drawing set request failed', { action, modelId, error });

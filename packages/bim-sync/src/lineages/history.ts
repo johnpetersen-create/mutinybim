@@ -43,5 +43,12 @@ export function lineageHistory(chain: HistoryChain, readerOf: (lineageId: string
       }
       return target.settingsAt(revision);
     },
+    connectionsAt: (revision, ids) => {
+      const target = reader(owner(revision));
+      if (!target.connectionsAt) {
+        throw new Error(`The history reader for "${owner(revision)}" does not support connectionsAt.`);
+      }
+      return target.connectionsAt(revision, ids);
+    },
   };
 }

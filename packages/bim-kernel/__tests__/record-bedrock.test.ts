@@ -9,6 +9,7 @@ import {
 } from "../src";
 import { BUILTIN_FIRM_DECISION_TEMPLATES, decisionTemplateFromDetermination, parseItem } from "../../bim-library/src";
 import { createShowcaseDemoModel } from "../../bim-first-party/src/seed";
+import { releaseBuswaySegment } from "./fixtures/shared-busway";
 
 describe("Unified Record Bedrock (links, multi-firm privacy, evidence, reliance, PE sign-off & firm library)", () => {
   test("unifies Showcase Campus determinations, RFIs, submittals, divergences, 4D stages, PE sign-offs, and host Change Orders with fail-closed multi-firm privacy & Reliance", () => {
@@ -79,17 +80,31 @@ describe("Unified Record Bedrock (links, multi-firm privacy, evidence, reliance,
     expect(recordValidityOf(base, "issued-campus-dd-rev1")?.state).toBe("holds");
 
     const buswayId = detEor.elementIds[0]!;
-    const blocked = executeCommand(base, { type: "delete_elements", ids: [buswayId], policy: "disconnect" });
-    expect(blocked.ok).toBe(false);
-    if (!blocked.ok) expect(blocked.error.message).toContain("det-campus-busway-basis");
+    const remove = { type: "delete_elements" as const, ids: [buswayId], policy: "disconnect" as const };
+    const approval = { overrideDeterminationIds: ["det-campus-busway-basis"] };
 
-    const overridden = executeCommand(
-      base,
-      { type: "delete_elements", ids: [buswayId], policy: "disconnect" },
-      { overrideDeterminationIds: ["det-campus-busway-basis"] },
-    );
+    // The shared busway now carries rack feeders. Even a decision override
+    // cannot leave a surviving feeder referring to a deleted segment.
+    const assigned = executeCommand(base, remove, approval);
+    expect(assigned.ok).toBe(false);
+    if (!assigned.ok) expect(assigned.error.message).toContain(`needs run segment ${buswayId}`);
+
+    const cleared = releaseBuswaySegment(base, buswayId);
+    expect(recordValidityOf(cleared, "det-campus-busway-basis")?.state).toBe("holds");
+    expect(recordValidityOf(cleared, "issued-campus-dd-rev1")?.state).toBe("holds");
+
+    const blocked = executeCommand(cleared, remove);
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) {
+      expect(blocked.error.code).toBe("forbidden");
+      expect(blocked.error.message).toContain("det-campus-busway-basis");
+    }
+
+    const overridden = executeCommand(cleared, remove, approval);
     expect(overridden.ok).toBe(true);
-    const mutated = overridden.ok ? overridden.model : base;
+    if (!overridden.ok) throw new Error(overridden.error.message);
+    const mutated = overridden.model;
+    expect(mutated.elements[buswayId]).toBeUndefined();
     expect(recordValidityOf(mutated, "det-campus-busway-basis")?.state).toBe("may_not_hold");
     expect(recordValidityOf(mutated, "issued-campus-dd-rev1")?.state).toBe("may_not_hold");
     const afterSb = unifiedStorybook(mutated, { readerPartyId: "firm:mep-eor" });

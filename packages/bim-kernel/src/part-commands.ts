@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
 import { canonicalJson } from "./canonical";
 import { unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
@@ -213,6 +214,13 @@ export const partCommandSchemas = [
     /** The revision to undo: one of your own changes. Undoing an undo is redo. */
     revision: z.number().int().min(1),
   }),
+  z.object({
+    type: z.literal("discard_branch_changes"),
+    /** Elements to take back to Main's version at the branch's start (created → removed, deleted → back with their ids, edited → Main's record). */
+    ids: z.array(idSchema).min(1).max(500),
+    /** Why, in words, for the approval card and history. */
+    reason: z.string().trim().min(1).max(200).optional(),
+  }),
 ] as const;
 
 export const partCommandSchema = z.discriminatedUnion("type", [...partCommandSchemas]);
@@ -221,6 +229,11 @@ export type PartCommand = z.infer<typeof partCommandSchema>;
 export interface CommandContext {
   /** Committed changesets from the undo target revision onward (undo only). */
   readonly history?: readonly Changeset[];
+  /**
+   * `discard_branch_changes` only: Main's records and connections at the
+   * branch's base for the ids it names, read by the model server. A client can't send it.
+   */
+  readonly branchBase?: BranchBase;
   /** Who is asking (undo only: you may undo only your own changes). */
   readonly actorId?: string;
   /** The checked actor deciding the command (questions record who asked, answered and replied). */
@@ -1381,5 +1394,7 @@ export function executePartCommand(model: ModelState, command: PartCommand, cont
       return createLevel(model, command);
     case "undo":
       return undo(model, command, context);
+    case "discard_branch_changes":
+      return discardBranchChanges(model, command, context);
   }
 }

@@ -68,6 +68,31 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     }
   });
 
+  it("keeps both ends plumb and the full vertical depth on a falling diagonal beam", () => {
+    const m = twoLevels("beam-falling-diagonal");
+    const start = { x: 1000, y: 500 }, end = { x: 2200, y: 2100 };
+    m.ok({ type: "create_element", elementId: "beam", levelId: "L2", kind: "beam", size: { widthMm: 80, depthMm: 250 },
+      placement: { kind: "line", start, end } });
+    m.ok({ type: "set_element_placement", elementId: "beam", placement: { kind: "line", levelId: "L2", start, end,
+      startOffsetMm: 1700, endOffsetMm: 200, lateral: "center", vertical: "top" } });
+    const { file } = roundTrip(m.head);
+    const solid = extrusionOf(file, ofType(file, "IFCBEAM")[0]!);
+    const profile = file.entities.get(ref(solid, 0))!;
+    const frame = file.entities.get(ref(solid, 1))!;
+    const xyz = (id: number) => {
+      const args = file.entities.get(id)?.args[0];
+      if (args?.kind !== "list") throw new Error("Expected three coordinates");
+      return args.items.map(t => t.kind === "number" ? t.value : null);
+    };
+    // The end plane is normal to the 2 m plan run. The 1.5 m fall is in the sweep only.
+    expect([num(profile, 3), num(profile, 4)]).toEqual([80, 250]);
+    expect(xyz(ref(frame, 0))).toEqual([1000, 500, 1575]);
+    expect(xyz(ref(frame, 1))).toEqual([0.6, 0.8, 0]);
+    expect(xyz(ref(frame, 2))).toEqual([-0.8, 0.6, 0]);
+    expect(xyz(ref(solid, 2))).toEqual([0, -0.6, 0.8]);
+    expect(num(solid, 3)).toBe(2500);
+  });
+
   it("brings level beams back as beams on their line, and a sloped one stays linked because it slopes", () => {
     const model = framing();
     const { back, of } = roundTrip(model);

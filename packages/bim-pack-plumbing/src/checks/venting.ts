@@ -207,6 +207,35 @@ function ventEndsNear(index: VentEnds, minX: number, minY: number, maxX: number,
   return out;
 }
 
+/** In-line parts that hold water or move it (a trap, an interceptor, a pump or its basin): a drainage walk stops at them. */
+const TRAPPING_INLINE_RE = /\b(interceptors?|separators?|traps?|pumps?|basins?|ejectors?|neutrali[sz]ers?|tanks?|sumps?|lift[- ]stations?|manholes?)\b/i;
+
+/**
+ * The pipes beyond an in-line drainage part that a walk reaches on one of its ports
+ * (`part#port`): a cleanout or a backwater valve is part of the pipe it sits on, so
+ * drainage and venting walks go on through it. Empty for a fixture, a part that holds or
+ * moves water (a trap, an interceptor, a pump), a sewer connection, or a part the kernel
+ * doesn't join through (`runNeighbours` gives no other port of the same part).
+ */
+export function throughInlineDrainPart(els: Elements, node: string): string[] {
+  const hash = node.indexOf("#");
+  if (hash < 0) return [];
+  const part = els[node.slice(0, hash)];
+  if (part?.kind !== "part" || isPlumbingFixturePart(els, part)) return [];
+  const def = partDefOf(els, part);
+  if (!def) return [];
+  const role = readPartParam(def, part, "drainage_role");
+  if (role === "sewer_connection" || role === "sewage_pump") return [];
+  if (!isCleanoutPart(els, part) && TRAPPING_INLINE_RE.test(`${def.familyName} ${def.typeName}`)) return [];
+  const own = `${part.id}#`;
+  const out: string[] = [];
+  for (const sibling of runNeighbours(els, node)) {
+    if (!sibling.startsWith(own)) continue;
+    for (const beyond of runNeighbours(els, sibling)) if (!beyond.startsWith(own) && !out.includes(beyond)) out.push(beyond);
+  }
+  return out;
+}
+
 export function isPlumbingFixturePart(els: Elements, part: PartInstance): boolean {
   const def = partDefOf(els, part);
   if (!def || def.category !== "plumbing_fixture") return false;
@@ -361,6 +390,11 @@ export function checkCircuitVenting(model: Pick<ModelState, "elements">, rulesOv
         const part = els[node.slice(0, hash)];
         if (part?.kind === "part" && isPlumbingFixturePart(els, part)) {
           fixtureParts.set(part.id, part);
+        }
+        for (const nb of throughInlineDrainPart(els, node)) {
+          if (localSeen.has(nb)) continue;
+          localSeen.add(nb);
+          queue.push(nb);
         }
         continue;
       }
@@ -767,6 +801,7 @@ function fixturesDrainingIntoStack(els: Elements, ids: ReadonlySet<string>, stac
     if (hash >= 0) {
       const part = els[node.slice(0, hash)];
       if (part?.kind === "part" && isPlumbingFixturePart(els, part)) fixtures.set(part.id, part.levelId);
+      for (const nb of throughInlineDrainPart(els, node)) visit(nb);
       continue;
     }
     const el = els[node];
@@ -885,6 +920,11 @@ function ventedApartFromStack(els: Elements, part: PartInstance, stackIds: Reado
     if (hash >= 0) {
       const other = els[node.slice(0, hash)];
       if (other?.kind === "part" && other.id !== part.id && isPlumbingFixturePart(els, other)) branchFixtures.push(other);
+      for (const nb of throughInlineDrainPart(els, node)) {
+        if (seen.has(nb)) continue;
+        seen.add(nb);
+        queue.push(nb);
+      }
       continue;
     }
     const el = els[node];
@@ -1092,6 +1132,12 @@ export function checkTrapVenting(model: Pick<ModelState, "elements">, rulesOverr
         const other = els[pid];
         if (other?.kind === "part" && isPlumbingFixturePart(els, other)) {
           sameBranchFixtures.push(other);
+        }
+        // A cleanout or backwater valve on the branch is part of the pipe: go on through it.
+        for (const nb of throughInlineDrainPart(els, node)) {
+          if (seen.has(nb)) continue;
+          seen.add(nb);
+          queue.push(nb);
         }
         continue;
       }

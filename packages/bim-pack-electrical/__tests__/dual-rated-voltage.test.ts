@@ -68,6 +68,8 @@ function place(b: Building, id: string, mark: string, def: PartTypeDefinition): 
 
 describe("dual-rated (208/230 V) equipment", () => {
   it("reads every rating from the text it is written in", () => {
+    expect(parseRatedVoltages("24/48", "connector")).toEqual([24, 48]);
+    expect(parseRatedVoltages("208/1/60")).toEqual([208]);
     expect(parseRatedVoltages("208/230")).toEqual([208, 230]);
     expect(parseRatedVoltages("208-230/1/60")).toEqual([208, 230]);
     expect(parseRatedVoltages("230 V")).toEqual([230]);

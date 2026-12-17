@@ -1,4 +1,4 @@
-import type { ParamValue } from "@permitzip/bim-kernel";
+import { builtinPartType, type ParamValue } from "@permitzip/bim-kernel";
 
 /**
  * What a part is in IFC 4.3, when its class is a part category's built-in
@@ -10,7 +10,9 @@ import type { ParamValue } from "@permitzip/bim-kernel";
  * - `heater_kind`: a water heater (the AEC library's water heater class reads
  *   the same value and names the same `IfcBoiler` `WATER`);
  * - `drainage_role`: a building-sewer part the drainage checks read;
- * - `default_connection_type`: its starter connection type's designator.
+ * - `default_connection_type`: its starter connection type's designator
+ * - `reference_type`: the original library type behind a product variant
+ * - the explicit valve family for valves with no calculated service load.
  *
  * A row applies only under the entity its category's class is homed on, so
  * a pack or firm class with an entity of its own is never changed, and the
@@ -41,6 +43,8 @@ const FIXTURES: ReadonlyMap<string, PartEntity> = new Map(
   Object.entries({
     "WC-FT": row("IfcSanitaryTerminal", "TOILETPAN"),
     "WC-FV": row("IfcSanitaryTerminal", "TOILETPAN"),
+    "WC-4350": row("IfcSanitaryTerminal", "TOILETPAN"),
+    "LAV-38": row("IfcSanitaryTerminal", "WASHHANDBASIN"),
     UR: row("IfcSanitaryTerminal", "URINAL"),
     LAV: row("IfcSanitaryTerminal", "WASHHANDBASIN"),
     HS: row("IfcSanitaryTerminal", "WASHHANDBASIN"),
@@ -111,6 +115,13 @@ interface HomeSpec {
   readonly heater: PartEntity | null;
 }
 
+// Some valves have no connection load designator. These exact family names
+// also identify their previously saved variants without changing pinned types.
+const VALVE_FAMILIES: ReadonlyMap<string, PartEntity> = new Map([
+  ["Air admittance valve", row("IfcValve", "ANTIVACUUM")],
+  ["Utility gas service pressure reducer", row("IfcValve", "PRESSUREREDUCING")],
+]);
+
 const NO_ROWS: ReadonlyMap<string, PartEntity> = new Map();
 
 /** The category homes this reads under (upper case), with what places a part there. */
@@ -125,7 +136,7 @@ const text = (v: ParamValue | undefined): string | null => (typeof v === "string
  * The entity and PredefinedType a part of a category's built-in class is
  * written as; null when its class's entity isn't one this reads under.
  */
-export function partEntity(home: string, typeValues: Readonly<Record<string, ParamValue>>): PartEntity | null {
+export function partEntity(home: string, typeValues: Readonly<Record<string, ParamValue>>, familyName: string): PartEntity | null {
   const at = HOMES.get(home.toUpperCase());
   if (!at) return null;
   if (at.heater && text(typeValues.heater_kind)) return at.heater;
@@ -133,7 +144,21 @@ export function partEntity(home: string, typeValues: Readonly<Record<string, Par
   const byRole = role ? at.byDrainageRole.get(role) : undefined;
   if (byRole) return byRole;
   const designator = text(typeValues.default_connection_type);
-  return (designator ? at.byConnectionType.get(designator) : undefined) ?? row(at.entity);
+  const direct = designator ? at.byConnectionType.get(designator) : undefined;
+  if (direct) return direct;
+  // A product can carry a more specific load type, or no demand at all
+  // (e.g. a pump). Inherit only the original type's classification within
+  // this same category. Never change the actual equipment connection load.
+  const reference = text(typeValues.reference_type);
+  const base = reference ? builtinPartType(reference)?.definition : undefined;
+  const starter = text(base?.typeValues.default_connection_type);
+  const category = at.entity === "IfcValve" ? "pipe_accessory" : "plumbing_fixture";
+  if (base?.category === category && starter) {
+    const inherited = at.byConnectionType.get(starter);
+    if (inherited) return inherited;
+  }
+  const valve = at.entity === "IfcValve" ? VALVE_FAMILIES.get(familyName) : undefined;
+  return valve ?? row(at.entity);
 }
 
 const homesOf = new Map<string, Array<{ readonly home: string; readonly predefinedType: string }>>();

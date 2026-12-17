@@ -3,6 +3,7 @@ import {
   PartGeometryUnavailableError,
   PartModelError,
   executeCommand,
+  type BranchBase,
   partConnectorServiceProblems,
   partTypeImportReport,
   partTypeIssues,
@@ -51,6 +52,8 @@ export interface CheckOptions {
    * The slice the script ran on. For a creation refusal, it can say that the script did not read the requested ID.
    */
   readonly slice?: Pick<ModelSlice, "complete" | "reads" | "elements" | "undo">;
+  /** Main at the branch's start for a discard's ids, read by the host after the run (#1335). */
+  readonly branchBase?: BranchBase;
 }
 
 /**
@@ -136,7 +139,7 @@ function checkIn(model: ModelState, raw: unknown, options: CheckOptions): Output
   const scriptCheckCtx = { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } };
   for (const [index, batch] of output.batches.entries()) {
     // A one-step undo batch is decided as the bare `undo` it lands as, on the history the run read (#1335).
-    const landing = landingOf(batch, scriptCheckCtx, options.slice?.undo);
+    const landing = landingOf(batch, scriptCheckCtx, { ...(options.slice?.undo ? { undo: options.slice.undo } : {}), ...(options.branchBase ? { branchBase: options.branchBase } : {}) });
     const preview = previewEdit(head, landing.command, { label: batch.label, context: landing.context });
     if (preview.status === "refused") {
       const refusal = kernelRefusalFields(preview);

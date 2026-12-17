@@ -67,6 +67,16 @@ describe("branch from a branch (#1339)", () => {
     expect(main.client.mergeIntoAvailable()).toBe(true);
   });
 
+  it("reads the parent branch's base for discard after a nested rebase", async () => {
+    const { a, b, aId } = await unifiedSet();
+    a.client.submit({ type: "create_level", levelId: "lvl-parent-only", name: "Parent only", elevationMm: 4000 });
+    for (let i = 0; i < 20 && a.outcomes.length === 0; i++) await settle();
+    expect(a.outcomes[0]?.status).toBe("committed");
+    const updated = expectAnswer(await b.client.request({ type: "branch_rebase" }), "branch_rebase_result");
+    const result = expectAnswer(await b.client.request({ type: "branch_base", ids: ["lvl-parent-only"] }), "branch_base_result");
+    expect(result.base).toMatchObject({ parentBranchId: aId, revision: updated.branch.baseRevision, elements: { "lvl-parent-only": { kind: "level" } } });
+  });
+
   it("refuses a fork from a closed branch and a revision newer than the branch", async () => {
     const { main, aId } = await unifiedSet();
     expect((await main.client.request({ type: "branch_create", name: "Too new", from: aId, fromRevision: 10_000 })).type).toBe("request_refused");

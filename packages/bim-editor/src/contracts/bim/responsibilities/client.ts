@@ -13,16 +13,18 @@ import { EditorServiceUnavailableError } from "@permitzip/bim-editor/host/unavai
 
 type ResponsibilitiesPort = EditorDataHost["responsibilities"]
 
-async function call<T>(port: ResponsibilitiesPort, send: (port: NonNullable<ResponsibilitiesPort>) => Promise<EditorDataAnswer>, what: string): Promise<T> {
+async function call<T>(port: ResponsibilitiesPort, send: (port: NonNullable<ResponsibilitiesPort>) => Promise<EditorDataAnswer>, what: string, signal?: AbortSignal): Promise<T> {
   if (!port) throw new EditorServiceUnavailableError("Responsibilities and merges")
   let res: EditorDataAnswer
   try {
     res = await send(port)
   } catch (err) {
+    if (signal?.aborted) throw err
     console.error(`[bim/responsibilities] ${what} unreachable`, err)
     throw new Error(`Couldn't reach the app to ${what}. Check your connection and try again.`)
   }
   const body: unknown = await res.json().catch((err: unknown) => {
+    if (signal?.aborted) throw err
     console.error(`[bim/responsibilities] ${what} answered without JSON`, { status: res.status, err })
     return null
   })
@@ -35,7 +37,7 @@ async function call<T>(port: ResponsibilitiesPort, send: (port: NonNullable<Resp
 }
 
 export function fetchResponsibilitiesFrom(port: ResponsibilitiesPort, projectId: string, signal?: AbortSignal): Promise<ResponsibilitiesResponse> {
-  return call(port, (p) => p.list({ projectId }, { signal }), "load who is responsible")
+  return call(port, (p) => p.list({ projectId }, { signal }), "load who is responsible", signal)
 }
 
 export type NameInput =
@@ -65,7 +67,7 @@ export function acceptResponsibilityFrom(port: ResponsibilitiesPort, projectId: 
 }
 
 export function fetchMergesFrom(port: ResponsibilitiesPort, projectId: string, signal?: AbortSignal): Promise<MergesResponse> {
-  return call(port, (p) => p.merges({ projectId }, { signal }), "load merges")
+  return call(port, (p) => p.merges({ projectId }, { signal }), "load merges", signal)
 }
 
 export function proposeMergeFrom(port: ResponsibilitiesPort, projectId: string, preview: MergePreview): Promise<{ id: string; refreshed: boolean }> {

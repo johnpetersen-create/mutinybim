@@ -36,6 +36,8 @@ export type AssetLibraryDiscipline = string
 const MM_PER_FOOT = 304.8
 
 export interface AssetLibraryPanelProps {
+  /** The workspace library supplies one tab bar shared with the part browser. */
+  readonly integrated?: boolean
   /** Controlled active tab. When omitted, the panel manages its own tab state. */
   readonly activeTab?: AssetLibraryTab
   /** Initial active tab when uncontrolled (defaults to `'assets'`). */
@@ -332,6 +334,7 @@ function VisualAssetPreview({ asset }: { readonly asset: VisualAssetDef }): Reac
  * community catalog feeds (`extraAssets`, `extraMaterials`, `extraLayerSets`).
  */
 export function AssetLibraryPanel({
+  integrated = false,
   activeTab,
   defaultTab = 'assets',
   onTabChange,
@@ -688,7 +691,7 @@ export function AssetLibraryPanel({
         data-testid="asset-library-tabs"
         className="flex min-h-0 flex-1 flex-col"
       >
-        <TabsList className="grid w-full shrink-0 grid-cols-3">
+        <TabsList className={integrated ? 'hidden' : 'grid w-full shrink-0 grid-cols-3'}>
           <TabsTrigger value="assets" data-testid="asset-library-tab-assets" className="gap-1.5 text-xs">
             <Box className="size-3.5 shrink-0" />
             <span className="truncate">Visual Assets</span>

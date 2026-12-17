@@ -8,8 +8,8 @@
  * a link reads as its trade, a sheet as the discipline its number names.
  * Stored partitions are unchanged, so existing models need no migration.
  */
-import { partitionOf, type BimElement } from "@permitzip/bim-kernel";
-import { elementDiscipline, queryElements, sheetNumberDiscipline } from "../src";
+import { partitionKey, partitionOf, type BimElement } from "@permitzip/bim-kernel";
+import { elementDiscipline, queryElements, sheetNumberDiscipline, summarizeModel } from "../src";
 import { referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 function model() {
@@ -47,6 +47,17 @@ describe("discipline computed on read", () => {
     expect(mech).not.toContain("s-e");
     expect(elementDiscipline(m.elements["s-x"] as BimElement)).toBe(partitionOf(m.elements["s-x"] as BimElement).discipline);
     expect(queryElements(m, { kinds: ["sheet"], discipline: "fire_protection" }).rows.map((r) => r.id)).toEqual(["s-fp"]);
+  });
+
+  it("uses the same electrical areas for filters, rows and summary counts", () => {
+    const m = model();
+    const rows = queryElements(m, { discipline: "electrical" }).rows;
+    const summary = summarizeModel(m);
+    const areas = summary.areas.filter(area => area.discipline === "electrical");
+    expect(rows.some(row => row.id === "s-e")).toBe(true);
+    expect(rows.some(row => row.id === "f-h1")).toBe(true);
+    for (const row of rows) expect(areas.map(area => partitionKey(area))).toContain(row.area);
+    expect(areas.reduce((n, area) => n + area.elements, 0)).toBe(rows.length);
   });
 
   it("a discipline the sheet was given wins over its number", () => {

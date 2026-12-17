@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import {
   costReportDigest,
   elementValues,
@@ -223,7 +224,7 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
       name: "5D Cost Scope Key Plan (Unified Campus Buildings A & B)",
       viewType: "floor_plan",
       crop: { min: pt(-48 * FT, -40 * FT), max: pt(260 * FT, 108 * FT) },
-      props: { level: "Level 1", scale: 360, cutHeightMm: 1400, discipline: "architecture" },
+      props: { level: "Level 1", scale: 360, cutHeightMm: 1400, discipline: "architecture", ...CAMPUS_KEY_PLAN },
     },
     { type: "create_sheet", sheetId, number: "G-901", name: "CAMPUS 5D BUDGET & LIVE QTO ESTIMATE", discipline: "general", group: "General", sortOrder: 901 },
     { type: "place_viewport", viewportId: "vp-5d-campus-key", sheetId, viewId: "view-5d-campus-key", center: { x: 385, y: 165 } },

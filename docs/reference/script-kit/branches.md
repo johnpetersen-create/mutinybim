@@ -15,6 +15,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them).
 - [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main).
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
+- [`branches.discardChanges`](#branchesdiscardchanges): Discard this branch's changes to these elements: each goes back to the parent’s version at the branch base (Main or a parent branch).
 - [`branches.ownRevisions`](#branchesownrevisions): Your own saved revisions on this branch, newest first, from the history the script declared with `reads: { undo: true }` (the branch's last 100 saves) or `reads: { undo: <revision> }` (from that revision on): each with its command, label, time, element count and whether a standing undo took it back.
 - [`branches.undo`](#branchesundo): Undo one of your own saved revisions on this branch (default: your newest one that isn't an undo and still stands): the kernel's collaborative undo, previewed like any result (restored, edited and removed elements listed, original ids kept) and applied through `bim_apply_output` as one undo step.
 
@@ -278,6 +279,39 @@ export default defineScript({
     }
     branches.close(ctx, { target: done.id, reason: "Carried into the unified branch" });
     ctx.label(`Close branch "${done.name}"`);
+  },
+});
+```
+
+</details>
+
+## branches.discardChanges
+
+Discard this branch's changes to these elements: each goes back to the parent’s version at the branch base (Main or a parent branch). Created on the branch → removed; deleted → back with its original id; edited → the parent’s record. Runs are re-attached to the parts they were connected to on the parent, and the model's connections come back; one that can't be put back refuses, naming why. The model server reads the branch base itself, the preview lists the restored, edited and removed ids, and it applies through `bim_apply_output` as one step. Refused on Main, for an id on neither side, and for locked elements. Robust after `branches.rebaseFromMain` (it works per element, not per revision). Make it the script's only edit.
+
+```ts
+discardChanges(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly reason?: string }): void
+```
+
+Topics: discard, discard changes, revert, reset, restore, main, base, original ids, rebase
+
+Search phrases: discard branch changes, discard my changes, discard changes to these elements, revert to main, reset to main, restore from main, throw away branch changes, undo branch changes, put back what main has, restore deleted element on a branch
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["wall-1"] },
+  parameters: {},
+  run(ctx) {
+    if (!branches.current(ctx)) {
+      ctx.report("Discard needs a branch", "Switch to a branch first: on Main there is nothing to discard back to.");
+      return;
+    }
+    branches.discardChanges(ctx, { ids: ["wall-1"], reason: "Design reversed" });
+    ctx.label("Discard the branch's change to wall-1");
   },
 });
 ```

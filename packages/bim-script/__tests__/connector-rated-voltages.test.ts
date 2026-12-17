@@ -24,6 +24,16 @@ describe("PartBuilder electrical connector voltage", () => {
     expect(aux).toMatchObject({ voltage: 230, values: { "electrical.rated_voltages": "208/230" } });
   });
 
+  it("retains parameter bindings and additional values alongside nameplate ratings", () => {
+    const b = unit();
+    const voltage = b.param("supply_volts", { label: "Supply voltage", value: 277 });
+    b.connector("top", { id: "power", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage });
+    b.connector("back", { id: "aux", label: "Auxiliary", domain: "electrical", systemKind: "power", shape: "none", voltage: [24, 48], values: { "electrical.notes": "Control" } });
+    const [supply, aux] = b.build().connectors;
+    expect(supply?.voltage).toEqual({ param: "supply_volts" });
+    expect(aux?.values).toEqual({ "electrical.rated_voltages": "24/48", "electrical.notes": "Control" });
+  });
+
   it("keeps one voltage as it was, with no connector values", () => {
     const b = unit();
     b.connector("top", { id: "power", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage: 208, poles: 2 });

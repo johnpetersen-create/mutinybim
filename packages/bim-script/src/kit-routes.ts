@@ -710,7 +710,8 @@ export const routes = {
    * Grade level pipe already drawn (`set_slope`, one per piece): a vent header drawn level, which has to
    * drain back to the drainage pipe by gravity (IPC 905.2), or a drain re-sloped. Each piece keeps one end
    * and the other rises or drops; what is connected beyond that end follows (level runs move with it,
-   * plumb runs stretch, a fixed part refuses). Pieces are graded in drain order, so a header of several
+   * plumb runs stretch, a fixed part refuses). A tee or double vent tee hosted partway along a piece keeps
+   * its station on the graded centreline and carries its branch runs the same way. Pieces are graded in drain order, so a header of several
    * pieces falls continuously into what it drains to. A piece already at the slope is left alone.
    * Returns the ids it graded. Reads: `run_segment`.
    *

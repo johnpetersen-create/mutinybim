@@ -33,7 +33,12 @@ function kitchenGrille(width: number, cfm: number): PartTypeDefinition {
     typeValues: {},
     instanceParams: [],
     tagFields: ["mark"],
-    connectors: [{ id: "inlet", label: "Inlet", domain: "duct", systemKind: "exhaust_air", position: [0, 0, 2 * IN], direction: [0, 0, 1], shape: "rect", width: width * IN, height: 4 * IN }],
+    // The branch terminates here geometrically, but exhaust travels from the room into the duct.
+    connectors: [{
+      id: "inlet", label: "Exhaust neck", domain: "duct", systemKind: "exhaust_air",
+      position: [0, 0, 2 * IN], direction: [0, 0, 1], shape: "rect", width: width * IN, height: 4 * IN,
+      flowDirection: "out", endType: "mechanical.flanged",
+    }],
     geometry: [{ kind: "box", center: [0, 0, IN], size: [12 * IN, 12 * IN, 2 * IN] }],
     symbol: [
       { kind: "rect", center: [0, 0], size: [12 * IN, 12 * IN], fill: "mask", pen: "medium" },

@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   PART_VIEWS,
   connectorPlacementWarnings,
+  partConnectorWarnings,
   definitionTypes,
   exampleFloorDrain,
   exampleRooftopUnit,
@@ -124,13 +125,12 @@ export function registerBimPartEditorTools(server: McpServer): void {
         const types = definitionTypes(def);
         const notes = def.model ? resolvePartModel(def.model, (d) => resolveDim(def, {}, d)).notes : [];
         const drawProblems: string[] = [];
-        const warnings: string[] = [];
+        const warnings = partConnectorWarnings(def);
         const summary = types.map(({ typeId, definition }) => {
           const prims = resolveGeometry(definition);
           const b = localBounds(prims);
           const drawn = definition.model ? sizeMesh(definition) : { triangles: 0, problem: null };
           if (drawn.problem) drawProblems.push(`${definition.typeName}: ${drawn.problem}`);
-          warnings.push(...connectorPlacementWarnings(definition.typeName, b, resolveConnectors(definition), prims.map((p) => localBounds([p]))));
           return {
             type_id: typeId,
             size: definition.typeName,

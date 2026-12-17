@@ -173,10 +173,22 @@ export const plumbingCodeRulesSchema = z
         spacingBySize: z.array(cleanoutSpacingBandSchema).min(1).max(20).optional(),
         /** Cumulative horizontal change of direction before a cleanout is required (deg; IPC 708.1.4 default 45°, UPC 707.4 135°). */
         maxDirectionChangeDeg: z.number().finite().positive().max(360).optional(),
-        /** Require a cleanout at the base of each drainage stack (IPC 708.1.5, default true). */
+        /** One cleanout serves every change of direction within this developed length after it (ft; IPC 708.1.4 default 40). */
+        directionChangeRunFt: z.number().finite().nonnegative().max(1000).optional(),
+        /**
+         * Require a cleanout at the base of each drainage stack. Default by the code edition in `codeBasis`:
+         * on for IPC 2015 and earlier (708.3.4), off for IPC 2018 and later and the codes built on them (VPC 2021).
+         */
         requireAtStackBase: z.boolean().optional(),
-        /** Require a cleanout near the building drain exit / sewer connection (IPC 708.1.2, default true). */
+        /** Require a cleanout at the upper terminal of each horizontal drain. Default by `codeBasis`: on for the UPC (707.4), off for the IPC. */
+        requireAtUpperEnd: z.boolean().optional(),
+        /** Require a cleanout near the junction of the building drain and the building sewer (IPC 708.1.3, default true). */
         requireAtBuildingExit: z.boolean().optional(),
+        /**
+         * Count cleanout equivalents (IPC 708.1.6): a water closet (integral trap) and a removable P-trap, for drain piping
+         * up to one size larger than the trap (708.1.5 Exception 1). Never at the building drain/sewer junction (708.1.3). Default true.
+         */
+        creditEquivalents: z.boolean().optional(),
         /** Distance (ft) within which an existing cleanout satisfies a required spot (default 3 ft). */
         existingClearanceFt: z.number().finite().positive().max(50).optional(),
       })
@@ -263,8 +275,11 @@ export interface ResolvedPlumbingCodeRules {
     readonly maxSpacingSmallDrainFt: number;
     readonly spacingBySize: readonly CleanoutSpacingBand[];
     readonly maxDirectionChangeDeg: number;
+    readonly directionChangeRunFt: number;
     readonly requireAtStackBase: boolean;
+    readonly requireAtUpperEnd: boolean;
     readonly requireAtBuildingExit: boolean;
+    readonly creditEquivalents: boolean;
     readonly existingClearanceFt: number;
   };
   readonly venting: {
@@ -313,8 +328,11 @@ export const DEFAULT_PLUMBING_CODE_RULES: ResolvedPlumbingCodeRules = {
       { maxNominalIn: 1000, spacingFt: 100 },
     ],
     maxDirectionChangeDeg: 45,
-    requireAtStackBase: true,
+    directionChangeRunFt: 40,
+    requireAtStackBase: false,
+    requireAtUpperEnd: false,
     requireAtBuildingExit: true,
+    creditEquivalents: true,
     existingClearanceFt: 3,
   },
   venting: {
@@ -396,6 +414,21 @@ export const plumbingSettingsEntrySchema = z
   .strict();
 export type PlumbingSettingsEntry = z.infer<typeof plumbingSettingsEntrySchema>;
 
+/**
+ * The cleanout spots a code edition requires beyond spacing, changes of direction and the building
+ * drain junction, read from the project's code basis label:
+ *  - the base of each stack: IPC 2015 and earlier (708.3.4), and the state codes built on them; IPC 2018 dropped it,
+ *  - the upper terminal of each horizontal drain: the UPC (707.4).
+ * The VPC 2021 is built on the IPC 2021, so it asks for neither. A project sets either rule outright with
+ * `codeRules.cleanouts.requireAtStackBase` / `requireAtUpperEnd`.
+ */
+export function cleanoutEditionDefaults(codeBasis: string): { readonly requireAtStackBase: boolean; readonly requireAtUpperEnd: boolean; readonly stackBaseCite: string } {
+  const upc = /\bUPC\b|uniform plumbing/i.test(codeBasis);
+  const year = Number(/\b(19|20)\d{2}\b/.exec(codeBasis)?.[0] ?? NaN);
+  const stackBase = !upc && Number.isFinite(year) && year <= 2015;
+  return { requireAtStackBase: stackBase, requireAtUpperEnd: upc, stackBaseCite: upc ? "UPC 707" : "IPC 2015 708.3.4" };
+}
+
 /** Resolve effective plumbing code rules by merging `plumbing_settings` overrides over IPC 2021 / ASPE defaults. */
 export function resolvePlumbingCodeRulesFromEntry(entry: PlumbingSettingsEntry | null | undefined): ResolvedPlumbingCodeRules {
   const cr = entry?.codeRules;
@@ -416,16 +449,20 @@ export function resolvePlumbingCodeRulesFromEntry(entry: PlumbingSettingsEntry |
         ]
       : DEFAULT_PLUMBING_CODE_RULES.cleanouts.spacingBySize);
 
+  const codeBasis = cr?.codeBasis ?? DEFAULT_PLUMBING_CODE_RULES.codeBasis;
   return {
-    codeBasis: cr?.codeBasis ?? DEFAULT_PLUMBING_CODE_RULES.codeBasis,
+    codeBasis,
     configured,
     cleanouts: {
       maxSpacingFt,
       maxSpacingSmallDrainFt,
       spacingBySize,
       maxDirectionChangeDeg: cr?.cleanouts?.maxDirectionChangeDeg ?? DEFAULT_PLUMBING_CODE_RULES.cleanouts.maxDirectionChangeDeg,
-      requireAtStackBase: cr?.cleanouts?.requireAtStackBase ?? DEFAULT_PLUMBING_CODE_RULES.cleanouts.requireAtStackBase,
+      directionChangeRunFt: cr?.cleanouts?.directionChangeRunFt ?? DEFAULT_PLUMBING_CODE_RULES.cleanouts.directionChangeRunFt,
+      requireAtStackBase: cr?.cleanouts?.requireAtStackBase ?? cleanoutEditionDefaults(codeBasis).requireAtStackBase,
+      requireAtUpperEnd: cr?.cleanouts?.requireAtUpperEnd ?? cleanoutEditionDefaults(codeBasis).requireAtUpperEnd,
       requireAtBuildingExit: cr?.cleanouts?.requireAtBuildingExit ?? DEFAULT_PLUMBING_CODE_RULES.cleanouts.requireAtBuildingExit,
+      creditEquivalents: cr?.cleanouts?.creditEquivalents ?? DEFAULT_PLUMBING_CODE_RULES.cleanouts.creditEquivalents,
       existingClearanceFt: cr?.cleanouts?.existingClearanceFt ?? DEFAULT_PLUMBING_CODE_RULES.cleanouts.existingClearanceFt,
     },
     venting: {

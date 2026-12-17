@@ -5,7 +5,7 @@
  * (there is no `@permitzip/bim-script` and no part-type or script library item).
  */
 import { CONNECTOR_END_TYPES_FEATURE, DEFAULT_SETTINGS, MAX_EDIT_BATCH_STEPS, withUpgradePolicy, executeCommand, exampleFloorDrain, exampleRooftopUnit, type AuthorRef, type BimElement, type ModelState, type PartTypeDefinition, type Revision } from "@permitzip/bim-kernel";
-import { contentHashOf, makeItem, parseItem, scriptItemSchema, type ScriptItem } from "@permitzip/bim-library";
+import { contentHashOf, makeItem, parseItem, scriptItemSchema, scriptParameterSchema, type ScriptItem } from "@permitzip/bim-library";
 import {
   ScriptReadError,
   ScriptRunError,
@@ -92,6 +92,14 @@ describe("x11 scripting kit", () => {
     const check = checkScriptOutput(m, JSON.parse(JSON.stringify(a)));
     expect(check.ok).toBe(true);
     expect(check.kind === "edits" && check.batches[0]?.status).toBe("checked");
+  });
+
+  it("checks display units before a script input can be shown or run", () => {
+    const width = { type: "quantity", kind: "length", unit: "A", label: "Plate width" } as const;
+    expect(scriptParameterSchema.safeParse(width).success).toBe(false);
+    expect(() => defineScript({ kind: "part", parameters: { width }, run() {} })).toThrow(/parameters\.width\.unit.*display unit/);
+    expect(scriptParameterSchema.safeParse({ ...width, unit: "mm" }).success).toBe(true);
+    expect(scriptParameterSchema.safeParse({ ...width, kind: "current", label: "Load" }).success).toBe(true);
   });
 
   it("refuses values out of range, unknown names and wrong kinds in words", () => {

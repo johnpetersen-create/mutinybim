@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useWorkspace, WorkspaceProvider } from '../src/editor/layout/Workspace'
 import { LayoutSection } from '../src/editor/layout/LayoutSection'
 import { ResizableSideRail } from '../src/editor/layout/ResizableSideRail'
 import { revealControl } from '../src/editor/layout/reveal-control'
@@ -38,4 +39,28 @@ test('a command cannot target another editor on the page', () => {
   const { container } = render(<div><Input id="width" /><div data-testid="other-editor" /></div>)
   expect(container.querySelector('#width')).toBeInTheDocument()
   expect(revealControl(screen.getByTestId('other-editor'), '#width')).toBe(false)
+})
+
+test('a command can reveal properties when the rail toggle lives in the workspace tray', async () => {
+  function Tray() {
+    const workspace = useWorkspace()
+    return <div ref={workspace?.setInspector} />
+  }
+  const { container } = render(
+    <TooltipProvider>
+      <WorkspaceProvider>
+        <Tray />
+        <ResizableSideRail side="right" surface="properties" title="Properties" defaultWidthPx={320} defaultCollapsed keepMounted>
+          <LayoutSection surface="properties" id="size" title="Size" defaultCollapsed>
+            <Input aria-label="Width" id="width" />
+          </LayoutSection>
+        </ResizableSideRail>
+      </WorkspaceProvider>
+    </TooltipProvider>,
+  )
+  const target = container.querySelector<HTMLElement>('#width')!
+  target.scrollIntoView = jest.fn()
+  expect(screen.getByRole('button', { name: 'Show Properties' })).toBeVisible()
+  act(() => { expect(revealControl(container, '#width')).toBe(true) })
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Width' })).toHaveFocus())
 })

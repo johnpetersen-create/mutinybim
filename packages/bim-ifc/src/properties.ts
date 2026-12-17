@@ -23,6 +23,7 @@ export interface ParameterHome {
 export const UNMAPPED_PARAMETER_SET = "MutinyBIM_Parameters";
 /** Explicit public exchange fields only. A connector may also carry private project inputs. */
 export const CONNECTOR_SET = "MutinyBIM_Connector";
+export const CONNECTOR_KIND = "Kind";
 export const RATED_VOLTAGES = "electrical.rated_voltages";
 
 export class ParameterHomes {

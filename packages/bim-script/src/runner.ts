@@ -75,7 +75,7 @@ export type ScriptRunResult =
       readonly notices?: readonly string[];
       readonly selfClashes?: SelfClashReport;
     }
-  | ({ readonly ok: false; readonly message: string; readonly ms: number; readonly selfClashes?: SelfClashReport } &
+  | ({ readonly ok: false; readonly message: string; readonly ms: number; readonly manifest?: ScriptManifest; readonly selfClashes?: SelfClashReport } &
       (({ readonly code: "step_refused" } & ScriptRefusal) | { readonly code: Exclude<RunnerFailureCode, "step_refused"> }));
 
 export interface ScriptRunner {

@@ -1,4 +1,8 @@
-import { asStair, checkStairArrival, DOOR_CLEARANCE_RULES, STAIR_ARRIVAL_RULE, type DoorLandingBasis, type StairArrivalResult } from "@permitzip/bim-pack-architecture";
+import {
+  asStair, checkInsulationFit, checkInsulationPenetration, checkStairArrival, DOOR_CLEARANCE_RULES, STAIR_ARRIVAL_RULE,
+  type DoorLandingBasis, type StairArrivalResult, type InsulationFitResult, type InsulationFitSpec,
+  type InsulationPenetrationResult, type InsulationPenetrationSpec,
+} from "@permitzip/bim-pack-architecture";
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
 import { ALL_RULES, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
@@ -51,6 +55,8 @@ import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
+
+export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -806,6 +812,13 @@ export interface SetRoutingZoneRulesResult {
   readonly ruleIds: readonly string[];
 }
 
+// A level or zone read may omit a cutter hosted from elsewhere even with
+// reads.all or reads.kinds. Levels are global, cutters need a complete slice.
+function insulationReads(ctx: ScriptContext) {
+  const slice = sliceOf(ctx);
+  return (kind: string) => !slice || slice.complete === true || (kind === "level" && sliceHoldsAll(slice, kind));
+}
+
 /** Which stored layer `checks.configureRules` writes: the project's own (default) or the firm's standard kept in this model. */
 export const RULE_SETTING_LAYERS = ["project", "firm"] as const;
 export type RuleSettingLayer = (typeof RULE_SETTING_LAYERS)[number];
@@ -835,6 +848,16 @@ export interface ConfigureRulesResult {
 const LAYER_NAME: Readonly<Record<RuleSettingLayer, "Project" | "Firm">> = { project: "Project", firm: "Firm" };
 
 export const checks = {
+  /** Check a selected insulation proxy against one solid, without inferring material or intent. */
+  insulationPenetration(ctx: ScriptContext, spec: InsulationPenetrationSpec): InsulationPenetrationResult {
+    return onWorking(ctx, "checks.insulationPenetration", model =>
+      checkInsulationPenetration(model.elements, spec, insulationReads(ctx)));
+  },
+  /** Check an explicit contact or air gap over the requested planar patch. */
+  insulationFit(ctx: ScriptContext, spec: InsulationFitSpec): InsulationFitResult {
+    return onWorking(ctx, "checks.insulationFit", model =>
+      checkInsulationFit(model.elements, spec, insulationReads(ctx)));
+  },
   /**
    * Stage a change to the check rule settings kept in the model: turn a rule
    * off or on, set its severity, set its parameters, for the project (default)

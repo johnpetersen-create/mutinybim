@@ -84,9 +84,12 @@ function headline(model: ModelState): PrintCounts {
  * name no units, and the sheet scale bar, follow the model too.
  * Lowered 2026-12-17 from 555 to the measured 477, as viewport titles and the
  * title block print a metric model's scale as a ratio (1:48), not 1/4" = 1'-0".
+ * Lowered 2026-12-17 to the measured numbers (#1301-#1306): P-112 adds a cleanout plan that prints clean, and the
+ * P-101 fixture schedule lists the building's fixtures (each in a room), not the sheet details' (P-001, P-112).
+ * Metric pipe sizes use the shared DN formatter (#1362); live diagrams print the model's units (#1368).
  */
-const IMPERIAL: Headline = { collisions: 1337, collisionsOutsideDenseViews: 131, crowdedLabels: 967, crowdedLabelsOutsideDenseViews: 234, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 0 };
-const METRIC: Headline = { collisions: 1406, collisionsOutsideDenseViews: 133, crowdedLabels: 982, crowdedLabelsOutsideDenseViews: 237, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 357 };
+const IMPERIAL: Headline = { collisions: 1324, collisionsOutsideDenseViews: 120, crowdedLabels: 950, crowdedLabelsOutsideDenseViews: 220, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 0 };
+const METRIC: Headline = { collisions: 1399, collisionsOutsideDenseViews: 125, crowdedLabels: 973, crowdedLabelsOutsideDenseViews: 225, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 356 };
 
 /** Every number over its ceiling, as "name: got > ceiling". Empty when the sheets print no new lie. */
 function over(got: PrintCounts, baseline: Headline): string[] {

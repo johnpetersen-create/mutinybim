@@ -1,6 +1,6 @@
 /**
  * A `CoverageContext` over a model, from indexes the kernel already keeps
- * (round 8 step 8b, lane M): the element's partition discipline, its class
+ * (round 8 step 8b, lane M): the element's review discipline, its class
  * from the class registry (cached per record), its system and service ids,
  * its group, and field filters through the field resolver. Sheet membership
  * is the caller's (a view index); without one, a sheet scope covers nothing,
@@ -12,8 +12,9 @@ import { activeCategoryRegistry } from "../categories/registry";
 import { elementClass } from "../categories/element";
 import { resolveField } from "../fields/resolver";
 import { partitionOf } from "../partition";
+import { disciplineOfStoredCategory } from "../parts";
 import type { ScheduleFilter } from "../schedules/definition";
-import type { BimElement, ModelState } from "../types";
+import type { BimElement, ModelState, Partition } from "../types";
 import type { CoverageContext } from "./types";
 
 function stringField(el: BimElement, key: string): string | null {
@@ -45,6 +46,19 @@ function filterHolds(value: string | number | boolean | null, text: string, f: S
   }
 }
 
+/**
+ * The area shown in queries and used for review. Keep transport partitions
+ * intact: types are global dependencies and legacy drawings use a default
+ * trade. A sheet's free-form browser grouping must never choose an approver.
+ * Placed parts keep their explicitly assigned trade, including add-on ids.
+ */
+export function reviewPartition(el: BimElement): Partition {
+  const stored = partitionOf(el);
+  if (el.kind === "part_type") return { ...stored, discipline: disciplineOfStoredCategory(el.definition.category) };
+  if (el.kind === "drawing_item" && el.shape === "markup") return { ...stored, discipline: "documentation" };
+  return stored;
+}
+
 export interface ModelCoverageOptions {
   /** Sheet ids an element appears on (the caller's view index). */
   readonly sheetsOf?: (el: BimElement) => readonly string[];
@@ -54,7 +68,7 @@ export function modelCoverageContext(model: Pick<ModelState, "elements">, option
   const { elements } = model;
   const registry = activeCategoryRegistry();
   return {
-    disciplineOf: (el) => partitionOf(el).discipline,
+    disciplineOf: (el) => reviewPartition(el).discipline,
     classOf: (el) => elementClass(elements, el, registry) ?? undefined,
     isA: (classId, ancestor) => classId === ancestor || registry.lineage(classId).includes(ancestor),
     systemsOf: (el) => {

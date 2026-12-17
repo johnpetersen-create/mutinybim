@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isKnownDiscipline, isStoredDiscipline, partitionOf, type BimElement, type Discipline } from "@permitzip/bim-kernel";
+import { isKnownDiscipline, isStoredDiscipline, reviewPartition, type Partition, type BimElement, type Discipline } from "@permitzip/bim-kernel";
 
 /**
  * Sheet designator letters (the drawing-set convention: "E-101", "M1.01",
@@ -27,24 +27,24 @@ export function sheetNumberDiscipline(sheetNumber: string): Discipline | null {
 }
 
 /**
- * The discipline an element belongs to for reading and filtering, computed
- * on read so stored models need no rewrite. A partition says where an
- * element syncs; for most elements that is also its discipline. Two kinds
- * are stored in a partition that does not name their discipline: a service
- * link sits in the global partition (architecture) and reads as its trade
- * (its adapter when that is a discipline), and a sheet sits in the default
- * partition (mechanical) and reads as the discipline it was given, else
- * the one its number names ("E-101": electrical), else its stored one.
+ * Summary counts, network rows and element searches must describe the same area.
+ * Keep the review rules for shared types and redlines. Sheet designators and
+ * circuit adapters are search hints only and cannot grant review authority.
  */
-export function elementDiscipline(el: BimElement): Discipline {
+export function readPartition(el: BimElement): Partition {
+  const area = reviewPartition(el);
   if (el.kind === "service_link") {
     const adapter = el.adapter;
-    return adapter && isKnownDiscipline(adapter) ? adapter : el.trade;
+    return { ...area, discipline: adapter && isKnownDiscipline(adapter) ? adapter : el.trade };
   }
   if (el.kind === "sheet") {
-    // The discipline the sheet was given (create_sheet's `discipline`) wins; else what its number names.
     const given = el.props?.discipline;
-    return (isStoredDiscipline(given) ? given : null) ?? sheetNumberDiscipline(el.number) ?? partitionOf(el).discipline;
+    const discipline = isStoredDiscipline(given) ? given : sheetNumberDiscipline(el.number);
+    if (discipline) return { ...area, discipline };
   }
-  return partitionOf(el).discipline;
+  return area;
+}
+
+export function elementDiscipline(el: BimElement): Discipline {
+  return readPartition(el).discipline;
 }

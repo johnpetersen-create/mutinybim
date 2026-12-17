@@ -13,7 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { elementsOfKind } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { useShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { createBimToolServer, LOCAL_SCHEMAS } from "../src/index";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer } from "../src/local/index";
 
@@ -47,15 +47,11 @@ ${body}
   };
 }
 
-// Build the immutable baseline once. Each test still seeds its own server,
-// so applied notes, decisions and opt-in permissions cannot cross tests.
-let showcase: ReturnType<typeof createShowcaseDemoModel>;
-beforeAll(() => {
-  showcase = createShowcaseDemoModel();
-});
+const freshShowcase = useShowcaseFixture();
 
 async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {}) {
   const models = startInMemoryModelServer();
+  const showcase = freshShowcase();
   await models.seed(showcase);
   const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto", ...(opts.includePrivateNotes ? { includePrivateNotes: true } : {}) });
   const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
@@ -67,6 +63,7 @@ async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {
     client,
     models,
     close: async () => {
+      host.dispose();
       await client.close();
       await models.close();
     },

@@ -36,10 +36,12 @@ export function usePendingMergeApprovals(projectId: string, enabled: boolean): P
       return
     }
     let alive = true
+    let loading = false
     const load = (signal: AbortSignal) => {
+      loading = true
       Promise.all([fetchMergesFrom(port, projectId, signal), fetchResponsibilitiesFrom(port, projectId, signal)])
         .then(([merges, named]) => {
-          if (!alive) return
+          if (!alive || signal.aborted) return
           let mergePartsWaitingForMe = 0
           for (const p of merges.proposals) {
             if (p.status !== 'open' && p.status !== 'partly_merged') continue
@@ -57,6 +59,7 @@ export function usePendingMergeApprovals(projectId: string, enabled: boolean): P
         .catch(() => {
           // Non-fatal: standalone/demo hosts without merge approvals simply show no badge.
         })
+        .finally(() => { if (!signal.aborted) loading = false })
     }
 
     let activeController = new AbortController()
@@ -68,7 +71,9 @@ export function usePendingMergeApprovals(projectId: string, enabled: boolean): P
       load(activeController.signal)
     }
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') onFocus()
+      // A slow request still owns this refresh. Restarting on every tick can
+      // prevent the review badge from ever receiving a large queue.
+      if (!loading && document.visibilityState === 'visible') onFocus()
     }, POLL_INTERVAL_MS)
     window.addEventListener('focus', onFocus)
 

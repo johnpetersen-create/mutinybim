@@ -1,4 +1,4 @@
-import { elementDiscipline } from "./element-discipline";
+import { readPartition } from "./element-discipline";
 import {
   headlineKindValue,
   noteText,
@@ -105,7 +105,7 @@ export function summarizeModel(model: ModelState, coverage: "whole-model" | "vis
     liveCount += 1;
     if (el.kind === "mep_system") routedSystems.push({ id: el.id, name: el.name, system: systemRules(el.systemKind).label, carriedIn: el.domain });
     countsByKind[el.kind] = (countsByKind[el.kind] ?? 0) + 1;
-    const p = partitionOf(el);
+    const p = readPartition(el);
     const key = partitionKey(p);
     const area = areas.get(key) ?? { partition: p, elements: 0 };
     area.elements += 1;
@@ -381,6 +381,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
       // Owner coordinates are paper mm on sheets and model mm in views.
       // Keep the query compact; scripts can read full paragraphs by item id.
       const anchor = el.points[0];
+      const sheet = el.shape === "markup" ? model.elements[el.ownerId] : undefined;
       const table = el.block?.table;
       const scopeId = table && "scope" in table ? blockTableScopeId(table) : null;
       const text = el.note ? noteText(el.note.paragraphs) : el.text ?? el.block?.template;
@@ -388,6 +389,8 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
       return {
         shape: el.shape,
         owner_id: el.ownerId,
+        ...(sheet?.kind === "sheet" && !sheet.deleted ? { sheet_number: sheet.number, sheet_title: sheet.title } : {}),
+        ...(el.shape === "markup" && el.markup ? { markup_tool: el.markup.tool, markup_status: el.markup.status } : {}),
         ...(anchor && { anchor_x_mm: anchor.x, anchor_y_mm: anchor.y }),
         ...(preview !== undefined && { text: preview, text_truncated: preview !== text }),
         ...(table && { table_kind: table.kind }),
@@ -597,11 +600,10 @@ export function queryElements(model: ModelState, query: ElementQuery): { readonl
     if (!isLiveElement(el)) continue;
     if (kinds && !kinds.has(el.kind)) continue;
     if (ids && !ids.has(el.id)) continue;
-    const p = partitionOf(el);
+    const p = readPartition(el);
     if (query.level && p.level !== query.level) continue;
     if (query.zone && p.zone !== query.zone) continue;
-    // Computed on read: a service link reads as its trade and a sheet as its number's discipline, whatever partition stores them.
-    if (query.discipline && elementDiscipline(el) !== query.discipline) continue;
+    if (query.discipline && p.discipline !== query.discipline) continue;
     total += 1;
     if (matches.length < limit) matches.push({ id: el.id, kind: el.kind, area: partitionKey(p), facts: factsOf(el, model) });
   }
@@ -657,7 +659,7 @@ export function inspectNetwork(model: ModelState, elementId: string): NetworkIns
   }
   const row = (id: string): ElementRow | null => {
     const found = model.elements[id];
-    return found ? { id: found.id, kind: found.kind, area: partitionKey(partitionOf(found)), facts: factsOf(found, model) } : null;
+    return found ? { id: found.id, kind: found.kind, area: partitionKey(readPartition(found)), facts: factsOf(found, model) } : null;
   };
   const connectedTo = [...new Set(neighbors.get(elementId) ?? [])].map(row).filter((r): r is ElementRow => r !== null);
 

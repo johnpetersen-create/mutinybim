@@ -55,6 +55,7 @@ export const ARCHITECTURE_PARAMETER_SET: PackParameterSet = {
   id: "architecture.types",
   label: "Architecture types",
   parameters: [
+    { key: "architecture.insulation_thickness_mm", label: "Insulation thickness", classes: ["arch.rafter_insulation"], valueType: "quantity", kind: "length", unit: "mm", group: "Dimensions", description: "Thickness measured perpendicular to the roof face." },
     { key: "architecture.wall_function", label: "Wall function", classes: ["arch.wall"], valueType: "choice", choices: WALL_FUNCTIONS, group: "Identity", description: "What the wall is for (a plumbing wall, a shear wall); its IFC wall type.", ifc: { pset: OWN_PSET, property: "WallFunction" } },
     { key: "architecture.total_thickness", label: "Total thickness", classes: ["arch.wall"], valueType: "quantity", kind: "length", unit: "mm", group: "Dimensions", description: "The type's thickness, from its layers when it has them.", ifc: { qto: "Qto_WallBaseQuantities", quantity: "Width" } },
     { key: "architecture.is_external", label: "External", classes: ["arch.wall", "arch.door", "arch.window", "arch.slab"], valueType: "boolean", group: "Identity", ifc: { pset: "Pset_WallCommon", property: "IsExternal" } },

@@ -39,6 +39,13 @@ export interface OwnRevision {
   readonly undone: boolean;
 }
 
+export interface BranchDiscardSpec {
+  /** Elements to take back to the parent’s version at the branch base (Main or a parent branch). */
+  readonly ids: readonly string[];
+  /** Why, in words (shown on the approval and in history). */
+  readonly reason?: string;
+}
+
 export interface BranchUndoSpec {
   /** One of your own saved revisions; default: your newest one that isn't an undo and still stands. */
   readonly revision?: number;
@@ -186,6 +193,25 @@ export const branches = {
     }
     ctx.edit({ type: "undo", revision });
     return revision;
+  },
+
+  /**
+   * Discard this branch's changes to these elements (#1335): each goes back to
+   * the parent’s version at the branch base (Main or a parent branch). Created on the branch → removed;
+   * deleted → back with its original id; edited → the parent’s record. Runs are
+   * re-attached to the parts they were connected to on the parent; a connection that
+   * can't be put back refuses, naming why. The model server reads the branch base,
+   * the host previews it like any result, and it applies through
+   * `bim_apply_output` as one step. Refused on Main, for ids on neither side,
+   * and for locked elements. Run it alone (no other edits in the script).
+   */
+  discardChanges(ctx: ScriptContext, spec: BranchDiscardSpec): void {
+    const ids = spec?.ids;
+    if (!Array.isArray(ids) || ids.length === 0) throw new ScriptBuildError("branches.discardChanges: ids must list at least one element id.");
+    if (ids.length > 500) throw new ScriptBuildError(`branches.discardChanges: at most 500 ids in one discard (got ${ids.length}); split the work.`);
+    const clean = ids.map((id, i) => validateBranchText(id, `ids[${i}]`, 200));
+    const reason = spec.reason !== undefined ? validateBranchText(spec.reason, "Discard reason", 200) : undefined;
+    ctx.edit({ type: "discard_branch_changes", ids: [...new Set(clean)], ...(reason ? { reason } : {}) });
   },
 
   /** Requests creating a new hosted branch (from Main, the current branch, or `from` another branch) and switching this thread onto it. */

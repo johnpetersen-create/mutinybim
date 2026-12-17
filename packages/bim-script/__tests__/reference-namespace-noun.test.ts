@@ -11,7 +11,7 @@ const names = (q: string, limit?: number) => searchReference(q, limit).map((h) =
 describe("search: a namespace's own name finds its functions", () => {
   it.each(["branch", "branches", " BRANCH? "])("'%s' returns the branches.* family in the default results", (query) => {
     const hits = names(query);
-    for (const fn of ["branches.create", "branches.checkout", "branches.proposeMerge", "branches.close", "branches.list", "branches.current", "branches.rebaseFromMain", "branches.rebase", "branches.mergeInto", "branches.ownRevisions", "branches.undo"]) expect(hits).toContain(fn);
+    for (const fn of ["branches.create", "branches.checkout", "branches.proposeMerge", "branches.close", "branches.list", "branches.current", "branches.rebaseFromMain", "branches.rebase", "branches.mergeInto", "branches.ownRevisions", "branches.undo", "branches.discardChanges"]) expect(hits).toContain(fn);
     // Routing functions that only mention a pipe branch come after the namespace.
     const firstRoute = hits.findIndex((n) => n.startsWith("routes."));
     if (firstRoute >= 0) expect(hits.indexOf("branches.proposeMerge")).toBeLessThan(firstRoute);
@@ -20,8 +20,7 @@ describe("search: a namespace's own name finds its functions", () => {
   it("respects short result limits unless the full namespace was explicitly requested", () => {
     expect(names("branch", 3)).toHaveLength(3);
     expect(names("branches", 3)).toHaveLength(3);
-    // The whole family: the lifecycle functions, rebase and mergeInto (#1339), plus ownRevisions and undo (#1335).
-    expect(names("branches.*", 3)).toHaveLength(11);
+    expect(names("branches.*", 3)).toHaveLength(12);
   });
 
   it.each([

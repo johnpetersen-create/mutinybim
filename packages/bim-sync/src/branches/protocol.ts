@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { BimElement, BranchRef, Changeset, HistoryCommitSummary, MergeConflict, SavedVersion } from "@permitzip/bim-kernel";
+import type { BimElement, BranchBase, BranchRef, Changeset, HistoryCommitSummary, MergeConflict, SavedVersion } from "@permitzip/bim-kernel";
 import { coverageCheckSchema, type CoverageResult } from "./coverage";
 import { STATE_AT_MAX_IDS, UNDO_HISTORY_MAX_CHANGESETS } from "./limits";
 
@@ -19,6 +19,12 @@ export const HISTORY_REVISION_READS_FEATURE = "history:revision_reads";
  * collaborative undo and an agent's client can predict it (#1335).
  */
 export const HISTORY_UNDO_READS_FEATURE = "history:undo_reads";
+/**
+ * The server answers `branch_base` (Main's records and connections at a
+ * branch's start, for given ids) and supplies the same base to
+ * `discard_branch_changes`, which it decides (#1335). Served with branches.
+ */
+export const BRANCHES_DISCARD_CHANGES_FEATURE = "branches:discard_changes";
 
 /**
  * Round 9: the server sends `branch_state` to every connection on a branch
@@ -129,6 +135,9 @@ export const branchClientMessageSchemas = [
     requestId,
     limit: z.number().int().min(1).max(200).optional(),
     includeBranches: z.boolean().optional(),
+    /** A page narrows the caller's readable branches. Omit for legacy all-branch clients. */
+    lanes: z.array(z.object({ branchId: z.string().min(1).max(64), before: revision.optional() })).max(16).optional(),
+    mainBefore: revision.optional(),
   }),
   /** The committed changesets from `revision` to the head of this session's model or branch (`history:undo_reads`). */
   z.object({
@@ -138,6 +147,8 @@ export const branchClientMessageSchemas = [
     /** Recent history: start at the oldest change this copy keeps at or after `revision` (never before a branch started) instead of refusing. */
     recent: z.boolean().optional(),
   }),
+  /** Main's records and connections at this branch's start, for these ids (`branches:discard_changes`). */
+  z.object({ type: z.literal("branch_base"), requestId, ids: z.array(z.string().min(1).max(200)).min(1).max(500) }),
   /** Round 9: who covers a change, read by the server from its own history (`history:coverage_read`). */
   coverageCheckSchema,
 ] as const;
@@ -200,10 +211,12 @@ export type BranchServerMessage =
   | { readonly type: "changed_between_result"; readonly requestId: string; readonly ids: readonly string[]; readonly truncated: false }
   /** Oldest first, starting at the revision asked for, through the head the caller can see. */
   | { readonly type: "undo_history_result"; readonly requestId: string; readonly changesets: readonly Changeset[] }
+  | { readonly type: "branch_base_result"; readonly requestId: string; readonly base: BranchBase }
   | {
       readonly type: "history_log_result";
       readonly requestId: string;
       readonly mainHead: number;
+      readonly hasOlder?: boolean;
       readonly mainCommits: readonly HistoryCommitSummary[];
       readonly branchCommits: Readonly<Record<string, readonly HistoryCommitSummary[]>>;
     }
@@ -222,6 +235,7 @@ export const BRANCH_SERVER_TYPES: readonly BranchServerMessage["type"][] = [
   "state_at_result",
   "changed_between_result",
   "undo_history_result",
+  "branch_base_result",
   "history_log_result",
   "coverage_result",
   "request_refused",

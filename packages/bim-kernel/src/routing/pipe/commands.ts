@@ -6,6 +6,7 @@ import { draftElements } from "../../store";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../../types";
 import { familyMismatch, fittingFamily, missingFittingFamilyWords, paramIssue, resolveParams } from "../fittings/library";
 import { hostedPoints, len3, p3, round3, sub3 } from "../geometry";
+import { hostedPortsAt } from "../hosted-double";
 import { RunPropagator } from "../propagate";
 import { runLabel } from "../validate";
 import type { MepSystem, RunFitting, RunPoint, RunSegment } from "../types";
@@ -229,7 +230,9 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
   touched.add(seg.id);
   const prop = new RunPropagator(reader, working, touched);
   prop.markFixed(seg.id);
-  // Hosted items keep their plan position; a branch off one follows it up or down.
+  // Hosted items keep their station along the piece, now on the graded
+  // centreline; every branch off one follows its own opening (both of a
+  // double fitting): level runs move, plumb runs stretch, fixed parts refuse.
   const oldLen = len3(sub3(seg.end, seg.start));
   const newLen = len3(sub3(moved.end, moved.start));
   for (const id of seg.branches) {
@@ -237,14 +240,15 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
     const b = working[id];
     if (b?.kind !== "run_fitting" || !b.host) continue;
     const s = Math.round(((b.host.s * newLen) / oldLen) * 1000) / 1000;
-    const at = hostedPoints(moved, s, b.host.side, b.host.dir, b.host.face, b.host.t, undefined, b.host);
-    const port = b.ports[0];
-    const next: RunFitting = { ...b, host: { ...b.host, s }, position: at.onAxis, ports: b.ports.map((p) => ({ ...p, position: at.branch })) };
-    working[b.id] = next;
+    const host = { ...b.host, s };
+    const at = hostedPortsAt(working, moved, host, b.ports);
+    working[b.id] = { ...b, host, position: at.onAxis, ports: at.ports };
     touched.add(b.id);
     prop.markFixed(b.id);
-    if (port?.link) {
-      const d = round3(sub3(at.branch, port.position));
+    for (const port of b.ports) {
+      const now = at.ports.find((q) => q.id === port.id);
+      if (!port.link || !now) continue;
+      const d = round3(sub3(now.position, port.position));
       if (len3(d) > 1e-6) prop.translateInto(port.link, d);
     }
   }

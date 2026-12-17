@@ -90,7 +90,7 @@ export type ApprovalRule = "each" | "any_one";
  * the model.
  */
 export interface CoverageContext {
-  /** The element's stored discipline (its partition's). */
+  /** The element's discipline for assigning review responsibility. */
   disciplineOf(el: BimElement): string;
   classOf(el: BimElement): string | undefined;
   /** Whether `classId` is `ancestor` or one of its subclasses. */

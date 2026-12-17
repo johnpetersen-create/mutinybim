@@ -1,4 +1,4 @@
-import { FormulaError, linkAdapterId, linkServing, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, type ServiceLink, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
+import { activeServiceRegistry, serviceById, FormulaError, linkAdapterId, linkServing, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, type ServiceLink, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 
 /**
@@ -197,13 +197,13 @@ const OUTPUT = /^(output|load|secondary)$/i;
 
 /** The input connector: an electrical connector named feeder / primary / input / normal, else the only one that isn't an output or an alternate side. */
 function inputConnector(connectors: readonly ResolvedConnector[]): string | null {
-  const electrical = connectors.filter((c) => c.domain === "electrical" && !ALTERNATE.test(c.id) && !OUTPUT.test(c.id));
+  const electrical = connectors.filter((c) => isElectricalCircuitConnector(c) && !ALTERNATE.test(c.id) && !OUTPUT.test(c.id));
   const named = electrical.find((c) => /^(feeder|primary|input|line|supply|normal)$/i.test(c.id));
   return (named ?? (electrical.length === 1 ? electrical[0] : undefined))?.id ?? null;
 }
 
 function alternateConnector(connectors: readonly ResolvedConnector[]): string | null {
-  return connectors.find((c) => c.domain === "electrical" && ALTERNATE.test(c.id))?.id ?? null;
+  return connectors.find((c) => isElectricalCircuitConnector(c) && ALTERNATE.test(c.id))?.id ?? null;
 }
 
 /**
@@ -345,8 +345,10 @@ function nameplateRatings(value: unknown): NameplateRatings {
 }
 
 /** "208/230", "208-230 V", "208-230/1/60", 230 → the listed voltages, lowest first. */
-export function parseRatedVoltages(value: unknown): number[] {
-  return nameplateRatings(value).volts;
+export function parseRatedVoltages(value: unknown, source?: "connector" | "voltage-list"): number[] {
+  const ratings = nameplateRatings(value);
+  // A list editor cannot store the full nameplate. Never silently strip its phase and frequency.
+  return source === "voltage-list" && ratings.phase !== undefined ? [] : ratings.volts;
 }
 
 /** Every voltage a demand is rated at, lowest first. */
@@ -367,6 +369,7 @@ function demandOf(connector: string, voltage: number, poles: number, listed: rea
 }
 
 interface PartConnectors {
+  readonly registry: ReturnType<typeof activeServiceRegistry>;
   readonly type: PartTypeElement;
   readonly electrical: readonly ResolvedConnector[];
   /** `equipmentConnection`, filled on first ask; undefined until then. */
@@ -378,13 +381,13 @@ interface PartConnectors {
  * connectors. A schedule row asks for them from every load column (circuit,
  * load, poles, voltage) and each ask used to resolve them and read up to a
  * dozen nameplate parameters again. Keyed on the part and checked against its
- * type, so a draft that replaces either reads fresh.
+ * type and active services, so a draft or add-on change reads fresh.
  */
 const connectorsByRecord = new WeakMap<Elements, WeakMap<PartInstance, PartConnectors>>();
 
-/** Raceway hubs carry a physical route. Both the circuit picker and the load scan skip them. */
-export function isElectricalCircuitConnector(c: Pick<ResolvedConnector, "domain" | "role" | "values">): boolean {
-  return c.domain === "electrical" && !(c.role === "passthrough" && c.values?.["electrical.raceway_product"]);
+/** The branch-circuit adapter serves AC power and lighting only. A signal, DC cable or raceway hub can share the same equipment without becoming another load. */
+export function isElectricalCircuitConnector(c: Pick<ResolvedConnector, "domain" | "role" | "values" | "systemKind">): boolean {
+  return c.domain === "electrical" && (c.systemKind === "power" || c.systemKind === "lighting" || serviceById(c.systemKind)?.adapter === "electrical") && !(c.role === "passthrough" && c.values?.["electrical.raceway_product"]);
 }
 
 function partConnectors(elements: Elements, part: PartInstance, type: PartTypeElement): PartConnectors {
@@ -393,10 +396,11 @@ function partConnectors(elements: Elements, part: PartInstance, type: PartTypeEl
     byPart = new WeakMap();
     connectorsByRecord.set(elements, byPart);
   }
+  const registry = activeServiceRegistry();
   const known = byPart.get(part);
-  if (known && known.type === type) return known;
+  if (known && known.type === type && known.registry === registry) return known;
   const electrical = resolveConnectors(type.definition, part.values).filter(isElectricalCircuitConnector);
-  const entry: PartConnectors = { type, electrical };
+  const entry: PartConnectors = { type, electrical, registry };
   byPart.set(part, entry);
   return entry;
 }

@@ -26,7 +26,8 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { MAX_MARKUP_CROP_IDS, MAX_SCRIPT_RENDERS, type ScriptRenderRequest } from "./output";
-import { ScriptReadError } from "./slice";
+import { resolveSheetElement } from "./sheet-reference";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, queueWorkingRender, sliceOf } from "./working";
 
 const MM_PER_IN = 25.4;
@@ -45,15 +46,8 @@ function toPaperMm(p: PaperPointInput): Vec2 {
   return { x: r2(x), y: r2(y) };
 }
 
-function resolveSheet(model: ModelState, ref: string): Sheet {
-  const trimmed = ref.trim();
-  const direct = model.elements[trimmed];
-  if (direct && direct.kind === "sheet" && !direct.deleted) return direct;
-  const lower = trimmed.toLowerCase();
-  for (const sheet of documentIndex(model).sheets) {
-    if (sheet.number.toLowerCase() === lower || sheet.title.toLowerCase() === lower) return sheet;
-  }
-  throw new ScriptRunError(`Sheet "${ref}" was not found. Pass a sheet id or sheet number (like "M-101").`);
+function resolveSheet(ctx: ScriptContext, model: ModelState, ref: string): Sheet {
+  return resolveSheetElement(ctx, model, ref, ' Pass a sheet id or sheet number (like "M-101").');
 }
 
 function sheetMarkupsOf(model: ModelState, sheetId: string, status: MarkupStatus | "all" = "all"): readonly DrawingItem[] {
@@ -396,21 +390,6 @@ function buildCommentPinPoints(at: Vec2, radiusMm = 4): Vec2[] {
   ];
 }
 
-function assertMarkupSliceReadable(ctx: ScriptContext, helper: string, sheetRef?: string): void {
-  const slice = sliceOf(ctx);
-  if (!slice || slice.complete === true || slice.reads.all === true) return;
-  const kinds = slice.reads.kinds ?? [];
-  if (kinds.includes("sheet") || kinds.includes("drawing_item")) return;
-  if (sheetRef !== undefined) {
-    const trimmed = sheetRef.trim();
-    const direct = slice.elements[trimmed];
-    if (direct?.kind === "sheet" && !direct.deleted) return;
-  }
-  throw new ScriptReadError(
-    `${helper} reads sheet markups, which this partial slice didn't request. Add "sheet" or "drawing_item" to reads.kinds (or set reads: { all: true }) and run the script again.`,
-  );
-}
-
 /**
  * `markups`: sheet review markups (felt-tip marker and highlighter strokes drawn
  * on sheets) and visual inspection helpers. Agents use `markups.sheetsWithMarkups`,
@@ -426,7 +405,11 @@ export const markups = {
 
   /** Lists every sheet in the set that has review markups matching `status` (default "open"). */
   sheetsWithMarkups(ctx: ScriptContext, opts: { readonly status?: MarkupStatus | "all" } = {}): readonly MarkedSheetSummary[] {
-    assertMarkupSliceReadable(ctx, "markups.sheetsWithMarkups");
+    const slice = sliceOf(ctx);
+    // Reading drawing items alone does not load their parent sheets.
+    if (slice && !sliceHoldsAll(slice, "sheet")) {
+      throw new ScriptReadError('markups.sheetsWithMarkups needs all sheets. Add "sheet" to reads.kinds and run the script again.');
+    }
     const status = opts.status ?? "open";
     return onWorking(ctx, "markups.sheetsWithMarkups", (model) => {
       const idx = documentIndex(model);
@@ -473,10 +456,9 @@ export const markups = {
 
   /** Lists review markups on one sheet (by id or sheet number), including exact model coordinates for every viewport each stroke sits over. */
   list(ctx: ScriptContext, sheetRef: string, opts: { readonly status?: MarkupStatus | "all" } = {}): readonly SheetMarkupSummary[] {
-    assertMarkupSliceReadable(ctx, "markups.list", sheetRef);
     const status = opts.status ?? "all";
     return onWorking(ctx, "markups.list", (model) => {
-      const sheet = resolveSheet(model, sheetRef);
+      const sheet = resolveSheet(ctx, model, sheetRef);
       const items = sheetMarkupsOf(model, sheet.id, status);
       return items.map((item): SheetMarkupSummary => {
         const spec = item.markup;
@@ -534,7 +516,7 @@ export const markups = {
   renderSheet(ctx: ScriptContext, sheetRef: string, opts: RenderSheetMarkupOptions = {}): ScriptRenderRequest {
     let crop: ((model: ModelState) => ScriptRenderRequest["regionMm"]) | undefined;
     const req = onWorking(ctx, "markups.renderSheet", (model): ScriptRenderRequest => {
-      const sheet = resolveSheet(model, sheetRef);
+      const sheet = resolveSheet(ctx, model, sheetRef);
       let markupCrop: ScriptRenderRequest["markupCrop"];
       let regionMm = opts.regionMm;
       if (!regionMm && opts.regionIn) {
@@ -636,7 +618,7 @@ export const markups = {
 
   /** Adds a sheet review markup stroke (marker or highlighter) in paper coordinates on `sheetRef`. */
   add(ctx: ScriptContext, sheetRef: string, spec: AddSheetMarkupSpec): string {
-    const sheetId = onWorking(ctx, "markups.add", (model) => resolveSheet(model, sheetRef).id);
+    const sheetId = onWorking(ctx, "markups.add", (model) => resolveSheet(ctx, model, sheetRef).id);
     const itemId = spec.id ?? ctx.id("markup");
     const markupSpec = {
       ...(spec.tool ? { tool: spec.tool } : {}),
@@ -871,7 +853,7 @@ export const markups = {
 
   /** Deletes review markups on `sheetRef`, optionally only those matching `status` ("open" | "addressed" | "resolved"). */
   clear(ctx: ScriptContext, sheetRef: string, opts: { readonly status?: MarkupStatus } = {}): void {
-    const sheetId = onWorking(ctx, "markups.clear", (model) => resolveSheet(model, sheetRef).id);
+    const sheetId = onWorking(ctx, "markups.clear", (model) => resolveSheet(ctx, model, sheetRef).id);
     ctx.edit({
       type: "clear_sheet_markups",
       sheetId,

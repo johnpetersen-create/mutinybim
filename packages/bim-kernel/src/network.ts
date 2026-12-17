@@ -18,9 +18,6 @@ import { isModelSetupRecordId } from "./organization/setup";
  */
 export { downstreamEndsOf, upstreamEndOf } from "./kinds/ends";
 
-/** Kinds with no connectors and no references to other elements. */
-const DOCUMENT_ONLY_KINDS: ReadonlySet<BimElement["kind"]> = new Set(["view", "view_template", "sheet", "viewport", "drawing_item", "organization"]);
-
 /**
  * Kinds that sit outside the connected network and the reference graph: a
  * command may add them without changing any topology index (placed parts
@@ -1245,7 +1242,7 @@ export function shareNetwork(
   changedIds: Iterable<string>,
 ): boolean {
   const index = indexes.get(from);
-  if (!index || from === to) return false;
+  if (!index || from === to || index.ends !== connectorEndsTable() || index.tree !== treeNetwork()) return false;
   if (!sameTopology(from, to, changedIds)) return false;
   indexes.set(to, index);
   return true;
@@ -1287,10 +1284,10 @@ export function sameTopology(
   for (const id of changedIds) {
     const a = from[id];
     const b = to[id];
-    // A new view, sheet or sheet content touches no connector, host or reference.
-    if (!a && b && DOCUMENT_ONLY_KINDS.has(b.kind)) continue;
-    // A new part, level or part type joins no tree and points at nothing the index tracks.
-    if (!a && b && isIsolatedElement(b)) continue;
+    // Match the index builder: only a new tree member (including add-on
+    // ends), riser segment or reference contributes topology. The new
+    // element itself and its neighbours are still validated.
+    if (!a && b && slotKindOf(b.kind, connectorEndsTable()) === SlotKind.Other) continue;
     // Removing one that nothing points at leaves every other entry of the index true.
     if (a && !b && isIsolatedElement(a) && indexes.get(from)?.dependents(id).length === 0) continue;
     if (!a || !b || a.kind !== b.kind) return false;
