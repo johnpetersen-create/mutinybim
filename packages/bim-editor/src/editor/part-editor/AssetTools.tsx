@@ -6,7 +6,9 @@ import { DETAIL_LEVELS, IMPORTED_BODY_FORMATS, featureSchema2, importedBody, isS
   type Dim, type ImportedBodyRef, type PartFeature2, type PartModel2, type PartModel3, type PartTypeDefinition,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
 import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { DimField } from './DimField'
 import { freshId } from './draft'
 import { Levels } from './AssetLevels'
@@ -33,7 +35,6 @@ export function AssetTools(props: Props) {
   return <VendorBody {...props} key={item?.id ?? 'new'} model={model} initial={item?.kind === 'imported' ? item : undefined} />
 }
 
-const select = 'block mt-1 h-8 w-full min-w-0 rounded-md border bg-background px-1 text-xs'
 function VendorBody({ def, model, initial, index, change }: ToolProps & { initial?: Imported }) {
   const [file, setFile] = useState<LocalBody | null>(null)
   const [reference, setReference] = useState<ImportedBodyRef>(initial?.body ?? { fileId: '', contentHash: '', format: 'obj', mmPerUnit: 1, upAxis: 'z' })
@@ -94,11 +95,11 @@ function VendorBody({ def, model, initial, index, change }: ToolProps & { initia
       change({ ...def, model: { ...model, features } })
     } catch (e) { setError(errorText(e)) }
   }
-  return <div className="min-w-0 space-y-3 text-xs" data-testid="pe-vendor-body">
+  return <div className="flex min-w-0 flex-col gap-3 text-xs" data-testid="pe-vendor-body">
     <h3 className="flex items-center gap-1.5 text-sm font-medium"><FileBox size={15} />Vendor body</h3>
     {initial && <label className="flex items-center gap-2">
-      <input type="checkbox" disabled={pending} checked={replace} onChange={e => {
-        setReplace(e.target.checked); setReference(initial.body); setFile(null); setHost(false); setError('')
+      <Checkbox disabled={pending} checked={replace} onCheckedChange={v => {
+        setReplace(v === true); setReference(initial.body); setFile(null); setHost(false); setError('')
       }} />Replace file</label>}
     {!pinned && <div className="flex gap-1">
       {['Local file', 'Host reference'].map((text, i) => <Button type="button" variant={host === !!i ? 'secondary' : 'outline'}
@@ -106,29 +107,46 @@ function VendorBody({ def, model, initial, index, change }: ToolProps & { initia
         onClick={() => { setHost(!!i); setFile(null); setError('') }}>{text}</Button>)}
     </div>}
     {!host && <>
-      <input ref={input} type="file" hidden aria-label="Vendor model file" accept=".obj,.glb,.gltf"
+      <Input ref={input} type="file" hidden aria-label="Vendor model file" accept=".obj,.glb,.gltf"
         onChange={e => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = '' }} />
-      <button type="button" disabled={pending} onClick={() => input.current?.click()}
-        className="flex w-full min-w-0 flex-col items-center gap-1 rounded-lg border border-dashed bg-muted/40 px-2 py-4 hover:bg-muted"
+      <Button type="button" variant="outline" disabled={pending} onClick={() => input.current?.click()}
+        className="flex h-auto w-full min-w-0 flex-col items-center gap-1 rounded-lg border-dashed bg-muted/40 px-2 py-4 text-xs font-normal whitespace-normal hover:bg-muted"
         onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) void read(f) }}>
-        <Upload size={16} /><span className="max-w-full truncate font-semibold">{pending ? 'Checking file…' : file?.name ?? (pinned ? 'Reload matching file' : 'Drop a model or choose a file')}</span>
+        <Upload /><span className="max-w-full truncate font-semibold">{pending ? 'Checking file…' : file?.name ?? (pinned ? 'Reload matching file' : 'Drop a model or choose a file')}</span>
         OBJ, GLB or embedded glTF · {MAX_FILE_MB} MB
-      </button>
+      </Button>
       <p className="text-muted-foreground">Local files stay in this tab. Only the reference is saved. Reopen with the same file on another computer or after reload.</p>
     </>}
     {host && <>
       <label className="block">Host file ID<Input value={reference.fileId} maxLength={200} onChange={e => setReference({ ...reference, fileId: e.target.value.trim() })} /></label>
       <label className="block">Content hash<Input value={reference.contentHash} maxLength={100} onChange={e => setReference({ ...reference, contentHash: e.target.value.trim() })} /></label>
-      <label className="block">Format<select className={select} value={reference.format} onChange={e => setReference({ ...reference, format: e.target.value })}>
-        {IMPORTED_BODY_FORMATS.map(f => <option key={f}>{f}</option>)}
-      </select></label>
+      <label className="flex flex-col gap-1">Format
+        <Select value={reference.format} onValueChange={v => setReference({ ...reference, format: v })}>
+          <SelectTrigger size="sm" aria-label="Format" className="h-8 w-full min-w-0 bg-background">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {IMPORTED_BODY_FORMATS.map(f => <SelectItem key={f} value={f}>{f}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </label>
     </>}
     {(host || file || pinned) && <>
       <div className="grid grid-cols-2 gap-2">
         <label>mm per unit<Input className="h-8" type="number" step="any" min={0} disabled={pinned} value={reference.mmPerUnit || ''}
           onChange={e => setReference({ ...reference, mmPerUnit: Number(e.target.value) })} /></label>
-        <label>Up axis<select className={select} disabled={pinned} value={reference.upAxis ?? 'z'}
-          onChange={e => setReference({ ...reference, upAxis: e.target.value === 'y' ? 'y' : 'z' })}><option value="z">Z</option><option value="y">Y</option></select></label>
+        <label className="flex flex-col gap-1">Up axis
+          <Select disabled={pinned} value={reference.upAxis ?? 'z'}
+            onValueChange={v => setReference({ ...reference, upAxis: v === 'y' ? 'y' : 'z' })}>
+            <SelectTrigger size="sm" aria-label="Up axis" className="h-8 w-full min-w-0 bg-background">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="z">Z</SelectItem>
+              <SelectItem value="y">Y</SelectItem>
+            </SelectContent>
+          </Select>
+        </label>
       </div>
       {body.mesh ? <div className="rounded-md bg-muted p-2 tabular-nums" role="status">
         {body.mesh.bounds.max.map((v, i) => +(v - body.mesh!.bounds.min[i]!).toFixed(2)).join(' × ')} mm · {body.mesh.triangleCount.toLocaleString()} triangles
@@ -137,16 +155,26 @@ function VendorBody({ def, model, initial, index, change }: ToolProps & { initia
       <label className="block">Body name<Input className="h-8" value={name} maxLength={80} onChange={e => setName(e.target.value)} /></label>
     </>}
     {body.mesh && <>
-      <label className="block">Operation<select className={select} value={operation} onChange={e => setOperation(e.target.value as Imported['operation'])}>
-        <option value="join">Add solid</option><option value="cut" disabled={(index ?? model.features.length) === 0}>Cut void</option>
-        <option value="intersect" disabled={(index ?? model.features.length) === 0}>Keep overlap</option>
-      </select></label>
-      <details className="space-y-2"><summary className="cursor-pointer font-medium">Placement, material and detail</summary>
-        {(['x', 'y', 'z'] as const).map((key, i) => <DimField key={key} id={'pe-import-' + key} label={['Forward', 'Left', 'Up'][i]!}
-          params={params} value={at[key]} onChange={dim => setAt({ ...at, [key]: dim })} />)}
-        <DimField id="pe-import-turn" label="Rotation" params={params} value={turn} unit="deg" onChange={setTurn} />
-        <label className="block">Material<Input value={material} maxLength={80} onChange={e => setMaterial(e.target.value)} /></label>
-        <Levels value={levels} set={setLevels} />
+      <label className="flex flex-col gap-1">Operation
+        <Select value={operation} onValueChange={v => setOperation(v as Imported['operation'])}>
+          <SelectTrigger size="sm" aria-label="Operation" className="h-8 w-full min-w-0 bg-background">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="join">Add solid</SelectItem>
+            <SelectItem value="cut" disabled={(index ?? model.features.length) === 0}>Cut void</SelectItem>
+            <SelectItem value="intersect" disabled={(index ?? model.features.length) === 0}>Keep overlap</SelectItem>
+          </SelectContent>
+        </Select>
+      </label>
+      <details><summary className="cursor-pointer font-medium">Placement, material and detail</summary>
+        <div className="mt-2 flex flex-col gap-2">
+          {(['x', 'y', 'z'] as const).map((key, i) => <DimField key={key} id={'pe-import-' + key} label={['Forward', 'Left', 'Up'][i]!}
+            params={params} value={at[key]} onChange={dim => setAt({ ...at, [key]: dim })} />)}
+          <DimField id="pe-import-turn" label="Rotation" params={params} value={turn} unit="deg" onChange={setTurn} />
+          <label className="block">Material<Input value={material} maxLength={80} onChange={e => setMaterial(e.target.value)} /></label>
+          <Levels value={levels} set={setLevels} />
+        </div>
       </details>
     </>}
     {!!(error || body.problem) && <p role="alert" className="text-destructive">{body.problem || error}</p>}

@@ -6,6 +6,7 @@ import { allMaterials, isSolidProgramModel, resolveDim, type Dim, type PartTypeD
 import { MM_PER_IN } from './draft'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../../ui/select'
 import { applySections, outlineEdges, profilePlane, sectionDraft, sweepSketch, type SectionDraft, type SectionTool, type Segment } from './section-model'
 
 interface Props {
@@ -15,7 +16,8 @@ interface Props {
   index?: number
   unit?: 'in' | 'mm'
 }
-const pick = 'h-8 min-w-0 w-full rounded-md border bg-background px-1 text-xs'
+const NONE = '__none__'
+const pick = 'h-8 min-w-0 w-full bg-background text-xs'
 const input = 'h-8 min-w-0 px-2 text-xs tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none'
 
 function Size({ def, label, value, edit, factor }: { factor: number, def: PartTypeDefinition, label: string, value: Dim, edit: (d: Dim) => void }) {
@@ -23,20 +25,23 @@ function Size({ def, label, value, edit, factor }: { factor: number, def: PartTy
   const linked = typeof value !== 'number'
   const param = linked && 'param' in value ? value.param : ''
   const mm = resolveDim(def, {}, value)
-  return <div className="min-w-0 space-y-1">
+  return <div className="flex min-w-0 flex-col gap-1">
     <span className="block truncate text-muted-foreground">{label}</span>
     <div className="flex items-center gap-1">
       <Input type="number" step="any" className={input} aria-label={label} value={Number.isFinite(mm) ? +(mm / factor).toFixed(4) : ''}
         onChange={e => edit(e.currentTarget.valueAsNumber * factor)} />
-      {(options.length > 0 || linked) && <span title={linked ? 'Linked to ' + (param || 'formula') : 'Link to parameter'}
-        className={'relative grid size-8 shrink-0 place-items-center rounded-md border focus-within:ring-2 ' + (linked ? 'bg-primary text-primary-foreground' : '')}>
-        <Link2 className="size-3.5" />
-        <select aria-label={'Link ' + label} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" value={param}
-          onChange={e => edit(e.target.value ? { param: e.target.value } : mm)}>
-          <option value="">Fixed size</option>
-          {options.map(p => <option key={p.name} value={p.name}>{p.label}</option>)}
-        </select>
-      </span>}
+      {(options.length > 0 || linked) && <Select value={param || NONE} onValueChange={v => edit(v === NONE ? mm : { param: v })}>
+        <SelectTrigger size="sm" aria-label={'Link ' + label} title={linked ? 'Linked to ' + (param || 'formula') : 'Link to parameter'}
+          className={'size-8 shrink-0 justify-center px-0 [&>svg:last-child]:hidden ' + (linked ? 'bg-primary text-primary-foreground' : 'bg-background')}>
+          <Link2 className="size-3.5" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectItem value={NONE}>Fixed size</SelectItem>
+            {options.map(p => <SelectItem key={p.name} value={p.name}>{p.label}</SelectItem>)}
+          </SelectGroup>
+        </SelectContent>
+      </Select>}
     </div>
     {linked && <span className="block truncate">{options.find(p => p.name === param)?.label ?? 'Formula'}</span>}
   </div>
@@ -102,7 +107,7 @@ function SectionPanel({ def, change, tool, index, unit = 'mm' }: Props) {
   const addSegment = (turn: Segment['turn']) => patch({ segments: [...d.segments, { turn, length: turn === 'straight' ? 300 : 200, angle: 90 }] })
   const outlines = m.sketches.filter(s => !m.profiles.some(p => p.sketch === s.id) && !m.symbols.some(v => v.sketch === s.id) && outlineEdges(s).length)
   const paths = m.sketches.filter(s => s.id === d.path || s.entities.some(e => e.kind === 'arc' || (e.kind === 'line' && !e.construction)))
-  return <section className="min-w-0 space-y-3 text-xs">
+  return <section className="flex min-w-0 flex-col gap-3 text-xs">
     <div className="flex items-center justify-between">
       <h3 className="text-sm font-semibold">{index == null ? 'New' : 'Edit'} {tool}</h3>
       <span className="text-muted-foreground">Sizes in {unit}</span>
@@ -111,29 +116,50 @@ function SectionPanel({ def, change, tool, index, unit = 'mm' }: Props) {
       ? 'Carry one shape along a path. Add bends to turn the path.'
       : 'Connect shapes in order. Offset measures from the part origin along the selected axis.'}</p>
     <div className="grid grid-cols-2 gap-2">
-      <label>Feature name<Input className={input + ' mt-1'} value={d.name} maxLength={80} onChange={e => patch({ name: e.target.value })} /></label>
-      <label>Direction<select disabled={d.sections.every(s => s.shape.includes(':'))} className={pick + ' mt-1'} value={d.axis} onChange={e => patch({ axis: e.target.value as SectionDraft['axis'] })}>
-        <option value="x">Right (X)</option><option value="y">Back (Y)</option><option value="z">Up (Z)</option>
-      </select></label>
+      <label className="flex flex-col gap-1">Feature name<Input className={input} value={d.name} maxLength={80} onChange={e => patch({ name: e.target.value })} /></label>
+      <label className="flex flex-col gap-1">Direction
+        <Select disabled={d.sections.every(s => s.shape.includes(':'))} value={d.axis} onValueChange={v => patch({ axis: v as SectionDraft['axis'] })}>
+          <SelectTrigger size="sm" aria-label="Direction" className={pick}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="x">Right (X)</SelectItem>
+              <SelectItem value="y">Back (Y)</SelectItem>
+              <SelectItem value="z">Up (Z)</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </label>
     </div>
     {d.sections.map((s, i) => {
       const label = sweep ? 'Shape' : 'Section ' + (i + 1)
       const update = (partial: Partial<typeof s>) => patch({ sections: d.sections.map((x, j) => j === i ? { ...s, ...partial } : x) })
       const size = (key: 'width' | 'height' | 'at', name: string) =>
         <Size factor={factor} def={def} label={name} value={s[key]} edit={v => update({ [key]: v })} />
-      return <fieldset key={i} aria-label={label} className="min-w-0 space-y-2 rounded-lg border p-2">
+      return <fieldset key={i} aria-label={label} className="flex min-w-0 flex-col gap-2 rounded-lg border p-2">
         <div className="flex items-center gap-2">
           <span className="shrink-0 font-semibold">{label}</span>
-          <select aria-label={label + ' profile'} className={pick} value={s.shape} onChange={e => update({ shape: e.target.value })}>
-            <option value="rect">Rectangle</option><option value="round">Round</option>
-            {!!outlines.length && <optgroup label="Sketch outlines">
-              {outlines.map(sketch => <option key={sketch.id} value={'sketch:' + sketch.id}>{sketch.name}</option>)}
-            </optgroup>}
-            {!!m.profiles.length && <optgroup label="Existing profiles">
-              {m.profiles.filter(p => sweep || !p.holes?.length).map(p => <option key={p.id} value={'profile:' + p.id}>{p.name}</option>)}
-            </optgroup>}
-          </select>
-          {d.sections.length > 2 && <Button variant="ghost" size="icon-xs" aria-label={'Remove section ' + (i + 1)} onClick={() => patch({ sections: d.sections.filter((_, j) => i !== j) })}><X /></Button>}
+          <Select value={s.shape} onValueChange={v => update({ shape: v })}>
+            <SelectTrigger size="sm" aria-label={label + ' profile'} className={pick}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="rect">Rectangle</SelectItem>
+                <SelectItem value="round">Round</SelectItem>
+              </SelectGroup>
+              {!!outlines.length && <SelectGroup>
+                <SelectLabel>Sketch outlines</SelectLabel>
+                {outlines.map(sketch => <SelectItem key={sketch.id} value={'sketch:' + sketch.id}>{sketch.name}</SelectItem>)}
+              </SelectGroup>}
+              {!!m.profiles.length && <SelectGroup>
+                <SelectLabel>Existing profiles</SelectLabel>
+                {m.profiles.filter(p => sweep || !p.holes?.length).map(p => <SelectItem key={p.id} value={'profile:' + p.id}>{p.name}</SelectItem>)}
+              </SelectGroup>}
+            </SelectContent>
+          </Select>
+          {d.sections.length > 2 && <Button type="button" variant="ghost" size="icon-xs" aria-label={'Remove section ' + (i + 1)} onClick={() => patch({ sections: d.sections.filter((_, j) => i !== j) })}><X /></Button>}
         </div>
         {s.shape.includes(':') ? <p className="text-muted-foreground">Uses the sketch’s shape and plane.</p>
           : <div className="grid grid-cols-2 gap-2">
@@ -143,52 +169,88 @@ function SectionPanel({ def, change, tool, index, unit = 'mm' }: Props) {
           </div>}
       </fieldset>
     })}
-    {!sweep && <Button size="sm" variant="outline" className="w-full" disabled={d.sections.length >= 20}
+    {!sweep && <Button type="button" size="sm" variant="outline" className="w-full" disabled={d.sections.length >= 20}
       onClick={() => {
         const last = d.sections[d.sections.length - 1]!
         patch({ sections: [...d.sections, { ...last, shape: last.shape === 'round' ? 'round' : 'rect', at: resolveDim(def, {}, last.at) + 300 }] })
       }}><Plus />Add section</Button>}
-    {sweep && <div className="space-y-2">
+    {sweep && <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2"><h4 className="font-semibold">Path</h4>
-        {!!paths.length && <select className={pick} aria-label="Sweep path" value={d.path} onChange={e => patch({ path: e.target.value })}>
-          <option value="">Build a path</option>
-          {paths.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>}
+        {!!paths.length && <Select value={d.path || NONE} onValueChange={v => patch({ path: v === NONE ? '' : v })}>
+          <SelectTrigger size="sm" aria-label="Sweep path" className={pick}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value={NONE}>Build a path</SelectItem>
+              {paths.map(s => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
+            </SelectGroup>
+          </SelectContent>
+        </Select>}
       </div>
       {d.path ? <p className="text-muted-foreground">The path must start perpendicular to the section.</p> : <>
         <RoutePreview d={d} def={def} />
         {d.segments.map((s, i) => {
           const update = (partial: Partial<Segment>) => patch({ segments: d.segments.map((x, j) => j === i ? { ...s, ...partial } : x) })
           return <div key={i} className="flex min-w-0 items-end gap-1.5">
-            <label className="w-24 shrink-0">Step {i + 1}
-              <select className={pick + ' mt-1'} value={s.turn} onChange={e => update({ turn: e.target.value as Segment['turn'] })}>
-                <option value="straight">Straight</option><option value="left">Bend left</option><option value="right">Bend right</option>
-              </select>
+            <label className="flex w-24 shrink-0 flex-col gap-1">Step {i + 1}
+              <Select value={s.turn} onValueChange={v => update({ turn: v as Segment['turn'] })}>
+                <SelectTrigger size="sm" aria-label={'Step ' + (i + 1)} className={pick}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="straight">Straight</SelectItem>
+                    <SelectItem value="left">Bend left</SelectItem>
+                    <SelectItem value="right">Bend right</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </label>
-            <label className="min-w-0 flex-1">{s.turn === 'straight' ? 'Length' : 'Radius'}
-              <Input className={input + ' mt-1'} type="number" step="any" value={Number.isFinite(s.length) ? +(s.length / factor).toFixed(4) : ''} onChange={e => update({ length: e.currentTarget.valueAsNumber * factor })} /></label>
-            {s.turn !== 'straight' && <label className="min-w-0 flex-1">Angle °
-              <Input className={input + ' mt-1'} type="number" step="any" value={Number.isFinite(s.angle) ? s.angle : ''} onChange={e => update({ angle: e.currentTarget.valueAsNumber })} /></label>}
-            {d.segments.length > 1 && <Button size="icon-sm" variant="ghost" aria-label={'Remove step ' + (i + 1)} onClick={() => patch({ segments: d.segments.filter((_, j) => j !== i) })}><X /></Button>}
+            <label className="flex min-w-0 flex-1 flex-col gap-1">{s.turn === 'straight' ? 'Length' : 'Radius'}
+              <Input className={input} type="number" step="any" value={Number.isFinite(s.length) ? +(s.length / factor).toFixed(4) : ''} onChange={e => update({ length: e.currentTarget.valueAsNumber * factor })} /></label>
+            {s.turn !== 'straight' && <label className="flex min-w-0 flex-1 flex-col gap-1">Angle °
+              <Input className={input} type="number" step="any" value={Number.isFinite(s.angle) ? s.angle : ''} onChange={e => update({ angle: e.currentTarget.valueAsNumber })} /></label>}
+            {d.segments.length > 1 && <Button type="button" size="icon-sm" variant="ghost" aria-label={'Remove step ' + (i + 1)} onClick={() => patch({ segments: d.segments.filter((_, j) => j !== i) })}><X /></Button>}
           </div>
         })}
         <div className="grid grid-cols-2 gap-2">
-          <Button variant="outline" size="sm" onClick={() => addSegment('straight')}><Plus />Straight</Button>
-          <Button variant="outline" size="sm" onClick={() => addSegment('left')}><Plus />Bend</Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => addSegment('straight')}><Plus />Straight</Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => addSegment('left')}><Plus />Bend</Button>
         </div>
       </>}
     </div>}
     <div className="grid grid-cols-2 gap-2">
-      <label>Operation<select className={pick + ' mt-1'} value={d.operation} onChange={e => patch({ operation: e.target.value as SectionDraft['operation'] })}>
-        <option value="join">Add solid</option><option value="cut">Cut void</option><option value="intersect">Intersect</option>
-      </select></label>
-      <label>Material<select className={pick + ' mt-1'} value={d.material} onChange={e => patch({ material: e.target.value })}>
-        <option value="">Default</option>
-        {d.material && !materials.some(v => v.id === d.material) && <option value={d.material}>{d.material}</option>}
-        {materials.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
-      </select></label>
+      <label className="flex flex-col gap-1">Operation
+        <Select value={d.operation} onValueChange={v => patch({ operation: v as SectionDraft['operation'] })}>
+          <SelectTrigger size="sm" aria-label="Operation" className={pick}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="join">Add solid</SelectItem>
+              <SelectItem value="cut">Cut void</SelectItem>
+              <SelectItem value="intersect">Intersect</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </label>
+      <label className="flex flex-col gap-1">Material
+        <Select value={d.material || NONE} onValueChange={v => patch({ material: v === NONE ? '' : v })}>
+          <SelectTrigger size="sm" aria-label="Material" className={pick}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value={NONE}>Default</SelectItem>
+              {d.material && !materials.some(v => v.id === d.material) && <SelectItem value={d.material}>{d.material}</SelectItem>}
+              {materials.map(v => <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </label>
     </div>
     {error && <p role="alert" className="text-destructive">{error}</p>}
-    <Button className="w-full" onClick={submit}>{index == null ? 'Add ' + tool : 'Apply changes'}</Button>
+    <Button type="button" className="w-full" onClick={submit}>{index == null ? 'Add ' + tool : 'Apply changes'}</Button>
   </section>
 }

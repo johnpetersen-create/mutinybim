@@ -25,6 +25,18 @@ export function doingWord(tool: string): string {
 /** Menus, lists and dialogs answer their own Esc (they close); a field inside one is never ours to leave. */
 const OWNS_ESCAPE = '[role="dialog"],[role="alertdialog"],[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper]'
 
+/** Keep picker keystrokes inside the popup, even before focus leaves its trigger. */
+export function pickerOwnsKey(target: EventTarget | null): boolean {
+  return typeof Element !== 'undefined' && target instanceof Element &&
+    !!target.closest('[role="listbox"],[role="combobox"][aria-expanded="true"]')
+}
+
+/** React also bubbles keystrokes from a portal through its logical parent. */
+export function localShortcut(event: { defaultPrevented: boolean; target: EventTarget; currentTarget: Element }): boolean {
+  return !event.defaultPrevented && event.target instanceof Node &&
+    event.currentTarget.contains(event.target) && !pickerOwnsKey(event.target)
+}
+
 function isField(target: EventTarget | null): target is HTMLElement {
   if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false
   return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'

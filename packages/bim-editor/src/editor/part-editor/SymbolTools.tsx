@@ -4,7 +4,9 @@ import { useState, type PointerEvent } from 'react'
 import { activeSymbolRegistry, allPlanes, canonicalJson, partSymbolLines, partSymbolSchema, resolveSymbol,
   type PartSymbol, type ResolvedSymbol, type Sketch } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
 import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { freshId } from './draft'
 import type { ToolProps } from './AssetTools'
 import { Levels } from './AssetLevels'
@@ -12,7 +14,8 @@ import { Levels } from './AssetLevels'
 type Point = [number, number]
 type Shape = { kind: 'Line' | 'Box' | 'Circle'; a: Point; b: Point }
 type Source = 'Draw' | 'Sketch' | 'Library'
-const field = 'block mt-1 h-8 w-full min-w-0 rounded-md border bg-background px-1 text-xs'
+const NONE = '__none__'
+const field = 'h-8 w-full min-w-0 bg-background text-xs'
 
 export function symbolSketch(id: string, shapes: readonly Shape[]): Sketch {
   const sketch: Sketch = { id, name: 'Symbol strokes', plane: 'base', constraints: [], points: [], entities: [] }
@@ -103,7 +106,7 @@ export function SymbolTools(props: ToolProps) {
   const { model, index, change, def } = props
   const [id, setId] = useState(index === undefined ? null : model.symbols[index]?.id)
   const initial = model.symbols.find(s => s.id === id)
-  return <div className="min-w-0 space-y-3 text-xs">
+  return <div className="flex min-w-0 flex-col gap-3 text-xs">
     <h3 className="text-sm font-medium">Drawing symbols</h3>
     {!!model.symbols.length && <div className="flex max-h-32 flex-col gap-1 overflow-y-auto">
       {model.symbols.map(s => <Button key={s.id} variant={initial === s ? 'secondary' : 'outline'} type="button" size="sm"
@@ -201,7 +204,7 @@ function SymbolForm({ def, model, initial, save }: ToolProps & { initial?: PartS
     setError('')
     save({ ...def, model: { ...model, sketches: withSketch, symbols, planDisplay } })
   }
-  return <div className="space-y-2.5" data-testid="pe-symbol-tools">
+  return <div className="flex flex-col gap-2.5" data-testid="pe-symbol-tools">
     <div className="flex gap-1">{(['Draw', 'Sketch', 'Library'] as const).map(v => <Button key={v} type="button" size="sm" className="flex-1"
       variant={source === v ? 'default' : 'outline'} aria-pressed={source === v} onClick={() => { setSource(v); setError('') }}>{v}</Button>)}</div>
     {source === 'Library' && <>
@@ -210,16 +213,32 @@ function SymbolForm({ def, model, initial, save }: ToolProps & { initial?: PartS
         setQuery(term)
         setSymbolId(registry.rows.find(row => (row.label + ' ' + row.id).toLowerCase().includes(term.trim().toLowerCase()))?.id ?? '')
       }} />
-      <select aria-label="Library symbol" className={field} value={symbolId} onChange={e => setSymbolId(e.target.value)}>
-        {!matches.some(r => r.id === symbolId) && <option value={symbolId} disabled>{registry.byId.get(symbolId)?.label ?? 'Choose symbol'}</option>}
-        {matches.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
-      </select>
+      <Select value={symbolId || NONE} onValueChange={v => setSymbolId(v === NONE ? '' : v)}>
+        <SelectTrigger size="sm" aria-label="Library symbol" className={field}>
+          <SelectValue placeholder="Choose symbol" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {!matches.some(r => r.id === symbolId) && <SelectItem value={symbolId || NONE} disabled>{registry.byId.get(symbolId)?.label ?? 'Choose symbol'}</SelectItem>}
+            {matches.map(row => <SelectItem key={row.id} value={row.id}>{row.label}</SelectItem>)}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
       {!matches.length && <p className="text-muted-foreground">{registry.rows.length ? 'No matching symbols.' : 'No symbols in the active packs. Draw one or use a sketch.'}</p>}
     </>}
-    {source === 'Sketch' && <label className="block">Plan sketch<select className={field} value={sketchId ?? ''} onChange={e => setSketchId(e.target.value)}>
-      {!sketches.length && <option value="">No horizontal sketches</option>}
-      {sketches.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-    </select></label>}
+    {source === 'Sketch' && <label className="flex flex-col gap-1">Plan sketch
+      <Select value={sketchId || NONE} onValueChange={v => setSketchId(v === NONE ? '' : v)}>
+        <SelectTrigger size="sm" aria-label="Plan sketch" className={field}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {!sketches.length && <SelectItem value={NONE}>No horizontal sketches</SelectItem>}
+            {sketches.map(s => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </label>}
     {drawable && <div className="flex gap-1">
       {(['Line', 'Box', 'Circle'] as const).map(k => <Button type="button" size="xs" key={k} aria-pressed={kind === k}
         variant={kind === k ? 'secondary' : 'outline'} onClick={() => setKind(k)}>{k}</Button>)}
@@ -261,30 +280,72 @@ function SymbolForm({ def, model, initial, save }: ToolProps & { initial?: PartS
       <label>Height (mm)<Input className="h-8" type="number" disabled={!text.trim()} value={height || ''} step="any" min={0.01} onChange={e => setHeight(Number(e.target.value))} /></label>
     </div>
     <div className="grid grid-cols-2 gap-2">
-      <label>View<select className={field} value={view} onChange={e => setView(e.target.value as PartSymbol['view'])}>
-        <option value="plan">Plan</option><option value="below">Ceiling</option>
-        {initial && !['plan', 'below'].includes(initial.view) && <option value={initial.view}>{initial.view}</option>}
-      </select></label>
-      <label>Plans show<select className={field} value={display} onChange={e => setDisplay(e.target.value as typeof display)}>
-        <option value="both">Both</option><option value="model">Model</option><option value="symbol">Symbol</option>
-      </select></label>
+      <label className="flex flex-col gap-1">View
+        <Select value={view} onValueChange={v => setView(v as PartSymbol['view'])}>
+          <SelectTrigger size="sm" aria-label="View" className={field}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="plan">Plan</SelectItem>
+              <SelectItem value="below">Ceiling</SelectItem>
+              {initial && !['plan', 'below'].includes(initial.view) && <SelectItem value={initial.view}>{initial.view}</SelectItem>}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </label>
+      <label className="flex flex-col gap-1">Plans show
+        <Select value={display} onValueChange={v => setDisplay(v as typeof display)}>
+          <SelectTrigger size="sm" aria-label="Plans show" className={field}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="both">Both</SelectItem>
+              <SelectItem value="model">Model</SelectItem>
+              <SelectItem value="symbol">Symbol</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </label>
     </div>
     <Levels value={levels} set={setLevels} />
-    <details className="space-y-2"><summary className="cursor-pointer font-medium">Scale and style</summary>
-      <label className="flex items-center gap-2"><input type="checkbox" checked={paper} onChange={e => {
-        const factor = e.target.checked ? 0.01 : 100
-        const scale = (p: Point): Point => [p[0] * factor, p[1] * factor]
-        setShapes(shapes.map(s => ({ ...s, a: scale(s.a), b: scale(s.b) })))
-        setPaper(e.target.checked)
-      }} />Paper size</label>
-      {!paper && <label className="block">Minimum print width (mm)<Input type="number" value={minimum || ''} max={100} min={0} step="any" onChange={e => setMinimum(Number(e.target.value))} /></label>}
-      <div className="grid grid-cols-2 gap-2">
-        <label>Pen<select className={field} value={pen} onChange={e => setPen(e.target.value as typeof pen)}>
-          {['thin', 'medium', 'wide', 'heavy'].map(p => <option key={p}>{p}</option>)}
-        </select></label>
-        <label>Fill<select className={field} value={fill} onChange={e => setFill(e.target.value)}>
-          {['Outline', 'Mask', 'Solid'].map(p => <option key={p}>{p}</option>)}
-        </select></label>
+    <details><summary className="cursor-pointer font-medium">Scale and style</summary>
+      <div className="mt-2 flex flex-col gap-2">
+        <label className="flex items-center gap-2"><Checkbox checked={paper} onCheckedChange={v => {
+          const next = v === true
+          const factor = next ? 0.01 : 100
+          const scale = (p: Point): Point => [p[0] * factor, p[1] * factor]
+          setShapes(shapes.map(s => ({ ...s, a: scale(s.a), b: scale(s.b) })))
+          setPaper(next)
+        }} />Paper size</label>
+        {!paper && <label className="flex flex-col gap-1">Minimum print width (mm)<Input type="number" value={minimum || ''} max={100} min={0} step="any" onChange={e => setMinimum(Number(e.target.value))} /></label>}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex flex-col gap-1">Pen
+            <Select value={pen} onValueChange={v => setPen(v as typeof pen)}>
+              <SelectTrigger size="sm" aria-label="Pen" className={field}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {['thin', 'medium', 'wide', 'heavy'].map(p => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </label>
+          <label className="flex flex-col gap-1">Fill
+            <Select value={fill} onValueChange={setFill}>
+              <SelectTrigger size="sm" aria-label="Fill" className={field}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {['Outline', 'Mask', 'Solid'].map(p => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </label>
+        </div>
       </div>
     </details>
     {!!(problem || error) && <p className="text-destructive" role="alert">{problem || error}</p>}

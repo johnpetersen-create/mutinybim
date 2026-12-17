@@ -7,7 +7,9 @@ import {
   PART_HOSTING_MODES, partTypeIssues, type ParamDef, type PartTypeDefinition, type ParamValue,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
 import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Textarea } from '../../ui/textarea'
 import { MM_PER_IN, paramKey } from './draft'
 
@@ -18,14 +20,14 @@ interface Props {
   canEdit?: boolean
 }
 
+const NONE = '__none__'
 const kinds = { length: 'Length', angle: 'Angle', number: 'Number', text: 'Text', boolean: 'Yes / no', choice: 'Choice', material: 'Material' }
 const hosts = { free: 'Free placement', wall_face: 'Wall face', ceiling: 'Ceiling', floor: 'Floor' }
-const select = 'h-8 w-full min-w-0 rounded-md border bg-background px-2 text-xs text-foreground disabled:opacity-60'
 const numeric = (kind: ParamDef['kind']) => kind === 'number' || kind === 'length' || kind === 'angle'
 const rounded = (n: number) => +n.toFixed(6)
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="block min-w-0 space-y-1"><span className="block font-medium">{label}</span>{children}</label>
+  return <label className="flex min-w-0 flex-col gap-1"><span className="block font-medium">{label}</span>{children}</label>
 }
 
 function summary(p: ParamDef, unit: Props['unit']) {
@@ -40,25 +42,26 @@ export function InstanceTools({ definition, change, canEdit = true, unit = 'in' 
   const fields = definition.instanceParams
   const selected = fields.find(p => p.name === editing)
   const close = () => setEditing(null)
-  return <fieldset disabled={!canEdit} className="min-w-0 space-y-4 text-xs">
-    <div className="space-y-2 border-t pt-3">
+  return <fieldset disabled={!canEdit} className="min-w-0 text-xs">
+    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex flex-col gap-2 border-t pt-3">
       <div className="flex items-center justify-between gap-1">
         <h3 className="text-sm font-semibold">Instance parameters</h3>
         {editing === null && <Button size="xs" variant="outline" type="button" disabled={fields.length >= 80}
-          aria-label="Add instance parameter" onClick={() => setEditing('+')}><Plus />Add</Button>}
+          aria-label="Add instance parameter" onClick={() => setEditing('+')}><Plus data-icon="inline-start" />Add</Button>}
       </div>
       <p className="text-muted-foreground">Each placement can have its own values. Set the starting values here.</p>
-      {(editing === '+' || selected) && <InstanceField key={JSON.stringify([selected, unit])} definition={definition} unit={unit}
+      {(editing === '+' || selected) && <InstanceField key={JSON.stringify([selected, unit])} definition={definition} unit={unit} canEdit={canEdit}
         change={next => { change(next); close() }} original={selected} close={close} />}
       {editing !== '+' && !selected && fields.map(p => <Button type="button" variant="outline" key={p.name}
         className="h-auto min-h-10 w-full justify-start gap-2 px-2 py-1.5 text-left text-xs"
         aria-label={'Edit ' + p.label} onClick={() => setEditing(p.name)}>
         <span className="min-w-0 flex-1"><span className="block truncate">{p.label}</span>
           <span className="block truncate text-muted-foreground">{kinds[p.kind]} · {summary(p, unit)}</span></span>
-        <Pencil className="size-3.5 text-muted-foreground" />
+        <Pencil data-icon="inline-end" className="text-muted-foreground" />
       </Button>)}
     </div>
-    <div className="space-y-2 border-t pt-3">
+    <div className="flex flex-col gap-2 border-t pt-3">
       <h3 className="text-sm font-semibold">Part details</h3>
       <div className="grid grid-cols-2 gap-2">
         <Field label="Type mark"><Input key={definition.typeMark} defaultValue={definition.typeMark} placeholder="e.g. SD-1" maxLength={48}
@@ -66,11 +69,20 @@ export function InstanceTools({ definition, change, canEdit = true, unit = 'in' 
             const typeMark = e.target.value.trim() || undefined
             if (typeMark !== definition.typeMark) change({ ...definition, typeMark })
           }} /></Field>
-        <Field label="Mounting"><select className={select} value={definition.hosting ?? ''}
-          onChange={e => change({ ...definition, hosting: (e.target.value || undefined) as PartTypeDefinition['hosting'] })}>
-          <option value="">Default</option>
-          {PART_HOSTING_MODES.map(mode => <option key={mode} value={mode}>{hosts[mode]}</option>)}
-        </select></Field>
+        <Field label="Mounting">
+          <Select value={definition.hosting ?? NONE} disabled={!canEdit}
+            onValueChange={v => change({ ...definition, hosting: (v === NONE ? undefined : v) as PartTypeDefinition['hosting'] })}>
+            <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Mounting">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value={NONE}>Default</SelectItem>
+                {PART_HOSTING_MODES.map(mode => <SelectItem key={mode} value={mode}>{hosts[mode]}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
       </div>
       <Field label="Description"><Textarea key={definition.description} maxLength={400} defaultValue={definition.description} rows={2}
         onBlur={e => {
@@ -79,6 +91,7 @@ export function InstanceTools({ definition, change, canEdit = true, unit = 'in' 
         }} /></Field>
     </div>
     <Tags definition={definition} change={change} canEdit={canEdit} />
+    </div>
   </fieldset>
 }
 
@@ -94,7 +107,7 @@ function Tags({ definition, change, canEdit }: Props) {
     order.splice(to, 0, order.splice(from, 1)[0]!)
     apply(order)
   }
-  return <div className="space-y-2 border-t pt-3">
+  return <div className="flex flex-col gap-2 border-t pt-3">
     <div className="flex items-center justify-between">
       <h3 className="text-sm font-semibold">Drawing tag</h3><span className="text-muted-foreground">{tagFields.length} / 8</span>
     </div>
@@ -116,10 +129,16 @@ function Tags({ definition, change, canEdit }: Props) {
           aria-label={'Remove ' + name + ' from tag'}><X /></Button>
       </div>
     })}
-    <select className={select} aria-label="Add tag field" disabled={tagFields.length >= 8} value="" onChange={e => apply([...tagFields, e.target.value])}>
-      <option value="" disabled>+ Add tag field</option>
-      {[...options].filter(([key]) => !tagFields.includes(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-    </select>
+    <Select value="" disabled={!canEdit || tagFields.length >= 8} onValueChange={v => { if (v) apply([...tagFields, v]) }}>
+      <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Add tag field">
+        <SelectValue placeholder="+ Add tag field" />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {[...options].filter(([key]) => !tagFields.includes(key)).map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
   </div>
 }
 
@@ -138,22 +157,31 @@ function validate(next: PartTypeDefinition, before: PartTypeDefinition) {
 export function TypeSettings({ definition, change, unit = 'mm', canEdit = true }: Props) {
   const [editing, selectField] = useState('')
   const selected = definition.typeParams.find(p => p.name === editing)
-  return <details className="space-y-2 rounded-md border p-2 text-xs">
+  return <details className="rounded-md border p-2 text-xs">
     <summary className="cursor-pointer font-medium">Labels, limits and choices</summary>
-    <fieldset className="min-w-0 space-y-2" disabled={!canEdit}>
-      <select aria-label="Type property" className={select} value={selected?.name ?? (editing === '+' ? '+' : '')}
-        onChange={e => selectField(e.target.value)}>
-        <option value="">Choose a property</option>
-        {definition.typeParams.map(p => <option value={p.name} key={p.name}>{p.label}</option>)}
-        {definition.typeParams.length < 80 && <option value="+">+ Add a property</option>}
-      </select>
-      {(editing === '+' || selected) && <InstanceField key={JSON.stringify([selected, unit])} definition={definition} typeField
-        unit={unit} change={next => { change(next); selectField('') }} close={() => selectField('')} original={selected}/>}
+    <fieldset className="mt-2 min-w-0" disabled={!canEdit}>
+      <div className="flex min-w-0 flex-col gap-2">
+        <Select value={selected?.name ?? (editing === '+' ? '+' : NONE)} disabled={!canEdit}
+          onValueChange={v => selectField(v === NONE ? '' : v)}>
+          <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Type property">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value={NONE}>Choose a property</SelectItem>
+              {definition.typeParams.map(p => <SelectItem value={p.name} key={p.name}>{p.label}</SelectItem>)}
+              {definition.typeParams.length < 80 && <SelectItem value="+">+ Add a property</SelectItem>}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        {(editing === '+' || selected) && <InstanceField key={JSON.stringify([selected, unit])} definition={definition} typeField canEdit={canEdit}
+          unit={unit} change={next => { change(next); selectField('') }} close={() => selectField('')} original={selected}/>}
+      </div>
     </fieldset>
   </details>
 }
 
-function InstanceField({ definition, change, original, unit, close, typeField }: Props & { original?: ParamDef; close: () => void; typeField?: boolean }) {
+function InstanceField({ definition, change, original, unit, close, typeField, canEdit = true }: Props & { original?: ParamDef; close: () => void; typeField?: boolean }) {
   const id = useId()
   const [label, setLabel] = useState(original?.label ?? '')
   const [kind, setKind] = useState(original?.kind ?? 'text')
@@ -267,17 +295,28 @@ function InstanceField({ definition, change, original, unit, close, typeField }:
     }
     commit(updated)
   }
-  return <div className="space-y-2 rounded-md border bg-muted/30 p-2.5" onChange={() => { setError(''); setRemoving(false) }}>
+  const clearNotice = () => { setError(''); setRemoving(false) }
+  return <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-2.5" onChange={clearNotice}>
     <div className="grid grid-cols-2 gap-2">
       <Field label="Field label"><Input value={label} maxLength={80} autoFocus placeholder="e.g. Zone" onChange={e => setLabel(e.target.value)} /></Field>
-      <Field label="Field type"><select className={select} value={kind} disabled={!!original}
-        title={original ? 'The field type stays fixed for placed parts.' : undefined}
-        onChange={e => {
-          setKind(e.target.value as ParamDef['kind'])
-          setComputed(false); setUnits(''); setValue(''); setMin(''); setMax('')
-        }}>
-        {Object.entries(kinds).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-      </select></Field>
+      <Field label="Field type">
+        <Select value={kind} disabled={!canEdit || !!original}
+          onValueChange={v => {
+            clearNotice()
+            setKind(v as ParamDef['kind'])
+            setComputed(false); setUnits(''); setValue(''); setMin(''); setMax('')
+          }}>
+          <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Field type"
+            title={original ? 'The field type stays fixed for placed parts.' : undefined}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {Object.entries(kinds).map(([k, kindLabel]) => <SelectItem key={k} value={k}>{kindLabel}</SelectItem>)}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </Field>
     </div>
     {key && <p className="break-all text-muted-foreground">Parameter key · <code>{key}</code></p>}
     {kind === 'number' && <Field label="Unit"><Input list={id} placeholder="Optional" maxLength={24} value={units} onChange={e => setUnits(e.target.value)} />
@@ -285,22 +324,39 @@ function InstanceField({ definition, change, original, unit, close, typeField }:
     </Field>}
     {kind === 'choice' && <Field label="Choices, one per line"><Textarea rows={3} value={choices} placeholder={'Low\nMedium\nHigh'} onChange={e => setChoices(e.target.value)} /></Field>}
     {!typeField && numeric(kind) && <label className="flex items-center gap-2">
-      <input type="checkbox" checked={computed} onChange={e => setComputed(e.target.checked)} />Calculate with a formula
+      <Checkbox disabled={!canEdit} aria-label="Calculate with a formula" checked={computed} onCheckedChange={v => { clearNotice(); setComputed(v === true) }} />Calculate with a formula
     </label>}
-    {computed ? typeField ? <p>Formula · {formula}</p> : <div className="space-y-1">
+    {computed ? typeField ? <p>Formula · {formula}</p> : <div className="flex flex-col gap-1">
       <Field label="Formula"><Input value={formula} maxLength={400} placeholder="e.g. width / 2" onChange={e => setFormula(e.target.value)} /></Field>
-      {!!references.length && <select className={select} aria-label="Insert parameter" value="" onChange={e => setFormula(formula + e.target.value)}>
-        <option value="" disabled>+ Insert parameter</option>
-        {references.map(p => <option key={p.name} value={p.name}>{p.label} · {p.name}</option>)}
-      </select>}
+      {!!references.length && <Select value="" disabled={!canEdit} onValueChange={v => { if (v) { clearNotice(); setFormula(formula + v) } }}>
+        <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Insert parameter">
+          <SelectValue placeholder="+ Insert parameter" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {references.map(p => <SelectItem key={p.name} value={p.name}>{p.label} · {p.name}</SelectItem>)}
+          </SelectGroup>
+        </SelectContent>
+      </Select>}
       <p className="text-muted-foreground">Formulas use millimeters for lengths and degrees for angles.</p>
     </div> :
       <Field label={(typeField ? original ? 'Fallback value' : 'Value for every size' : 'Default value') + suffix}>
-        {kind === 'boolean' || kind === 'choice' ? <select className={select} value={value} onChange={e => setValue(e.target.value)}>
-          <option value="">No default</option>
-          {kind === 'boolean' ? <><option value="true">Yes</option><option value="false">No</option></> :
-            [...new Set(list)].map(c => <option key={c}>{c}</option>)}
-        </select> : kind === 'text' ? <Textarea rows={2} placeholder="Optional" value={value} onChange={e => setValue(e.target.value)} /> :
+        {kind === 'boolean' || kind === 'choice' ? <Select value={value ? 'value:' + value : NONE} disabled={!canEdit} onValueChange={v => {
+          if (!canEdit) return
+          clearNotice()
+          setValue(v === NONE ? '' : v.slice('value:'.length))
+        }}>
+          <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label={(typeField ? original ? 'Fallback value' : 'Value for every size' : 'Default value') + suffix}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value={NONE}>No default</SelectItem>
+              {kind === 'boolean' ? <><SelectItem value="value:true">Yes</SelectItem><SelectItem value="value:false">No</SelectItem></> :
+                [...new Set(list)].map(c => <SelectItem key={c} value={'value:' + c}>{c}</SelectItem>)}
+            </SelectGroup>
+          </SelectContent>
+        </Select> : kind === 'text' ? <Textarea rows={2} placeholder="Optional" value={value} onChange={e => setValue(e.target.value)} /> :
           <Input type={numeric(kind) ? 'number' : 'text'} step="any" list={kind === 'material' ? id : undefined}
             value={value} placeholder="Optional" onChange={e => setValue(e.target.value)} />}
         {kind === 'material' && <datalist id={id}>{allMaterials().map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</datalist>}
@@ -313,10 +369,10 @@ function InstanceField({ definition, change, original, unit, close, typeField }:
       <Input type="number" step={1} min={1} max={65536} placeholder="400" value={maxLength} onChange={e => setMaxLength(e.target.value)} />
     </Field>}
     {!computed && <label className="flex items-center gap-2">
-      <input type="checkbox" checked={required} onChange={e => setRequired(e.target.checked)} />Required
+      <Checkbox disabled={!canEdit} aria-label="Required" checked={required} onCheckedChange={v => { clearNotice(); setRequired(v === true) }} />Required
     </label>}
     {!typeField && !computed && !!value && <label className="flex items-center gap-2">
-      <input type="checkbox" checked={blank} onChange={e => setBlank(e.target.checked)} />Show blank until overridden
+      <Checkbox disabled={!canEdit} aria-label="Show blank until overridden" checked={blank} onCheckedChange={v => { clearNotice(); setBlank(v === true) }} />Show blank until overridden
     </label>}
     {error && <p role="alert" className="break-words text-destructive">{error}</p>}
     {removing ? <div className="flex items-center gap-2">

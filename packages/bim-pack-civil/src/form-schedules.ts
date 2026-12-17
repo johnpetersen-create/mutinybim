@@ -6,7 +6,9 @@ import {
   type FormTemplate,
   type ModelState,
   type ScheduleSource,
+  unitSystemOf,
 } from "@permitzip/bim-kernel";
+import { perFloorAreaText, siteAcresText, siteAreaText, siteRunText } from "./units-text";
 import { evaluateEscPlan } from "./esc";
 import { evaluateLandscaping } from "./landscaping";
 import { SITE_LAYOUT_CLASS } from "./site-layout";
@@ -65,7 +67,8 @@ export function evaluateCivilSiteStatisticsForm(
   def: FormScheduleDefinition,
 ): EvaluatedForm {
   const s = evaluateSiteStatistics(model);
-  const fmtInt = (n: number) => Math.round(n).toLocaleString();
+  const units = unitSystemOf(model);
+  const area = (sqFt: number) => siteAreaText(sqFt, units);
   const parcelIds = s.parcelId ? [s.parcelId] : [];
   const entries: ReadonlyArray<{
     readonly parameter: string;
@@ -76,14 +79,14 @@ export function evaluateCivilSiteStatisticsForm(
   }> = [
     {
       parameter: `Parcel Area (${s.zoningDistrict || "Commercial"})`,
-      provided: `${fmtInt(s.parcelAreaSqFt)} SF (${s.parcelAreaAcres.toFixed(3)} ac)`,
+      provided: `${area(s.parcelAreaSqFt)} (${siteAcresText(s.parcelAreaAcres, units)})`,
       required: s.parcelNumber ? `PIN ${s.parcelNumber}` : "—",
       status: s.parcelAreaSqFt > 0 ? "INFO" : "MISSING",
       ids: parcelIds,
     },
     {
       parameter: "Building Footprint / Gross Floor Area",
-      provided: `${fmtInt(s.buildingFootprintSqFt)} SF / ${fmtInt(s.totalGfaSqFt)} SF GFA`,
+      provided: `${area(s.buildingFootprintSqFt)} / ${area(s.totalGfaSqFt)} GFA`,
       required: "Live from model",
       status: "INFO",
       ids: parcelIds,
@@ -97,14 +100,14 @@ export function evaluateCivilSiteStatisticsForm(
     },
     {
       parameter: "Total Impervious Coverage",
-      provided: `${fmtInt(s.imperviousBreakdown.totalImperviousSqFt)} SF (${s.imperviousBreakdown.imperviousPct.toFixed(1)}%)`,
+      provided: `${area(s.imperviousBreakdown.totalImperviousSqFt)} (${s.imperviousBreakdown.imperviousPct.toFixed(1)}%)`,
       required: s.imperviousBreakdown.maxImperviousPct !== null ? `<= ${s.imperviousBreakdown.maxImperviousPct.toFixed(1)}%` : "No limit",
       status: s.imperviousBreakdown.passImpervious ? "PASS" : "FAIL",
       ids: parcelIds,
     },
     {
       parameter: "Qualifying Open Space",
-      provided: `${fmtInt(s.openSpace.qualifyingOpenSpaceSqFt)} SF (${s.openSpace.openSpacePct.toFixed(1)}%)`,
+      provided: `${area(s.openSpace.qualifyingOpenSpaceSqFt)} (${s.openSpace.openSpacePct.toFixed(1)}%)`,
       required: s.openSpace.minOpenSpacePct !== null ? `>= ${s.openSpace.minOpenSpacePct.toFixed(1)}%` : "No limit",
       status: s.openSpace.passOpenSpace ? "PASS" : "FAIL",
       ids: parcelIds,
@@ -112,7 +115,7 @@ export function evaluateCivilSiteStatisticsForm(
     {
       parameter: "Off-Street Parking Stalls",
       provided: `${s.parking.providedTotal} stalls (${s.parking.providedStandard} std + ${s.parking.providedAda} ADA)`,
-      required: `>= ${s.parking.requiredTotal} (${s.parking.ratioPer1000Sf.toFixed(1)}/1k SF)`,
+      required: `>= ${s.parking.requiredTotal} (${perFloorAreaText(s.parking.ratioPer1000Sf, units)})`,
       status: s.parking.passParking ? "PASS" : "FAIL",
       ids: s.parking.bays.map((b) => b.id),
     },
@@ -250,7 +253,8 @@ export function evaluateCivilLandscapeComplianceForm(
   def: FormScheduleDefinition,
 ): EvaluatedForm {
   const ls = evaluateLandscaping(model);
-  const fmtInt = (n: number) => Math.round(n).toLocaleString();
+  const units = unitSystemOf(model);
+  const area = (sqFt: number) => siteAreaText(sqFt, units);
   const plantIds = ls.plantSchedule.flatMap((p) => p.elementIds);
   const entries: ReadonlyArray<{
     readonly requirement: string;
@@ -261,15 +265,15 @@ export function evaluateCivilLandscapeComplianceForm(
   }> = [
     {
       requirement: "Interior Parking Lot Landscaping",
-      provided: `${fmtInt(ls.interiorBedAreaSqFt)} SF (${ls.interiorPct.toFixed(1)}%)`,
-      required: `>= ${ls.minInteriorPct.toFixed(1)}% of ${fmtInt(ls.parkingPavedAreaSqFt)} SF`,
+      provided: `${area(ls.interiorBedAreaSqFt)} (${ls.interiorPct.toFixed(1)}%)`,
+      required: `>= ${ls.minInteriorPct.toFixed(1)}% of ${area(ls.parkingPavedAreaSqFt)}`,
       status: ls.passInteriorArea ? "PASS" : "FAIL",
       ids: plantIds,
     },
     {
       requirement: "Peripheral Buffer Shade/Ornamental Trees",
       provided: `${ls.providedPeripheralTrees} trees`,
-      required: `>= ${ls.requiredPeripheralTrees} (1 / ${ls.maxPeripheralLfPerTree} LF)`,
+      required: `>= ${ls.requiredPeripheralTrees} (1 / ${siteRunText(ls.maxPeripheralLfPerTree, units)})`,
       status: ls.passPeripheralTrees ? "PASS" : "FAIL",
       ids: plantIds,
     },
@@ -282,8 +286,8 @@ export function evaluateCivilLandscapeComplianceForm(
     },
     {
       requirement: "Total Landscape Bed Area (Interior + Buffer)",
-      provided: `${fmtInt(ls.totalLandscapeBedSqFt)} SF`,
-      required: `${fmtInt(ls.bufferBedAreaSqFt)} SF street/perim.`,
+      provided: area(ls.totalLandscapeBedSqFt),
+      required: `${area(ls.bufferBedAreaSqFt)} street/perim.`,
       status: "INFO",
       ids: plantIds,
     },

@@ -4,6 +4,7 @@ import { useRef, useState, type PointerEvent } from 'react'
 import { Raycaster, Vector2, Vector3, type Object3D, type PerspectiveCamera } from 'three'
 import { portLayout } from './port-layout'
 import { Move } from 'lucide-react'
+import { Button } from '../../ui/button'
 import { measure, type DisplayUnit } from './canvas-snaps'
 import type { OrbitProjection } from './OrbitHandles'
 import type { Draft } from './draft'
@@ -104,15 +105,15 @@ export function OrbitPorts({ draft, ports, projection, labels, unit, snapMm, sel
       const hint = edit ? 'Drag to another surface or click for details' : 'View details'
       return <div key={port.id} hidden={start.hidden}>
         {shifted && <svg className="absolute inset-0 size-full" aria-hidden>
-          <line x1={start.left} y1={start.top} x2={target.left} y2={target.top} stroke="currentColor" strokeDasharray="4 3" className="text-teal-700" />
+          <line x1={start.left} y1={start.top} x2={target.left} y2={target.top} stroke="currentColor" strokeDasharray="4 3" className="text-success-700" />
           {!avoid?.some(r => Math.hypot(r.x - start.left, r.y - start.top) < 15) &&
-            <circle cx={start.left} cy={start.top} r={4} className="fill-background stroke-teal-700" />}
+            <circle cx={start.left} cy={start.top} r={4} className="fill-background stroke-success-700" />}
         </svg>}
-        <button type="button" data-testid={'pe-port-' + port.id} title={port.label + ' · ' + hint}
+        <Button type="button" variant="ghost" size="icon-xs" data-testid={'pe-port-' + port.id} title={port.label + ' · ' + hint}
           aria-label={port.label + ' connection'} aria-pressed={selectedPort === port.id}
           disabled={!edit && !onSelectPort}
           style={{ top: target.top, left: target.left }}
-          className={'group/port pointer-events-auto absolute grid size-6 -translate-1/2 touch-none place-items-center rounded-full outline-offset-2 hover:z-10 focus-visible:z-10 disabled:pointer-events-none ' +
+          className={'group/port pointer-events-auto absolute grid size-6 -translate-1/2 touch-none place-items-center rounded-full p-0 outline-offset-2 hover:z-10 hover:bg-transparent focus-visible:z-10 disabled:pointer-events-none ' +
             (edit ? 'cursor-grab active:cursor-grabbing ' : 'cursor-pointer ') + (dragging ? 'z-10' : '')}
           onPointerDown={e => {
             if (e.button !== 0 || gesture.current) return
@@ -147,16 +148,16 @@ export function OrbitPorts({ draft, ports, projection, labels, unit, snapMm, sel
             e.stopPropagation()
             if (!e.detail || !suppressClick.current) onSelectPort?.(port.id)
           }}>
-          <span className={'grid size-5 place-items-center rounded-full border-2 border-white bg-teal-700 text-white shadow-md group-hover/port:ring-2 group-hover/port:ring-teal-500 ' +
-            (dragging || selectedPort === port.id ? 'ring-2 ring-teal-500' : '')}>
-            {edit ? <Move size={13} strokeWidth={2.4} /> : <span className="size-1.5 rounded-full bg-white" />}
+          <span className={'grid size-5 place-items-center rounded-full border-2 border-background bg-success-700 text-white shadow-md group-hover/port:ring-2 group-hover/port:ring-success-500 ' +
+            (dragging || selectedPort === port.id ? 'ring-2 ring-success-500' : '')}>
+            {edit ? <Move strokeWidth={2.4} /> : <span className="size-1.5 rounded-full bg-white" />}
           </span>
           <span className={'absolute top-1/2 max-w-44 -translate-y-1/2 truncate rounded bg-background/95 px-1.5 py-0.5 text-[11px] font-medium text-foreground shadow-sm ' +
             (left || (!right && target.left > projection.width - 126) ? 'right-full' : 'left-full') +
             (expanded ? '' : ' hidden group-hover/port:block group-focus-visible/port:block')}>
             {port.label}
           </span>
-        </button>
+        </Button>
       </div>
     })}
     {active && <div className="absolute inset-x-0 top-3 flex justify-center">

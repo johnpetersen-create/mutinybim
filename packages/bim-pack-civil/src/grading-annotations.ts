@@ -42,8 +42,10 @@ export interface GradingAnnotationOptions {
   readonly slopeSampleSpacingMm?: number;
   /** Drawing scale denominator passed to kernel primitive builders (default 240 for 1" = 20'). */
   readonly scale?: number;
-  /** Display unit for elevation text ("ft" | "m"); defaults to the proposed surface's unit system. */
+  /** Display unit for elevation text ("ft" | "m"); defaults to the model's `units`, else the proposed surface's unit system. */
   readonly unit?: "ft" | "m";
+  /** The model's units (`unitSystemOf(model)`): metric spots print in metres, imperial in feet. */
+  readonly units?: "imperial" | "metric";
   /** Slope label format ("percent" | "ratio"); default "percent". */
   readonly slopeFormat?: "percent" | "ratio";
   /** Optional model-to-paper transform forwarded to `spotElevationPrimitives` / `slopeArrowPrimitives`. */
@@ -222,7 +224,8 @@ export function generateGradingAnnotations(
     ? surfaces.find((s) => s.id === options.surfaceId)
     : (surfaces.find((s) => s.role === "proposed") ?? surfaces[0]);
 
-  const unit: "ft" | "m" = options?.unit ?? (targetSurface && !isImperialSurface(targetSurface) ? "m" : "ft");
+  const unit: "ft" | "m" =
+    options?.unit ?? (options?.units !== undefined ? (options.units === "metric" ? "m" : "ft") : targetSurface && !isImperialSurface(targetSurface) ? "m" : "ft");
   const { featureLines } = readFeatureLines(elements);
 
   const resolvedLines = featureLines.map((line) => ({

@@ -13,6 +13,12 @@ const FT_MM = 304.8;
 const M_MM = 1000;
 
 export interface GradingContourOptions {
+  /**
+   * The model's units: they decide the label units and default intervals
+   * (1 ft / 5 ft imperial, 0.25 m / 1 m metric). Absent: the surface's own
+   * linear unit, as an imported LandXML file declares it.
+   */
+  readonly units?: "imperial" | "metric";
   /** Minor contour elevation step in mm (default 1 ft = 304.8 mm imperial, 0.25 m = 250 mm metric). */
   readonly minorIntervalMm?: number;
   /** Number of minor intervals per major index contour (default 5 imperial -> 5 ft, 4 metric -> 1.0 m). */
@@ -278,7 +284,7 @@ export function extractGradingContourChains(
   options?: GradingContourOptions,
 ): readonly GradingContourChain[] {
   if (surface.points.length === 0 || surface.faces.length === 0) return [];
-  const imperial = isImperialSurface(surface);
+  const imperial = options?.units !== undefined ? options.units === "imperial" : isImperialSurface(surface);
   const minorIntervalMm = options?.minorIntervalMm ?? (imperial ? FT_MM : 250);
   if (!Number.isFinite(minorIntervalMm) || minorIntervalMm <= 1e-3) return [];
   const majorEvery = Math.max(1, Math.round(options?.majorEvery ?? (imperial ? 5 : 4)));

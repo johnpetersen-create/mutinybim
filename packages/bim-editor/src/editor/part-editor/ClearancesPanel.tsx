@@ -8,7 +8,9 @@ import {
   type ClearanceZone as Zone, type Dim, type PartTypeDefinition as Definition,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
 import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { DimField } from './DimField'
 
 interface Props {
@@ -18,7 +20,6 @@ interface Props {
   change: (zones: Zone[] | undefined) => void
 }
 
-const select = 'h-8 w-full min-w-0 rounded-md border bg-background px-1.5 text-xs text-foreground'
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 function newZone(purpose: string, zones: Zone[], unit: Props['unit']): Zone {
@@ -86,7 +87,7 @@ export function ClearancesPanel({ def, unit, canEdit, change }: Props) {
   const dimension = (key: 'width' | 'height' | 'depth' | 'offset', label: string) => {
     if (!zone) return
     const optional = key === 'width' || key === 'height'
-    return <div className="space-y-1.5" key={key}>
+    return <div className="flex flex-col gap-1.5" key={key}>
       <DimField id={'pe-zone-' + zone.id + '-' + key} label={label + ' (' + unit + ')'} params={params}
         value={zone[key] ?? 0} unit={unit} disabled={!canEdit || fixed && key !== 'offset'}
         validate={d => check(d, key !== 'offset')} onChange={v => update({ [key]: v })} />
@@ -108,25 +109,40 @@ export function ClearancesPanel({ def, unit, canEdit, change }: Props) {
         update({ [key]: Number.isFinite(value) && value > 0 ? value : 100 })
       }}>{label} matches part <span className="text-muted-foreground">Customize</span></Button>
   }
-  return <fieldset disabled={!canEdit} className="min-w-0 space-y-3 text-xs" data-testid="part-editor-clearances">
+  return <fieldset disabled={!canEdit} className="min-w-0 text-xs" data-testid="part-editor-clearances">
+    <div className="flex min-w-0 flex-col gap-3">
     <div className="flex justify-between"><h3 className="text-sm font-semibold">Clearances</h3><span>{zones.length} / 12</span></div>
     <p className="leading-relaxed text-muted-foreground">Reserve space around the part. Dashed outlines show which area to keep clear.</p>
     <div className="flex items-center gap-1">
-      <select value={purpose} id="pe-zone-purpose" className={select} aria-label="New clearance purpose" onChange={e => setPurpose(e.target.value)}>
-        {Array.from(clearancePurposeTable().values()).map(p => <option value={p.id} key={p.id}>{p.label}</option>)}
-      </select>
+      <Select value={purpose} onValueChange={setPurpose} disabled={!canEdit}>
+        <SelectTrigger id="pe-zone-purpose" size="sm" className="h-8 min-w-0 flex-1 text-xs" aria-label="New clearance purpose">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {Array.from(clearancePurposeTable().values()).map(p => <SelectItem value={p.id} key={p.id}>{p.label}</SelectItem>)}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
       <Button type="button" size="sm" variant="outline" aria-label="Add clearance" disabled={zones.length >= 12}
         data-testid="part-editor-add-clearance" onClick={() => {
           const next = newZone(purpose, zones, unit)
           change([...zones, next])
           setActive(next.id)
-        }}><Plus />Add</Button>
+        }}><Plus data-icon="inline-start" />Add</Button>
     </div>
-    {zone && <div key={zone.id} className="space-y-3 border-t pt-3">
+    {zone && <div key={zone.id} className="flex flex-col gap-3 border-t pt-3">
       <div className="flex items-center gap-1">
-        <select aria-label="Selected clearance" className={select} value={zone.id} onChange={e => setActive(e.target.value)}>
-          {zones.map((z,i) => <option value={z.id} key={z.id}>{i + 1}. {z.name} · {capitalize(z.face)}</option>)}
-        </select>
+        <Select value={zone.id} onValueChange={setActive} disabled={!canEdit}>
+          <SelectTrigger size="sm" className="h-8 min-w-0 flex-1 text-xs" aria-label="Selected clearance">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {zones.map((z,i) => <SelectItem value={z.id} key={z.id}>{i + 1}. {z.name} · {capitalize(z.face)}</SelectItem>)}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
         <Button type="button" size="icon-sm" variant="ghost" aria-label={'Remove ' + zone.name} onClick={() => {
           const remaining = zones.filter(z => z !== zone)
           change(remaining.length ? remaining : undefined)
@@ -134,50 +150,70 @@ export function ClearancesPanel({ def, unit, canEdit, change }: Props) {
       </div>
       {preview(def, zone)}
       <div className="grid grid-cols-[1fr_5rem] gap-2">
-        <label className="min-w-0 space-y-1"><span>Zone name</span>
+        <label className="flex min-w-0 flex-col gap-1"><span>Zone name</span>
           <Input key={zone.name} maxLength={120} defaultValue={zone.name} onBlur={e => {
             const name = e.target.value.trim()
             if (name && name !== zone.name) update({ name })
             else e.target.value = zone.name
           }} />
         </label>
-        <label className="min-w-0 space-y-1"><span>Face</span>
-          <select className={select} value={zone.face} disabled={zone.purpose === 'dedicated_space' || fixed} id="pe-zone-face" onChange={e => {
-            const face = e.target.value as Zone['face']
+        <label className="flex min-w-0 flex-col gap-1"><span>Face</span>
+          <Select value={zone.face} disabled={!canEdit || zone.purpose === 'dedicated_space' || fixed} onValueChange={v => {
+            const face = v as Zone['face']
             update({ face, ...(face !== 'top' ? { toStructure: undefined, endsAtSuspendedCeiling: undefined } : {}) })
           }}>
-            {CLEARANCE_FACES.map(face => <option key={face} value={face}>{capitalize(face)}</option>)}
-          </select>
+            <SelectTrigger id="pe-zone-face" size="sm" className="h-8 w-full text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {CLEARANCE_FACES.map(face => <SelectItem key={face} value={face}>{capitalize(face)}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </label>
       </div>
       {fixed && <p className="text-muted-foreground">NEC {zone.basis?.edition} · {zone.basis?.voltageToGround} V to ground. Recalculate working space in the placed part’s properties.</p>}
       {dimension('depth', 'Depth')}
-      <details className="space-y-3">
+      <details>
         <summary className="cursor-pointer font-medium">Width, height and offset</summary>
-        {size('width', 'Width')}
-        {size('height', upperOrLower ? 'Length' : 'Height')}
-        {dimension('offset', 'Offset')}
-        <p className="text-muted-foreground">Positive offsets shift toward the part’s {zone.face === 'front' || zone.face === 'back' ? 'left' : 'front'}.</p>
-        {!upperOrLower && <label className="flex gap-2"><input type="checkbox" disabled={fixed}
-          checked={!!zone.fromFloor} onChange={e => update({ fromFloor: e.target.checked })} />Measure from the floor</label>}
+        <div className="mt-3 flex flex-col gap-3">
+          {size('width', 'Width')}
+          {size('height', upperOrLower ? 'Length' : 'Height')}
+          {dimension('offset', 'Offset')}
+          <p className="text-muted-foreground">Positive offsets shift toward the part’s {zone.face === 'front' || zone.face === 'back' ? 'left' : 'front'}.</p>
+          {!upperOrLower && <label className="flex items-center gap-2"><Checkbox disabled={!canEdit || fixed} aria-label="Measure from the floor"
+            checked={!!zone.fromFloor} onCheckedChange={v => update({ fromFloor: v === true })} />Measure from the floor</label>}
+        </div>
       </details>
-      <details className="space-y-2.5">
+      <details>
         <summary className="cursor-pointer font-medium">Coordination rules and source</summary>
-        <p>{clearancePurposeLabel(zone.purpose)}</p>
-        <label className="block space-y-1"><span>Keep out</span>
-          <select className={select} value={zone.excludes ?? 'solid'} onChange={e => update({ excludes: e.target.value as Zone['excludes'] })}>
-            <option value="solid">All solid objects</option><option value="foreign_systems">Other systems only</option>
-          </select>
-        </label>
-        {overhead && <>
-          <label className="flex gap-2"><input type="checkbox" checked={!!zone.toStructure} onChange={e => update({ toStructure: e.target.checked })} />Stop at structure above</label>
-          <label className="flex gap-2"><input type="checkbox" checked={!!zone.endsAtSuspendedCeiling} onChange={e => update({ endsAtSuspendedCeiling: e.target.checked })} />Stop at a suspended ceiling</label>
-        </>}
-        <label className="block space-y-1"><span>Code or installation reference</span>
-          <Input key={zone.cite} defaultValue={zone.cite} maxLength={80} placeholder="e.g. Installation guide, page 4"
-            onBlur={e => { const cite = e.target.value.trim() || undefined; if (cite !== zone.cite) update({ cite }) }} />
-        </label>
+        <div className="mt-2.5 flex flex-col gap-2.5">
+          <p>{clearancePurposeLabel(zone.purpose)}</p>
+          <label className="flex flex-col gap-1"><span>Keep out</span>
+            <Select value={zone.excludes ?? 'solid'} disabled={!canEdit} onValueChange={v => update({ excludes: v as Zone['excludes'] })}>
+              <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Keep out">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="solid">All solid objects</SelectItem>
+                  <SelectItem value="foreign_systems">Other systems only</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </label>
+          {overhead && <>
+            <label className="flex items-center gap-2"><Checkbox disabled={!canEdit} aria-label="Stop at structure above" checked={!!zone.toStructure} onCheckedChange={v => update({ toStructure: v === true })} />Stop at structure above</label>
+            <label className="flex items-center gap-2"><Checkbox disabled={!canEdit} aria-label="Stop at a suspended ceiling" checked={!!zone.endsAtSuspendedCeiling} onCheckedChange={v => update({ endsAtSuspendedCeiling: v === true })} />Stop at a suspended ceiling</label>
+          </>}
+          <label className="flex flex-col gap-1"><span>Code or installation reference</span>
+            <Input key={zone.cite} defaultValue={zone.cite} maxLength={80} placeholder="e.g. Installation guide, page 4"
+              onBlur={e => { const cite = e.target.value.trim() || undefined; if (cite !== zone.cite) update({ cite }) }} />
+          </label>
+        </div>
       </details>
     </div>}
+    </div>
   </fieldset>
 }

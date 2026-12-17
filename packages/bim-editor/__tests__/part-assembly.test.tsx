@@ -13,8 +13,20 @@ import { AssemblyTools } from '../src/editor/part-editor/AssemblyTools'
 import { TypeSettings } from '../src/editor/part-editor/InstanceTools'
 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const pick = (label: string | RegExp, option: string | RegExp) => {
+  fireEvent.keyDown(screen.getByLabelText(label), { key: 'Enter' })
+  fireEvent.keyDown(screen.getByRole('option', { name: option }), { key: 'Enter' })
+}
 const enter = (label: string | RegExp, value: string) => {
   const field = screen.getByLabelText(label)
+  if (field.getAttribute('role') === 'combobox') {
+    fireEvent.keyDown(field, { key: 'Enter' })
+    const opts = screen.getAllByRole('option')
+    const hit = opts.find(o => o.textContent === value) ?? opts[Number(value)]
+    if (!hit) throw new Error(`Option "${value}" not found for ${String(label)}: ${opts.map(o => o.textContent).join(', ')}`)
+    fireEvent.keyDown(hit, { key: 'Enter' })
+    return
+  }
   fireEvent.change(field, { target: {value} })
   fireEvent.blur(field)
 }
@@ -106,8 +118,8 @@ test('reject duplicate readings, paste valid measurements and edit schematic gly
   click('Save curve')
   expect(read().curves?.head).toMatchObject({points:[{x:0,y:1},{x:2,y:3}]})
   enter('Assembly','Diagram')
-  enter('Layout','custom')
-  enter('Diagram shape','circle')
+  pick('Layout', 'Custom graphics')
+  pick('Diagram shape', /circle/i)
   click('Add shape')
   enter('Radius','7.5')
   expect(read().schematic?.primitives).toEqual([{kind:'circle',radius:7.5,center:[0,0]}])
@@ -148,7 +160,7 @@ test('changing limits rejects incompatible rows, while added choices populate ev
   }
   const view = render(<TypeSettings definition={current} change={change}/>)
   fireEvent.click(screen.getByText('Labels, limits and choices'))
-  enter('Type property','width')
+  pick('Type property', /^Width$/i)
   enter('Maximum (mm)','100')
   click('Save field')
   expect(screen.getByRole('alert')).toHaveTextContent('Standard')
@@ -156,11 +168,11 @@ test('changing limits rejects incompatible rows, while added choices populate ev
   enter('Maximum (mm)','1000')
   click('Save field')
   expect(current.typeParams.find(p => p.name === 'width')?.max).toBe(1000)
-  enter('Type property','+')
+  pick('Type property', /Add a property/i)
   enter('Field label','Fan speed')
-  enter('Field type','choice')
+  pick('Field type', /Choice/i)
   enter('Choices, one per line','Fast\nSlow')
-  enter('Value for every size','Fast')
+  pick('Value for every size', 'Fast')
   click('Add field')
   expect(current.typeValues.fan_speed).toBe('Fast')
   expect(current.model?.types[0]?.values.fan_speed).toBe('Fast')
@@ -205,4 +217,17 @@ test('size rows cannot resolve to the same library id', () => {
   const b = parts.part('Ambiguous',{type:'A',category:'generic',sizes:[{name:'A',values:{}},{name:'a',values:{}}]})
   b.box({length:10,width:20,height:10})
   expect(() => b.build()).toThrow(/same id/)
+})
+
+test('a user choice named __none__ is distinct from clearing a property default', () => {
+  const change = jest.fn()
+  render(<TypeSettings definition={blankDraft().definition} change={change} />)
+  fireEvent.click(screen.getByText('Labels, limits and choices'))
+  pick('Type property', /Add a property/i)
+  enter('Field label', 'Finish')
+  pick('Field type', /Choice/i)
+  enter('Choices, one per line', 'Standard\n__none__')
+  pick('Value for every size', '__none__')
+  click('Add field')
+  expect(change).toHaveBeenCalledWith(expect.objectContaining({ typeValues: expect.objectContaining({ finish: '__none__' }) }))
 })

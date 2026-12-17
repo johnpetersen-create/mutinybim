@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState, type PointerEvent } from 'react'
 import { type Matrix4, Vector4 } from 'three'
 import { MoveHorizontal } from 'lucide-react'
+import { Button } from '../../ui/button'
 import { DimensionButton } from './CanvasHandles'
 import { measure, type DisplayUnit } from './canvas-snaps'
 import { MM_PER_IN, type Draft } from './draft'
@@ -131,7 +132,7 @@ export function OrbitHandles({ projection, draft, selected, edit, preview, unit,
   return <div className="pointer-events-none absolute inset-0 select-none">
     <svg className="absolute inset-0 size-full" aria-hidden>
       {grips.map(({ handle, x, y, grip }) => (
-        <line key={handle.id} x1={grip.x} y1={grip.y} x2={x} y2={y} className="stroke-blue-500" strokeWidth="1.25" strokeDasharray={active?.anchor.handle.id === handle.id ? undefined : '4 3'} />
+        <line key={handle.id} x1={grip.x} y1={grip.y} x2={x} y2={y} className="stroke-info-600" strokeWidth="1.25" strokeDasharray={active?.anchor.handle.id === handle.id ? undefined : '4 3'} />
       ))}
     </svg>
     {grips.map(g => {
@@ -139,8 +140,8 @@ export function OrbitHandles({ projection, draft, selected, edit, preview, unit,
       const dragging = active?.anchor.handle.id === h.id
       const label = 'Resize ' + h.label
       return <div key={h.featureId + ':' + h.id}>
-        <button type="button" data-testid={'pe-3d-grip-' + h.id} aria-label={label} title={label + ' · Drag or use arrow keys'}
-          className="pointer-events-auto absolute grid size-6 -translate-1/2 cursor-grab touch-none place-items-center rounded-full border-2 border-background bg-blue-600 text-white shadow-md hover:bg-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400 active:cursor-grabbing"
+        <Button type="button" variant="default" size="icon" data-testid={'pe-3d-grip-' + h.id} aria-label={label} title={label + ' · Drag or use arrow keys'}
+          className="pointer-events-auto absolute grid size-6 -translate-1/2 cursor-grab touch-none place-items-center rounded-full border-2 border-background bg-info-600 p-0 text-white shadow-md hover:bg-info-500 focus-visible:ring-2 focus-visible:ring-info-400 active:cursor-grabbing"
           style={{ left: grip.x, top: grip.y }}
           onPointerDown={e => {
             if (e.button !== 0 || gesture.current) return
@@ -175,8 +176,8 @@ export function OrbitHandles({ projection, draft, selected, edit, preview, unit,
             const d = h.resize(h.mm + sign * step)
             if (d !== draft) edit(d)
           }}>
-          <MoveHorizontal size={15} strokeWidth={2.5} style={{ transform: 'rotate(' + Math.atan2(uy, ux) + 'rad)' }} />
-        </button>
+          <MoveHorizontal strokeWidth={2.5} style={{ transform: 'rotate(' + Math.atan2(uy, ux) + 'rad)' }} />
+        </Button>
         <div className="absolute -translate-1/2" style={{ left: x, top: y }}>
           <DimensionButton draft={draft} handle={h} mm={dragging ? active.mm : h.mm} unit={unit} edit={edit} />
         </div>

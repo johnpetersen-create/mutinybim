@@ -7,7 +7,9 @@ import {
   type Dim, type PartFeature2, type PartModel2, type PartModel3, type PartTypeDefinition, type PlaneAxis,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
 import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { parseDim } from './DimField'
 import { freshId, MM_PER_IN } from './draft'
 
@@ -23,7 +25,7 @@ interface Props {
 }
 
 const rounded = (n: number) => +n.toFixed(4)
-const selectClass = 'h-8 w-full min-w-0 rounded-md border bg-background px-2 text-xs'
+const UNLINK_PARAM = '__unlink__'
 const segment = 'flex-1 text-xs aria-pressed:bg-background aria-pressed:shadow-sm'
 
 export function RepeatTools(props: Props) {
@@ -98,7 +100,7 @@ function RepeatPanel({ def, change, model, saved, tool, index, sourceId, unit = 
     const set = (next: string) => { setInputs({ ...inputs, [label]: next }); setError('') }
     const unitLabel = kind === 'length' ? unit : kind === 'angle' ? '°' : ''
     const linked = options.find(p => p.name === value)
-    const field = <div key={label} className="min-w-0 space-y-1">
+    const field = <div key={label} className="flex min-w-0 flex-col gap-1">
       <div className="flex items-center justify-between gap-1">
         <span className="font-medium">{label} {unitLabel}</span>
         {typeof dim !== 'number' && !invalid && <span className="text-muted-foreground">{rounded(numeric / divisor)} {unitLabel}</span>}
@@ -106,15 +108,16 @@ function RepeatPanel({ def, change, model, saved, tool, index, sourceId, unit = 
       <div className="flex min-w-0 items-center gap-1">
         <Input className="h-8 min-w-0 flex-1 px-2 text-xs tabular-nums" value={value} aria-label={label}
           aria-invalid={invalid} maxLength={400} onChange={e => set(e.target.value)} />
-        {!!options.length && <span className="relative flex size-8 shrink-0 items-center justify-center rounded-md border hover:bg-muted focus-within:ring-2 focus-within:ring-ring"
-          title={linked ? 'Linked to ' + linked.label : 'Link to a parameter'}>
-          <Link2 className={'size-4 ' + (linked ? 'text-(--mutiny-selection)' : 'text-muted-foreground')} />
-          <select aria-label={'Link ' + label + ' to parameter'} className="absolute inset-0 size-full cursor-pointer opacity-0"
-            value={linked?.name ?? ''} onChange={e => set(e.target.value || String(rounded(numeric / divisor)))}>
-            <option value="" disabled={!linked}>{linked ? 'Unlink and keep value' : 'Use a parameter'}</option>
-            {options.map(p => <option key={p.name} value={p.name}>{p.label}</option>)}
-          </select>
-        </span>}
+        {!!options.length && <Select value={linked?.name ?? UNLINK_PARAM} onValueChange={v => set(v === UNLINK_PARAM ? String(rounded(numeric / divisor)) : v)}>
+          <SelectTrigger size="sm" aria-label={'Link ' + label + ' to parameter'} title={linked ? 'Linked to ' + linked.label : 'Link to a parameter'}
+            className="size-8 shrink-0 justify-center px-0 [&>svg:last-child]:hidden">
+            <Link2 className={'size-4 ' + (linked ? 'text-(--mutiny-selection)' : 'text-muted-foreground')} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={UNLINK_PARAM} disabled={!linked}>{linked ? 'Unlink and keep value' : 'Use a parameter'}</SelectItem>
+            {options.map(p => <SelectItem key={p.name} value={p.name}>{p.label}</SelectItem>)}
+          </SelectContent>
+        </Select>}
       </div>
     </div>
     return { dim, numeric, field }
@@ -164,7 +167,7 @@ function RepeatPanel({ def, change, model, saved, tool, index, sourceId, unit = 
     if (issue) { setError(issue.message); return }
     change({ ...def, model: updated })
   }
-  return <section className="min-w-0 space-y-3 text-xs" onKeyDown={e => {
+  return <section className="flex min-w-0 flex-col gap-3 text-xs" onKeyDown={e => {
     if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type === 'text') {
       e.preventDefault()
       e.stopPropagation()
@@ -172,14 +175,14 @@ function RepeatPanel({ def, change, model, saved, tool, index, sourceId, unit = 
     }
   }}>
     <Input aria-label="Feature name" value={name} maxLength={80} onChange={e => { setName(e.target.value); setError('') }} />
-    <div className="space-y-1">
+    <div className="flex flex-col gap-1">
       <div className="flex justify-between font-medium"><span>Source features</span><span>{chosen.length} selected</span></div>
       <div className="max-h-32 overflow-y-auto rounded-md border">
-        {sources.map(f => <label key={f.id} className="flex cursor-pointer items-center gap-2 px-2 py-2 hover:bg-muted has-checked:bg-(--mutiny-accent-subtle)">
-          <input type="checkbox" className="size-4 shrink-0 accent-(--mutiny-selection)" aria-label={f.name} checked={chosen.includes(f.id)}
-            onChange={e => {
+        {sources.map(f => <label key={f.id} className="flex cursor-pointer items-center gap-2 px-2 py-2 hover:bg-muted has-[[aria-checked=true]]:bg-(--mutiny-accent-subtle)">
+          <Checkbox aria-label={f.name} checked={chosen.includes(f.id)}
+            onCheckedChange={checked => {
               // Preserve operation order when a solid and its cuts are selected together.
-              setChosen(e.target.checked ? sources.filter(s => s.id === f.id || chosen.includes(s.id)).map(s => s.id)
+              setChosen(checked === true ? sources.filter(s => s.id === f.id || chosen.includes(s.id)).map(s => s.id)
                 : chosen.filter(id => id !== f.id))
               setError('')
             }} />
@@ -189,13 +192,18 @@ function RepeatPanel({ def, change, model, saved, tool, index, sourceId, unit = 
       </div>
       {model.schema === 3 && <p className="text-muted-foreground">Copies stay with {body?.name ?? 'the fixed body'}.</p>}
     </div>
-    {mirror ? <label className="block space-y-1 font-medium">
+    {mirror ? <div className="flex flex-col gap-1 font-medium">
       <span>Mirror plane</span>
-      <select aria-label="Mirror plane" value={plane} className={selectClass} onChange={e => { setPlane(e.target.value); setError('') }}>
-        {planes.map(p => <option key={p.id} value={p.id}>{p.name} · {p.axis.toUpperCase()} = {text(p.offset, factor)} {unit}</option>)}
-        <option value="+">+ New offset plane</option>
-      </select>
-    </label> : <div className="flex rounded-lg bg-muted p-1">
+      <Select value={plane} onValueChange={v => { setPlane(v); setError('') }}>
+        <SelectTrigger size="sm" aria-label="Mirror plane" className="h-8 w-full text-xs">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {planes.map(p => <SelectItem key={p.id} value={p.id}>{p.name} · {p.axis.toUpperCase()} = {text(p.offset, factor)} {unit}</SelectItem>)}
+          <SelectItem value="+">+ New offset plane</SelectItem>
+        </SelectContent>
+      </Select>
+    </div> : <div className="flex rounded-lg bg-muted p-1">
       {[false, true].map(ring => <Button type="button" key={String(ring)} size="sm" variant="ghost" className={segment} aria-pressed={circular === ring}
         onClick={() => { if (ring !== circular) { setCircular(ring); setAxis(ring ? circle?.axis ?? 'z' : pattern?.axis ?? 'x'); setError('') } }}>
         {ring ? <CircleDashed /> : <Ellipsis />}{ring ? 'Circular' : 'Linear'}
