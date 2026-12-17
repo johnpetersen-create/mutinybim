@@ -56,6 +56,16 @@ export interface ReferenceInfo {
   readonly parametersSource?: string
 }
 
+/** Two link placements (row-major, or none) put a reference in the same place. */
+function samePlacement(a: readonly (readonly number[])[] | null, b: readonly (readonly number[])[] | null): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  return a.every((row, i) => {
+    const other = b[i]
+    return !!other && row.length === other.length && row.every((v, j) => v === other[j])
+  })
+}
+
 export interface SessionConfig {
   readonly references: readonly ReferenceInfo[]
   readonly authority: { readonly url: string; readonly modelId: string } | null
@@ -964,6 +974,23 @@ export class ModelSession {
       this.unplaced.delete(id)
       this.events.onReferenceRemoved(id)
     }
+    // A loaded reference whose file changed (a new version) loads again below; one that only
+    // moved (Adjust position) takes its new placement in place, without loading its file again.
+    for (const ref of references) {
+      const shown = this.referenceInfo.get(ref.id)
+      if (!shown || !viewer.hasReference(ref.id)) continue
+      if (shown.url !== ref.url) {
+        await viewer.removeReference(ref.id)
+        this.referenceInfo.delete(ref.id)
+        this.unplaced.delete(ref.id)
+        continue
+      }
+      if (samePlacement(shown.ifcPlacement, ref.ifcPlacement)) continue
+      const placement = ref.ifcPlacement && viewerModule.isMat4Rows(ref.ifcPlacement) ? ref.ifcPlacement : undefined
+      if (!(await viewer.setReferencePlacement(ref.id, placement))) continue
+      this.referenceInfo.set(ref.id, ref)
+      this.drawUnplaced(ref)
+    }
     if (this.referencesSuspended || this.is2dDrawingActive) return
     const toLoad = references.filter(
       (r) => !viewer.hasReference(r.id) && this.isReferenceVisible(r.id) && !this.referenceAborts.has(r.id),
@@ -1081,6 +1108,22 @@ export class ModelSession {
     return `${this.revitParametersUrl}${path}?${new URLSearchParams({ source: ref.parametersSource, ...query }).toString()}`
   }
 
+  /** Place this reference's unplaced-device markers where its current placement puts them (again after a move). */
+  private drawUnplaced(ref: ReferenceInfo): void {
+    const elements = this.unplaced.get(ref.id)
+    if (!elements || !this.viewer) return
+    const viewerModule = this.viewerModule
+    const placement = ref.ifcPlacement && viewerModule?.isMat4Rows(ref.ifcPlacement) ? ref.ifcPlacement : null
+    this.viewer.setMarkers(
+      ref.id,
+      [...elements.values()].map((e) => ({
+        id: String(e.elementId),
+        position: viewerModule ? viewerModule.ifcFilePointToScene(placement, e.location) : [e.location[0], e.location[2], -e.location[1]],
+        level: e.level,
+      })),
+    )
+  }
+
   /** Draw the devices this reference's IFC left out as symbols at Revit's locations. Never blocks the view. */
   private async loadUnplaced(ref: ReferenceInfo): Promise<void> {
     const url = this.parametersUrl(ref, '/unplaced', {})
@@ -1101,18 +1144,11 @@ export class ModelSession {
         this.events.onUnplaced?.(ref.id, { status: 'unavailable' })
         return
       }
-      const viewerModule = this.viewerModule
-      const placement = ref.ifcPlacement && viewerModule?.isMat4Rows(ref.ifcPlacement) ? ref.ifcPlacement : null
+      // A move or a new version while this was on its way: the newer reference draws its own.
+      if (this.referenceInfo.get(ref.id)?.url !== ref.url) return
       const byId = new Map(body.elements.map((e) => [String(e.elementId), e]))
       this.unplaced.set(ref.id, byId)
-      this.viewer.setMarkers(
-        ref.id,
-        body.elements.map((e) => ({
-          id: String(e.elementId),
-          position: viewerModule ? viewerModule.ifcFilePointToScene(placement, e.location) : [e.location[0], e.location[2], -e.location[1]],
-          level: e.level,
-        })),
-      )
+      this.drawUnplaced(this.referenceInfo.get(ref.id) ?? ref)
       this.events.onUnplaced?.(ref.id, { status: 'ready', count: body.elements.length })
     } catch (err) {
       console.error('[ModelSession] loading the unplaced devices failed', { referenceId: ref.id, err })
