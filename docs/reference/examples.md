@@ -8887,6 +8887,38 @@ export default defineScript({
 });
 ```
 
+## Furniture and casework heights
+
+Places a table, a base cabinet and an upper cabinet 1,400 mm up with their own heights, a desk at the usual height, then raises the table to counter height.
+
+Run it: `npm run example -- furniture-heights`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/furniture-heights.ts`](../../packages/bim-script/examples/furniture-heights.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["component"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const p = (x: number, y: number) => ({ x: units.mm(250_000 + x), y: units.mm(260_000 + y) });
+    // Furniture and casework keep their own height, from their base.
+    const table = building.furniture(ctx, { level, at: p(1500, 2000), width: units.mm(1800), depth: units.mm(900), height: units.mm(740), label: "Table" });
+    building.furniture(ctx, { level, category: "casework", at: p(4000, 300), width: units.mm(1200), depth: units.mm(600), height: units.mm(900), label: "Base cabinet" });
+    // An upper cabinet: 700 mm tall, starting 1,400 mm above the floor.
+    building.furniture(ctx, { level, category: "casework", at: p(4000, 175), width: units.mm(1200), depth: units.mm(350), height: units.mm(700), baseOffset: units.mm(1400), label: "Upper cabinet" });
+    // No height: drawn at furniture's usual 760 mm, as before.
+    building.furniture(ctx, { level, at: p(1500, 4500), width: units.mm(1500), depth: units.mm(750), label: "Desk" });
+    // Raise the table to counter height; its base and plan box stay.
+    building.setFurnitureHeight(ctx, table, units.mm(1050));
+    ctx.note({ publicNote: "Place furniture and casework at their own heights, an upper cabinet above the floor, and raise a table to counter height." });
+    ctx.label("Place furniture and casework at their own heights");
+  },
+});
+```
+
 ## Opening effective sill
 
 Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.

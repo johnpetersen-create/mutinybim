@@ -633,6 +633,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
   },
   {
+    name: "furniture-heights",
+    title: "Furniture and casework heights",
+    builds: "Places a table, a base cabinet and an upper cabinet 1,400 mm up with their own heights, a desk at the usual height, then raises the table to counter height.",
+    topics: ["furniture", "casework", "height", "base offset", "upper cabinet", "table", "component", "ifc import"],
+  },
+  {
     name: "opening-effective-sill",
     title: "Opening effective sill",
     builds: "Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.",

@@ -178,7 +178,7 @@ import { showcaseDualRatedUnit } from "./showcase-dual-rated";
 import { TYPICAL_FLOOR_GROUP, TYPICAL_FLOOR_SYSTEM, showcaseTypicalFloorCopy, showcaseTypicalFloorSheet, showcaseTypicalFloorUnit } from "./showcase-typical-floors";
 import { CHANGE_HEIGHT_GROUP, CHANGE_HEIGHT_SYSTEM, showcaseChangeHeight, showcaseChangeHeightRuns, showcaseChangeHeightSheet } from "./showcase-change-height";
 import { REJOIN_GROUP, REJOIN_SYSTEM, showcaseTypicalFloorRejoinCopy, showcaseTypicalFloorRejoinSheet, showcaseTypicalFloorRejoinUnit } from "./showcase-typical-floor-rejoin";
-import { showcasePrecastBay, showcasePrecastBeam, showcasePrecastSheet } from "./showcase-precast";
+import { showcasePrecastBay, showcasePrecastBeam, showcasePrecastSheet, showcasePrecastTags } from "./showcase-precast";
 import { showcaseBeamConcreteSheet, showcaseConcreteTieBeams } from "./showcase-beam-concrete";
 import { RISER_TAKEOFF_SYSTEM, showcaseDuctRiserTakeoffRuns, showcaseDuctRiserTakeoffSheet } from "./showcase-duct-riser-takeoffs";
 import { RISER_CAP_SYSTEM, showcaseDuctRiserCap, showcaseDuctRiserCapRuns, showcaseDuctRiserCapSheet } from "./showcase-duct-riser-cap";
@@ -1478,6 +1478,11 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "tbl-studio-4", typeId: SHOWCASE_WORKTABLE.id, levelId: "L1", position: pt(50.0 * FT, 16.5 * FT), rotationDeg: 0, mark: "" },
     { type: "place_part", partId: "tbl-plotter-l1", typeId: SHOWCASE_WORKTABLE.id, levelId: "L1", position: pt(51.5 * FT, 25.5 * FT), rotationDeg: 0, mark: "" },
     { type: "place_part", partId: "tbl-conf-l2", typeId: SHOWCASE_CONF_TABLE.id, levelId: "L2", position: pt(9.0 * FT, 10.0 * FT), rotationDeg: 0, mark: "" },
+    // A-101, Reception & Break 103: casework and furniture with heights of their own, between door D105 and the
+    // stair. A base cabinet, an upper cabinet starting 1,400 mm up, and a counter-height table; 3D draws each at its height.
+    { type: "create_element", elementId: "case-break-base", levelId: "L1", kind: "component", category: "casework", label: "Base cabinet", placement: { kind: "point", position: pt(24.6 * FT, 28 * FT - EXT_T / 2 - 300), rotationDeg: 0 }, size: { widthMm: 1050, depthMm: 600, heightMm: 900 } },
+    { type: "create_element", elementId: "case-break-upper", levelId: "L1", kind: "component", category: "casework", label: "Upper cabinet", placement: { kind: "point", position: pt(24.6 * FT, 28 * FT - EXT_T / 2 - 175), rotationDeg: 0 }, baseOffsetMm: 1400, size: { widthMm: 1050, depthMm: 350, heightMm: 750 } },
+    { type: "create_element", elementId: "furn-break-table", levelId: "L1", kind: "component", category: "furniture", label: "Counter-height table", placement: { kind: "point", position: pt(24.6 * FT, 23.0 * FT), rotationDeg: 0 }, size: { widthMm: 1200, depthMm: 600, heightMm: 1050 } },
     // Sculpted GLB Lounge Seating, Marble Coffee Tables & Potted Olive Trees (Photorealistic Showcase Interiors — clear of NFPA 101 egress corridors)
     { type: "place_part", partId: "sofa-studio-l1", typeId: SHOWCASE_LOUNGE_SOFA.id, levelId: "L1", position: pt(40.2 * FT, 25.4 * FT), rotationDeg: 180, mark: "", values: { room: "Design Studio 104" } },
     { type: "place_part", partId: "coffee-studio-l1", typeId: SHOWCASE_COFFEE_TABLE.id, levelId: "L1", position: pt(40.2 * FT, 22.0 * FT), rotationDeg: 0, mark: "", values: { room: "Design Studio 104" } },
@@ -7437,6 +7442,8 @@ function buildShowcase(modelId: string): ModelState {
   // S-503: the bay's beam concrete from the takeoff, with two tie beams drawn as plain beams that name their section.
   m = runCmds(m, showcaseConcreteTieBeams());
   m = runCmds(m, showcaseBeamConcreteSheet(m));
+  // S-501's framing plan tagged with piece marks, each double tee's on the tee itself, clear of the S-503 cut drawn on it.
+  m = runCmds(m, showcasePrecastTags(m));
   m = runCmds(m, showcaseDuctRiserTakeoffRuns());
   m = runCmds(m, showcaseDuctRiserTakeoffSheet(m));
   m = runCmds(m, showcaseTypicalFloorUnit(m));

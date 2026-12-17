@@ -400,6 +400,11 @@ export interface Component extends ModelElementBase, ElementCore {
   readonly position: Vec2;
   readonly size: Vec2;
   readonly rotationDeg: number;
+  /**
+   * Furniture and casework: its height, mm, from its base (its point placement's offset above its level).
+   * Absent: drawn at its category's height from the floor, as before (`elements/component-box.ts`).
+   */
+  readonly height?: number;
 }
 
 /**

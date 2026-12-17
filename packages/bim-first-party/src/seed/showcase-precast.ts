@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, ModelState } from "@permitzip/bim-kernel";
+import { planAutoTags, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { to } from "@permitzip/bim-units";
 import { doubleTeeOfWidth, PRECAST_SCHEDULE, precastSectionById } from "@permitzip/bim-pack-structural";
 
@@ -101,7 +101,9 @@ export function showcasePrecastSheet(model: ModelState): readonly Command[] {
       name: "Precast bay framing plan",
       viewType: "floor_plan",
       crop: { min: at(-8, -14), max: at(BAY + 12, SPAN + 14) },
-      props: { level: "Level 2", scale: 96, discipline: "structure", detailLevel: "fine", groupDisplay: show },
+      // 3/16 in. to the foot separates the two section heads and leaves
+      // room for DT-2's mark outside the dashed stem lines.
+      props: { level: "Level 2", scale: 64, discipline: "structure", detailLevel: "fine", groupDisplay: show },
     },
     {
       type: "create_view",
@@ -127,12 +129,13 @@ export function showcasePrecastSheet(model: ModelState): readonly Command[] {
         discipline: "structure",
         groupDisplay: show,
         // Along the west stem of DT-2 (3 ft west of its centreline), looking east.
-        section: { start: at(15, -6), end: at(15, SPAN + 12), depthMm: 1 * FT, direction: -1, referencingViewId: PRECAST_PLAN_VIEW, showInDisciplines: ["structure"] },
+        // Stagger the head from the parallel S-503 cut on both plans.
+        section: { start: at(15, -10), end: at(15, SPAN + 12), depthMm: 1 * FT, direction: -1, referencingViewId: PRECAST_PLAN_VIEW, showInDisciplines: ["structure"] },
       },
     },
     { type: "create_view", viewId: PRECAST_SCHEDULE_VIEW, name: "Precast Concrete Member Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: PRECAST_SCHEDULE } },
     { type: "create_sheet", sheetId: PRECAST_SHEET, number: "S-501", name: "PRECAST PARKING BAY", discipline: "structure", group: "Structural", sortOrder: 355 },
-    { type: "place_viewport", viewportId: "vp-s501-plan", sheetId: PRECAST_SHEET, viewId: PRECAST_PLAN_VIEW, center: { x: 170, y: 300 } },
+    { type: "place_viewport", viewportId: "vp-s501-plan", sheetId: PRECAST_SHEET, viewId: PRECAST_PLAN_VIEW, center: { x: 170, y: 255 } },
     { type: "place_viewport", viewportId: "vp-s501-cross", sheetId: PRECAST_SHEET, viewId: PRECAST_CROSS_SECTION_VIEW, center: { x: 520, y: 130 } },
     { type: "place_viewport", viewportId: "vp-s501-long", sheetId: PRECAST_SHEET, viewId: PRECAST_LONG_SECTION_VIEW, center: { x: 520, y: 270 } },
     { type: "place_viewport", viewportId: "vp-s501-schedule", sheetId: PRECAST_SHEET, viewId: PRECAST_SCHEDULE_VIEW, center: { x: 560, y: 430 } },
@@ -151,4 +154,22 @@ export function showcasePrecastSheet(model: ModelState): readonly Command[] {
       ],
     },
   ];
+}
+
+/**
+ * S-501's piece marks: the same automatic placement as documents.autoTag on the
+ * bay's framing plan. Each double tee is one beam as wide as its flange and its
+ * neighbours abut it, so its mark sits on the tee itself at midspan. Narrower
+ * members may carry their marks beside them. Run after `showcasePrecastSheet`.
+ */
+export function showcasePrecastTags(model: ModelState): readonly Command[] {
+  const plan = planAutoTags(model, PRECAST_PLAN_VIEW, { categories: ["beam"], idPrefix: "tag-s501", onlyElementIds: new Set(PRECAST_ELEMENT_IDS), leader: "never" });
+  if (plan.skipped.length > 0) throw new Error(`showcase: S-501 piece marks left untagged: ${plan.skipped.map((s) => `${s.elementId} (${s.reason})`).join("; ")}`);
+  const crossing = plan.items.filter((i) => i.crosses !== undefined);
+  if (crossing.length > 0) throw new Error(`showcase: S-501 piece marks across a grid line or section cut: ${crossing.map((i) => `${i.elementId} (${i.crosses!.join(", ")})`).join("; ")}`);
+  return [{
+    type: "batch_documents",
+    label: "Tag S-501 piece marks",
+    commands: plan.items.map((item) => ({ type: "add_drawing_item", itemId: item.itemId, ownerId: PRECAST_PLAN_VIEW, shape: "tag", points: [item.at], tag: item.tag })),
+  }];
 }
