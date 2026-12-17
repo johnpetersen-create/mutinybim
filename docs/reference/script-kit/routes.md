@@ -26,12 +26,14 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.hostedOn`](#routeshostedon): Which fittings are on a pipe or duct: the fittings hosted on a straight piece of a run (branch tees and wyes, valves, cleanouts), in order from its start: id, family, label, `stationMm` along the piece, and each opening (`port`) with what it is joined to.
 - [`routes.resize`](#routesresize): Give straight pieces of a duct or pipe run a new size in one edit (`resize_stretch`): elbows between them follow and a transition goes where a neighbour keeps its size.
 - [`routes.trimExtend`](#routestrimextend): Trim or extend pipe, duct, or conduit runs cleanly. `mode: "corner"` joins two co-planar runs at their exact 2D centerline intersection with a single elbow (or a branch takeoff when one aims into the interior of the other); `mode: "single" | "multiple"` trims or extends target open ends to meet `primaryId` (a run segment, wall, grid line, or reference plane). `mode: "axis"` trims or extends `primaryId` along its own axis, the trim a vertical run (riser, stack, VTR) takes: give `toHeight` (height above its level), `by` (positive extends, negative trims) or `toFitting` (a takeoff hosted on it), and `end` (`top` / `bottom`, `start` / `end`; absent: the capped end, else the open one).
+- [`routes.capEnd`](#routescapend): Cap an open end of a straight duct, pipe or conduit piece already in the model, where it is: a riser's foot left open after its branch was rerouted, say.
+- [`routes.slope`](#routesslope): Grade level pipe already drawn, in place (`set_slope`, one per piece): a vent header drawn level, which has to drain back to the drainage pipe by gravity (IPC 905.2), or a drain re-sloped.
 - [`routes.align`](#routesalign): Align parallel run segments, parts, or walls to a reference element's centerline (`axis: "center"`, default), X/Y coordinate (`"x" | "y"`), or elevation (`"elevation"`).
 - [`routes.continueToSide`](#routescontinuetoside): Continues an existing open end toward the side of another run with a takeoff.
 - [`routes.riser`](#routesriser): Collects everything that belongs to a riser from any one piece of it: the plumb pieces on every level, fittings in line between them, the takeoffs hosted on them and the open stubs that hang on it alone.
 - [`routes.moveRiser`](#routesmoveriser): Moves a whole riser in plan (`to` a point or `by` a distance) with one `move_elements`: its plumb pieces on every level, takeoffs and open stubs go together.
 - [`routes.removeBranch`](#routesremovebranch): Cleanly removes a routed branch — its segments, elbows/transitions/caps, and its hosted trunk takeoff (`tap`, `tee`, or `wye`) — while leaving the trunk intact and freeing connected part connectors.
-- [`routes.deleteRun`](#routesdeleterun): Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings.
+- [`routes.deleteRun`](#routesdeleterun): Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings. `prefix` is a run's id, the part before -s1 and -f1: for cd-1a-dis-s1 and cd-1a-dis-f1 pass `{ prefix: "cd-1a-dis" }` (a trailing hyphen is fine); when nothing matches, the refusal names the runs whose pieces start that way.
 - [`routes.drop`](#routesdrop): The route, then straight down (or up) at its last point to a height above another level; the kernel cuts the riser at each floor.
 - [`routes.connectInto`](#routesconnectinto): Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope.
 - [`routes.legalAngles`](#routeslegalangles): Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run.
@@ -39,6 +41,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.setSystemGraphics`](#routessetsystemgraphics): Overrides a system's colour, line pattern, line weight, or repeating inline service code ("CW", "SAN", "G"; "" hides the code, null resets to default).
 - [`routes.reachableFrom`](#routesreachablefrom): Every part, segment and fitting reachable from `seeds`, and the segments and fittings (of `system`, when given) none of them reaches.
 - [`routes.fittingTypes`](#routesfittingtypes): The fitting library routing places (the model's add-ons' families included): id, what it fits, shapes, parameters, and for pipe its services and joints.
+- [`routes.fittingSlots`](#routesfittingslots): The `fittings` slots a route of `domain` on a system of `systemKind` fills, so `routes.along`, `routes.branch` and `routes.drop` name one the kernel will use.
 
 ## routes.rect
 
@@ -547,13 +550,13 @@ export default defineScript({
 
 ## routes.along
 
-A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Conduit bodies use the product outside diameter where known. IMC uses an upper bound. Where no diameter is listed, the body shows the trade size only. Check actual clearances separately. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: "passthrough"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. Every leg is at least the shortest straight piece: the model's setting (150 mm by default) for duct and conduit, and for pipe one outside diameter when that is less (a close nipple, as in the 90 mm stub of 1-1/2" PVC in dwv-fitting-rules), as long as the fittings at its ends fit; the refusal gives the leg and the length it needs. `capEnd: true` closes the run's free end with a cap (an end cap). From one vertical end to another directly above or below it that faces back at it (a riser's open top, a part connector such as an air admittance valve's `vent_in`, or a top/bottom takeoff), pass `points: []` and no `height`: the run goes straight between them, with a reducer where the sizes differ (example `aav-trap-arm`, valve AAV-2). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: "vertical"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: "60" | "45" | "22.5"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch).
+A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Conduit bodies use the product outside diameter where known. IMC uses an upper bound. Where no diameter is listed, the body shows the trade size only. Check actual clearances separately. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: "passthrough"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. Every leg is at least the shortest straight piece: the model's setting (150 mm by default) for duct and conduit, and for pipe one outside diameter when that is less (a close nipple, as in the 90 mm stub of 1-1/2" PVC in dwv-fitting-rules), as long as the fittings at its ends fit; the refusal gives the leg and the length it needs. `capEnd: true` closes the run's free end with a cap (an end cap). From one vertical end to another directly above or below it that faces back at it (a riser's open top, a part connector such as an air admittance valve's `vent_in`, or a top/bottom takeoff), pass `points: []` and no `height`: the run goes straight between them, with a reducer where the sizes differ (example `aav-trap-arm`, valve AAV-2). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: "vertical"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: "60" | "45" | "22.5"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch). `fittings` names a family per slot over the system's defaults, and only slots the run fills (`routes.fittingSlots`): duct and conduit turns fill `elbow_rect` / `elbow_round` / `elbow_oval`; pressure pipe `pipe_elbow_90` / `pipe_elbow_45`; a gravity drain picks each turn by how the flow changes direction (`drain_turn_vh` is a vertical drop turning level, the turn under a water closet; `drain_turn_hv`, `drain_turn_hh`, `drain_turn_45`). A slot the run doesn't fill (`elbow_round` on pipe) is refused with the slots it takes, and an unknown key (`elbow_pipe`) is refused with every key `fittings` takes. On a drain, `pipe_elbow_90` and `pipe_elbow_45` name one family for each turn it is made for (a closet bend fills the drops, and the level turns keep the system's sweep). A leg too short for its fittings is refused with the family whose take-out it used and, when one fits, the shorter family and its slot: `fittings: { drain_turn_vh: { family: "dwv.closet_bend" } }` routes a water closet's 16 in. leg that two long sweeps can't (example `wc-closet-bend`).
 
 ```ts
 along(ctx: ScriptContext, spec: RouteSpec): RouteHandle
 ```
 
-Topics: draw a pipe, route, duct, pipe, run, slope, drain, sanitary, gravity, pumped, force main, sump pump, lifted discharge, passthrough, conduit, rise, 60 degree, 22.5 degree, offset, cap, end cap, close the end, shortest straight piece, minimum straight length, short stub, trap arm, close nipple, riser top, vertical connector, run height, straight up into connector, air admittance valve
+Topics: draw a pipe, route, duct, pipe, run, slope, drain, sanitary, gravity, pumped, force main, sump pump, lifted discharge, passthrough, conduit, rise, 60 degree, 22.5 degree, offset, cap, end cap, close the end, shortest straight piece, minimum straight length, short stub, trap arm, close nipple, riser top, vertical connector, run height, straight up into connector, air admittance valve, fittings, fittings slot, closet bend, take-out, takeout, shorter fitting
 
 <details><summary>Example script</summary>
 
@@ -856,13 +859,13 @@ export default defineScript({
 
 ## routes.resize
 
-Give straight pieces of a duct or pipe run a new size in one edit (`resize_stretch`): elbows between them follow and a transition goes where a neighbour keeps its size. If a hosted pipe fitting (a branch tee or wye, a valve, a cleanout) would end up too close to the fitting beside it, the edit is refused and names the fitting id, which way to slide it and how far; `slideHosted: true` slides it that least distance with its branch following, and refuses when the branch runs straight to a fixture or the pipe is too short. `from` / `to` resize only a stretch of one segment.
+Give straight pieces of a duct or pipe run a new size in one edit (`resize_stretch`): elbows between them follow and a transition goes where a neighbour keeps its size. If a hosted pipe fitting (a branch tee or wye, a valve, a cleanout) would end up too close to the fitting beside it, the edit is refused and names the fitting id, which way to slide it and how far; `slideHosted: true` slides it that least distance with its branch following, and refuses when the branch runs straight to a fixture or the pipe is too short. `from` / `to` resize only a stretch of one segment: a tap or wye on it stays where it is, on the piece that holds it. An end that lands on a tap (within its end clearance) moves just clear of it so the tap stays on the larger main, past the tap when the new size is smaller and over it when larger, the way a main reduces just past a takeoff; the preview reports "stretch end moved off a tap" with where it went.
 
 ```ts
 resize(ctx: ScriptContext, opts: ResizeRunsOptions): void
 ```
 
-Topics: resize, resize run, resize trunk, change pipe size, upsize, resize_stretch, slideHosted, slide hosted fittings, slide branch, branch too close, runs into the fitting, outside_host, transition, reducer, pipe, duct, sanitary, drain
+Topics: resize, resize run, resize trunk, change pipe size, upsize, resize_stretch, slideHosted, slide hosted fittings, slide branch, branch too close, runs into the fitting, outside_host, transition, reducer, pipe, duct, sanitary, drain, resize at a tap, resize past a tap, resize from the tap, reduce after a takeoff, split at a tap, resize part of a segment
 
 <details><summary>Example script</summary>
 
@@ -942,13 +945,13 @@ export default defineScript({
 
 ## routes.trimExtend
 
-Trim or extend pipe, duct, or conduit runs cleanly. `mode: "corner"` joins two co-planar runs at their exact 2D centerline intersection with a single elbow (or a branch takeoff when one aims into the interior of the other); `mode: "single" | "multiple"` trims or extends target open ends to meet `primaryId` (a run segment, wall, grid line, or reference plane). `mode: "axis"` trims or extends `primaryId` along its own axis, the trim a vertical run (riser, stack, VTR) takes: give `toHeight` (height above its level), `by` (positive extends, negative trims) or `toFitting` (a takeoff hosted on it), and `end` (`top` / `bottom`, `start` / `end`; absent: the capped end, else the open one). The moved end must be open or capped; a cap moves with it. `toFitting` trims a dead leg back to its tee: the leg and its cap go and the tee becomes an elbow, or (`closeWith: "cap"`, or `auto` when no elbow fits, e.g. a smaller branch) the tee stays and the run is capped just past it; `closeWith: "elbow"` refuses with the reason instead. A trim that would cut through another takeoff, pass the other end or leave less than the shortest straight piece is refused and says which.
+Trim or extend pipe, duct, or conduit runs cleanly. `mode: "corner"` joins two co-planar runs at their exact 2D centerline intersection with a single elbow (or a branch takeoff when one aims into the interior of the other); `mode: "single" | "multiple"` trims or extends target open ends to meet `primaryId` (a run segment, wall, grid line, or reference plane). `mode: "axis"` trims or extends `primaryId` along its own axis, the trim a vertical run (riser, stack, VTR) takes: give `toHeight` (height above its level), `by` (positive extends, negative trims) or `toFitting` (a takeoff hosted on it), and `end` (`top` / `bottom`, `start` / `end`; absent: the capped end, else the open one). The moved end must be open or capped; a cap moves with it. `toFitting` trims a dead leg back to its tee: the leg and its cap go and the tee becomes an elbow. A branch smaller than the run (a 2 in. header on a 3 in. riser, a reducing tee) gets an elbow at the run's size with a reducer on the branch just past it, or one reducing elbow where the system's fitting library has one, in the same edit and undo step: `closeWith: "elbow"` always does this, and `auto` does it on drainage and vent systems (a capped leg there can't drain back, IPC 905.2) and elsewhere keeps the tee and caps the run just past it. `closeWith: "cap"` always keeps the tee and caps the run past it. An elbow that can't be made (a turn the system's elbows don't make, a branch larger than the run or off the run's centreline) refuses with the reason under `closeWith: "elbow"` and caps under `auto`. A refusal for want of room says how much straight pipe is needed and how much there is. A trim that would cut through another takeoff, pass the other end or leave less than the shortest straight piece is refused and says which. On duct and conduit the cap past a takeoff goes at the takeoff's end clearance (`tapEndClearanceMm`, 300 mm by default) or just past its body, whichever is further, never inside it. `cap: true` with `toHeight` or `by` caps the moved end when it is open: shorten an open dead leg and close it in one step (`by: 0` caps it where it is; `routes.capEnd` says that directly).
 
 ```ts
 trimExtend(ctx: ScriptContext, opts: TrimExtendRunsOptions): void
 ```
 
-Topics: trim, extend, corner, elbow, join, tr, boundary, pipe, duct, routing, axis, vertical run, trim riser, extend riser, trim vertical run, Cannot trim or extend vertical run, dead leg, capped dead leg, trim back to tee, tee to elbow, VTR, vent through roof, vent terminal, IPC 905.2, plug tee, cap, closeWith, toFitting, toHeight, stack
+Topics: trim, extend, corner, elbow, join, tr, boundary, pipe, duct, routing, axis, vertical run, trim riser, extend riser, trim vertical run, Cannot trim or extend vertical run, dead leg, capped dead leg, trim back to tee, tee to elbow, VTR, vent through roof, vent terminal, IPC 905.2, plug tee, cap, closeWith, toFitting, toHeight, cap: true, cap dead leg, end clearance, tapEndClearanceMm, stack, reducing tee, reducer, reducing elbow, smaller branch, vent drain back
 
 <details><summary>Example script</summary>
 
@@ -967,9 +970,15 @@ Topics: trim, extend, corner, elbow, join, tr, boundary, pipe, duct, routing, ax
  * same call with `toHeight` extends the top so the terminal stands 12 in.
  * above the roof.
  *
- * When no elbow fits (a smaller header, say), the tee stays and the riser
- * is capped just below it; `closeWith: "cap"` asks for that outright and
- * `closeWith: "elbow"` refuses with the reason instead.
+ * A second riser's header is a size smaller (2 in. on the 3 in. riser, a
+ * reducing tee). The same call turns that tee into a 3 in. elbow and puts a
+ * 3x2 reducer on the header just past it, still one undo step, so no capped
+ * pocket is left under the header (a vent or drain system does this by
+ * default; elsewhere ask for it with `closeWith: "elbow"`). Where the
+ * system's library has a reducing elbow, that one fitting is used instead.
+ * `closeWith: "cap"` keeps the tee and caps the riser just below it; an
+ * elbow that can't be made (a turn no elbow makes, a branch larger than the
+ * run) refuses with the reason.
  *
  * The script draws its own synthetic riser first (outside the building in
  * the Showcase demo), so it runs on any model. To trim a riser already in
@@ -1009,8 +1018,202 @@ export default defineScript({
     // Raise the terminal to 12 in. above the 16 ft reference roof (the top is the riser's open end).
     routes.trimExtend(ctx, { mode: "axis", primaryId: piece, end: "top", toHeight: v.terminal, id: "demo-vtr-raise" });
 
-    ctx.note({ publicNote: "Trim a capped vent dead leg back to its header tee and raise the VTR above the roof." });
-    ctx.label("Trim the VTR's dead leg back to its header tee (now an elbow) and raise the terminal 12 in. above the roof");
+    // A second riser 20 ft east whose header is 2 in.: the same trim gives a 3 in. elbow and a 3x2 reducer on the header.
+    const riser2 = routes.along(ctx, { ...base, id: "demo-vtr2-riser", height: units.ft(16), points: [{ ...at(20, 0), height: units.ft(16) }, { ...at(20, 0), height: units.ft(6) }], capEnd: true });
+    routes.branch(ctx, { ...base, id: "demo-vtr2-header", size: routes.pipe(units.in(2), "pvc"), trunk: riser2.segment(1), height: units.ft(10), points: [at(20, 0), at(32, 0)] });
+    const piece2 = riser2.segment(1);
+    const tee2 = (Reflect.get(ctx.model.get(piece2), "branches") as readonly string[])[0];
+    if (!tee2) throw new Error("The second header tee is missing.");
+    routes.trimExtend(ctx, { mode: "axis", primaryId: piece2, toFitting: tee2, id: "demo-vtr2-trim" });
+
+    ctx.note({ publicNote: "Trim capped vent dead legs back to their header tees (a reducer goes on a smaller header) and raise the VTR above the roof." });
+    ctx.label("Trim the VTRs' dead legs back to their header tees (now elbows; a 3x2 reducer on the 2 in. header) and raise the terminal 12 in. above the roof");
+  },
+});
+```
+
+</details>
+
+## routes.capEnd
+
+Cap an open end of a straight duct, pipe or conduit piece already in the model, where it is: a riser's foot left open after its branch was rerouted, say. The piece keeps its length and its takeoffs, and the system's cap fitting (duct: duct.cap.flat) closes the end, so `checks.openEnds` stops listing it. One edit, one undo step (`trim_extend_runs` mode `axis` with `byMm: 0, cap: true`). `at` is `routes.atRunEnd(pieceId, "start" | "end" | "top" | "bottom")`. An end that is already capped is left as it is; an end joined to a fitting or a part refuses (it isn't open). To shorten the dead leg too, use `routes.trimExtend({ mode: "axis", …, toHeight, cap: true })`; to trim back to the takeoff and cap at its end clearance, `closeWith: "cap"`.
+
+```ts
+capEnd(ctx: ScriptContext, opts: CapEndOptions): void
+```
+
+Topics: cap, caps, cap end, cap open end, capEnd, open end, close open end, close end, blank off, plug, end cap, cap riser, cap duct riser, cap in place, open riser, dead leg, open dead leg, duct.cap.flat, place cap, openEnds, open-run-end
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Cap a duct riser's open end in place, and cap a dead leg at its tap's
+ * end clearance (#1345).
+ *
+ * Three 8"x8" outside air risers each feed a side branch through a straight
+ * 8"x3" tap 3 ft up. Each riser's foot was left open below the tap when its
+ * branches were rerouted, so `checks.openEnds` lists it.
+ *
+ * - Riser A: `routes.capEnd` caps the open foot where it is. Nothing moves:
+ *   the riser keeps its length and its tap. The system's cap fitting
+ *   (duct.cap.flat) closes the end.
+ * - Riser B: `routes.trimExtend` with `mode: "axis"`, `toFitting` (the tap)
+ *   and `closeWith: "cap"` shortens the dead leg as far as the tap allows.
+ *   That is the tap's end clearance (Model settings › tap end clearance,
+ *   0'-11 13/16" by default) or just past the tap's body, whichever is
+ *   further. The cap goes there.
+ * - Riser C: `routes.trimExtend` with `toHeight` and `cap: true` shortens the
+ *   leg to a height you choose and caps it in the same step. A height inside
+ *   the tap's clearance is refused, and the refusal says how far to stop.
+ *
+ * After the edits `checks.openEnds` lists none of the three feet. Each edit
+ * is one undo step.
+ *
+ * The script draws its own synthetic risers first, outside the building in
+ * the Showcase demo, so it runs on any model. To cap a riser already in
+ * your model, keep only the `routes.capEnd` / `routes.trimExtend` calls. Give
+ * them the riser piece's id, and the tap's id for `toFitting`.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- cap-open-duct-riser`.
+ */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    footC: { type: "quantity", kind: "length", unit: "ft", label: "Riser C: height to trim its foot to (at least 0'-11 13/16\" below the 3 ft tap)", default: ft(2) },
+  },
+  run(ctx, v) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    // Outside the building in the Showcase demo, on its own synthetic system.
+    const at = (x: number, y: number) => ({ x: units.mm(400000 + x * 304.8), y: units.mm(250000 + y * 304.8) });
+    const oa = { id: ctx.id("oa-riser-demo"), kind: "outside_air" as const, name: "Outside air (riser cap demo)" };
+    const base = { level, domain: "duct" as const, system: oa };
+
+    /** An 8"x8" riser drawn top-down from 11 ft to an open foot at 1 ft, with an 8"x3" tap 3 ft up feeding a branch east. */
+    const riser = (name: string, x: number) => {
+      const r = routes.along(ctx, { ...base, id: `demo-oa-${name}`, size: routes.rect(inch(8), inch(8)), height: ft(11), points: [{ ...at(x, 0), height: ft(11) }, { ...at(x, 0), height: ft(1) }] });
+      routes.branch(ctx, { ...base, id: `demo-oa-${name}-tap`, trunk: r.segment(1), size: routes.rect(inch(8), inch(3)), height: ft(3), points: [at(x, 0), at(x + 6, 0)], capEnd: true });
+      const piece = r.segment(1);
+      const tap = (Reflect.get(ctx.model.get(piece), "branches") as readonly string[])[0];
+      if (!tap) throw new Error(`Riser ${name} has no tap.`);
+      return { piece, tap };
+    };
+    const a = riser("a", 0);
+    const b = riser("b", 10);
+    const c = riser("c", 20);
+    const pieces = [a.piece, b.piece, c.piece];
+    const openFeet = () => checks.openEnds(ctx, { ids: pieces }).runEnds.filter((e) => Reflect.get(ctx.model.get(e.elementId), "kind") === "run_segment" && footPort(e.elementId) === e.port).length;
+    const footPort = (id: string) => {
+      const seg = ctx.model.get(id) as unknown as { start: { z: number }; end: { z: number } };
+      return seg.start.z < seg.end.z ? "start" : "end";
+    };
+    const before = openFeet();
+
+    // A: cap the open foot where it is.
+    routes.capEnd(ctx, { at: routes.atRunEnd(a.piece, "bottom"), id: "demo-oa-a-cap" });
+    // B: trim the dead leg back to the tap's end clearance and cap it there.
+    routes.trimExtend(ctx, { mode: "axis", primaryId: b.piece, end: "bottom", toFitting: b.tap, closeWith: "cap", id: "demo-oa-b-trim" });
+    // C: trim the dead leg to a chosen height and cap it in the same step.
+    routes.trimExtend(ctx, { mode: "axis", primaryId: c.piece, end: "bottom", toHeight: v.footC, cap: true, id: "demo-oa-c-trim" });
+
+    const after = openFeet();
+    const footOf = (piece: string) => Math.round((Reflect.get(ctx.model.get(piece), footPort(piece)) as { z: number }).z);
+    ctx.report("capped", { openFeetBefore: before, openFeetAfter: after, footMm: { a: footOf(a.piece), b: footOf(b.piece), c: footOf(c.piece) } });
+    ctx.note({ publicNote: "Cap three open duct riser feet: one in place, one at its tap's end clearance, one at a chosen height." });
+    ctx.label(`Capped ${before - after} open riser feet: A in place, B at its tap's end clearance, C at the height given`);
+  },
+});
+```
+
+</details>
+
+## routes.slope
+
+Grade level pipe already drawn, in place (`set_slope`, one per piece): a vent header drawn level, which has to drain back to the drainage pipe by gravity (IPC 905.2), or a drain re-sloped. List the run's straight pieces in drain order (the first meets the stack, drain or trunk); plumb pieces between them are passed over and stretch. `slope` is `{ rise, per }` (1/8 in per ft, or 1% as `{ rise: units.mm(1), per: units.mm(100) }`). `keep: "downstream"` (default) holds the drainage end and raises the far end; `"upstream"` holds the far end and drops the drainage end. `toward` names the first piece's low end when the kernel can't tell (absent: the way it slopes, else the end at a trunk or fixture). What is joined beyond a moving end follows: level runs move, plumb runs stretch, a fixed part refuses with the reason. A piece already at the slope is left alone. Returns the ids graded. Not `drag_run` with `grip`: that moves one end together with everything joined there (a taller rise), so a header held at both ends refuses it. A vent route drawn new takes `slope` on `routes.along` / `routes.branch` instead.
+
+```ts
+slope(ctx: ScriptContext, opts: SlopeRunOptions): readonly string[]
+```
+
+Topics: slope, regrade, re-grade, grade, pitch, set_slope, set slope, slope existing pipe, vent slope, vent grade, vent header, dry vent, horizontal vent, drain back, IPC 905.2, 905.2, vent pipe grade, level vent, drag_run, grip, re-slope, fall, 1/8 in per ft, percent slope, drain
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Grade horizontal dry vents back to their stack.
+ *
+ * A vent has to be "graded and connected so as to drain back to the drainage
+ * pipe by gravity" (IPC 2021 905.2), so a horizontal vent header falls toward
+ * the stack it joins. Two ways to get there:
+ *
+ * 1. A new header: `routes.branch` (or `routes.along`) on the vent system
+ *    with `slope`. A branch falls into the stack it leaves; a run on its own
+ *    falls the way `flow` says. With no slope a vent stays level.
+ * 2. A header already drawn level: `routes.slope` grades it in place. List
+ *    its straight pieces in drain order (the one at the stack first). The
+ *    stack end holds, the far end rises, and the vent riser hanging off the
+ *    far end stretches. `keep: "upstream"` drops the stack end instead.
+ *
+ * Not `drag_run` with `grip`: that moves one end of a piece together with
+ * everything joined at that end (how a rise is made taller), so a header
+ * held at both ends refuses it.
+ *
+ * The script draws its own synthetic stack and headers first (outside the
+ * building in the Showcase demo), so it runs on any model. To grade a header
+ * already in your model, keep only the `routes.slope` call and list its
+ * pieces' ids.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- vent-header-slope`.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {
+    fall: { type: "quantity", kind: "length", unit: "in", label: "Fall per foot of header (1/8 in. per ft)", default: units.in(0.125) },
+  },
+  run(ctx, v) {
+    // Use the highest datum as the base of this standalone exercise. An
+    // intervening floor would split the stack and move the header tees.
+    const highest = ctx.model.levels().at(-1);
+    const level = highest?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // Outside the building in the Showcase demo, on its own synthetic vent system.
+    const at = (x: number, y: number) => ({ x: units.mm(260000 + x * 304.8), y: units.mm(200000 + y * 304.8) });
+    const vent = { id: ctx.id("graded-vent"), kind: "vent" as const, name: "Graded vent header exercise" };
+    const base = { level, domain: "pipe" as const, system: vent, size: routes.pipe(units.in(2), "pvc") };
+    const slope = { rise: v.fall, per: units.ft(1) };
+
+    // A 3 in. vent stack from 2 ft to 14 ft.
+    const stack = routes.along(ctx, { ...base, id: "demo-graded-stack", size: routes.pipe(units.in(3), "pvc"), height: units.ft(2), points: [at(0, 0), { ...at(0, 0), height: units.ft(14) }] });
+
+    // 1. A new header routed graded: it leaves the stack at 10 ft and rises 1/8 in. per ft away from it.
+    routes.branch(ctx, { ...base, id: "demo-graded-new", trunk: stack.segment(1), height: units.ft(10), slope, points: [at(0, 0), at(14, 0)] });
+
+    // 2. A header drawn level at 11 ft (as found), turning once, then down to a lavatory's vent riser at 5 ft.
+    const level11 = routes.branch(ctx, {
+      ...base,
+      id: "demo-graded-old",
+      trunk: stack.segment(1),
+      height: units.ft(11),
+      points: [at(0, 0), at(0, -10), at(8, -10), { ...at(8, -10), height: units.ft(5) }],
+    });
+    // Grade it in place, in drain order: the piece at the stack first. The riser (piece 3) stretches.
+    routes.slope(ctx, { segments: [level11.segment(1), level11.segment(2)], slope });
+
+    ctx.note({ publicNote: "Grade horizontal vent headers to drain back to the stack (IPC 905.2): one routed with a slope, one re-graded in place." });
+    ctx.label("Grade two vent headers back to their stack at 1/8 in. per ft: one routed sloped, one re-graded in place");
   },
 });
 ```
@@ -1136,7 +1339,7 @@ export default defineScript({
     const pipe = (inches: number) => routes.pipe(units.in(inches), "pvc");
     const base = { level, domain: "pipe" as const, system };
     const heightOf = (id: string, key: "start" | "end") => Number(Reflect.get(Reflect.get(ctx.model.get(id), key) as object, "z"));
-    // The kernel cuts a vertical run at every level it passes and numbers the pieces from its start.
+    // The kernel cuts a vertical run at every building story it passes (never at a datum) and numbers the pieces from its start.
     const pieces = (route: { segment(n: number): string }) => {
       const ids: string[] = [];
       for (let n = 1; ctx.model.find(route.segment(n)); n++) ids.push(route.segment(n));
@@ -1234,7 +1437,7 @@ export default defineScript({
     const pipe = (inches: number) => routes.pipe(units.in(inches), "pvc");
     const base = { level, domain: "pipe" as const, system };
     const heightOf = (id: string, key: "start" | "end") => Number(Reflect.get(Reflect.get(ctx.model.get(id), key) as object, "z"));
-    // The kernel cuts a vertical run at every level it passes and numbers the pieces from its start.
+    // The kernel cuts a vertical run at every building story it passes (never at a datum) and numbers the pieces from its start.
     const pieces = (route: { segment(n: number): string }) => {
       const ids: string[] = [];
       for (let n = 1; ctx.model.find(route.segment(n)); n++) ids.push(route.segment(n));
@@ -1309,13 +1512,13 @@ export default defineScript({
 
 ## routes.deleteRun
 
-Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings.
+Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings. `prefix` is a run's id, the part before -s1 and -f1: for cd-1a-dis-s1 and cd-1a-dis-f1 pass `{ prefix: "cd-1a-dis" }` (a trailing hyphen is fine); when nothing matches, the refusal names the runs whose pieces start that way. With `ids` (some pieces of a run), a fitting the delete leaves with one side or none joined (the elbow between a deleted piece and a kept stack piece) goes too, and the kept piece's end is open, so `routes.along({ from: routes.atRunEnd(<kept piece>, …) })` can route to it again. The apply summary's "N run ends are left open" counts ends the way `checks.openEnds` does, after the script's last step: an end a later step routes to again isn't counted.
 
 ```ts
 deleteRun(ctx: ScriptContext, spec: { prefix?: string; handle?: RouteHandle; segment?: string; ids?: readonly string[]; includeSubBranches?: boolean; policy?: "disconnect" | "cascade" }): { removedIds: readonly string[]; segmentIds: readonly string[]; fittingIds: readonly string[]; trunkIds: readonly string[]; freedParts: readonly { partId: string; connectorId: string }[] }
 ```
 
-Topics: delete run, remove run, teardown, reroute, orphan fitting, clean delete, prefix
+Topics: delete run, remove run, teardown, reroute, orphan fitting, one-sided fitting, elbow left behind, already connected, open end, left open, clean delete, prefix, run id, delete segments
 
 <details><summary>Example script</summary>
 
@@ -1517,6 +1720,94 @@ export default defineScript({
     const tees = routes.fittingTypes(ctx, { domain: "duct" }).filter((f) => f.fittingTypes.includes("tee") || f.fittingTypes.includes("tap"));
     ctx.label(`Duct takeoffs: ${tees.map((f) => f.name).join(", ")}`);
     ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: 9000 });
+  },
+});
+```
+
+</details>
+
+## routes.fittingSlots
+
+The `fittings` slots a route of `domain` on a system of `systemKind` fills, so `routes.along`, `routes.branch` and `routes.drop` name one the kernel will use. Duct and conduit: `elbow_rect`, `elbow_round`, `elbow_oval`, transitions, branches, `cap`, `offset`. Pressure pipe (water, gas, vent): `pipe_elbow_90`, `pipe_elbow_45`, `pipe_tee`, `pipe_reducer`, `pipe_cap`. A gravity drain picks each turn by how the flow changes direction: `drain_turn_vh` (a vertical drop turning level, the closet bend under a water closet), `drain_turn_hv`, `drain_turn_hh`, `drain_turn_45`, then `drain_branch_hv`, `drain_branch_hh`, `pipe_reducer`, `pipe_cap`. A route naming any other slot is refused with this list rather than ignored. On a drain `pipe_elbow_90` / `pipe_elbow_45` still name one family for every turn it is made for.
+
+```ts
+fittingSlots(ctx: ScriptContext, spec: { domain: "duct" | "pipe" | "conduit" | "profile"; systemKind: string }): readonly string[]
+```
+
+Topics: fittings, fittings slot, slot, elbow slot, drain_turn_vh, drain_turn_hh, pipe_elbow_90, elbow_round, elbow_pipe, closet bend, water closet, take-out, which key
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A water closet's 3 in. waste on a closet bend (#1253).
+ *
+ * A floor-mounted water closet drains straight down. Its 3 in. PVC waste
+ * drops to 2 ft below the floor, turns level, runs 16 in., and turns again.
+ * The system's default for a vertical drop turning level is a long sweep.
+ * Two long sweeps need 1'-8 13/16" of that 16 in. leg, so the kernel refuses
+ * the route, names the family whose take-out it used, and names a shorter
+ * family that fits and its slot (`fittings.drain_turn_vh`).
+ *
+ * A closet bend under the outlet takes far less. `fittings: { drain_turn_vh:
+ * { family: "dwv.closet_bend" } }` names it for the drop-to-level turn only.
+ * The level-to-level turn keeps the long sweep, because a 3 in. short sweep
+ * or 1/4 bend is not made for that turn. `pipe_elbow_90` would do the same:
+ * on a drain it names one family for every 90° turn the family is made for.
+ *
+ * `routes.fittingSlots` lists the slots a run fills. A slot it doesn't fill
+ * (`elbow_round` is a duct and conduit slot) is refused by name rather than
+ * ignored.
+ *
+ * Set `closet_bend` off to read the refusal. Run it: `npm run example --
+ * wc-closet-bend`, or paste it to an assistant connected to the MutinyBIM
+ * tool server.
+ */
+import { building, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Clear of the building in the Showcase demo, beside the P-107 sheet's own copy.
+const X = 330_000;
+const Y = 250_000;
+const at = (dx: number, dy: number) => ({ x: units.mm(X + dx), y: units.mm(Y + dy) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type", "mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    closet_bend: { type: "boolean", label: "Use a closet bend under the outlet (off: the default long sweep, refused)", default: true },
+  },
+  run(ctx, { closet_bend }) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const sanitary = { id: ctx.id("wc-closet-bend-san"), kind: "sanitary", name: "Sanitary (closet bend example)" } as const;
+
+    // The slots a 3" sanitary run fills: drain_turn_vh is a vertical drop turning level.
+    ctx.report("Slots a sanitary pipe run fills", routes.fittingSlots(ctx, { domain: "pipe", systemKind: "sanitary" }));
+    const bends = routes.fittingTypes(ctx, { domain: "pipe", service: "drainage" }).filter((f) => f.fittingTypes.includes("elbow"));
+    ctx.report("Drainage bends", bends.map((f) => ({ id: f.id, name: f.name })));
+
+    const wc = equipment.place(ctx, { id: "wc-1a", level, type: "builtin:water-closet-floor@1", at: at(0, 0), mark: "WC-1A" });
+    // The waste connector is 150 mm behind the closet's centre: the leg starts straight below it.
+    const legStart = at(-150, -Math.round(16 * 25.4));
+    const run = routes.along(ctx, {
+      id: "wc-1a-waste",
+      level,
+      domain: "pipe",
+      size: routes.pipe(inch(3), "pvc"),
+      system: sanitary,
+      height: ft(-2),
+      from: routes.atConnector(wc.id, "waste"),
+      points: [legStart, at(-150 + Math.round(5 * 304.8), -Math.round(16 * 25.4))],
+      capEnd: true,
+      ...(closet_bend ? { fittings: { drain_turn_vh: { family: "dwv.closet_bend" } } } : {}),
+    });
+
+    const placed = ctx.model.ofKind("run_fitting").filter((f) => f.id.startsWith(run.prefix) && f.fittingType === "elbow").map((f) => ({ id: f.id, family: f.family, label: f.label }));
+    ctx.report("Elbows placed", placed);
+    ctx.note({ publicNote: "Route a water closet's 3 in. waste on a closet bend where a long sweep doesn't fit." });
+    ctx.label(closet_bend ? "WC-1A waste: closet bend under the outlet, long sweep at the level turn" : "WC-1A waste on the default long sweeps");
   },
 });
 ```

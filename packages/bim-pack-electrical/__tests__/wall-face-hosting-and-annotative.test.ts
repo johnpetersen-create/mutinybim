@@ -476,7 +476,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
     const swD = builtinPartType("builtin:switch-dimmer@1")!;
     const ctrlRec = builtinPartType("builtin:controlled-receptacle@1")!;
     const troffer = builtinPartType("builtin:troffer-2x4-led@1")!;
-    const panel = builtinPartType("builtin:panelboard-225-mcb@1")!;
+    const panel = builtinPartType("builtin:panelboard-225-mcb@2")!;
 
     m = runCmds(m, [
       {
@@ -870,7 +870,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
         const forms = documents.formKinds(ctx).map((f) => f.kind);
         if (!forms.includes("lighting_controls")) throw new Error(`Missing lighting_controls in ${forms.join(", ")}`);
 
-        const pnl = equipment.place(ctx, { level: "Level 1", type: "builtin:panelboard-225-480@1", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
+        const pnl = equipment.place(ctx, { level: "Level 1", type: "builtin:panelboard-225-480@2", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
         const f1 = equipment.place(ctx, { level: "Level 1", type: "builtin:troffer-2x4-led@1", at: { x: units.ft(10), y: units.ft(8) }, mark: "F2-1" });
         ctx.edit({
           type: "create_service_link",
@@ -901,7 +901,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
 
     const diagView = after.elements["v-ctrl-diag"] as ViewElement;
     expect(diagView.props?.diagram?.kind).toBe("controls_diagram");
-    const diagEval = evaluateDiagram(after.elements, diagView);
+    const diagEval = evaluateDiagram(after.elements, diagView, "imperial");
     expect(diagEval?.items.length).toBeGreaterThan(10);
     expect(diagEval?.boxes.length).toBeGreaterThanOrEqual(2);
     expect(buildViewScene(after, "v-ctrl-diag").scene.primitives.length).toBeGreaterThan(0);

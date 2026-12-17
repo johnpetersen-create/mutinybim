@@ -38,7 +38,7 @@ export default defineScript({
     const pipe = (inches: number) => routes.pipe(units.in(inches), "pvc");
     const base = { level, domain: "pipe" as const, system };
     const heightOf = (id: string, key: "start" | "end") => Number(Reflect.get(Reflect.get(ctx.model.get(id), key) as object, "z"));
-    // The kernel cuts a vertical run at every level it passes and numbers the pieces from its start.
+    // The kernel cuts a vertical run at every building story it passes (never at a datum) and numbers the pieces from its start.
     const pieces = (route: { segment(n: number): string }) => {
       const ids: string[] = [];
       for (let n = 1; ctx.model.find(route.segment(n)); n++) ids.push(route.segment(n));

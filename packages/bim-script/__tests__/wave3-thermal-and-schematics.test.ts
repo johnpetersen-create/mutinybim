@@ -588,8 +588,8 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
         kind: "hydronic_schematic",
         hints: { showInternalSections: true, showControls: true, systemScope: "CH-1" },
       });
-      const hvacEval = evaluateDiagram(updated.elements, hv);
-      const hydronicEval = evaluateDiagram(updated.elements, hy);
+      const hvacEval = evaluateDiagram(updated.elements, hv, "imperial");
+      const hydronicEval = evaluateDiagram(updated.elements, hy, "imperial");
       expect(hvacEval).not.toBeNull();
       expect(hydronicEval).not.toBeNull();
       expect(hvacEval?.items.length ?? 0).toBeGreaterThan(10);
@@ -627,7 +627,7 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
       expect(view.props?.diagram?.kind).toBe("hvac_system_schematic");
       expect(view.props?.diagram?.hints?.showInternalSections).toBe(true);
       expect(view.props?.diagram?.hints?.showControls).toBe(true);
-      const evaluated = evaluateDiagram(showcase.elements, view);
+      const evaluated = evaluateDiagram(showcase.elements, view, "imperial");
       expect(evaluated).not.toBeNull();
       expect(evaluated?.items.length ?? 0).toBeGreaterThan(20);
     }

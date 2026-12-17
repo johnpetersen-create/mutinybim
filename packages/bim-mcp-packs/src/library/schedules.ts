@@ -21,6 +21,7 @@ import {
   type StoredLibraryItem,
 } from "@permitzip/bim-library";
 import { bimFormulaEngine, bimUnitsCatalog } from "@permitzip/bim-library/bim-formula";
+import { bimDemandProfileCheck } from "@permitzip/bim-library/bim-calc";
 import type { AgentSession } from "@permitzip/bim-sync";
 import { displayUnit, formatter, parseToSI, type DisplayOverride, type DisplayProfile, type Measure } from "@permitzip/bim-units";
 import { ensureFirstPartyAddOns, withPinnedPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
@@ -68,7 +69,7 @@ let builtinLibrary: Promise<ScheduleLibrary> | undefined;
 export function builtinScheduleLibrary(): Promise<ScheduleLibrary> {
   builtinLibrary ??= (async () => {
     const base = fieldProviderRegistry();
-    const provider = new FileLibraryProvider({ sources: [builtinMepLibrarySource(), builtinLibrarySource()], env: { formula: bimFormulaEngine, units: bimUnitsCatalog, registry: base } });
+    const provider = new FileLibraryProvider({ sources: [builtinMepLibrarySource(), builtinLibrarySource()], env: { formula: bimFormulaEngine, units: bimUnitsCatalog, checkDemandProfile: bimDemandProfileCheck, registry: base } });
     try {
       const { resolved } = await provider.resolved();
       const layered = registryForLibrary(base, resolved);
@@ -839,5 +840,5 @@ function testItem(item: LibraryItem, registry: Registry): { message: string; lin
   const section = ITEM_SECTIONS[item.type];
   const bundle = libraryBundleSchema.safeParse({ format: "mutinybim-library", version: 1, id: "agent-test", name: "Agent test", publisher: "Agent", revision: 1, [section]: [item.body] });
   if (!bundle.success) return bundle.error.issues.slice(0, 6).map((i) => ({ message: `${i.path.join(".")}: ${i.message}` }));
-  return checkBundle(bundle.data, { formula: bimFormulaEngine, units: bimUnitsCatalog, registry }).map((p) => ({ message: p.message, ...(p.line !== undefined ? { line: p.line } : {}) }));
+  return checkBundle(bundle.data, { formula: bimFormulaEngine, units: bimUnitsCatalog, checkDemandProfile: bimDemandProfileCheck, registry }).map((p) => ({ message: p.message, ...(p.line !== undefined ? { line: p.line } : {}) }));
 }

@@ -81,6 +81,31 @@ describe("script-sent-once", () => {
   const levelNine = async (modelId = "demo") => (await models.head(modelId))?.elements["level-9"];
   const argsOf = (preview: Body) => (preview.apply_with as { args: Body }).args;
 
+  it("continues a namespace search across functions and recipes through MCP", async () => {
+    const c = await connect(localHost());
+    try {
+      const args = { namespace: "routes", search: "route a drain" };
+      const names: string[] = [];
+      let offset = 0;
+      for (;;) {
+        const raw = await c.callRaw("bim_script_reference", { ...args, offset });
+        expect(Buffer.byteLength(raw)).toBeLessThan(45_000);
+        const page = JSON.parse(raw);
+        expect(page).toMatchObject(args);
+        for (const item of [...page.functions, ...(page.recipes ?? [])]) names.push(item.name);
+        if (page.next_offset === undefined) break;
+        expect(page.next_offset).toBeGreaterThan(offset);
+        offset = page.next_offset;
+      }
+      expect(names).toContain("routes.along");
+      expect(names).toContain("Grade a vent header back to its stack");
+      expect(new Set(names).size).toBe(names.length);
+      expect(await c.callRaw("bim_script_reference", { offset: 1 })).toContain("only with a namespace");
+    } finally {
+      await c.close();
+    }
+  });
+
   it("a preview doesn't send the script back; apply_with.args names it by id and lands with what the preview ran with", async () => {
     const c = await connect(localHost());
     const preview = await c.call("bim_run_script", { model_id: "demo", script: { source: SOURCE, reads: READS }, values: { height: 3 } });

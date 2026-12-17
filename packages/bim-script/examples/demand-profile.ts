@@ -85,7 +85,7 @@ export default defineScript({
     building.walls(ctx, { level, points: [at(24, 0), at(24, 20)], thickness: units.in(4), height: ft(10) });
     const lab = building.room(ctx, { level, number: "101", name: "Lab", outline: box(0, 24) });
     const office = building.room(ctx, { level, number: "102", name: "Office", outline: box(24, 40) });
-    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@1", at: at(2, 19.5), onWall: "nearest", mark: "LP-1" });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(2, 19.5), onWall: "nearest", height: units.in(48), mark: "LP-1" });
 
     // Receptacles along the walls, each room on its own circuit.
     const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [lab, office], options: { mode: "dwelling", edition: NEC } });
@@ -109,6 +109,11 @@ export default defineScript({
     // The panel names the profile as its own, with the reason. A read that asks for no method now follows the panel,
     // and the schedule prints "Set on LP-1: <reason>". Without a reason the profile is not used and the schedule says so.
     electrical.setDemandProfile(ctx, panel, { profile: LAB_BENCHES.id, reason: "Bench circuits are metered together" });
+    // Review the same subtotal without selecting a device or feeder.
+    const inventory = ctx.read<{ sizingA: number | null; demand: { demandVa: number; minimumDeviceA: number | null; sizingHold?: { code: string } } }>(
+      "electrical.loads", { panel: "LP-1", nec_edition: NEC, profile: { ...LAB_BENCHES, id: "example.review", inventoryOnly: true } },
+    );
+    ctx.report("Inventory only", { subtotalVa: inventory.demand.demandVa, sizingA: inventory.sizingA, deviceA: inventory.demand.minimumDeviceA, hold: inventory.demand.sizingHold });
     const onPanel = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC });
 
     // The load classes a profile line can name: the eight the standard method has a row for, and any an add-on

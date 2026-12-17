@@ -5,18 +5,18 @@ import { TrackedReader } from "../model";
 import { draftElements } from "../store";
 import { Chain, stepCode } from "./command-chain";
 import type { SystemKind } from "../parts";
-import { asElementId, type ModelState, type Vec2 } from "../types";
+import { asElementId, type BimElement, type ModelState, type Vec2 } from "../types";
 import { workAxes, workingAngleOf } from "../work-frame";
 import type { Command } from "../commands";
 import { dir3, hostHalfHeight, isVertical, portInfo } from "./geometry";
-import { riserWidthAxis, segmentCutback } from "./fittings/geometry";
+import { riserWidthAxis, segmentCutback, straightPiece } from "./fittings/geometry";
 import { ROUTING_TAP_FACES_FEATURE } from "../connections/connector-faces";
 import { peerReads } from "../elements/feature";
 import { MAX_PITCH_IN_PER_FT, minSlopeFor, serviceOf } from "./pipe/design";
 import { branchOrientation, isPitchedOrLevel, isPumpedSegment, nominalInOf, slopeInPerFt } from "./pipe/gravity";
 import { chooseFitting } from "./follow-core";
 import { resolveFitting } from "./fittings/library";
-import { odOf, teeProportions } from "./pipe/geometry";
+import { odOf, shortestStraightMm, teeProportions } from "./pipe/geometry";
 import { pipeTurnAngles } from "./pipe/turn-angles";
 import { sizeLabel, systemRules } from "./rules";
 import type { RunPoint, RunSegment, RunSize } from "./types";
@@ -262,6 +262,8 @@ function elbowToTee(model: ModelState, cmd: Extract<ConnectCommand, { type: "elb
   });
   const away = { x: other.direction.x, y: other.direction.y, z: other.direction.z };
   let last: ExecuteResult | null = null;
+  let pullRefused: string | null = null;
+  let replaceRefused: string | null = null;
   // A branch as big as the trunk needs a transition after its takeoff: room for both.
   const step = Math.max(minStraight, across(branchSize));
   // A straight piece is pulled back by its end, an in-line fitting (a transition) by its corner; a part stays where it is.
@@ -278,7 +280,10 @@ function elbowToTee(model: ModelState, cmd: Extract<ConnectCommand, { type: "elb
   for (const back of backs) {
     if (back > 0 && pull) {
       const pulled = chain.attempt({ type: "drag_run", ...pull, delta: { x: r3(away.x * back), y: r3(away.y * back), z: r3(away.z * back) } });
-      if (!pulled.ok) break;
+      if (!pulled.ok) {
+        pullRefused = pulled.error.message;
+        break;
+      }
     }
     last = chain.attempt(route(`${cmd.idPrefix}-b`));
     if (last.ok) break;
@@ -331,10 +336,32 @@ function elbowToTee(model: ModelState, cmd: Extract<ConnectCommand, { type: "elb
       }
       const replaced = chain.attempt(replaceCmd);
       if (replaced.ok) last = replaced;
+      else replaceRefused = replaced.error.message;
     }
   }
-  if (!last?.ok) refuse(last ? stepCode(last.error.code) : "unsupported_geometry", `The ${branchLabel} can't join as a branch there: ${last?.error.message ?? "no room for the takeoff"}`, [elbow.id, met.id]);
+  if (!last?.ok) {
+    // Nothing got as far as routing the branch: say how much straight pipe the takeoff needs on the leg and how much it has.
+    const minPull = Math.max(keepClear, backs.find((b) => b > 0) ?? 0);
+    const room = branch ? noRoomForTakeoffWords(model, branch, branchEnd === "start" ? "start" : "end", minPull) : "no room for the takeoff";
+    const why = last?.error.message ?? [room, replaceRefused ?? pullRefused].filter(Boolean).join("; ");
+    refuse(last ? stepCode(last.error.code) : "min_straight_length", `The ${branchLabel} can't join as a branch there: ${why}`, [elbow.id, met.id]);
+  }
   return chain.result(`The ${name} became a tee: the ${runLabel(model.elements, trunk)} runs on through the corner and ends open there`);
+}
+
+/**
+ * "No room for the takeoff", with the lengths: the straight pipe the leg has
+ * from the corner to the fitting at its far end (the elbow at the corner
+ * goes, so its take-out counts), against what the takeoff needs there (the
+ * pull back from the corner plus the shortest straight piece).
+ */
+export function noRoomForTakeoffWords(model: Pick<ModelState, "elements" | "settings">, leg: RunSegment, cornerEnd: "start" | "end", pullMm: number): string {
+  const units = unitSystemOf(model);
+  const elements: Readonly<Record<string, BimElement>> = model.elements;
+  const piece = straightPiece(elements, leg);
+  const have = Math.max(0, piece.lengthMm + (cornerEnd === "start" ? piece.cutStart : piece.cutEnd));
+  const need = pullMm + shortestStraightMm(model.settings, leg.size);
+  return `no room for the takeoff: it needs ${lengthText(need, units, { round: "up" })} of straight pipe on the ${runLabel(elements, leg)} from the corner and the leg has ${lengthText(have, units)} before the fitting at its far end. Lengthen the leg by ${lengthText(Math.max(0, need - have), units, { round: "up" })}, or choose a shorter fitting there`;
 }
 
 // ------------------------------------------------------------------ route, then flex into a connector

@@ -55,7 +55,7 @@ function regen50(): SolidProgram {
 }
 
 /** A 64-gon ring revolved in 80 segments: a 10,240-triangle torus. */
-const ring = (cx: number): Array<{ x: number; y: number }> => Array.from({ length: 64 }, (_, i) => ({ x: cx + 500 * Math.cos((2 * Math.PI * i) / 64), y: 500 * Math.sin((2 * Math.PI * i) / 64) }));
+const ring = (cx: number): Array<[number, number]> => Array.from({ length: 64 }, (_, i) => [cx + 500 * Math.cos((2 * Math.PI * i) / 64), 500 * Math.sin((2 * Math.PI * i) / 64)]);
 
 const meshHash = (m: TriangleMesh): string => createHash("sha256").update(Buffer.from(m.positions.buffer, m.positions.byteOffset, m.positions.byteLength)).update(Buffer.from(m.indices.buffer, m.indices.byteOffset, m.indices.byteLength)).digest("hex");
 const solutionKey = (s: SketchSolution): string => JSON.stringify([s.status, s.freeDirections, s.iterations, [...s.points.entries()].map(([id, p]) => [id, p.u, p.v])]);
@@ -100,8 +100,8 @@ async function main(): Promise<void> {
   }
 
   // One boolean: two tori built and evaluated first, then only the cut and its mesh are timed.
-  const sa = new wasm.CrossSection([ring(1500)] as never, "EvenOdd");
-  const sb = new wasm.CrossSection([ring(1800)] as never, "EvenOdd");
+  const sa = wasm.CrossSection.evenOdd([ring(1500)]);
+  const sb = wasm.CrossSection.evenOdd([ring(1800)]);
   const a = sa.revolve(80, 360);
   const b = sb.revolve(80, 360);
   const inputTriangles = [a.numTri(), b.numTri()];

@@ -9,7 +9,7 @@
  * top of each other on the sheet, feet typed into a note or printed by a live
  * diagram, and a schedule cell that prints a link's label.
  */
-import { DEFAULT_SETTINGS, asElementId, buildViewScene, commandSchema, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetProof, withUpgradePolicy, type ModelState, type ScheduleDefinition, type Tag } from "../src";
+import { DEFAULT_SETTINGS, asElementId, buildSheetSceneFor, buildViewScene, commandSchema, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetProof, withUpgradePolicy, type ModelState, type ScheduleDefinition, type Tag } from "../src";
 
 import { referenceBuilding } from "./fixtures/electrical-building";
 
@@ -167,10 +167,11 @@ describe("sheetProof", () => {
     m = run(m, { type: "add_drawing_item", itemId: "note-metric", ownerId: "s-1", shape: "text", points: [{ x: 60, y: 100 }], text: "Length 3000 mm", textSize: 2.5 });
     expect(kinds(m, "unit_leak")).toEqual([]);
     const metric = run(m, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
-    // The view's own scale label (1/4" = 1'-0") leaks too; that one the kernel wrote.
+    const scene = buildSheetSceneFor(metric, "s-1", { projectName: "Proof" });
+    expect(scene.primitives).toContainEqual(expect.objectContaining({ kind: "text", text: "SCALE: 1:48" }));
     const leaks = kinds(metric, "unit_leak").filter((f) => f.ids.some((id) => id.startsWith("note-")));
     expect(leaks.map((f) => `${f.ids.join(",")} ${f.source}`).sort()).toEqual(["note-sheet typed", "note-size nominal", "note-view typed"]);
-    expect(kinds(metric, "unit_leak").filter((f) => f.source === "generated").map((f) => f.ids)).toEqual([["s-1"]]);
+    expect(kinds(metric, "unit_leak").filter((f) => f.source === "generated")).toEqual([]);
     expect(leaks.find((f) => f.ids.includes("note-sheet"))!.message).toBe(`metric model prints feet (typed): "Length 10 ft" (note note-sheet)`);
     expect(leaks.find((f) => f.ids.includes("note-view"))!.message).toBe(`metric model prints inches (typed): "MOUNT AT 48 in. AFF" (note note-view)`);
     // Where on the paper: inside the note, not the sheet's corner.

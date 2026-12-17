@@ -1,7 +1,7 @@
 import type { MaterialDef } from "@permitzip/bim-kernel";
 
 /**
- * First-party Structural steel, composite metal deck, cast-in-place concrete,
+ * First-party Structural steel, composite metal deck, cast-in-place and precast concrete,
  * and mass-timber glulam PBR materials contributed to `MATERIAL_POINT`. Every
  * material provides physically based 3D surface appearance (albedo, roughness,
  * metalness, procedural pattern) and clean 2D plan/section poché fills.
@@ -11,6 +11,7 @@ export const STRUCTURAL_MATERIAL = {
   steelPrimer: "struct.steel_primer",
   galvanizedDeck: "struct.galvanized_deck",
   castConcrete: "struct.cast_concrete",
+  precastConcrete: "struct.precast_concrete",
   glulamTimber: "struct.glulam_timber",
 } as const;
 
@@ -74,6 +75,22 @@ export const STRUCTURAL_MATERIALS: readonly MaterialDef[] = [
     densityKgPerM3: 2400,
     specificHeatJPerKgK: 880,
     reflectance: 0.44,
+  },
+  {
+    id: STRUCTURAL_MATERIAL.precastConcrete,
+    name: "Precast Prestressed Concrete (5000 PSI, normal weight)",
+    category: "concrete",
+    color: "#c4c1b8",
+    roughness: 0.78,
+    metalness: 0,
+    pattern: "concrete",
+    planCutFill: "#aeaba2",
+    planCutHatch: "diagonal",
+    thermalConductivityWPerMK: 1.7,
+    // 150 pcf, the unit weight the precast catalogue's weights use.
+    densityKgPerM3: 2403,
+    specificHeatJPerKgK: 880,
+    reflectance: 0.46,
   },
   {
     id: STRUCTURAL_MATERIAL.glulamTimber,

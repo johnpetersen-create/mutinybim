@@ -139,7 +139,7 @@ describe("civil pack contract", () => {
     expect(set.contributors(CLASS_POINT)).toEqual([
       { packId: "electrical", packName: "Electrical", version: "1.0.0", count: 3 },
       { packId: "architecture", packName: "Architecture", version: "1.0.0", count: 10 },
-      { packId: "struct", packName: "Structural", version: "0.1.0", count: 9 },
+      { packId: "struct", packName: "Structural", version: "0.1.0", count: 11 },
       { packId: "civil", packName: "Civil", version: "0.1.0", count: 45 },
     ]);
   });

@@ -1,5 +1,6 @@
 import type { ClearanceZone, Dim, ParamDef, PartConnector, PartPrimitive, PartTypeDefinition, SymbolPrimitive, LibraryEntry } from "@permitzip/bim-kernel";
 import { ELECTRICAL_MATERIAL } from "../materials";
+import { dedicatedSpaceZone } from "../calc/working-space";
 
 /**
  * Starter electrical types beyond the receptacle, junction box, 208 V panel and
@@ -64,6 +65,39 @@ const CABINET: Pick<PartTypeDefinition, "geometry" | "symbol" | "hosting"> = {
     { kind: "rect", center: [0, { param: "depth", scale: 0.75 }], size: [p("width"), { param: "depth", scale: 0.5 }], fill: "solid", pen: "medium" },
   ],
 };
+
+/**
+ * Version 2 of the wall cabinets (panelboards, the 800 A switchboard): the
+ * enclosure's bottom is the part's insertion height, so a placed panel's
+ * height (`offsetMm`, `equipment.place({ height })`) is the bottom of the
+ * enclosure above its level, and its top is that plus the type's height.
+ * Version 1 drew the enclosure 300 mm above the insertion height, so a panel
+ * placed at 5'-0" stood from 5'-11 13/16" up. Version 1 stays readable for the
+ * models that placed it (a model pins the type it placed), never offered.
+ */
+const CABINET_V2_LIFT = -300;
+
+function lowered(d: Dim): Dim {
+  if (typeof d === "number") return d + CABINET_V2_LIFT;
+  if ("formula" in d) return { formula: `(${d.formula}) + (${CABINET_V2_LIFT})` };
+  return { ...d, add: (d.add ?? 0) + CABINET_V2_LIFT };
+}
+
+const CABINET_V2_NOTE = "Mounting height is the bottom of the enclosure above the level; the top is that plus the height. Working space (NEC 110.26(A)) is in front of the door; the dedicated space (110.26(E)(1)(a)) is above the enclosure.";
+
+/** Version 2 of a version-1 cabinet type: the enclosure from its insertion height up, and the NEC 110.26(E) dedicated space above it. */
+function cabinetV2(v1: LibraryEntry): LibraryEntry {
+  const def = v1.definition;
+  return {
+    id: v1.id.replace(/@1$/, "@2"),
+    definition: {
+      ...def,
+      description: CABINET_V2_NOTE,
+      geometry: def.geometry.map((g) => ("center" in g ? { ...g, center: [g.center[0], g.center[1], lowered(g.center[2])] } : g)) as PartPrimitive[],
+      clearances: [...(def.clearances ?? []), dedicatedSpaceZone(null)],
+    },
+  };
+}
 
 /** NEC 110.26(A)(1) working space in front of a panelboard or switchboard: 36 in. deep (42 in. at 480 V), 30 in. or the cabinet's width, 78 in. high. */
 function workingSpace(voltage: number, widthIn: number): ClearanceZone {
@@ -263,6 +297,30 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
     },
   });
 
+  const [PANEL_480, SWITCHBOARD] = v1StarterCabinets(version);
+
+  const TRANSFORMER: LibraryEntry = {
+    id: "builtin:transformer-75kva@1",
+    definition: {
+      familyName: "Transformer, dry type",
+      typeName: "75 kVA 480Δ-208Y/120V",
+      category: "electrical_equipment",
+      typeParams: [length("width", "Width"), length("height", "Height"), length("depth", "Depth"), num("kva", "Rating", "kw"), num("primary_voltage", "Primary voltage", "v"), num("secondary_voltage", "Secondary voltage", "v")],
+      typeValues: { width: 30 * IN, height: 36 * IN, depth: 24 * IN, kva: 75, primary_voltage: 480, secondary_voltage: 208 },
+      instanceParams: [text("panel_name", "Name")],
+      connectors: [power("primary", p("height"), p("primary_voltage"), 3, 0)],
+      geometry: [{ kind: "box", center: [0, 0, half("height")], size: [p("width"), p("depth"), p("height")] }],
+      symbol: [{ kind: "rect", center: [0, 0], size: [p("width"), p("depth")] }, letter("T", 160)],
+      tagFields: ["panel_name"],
+      source: source(version),
+    },
+  };
+
+  return [SWITCH, SWITCH_3WAY, SWITCH_4WAY, SWITCH_DIMMER, OCC_SENSOR, DAYLIGHT_SENSOR, equipmentConnection(1, 120, 1000), equipmentConnection(2, 208, 3000), equipmentConnection(3, 208, 5000), cabinetV2(PANEL_480), cabinetV2(SWITCHBOARD), TRANSFORMER, makeupAirUnit(version), ...distributionTypes(version).map((t) => (CABINET_V1_IDS.has(t.id) ? cabinetV2(t) : t)), ...deviceTypes(version)];
+}
+
+/** The 480 V panelboard and the 800 A switchboard at version 1 (the wall cabinet 300 mm above its insertion height). */
+function v1StarterCabinets(version: string): [LibraryEntry, LibraryEntry] {
   /** Bus, mains and enclosure are each panel's own (set in its properties); voltage, phases and circuits come with the type. */
   const distribution = (id: string, familyName: string, typeName: string, values: { bus_rating: number; mains: string; voltage: number; phases: string; circuits: number }, size: readonly [number, number, number]): LibraryEntry => {
     const { bus_rating, mains, ...typeValues } = values;
@@ -299,25 +357,22 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
 
   const PANEL_480 = distribution("builtin:panelboard-225-480@1", "Panelboard, surface", "225A 480Y/277V 42 circuit", { bus_rating: 225, voltage: 480, phases: "3", circuits: 42, mains: "MLO" }, [20, 60, 5.75]);
   const SWITCHBOARD = distribution("builtin:switchboard-800-480@1", "Switchboard", "800A 480Y/277V", { bus_rating: 800, voltage: 480, phases: "3", circuits: 30, mains: "800A MCB" }, [40, 90, 30]);
+  return [PANEL_480, SWITCHBOARD];
+}
 
-  const TRANSFORMER: LibraryEntry = {
-    id: "builtin:transformer-75kva@1",
-    definition: {
-      familyName: "Transformer, dry type",
-      typeName: "75 kVA 480Δ-208Y/120V",
-      category: "electrical_equipment",
-      typeParams: [length("width", "Width"), length("height", "Height"), length("depth", "Depth"), num("kva", "Rating", "kw"), num("primary_voltage", "Primary voltage", "v"), num("secondary_voltage", "Secondary voltage", "v")],
-      typeValues: { width: 30 * IN, height: 36 * IN, depth: 24 * IN, kva: 75, primary_voltage: 480, secondary_voltage: 208 },
-      instanceParams: [text("panel_name", "Name")],
-      connectors: [power("primary", p("height"), p("primary_voltage"), 3, 0)],
-      geometry: [{ kind: "box", center: [0, 0, half("height")], size: [p("width"), p("depth"), p("height")] }],
-      symbol: [{ kind: "rect", center: [0, 0], size: [p("width"), p("depth")] }, letter("T", 160)],
-      tagFields: ["panel_name"],
-      source: source(version),
-    },
-  };
+/** The version-1 wall cabinets version 2 replaces (see `cabinetV2`). */
+const CABINET_V1_IDS: ReadonlySet<string> = new Set([
+  "builtin:panelboard-225-480@1",
+  "builtin:switchboard-800-480@1",
+  "builtin:panelboard-225-mcb@1",
+  "builtin:panelboard-225-480-mcb@1",
+  "builtin:panelboard-125-208-1ph@1",
+]);
 
-  return [SWITCH, SWITCH_3WAY, SWITCH_4WAY, SWITCH_DIMMER, OCC_SENSOR, DAYLIGHT_SENSOR, equipmentConnection(1, 120, 1000), equipmentConnection(2, 208, 3000), equipmentConnection(3, 208, 5000), PANEL_480, SWITCHBOARD, TRANSFORMER, makeupAirUnit(version), ...distributionTypes(version), ...deviceTypes(version)];
+/** The version-1 wall cabinets, as models that placed them have them. */
+function cabinetV1Types(version: string): LibraryEntry[] {
+  // Built the same way as the current library, then kept at version 1.
+  return [...v1StarterCabinets(version), ...distributionTypes(version)].filter((t) => CABINET_V1_IDS.has(t.id));
 }
 
 function makeupAirUnitV1(version: string): LibraryEntry {
@@ -361,7 +416,7 @@ function makeupAirUnit(version: string): LibraryEntry {
 
 /** Earlier versions a model may have placed (see SUPERSEDED_BUILTIN_PART_TYPES). */
 export function supersededElectricalStarterTypes(version: string): LibraryEntry[] {
-  return [makeupAirUnitV1(version)];
+  return [makeupAirUnitV1(version), ...cabinetV1Types(version)];
 }
 
 const choice = (name: string, label: string, choices: string[]): ParamDef => ({ name, label, kind: "choice", choices });

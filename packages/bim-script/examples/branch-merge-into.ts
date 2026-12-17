@@ -1,0 +1,85 @@
+/**
+ * Integrate trade branches on a shared branch before Main (#1339): start a
+ * branch from another branch, merge one branch into another, and pull the
+ * parent's changes into a branch.
+ *
+ * Step "inspect" (the default) reports the branches on this model with their
+ * parents. It changes nothing, so it also runs on a model server without
+ * branches.
+ *
+ * Step "fork" starts `name` from the `target` branch (`branches.create` with
+ * `from`). Step "merge" merges `source` into `target` (`branches.mergeInto`):
+ * the preview lists new, changed and removed records and any conflicts, a
+ * person approves it, and it lands as one revision on the target with the
+ * same element ids. Settle a conflict with `choose` (ours = target, theirs =
+ * source) on `conflictId`. Step "rebase" pulls the parent's latest changes
+ * into the current branch (`branches.rebase`).
+ *
+ * Main is never a target: it only changes through `branches.proposeMerge`,
+ * reviewed by the engineer of record.
+ *
+ * On Showcase (`npm run demo`), sheet G-708 walks through merging
+ * "Plumbing (condensate interface)" into "Unified construction set".
+ *
+ * Read-only start: npm run example -- branch-merge-into
+ */
+import { defineScript, branches } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  notes: { publicNote: "Merge one hosted branch into another; Main only changes through the reviewed merge." },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "List branches and their parents" },
+        { value: "fork", label: "Start a branch from the target branch" },
+        { value: "merge", label: "Merge the source branch into the target branch" },
+        { value: "rebase", label: "Pull the parent's changes into the current branch" },
+      ],
+    },
+    source: { type: "text", label: "Source branch (id or exact name; blank: current)", default: "Plumbing (condensate interface)", maxLength: 80 },
+    target: { type: "text", label: "Target branch (id or exact name)", default: "Unified construction set", maxLength: 80 },
+    name: { type: "text", label: "New branch name (fork)", default: "Mechanical (condensate interface)", maxLength: 80 },
+    conflictId: { type: "text", label: "Conflicting element id to settle (optional)", default: "", maxLength: 200 },
+    choose: {
+      type: "choice", label: "Settle it with", default: "theirs",
+      choices: [
+        { value: "theirs", label: "The source's value" },
+        { value: "ours", label: "The target's value" },
+      ],
+    },
+  },
+  run(ctx, { step, source, target, name, conflictId, choose }) {
+    const all = branches.list(ctx);
+    const nameOf = (id: string | null | undefined) => (id ? (all.find((b) => b.id === id)?.name ?? id) : "Main");
+    if (step === "fork") {
+      branches.create(ctx, { name, from: target });
+      ctx.label(`Start "${name.trim()}" from "${target.trim()}"`);
+      return;
+    }
+    if (step === "merge") {
+      if (target.trim().toLowerCase() === "main") throw new Error("Main only changes through branches.proposeMerge; pick a branch as the target.");
+      branches.mergeInto(ctx, {
+        target,
+        ...(source.trim() ? { source } : {}),
+        summary: "Integrate before Main",
+        ...(conflictId.trim() ? { resolutions: [{ elementId: conflictId.trim(), choose: choose === "ours" ? "ours" : "theirs" }] } : {}),
+      });
+      ctx.label(`Merge "${source.trim() || "current branch"}" into "${target.trim()}"`);
+      return;
+    }
+    if (step === "rebase") {
+      branches.rebase(ctx, { summary: "Pick up the parent's latest changes" });
+      ctx.label("Rebase this branch onto its parent");
+      return;
+    }
+    if (step !== "inspect") throw new Error("Choose inspect, fork, merge or rebase.");
+    ctx.report("Branches", {
+      current: branches.current(ctx),
+      branches: all.map((b) => ({ id: b.id, name: b.name, state: b.state, parent: nameOf(b.parentId), baseRevision: b.baseRevision })),
+      note: all.length === 0 ? "No hosted branches on this model (or this server edits Main only)." : 'Run again with step "merge" to merge source into target.',
+    });
+  },
+});

@@ -46,8 +46,8 @@ const BUILTIN = 'builtin'
 function builtinLibrary(): () => Promise<FileLibraryProvider> {
   let loaded: Promise<FileLibraryProvider> | null = null
   return () => {
-    loaded ??= Promise.all([import('@permitzip/bim-library'), import('@permitzip/bim-library/bim-formula')])
-      .then(([{ FileLibraryProvider: Provider, builtinLibrarySource }, { bimFormulaEngine, bimUnitsCatalog }]) => new Provider({ env: { formula: bimFormulaEngine, units: bimUnitsCatalog }, sources: [builtinLibrarySource()] }))
+    loaded ??= Promise.all([import('@permitzip/bim-library'), import('@permitzip/bim-library/bim-formula'), import('@permitzip/bim-library/bim-calc')])
+      .then(([{ FileLibraryProvider: Provider, builtinLibrarySource }, { bimFormulaEngine, bimUnitsCatalog }, { bimDemandProfileCheck }]) => new Provider({ env: { formula: bimFormulaEngine, units: bimUnitsCatalog, checkDemandProfile: bimDemandProfileCheck }, sources: [builtinLibrarySource()] }))
       .catch((err: unknown) => {
         console.error('[local-data] the built-in library could not be loaded', err)
         loaded = null

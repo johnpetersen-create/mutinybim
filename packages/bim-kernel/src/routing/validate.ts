@@ -286,7 +286,7 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
         issues.push({ code: "unsupported_geometry", message: `${el.label} turns ${turn.toFixed(0)}° but is made for ${el.angleDeg ?? 90}°; swap or reroute it`, elementIds: [el.id] });
       }
       // An elbow out of a riser that turns the duct on its width leaves it on its side (24x12 reads 12x24).
-      if (!sameSize(a.size, b.size) && !sameSize(onItsSide(a.size), b.size)) issues.push({ code: "profile_incompatible", message: `${el.label} changes size; that needs a transition`, elementIds: [el.id] });
+      if (!sameSize(a.size, b.size) && !sameSize(onItsSide(a.size), b.size) && !reducingElbow(el)) issues.push({ code: "profile_incompatible", message: `${el.label} changes size; that needs a transition`, elementIds: [el.id] });
       return;
     }
     case "transition": {
@@ -398,4 +398,9 @@ export function routingNeighbours(el: BimElement | undefined): ElementId[] {
     out.push(el.joinedTo.elementId);
   }
   return out;
+}
+
+/** An elbow whose family is made with unequal ends (`FittingFamily.reducing`) may change size as it turns. */
+function reducingElbow(el: RunFitting): boolean {
+  return el.family !== undefined && fittingFamily(el.family)?.reducing === true;
 }

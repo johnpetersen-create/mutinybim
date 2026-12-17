@@ -886,9 +886,19 @@ export const DEFAULT_PLAN_SCALE = 48;
 export const DEFAULT_DETAIL_SCALE = 8;
 export const DEFAULT_CUT_HEIGHT_MM = 1219.2;
 
-/** Common architectural scales offered in pickers, as model units per paper unit. */
+/**
+ * Common architectural scales offered in pickers, as model units per paper unit,
+ * smallest drawing (largest number) first. `scaleLabel` prints these on imperial
+ * sheets and `fitScale` (`layout/sheet-layout.ts`) walks them when shrinking a view.
+ *
+ * Full size (scale 1) is deliberately absent: on a detail view, scale 1 means
+ * "not to scale" and prints SCALE: NONE (`drawing/views.ts`, `sheetScaleText`),
+ * and schedules and diagrams store scale 1 as "no drawing scale".
+ */
 export const STANDARD_SCALES: ReadonlyArray<{ readonly scale: number; readonly label: string }> = [
+  { scale: 384, label: '1/32" = 1\'-0"' },
   { scale: 192, label: '1/16" = 1\'-0"' },
+  { scale: 128, label: '3/32" = 1\'-0"' },
   { scale: 96, label: '1/8" = 1\'-0"' },
   { scale: 64, label: '3/16" = 1\'-0"' },
   { scale: 48, label: '1/4" = 1\'-0"' },
@@ -898,6 +908,7 @@ export const STANDARD_SCALES: ReadonlyArray<{ readonly scale: number; readonly l
   { scale: 12, label: '1" = 1\'-0"' },
   { scale: 8, label: '1 1/2" = 1\'-0"' },
   { scale: 4, label: '3" = 1\'-0"' },
+  { scale: 2, label: '6" = 1\'-0"' },
 ];
 
 /** Common engineering scales offered in pickers, as model units per paper unit. */
@@ -931,7 +942,13 @@ export function dualScaleLabel(hScale: number, vScale: number, unitSystem?: "imp
   return `${engineeringScaleLabel(hScale, unitSystem)} H, ${engineeringScaleLabel(vScale, unitSystem)} V`;
 }
 
-export function scaleLabel(scale: number): string {
+/**
+ * A drawing scale as a sheet prints it: an architect's scale (`1/4" = 1'-0"`) or
+ * engineer's scale (`1" = 20'`) on an imperial set, else a ratio (`1:100`). A metric
+ * set always prints the ratio, so 1:48 never reads as `1/4" = 1'-0"`.
+ */
+export function scaleLabel(scale: number, unitSystem?: "imperial" | "metric"): string {
+  if (unitSystem === "metric") return `1:${Number(scale.toFixed(2))}`;
   return (
     STANDARD_SCALES.find((s) => Math.abs(s.scale - scale) < 1e-9)?.label ??
     ENGINEERING_SCALES.find((s) => Math.abs(s.scale - scale) < 1e-9)?.label ??

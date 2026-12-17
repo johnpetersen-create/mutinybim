@@ -10,7 +10,7 @@ import {
   type Registry,
   type UnitCatalog,
 } from "@permitzip/bim-kernel";
-import { demandProfileItemIssues } from "./items/demand-profile";
+import { demandProfileItemKeyIssues } from "./items/demand-profile";
 import type { z } from "zod";
 import { extendRegistry } from "./apply";
 import type { FormulaEngine, FormulaFieldContext, FormulaTypeContext, FormulaValue } from "./formula";
@@ -52,6 +52,8 @@ export interface LibraryEnvironment {
   readonly checkScheduleTemplate?: (definition: Readonly<Record<string, unknown>>) => readonly string[];
   /** The tag engine's check of a tag type's definition. */
   readonly checkTagType?: (definition: Readonly<Record<string, unknown>>) => readonly string[];
+  /** The demand-profile evaluator's check of a stored profile (`bimDemandProfileCheck` from `@permitzip/bim-library/bim-calc`). */
+  readonly checkDemandProfile?: (profile: Readonly<Record<string, unknown>>) => readonly string[];
   /**
    * Disciplines a class, template or discipline item may name besides this
    * bundle's and the layers' below: the built-in rows and first-party
@@ -266,7 +268,10 @@ export function checkBundle(bundle: LibraryBundle, env: LibraryEnvironment): Lib
     if (item.type === "tag_type" && reg.ok) for (const cls of item.body.appliesTo) if (!reg.registry.getClass(cls)) problems.push(problemFor(item, `applies to class ${cls}, which does not exist.`));
     if (item.type === "part_type" || item.type === "script") for (const m of scriptOrPartIssues(item)) problems.push(problemFor(item, m));
     if (item.type === "performance_curve") for (const m of performanceCurveIssues(item.body.curve)) problems.push(problemFor(item, m));
-    if (item.type === "demand_profile") for (const m of demandProfileItemIssues(item.body)) problems.push(problemFor(item, m));
+    if (item.type === "demand_profile") {
+      for (const m of demandProfileItemKeyIssues(item.body)) problems.push(problemFor(item, m));
+      if (env.checkDemandProfile) for (const m of env.checkDemandProfile(item.body.profile)) problems.push(problemFor(item, `its profile: ${m}`));
+    }
     if (item.type === "operating_schedule") for (const m of operatingScheduleIssues(item.body.schedule)) problems.push(problemFor(item, m));
   }
 

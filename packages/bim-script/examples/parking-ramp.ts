@@ -27,14 +27,14 @@ export default defineScript({
     for (let i = 0; i < 4; i++) {
       const y = 6 + 12 * i;
       building.beam(ctx, {
-        id: `pr-dt-${i + 1}`, level, from: p(0, y), to: p(RAMP_FT, y), width: ft(12), depth: inch(30),
+        id: `pr-dt-${i + 1}`, level, from: p(0, y), to: p(RAMP_FT, y), section: "12DT30",
         startOffset: ft(0), endOffset: ft(RISE_FT), mark: `DT-R${i + 1}`,
       });
     }
     // Spandrels along both edges follow the same slope, 3 ft above the tees' tops.
-    for (const [side, y] of [["S", -0.33], ["N", 48.33]] as const) {
+    for (const [side, y] of [["S", -1 / 3], ["N", 48 + 1 / 3]] as const) {
       building.beam(ctx, {
-        id: `pr-spandrel-${side}`, level, from: p(0, y), to: p(RAMP_FT, y), width: inch(8), depth: ft(5),
+        id: `pr-spandrel-${side}`, level, from: p(0, y), to: p(RAMP_FT, y), section: "SP60/8",
         startOffset: ft(3), endOffset: ft(3 + RISE_FT), mark: `SP-${side}`,
       });
     }

@@ -192,6 +192,8 @@ export interface DemandFixedLoad {
 }
 
 export interface DemandProfile {
+  /** Retain totals and sources for review, withholding sizing. Inherited by derived profiles. */
+  readonly inventoryOnly?: boolean;
   readonly schema: typeof DEMAND_PROFILE_SCHEMA;
   /** Stable id a schedule stores ("nec-2023", "acme.dwelling-optional"). */
   readonly id: string;
@@ -264,7 +266,8 @@ export interface DemandProfileResult {
   readonly demand: number;
   readonly continuous: number;
   /** The calculated load with the continuous part at the profile's continuous factor. */
-  readonly sizing: number;
+  readonly sizing: number | null;
+  readonly sizingHold?: { readonly code: "inventory_only"; readonly profile: string; readonly message: string };
   /** Keys of the noncoincident sets left out. */
   readonly omitted: readonly string[];
   /** The facts the rules read, with the value used; `given: false` when it was the profile's default. */
@@ -539,6 +542,7 @@ const rule: RuleShape = z.lazy(() => z.discriminatedUnion("kind", [
 ])) as RuleShape;
 const part = z.object({ class: short, label: text, factor: finite.optional(), cite: cite.min(1).optional() });
 const storedProfile = z.object({
+  inventoryOnly: z.boolean().optional(),
   schema: z.number(), id: z.string().max(L.key), label: text, version: z.string().max(L.key),
   verification: z.object({ status: z.enum(["transcribed", "unverified", "firm"]), note: z.string().max(L.note) }),
   loadUnit: measure,
@@ -928,6 +932,10 @@ export function evaluateDemandProfile(profile: DemandProfile, input: DemandProfi
   const demand = rows.reduce((a, r) => a + r.demand, 0);
   const continuous = rows.reduce((a, r) => a + r.continuous, 0);
   const unverified = profile.verification.status === "unverified";
+  const sizingHold = profile.inventoryOnly
+    ? { code: "inventory_only" as const, profile: profile.id, message: "Inventory only. Verify loads and choose a sizing profile before selecting equipment." }
+    : undefined;
+  if (sizingHold) notes.push(sizingHold.message);
   if (unverified) notes.push(`${profile.label} is not yet checked against its source: ${profile.verification.note}`);
   return {
     profile: { id: profile.id, version: profile.version, label: profile.label },
@@ -937,7 +945,8 @@ export function evaluateDemandProfile(profile: DemandProfile, input: DemandProfi
     connected,
     demand,
     continuous,
-    sizing: demand + continuous * (profile.continuous.factor - 1),
+    ...(sizingHold ? { sizingHold } : {}),
+    sizing: sizingHold ? null : demand + continuous * (profile.continuous.factor - 1),
     omitted,
     facts: usedFacts,
     notes,
@@ -959,11 +968,12 @@ export interface DemandProfileOverride {
 
 // Check metadata before looking up lines. The resulting profile validates rule depth, shape and units.
 const storedChange = z.object({
+  inventoryOnly: z.boolean().optional(),
   id: z.string().max(L.key), label: text, version: short,
   overrides: z.array(z.object({ line: short, reason: z.string().max(L.text), by: z.string().max(L.text).optional() })).max(L.lines),
 });
 
-const DERIVED_KEYS = new Set(["id", "label", "version", "base", "overrides"]);
+const DERIVED_KEYS = new Set(["id", "label", "version", "base", "overrides", "inventoryOnly"]);
 
 /**
  * What is wrong with the shape of a derived profile (`base` and `overrides`),
@@ -977,7 +987,8 @@ export function derivedDemandProfileProblems(stored: unknown): string[] {
   const p = stored as Readonly<Record<string, unknown>>;
   const problems: string[] = [];
   const word = (value: unknown, max: number): value is string => typeof value === "string" && value.trim() !== "" && value.length <= max;
-  for (const k of Object.keys(p)) if (!DERIVED_KEYS.has(k)) problems.push(`a derived profile has no "${k.slice(0, 40)}": it keeps id, label, version, base and overrides, and takes everything else from its base`);
+  for (const k of Object.keys(p)) if (!DERIVED_KEYS.has(k)) problems.push(`a derived profile has no "${k.slice(0, 40)}": it keeps id, label, version, base, inventoryOnly and overrides, and takes everything else from its base`);
+  if (p.inventoryOnly !== undefined && typeof p.inventoryOnly !== "boolean") problems.push("inventoryOnly must be true or false");
   if (!word(p.id, L.key)) problems.push(`the profile needs an id (at most ${L.key} characters)`);
   if (!word(p.label, L.text)) problems.push(`the profile needs a label (at most ${L.text} characters)`);
   if (!word(p.version, L.key)) problems.push(`the profile needs a version (at most ${L.key} characters)`);
@@ -1007,6 +1018,7 @@ export function derivedDemandProfileProblems(stored: unknown): string[] {
 
 /** What a derived profile changes: its own identity and the lines it departs on. */
 export interface DemandProfileChange {
+  readonly inventoryOnly?: boolean;
   readonly id: string;
   readonly label: string;
   readonly version: string;
@@ -1052,7 +1064,7 @@ export function overrideDemandProfile(base: DemandProfile, change: DemandProfile
     const { basis: _generated, ...rest } = line;
     return { ...rest, rule: o.rule!, cite: decided };
   });
-  const out: DemandProfile = { ...base, id: change.id, label: change.label, version: change.version, verification: { status: base.verification.status === "unverified" ? "unverified" : "firm", note: `Overrides ${[...byLine.keys()].join(", ")} of ${base.label} (${base.version}).${base.verification.status === "unverified" ? ` The base profile is itself unverified: ${base.verification.note}` : ""}` }, lines };
+  const out: DemandProfile = { ...base, ...(change.inventoryOnly ? { inventoryOnly: true } : {}), id: change.id, label: change.label, version: change.version, verification: { status: base.verification.status === "unverified" ? "unverified" : "firm", note: `Overrides ${[...byLine.keys()].join(", ")} of ${base.label} (${base.version}).${base.verification.status === "unverified" ? ` The base profile is itself unverified: ${base.verification.note}` : ""}` }, lines };
   const problems = validateDemandProfile(out);
   if (problems.length > 0) throw new DemandProfileError(`That override can't be used: ${problems.join("; ")}.`);
   return out;

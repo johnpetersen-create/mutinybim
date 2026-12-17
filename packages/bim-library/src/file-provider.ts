@@ -439,7 +439,7 @@ export class FileLibraryProvider implements LibraryProvider {
       const env = this.opts.env;
       const slot =
         state.source.kind === "bundle" && !state.writable && cacheable && typeof state.source.bundle === "object" && state.source.bundle !== null
-          ? layerCacheSlot([state.source.bundle, registry, env.formula as object, env.units as object, env.checkScheduleTemplate ?? ABSENT, env.checkTagType ?? ABSENT])
+          ? layerCacheSlot([state.source.bundle, registry, env.formula as object, env.units as object, env.checkScheduleTemplate ?? ABSENT, env.checkTagType ?? ABSENT, env.checkDemandProfile ?? ABSENT])
           : null;
       const hit = slot?.get();
       if (hit) {

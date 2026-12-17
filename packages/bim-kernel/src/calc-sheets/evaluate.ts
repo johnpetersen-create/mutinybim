@@ -120,7 +120,14 @@ function compiled(spec: CalcSheetSpec, key: string, formula: string, known: Read
   return r;
 }
 
-function addDependencies(elements: Elements, id: ElementId, out: Set<ElementId>): void {
+/**
+ * The element and what reading it depends on, through `BLOCK_DEPENDENCY_POINT`
+ * (the first row that applies), else the part's type. Shared by bound inputs
+ * here and by a calculation block's subject (`renderCalcBlock`), so a sheet
+ * whose template reads its subject directly re-runs on the same changes a
+ * field block reading that subject would.
+ */
+export function addDependencies(elements: Elements, id: ElementId, out: Set<ElementId>): void {
   out.add(id);
   const rows = activePackSet().items(BLOCK_DEPENDENCY_POINT);
   if (rows.some((d) => d.collect(elements, id, out))) return;

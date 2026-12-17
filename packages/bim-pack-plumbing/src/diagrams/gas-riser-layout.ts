@@ -1,6 +1,7 @@
 import { highPressureCfh, lowPressureCfh, usesHighPressure } from "@permitzip/bim-calc";
 import { nominalInOf, oneLineItemsExtent, oneLineTextHeight, pipeSegmentOf, pipeSpec, specOfSize } from "@permitzip/bim-kernel";
 import type { DiagramEdge, DiagramNode, OneLineItem, OneLineTextLine, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+import { edgeLengthText } from "./edge-text";
 import { gasNetwork, IN_WC_PER_PSI } from "../routing/pipe/gas-zones";
 import {
   applyRiserCrossingBreaks,
@@ -636,7 +637,7 @@ export function layoutGasRiser(roots: readonly DiagramNode[], levels: readonly R
       if (!seg || !edge) return;
       const out: string[] = [];
       if (showSize && edge.label) out.push(edge.label);
-      if (showLength && edge.lengthFt) out.push(`${edge.lengthFt} LF`);
+      if (showLength && edge.lengthFt) out.push(edgeLengthText(edge, opts.units));
       if (showLoad || showCapacity) {
         const mbh = parseNumber(edge.load) || (extraMbh ?? 0);
         const cfhNum = mbh > 0 && heatingValue > 0 ? Math.round(((mbh * 1000) / heatingValue) * 10) / 10 : 0;

@@ -97,24 +97,41 @@ export function doorOperation(elements: Elements, door: BimElement): DoorOperati
   return { op, leaves: "not_checked" };
 }
 
-export type HandingState = { readonly s: "ok"; readonly handing: string } | { readonly s: "none" } | { readonly s: "error" };
+export type HandingState =
+  | { readonly s: "ok"; readonly handing: string }
+  | { readonly s: "none" }
+  | { readonly s: "error" }
+  /**
+   * The stored handing can't be read: it isn't text (a number, a flag, an object), or it is text that is no handing
+   * (not LH, RH, LHR or RHR). `raw` is the stored value as text. The check can't run on it, so it never passes.
+   */
+  | { readonly s: "unreadable"; readonly raw: string };
 
 type HandingReader = (elements: Elements, door: BimElement) => unknown;
 
 const architectureHanding: HandingReader = (elements, door) => fieldProviderRegistry().field("arch.door", "handing")?.read?.(door, { elements });
 
+export const HANDING_KEY = "architecture.door_handing";
+const HANDINGS = new Set(["LH", "RH", "LHR", "RHR"]);
+
 /**
  * The door's resolved handing, as the schedule's HANDING column shows it. Review fix: a reader that throws is an
  * error of its own, not "no handing", so the finding doesn't tell the drafter to fill in data that is there.
+ * A stored handing that isn't text, or is text that is no handing, is unreadable. Neither is replaced by the handing
+ * the door's operation gives: that is used only when the door stores no handing at all.
  */
 export function readHanding(elements: Elements, door: BimElement, read: HandingReader = architectureHanding): HandingState {
+  const stored = elementTypeValue(elements, door, HANDING_KEY);
+  if (stored !== undefined && stored !== null && typeof stored !== "string") return { s: "unreadable", raw: typeof stored === "object" ? JSON.stringify(stored) : String(stored) };
   let v: unknown;
   try {
     v = read(elements, door);
   } catch {
     return { s: "error" };
   }
-  return typeof v === "string" && v.trim() !== "" ? { s: "ok", handing: v.trim().toUpperCase() } : { s: "none" };
+  if (typeof v !== "string" || v.trim() === "") return { s: "none" };
+  const handing = v.trim().toUpperCase();
+  return HANDINGS.has(handing) ? { s: "ok", handing } : { s: "unreadable", raw: handing };
 }
 
 /** The door's resolved handing, or null when it has none or it can't be read. */

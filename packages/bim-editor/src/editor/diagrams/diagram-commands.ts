@@ -1,4 +1,4 @@
-import { DIAGRAM_KINDS, PIPING_DIAGRAM_KINDS, diagramGraphDef, diagramKindLabel, diagramKinds, diagramNodes, documentIndex, type Command, type DiagramHints, type DiagramScopePreset, type ModelState, type PipeLabel, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
+import { DIAGRAM_KINDS, PIPING_DIAGRAM_KINDS, diagramGraphDef, diagramKindLabel, diagramKinds, diagramNodes, unitSystemOf, documentIndex, type Command, type DiagramHints, type DiagramScopePreset, type ModelState, type PipeLabel, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 
 export type { DiagramScopePreset }
 
@@ -114,7 +114,7 @@ export function siblingsOf(model: ModelState, view: ViewElement, elementId: stri
   const def = view.props?.diagram
   const graphDef = def ? diagramGraphDef(def.kind) : null
   if (!def || !graphDef?.ui?.treeOrdering) return null
-  const graph = graphDef.build(model.elements, def.hints ?? {})
+  const graph = graphDef.build(model.elements, def.hints ?? {}, { units: unitSystemOf(model) })
   for (const n of diagramNodes(graph)) {
     const i = n.children.findIndex((c) => c.id === elementId)
     if (i >= 0 && n.elementId) return { parentId: n.elementId, ids: n.children.filter((c) => !c.placeholder && c.elementId).map((c) => c.id) }

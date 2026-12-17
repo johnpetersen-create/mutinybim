@@ -1,7 +1,8 @@
 'use client'
 
+import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { useEffect, useState } from 'react'
-import { STANDARD_SCALES, TITLE_BLOCK_TYPES, disciplineLabel, formatParameterValue, listDisciplines, sheetPaperSize, standardProjectParameter, type ProjectParameterDef, type Sheet, type TitleBlockRow, type TitleBlockType, type ViewElement } from '@permitzip/bim-kernel'
+import { DEFAULT_UNIT_SYSTEM, type UnitSystem, TITLE_BLOCK_TYPES, disciplineLabel, formatParameterValue, listDisciplines, sheetPaperSize, standardProjectParameter, type ProjectParameterDef, type Sheet, type TitleBlockRow, type TitleBlockType, type ViewElement } from '@permitzip/bim-kernel'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -107,25 +108,6 @@ function useSave(onDone: () => void) {
   return { error, busy, run, setError }
 }
 
-function ScaleSelect({ id, value, onChange }: { id: string; value: number; onChange: (scale: number) => void }) {
-  return (
-    <Select value={String(value)} onValueChange={(v) => onChange(Number(v))}>
-      <SelectTrigger id={id}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectGroup>
-          {STANDARD_SCALES.map((s) => (
-            <SelectItem key={s.scale} value={String(s.scale)}>
-              {s.label}
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
-  )
-}
-
 const ALL_DISCIPLINES = '__all__'
 
 function newViewDisciplineChoices(): ReadonlyArray<{ readonly value: string; readonly label: string }> {
@@ -138,11 +120,13 @@ function newViewDisciplineChoices(): ReadonlyArray<{ readonly value: string; rea
 }
 
 export function NewViewDialog({
+  units = DEFAULT_UNIT_SYSTEM,
   viewType,
   levels,
   onCancel,
   onCreate,
 }: {
+  units?: UnitSystem
   viewType: Exclude<CreatableViewType, 'section' | 'elevation'>
   levels: readonly string[]
   onCancel: () => void
@@ -261,7 +245,7 @@ export function NewViewDialog({
             {viewType !== 'three_d' && (
               <Field>
                 <FieldLabel htmlFor="nv-scale">Scale</FieldLabel>
-                <ScaleSelect id="nv-scale" value={scale} onChange={setScale} />
+                <DrawingScaleSelect id="nv-scale" units={units} size="default" value={scale} onChange={setScale} />
               </Field>
             )}
             {error && <FieldError>{error}</FieldError>}

@@ -81,23 +81,56 @@ export function uncircuitedLoads(model: Pick<ModelState, "elements">): { readonl
   return scan(model).open;
 }
 
+/** A panel and everything it feeds, sources first (the engine's distribution order). */
+export function nodesBelow(engine: ElectricalLoadEngine, model: Pick<ModelState, "elements">, panelId: string): ElementId[] {
+  const inScope = new Set<string>([panelId]);
+  const queue: string[] = [panelId];
+  for (let i = 0; i < queue.length; i++) {
+    for (const link of engine.loads(model, queue[i] ?? "")?.links ?? []) {
+      if (link.feeds && !inScope.has(link.feeds)) {
+        inScope.add(link.feeds);
+        queue.push(link.feeds);
+      }
+    }
+  }
+  return engine.distribution(model).filter((id) => inScope.has(id));
+}
+
 /**
  * Every node's findings under the engine's rules. A node that names its own
  * demand profile with a reason is checked under that profile instead, unless
  * `followNodes` is false (the caller asked for one method throughout).
+ *
+ * `panelId` scopes the check to that panel and everything it feeds: their
+ * findings, and missing connection types on devices circuited from them.
+ * Loads on no circuit belong to no panel, so a scoped check leaves them out.
  */
-export function electricalCheck(engine: ElectricalLoadEngine, model: Pick<ModelState, "elements">, options: { readonly followNodes?: boolean } = {}): CheckItem[] {
+export function electricalCheck(engine: ElectricalLoadEngine, model: Pick<ModelState, "elements">, options: { readonly followNodes?: boolean; readonly panelId?: string } = {}): CheckItem[] {
   const items: CheckItem[] = [];
-  for (const nodeId of engine.distribution(model)) {
+  const nodes = options.panelId ? nodesBelow(engine, model, options.panelId) : engine.distribution(model);
+  for (const nodeId of nodes) {
     const { report, refused } = electricalNodeDisplayReport(model, nodeId, engine, options.followNodes);
     if (!report) continue;
     if (refused) {
       items.push({ kind: "demand_unavailable", severity: "error", message: `${report.name}: ${refused}`, elementIds: [nodeId], panelId: nodeId });
     }
+    if (report.demand.sizingHold) {
+      items.push({ kind: "demand_unavailable", severity: "info", message: `${report.name}: ${report.demand.sizingHold.message}`, elementIds: [nodeId], panelId: nodeId });
+    }
     for (const f of report.findings) items.push({ kind: f.kind, severity: f.severity, message: f.message, elementIds: f.elementIds, panelId: nodeId });
   }
   const { open, missing } = scan(model);
-  if (open.length > 0) {
+  if (options.panelId) {
+    // Devices on the scoped panels' circuits: only their missing connection types are this panel's to fix.
+    const onCircuits = new Set<string>();
+    for (const nodeId of nodes) for (const link of engine.loads(model, nodeId)?.links ?? []) for (const m of link.members) onCircuits.add(m.elementId);
+    for (const [designator, ids] of [...missing.entries()]) {
+      const kept = ids.filter((id) => onCircuits.has(id));
+      if (kept.length > 0) missing.set(designator, kept);
+      else missing.delete(designator);
+    }
+  }
+  if (open.length > 0 && !options.panelId) {
     const names = open.slice(0, 5).map((o) => o.name);
     items.push({
       kind: "uncircuited",

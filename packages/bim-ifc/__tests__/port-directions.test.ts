@@ -121,7 +121,7 @@ interface Exported {
   readonly connections: ReadEntity[];
   readonly partnerOf: (port: ReadEntity) => ReadEntity[];
   /** A port's property sets: set name, then property name, then the written entity type, measure type and value. */
-  readonly setsOf: (port: ReadEntity) => Record<string, Record<string, { entity: string; measure: string; value: number }>>;
+  readonly setsOf: (port: ReadEntity) => Record<string, Record<string, { entity: string; measure: string; value: number | readonly string[] }>>;
 }
 
 function exported(model: ModelState): Exported {
@@ -144,10 +144,16 @@ function exported(model: ModelState): Exported {
   const partnerOf = (port: ReadEntity) => connections.flatMap((c) => (ref(c, 4) === port.id ? [get(file, ref(c, 5))] : ref(c, 5) === port.id ? [get(file, ref(c, 4))] : []));
   const defines = ofType(file, "IFCRELDEFINESBYPROPERTIES");
   const setsOf = (port: ReadEntity) => {
-    const sets: Record<string, Record<string, { entity: string; measure: string; value: number }>> = {};
+    const sets: Record<string, Record<string, { entity: string; measure: string; value: number | readonly string[] }>> = {};
     for (const set of defines.filter((r) => refs(r, 4).includes(port.id)).map((r) => get(file, ref(r, 5)))) {
-      const props: Record<string, { entity: string; measure: string; value: number }> = {};
+      const props: Record<string, { entity: string; measure: string; value: number | readonly string[] }> = {};
       for (const p of refs(set, 4).map((id) => get(file, id))) {
+        // IfcPropertyEnumeratedValue: its EnumerationValues (the third attribute), as labels.
+        if (p.type === "IFCPROPERTYENUMERATEDVALUE") {
+          const items = p.args[2]?.kind === "list" ? p.args[2].items : [];
+          props[text(p, 0) ?? "?"] = { entity: p.type, measure: "IFCLABEL", value: items.map((i) => (i.kind === "typed" && i.value.kind === "string" ? i.value.value : "?")) };
+          continue;
+        }
         // IfcPropertySingleValue: NominalValue is the third attribute. IfcPropertyBoundedValue: SetPointValue is the sixth, with no bounds.
         const v = p.type === "IFCPROPERTYSINGLEVALUE" ? p.args[2] : p.args[5];
         if (p.type === "IFCPROPERTYBOUNDEDVALUE") expect([p.args[2]?.kind, p.args[3]?.kind]).toEqual(["null", "null"]);
@@ -457,7 +463,7 @@ describe("standard port property sets", () => {
     }
   });
 
-  it("a part's connectors: a duct opening's size, an electrical one's voltage, and its design flow where the type states one", async () => {
+  it("a part's connectors: a duct opening's size, an electrical one's voltage and poles, and its design flow where the type states one", async () => {
     const air = await build(rooftopUnit);
     const unit = ofKind(air, "part").find((p) => p.mark === "RTU-1");
     const type = unit ? air.elements[unit.typeId] : undefined;
@@ -489,7 +495,9 @@ describe("standard port property sets", () => {
         const p = y.portsOf(part.id).find((q) => text(q, 2) === c.label);
         if (!p) throw new Error(`no port ${c.label}`);
         expect(text(p, 8)).toBe("CABLE");
-        expect(y.setsOf(p)).toEqual({ Pset_DistributionPortTypeCable: { Voltage: { entity: "IFCPROPERTYBOUNDEDVALUE", measure: "IFCELECTRICVOLTAGEMEASURE", value: c.voltage } } });
+        // Its poles as the line conductors it takes, where the connector says.
+        const conductors = c.poles ? { ConductorFunction: { entity: "IFCPROPERTYENUMERATEDVALUE", measure: "IFCLABEL", value: ["PHASE_L1", "PHASE_L2", "PHASE_L3"].slice(0, c.poles) } } : {};
+        expect(y.setsOf(p)).toEqual({ Pset_DistributionPortTypeCable: { Voltage: { entity: "IFCPROPERTYBOUNDEDVALUE", measure: "IFCELECTRICVOLTAGEMEASURE", value: c.voltage }, ...conductors } });
         withVoltage++;
       }
     }

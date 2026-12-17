@@ -10,6 +10,7 @@
  * Fails on the old code: tag styles had no arrow (`arrow` was refused by the
  * strict schema and nothing drew one).
  */
+import { withRelationshipFields } from "../src/schedules/records";
 import {
   DEFAULT_SETTINGS,
   TAGS_SLOPE_ARROW_FEATURE,
@@ -137,4 +138,20 @@ describe("a tag's arrow points downhill on paper", () => {
     const style = Object.values(m.elements).find((e) => e.kind === "organization" && "entry" in e && e.entry.type === "tag_style" && e.entry.name === "Slope");
     expect(style && "entry" in style && style.entry.type === "tag_style" ? style.entry.arrow : "missing").toBeUndefined();
   });
+});
+
+it("prints the same grade on a metric tag and schedule without changing the numeric field", () => {
+  const original = drainPlan("with_points");
+  const metric = run(original, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+  const path = "pipe.slope";
+  const read = (m: ModelState) => withRelationshipFields(m, "d-s1", { ids: ["d-s1"], values: {}, numbers: {} }, [path]);
+  const grade = read(original).numbers[path];
+  expect(grade).toBeGreaterThan(0);
+  expect(read(original).values[path]).toContain('"/FT');
+  const percent = Number(((grade! / 12) * 100).toFixed(2)) + "%";
+  expect(read(metric).numbers[path]).toBe(grade);
+  expect(read(metric).values[path]).toBe(percent);
+  const text = (m: ModelState) => buildViewScene(m, "plan").scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
+  expect(text(metric)).toContain(percent);
+  expect(text(original)).toContain(read(original).values[path]);
 });

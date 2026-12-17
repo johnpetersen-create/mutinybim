@@ -19,6 +19,7 @@ import {
   asRevision,
   executeCommand,
   resolveViewProps,
+  unitSystemOf,
   withUpgradePolicy,
   type Command,
   type ModelState,
@@ -202,6 +203,7 @@ function renderPanel(
         <TooltipProvider>
           <ViewPropertiesPanel
             view={view}
+            units={unitSystemOf(model)}
             canEdit={canEdit}
             blockedReason={blockedReason}
             submit={submit}
@@ -229,6 +231,40 @@ async function selectTemplateOption(optionTestId: string) {
   fireEvent.pointerUp(option, { button: 0, pointerType: 'mouse' })
   fireEvent.click(option)
 }
+
+describe('Drawing scales in model units', () => {
+  test('a metric menu edits the numeric denominator and the template summary and picker agree', async () => {
+    const initial = makeModelWithTemplates()
+    const { getModel } = renderPanel({ ...initial, settings: { ...DEFAULT_SETTINGS, unitSystem: 'metric' } })
+    const trigger = screen.getByTestId('vp-view-scale')
+    expect(trigger).toHaveTextContent('1:48')
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' })
+    fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' })
+    fireEvent.click(trigger)
+    const choice = await screen.findByRole('option', { name: '1:128' })
+    expect(screen.getByRole('option', { name: '1:2' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '1:384' })).toBeInTheDocument()
+    fireEvent.pointerUp(choice, { button: 0, pointerType: 'mouse' })
+    fireEvent.click(choice)
+    expect((getModel().elements['v-plan-1'] as ViewElement).props?.scale).toBe(128)
+    expect(trigger).toHaveTextContent('1:128')
+
+    fireEvent.click(screen.getByTestId('vp-template-manage'))
+    fireEvent.click(await screen.findByTestId('vt-manage-item-vt-unused'))
+    const group = screen.getByTestId('vt-prop-group-toggle-detail_level')
+    expect(group).toHaveTextContent('Coarse · 1:96')
+    if (group.getAttribute('aria-expanded') !== 'true') fireEvent.click(group)
+    expect(screen.getByTestId('vt-prop-scale')).toHaveTextContent('1:96')
+  })
+
+  test('an imperial view retains its architectural notation', () => {
+    const initial = runCmds(makeBaseModel(), [
+      { type: 'set_view_properties', viewId: 'v-plan-1', props: { scale: 128 } },
+    ])
+    renderPanel(initial)
+    expect(screen.getByTestId('vp-view-scale')).toHaveTextContent(`3/32" = 1'-0"`)
+  })
+})
 
 describe('ViewTemplateSection pure helpers', () => {
   test('extractTemplatePropsFromView captures only locked groups, drops view-instance fields, and strips view-local pack hints', () => {

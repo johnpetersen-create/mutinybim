@@ -19,6 +19,7 @@ import {
   type PartTypeDefinition,
   type Zone,
 } from "@permitzip/bim-kernel";
+import { AIRFLOW_KEY } from "../../kinds";
 import { UNIT_OUTDOOR_AIR_PARAMS, VentilationEngine } from "./engine";
 import {
   registeredVentilationReader,
@@ -98,7 +99,7 @@ export const ZONE_EP_PARAMS = ["primary_air_fraction", "ep"] as const;
 export const ZONE_ER_PARAMS = ["local_recirculation_er", "secondary_recirculation_er", "er"] as const;
 
 /** Air terminal parameter keys checked for supply airflow (cfm). */
-export const TERMINAL_SUPPLY_AIRFLOW_PARAMS = ["airflow", "supply_cfm", "cfm", "airflow_cfm", "design_cfm"] as const;
+export const TERMINAL_SUPPLY_AIRFLOW_PARAMS = ["airflow", "supply_cfm", "cfm", "airflow_cfm", "design_cfm", AIRFLOW_KEY] as const;
 
 const ZONE_NAME_PARAMS = ["zone", "serves_zone", "serves"] as const;
 

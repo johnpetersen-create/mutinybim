@@ -2,7 +2,7 @@ import { canonicalJson } from "../canonical";
 import { z } from "zod";
 import { DEFAULT_UNIT_SYSTEM, fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { finish, refuse, registerEditHook, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
-import { TrackedReader, requireKind } from "../model";
+import { KernelError, TrackedReader, requireKind } from "../model";
 import { systemKindSchema, type SystemKind } from "../parts";
 import { DISCIPLINES_REGISTRY_FEATURE } from "../disciplines/types";
 import { GLOBAL_PARTITION, PARTITION_DISCIPLINES_FEATURE, storedDiscipline } from "../partition";
@@ -34,23 +34,24 @@ import {
   withLink,
 } from "./geometry";
 import { elbowTakeoffMm, portWidthAxis, segmentWidthAxis, straightPiece, takeoffDepth } from "./fittings/geometry";
-import { domainHasFamilies, fittingFamilies, resolveFitting, slotFor, systemDefault } from "./fittings/library";
+import { domainHasFamilies, fittingFamilies, fittingFamily, resolveFitting, slotFor, systemDefault, type FittingFamily } from "./fittings/library";
 import { hasSides, onItsSide, planDuctFrames } from "./orientation";
 import { RunPropagator, linkAt } from "./propagate";
 import { branchFitMessage, branchFitsTrunk, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, fittingLabel, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
-import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, runLabel } from "./validate";
+import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, routingIssues, runLabel, type RunIssue } from "./validate";
 import { pitchNodes } from "./pipe/commands";
-import { inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT, minSlopeFor } from "./pipe/design";
+import { gradeRule, inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT, minSlopeFor } from "./pipe/design";
 import { pipeBranchForAngle } from "./pipe/families";
 import { branchOrientation, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, slopeMeets, turnOrientation } from "./pipe/gravity";
 import { resolveSegmentFlowSign } from "./flow-direction";
 import { shortestStraightMm } from "./pipe/geometry";
-import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
+import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type FittingSlot, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
 import { branchStation, straightVerticalJoin } from "./route-alignment";
 import { heightIfLeftOut, withRouteHeight } from "./route-height";
 import { systemKindLabel } from "./system-label";
 import { refitTouched } from "./fitting-follow";
+import { routeFittingOverrides } from "./route-fitting-slots";
 import { joinParts, joinPartsCommandSchema } from "./join-parts";
 import { OPPOSITE_BRANCH_PORT, oppositeBranchAt, partAtBranchEnd } from "./hosted-double";
 import { withOppositeBranch } from "./hosted-double-commands";
@@ -114,9 +115,9 @@ export const routingCommandSchemas = [
     capEnd: z.boolean().optional(),
     /** Fittings this route places, per slot, over the system's defaults (the elbow or takeoff chosen while drawing). */
     fittings: z.partialRecord(z.enum(FITTING_SLOTS), z.object({ family: z.string().min(1).max(80), params: z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)])).optional() })).optional(),
-    /** Gravity drains: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for the size. */
+    /** Gravity pipe: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for gravity liquid; level for a system graded only when given one (`gradeRule`). Refused on pressure pipe and every run that isn't pipe. */
     slopeInPerFt: z.number().finite().min(0).max(MAX_PITCH_IN_PER_FT).optional(),
-    /** Gravity drains: which way the water runs. Absent: into the trunk for a branch, else from the first point to the last. */
+    /** Gravity pipe: which way it falls. Absent: into the trunk for a branch, else from the first point to the last. A system graded only when given a slope needs `slopeInPerFt` with it. */
     flow: z.enum(["with_points", "against_points"]).optional(),
     /** Lifted / pressurized run on a gravity system: skips gravity pitching and stamps `flow.pumped: true` on generated segments. Absent: auto-detected when starting from a pumped discharge or continuing a lifted run. */
     pumped: z.boolean().optional(),
@@ -638,7 +639,9 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const level = requireKind(b.reader.get(asElementId(cmd.levelId)), "level");
   const system = b.system();
   const rules = systemRules(system.systemKind);
-  const turnRow = turnFamilyRow(cmd.fittings ? { ...system, fittingDefaults: { ...(system.fittingDefaults ?? {}), ...cmd.fittings } } : system, cmd.size);
+  // Only slots this run fills: a pick in another slot is refused by name, never dropped (#1253).
+  const routeFittings = routeFittingOverrides(cmd.fittings, cmd.domain, cmd.domain === "pipe" && isGravity(system.systemKind));
+  const turnRow = turnFamilyRow(routeFittings ? { ...system, fittingDefaults: { ...(system.fittingDefaults ?? {}), ...routeFittings } } : system, cmd.size);
   const sizeWhy = turnRow?.sizeIssue?.(cmd.size) ?? null;
   if (sizeWhy) refuse("invalid_value", sizeWhy);
   if ((cmd.from?.kind === "run_branch" || cmd.to?.kind === "run_branch") && domainHasFamilies(cmd.domain) && !fittingFamilies().some((f) => f.domain === cmd.domain && f.fittingTypes.includes(rules.branch))) {
@@ -658,7 +661,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   }
   if (start?.ref && end?.ref && start.ref.elementId === end.ref.elementId && start.ref.port === end.ref.port) refuse("invalid_value", "A route can't start and end on the same connector");  if (start?.kind === "run_branch" && end?.kind === "run_branch" && start.branch?.host.id === end.branch?.host.id) refuse("unsupported_geometry", "A route can't leave and rejoin the same trunk");
 
-  const fitSystem: MepSystem = cmd.fittings ? { ...system, fittingDefaults: { ...(system.fittingDefaults ?? {}), ...cmd.fittings } } : system;
+  const fitSystem: MepSystem = routeFittings ? { ...system, fittingDefaults: { ...(system.fittingDefaults ?? {}), ...routeFittings } } : system;
   const turnDepth = (a: Anchor) => turnDepthMm(fitSystem, a.size ?? cmd.size, cmd.domain, model.settings.minStraightMm);
   const pipeAngles = cmd.domain === "pipe" ? pipeTurnAngles(system.systemKind, cmd.size.shape === "pipe" ? cmd.size : undefined) : undefined;
   const maxTurn = anyAngleTurnLimit(cmd.domain) ?? undefined;
@@ -677,11 +680,24 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
       (cmd.to !== undefined && cmd.to.kind === "part" && isPumpedEndpoint(b.working, cmd.to)));
   const pumped = pipe ? (cmd.pumped ?? autoPumped) : false;
   const gravity = pipe && isGravity(system.systemKind) && !pumped;
+  // A system graded only when given a slope (it drains back by gravity) falls as gravity liquid does when given one; absent, it stays level.
+  const rule = pipe ? gradeRule(system.systemKind) : "as_drawn";
+  const onRequest = rule === "when_given";
+  const asked = cmd.slopeInPerFt !== undefined || cmd.flow !== undefined;
+  // Pressure pipe and every run that isn't pipe run as drawn: say so rather than drop the slope. (A pack's kind the kernel doesn't size is left to its pack.)
+  if (asked && !pumped && rule === "as_drawn") {
+    refuse("invalid_value", `${system.name} is ${pipe ? "pressure pipe" : domainWord(cmd.domain)}, which runs as drawn: slope and flow grade gravity pipe. Leave them out, or give each point the height you want`);
+  }
+  if (onRequest && cmd.flow !== undefined && cmd.slopeInPerFt === undefined) {
+    refuse("invalid_value", `${system.name} stays level unless you give a slope; give the slope with the flow (1/8" per ft, say) so it drains back by gravity`);
+  }
+  const graded = gravity || (onRequest && cmd.slopeInPerFt !== undefined);
 
-  // Gravity drains: level legs fall towards the downstream end. A fixed connection keeps its height; a branch on a stack finds its own.
-  if (gravity && cmd.size.shape === "pipe") {
+  // Gravity liquid, and a system given a slope it takes on request: level legs fall towards the downstream end. A fixed connection keeps its height; a branch on a stack finds its own.
+  if (graded && cmd.size.shape === "pipe") {
     const inches = Math.round((cmd.size.nominalMm / 25.4) * 1000) / 1000;
-    const need = minSlopeFor(inches, system.design?.pipe);
+    // Graded on request: no minimum fall of its own, the slope given is the grade.
+    const need = gravity ? minSlopeFor(inches, system.design?.pipe) : 0;
     const slope = cmd.slopeInPerFt ?? need;
     if (!slopeMeets(slope, need)) refuse("invalid_value", `${inPerFtLabel(slope, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`);
     const flowWithPoints = cmd.flow ? cmd.flow === "with_points" : start?.kind !== "run_branch";
@@ -842,7 +858,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const legOf: number[] = [];
   // A transition's body grows from its `near` side, so the piece beyond it gives up the length.
   const joints: Array<{ kind: "elbow"; angle: number; leg: number } | { kind: "transition"; nearIsBefore: boolean } | { kind: "straight" }> = [];
-  // A route across floors (to a connector on another one, or down through its own floor): its risers are cut where they pass a floor, so each piece is filed under the floor it runs through.
+  // A route across floors (to a connector on another one, or down through its own floor): its risers are cut where they pass a building story (never a ceiling, beam or roof datum), so each piece is filed under the floor it runs through.
   const levels = levelsByHeight(model);
   const crossing = levels.length > 1 && (b.otherLevels.size > 0 || pts.some((p) => leavesStorey(levels, level, p.z)));
   // A piece next to an elbow needs the elbow's takeoff plus the shortest straight piece.
@@ -852,7 +868,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const lo = Math.min(a.z, z.z) + level.elevationMm;
     const hi = Math.max(a.z, z.z) + level.elevationMm;
     const up = z.z > a.z;
-    const cuts = floorsBetween(levels, lo, hi).map((f) => round3(p3(a.x, a.y, f.elevationMm - level.elevationMm)));
+    const cuts = floorsBetween(levels, level, lo, hi).map((f) => round3(p3(a.x, a.y, f.elevationMm - level.elevationMm)));
     if (!up) cuts.reverse();
     const kept: RunPoint[] = [];
     let last = a;
@@ -923,7 +939,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     let effectiveSystem = fitSystem;
     if (pipe && (f.fittingType === "wye" || f.fittingType === "tee") && f.angleDeg !== undefined && Math.abs(f.angleDeg - 90) > 1) {
       const slot = slotFor(f.fittingType, sizes, { angleDeg: f.angleDeg, gravity: isGravity(system.systemKind), ...(orientation ? { orientation } : {}) });
-      if (!cmd.fittings?.[slot]) {
+      if (!routeFittings?.[slot]) {
         const matched = pipeBranchForAngle(system.systemKind, pa?.size.shape === "pipe" ? pa.size : undefined, f.angleDeg);
         if (matched) {
           effectiveSystem = { ...fitSystem, fittingDefaults: { ...(fitSystem.fittingDefaults ?? {}), [slot]: { family: matched.id } } };
@@ -1021,7 +1037,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
         const far = which === "start" ? end : start;
         const ends = [partAtBranchEnd(find, opposite.ports[0]?.link), partAtBranchEnd(find, far?.ref ?? undefined)];
         for (const part of ends) if (part) b.reader.find(part.typeId);
-        const doubled = withOppositeBranch(fitSystem, hostNow, opposite, port(OPPOSITE_BRANCH_PORT, a.position, a.outward, seg.size, { elementId: seg.id, port: which }), cmd.fittings?.[slot], ends, b.working);
+        const doubled = withOppositeBranch(fitSystem, hostNow, opposite, port(OPPOSITE_BRANCH_PORT, a.position, a.outward, seg.size, { elementId: seg.id, port: which }), routeFittings?.[slot], ends, b.working);
         edits.set(doubled.id, doubled);
         linkSeg(i, which, { elementId: doubled.id, port: OPPOSITE_BRANCH_PORT });
         return;
@@ -1084,8 +1100,9 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   for (const f of fittings) b.put(f);
   for (const el of edits.values()) b.put(el);
   // Real fittings take real length: a leg too short for the fittings at its ends is refused, and nothing is created.
+  const shorter = shorterTurnFinder(fitSystem, cmd.domain, b.model.settings);
   segments.forEach((s, i) => {
-    const short = legTooShort(b.working, s, legOf[i] ?? i, unitSystemOf(b.model));
+    const short = legTooShort(b.working, s, legOf[i] ?? i, unitSystemOf(b.model), shorter);
     if (short) refuse("min_straight_length", short, [s.id]);
   });
   if (turnOn && start) {
@@ -1203,18 +1220,107 @@ function checkRunTurns(base: ModelState, elements: Readonly<Record<string, BimEl
 
 const FITTING_WORD: Readonly<Record<RunFitting["fittingType"], string>> = { elbow: "elbow", transition: "transition", tap: "tap", tee: "tee", wye: "wye", cap: "cap", offset: "offset", accessory: "accessory" };
 
-/** "Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 1/4". Move the point or pick a shorter fitting." — or null when it fits. */
-function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSegment, i: number, units: UnitSystem): string | null {
+/** A fitting family's name for a refusal ("1/4 bend, long sweep"), else its id. */
+function familyWords(id: string | undefined): string | null {
+  return id ? (fittingFamily(id)?.name ?? id) : null;
+}
+
+/**
+ * Another elbow family that would leave this leg room, chosen exactly as the
+ * placed fitting is (`chooseFitting` with the slot overridden, then the same
+ * cut-back): the gentlest such family at one end, else at both (one family
+ * when both ends fill the same slot). Null when no family the system can
+ * place there fits (#1253).
+ */
+type ShorterTurn = { readonly fittingId: ElementId; readonly slot: FittingSlot; readonly family: string };
+type ShorterTurnFinder = (elements: Readonly<Record<string, BimElement>>, seg: RunSegment) => readonly ShorterTurn[] | null;
+
+function shorterTurnFinder(fitSystem: MepSystem, domain: RunSegment["domain"], settings: ModelState["settings"]): ShorterTurnFinder {
+  const gravity = domain === "pipe" && isGravity(fitSystem.systemKind);
+  // Never the domain's generic elbow (`pipe.elbow`): it stands in for fittings drawn before a typed library, to be swapped out.
+  // Read only when a leg is refused: a route that fits pays nothing for this.
+  let elbowsHere: readonly FittingFamily[] | null = null;
+  return (elements, seg) => {
+    elbowsHere ??= fittingFamilies().filter((f) => f.domain === domain && f.fittingTypes.includes(ELBOW) && f.id !== `${domain}.${ELBOW}`);
+    const families = elbowsHere;
+    type Option = ShorterTurn & { readonly made: RunFitting; readonly cut: number };
+    const optionsAt = (f: RunFitting, end: "start" | "end"): Option[] => {
+      const sizes = f.ports.map((p) => p.size);
+      const [pa, pb] = f.ports;
+      const orientation = gravity && pa && pb ? turnOrientation(pa.direction, pb.direction) : undefined;
+      const slot = slotFor(ELBOW, sizes, { ...(f.angleDeg !== undefined ? { angleDeg: f.angleDeg } : {}), gravity, ...(orientation ? { orientation } : {}) });
+      const out: Option[] = [];
+      const before: RunIssue[] = [];
+      routingIssues(elements, f, settings, before);
+      for (const fam of families) {
+        if (fam.id === f.family) continue;
+        let made: RunFitting;
+        try {
+          const choice = chooseFitting({ ...fitSystem, fittingDefaults: { ...(fitSystem.fittingDefaults ?? {}), [slot]: { family: fam.id } } }, ELBOW, domain, sizes, f.angleDeg, undefined, orientation);
+          if (choice.fields.family !== fam.id) continue;
+          // The new family's own parameters replace the old family's.
+          made = { ...(Object.fromEntries(Object.entries(f).filter(([k]) => k !== "params")) as RunFitting), ...choice.fields };
+        } catch (err) {
+          if (err instanceof KernelError) continue;
+          throw err;
+        }
+        // The same checks the placed fitting gets (an add-on's direction-of-flow rule among them): a family they'd refuse is no suggestion.
+        const swapped = { ...elements, [f.id]: made };
+        const now: RunIssue[] = [];
+        routingIssues(swapped, made, settings, now);
+        if (now.some((issue) => !before.some((had) => had.message === issue.message))) continue;
+        const cut = straightPiece(swapped, seg)[end === "start" ? "cutStart" : "cutEnd"];
+        out.push({ fittingId: f.id, slot, family: fam.id, made, cut });
+      }
+      // The gentlest first: the longest take-out that still fits keeps the most of the original sweep.
+      return out.sort((a, b) => b.cut - a.cut);
+    };
+    const ends: { f: RunFitting; end: "start" | "end" }[] = [];
+    for (const end of ["start", "end"] as const) {
+      const f = seg.links[end] ? elements[seg.links[end].elementId] : undefined;
+      if (f?.kind === "run_fitting" && f.fittingType === ELBOW) ends.push({ f, end });
+    }
+    const fits = (swap: readonly Option[]) => straightPiece({ ...elements, ...Object.fromEntries(swap.map((o) => [o.fittingId, o.made])) }, seg).lengthMm >= -0.5;
+    const options = ends.map(({ f, end }) => optionsAt(f, end));
+    for (const list of options) {
+      const one = list.find((o) => fits([o]));
+      if (one) return [one];
+    }
+    const [a, b] = options;
+    if (a && b) {
+      let best: [Option, Option] | null = null;
+      // One slot names one family for every turn it fills: both ends in the same slot take the same family.
+      for (const x of a) for (const y of b) if ((x.slot !== y.slot || x.family === y.family) && (!best || x.cut + y.cut > best[0].cut + best[1].cut) && fits([x, y])) best = [x, y];
+      if (best) return best[0].slot === best[1].slot ? [best[0]] : best;
+    }
+    return null;
+  };
+}
+
+/**
+ * "Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 1/4" (Smooth radius elbow and Rectangular-to-round transition). Move the point or pick
+ * a shorter fitting." — naming the family whose take-out it used and, when one fits, the shorter family and the slot to
+ * name it in — or null when it fits.
+ */
+function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSegment, i: number, units: UnitSystem, shorter?: ShorterTurnFinder): string | null {
   const piece = straightPiece(elements, seg);
   if (piece.lengthMm >= -0.5) return null;
   const words: string[] = [];
+  const names: string[] = [];
   for (const [end, cut] of [["start", piece.cutStart], ["end", piece.cutEnd]] as const) {
     const f = seg.links[end] ? elements[seg.links[end].elementId] : undefined;
-    if (f?.kind === "run_fitting" && cut > 0) words.push(FITTING_WORD[f.fittingType]);
+    if (f?.kind === "run_fitting" && cut > 0) {
+      words.push(FITTING_WORD[f.fittingType]);
+      const name = familyWords(f.family);
+      if (name && !names.includes(name)) names.push(name);
+    }
   }
   const what = words.length === 2 && words[0] === words[1] ? `two ${words[0]}s` : words.join(" and ");
   const need = piece.cutStart + piece.cutEnd;
-  return `Leg ${i + 1} is ${lengthText(need + piece.lengthMm, units)} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${lengthText(need, units, { round: "up" })}. Move the point or pick a shorter fitting.`;
+  const used = names.length > 0 ? ` (${names.join(" and ")})` : "";
+  const swap = shorter?.(elements, seg);
+  const hint = swap && swap.length > 0 ? `: ${swap.map((o) => `fittings.${o.slot} = ${o.family} (${familyWords(o.family) ?? o.family})`).join(" and ")} ${swap.length > 1 ? "leave" : "leaves"} room` : "";
+  return `Leg ${i + 1} is ${lengthText(need + piece.lengthMm, units)} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${lengthText(need, units, { round: "up" })}${used}. Move the point or pick a shorter fitting${hint}.`;
 }
 
 /** Null when a segment's straight piece is long enough for the fittings at its ends; else the reason, starting with a verb. */

@@ -130,6 +130,69 @@ function highlightBoxesForView(model: ModelState, view: ViewElement, frame: View
   return boxes;
 }
 
+type ModelBox = { readonly min: { readonly x: number; readonly y: number; readonly z: number }; readonly max: { readonly x: number; readonly y: number; readonly z: number } };
+
+/** A model-space box (mm) on a view's paper: its eight corners through the view's mapping, boxed. Null where the view can't map model points. */
+function modelBoxOnPaper(model: ModelState, view: ViewElement, frame: ViewFrame, box: ModelBox): PaperBox | null {
+  let mapping: ReturnType<typeof viewMapping>;
+  try {
+    mapping = viewMapping(model, view);
+  } catch {
+    return null;
+  }
+  if (mapping.modelReason !== null) return null;
+  const pts = corners3d(box).map((c) => {
+    const d = mapping.toDrawing(c);
+    return modelToPaper(frame, { x: d.u, y: d.v });
+  });
+  return unionPaperBoxes(pts.map((p) => ({ min: p, max: p })));
+}
+
+const overlaps = (b: PaperBox, paper: { readonly x: number; readonly y: number }) => b.max.x > 0 && b.max.y > 0 && b.min.x < paper.x && b.min.y < paper.y;
+const fmt = (n: number) => String(Math.round(n * 10) / 10);
+const boxText = (b: PaperBox) => `(${fmt(b.min.x)}, ${fmt(b.min.y)})-(${fmt(b.max.x)}, ${fmt(b.max.y)})`;
+
+/**
+ * The paper region a view render crops to. `regionMm` is paper millimetres from the image's
+ * top-left, the same on every view and sheet; `modelRegionMm` (model millimetres) and
+ * `aroundIds` (elements' boxes, grown by `aroundPadMm`) go through the view's own mapping, so a
+ * plan or a section crops to that part of the model. A region off the paper is refused in words
+ * rather than shrunk to a 1 mm corner.
+ */
+function viewRenderRegion(model: ModelState, view: ViewElement, frame: ViewFrame, scene: SheetScene, req: ScriptRenderRequest): PaperBox | undefined {
+  const paper = scene.paper;
+  const size = `${fmt(paper.x)} x ${fmt(paper.y)} mm`;
+  if (req.regionMm) {
+    if (!overlaps(req.regionMm, paper)) {
+      throw new Error(`regionMm ${boxText(req.regionMm)} is off view "${view.name}", whose paper is ${size}. regionMm is paper millimetres from the image's top-left corner; to crop to model coordinates pass modelRegion, or around: [ids].`);
+    }
+    return req.regionMm;
+  }
+  if (req.modelRegionMm) {
+    const r = req.modelRegionMm;
+    const box = modelBoxOnPaper(model, view, frame, {
+      min: { x: Math.min(r.min.x, r.max.x), y: Math.min(r.min.y, r.max.y), z: Math.min(r.min.z ?? 0, r.max.z ?? 0) },
+      max: { x: Math.max(r.min.x, r.max.x), y: Math.max(r.min.y, r.max.y), z: Math.max(r.min.z ?? 0, r.max.z ?? 0) },
+    });
+    if (!box) throw new Error(`View "${view.name}" can't place model coordinates on paper; pass regionMm in paper millimetres (its paper is ${size}).`);
+    if (!overlaps(box, paper)) throw new Error(`modelRegion is outside view "${view.name}" (on its paper at ${boxText(box)}; the paper is ${size}). Check the coordinates are model millimetres in this view's crop.`);
+    return box;
+  }
+  if (req.aroundIds && req.aroundIds.length > 0) {
+    const aabb = elementsAabb(model, [...req.aroundIds]);
+    if (!aabb) throw new Error(`around: none of ${req.aroundIds.slice(0, 5).join(", ")} has a body in the model to crop to.`);
+    const pad = req.aroundPadMm ?? 1000;
+    const box = modelBoxOnPaper(model, view, frame, {
+      min: { x: aabb.min.x - pad, y: aabb.min.y - pad, z: aabb.min.z - pad },
+      max: { x: aabb.max.x + pad, y: aabb.max.y + pad, z: aabb.max.z + pad },
+    });
+    if (!box) throw new Error(`View "${view.name}" can't place model elements on paper; pass regionMm in paper millimetres (its paper is ${size}).`);
+    if (!overlaps(box, paper)) throw new Error(`around: those elements are outside view "${view.name}" (its crop doesn't show them).`);
+    return box;
+  }
+  return undefined;
+}
+
 function highlightBoxesForSheet(model: ModelState, sheetId: string, ids: readonly string[] | undefined): PaperBox[] {
   if (!ids || ids.length === 0) return [];
   const sheet = model.elements[sheetId];
@@ -268,6 +331,7 @@ async function rasterizeScene(
   highlights: readonly PaperBox[],
   fontFiles: readonly string[],
   fontDirs: readonly string[],
+  asked: PaperBox | undefined = req.regionMm,
 ): Promise<{ png: Buffer; widthPx: number; heightPx: number; dpi: number; region: PaperBox }> {
   const resvgMod = await loadResvg();
   if (!resvgMod) {
@@ -276,7 +340,7 @@ async function rasterizeScene(
     );
   }
   const full: PaperBox = { min: { x: 0, y: 0 }, max: { x: scene.paper.x, y: scene.paper.y } };
-  const region = req.regionMm ? clampBox(includeRenderedLabels(scene, req, req.regionMm), scene.paper) : full;
+  const region = asked ? clampBox(includeRenderedLabels(scene, req, asked), scene.paper) : full;
   const wMm = Math.max(1, region.max.x - region.min.x);
   const hMm = Math.max(1, region.max.y - region.min.y);
   const askedDpi = req.dpi ?? DEFAULT_DPI;
@@ -389,7 +453,8 @@ export async function renderScriptRequests(
       const view = model.elements[req.targetId];
       if (!view || view.kind !== "view" || view.deleted) continue;
       const { scene, frame } = buildViewScene(model, view.id, backgrounds[view.id] ?? []);
-      const rendered = await rasterizeScene(scene, req, highlightBoxesForView(model, view, frame, req.highlightIds), fontFiles, fontDirs);
+      const region = viewRenderRegion(model, view, frame, scene, req);
+      const rendered = await rasterizeScene(scene, req, highlightBoxesForView(model, view, frame, req.highlightIds), fontFiles, fontDirs, region);
       out.push({
         label: req.label,
         kind: "view",

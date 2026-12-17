@@ -8,7 +8,8 @@ export { DETAILING_ROW, DETAILING_SCHEMA, EXIT_SWITCH_INPUTS, OUTSIDE_PLATES, PO
 export { checkDoor, constantsFor, detailingOf, modelVerdict, str1ConstantsFor, str1Verdict, type DoorCheck, type ModelVerdict } from "./check-door";
 export { EGRESS_MODEL_RULES } from "./rules/egress-model";
 export { FIRE_REENTRY_RULES } from "./rules/fire-reentry";
-export { FIRE_REENTRY_PROPERTIES, whereText } from "./rules/finding";
+export { FORCED_DOOR_ALARM_RULES } from "./rules/forced-door-alarm";
+export { FIRE_REENTRY_PROPERTIES, FORCED_DOOR_ALARM_PROPERTIES, whereText } from "./rules/finding";
 export { explore, enabled, stateKey, StateBudgetExceeded, type Spec, type State, type Value, type Action, type Invariant, type ActionProperty, type Step, type Violation, type Exploration, type ExploreOptions } from "./explore";
 export { canonicalize, canonicalFromDot, canonicalFromExploration, serializeGraph, decodeState, parseTlcState, parseTlcValue, GRAPH_FORMAT, GRAPH_FILE_LIMIT_BYTES, type CanonicalGraph, type Canonicalized } from "./canonical-graph";
 export { str1Spec, checkStr1Constants, STR1_DESIGN, STR1_VARIABLES, STR1_DESIGN_INVARIANTS, STR1_DESIGN_PROPERTIES, type Str1Constants, type Str1State, type Str1Property, type Str1Options } from "./models/str1";

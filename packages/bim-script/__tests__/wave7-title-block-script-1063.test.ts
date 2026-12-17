@@ -319,16 +319,17 @@ describe("wave7-title-block-script-1063", () => {
       vpBottomHit: string;
     };
 
-    // Wide right-edge: drawingArea.widthMm = 914.4 - 38.1 - 12.7 - 180 = 683.6 mm; viewport at right=810 encroaches.
-    expect(payload.rightReport.drawingArea.xMm).toBeCloseTo(38.1, 2);
-    expect(payload.rightReport.drawingArea.widthMm).toBeCloseTo(683.6, 2);
+    // The drawing area every check uses (the edit-time warning, Print Proof, this): inside the border and the strip, less 6 mm each side.
+    // Wide right-edge: drawingArea.widthMm = 914.4 - 38.1 - 12.7 - 180 - 12 = 671.6 mm; viewport at right=810 encroaches.
+    expect(payload.rightReport.drawingArea.xMm).toBeCloseTo(44.1, 2);
+    expect(payload.rightReport.drawingArea.widthMm).toBeCloseTo(671.6, 2);
     expect(payload.rightReport.outOfBounds).toHaveLength(1);
     expect(payload.rightReport.outOfBounds[0]!.reason).toMatch(/encroaches on title block/i);
 
-    // Bottom-edge: drawingArea spans x=38.1..901.7 (width 863.6), y=12.7..516.9 (height 504.2).
-    expect(payload.bottomReport.drawingArea.widthMm).toBeCloseTo(863.6, 2);
-    expect(payload.bottomReport.drawingArea.heightMm).toBeCloseTo(504.2, 2);
-    // vpOk (x=770..870) is NOT out of bounds; vpBottomHit (bottom=535 > 516.9) IS out of bounds.
+    // Bottom-edge: drawingArea spans x=44.1..895.7 (width 851.6), y=18.7..510.9 (height 492.2).
+    expect(payload.bottomReport.drawingArea.widthMm).toBeCloseTo(851.6, 2);
+    expect(payload.bottomReport.drawingArea.heightMm).toBeCloseTo(492.2, 2);
+    // vpOk (x=770..870) is NOT out of bounds; vpBottomHit (bottom=535 > 510.9) IS out of bounds.
     expect(payload.bottomReport.outOfBounds.map((o) => o.id)).toEqual([payload.vpBottomHit]);
     expect(payload.bottomReport.outOfBounds[0]!.reason).toMatch(/bottom edge .* encroaches on title block/i);
   });

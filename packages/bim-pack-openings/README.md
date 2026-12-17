@@ -281,7 +281,8 @@ Every finding about a hardware set names the door and the set's record (batch 13
   match nothing, and the finding gives the saved spelling. Renaming a set follows onto the doors that name it
   exactly. A rename that only changes letter case doesn't reach the doors, so they are then flagged.
 - `openings.hardware_handing_mismatch` (warning): flags a handed hardware set that differs from the door's handing,
-  as the schedule shows it.
+  as the schedule shows it. A door that stores no handing takes it from its operation and swing side. A stored
+  handing that isn't text, or is text that isn't LH, RH, LHR or RHR, isn't checked: the finding says it can't be read.
 - `openings.pair_hardware_missing` (warning): flags a pair door whose hardware set records no pair hardware. The seven
   IFC `DOUBLE_DOOR_*` operations count as pairs, by name.
 - `openings.pair_hardware_on_single_leaf` (warning): flags pair hardware recorded for a single-leaf door. A door with no

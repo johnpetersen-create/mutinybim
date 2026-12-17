@@ -99,7 +99,7 @@ describe("k14 piping diagrams come from the Plumbing add-on", () => {
     withPackSet(set, () => {
       const row = layoutRowFor("zz.flow");
       expect(isPackRefusal(row) ? row.refused : row.label).toBe("Test flow diagram");
-      const ev = evaluateDiagram(elements, view);
+      const ev = evaluateDiagram(elements, view, "imperial");
       expect(ev?.items.length).toBe(3);
       expect(ev?.equipment).toEqual(["zz-src", "zz-end"]);
       // The drawn piece is its own click target and answers for every element it stands for.

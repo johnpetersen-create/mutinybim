@@ -37,10 +37,10 @@ export function createElectricalDemoModel(modelId = "electrical-plan-demo"): Mod
     return t;
   };
 
-  const mdp = must("builtin:switchboard-800-480@1");
+  const mdp = must("builtin:switchboard-800-480@2");
   const xfmr = must("builtin:transformer-75kva@1");
   const lp = must("builtin:panelboard-225@1");
-  const hp = must("builtin:panelboard-225-480@1");
+  const hp = must("builtin:panelboard-225-480@2");
   const duplex = must("builtin:duplex-receptacle@1");
   const gfci = must("builtin:gfci-receptacle@1");
   const quad = must("builtin:quad-receptacle@1");
@@ -160,7 +160,8 @@ export function createElectricalDemoModel(modelId = "electrical-plan-demo"): Mod
 
     // Electrical Room 101 distribution lineup: MDP (800A 480Y/277V), HP-1 (225A 480Y/277V), T-1 (75 kVA), LP-1 (225A 208Y/120V).
     placeOnWall("pnl-mdp", mdp, "w-north", 5.5, -1, "MDP", 0, { panel_name: "MDP" }),
-    placeOnWall("pnl-hp1", hp, "w-west", 24, -1, "HP-1", PANEL_OFFSET_MM, { panel_name: "HP-1" }),
+    // Version 2 panels mount by the bottom of the enclosure (version 1 drew it 300 mm above the offset).
+    placeOnWall("pnl-hp1", hp, "w-west", 24, -1, "HP-1", PANEL_OFFSET_MM + 300, { panel_name: "HP-1" }),
     place("xfmr-t1", xfmr, 7.2, 20.5, "T-1", 0, 0, { panel_name: "T-1" }),
     placeOnWall("pnl-lp1", lp, "w-west", 19.5, -1, "LP-1", PANEL_OFFSET_MM, { panel_name: "LP-1" }),
 

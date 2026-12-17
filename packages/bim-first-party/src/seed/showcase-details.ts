@@ -35,7 +35,8 @@ function run(model: ModelState, commands: readonly Command[]): ModelState {
   return cur;
 }
 
-class DetailBuilder {
+/** Builds one drafted detail's commands (lines, regions, components, break lines, dimensions, notes). */
+export class DetailBuilder {
   private seq = 0;
   readonly commands: Command[] = [];
   constructor(
@@ -127,7 +128,7 @@ class DetailBuilder {
   component(
     symbolId: string,
     at: Vec2,
-    opts: { widthIn: number; heightIn: number; rotationDeg?: number; mirror?: boolean },
+    opts: { widthIn?: number; heightIn?: number; rotationDeg?: number; mirror?: boolean; options?: Readonly<Record<string, string | number | boolean>> },
   ): void {
     this.commands.push({
       type: "add_drawing_item",
@@ -137,10 +138,11 @@ class DetailBuilder {
       points: [at],
       component: {
         symbolId,
-        widthMm: opts.widthIn * IN,
-        heightMm: opts.heightIn * IN,
+        ...(opts.widthIn !== undefined ? { widthMm: opts.widthIn * IN } : {}),
+        ...(opts.heightIn !== undefined ? { heightMm: opts.heightIn * IN } : {}),
         ...(opts.rotationDeg !== undefined ? { rotationDeg: opts.rotationDeg } : {}),
         ...(opts.mirror ? { mirror: true } : {}),
+        ...(opts.options ? { options: opts.options } : {}),
       },
     });
   }

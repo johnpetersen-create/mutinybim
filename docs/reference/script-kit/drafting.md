@@ -18,7 +18,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.circle`](#draftingcircle): Draws a 2D detail circle from `center` and `radius`.
 - [`drafting.spline`](#draftingspline): Draws a smooth Catmull-Rom detail spline through three or more points.
 - [`drafting.region`](#draftingregion): Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`.
-- [`drafting.component`](#draftingcomponent): Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.concentric_diffuser`, `mechanical.exhaust_fan_ceiling`, `mechanical.roof_curb_rail`, `mechanical.volume_damper`, `break_line`, `flow_arrow`, …).
+- [`drafting.component`](#draftingcomponent): Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `break_line`, `flow_arrow`, …).
 - [`drafting.repeat`](#draftingrepeat): Repeats a 2D detail component evenly along `from -> to` (studs, decking, hangers, masonry courses).
 - [`drafting.batt`](#draftingbatt): Draws a standard CAD batt insulation zig-zag strip of `thickness` between `from` and `to`.
 - [`drafting.breakLine`](#draftingbreakline): Places an architectural/mechanical zig-zag break line along `from -> to`, with an optional masking strip on the cut-off side.
@@ -26,10 +26,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.editNote`](#draftingeditnote): Changes or patches a text note (`edit_text_note`) on a view or sheet: either full `text`/`paragraphs`, OR targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note).
 - [`drafting.calloutStack`](#draftingcalloutstack): Places a vertically aligned left or right margin column of callout notes auto-spaced by exact wrapped line height (zero text overlaps) with horizontal-shoulder leaders to each target.
 - [`drafting.detailTitle`](#draftingdetailtitle): Draws an NCS-standard detail subtitle heading (bold title + heavy underline rule + optional scale/subtitle) inside a drafting view.
-- [`drafting.dimension`](#draftingdimension): Draws a CAD detail dimension (two-point `from`/`to` or continuous chain `points`) with typed paper offset, prefix, suffix, text override, and style.
+- [`drafting.dimension`](#draftingdimension): Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style.
 - [`drafting.modify`](#draftingmodify): Runs any CAD Modify operation (move, copy, rotate, scale, mirror, arrays, align, offset, trim/extend, split, fillet, chamfer, pin, match_type, delete) on drafted items.
 - [`drafting.group`](#draftinggroup): Assigns drafted items to a named detail group so they select, move, and copy together.
-- [`drafting.catalog`](#draftingcatalog): Lists all available 2D detail components (kernel + active discipline packs), hatch patterns, region tones, line styles, line patterns, line weights, and leader arrows.
+- [`drafting.catalog`](#draftingcatalog): Lists all available 2D detail components (kernel + active discipline packs, with each parametric component's options), hatch patterns, region tones, line styles, line patterns, line weights, and leader arrows.
 - [`drafting.check`](#draftingcheck): Audits a drafting view for CAD legibility & print quality: text-vs-text overlaps, unmasked text crossing linework, items clipped outside crop, and orphaned dimensions.
 
 ## drafting.view
@@ -359,13 +359,13 @@ export default defineScript({
 
 ## drafting.component
 
-Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.concentric_diffuser`, `mechanical.exhaust_fan_ceiling`, `mechanical.roof_curb_rail`, `mechanical.volume_damper`, `break_line`, `flow_arrow`, …).
+Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `break_line`, `flow_arrow`, …). Parametric components take `options` (bar size, stud count, weld side, wall thickness) listed by `drafting.catalog(ctx)`; a length option takes a Measure, and an option the component doesn't take is refused in words.
 
 ```ts
-component(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; symbol: string; at: PlanPoint; width?: Measure; height?: Measure; rotationDeg?: number; mirror?: boolean; id?: string }): string
+component(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; symbol: string; at: PlanPoint; width?: Measure; height?: Measure; rotationDeg?: number; mirror?: boolean; options?: Readonly<Record<string, string | number | boolean | Measure>>; id?: string }): string
 ```
 
-Topics: detail component, symbol, louver, diffuser, exhaust fan, damper, roof curb, flow arrow
+Topics: detail component, symbol, louver, diffuser, exhaust fan, damper, roof curb, flow arrow, component options, structural detail, precast connection, rebar, rebar hook, standard hook, prestressing strand, bearing pad, embed plate, headed stud, weld symbol, fillet weld, double tee flange connector, anchor rod, base plate, grout pad, sealant backer rod, hss section
 
 <details><summary>Example script</summary>
 
@@ -376,8 +376,11 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
-    const detail = drafting.view(ctx, { name: "Exhaust Cap", scale: 16 });
-    drafting.component(ctx, { view: detail, symbol: "mechanical.hooded_louver", at: { x: units.in(0), y: units.in(0) }, width: units.in(10), height: units.in(10) });
+    const detail = drafting.view(ctx, { name: "Ledge Bearing", scale: 8 });
+    drafting.component(ctx, { view: detail, symbol: "structural.bearing_pad", at: { x: units.in(0), y: units.in(0) }, width: units.in(4.5), height: units.in(0.5), options: { pad: "random_fiber" } });
+    drafting.component(ctx, { view: detail, symbol: "structural.rebar_hook", at: { x: units.in(0), y: units.in(4) }, width: units.in(18), options: { bar: "#5", hook: "180" } });
+    drafting.component(ctx, { view: detail, symbol: "structural.weld_symbol", at: { x: units.in(6), y: units.in(8) }, width: units.in(8), height: units.in(4), options: { size: "1/4", length: "3", fieldWeld: true } });
+    drafting.component(ctx, { view: detail, symbol: "structural.hss_section", at: { x: units.in(24), y: units.in(0) }, width: units.in(6), height: units.in(6), options: { wall: units.in(0.375) } });
   },
 });
 ```
@@ -578,13 +581,13 @@ export default defineScript({
 
 ## drafting.dimension
 
-Draws a CAD detail dimension (two-point `from`/`to` or continuous chain `points`) with typed paper offset, prefix, suffix, text override, and style.
+Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. Three or more `points` (at most 50) draw one continuous chain, a dimension between each neighbouring pair; `chain: "baseline"` measures each from the first instead. `refs` (one per point) make the points follow elements, e.g. each grid line's end.
 
 ```ts
-dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; offset?: Measure; kind?: "linear" | "aligned"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; id?: string }): string
+dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; chain?: "continuous" | "baseline"; offset?: Measure; kind?: "linear" | "aligned"; direction?: "horizontal" | "vertical"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; id?: string }): string
 ```
 
-Topics: dimension, detail dimension, chain dimension, clearance dimension, linear dimension
+Topics: dimension, detail dimension, chain dimension, clearance dimension, linear dimension, continuous dimension, baseline dimension, dimension string, multi-point dimension
 
 <details><summary>Example script</summary>
 
@@ -663,13 +666,13 @@ export default defineScript({
 
 ## drafting.catalog
 
-Lists all available 2D detail components (kernel + active discipline packs), hatch patterns, region tones, line styles, line patterns, line weights, and leader arrows.
+Lists all available 2D detail components (kernel + active discipline packs, with each parametric component's options), hatch patterns, region tones, line styles, line patterns, line weights, and leader arrows.
 
 ```ts
-catalog(ctx: ScriptContext): { readonly components: readonly { readonly id: string; readonly name: string; readonly category: string; readonly widthIn: number; readonly heightIn: number; readonly linear: boolean }[]; readonly hatchPatterns: readonly HatchPattern[]; readonly regionTones: readonly RegionTone[]; readonly lineStyles: readonly { readonly id: DetailLineStyleId; readonly name: string }[]; readonly linePatterns: readonly LinePattern2D[]; readonly lineWeights: readonly LineWeight2D[]; readonly leaderArrows: readonly NoteLeaderArrow[] }
+catalog(ctx: ScriptContext): { readonly components: readonly { readonly id: string; readonly name: string; readonly category: string; readonly widthIn: number; readonly heightIn: number; readonly linear: boolean; readonly options?: readonly { readonly name: string; readonly label: string; readonly kind: "choice" | "count" | "length" | "flag" | "text"; readonly values?: readonly string[]; readonly min?: number; readonly max?: number; readonly minIn?: number; readonly maxIn?: number; readonly maxLength?: number; readonly default: string | number | boolean; readonly help?: string }[] }[]; readonly hatchPatterns: readonly HatchPattern[]; readonly regionTones: readonly RegionTone[]; readonly lineStyles: readonly { readonly id: DetailLineStyleId; readonly name: string }[]; readonly linePatterns: readonly LinePattern2D[]; readonly lineWeights: readonly LineWeight2D[]; readonly leaderArrows: readonly NoteLeaderArrow[] }
 ```
 
-Topics: drafting catalog, detail components, hatch patterns, line styles, symbols, mechanical symbols
+Topics: drafting catalog, detail components, hatch patterns, line styles, symbols, mechanical symbols, structural symbols, component options
 
 <details><summary>Example script</summary>
 

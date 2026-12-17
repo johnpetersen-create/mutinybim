@@ -282,13 +282,13 @@ export default defineScript({
 
 ## PartBuilder.connector
 
-A connector on a face, pointing out of it: duct, pipe, gas or electrical, with its registered `systemKind` (e.g. `"supply_air"`, `"domestic_cold_water"`, `"natural_gas"`, `"compressed_air"`, `"vacuum"`, `"process_water"`, `"power"`, `"other"` — inspect live via `parts.systemKinds(domain?)` or `bim_script_reference({ topic: "Connector system kinds" })`), size, explicit network `role` (`"source" | "load" | "passthrough"` — e.g. `"source"` on discharge, `"load"` on equipment water/power inlets, `"passthrough"` on inline devices), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and `endType` (use exact add-on IDs for duct and pipe — e.g. `"mechanical.slip"`, `"mechanical.flanged"`, `"plumbing_gas.sweat"`, `"plumbing_gas.threaded"`, `"plumbing_gas.flare"`, `"mechanical.brazed"`; full live list via `bim_script_reference({ topic: "Connector end types" })`; omit `endType` for electrical `shape: "none"`). Faces are the first body's (envelope) or, with of "body", the box around everything built.
+A connector on a face, pointing out of it: duct, pipe, gas or electrical, with its registered `systemKind` (e.g. `"supply_air"`, `"domestic_cold_water"`, `"natural_gas"`, `"compressed_air"`, `"vacuum"`, `"process_water"`, `"power"`, `"other"` — inspect live via `parts.systemKinds(domain?)` or `bim_script_reference({ topic: "Connector system kinds" })`), size, explicit network `role` (`"source" | "load" | "passthrough"` — e.g. `"source"` on discharge, `"load"` on equipment water/power inlets, `"passthrough"` on inline devices), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and `endType` (use exact add-on IDs for duct and pipe — e.g. `"mechanical.slip"`, `"mechanical.flanged"`, `"plumbing_gas.sweat"`, `"plumbing_gas.threaded"`, `"plumbing_gas.flare"`, `"mechanical.brazed"`; full live list via `bim_script_reference({ topic: "Connector end types" })`; omit `endType` for electrical `shape: "none"`). Electrical connectors take `voltage` and `poles`; a dual-rated unit lists every nameplate voltage, `voltage: [208, 230]`, so it can be circuited from a 120/208 V or a 120/240 V panel, carries its amps at the voltage of the panel that serves it, and prints "208/230 V" (see the `dual-rated-voltage` example). Faces are the first body's (envelope) or, with of "body", the box around everything built.
 
 ```ts
 connector(face: Face, c: ConnectorOnFace, of?: "envelope" | "body"): PartBuilder
 ```
 
-Topics: connector, connector role, role, source, load, passthrough, openAsDesigned, open_as_designed, systemKind, system kind, compressed_air, vacuum, process_water, endType, end type, duct connection, duct connector, pipe connection, pipe connector, gas, refrigerant, flare, brazed, electrical connection, power
+Topics: connector, connector role, role, source, load, passthrough, openAsDesigned, open_as_designed, systemKind, system kind, compressed_air, vacuum, process_water, endType, end type, duct connection, duct connector, pipe connection, pipe connector, gas, refrigerant, flare, brazed, electrical connection, power, voltage, dual-rated, dual rated, 208/230, 208-230, rated voltages
 
 <details><summary>Example script</summary>
 
@@ -304,7 +304,7 @@ export default defineScript({
     b.connector("top", { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.in(12), height: units.in(8), role: "source", endType: "mechanical.slip" });
     b.connector("front", { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", shape: "round", diameter: units.in(0.75), role: "load", endType: "plumbing_gas.sweat" });
     b.connector("back", { id: "air", label: "Compressed air", domain: "pipe", systemKind: "compressed_air", shape: "round", diameter: units.in(0.75), role: "passthrough", endType: "plumbing_gas.threaded" });
-    b.connector("left", { id: "power", label: "Power", domain: "electrical", systemKind: "power", shape: "none", role: "load" });
+    b.connector("left", { id: "power", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage: [208, 230], poles: 2, role: "load" });
     ctx.parts.define("acme.box.24", b.build());
   },
 });
@@ -689,13 +689,13 @@ export default defineScript({
 
 ## PartBuilder.connectorAt
 
-A connector at an exact point of the part (x to the front, y to the left, z up), facing out of a face: an outlet on a section, a stub on a hood. Accepts explicit network `role` (`"source" | "load" | "passthrough"`), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and an exact add-on `endType` ID for duct and pipe connectors (see `bim_script_reference({ topic: "Connector end types" })`).
+A connector at an exact point of the part (x to the front, y to the left, z up), facing out of a face: an outlet on a section, a stub on a hood. Accepts explicit network `role` (`"source" | "load" | "passthrough"`), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and an exact add-on `endType` ID for duct and pipe connectors (see `bim_script_reference({ topic: "Connector end types" })`). An electrical connector takes `voltage` (one number, or every nameplate voltage of a dual-rated unit: `[208, 230]`) and `poles`.
 
 ```ts
 connectorAt(c: ConnectorAtSpec): PartBuilder
 ```
 
-Topics: connector, connector role, role, source, load, passthrough, openAsDesigned, open_as_designed, endType, end type, pipe connector, duct connector, condensate, drain connection, refrigerant, flare, brazed, exact position
+Topics: connector, connector role, role, source, load, passthrough, openAsDesigned, open_as_designed, endType, end type, pipe connector, duct connector, condensate, drain connection, refrigerant, flare, brazed, exact position, voltage, dual-rated, 208/230
 
 <details><summary>Example script</summary>
 
@@ -711,6 +711,7 @@ export default defineScript({
     b.connectorAt({ id: "supply", label: "Supply air", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.in(10), height: units.in(6), at: [units.in(0), units.in(0), units.in(12)], facing: "top", role: "source", endType: "mechanical.flanged" });
     b.connectorAt({ id: "drain", label: "Condensate drain", domain: "pipe", systemKind: "condensate", shape: "round", diameter: units.in(0.75), at: [units.in(12), units.in(-4), units.in(2)], facing: "front", role: "load", endType: "plumbing_gas.threaded" });
     b.connectorAt({ id: "line", label: "Refrigerant suction", domain: "pipe", systemKind: "refrigerant", shape: "round", diameter: units.in(0.5), at: [units.in(12), units.in(4), units.in(2)], facing: "front", role: "passthrough", endType: "plumbing_gas.flare" });
+    b.connectorAt({ id: "power", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage: [208, 230], poles: 2, at: [units.in(-12), units.in(4), units.in(6)], facing: "back", role: "load" });
     ctx.parts.define("acme.box.24", b.build());
   },
 });

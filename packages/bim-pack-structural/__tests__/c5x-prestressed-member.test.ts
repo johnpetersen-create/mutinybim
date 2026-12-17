@@ -184,6 +184,21 @@ describe("struct.prestressed_member as a live sheet block", () => {
   const { span_ft: _span, live_plf: _live, ...options } = DT;
   const place = (request: Parameters<typeof placeCalcSheet>[2]) => withPackSet(SET, () => placeCalcSheet(model, PRESTRESSED_MEMBER_SHEET_ID, request, { tables: { table: () => null }, limits: {} }));
 
+  it("prints governing stations in the project units without changing calculation values", () => {
+    const imperial = place({ options: DT });
+    const metric = withPackSet(SET, () => placeCalcSheet({ ...model, settings: { ...model.settings, unitSystem: "metric" } }, PRESTRESSED_MEMBER_SHEET_ID, { options: DT }, { tables: { table: () => null }, limits: {} }));
+    if ("refused" in imperial) throw new Error(imperial.refused);
+    if ("refused" in metric) throw new Error(metric.refused);
+    expect(metric.evaluation.values).toEqual(imperial.evaluation.values);
+    expect(imperial.spec.inputs.find((i) => i.key === "mu")?.basis).toBe("1.2D + 1.6L at 25.5 ft");
+    // 25.5 ft = 7772.4 mm. Shear is checked 18.5 in from the support (469.9 mm).
+    expect(metric.spec.inputs.find((i) => i.key === "mu")?.basis).toMatch(/^1\.2D \+ 1\.6L at 7\s?772 mm$/);
+    expect(metric.spec.inputs.find((i) => i.key === "vu")?.basis).toBe("At 470 mm from the support");
+    expect(metric.spec.sections?.[0]?.headers[4]).toBe("At");
+    expect(metric.spec.sections?.[0]?.rows.find((r) => r[0]?.startsWith("Shear: Vu"))?.[4]).toBe("470 mm");
+    expect(metric.spec.sections?.[0]?.rows.find((r) => r[0]?.startsWith("Strength: Mu"))?.[4]).toMatch(/^7\s?772 mm$/);
+  });
+
   it("reads the span from the subject beam and the live load from the gravity load path", () => {
     const placed = place({ subjectId: "B3" as never, options });
     if ("refused" in placed) throw new Error(placed.refused);

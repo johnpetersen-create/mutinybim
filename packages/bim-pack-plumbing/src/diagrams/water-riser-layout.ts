@@ -1,5 +1,6 @@
 import { oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
 import type { DiagramEdge, DiagramNode, ElementId, OneLineItem, OneLineTextLine, Pen, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+import { edgeLengthText } from "./edge-text";
 import { waterReportOf } from "../fields/water";
 import { ASHRAE_CURVE_POINTS, isAshraeCurveId } from "../routing/pipe/demand-curves";
 import { hunterStyleGpm, interpolateTable, type WaterReport } from "../routing/pipe/hydraulics";
@@ -1231,7 +1232,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
 
   const lengthSuffix = (edge: DiagramEdge | undefined): string => {
     if (!showLength || !edge?.lengthFt) return "";
-    return `${edge.lengthFt} LF`;
+    return edgeLengthText(edge, opts.units);
   };
 
   /** Draws a clean, continuous PE-grade critical-path overlay: bold heavy mitered solid line from entry through critical fixture. */
@@ -1798,7 +1799,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
           if (isCritFix) critDropGeo = { x: dropX, hdrY: cy, fixTopY: botPt.y };
           const cwDropLbl: string[] = [];
           if (showSize && f.cw.edge?.label) cwDropLbl.push(f.cw.edge.label);
-          if (showLength && f.cw.edge?.lengthFt) cwDropLbl.push(`${f.cw.edge.lengthFt} LF`);
+          if (showLength && f.cw.edge?.lengthFt) cwDropLbl.push(edgeLengthText(f.cw.edge, opts.units));
           if (cwDropLbl.length > 0) {
             // Keep CW drop size/length label cleanly in the upper corridor between CW and HW headers (never down on HWR!)
             const lblY = cy - 3.0;
@@ -1832,7 +1833,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
           }
           const hwDropLbl: string[] = [];
           if (showSize && f.hw.edge?.label) hwDropLbl.push(f.hw.edge.label);
-          if (showLength && f.hw.edge?.lengthFt) hwDropLbl.push(`${f.hw.edge.lengthFt} LF`);
+          if (showLength && f.hw.edge?.lengthFt) hwDropLbl.push(edgeLengthText(f.hw.edge, opts.units));
           if (hwDropLbl.length > 0) {
             // Keep HW drop size/length label cleanly in the upper corridor strictly ABOVE the HWR return line!
             labelSide(dropSegId, hwDropLbl, dropX, hy - 3.0, "right", showLength ? 18 : 14);

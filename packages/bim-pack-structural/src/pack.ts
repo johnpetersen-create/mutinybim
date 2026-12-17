@@ -1,8 +1,10 @@
 import {
+  BLOCK_DEPENDENCY_POINT,
   CALC_POINT,
   CLASS_PLAN_GRAPHICS_POINT,
   CLASS_POINT,
   CLASS_SOLIDS_POINT,
+  COMPONENT_FORM_POINT,
   DERIVED_ZONE_RULE_POINT,
   LIBRARY_ROWS_POINT,
   LINKED_PLAN_DISPLAY_POINT,
@@ -15,16 +17,23 @@ import {
   SPACE_USE_POINT,
   SPACE_USE_RATE_POINT,
   SPACE_USE_RATE_VALUE_POINT,
+  SYMBOL_POINT,
   ZONE_PURPOSE_POINT,
   contribute,
   definePack,
   FIELD_PROVIDER_POINT,
   type RuleDef,
 } from "@permitzip/bim-pack/runtime";
+import { MEASURE_RULE_POINT } from "@permitzip/bim-kernel";
 import { STRUCTURAL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { STRUCTURAL_BODIES } from "./bodies";
+import { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_SYMBOLS } from "./detail-components";
 import { SIMPLE_BEAM_CALC } from "./calc";
+import { FOOTING_BLOCK_DEPENDENCY, SPREAD_FOOTING_SHEET } from "./footing-sheet";
+import { RC_COLUMN_CALC } from "./rc-column";
+import { SPREAD_FOOTING_CALC } from "./spread-footing";
+import { WALL_FOOTING_CALC } from "./wall-footing";
 import { GRAVITY_LOAD_SERVICE, STRUCT_CLASSES, STRUCT_PARAMETER_SET } from "./catalog";
 import { STRUCTURAL_CLASSES } from "./classes";
 import { STRUCTURAL_FIELD_PROVIDER } from "./fields";
@@ -37,6 +46,8 @@ import { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
 import { FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, footingUnsupported } from "./lint";
 import { LIVE_LOAD_RATE_TARGET, STRUCT_RATE_VALUES, STRUCT_SPACE_USES } from "./live-loads";
 import { LOAD_PATH_ADAPTER } from "./load-path";
+import { beamEndUnsupportedRule, bearingLengthRule, memberClashRule } from "./member-checks";
+import { STRUCTURAL_MEASURE_RULES } from "./measure";
 import { STRUCTURAL_MATERIALS } from "./materials";
 import { STRUCTURAL_SCHEDULE_TEMPLATES } from "./schedules";
 import { TRIBUTARY_PURPOSE, TRIBUTARY_RULE } from "./tributary-zone";
@@ -60,6 +71,13 @@ export const FOOTING_UNSUPPORTED_RULE: RuleDef = {
   },
 };
 
+/** Structure against structure: members overlapping away from a joint (#1226). */
+export const MEMBER_CLASH_RULE: RuleDef = memberClashRule(STRUCT_PACK_ID);
+/** Each beam end's seat against its minimum bearing, and an end short of its column (#1226). */
+export const BEARING_LENGTH_RULE: RuleDef = bearingLengthRule(STRUCT_PACK_ID);
+/** A beam end bearing on nothing: a warning under its own id, since it may be a cantilever (#1226). */
+export const BEAM_END_UNSUPPORTED_RULE: RuleDef = beamEndUnsupportedRule(STRUCT_PACK_ID);
+
 /**
  * The Structural add-on, first-party since round 14: installed in every host
  * and on in every model (it was a Preview add-on a model switched on). Its
@@ -77,13 +95,18 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(SPACE_USE_RATE_POINT, [LIVE_LOAD_RATE_TARGET]),
   contribute(SPACE_USE_POINT, STRUCT_SPACE_USES),
   contribute(SPACE_USE_RATE_VALUE_POINT, STRUCT_RATE_VALUES),
-  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE]),
-  contribute(CALC_POINT, [SIMPLE_BEAM_CALC, PRESTRESSED_MEMBER_CALC]),
-  contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET]),
+  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE]),
+  contribute(CALC_POINT, [SIMPLE_BEAM_CALC, PRESTRESSED_MEMBER_CALC, SPREAD_FOOTING_CALC, WALL_FOOTING_CALC, RC_COLUMN_CALC]),
+  contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET, SPREAD_FOOTING_SHEET]),
+  contribute(BLOCK_DEPENDENCY_POINT, [FOOTING_BLOCK_DEPENDENCY]),
   contribute(LIBRARY_ROWS_POINT, [...STRUCT_LIBRARY_ROWS, ...STRUCTURAL_SCHEDULE_TEMPLATES]),
   contribute(CLASS_PLAN_GRAPHICS_POINT, STRUCTURAL_PLAN_GRAPHICS),
   contribute(CLASS_SOLIDS_POINT, STRUCTURAL_BODIES),
   contribute(LINKED_PLAN_DISPLAY_POINT, STRUCTURAL_LINKED_PLAN_DISPLAY),
   contribute(LINKED_REFERENCE_POINT, STRUCTURAL_LINKED_REFERENCE),
   contribute(MATERIAL_POINT, STRUCTURAL_MATERIALS),
+  contribute(MEASURE_RULE_POINT, STRUCTURAL_MEASURE_RULES),
+  // Structural and precast detail components (`structural.*`): default forms as symbols, options as parametric forms.
+  contribute(SYMBOL_POINT, STRUCTURAL_DETAIL_SYMBOLS),
+  contribute(COMPONENT_FORM_POINT, STRUCTURAL_COMPONENT_FORMS),
 ]);

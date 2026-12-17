@@ -7,6 +7,31 @@ import type { ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, readStep, type ReadEntity, type StepFile } from "../src";
 import { ofType, ref, refs } from "./a13a-ifc-support";
 
+/**
+ * Independent inventory for both directions of the inline accessory round trip.
+ * A count alone would miss a dropped cleanout replaced by an unrelated fitting.
+ */
+export const SHOWCASE_INLINE_ITEMS: readonly (readonly [string, string])[] = [
+  ["co-head", "dwv.cleanout_wye"],
+  ["co-ext", "dwv.cleanout_wye"],
+  ["co-stack-base", "dwv.cleanout_wye"],
+  ["co-stack-l2", "dwv.cleanout_wye"],
+  ["co-ks-bend", "dwv.cleanout_wye"],
+  ["drip-rtu1", "pipe.gas.drip_leg"],
+  ["drip-wh2", "pipe.gas.drip_leg"],
+  ["p001-dwv-co-trunk", "dwv.cleanout_wye"],
+  ["p001-dwv-co-branch", "dwv.cleanout_wye"],
+  ["p001-aav-co", "dwv.cleanout_wye"],
+  ["p104-stack-a-co", "dwv.cleanout_wye"],
+  ["p104-stack-b-co", "dwv.cleanout_wye"],
+  ["p104-stack-c-co", "dwv.cleanout_wye"],
+  ["p105-lav-stack-co", "dwv.cleanout_tee"],
+  ["p105-wc-stack-co", "dwv.cleanout_tee"],
+  ["p107-wc-1a-waste-co", "dwv.cleanout_wye"],
+  ["p107-wc-1b-waste-co", "dwv.cleanout_wye"],
+  ["p109-stack-co", "dwv.cleanout_tee"],
+];
+
 export type V3 = readonly [number, number, number];
 
 export interface Frame {

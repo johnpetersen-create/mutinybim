@@ -699,6 +699,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       product: productOf,
       converted: convertedRecord,
       record: planned,
+      connectorOf: (productSourceId, portId) => importedPartPortId(joinedTo, productSourceId, portId) ?? null,
       written: (g, command) => writtenValues(cls, g, command),
       provenance: (g) => ({ ifcGlobalId: g.sourceId, source: source.id }),
       note,

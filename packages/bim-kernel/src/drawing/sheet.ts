@@ -1,3 +1,4 @@
+import type { TitleBlockFitRecord } from "./title-block-fit";
 import type { SheetImage } from "../annotation/figures";
 import { lengthText, unitSystemOf } from "../display-units";
 import { elementValues, recordsOfKinds } from "../store";
@@ -257,6 +258,13 @@ export interface SheetScene {
   readonly itemBounds?: Readonly<Record<string, SheetItemBox>>;
   /** Paper-space model clip regions keyed by `Primitive.clipId` so SVG and PDF enforce viewport crop boundaries. */
   readonly clipRegions?: Readonly<Record<string, SheetClipRegion>>;
+  /**
+   * Title block values the drawer wrapped or shrank to fit their slot, or could
+   * not fit even at the legible minimum (`fits: false`; `title-block-fit.ts`).
+   * Absent: every value printed on one line at its own size. The SVG and PDF
+   * writers draw the scene's text as it is; Print Proof reads this.
+   */
+  readonly titleBlockFits?: readonly TitleBlockFitRecord[];
   /** True when 2D plan line crossing breaks have already been applied to this scene (prevents redundant work in PDF export). */
   readonly crossingsBroken?: boolean;
 }

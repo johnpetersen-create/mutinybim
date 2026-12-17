@@ -80,7 +80,7 @@ const distributionRules: readonly RuleDef[] = [
       let expected = 0;
       const unfed: string[] = [];
       try {
-        const evaluation = evaluateDiagram(ctx.model.elements, el);
+        const evaluation = evaluateDiagram(ctx.model.elements, el, unitSystemOf(ctx.model));
         if (!evaluation) return;
         const textOf = (i: (typeof evaluation.items)[number]) => i.text ?? (i.note?.paragraphs ?? []).map((p) => p.runs.map((r) => r.text).join("")).join("\n");
         drawn = evaluation.items.filter((i) => i.shape === "text" && /^UTILITY( \(|\n|$)/.test(textOf(i).trim())).length;
@@ -329,7 +329,7 @@ const loadEvidenceReview: RuleDef = {
       if (!link.incomplete) continue;
       if (link.feeds && engine.loads(ctx.model, link.feeds)?.links.some((child) => child.incomplete)) continue;
       const unknown = link.members.filter((m) => !m.demolished && m.from === "none");
-      const reason = link.role === "feeder" ? "verify the downstream load or assign an estimate" : "record the missing device VA or a verified zero";
+      const reason = link.feeds ? "verify the downstream load or assign an estimate" : "record the missing device VA or a verified zero";
       ctx.emit({
         rule: "electrical.load_evidence",
         severity: "warning",

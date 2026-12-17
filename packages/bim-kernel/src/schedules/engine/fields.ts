@@ -49,6 +49,10 @@ export interface PathReader {
   readonly many: boolean;
   /** Depends on model state no read set captures (v1 live electrical fields): every change re-reads it. */
   readonly coarse: boolean;
+  /** The registry field's own rule for adding values across rows (`FieldDef.aggregation`); absent: the kind's. */
+  readonly aggregation?: FieldDef["aggregation"];
+  /** The record an element's value belongs to (`FieldDef.sharedBy`): totals fold it once per key. Own fields only. */
+  sharedBy?(el: BimElement, elements: Elements): string | null;
   read(el: BimElement, elements: Elements, reads: string[]): CellValue;
   /** The final field read straight off an element already reached through the steps. */
   readAt(el: BimElement, elements: Elements, reads: string[]): CellValue;
@@ -124,6 +128,8 @@ function registryReader(registry: Registry, classId: string, path: string): Path
     type,
     steps: d.steps,
     ...(field.deps ? { deps: field.deps } : {}),
+    ...(field.aggregation ? { aggregation: field.aggregation } : {}),
+    ...(field.sharedBy && d.steps.length === 0 ? { sharedBy: (el: BimElement, elements: Elements) => field.sharedBy?.(el, { elements }) ?? null } : {}),
     many: d.many,
     coarse: false,
     read(el, elements, reads) {

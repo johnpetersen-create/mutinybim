@@ -10,7 +10,7 @@ import { MemoryScriptPreviewStore } from "../scripts/previews";
 import { renderScriptRequests } from "../scripts/render-images";
 import { localScriptFileExporter } from "./export-files";
 import type { LocalModelServer } from "./model-server";
-import { localCaller, localModelAccess, type LocalModelAccessOptions } from "./models";
+import { localCaller, localModelAccess, READ_ONLY_REFUSAL, type LocalModelAccessOptions } from "./models";
 import type { ResolveBimCaller } from "../caller";
 
 /**
@@ -114,6 +114,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
         ...(options.thermalWorker ?? {}),
       }),
     branches: options.branches ?? sessionBranchActions(activeBranches),
+    ...(options.readOnly ? { branchWriteRefusal: READ_ONLY_REFUSAL } : {}),
     ...(options.linkedSurfaces ? { linkedSurfaces: options.linkedSurfaces } : {}),
     dispose: () => ownedRunner?.dispose(),
     ...(allowPrivateNotes

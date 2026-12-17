@@ -1,10 +1,13 @@
+import { convert } from "@permitzip/bim-units";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { CLASS_POINT, firstPartyClasses, packClassSource } from "../registry/index";
 import type { ClassId, FieldDef, FieldReader, ParameterIfc, Registry, RegistryBuilder } from "../registry/types";
 import type { Kind, UnitCode } from "../registry/units";
-import type { BimElement } from "../types";
+import type { BimElement, ParamValue } from "../types";
+import { partCategoryClass } from "../elements/recognise";
+import { parameterUnitForKind, paramValue, type PartTypeDefinition } from "../parts";
 
 /**
  * Parameters a pack declares (KERNEL-FOUNDATION §3.2): one set of parameter
@@ -32,6 +35,15 @@ export interface PackParameter {
   readonly description?: string;
   /** Its IFC 4.3 home (a `Pset_*Common` property, or the pack's own set). */
   readonly ifc?: ParameterIfc;
+  /**
+   * A service load quantity (`"load.<name>"`, a service's first quantity) this parameter carries for a part
+   * whose connector declares no flow of its own: a run's flow and a part's
+   * schedule read it the way they read a connector's `flow`
+   * (`packConnectorLoad`). Leave it out for parameters that aren't a load.
+   */
+  readonly connectorLoad?: string;
+  /** Existing instance parameter carrying the same quantity in a compatible unit, if the type defines it. */
+  readonly connectorLoadParam?: string;
 }
 
 export interface PackParameterSet {
@@ -95,6 +107,35 @@ export function packParameterField(p: PackParameter): Omit<FieldDef, "source"> {
 }
 
 const merged = new WeakMap<PackSet, WeakMap<Registry, Registry>>();
+
+const loads = new WeakMap<PackSet, ReadonlyMap<string, readonly PackParameter[]>>();
+
+/** A connector with no declared flow can use a pack load or the type's equivalent instance parameter. */
+export function packConnectorLoad(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>, quantity: string | undefined, set: PackSet = activePackSet()): number | null {
+  if (quantity === undefined) return null;
+  let byQuantity = loads.get(set);
+  if (!byQuantity) {
+    const out = new Map<string, PackParameter[]>();
+    for (const s of set.packItems(PARAMETER_SET_POINT)) {
+      for (const p of s.parameters) {
+        if (p.connectorLoad === undefined || p.valueType !== "quantity") continue;
+        const fields = out.get(p.connectorLoad) ?? [];
+        fields.push(p);
+        out.set(p.connectorLoad, fields);
+      }
+    }
+    byQuantity = out;
+    loads.set(set, byQuantity);
+  }
+  for (const p of byQuantity.get(quantity) ?? []) {
+    if (!p.classes.includes(partCategoryClass(def.category))) continue;
+    const name = p.connectorLoadParam;
+    const unit = name && p.kind && parameterUnitForKind(def.instanceParams.find((param) => param.name === name), p.kind);
+    const v = name && unit ? paramValue(def, values, name) : values[p.key];
+    if (typeof v === "number" && Number.isFinite(v)) return unit && p.unit ? convert(v, unit, p.unit) : v;
+  }
+  return null;
+}
 
 /**
  * Adds a pack set's classes and parameters to `b` in one pass, the way

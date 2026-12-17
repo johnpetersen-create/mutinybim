@@ -54,7 +54,32 @@ export function levelsByHeight(model: Pick<ModelState, "elements" | "connections
 
 const FLOOR_TOL_MM = 1;
 
-const NON_STORY_LEVEL_RE = /(\b(ceiling|clg|soffit|plenum|parapet|roof|datum|ridge|eave|curb)\b|^\s*(t\.?o\.?|b\.?o\.?)\s)/i;
+/**
+ * Names that mark a reference datum rather than a floor people stand on:
+ * ceilings, roofs and parapets, and the underside, bottom or top of structure
+ * ("U.S. 4TH FLOOR BEAM", "B.O.JOIST", "T.O. STEEL", "TOS", "BOS", "Truss
+ * bearing", "Metal deck"). The underside/top-of abbreviations count anywhere
+ * in the name, dotted or slashed. A plain story name ("Level 4", "4th Floor",
+ * "Basement", "Mezzanine", "Pool Deck", "Tower B", "Bus Lobby") is not one.
+ * A level's `buildingStory` overrides the name either way.
+ */
+const NON_STORY_LEVEL_RE = new RegExp(
+  [
+    // Ceilings, roofs and reference datums.
+    String.raw`\b(ceiling|clg|soffit|plenum|parapet|roof|datum|ridge|eave|curb)\b`,
+    // Structure: a beam, joist or truss line, a bearing height, a structural deck.
+    String.raw`\b(beams?|joists?|truss(es)?|bearing)\b`,
+    String.raw`\b(metal|steel|concrete|composite|structural)\s+deck\b`,
+    // Underside / bottom / top of, dotted or slashed: U.S., U/S, B.O., B/O, T.O., T/O.
+    String.raw`(^|[^a-z0-9])(u\.\s?s|b\.\s?o|t\.\s?o)(\.|(?![a-z0-9]))`,
+    String.raw`(^|[^a-z0-9])(u|b|t)\/(s|o)(?![a-z0-9])`,
+    // Undotted at the start ("TO STEEL", "BO JOIST"), and the usual initialisms.
+    String.raw`^\s*(to|bo)\s`,
+    String.raw`\b(tos|bos|toc|tow|toj|boj|bod)\b`,
+    String.raw`\b(underside|bottom|top)\s+of\b`,
+  ].join("|"),
+  "i",
+);
 const ROOF_LEVEL_RE = /\broof\b/i;
 
 /**
@@ -65,6 +90,16 @@ const ROOF_LEVEL_RE = /\broof\b/i;
 export function isBuildingStoryLevel(level: Pick<Level, "name" | "buildingStory">): boolean {
   if (level.buildingStory !== undefined) return level.buildingStory;
   return !NON_STORY_LEVEL_RE.test(level.name);
+}
+
+/**
+ * The building stories among `levels`, in their order: what a count of floors
+ * or a floor range reads, so a datum ("U.S. 4TH FLOOR BEAM", "L1 Ceiling") is
+ * never a floor of its own. A model with no story at all keeps every level.
+ */
+export function buildingStories<L extends Pick<Level, "name" | "buildingStory">>(levels: readonly L[]): L[] {
+  const stories = levels.filter(isBuildingStoryLevel);
+  return stories.length > 0 ? stories : [...levels];
 }
 
 /**
@@ -97,7 +132,7 @@ export function isRoofDatumLevel(level: Pick<Level, "name" | "buildingStory">): 
  * runs away from the building story they serve.
  */
 export function floorForPiece(levels: readonly Level[], own: Level, absoluteMm: number): Level {
-  const stories = levels.filter((l) => l.id === own.id || isBuildingStoryLevel(l));
+  const stories = storyLevelsFrom(levels, own);
   if (absoluteMm < own.elevationMm - FLOOR_TOL_MM) return floorAt(stories, absoluteMm) ?? own;
   const next = stories.find((l) => l.elevationMm > own.elevationMm + FLOOR_TOL_MM);
   if (next && absoluteMm >= next.elevationMm - FLOOR_TOL_MM) return floorAt(stories, absoluteMm) ?? own;
@@ -116,9 +151,24 @@ export function floorAt(levels: readonly Level[], absoluteMm: number): Level | n
   return best;
 }
 
-/** Floors a vertical stretch from `loMm` to `hiMm` (absolute) passes into, above the lowest: where a riser is split. */
-export function floorsBetween(levels: readonly Level[], loMm: number, hiMm: number): Level[] {
-  return levels.filter((l) => l.elevationMm > loMm + FLOOR_TOL_MM && l.elevationMm < hiMm - FLOOR_TOL_MM);
+/**
+ * The levels a run drawn on `own` is filed under and cut at: the building
+ * stories, plus `own` itself (a run drawn on a datum stays on it until it
+ * reaches a story). `floorForPiece` and `floorsBetween` both read this set, so
+ * every piece a riser is cut into lies within one floor it is filed under.
+ */
+export function storyLevelsFrom(levels: readonly Level[], own: Pick<Level, "id">): Level[] {
+  return levels.filter((l) => l.id === own.id || isBuildingStoryLevel(l));
+}
+
+/**
+ * Floors a vertical stretch from `loMm` to `hiMm` (absolute) passes into, above
+ * the lowest: where a riser is split. Building stories only (and the run's own
+ * level): a ceiling, beam, joist or roof-bearing datum the riser passes is not
+ * a floor, so it never cuts the riser into pieces a branch must keep clear of.
+ */
+export function floorsBetween(levels: readonly Level[], own: Pick<Level, "id">, loMm: number, hiMm: number): Level[] {
+  return storyLevelsFrom(levels, own).filter((l) => l.elevationMm > loMm + FLOOR_TOL_MM && l.elevationMm < hiMm - FLOOR_TOL_MM);
 }
 
 /** The partition of a run piece that runs through `floor` (its zone and discipline kept). */

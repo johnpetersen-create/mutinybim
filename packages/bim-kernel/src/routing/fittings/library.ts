@@ -99,6 +99,8 @@ export interface FittingFamily {
   readonly angles?: "45_90" | "any" | `${number}`;
   /** Elbows made to any angle: the sharpest turn one makes (degrees). Absent: the routing limit for the domain. */
   readonly maxTurnDeg?: number;
+  /** Elbows: made with unequal ends (a reducing elbow), so one can turn and change size at once. Absent: both ends one size. */
+  readonly reducing?: boolean;
   readonly params: readonly FittingParamSpec[];
   readonly geometry: FittingGeometryKind;
   readonly loss: FittingLossKind;

@@ -181,7 +181,7 @@ describe("e12: old models open identically after Electrical leaves the kernel", 
     for (const id of ["v-one-line", "v-one-line-h"]) {
       const v = b.head.elements[id];
       if (v?.kind !== "view") throw new Error(`no view ${id}`);
-      expectGolden(`one_line.reference.${id}.evaluated`, canonicalJson(evaluateDiagram(b.head.elements, v)), WINDINGS);
+      expectGolden(`one_line.reference.${id}.evaluated`, canonicalJson(evaluateDiagram(b.head.elements, v, "imperial")), WINDINGS);
       expectGolden(`one_line.reference.${id}.scene`, scene(b.head, id), WINDINGS);
     }
   });

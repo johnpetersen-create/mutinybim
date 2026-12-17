@@ -235,3 +235,76 @@ test("shutdown waits for a disconnected HTTP handler and releases the bundle onc
   await current.close();
   expect(events).toEqual(["read", "bundle"]);
 });
+
+test("hosted library keeps personal writes, shared entries and counters isolated", async () => {
+  const settings = config(root);
+  let library!: WebStorage["library"];
+  const { base, cookie, post } = await start(settings, (context) => {
+    const backend = createLocalWebStorage(context);
+    library = backend.library;
+    return backend;
+  });
+  const signup = await post("/signup", { name: "Second", email: "second@example.test", password: "correct-horse" });
+  const second = signup.headers.get("set-cookie")?.split(";")[0];
+  if (!second) throw new Error("No second session");
+  const owner = (await app!.db.userByEmail("storage@example.test"))!.id;
+  const request = (session: string, route: string, data?: object) => fetch(base + "/api/library/" + route, {
+    headers: { cookie: session, origin: settings.origin, "content-type": "application/json" },
+    ...(data ? { method: "POST", body: JSON.stringify(data) } : {}),
+  });
+
+  // Include legacy records created before the host had a publishing policy.
+  await library.saveVisualAsset({ id: "legacy", scope: "firm", name: "Legacy", uri: "/legacy.glb" });
+  await library.saveMaterial({ id: "shared", scope: "community", name: "Shared", color: "#123456", ownerUserId: owner });
+  for (const kind of ["assets", "materials"] as const) {
+    const key = kind === "assets" ? "asset" : "material";
+    const input = kind === "assets" ? { name: "Light", uri: "/light.glb" } : { name: "Wood", color: "#123456" };
+    expect((await request("", kind, input)).status).toBe(401);
+    const created = await request(cookie, kind, input);
+    expect(created.status).toBe(201);
+    const item = (await created.json())[key];
+    expect(item).toMatchObject({ ownerUserId: owner, scope: "personal", teamId: null });
+    const update = { ...input, id: item.id, name: "Revision" };
+    expect((await request(second, kind, update)).status).toBe(404);
+    expect((await request(second, kind, { ...update, ownerUserId: owner })).status).toBe(403);
+    expect((await request(second, kind, { ...input, id: "new-client-id" })).status).toBe(404);
+    expect((await request(second, kind, { ...input, teamId: "unverified" })).status).toBe(403);
+    for (const scope of ["firm", "community"]) {
+      expect((await request(cookie, kind, { ...input, scope })).status).toBe(403);
+      expect((await request(cookie, kind, { ...update, scope, teamId: "unverified" })).status).toBe(403);
+    }
+    expect((await request(second, kind + "/" + item.id + "/download", {})).status).toBe(404);
+    expect(await (await request(second, kind + "?scope=personal,firm")).json()).toEqual({ [kind]: [] });
+    expect(await (await request(cookie, kind + "?scope=personal")).json()).toEqual({ [kind]: [item] });
+    expect((await request(cookie, kind, update)).status).toBe(200);
+    expect((await request(cookie, kind + "/" + item.id + "/download", {})).status).toBe(200);
+    expect((await request(second, kind, { ...input, id: kind === "assets" ? "legacy" : "shared" })).status).toBe(404);
+  }
+  expect((await request(cookie, "materials", { id: "shared", name: "Moved", color: "#000000" })).status).toBe(404);
+  expect((await request(second, "assets/legacy/download", {})).status).toBe(404);
+  await app!.close();
+  app = undefined;
+  const snapshot = JSON.parse(await readFile(path.join(root, "library-index.json"), "utf8"));
+  for (const rows of [snapshot.materials, snapshot.visualAssets]) {
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ downloadCount: 0 });
+    expect(rows[1]).toMatchObject({ ownerUserId: owner, name: "Revision", downloadCount: 1 });
+  }
+  expect(snapshot.materials[0]).toMatchObject({ name: "Shared", scope: "community" });
+  expect(snapshot.visualAssets[0]).toMatchObject({ name: "Legacy", scope: "firm" });
+});
+
+test("hosted uploads charge the session account and throttle repeated attempts", async () => {
+  const settings = config(root);
+  const { base, cookie } = await start(settings);
+  const upload = () => fetch(base + "/api/library/blobs", {
+    method: "POST", headers: { origin: settings.origin, cookie, "content-type": "model/gltf-binary" },
+    body: Buffer.from("glTF-test"),
+  });
+  const saved = await upload();
+  expect(saved.status).toBe(201);
+  const owner = (await app!.db.userByEmail("storage@example.test"))!.id;
+  expect(await saved.json()).toMatchObject({ blob: { uploadedBy: owner } });
+  for (let i = 1; i < 12; i++) expect((await upload()).status).toBe(200);
+  expect((await upload()).status).toBe(429);
+});

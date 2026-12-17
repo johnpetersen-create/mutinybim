@@ -24,8 +24,10 @@ describe("Showcase system schematics on M-202", () => {
     expect(isSchematicCategory("plumbing_fixture")).toBe(false);
     expect(isSchematicCategory("mechanical_equipment")).toBe(true);
 
-    // As the M-202 view reads it: the M-203 riser demo (no fan of its own) is hidden there.
-    const hvac = hvacSystemSchematicGraph(model.elements, { hidden: [RISER_TAKEOFF_SYSTEM] });
+    const view = model.elements["view-diag-hvac-system"];
+    if (view?.kind !== "view" || view.props?.diagram?.kind !== "hvac_system_schematic") throw new Error("Expected the M-202 HVAC schematic");
+    expect(view.props.diagram.hints?.hidden).toContain(RISER_TAKEOFF_SYSTEM);
+    const hvac = hvacSystemSchematicGraph(model.elements, view.props.diagram.hints);
     const hydro = hydronicSchematicGraph(model.elements, {});
     for (const graph of [hvac, hydro]) {
       const names = diagramNodes(graph).map((n) => n.name);

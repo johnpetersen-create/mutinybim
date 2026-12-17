@@ -12,9 +12,15 @@
  * same call with `toHeight` extends the top so the terminal stands 12 in.
  * above the roof.
  *
- * When no elbow fits (a smaller header, say), the tee stays and the riser
- * is capped just below it; `closeWith: "cap"` asks for that outright and
- * `closeWith: "elbow"` refuses with the reason instead.
+ * A second riser's header is a size smaller (2 in. on the 3 in. riser, a
+ * reducing tee). The same call turns that tee into a 3 in. elbow and puts a
+ * 3x2 reducer on the header just past it, still one undo step, so no capped
+ * pocket is left under the header (a vent or drain system does this by
+ * default; elsewhere ask for it with `closeWith: "elbow"`). Where the
+ * system's library has a reducing elbow, that one fitting is used instead.
+ * `closeWith: "cap"` keeps the tee and caps the riser just below it; an
+ * elbow that can't be made (a turn no elbow makes, a branch larger than the
+ * run) refuses with the reason.
  *
  * The script draws its own synthetic riser first (outside the building in
  * the Showcase demo), so it runs on any model. To trim a riser already in
@@ -54,7 +60,15 @@ export default defineScript({
     // Raise the terminal to 12 in. above the 16 ft reference roof (the top is the riser's open end).
     routes.trimExtend(ctx, { mode: "axis", primaryId: piece, end: "top", toHeight: v.terminal, id: "demo-vtr-raise" });
 
-    ctx.note({ publicNote: "Trim a capped vent dead leg back to its header tee and raise the VTR above the roof." });
-    ctx.label("Trim the VTR's dead leg back to its header tee (now an elbow) and raise the terminal 12 in. above the roof");
+    // A second riser 20 ft east whose header is 2 in.: the same trim gives a 3 in. elbow and a 3x2 reducer on the header.
+    const riser2 = routes.along(ctx, { ...base, id: "demo-vtr2-riser", height: units.ft(16), points: [{ ...at(20, 0), height: units.ft(16) }, { ...at(20, 0), height: units.ft(6) }], capEnd: true });
+    routes.branch(ctx, { ...base, id: "demo-vtr2-header", size: routes.pipe(units.in(2), "pvc"), trunk: riser2.segment(1), height: units.ft(10), points: [at(20, 0), at(32, 0)] });
+    const piece2 = riser2.segment(1);
+    const tee2 = (Reflect.get(ctx.model.get(piece2), "branches") as readonly string[])[0];
+    if (!tee2) throw new Error("The second header tee is missing.");
+    routes.trimExtend(ctx, { mode: "axis", primaryId: piece2, toFitting: tee2, id: "demo-vtr2-trim" });
+
+    ctx.note({ publicNote: "Trim capped vent dead legs back to their header tees (a reducer goes on a smaller header) and raise the VTR above the roof." });
+    ctx.label("Trim the VTRs' dead legs back to their header tees (now elbows; a 3x2 reducer on the 2 in. header) and raise the terminal 12 in. above the roof");
   },
 });

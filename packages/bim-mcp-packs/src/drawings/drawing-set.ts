@@ -7,6 +7,7 @@ import {
   isQuestionCommand,
   layoutSheet,
   scaleLabel,
+  unitSystemOf,
   type ModelState,
   type SheetRevision,
 } from "@permitzip/bim-kernel";
@@ -99,7 +100,7 @@ function layoutOptions(model: ModelState, args: LayoutArgs) {
 function layoutReport(model: ModelState, layout: ReturnType<typeof layoutSheet>) {
   return {
     drawing_area_in: { left: layout.area.min.x / IN, top: layout.area.min.y / IN, right: layout.area.max.x / IN, bottom: layout.area.max.y / IN },
-    moves: layout.moves.map((m) => ({ view: m.viewName, center_in: { x: Math.round((m.center.x / IN) * 100) / 100, y: Math.round((m.center.y / IN) * 100) / 100 }, ...(m.scale !== undefined ? { new_scale: scaleLabel(m.scale) } : {}) })),
+    moves: layout.moves.map((m) => ({ view: m.viewName, center_in: { x: Math.round((m.center.x / IN) * 100) / 100, y: Math.round((m.center.y / IN) * 100) / 100 }, ...(m.scale !== undefined ? { new_scale: scaleLabel(m.scale, unitSystemOf(model)) } : {}) })),
     could_not_place: layout.unplaced.map((u) => ({ view: u.viewName, reason: u.reason })),
     revision: model.revision,
   };

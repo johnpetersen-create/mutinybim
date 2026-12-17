@@ -4,6 +4,8 @@
  * Showcase P-106: a VTR riser whose header tee vents a drain, drawn with a
  * capped dead leg below the tee and trimmed back to it along its own axis:
  * the tee becomes an elbow and the venting check (IPC 905.2) finds nothing.
+ * The second riser's header is a size smaller: its tee becomes a 3 in. elbow
+ * with a 3x2 reducer on the header, still one edit, and still nothing found.
  */
 import { levelElevationOf, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { analyzeVentLayout } from "@permitzip/bim-pack-plumbing";
@@ -11,6 +13,7 @@ import { createShowcaseDemoModel } from "../src/seed";
 import {
   VENT_DEAD_LEG_ELEVATION,
   VENT_DEAD_LEG_PLAN,
+  VENT_DEAD_LEG_REDUCED,
   VENT_DEAD_LEG_SHEET,
   VENT_DEAD_LEG_SYSTEM,
   VENT_DEAD_LEG_TEE_MM,
@@ -45,6 +48,27 @@ describe("Showcase P-106: a vent dead leg trimmed back to its tee", () => {
     expect(elbow.angleDeg).toBe(90);
     expect(elbow.ports.map((p) => p.link?.elementId)).toEqual([r.id, `${VENT_DEAD_LEG_TRIMMED}-header-s3`]);
     const caps = Object.values(m.elements).filter((el) => el.kind === "run_fitting" && el.fittingType === "cap" && el.id.startsWith(VENT_DEAD_LEG_TRIMMED));
+    expect(caps).toEqual([]);
+  });
+
+  it("the riser under a 2 in. header ends on a 3 in. elbow with a 3x2 reducer on the header just past it, with no cap left", () => {
+    const r = riser(VENT_DEAD_LEG_REDUCED);
+    const IN = 25.4;
+    expect(r.end.z).toBeCloseTo(VENT_DEAD_LEG_TEE_MM, 3);
+    expect(r.branches).toEqual([]);
+    const elbow = fit(r.links.end!.elementId);
+    expect(elbow.fittingType).toBe("elbow");
+    expect(elbow.angleDeg).toBe(90);
+    expect(elbow.ports.map((p) => p.size.shape === "pipe" && p.size.nominalMm)).toEqual([3 * IN, 3 * IN]);
+    const stub = seg(elbow.ports.find((p) => p.link?.elementId !== r.id)!.link!.elementId);
+    expect(stub.size.shape === "pipe" && stub.size.nominalMm).toBe(3 * IN);
+    const reducerId = (stub.links.start?.elementId === elbow.id ? stub.links.end : stub.links.start)!.elementId;
+    const reducer = fit(reducerId);
+    expect(reducer.fittingType).toBe("transition");
+    const header = seg(`${VENT_DEAD_LEG_REDUCED}-header-s3`);
+    expect(header.size.shape === "pipe" && header.size.nominalMm).toBe(2 * IN);
+    expect(reducer.ports.map((p) => p.link?.elementId).sort()).toEqual([header.id, stub.id].sort());
+    const caps = Object.values(m.elements).filter((el) => el.kind === "run_fitting" && el.fittingType === "cap" && el.id.startsWith(VENT_DEAD_LEG_REDUCED));
     expect(caps).toEqual([]);
   });
 

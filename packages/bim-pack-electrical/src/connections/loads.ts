@@ -2,7 +2,7 @@ import { organizationOf, paramValue, phaseDemolishedOf, resolveConnectors, type 
 import { electricalLinkDesign } from "../catalog/feeder-types";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 import { loadClassContinuousByDefault, parseLoadClass, type LoadClassId } from "../catalog/load-classes";
-import { electricalConnectorOf } from "./systems";
+import { distributionOf, electricalConnectorOf, ratedVoltageOn } from "./systems";
 import type { ElectricalRules } from "./rules";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -85,6 +85,20 @@ function continuousOf(type: PartTypeElement, part: PartInstance): boolean | null
 }
 
 /**
+ * A dual-rated device's (208/230 V) nameplate voltage on the source that
+ * serves it: amps times this voltage is its VA, so its line current on the
+ * circuit is its nameplate amps. Null for a single rating or no source.
+ */
+function servedVolts(elements: Elements, link: ServiceLink | Pick<ServiceLink, "electrical" | "design">, part: PartInstance, connector: string): number | null {
+  if (!("source" in link)) return null;
+  const demand = electricalConnectorOf(elements, part, connector);
+  if (!demand?.ratings) return null;
+  const source = elements[link.source.elementId];
+  const info = source?.kind === "part" ? distributionOf(elements, source) : null;
+  return info ? ratedVoltageOn(demand, info.system) : null;
+}
+
+/**
  * The connected load of one member connector. VA: the device's connection
  * type, else the connector's design load, else a `load_va` / `va` parameter,
  * else `load_w` / `watts` / `input_w` over the power factor, else a motor's
@@ -117,7 +131,7 @@ export function electricalLoadOf(elements: Elements, link: ServiceLink | Pick<Se
   const cls = { loadClass, classFrom, continuous, ...(ct ? { connectionType: ct.designator } : {}) };
   // Equipment circuited by its nameplate (no drawn connector) reads its voltage and poles the way circuiting does.
   const equipment = !connector && connectors.length === 0 ? electricalConnectorOf(elements, part, member.connector) : null;
-  const volts = ef?.voltage ?? connector?.voltage ?? equipment?.voltage ?? num(type, part, "voltage");
+  const volts = ef?.voltage ?? servedVolts(elements, link, part, member.connector) ?? connector?.voltage ?? equipment?.voltage ?? num(type, part, "voltage");
   const poles = ct?.poles ?? connector?.poles ?? equipment?.poles ?? 1;
   const motor = (hp: number | null | undefined): MemberLoad | null => {
     if (!motorLoad || !hp || hp <= 0 || volts === null) return null;

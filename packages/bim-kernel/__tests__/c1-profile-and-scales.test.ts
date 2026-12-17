@@ -180,6 +180,10 @@ describe("engineering and dual scale formatting", () => {
     expect(scaleLabel(600)).toBe('1" = 50\'');
     // Arbitrary ratios fall back cleanly
     expect(scaleLabel(100)).toBe("1:100");
+    // A metric project keeps the exact plotted ratio even when a viewport's
+    // denominator also names a US architectural or engineering scale.
+    expect(scaleLabel(96, "metric")).toBe("1:96");
+    expect(scaleLabel(240, "metric")).toBe("1:240");
   });
 
   it("formats engineeringScaleLabel and dualScaleLabel for imperial and metric", () => {

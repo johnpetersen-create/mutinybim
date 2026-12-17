@@ -157,7 +157,10 @@ describe("the catalogue", () => {
       "plumbing.water_meter",
       // Round 14: Structural is first-party.
       "struct.prestressed_member",
+      "struct.rc_column",
       "struct.simple_beam",
+      "struct.spread_footing",
+      "struct.wall_footing",
     ]);
     for (const c of list) {
       // The version is fingerprinted into every runKey. Simple beam shipped (as a Preview add-on) as "1";

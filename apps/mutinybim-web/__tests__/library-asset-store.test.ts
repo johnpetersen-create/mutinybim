@@ -484,7 +484,6 @@ describe("createLibraryAssetStore", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          id: "asset-http-pendant",
           scope: "personal",
           name: "Glass Pendant Light",
           domain: "electrical",
@@ -498,11 +497,11 @@ describe("createLibraryAssetStore", () => {
       expect(asset.ownerUserId).toBe("user-http");
       expect(asset.uri).toBe(uploaded.url);
 
-      const dlAssetRes = await fetch(`${base}/api/library/assets/asset-http-pendant/download`, {
+      const dlAssetRes = await fetch(`${base}/api/library/assets/${asset.id}/download`, {
         method: "POST",
       });
       expect(dlAssetRes.status).toBe(200);
-      expect(await dlAssetRes.json()).toEqual({ id: "asset-http-pendant", downloadCount: 1 });
+      expect(await dlAssetRes.json()).toEqual({ id: asset.id, downloadCount: 1 });
 
       const listAssetsRes = await fetch(`${base}/api/library/assets?domain=electrical`);
       expect(listAssetsRes.status).toBe(200);
@@ -515,7 +514,6 @@ describe("createLibraryAssetStore", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          id: "mat-http-concrete",
           scope: "firm",
           name: "Board-Formed Concrete",
           category: "concrete",
@@ -530,11 +528,11 @@ describe("createLibraryAssetStore", () => {
       const { material } = (await saveMatRes.json()) as { material: StoredLibraryMaterial };
       expect(material.teamId).toBe("team-http");
 
-      const dlMatRes = await fetch(`${base}/api/library/materials/mat-http-concrete/download`, {
+      const dlMatRes = await fetch(`${base}/api/library/materials/${material.id}/download`, {
         method: "POST",
       });
       expect(dlMatRes.status).toBe(200);
-      expect(await dlMatRes.json()).toEqual({ id: "mat-http-concrete", downloadCount: 1 });
+      expect(await dlMatRes.json()).toEqual({ id: material.id, downloadCount: 1 });
 
       const listMatRes = await fetch(`${base}/api/library/materials?pattern=concrete`);
       expect(listMatRes.status).toBe(200);
@@ -545,4 +543,85 @@ describe("createLibraryAssetStore", () => {
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     }
   });
+});
+
+test("HTTP authorization is mandatory, and a firm grant is checked on every request", async () => {
+  const library = createLibraryAssetStore({ store: memoryObjectStore(), repo: createInMemoryLibraryAssetRepository() });
+  let team: string | null = "firm-a";
+  let configured = false;
+  const server = createServer(async (req, res) => {
+    const context = { actorUserId: "member", actorTeamId: team };
+    const opts = configured ? { ...context, authorizeWrite: async () => ({ ok: true as const }) } : context;
+    // Simulate a JavaScript host or a stale caller omitting the required policy.
+    await library.handleNodeRequest(req, res, opts as Parameters<typeof library.handleNodeRequest>[2]);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/library/`;
+  const post = (route: string, body: object) => fetch(base + route, { method: "POST", body: JSON.stringify(body) });
+  const row = { name: "Stone", color: "#123456", scope: "firm" };
+  try {
+    for (const route of ["assets", "materials", "blobs", "assets/a/download", "materials/m/download"]) {
+      expect((await post(route, {})).status).toBe(403);
+    }
+    configured = true;
+    expect((await post("materials", { ...row, teamId: "firm-b" })).status).toBe(403);
+    const created = await post("materials", row);
+    expect(created.status).toBe(201);
+    const { material } = await created.json() as { material: StoredLibraryMaterial };
+    expect(material.teamId).toBe("firm-a");
+    expect(await (await fetch(base + "materials")).json()).toEqual({ materials: [material] });
+    team = "firm-b";
+    expect((await post("materials", { ...row, id: material.id })).status).toBe(404);
+    team = null;
+    expect((await post("materials", { ...row, teamId: "firm-a" })).status).toBe(403);
+    expect((await post("materials", { ...row, id: material.id })).status).toBe(403);
+    expect((await post("materials/" + material.id + "/download", {})).status).toBe(404);
+    expect(await (await fetch(base + "materials?teamId=firm-a")).json()).toEqual({ materials: [] });
+    expect(await library.listMaterials()).toEqual([material]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("a stale save cannot replace a newer entry or claim an occupied ID", async () => {
+  const repo = createInMemoryLibraryAssetRepository();
+  const library = createLibraryAssetStore({ store: memoryObjectStore(), repo });
+  const first = await library.saveMaterial({ name: "Stone", ownerUserId: "owner", color: "#123456" });
+  await expect(repo.saveMaterial({ ...first, ownerUserId: "other" }, null)).rejects.toMatchObject({ statusCode: 409 });
+  await expect(library.saveMaterial({ ...first, ownerUserId: "other" })).rejects.toMatchObject({ statusCode: 403 });
+  await expect(library.saveMaterial({ ...first, scope: "community" })).rejects.toMatchObject({ statusCode: 403 });
+  await library.recordMaterialDownload(first.id);
+  await expect(repo.saveMaterial(first, first)).rejects.toMatchObject({ statusCode: 409 });
+  expect(await repo.getMaterial(first.id)).toMatchObject({ ownerUserId: "owner", downloadCount: 1 });
+});
+
+test("blob admission enforces account and global quotas before storage, including concurrent saves and restart", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "library-limits-"));
+  const store = memoryObjectStore();
+  const open = () => createLibraryAssetStore({
+    store, repo: createJsonFileLibraryAssetRepository(path.join(dir, "index.json")),
+    blobLimits: { account: 65536, total: 131072 },
+  });
+  const input = (uploadedBy: string, data: string) => ({
+    uploadedBy, bytes: makeGlbBytes(data), contentType: "model/gltf-binary",
+  });
+  try {
+    const first = open();
+    const small = input("owner", "one");
+    const next = input("owner", "two");
+    const outcomes = await Promise.allSettled([first.uploadBlob(small), first.uploadBlob(next)]);
+    expect(outcomes[0]?.status).toBe("fulfilled");
+    expect(outcomes[1]).toMatchObject({ status: "rejected", reason: { statusCode: 413 } });
+    expect(store.size).toBe(1);
+    const second = open();
+    await expect(second.uploadBlob(next)).rejects.toMatchObject({ statusCode: 413 });
+    expect((await second.uploadBlob(small)).deduplicated).toBe(true);
+    await second.uploadBlob(input("other", "two"));
+    await expect(second.uploadBlob(input("third", "three"))).rejects.toMatchObject({ statusCode: 507 });
+    const full = createLibraryAssetStore({ store, repo: createInMemoryLibraryAssetRepository(), hasSpace: async () => false });
+    await expect(full.uploadBlob(input("owner", "three"))).rejects.toMatchObject({ statusCode: 507 });
+    expect(store.size).toBe(2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

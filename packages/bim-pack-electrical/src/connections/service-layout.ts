@@ -179,8 +179,8 @@ interface Piece {
 const BASE: Record<Kind, { three: string; one: string }> = {
   meter: { three: "builtin:ct-cabinet-meter-800-480@1", one: "builtin:ct-cabinet-meter-800-480@1" },
   disconnect: { three: "builtin:disconnect-fused-100-480@1", one: "builtin:disconnect-fused-100-480@1" },
-  switchboard: { three: "builtin:switchboard-800-480@1", one: "builtin:panelboard-125-208-1ph@1" },
-  panelboard: { three: "builtin:panelboard-225-mcb@1", one: "builtin:panelboard-125-208-1ph@1" },
+  switchboard: { three: "builtin:switchboard-800-480@2", one: "builtin:panelboard-125-208-1ph@2" },
+  panelboard: { three: "builtin:panelboard-225-mcb@2", one: "builtin:panelboard-125-208-1ph@2" },
   transformer: { three: "builtin:transformer-75kva@1", one: "builtin:transformer-75kva@1" },
 };
 

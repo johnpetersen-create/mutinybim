@@ -14,11 +14,11 @@ Turn it on: `/mcp` (the default list).
 
 Read once before writing a script. No args: index. stage: recipes. namespace(+search)/search/topic/example/command: lookup. library: saved scripts. script_id: inspect.
 
-Input: `example`?, `namespace`?, `search`?, `stage`?, `target_add_ons`?, `topic`?, `command`?, `library`?, `key`?, `version`?, `script_id`?, `lines`?, `grep`?, `context`?
+Input: `example`?, `namespace`?, `offset`?, `search`?, `stage`?, `target_add_ons`?, `topic`?, `command`?, `library`?, `key`?, `version`?, `script_id`?, `lines`?, `grep`?, `context`?
 
 ### bim_check_output
 
-Lint and syntax of a script with line numbers, kit calls and commands that don't exist, and what its reads send (with model_id); or the kernel's checks on an output. Runs and saves nothing. The answer's script_id names the script in later calls.
+Check syntax, kit calls, commands and reads (with model_id) or validate output against the kernel. No run or save. Reuse script_id as script.id.
 
 Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`?, `selection`?, `output`?
 
@@ -256,7 +256,7 @@ Input: `project_id`, `model_id`, `base_revision`?, `view`, `kind`, `points`, `di
 
 ### bim_auto_dimension
 
-Deterministic dimensions for elements in a plan or section: mode each puts one aligned dimension along every run, wall or grid given (its start to end, offset beside it); mode chain puts one continuous string across them (horizontal or vertical) through each one's centreline, ordered along the string. All of it is one edit and every dimension follows its element.
+Each measures every run, wall or grid from start to end. Chain measures across up to 50 elements through their centrelines, except plan grid chains sit 1/4 inch inside the top or left bubbles. Other offsets default to 3/8 inch. Dimensions follow their elements.
 
 Input: `project_id`, `model_id`, `base_revision`?, `view`, `element_ids`, `mode`, `direction`?, `offset_in`?
 

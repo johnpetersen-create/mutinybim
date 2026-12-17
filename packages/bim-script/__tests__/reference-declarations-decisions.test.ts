@@ -72,6 +72,9 @@ export default defineScript({
     const q = ctx.decisions.query({ elementIds: ["rpz-1"] });
     const keys: string[] = q.map((x) => x.key + " " + x.status + " " + x.subjectId);
     ctx.report("decisions", keys);
+    const code = q.find((x) => x.key === "code_of_record.electrical");
+    const value: number | string | boolean | undefined = code?.value;
+    ctx.report("code of record", { value, unit: code?.unit, edition: code?.edition });
   },
 });
 `;
@@ -85,7 +88,7 @@ export default defineScript({
   run(ctx) {
     const d = ctx.decisions.dependsOn("fco-1").detailImpacts[0];
     ctx.report("reasons", d ? d.reasons : null);
-    ctx.report("decision values", ctx.decisions.query({ elementIds: ["rpz-1"] }).map((x) => x.value));
+    ctx.report("decision reasoning", ctx.decisions.query({ elementIds: ["rpz-1"] }).map((x) => x.reasoning));
   },
 });
 `;
@@ -107,7 +110,7 @@ describe("kitDeclarations() decision helper types match the runtime (#278)", () 
     const errors = typeCheck(files).get("/ex/reads-undefined.ts") ?? [];
     expect(errors).toEqual([
       expect.stringContaining("Property 'reasons' does not exist on type 'ScriptDetailImpact'"),
-      expect.stringContaining("Property 'value' does not exist on type 'DecisionImpactSummary'"),
+      expect.stringContaining("Property 'reasoning' does not exist on type 'DecisionImpactSummary'"),
     ]);
   }, 120_000);
 

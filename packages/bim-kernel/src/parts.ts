@@ -1,4 +1,4 @@
-import { parameterUnit, fromSI, isLegacyParamUnit, isUnitCode, kindsOfUnit, LEGACY_PARAM_UNIT_SUFFIXES, LEGACY_PARAM_UNITS, PARAM_UNIT_BINDINGS, toSI, UNITS, type Kind, type UnitBinding, type UnitCode } from "@permitzip/bim-units";
+import { parameterUnit, fromSI, isLegacyParamUnit, isUnitCode, kindsOfUnit, unitAllowed, LEGACY_PARAM_UNIT_SUFFIXES, LEGACY_PARAM_UNITS, PARAM_UNIT_BINDINGS, toSI, UNITS, type Kind, type UnitBinding, type UnitCode } from "@permitzip/bim-units";
 import { z } from "zod";
 import type { ClassId, ParameterDef } from "./registry/types";
 import type { Discipline, ParamValue, PartInstance, PartTypeElement, Vec2 } from "./types";
@@ -165,6 +165,13 @@ export function paramUnitBinding(unit: string | undefined): UnitBinding | null {
     return kind === undefined ? null : { kind, unit };
   }
   return null;
+}
+
+/** The stored unit of a numeric input when it can express the requested quantity. */
+export function parameterUnitForKind(param: ParamDef | undefined, kind: Kind): UnitCode | undefined {
+  if (param?.kind !== "number") return undefined;
+  const unit = paramUnitBinding(parameterUnit(param))?.unit;
+  return unit && unitAllowed(kind, unit) ? unit : undefined;
 }
 
 /**
@@ -918,7 +925,7 @@ const modelParamNames = new WeakMap<PartTypeDefinition, readonly string[]>();
 const shapeParamNames = new WeakMap<PartTypeDefinition, ReadonlySet<string>>();
 
 /** Every parameter `dims` read, directly or transitively through parameter formulas. */
-function paramsOfDims(def: PartTypeDefinition, dims: readonly Dim[]): Set<string> {
+export function paramsOfDims(def: PartTypeDefinition, dims: readonly Dim[]): ReadonlySet<string> {
   const out = new Set<string>();
   const queue: string[] = [];
   const add = (name: string): void => {

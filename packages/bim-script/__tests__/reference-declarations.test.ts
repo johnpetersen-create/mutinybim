@@ -127,6 +127,18 @@ describe("kit reference declarations and examples", () => {
       // @ts-expect-error A bare string cannot be saved as a script choice.
       const invalid: ParameterDecl = { type: "choice", label: "Step", choices: ["clear"] };
     `);
+    files.set("/ex/calc-issue.ts", `
+      import type { ScriptContext } from "@permitzip/bim-script";
+      declare const ctx: ScriptContext;
+      const result = ctx.calc({ calc: "other.example", inputs: {} });
+      if (result.ok) for (const issue of result.run.issues) {
+        const severity: "error" | "warning" | "info" = issue.severity;
+        const messages: string[] = [issue.message, ...issue.cite.map(c => c.text)];
+        const ids: readonly string[] = issue.elementIds ?? [];
+        // @ts-expect-error The result is read-only.
+        issue.message = "changed";
+      }
+    `);
     files.set("/ex/parameter-contract.ts", `
       import type { ParameterDecl, Measure } from "@permitzip/bim-script";
       const part: ParameterDecl = { type: "part_type", label: "Type", category: "fixture" };

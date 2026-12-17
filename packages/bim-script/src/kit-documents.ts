@@ -92,6 +92,8 @@ import {
   sha256HexOf,
   sheetLayoutCommand,
   sheetViewports,
+  sheetDrawingArea,
+  OVERHANG_TOLERANCE_MM,
   sheetsShowingElements,
   boundSnapshots,
   tagFieldNames,
@@ -99,7 +101,6 @@ import {
   tagStylePresets,
   takeoffScheduleDefinition,
   titleBlockDefinitionSchema,
-  titleBlockDrawingArea,
   titleBlockOrientationOf,
   titleBlockRowSchema,
   unifiedStorybook,
@@ -111,6 +112,7 @@ import {
   type Aabb3,
   type AudienceCalendarInput,
   type AudienceCalendarReview,
+  type AutoDimensionSide,
   type AutoTagCategory,
   type BimElement,
   type CadUnit,
@@ -232,6 +234,7 @@ import {
   type ColumnValues,
   type NativeStageDateRebaseReview,
   type RowSet,
+  type ScheduleReads,
   type ScheduleBaselinePin,
   type ScheduleRebasePreview,
   type StyledGanttReview,
@@ -240,7 +243,7 @@ export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffRe
   PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
-import { sheetProof as kernelSheetProof, type SheetProofFinding, type SheetProofResult } from "@permitzip/bim-kernel";
+import { sheetProof as kernelSheetProof, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -254,7 +257,7 @@ import { drafting, type DetailViewSpec } from "./kit-drafting";
 import { onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
-import { ScriptReadError, sliceAsModel, sliceHoldsAll } from "./slice";
+import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
 
 /**
@@ -330,9 +333,10 @@ export interface ClassScheduleSpec {
   readonly groups?: readonly (string | { readonly path: string; readonly header?: boolean; readonly footer?: boolean; readonly totals?: boolean })[];
   /**
    * A grand total row, and a total on every column whose field adds up (area, occupants, airflow,
-   * `qto.length`, `qto.area`, `qto.volume`). With `itemize: false`, each combined or grouped row also shows
+   * `qto.length`, `qto.area`, `qto.volume`, `stack.dfu`). With `itemize: false`, each combined or grouped row also shows
    * that column's aggregate over its own elements (a piece-mark row of 4 pieces shows their summed volume),
-   * never `<varies>`, and a total cell on a row of several elements can't be typed into.
+   * never `<varies>`, and a total cell on a row of several elements can't be typed into. A stack's DFU counts
+   * once per stack.
    */
   readonly totals?: boolean;
   /**
@@ -407,7 +411,12 @@ export interface ScheduleClassFields {
 export interface AutoTagSpec {
   /** The plan or section to tag in. */
   readonly view: string;
-  /** What gets a tag: "duct", "pipe", "air_terminal", "equipment", "fixture"… (the kernel's auto-tag categories). */
+  /**
+   * What gets a tag: "duct", "pipe", "air_terminal", "equipment", "fixture", "part", "room", "space", "opening",
+   * or a member tagged by its mark: "beam", "column", "wall", "slab", "footing" (the kernel's auto-tag categories).
+   * A placed tag replaces the plan's own label for its element (a beam's size), so tag members on a
+   * piece-mark plan rather than the plan that shows their sizes.
+   */
   readonly categories: readonly AutoTagCategory[];
   readonly leaders?: "always" | "never" | "when_away";
   /** Tag elements that already have a tag here too (default no). */
@@ -416,6 +425,12 @@ export interface AutoTagSpec {
   readonly only?: readonly string[];
   readonly textHeight?: Measure;
   readonly styleId?: string;
+  /**
+   * One tag per value of this tag field, usually "mark": elements that share it are one piece (a double
+   * tee's flange and two stems), so the first with a clear spot carries the tag and the rest are skipped
+   * (`code: "same_piece"`). A value already tagged in the view counts unless includeTagged is set.
+   */
+  readonly dedupeBy?: string;
 }
 
 export interface AutoDimensionSpec {
@@ -425,9 +440,26 @@ export interface AutoDimensionSpec {
   readonly elements: readonly string[];
   /** "each": one dimension along every element; "chain": one string across them all. */
   readonly mode: "each" | "chain";
+  /** Chain only (default horizontal, or what `side` implies). */
   readonly direction?: "horizontal" | "vertical";
-  /** Paper distance from what is measured (default 3/8"). */
+  /**
+   * Paper distance. "each" and a centreline chain: from what is measured
+   * (default 3/8"). A chain on a side: in from the grid bubbles, or out past
+   * the view's edge for elements that are not grid lines (default 1/4").
+   */
   readonly offset?: Measure;
+  /**
+   * Chain only: the side of the drawing the string sits on. A chain of grid
+   * lines in a plan defaults to "top" (horizontal) or "left" (vertical), just
+   * inside the grid bubbles; other elements default to their centrelines.
+   */
+  readonly side?: AutoDimensionSide;
+  /** Chain only: a point on the plan the string passes through (instead of `side`). Each line is measured at its end nearer it. */
+  readonly at?: { readonly x: Measure; readonly y: Measure };
+  /** Chain only: also one overall dimension, first element to last, as a second string further out. */
+  readonly overall?: boolean;
+  /** Distance between the two strings on paper when overall is true (default 3/8"). */
+  readonly overallSpacing?: Measure;
 }
 
 export interface PackSheetSpec {
@@ -435,9 +467,13 @@ export interface PackSheetSpec {
   readonly mode?: "pack" | "grid";
   /** Grid only: how many columns. */
   readonly columns?: number;
-  /** Shrink a view to the largest standard scale that fits (never larger than it is now). */
+  /**
+   * Shrink a view to the largest standard architect's scale that fits (never larger than it is now).
+   * The steps, as scale numbers: 2 (6" = 1'-0"), 4 (3"), 8 (1 1/2"), 12 (1"), 16 (3/4"), 24 (1/2"),
+   * 32 (3/8"), 48 (1/4"), 64 (3/16"), 96 (1/8"), 128 (3/32"), 192 (1/16"), 384 (1/32" = 1'-0").
+   */
   readonly fitScales?: boolean;
-  /** Smallest drawing allowed when fitting (largest scale number), e.g. 96 for 1/8" = 1'-0". */
+  /** Smallest drawing allowed when fitting (largest scale number; default 192 = 1/16" = 1'-0", 384 allows 1/32"), e.g. 96 for 1/8" = 1'-0". */
   readonly minScale?: number;
   /** Viewports in this order, left to right, top to bottom; absent: the sheet's own order. */
   readonly order?: readonly string[];
@@ -735,6 +771,30 @@ export interface TagStyleSummary {
 function mm(m: Measure, what: string): number {
   if (m.kind !== "length") throw new Error(`${what} is a length; the value given is a ${m.kind}.`);
   return Math.round(measureIn(m, "mm") * 1000) / 1000;
+}
+
+/** A render crop coordinate: a plain number of millimetres or a length (`units.ft(53.5)`). */
+export type RenderCoord = number | Measure;
+/** A render crop box: `{ min: { x, y }, max: { x, y } }`, each a number of millimetres or a length; `z` only for `modelRegion`. */
+export interface RenderBox {
+  readonly min: { readonly x: RenderCoord; readonly y: RenderCoord; readonly z?: RenderCoord };
+  readonly max: { readonly x: RenderCoord; readonly y: RenderCoord; readonly z?: RenderCoord };
+}
+
+function renderCoord(v: RenderCoord | undefined, what: string): number {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (v && typeof v === "object" && "kind" in v) return mm(v, what);
+  throw new ScriptRunError(`${what} must be a number of millimetres or a length (units.ft(53.5)); got ${JSON.stringify(v)}.`);
+}
+
+function renderBox(box: RenderBox, what: string, withZ: boolean) {
+  if (!box || typeof box !== "object" || !box.min || !box.max) throw new ScriptRunError(`${what} is { min: { x, y }, max: { x, y } }.`);
+  const point = (p: RenderBox["min"], end: string) => ({
+    x: renderCoord(p.x, `${what}.${end}.x`),
+    y: renderCoord(p.y, `${what}.${end}.y`),
+    ...(withZ && p.z !== undefined ? { z: renderCoord(p.z, `${what}.${end}.z`) } : {}),
+  });
+  return { min: point(box.min, "min"), max: point(box.max, "max") };
 }
 
 /** A 3D point in model space, typed lengths (`x` east, `y` plan north, `z` up from project zero). */
@@ -1168,6 +1228,7 @@ export interface SetSheetSpec {
   readonly titleBlock?: SheetSpec["titleBlock"];
   /** Custom graphic or firm library title block (`TitleBlockDefinition` or `TitleBlockRow`), or `null` to revert to the built-in title block. */
   readonly titleBlockRow?: TitleBlockRow | TitleBlockDefinition | null;
+  /** Title block fields by name; long values fit their slots as `SheetSpec.fields` describes. */
   readonly fields?: SheetSpec["fields"];
   /** Targeted find-and-replace on existing title-block fields without replacing them whole. */
   readonly fieldReplace?: Readonly<Record<string, readonly TextReplaceOp[]>>;
@@ -1194,7 +1255,13 @@ export interface SheetSpec {
   readonly titleBlock?: CreateSheet["titleBlock"];
   /** Custom graphic or firm library title block (`TitleBlockDefinition` or `TitleBlockRow`). */
   readonly titleBlockRow?: TitleBlockRow | TitleBlockDefinition;
-  /** Title block fields by name (drawn by, checked by, …). */
+  /**
+   * Title block fields by name (`project_name`, `drawn_by`, `checked_by`, a custom key…). A value longer than its
+   * title block slot fits it: it wraps at word boundaries where the slot has room for another line (the project
+   * name and sheet title), then shrinks to no less than 1.8 mm text. The SVG and the PDF print the same lines at the
+   * same size. A value that still does not fit prints cut short with "…", and `documents.proofSheet` reports it as
+   * `title_block_overflow`. The sheet's `name` (its printed title) fits the same way.
+   */
   readonly fields?: CreateSheet["fields"];
   /** Discipline key for sidebar grouping (`"architecture"`, `"mechanical"`, `"electrical"`, `"plumbing"`, `"structural"`, `"general"`, …). */
   readonly discipline?: string;
@@ -1218,6 +1285,8 @@ export interface ProofSheetSpec {
   readonly projectName?: string;
   /** Only the label checks (collisions and tight pairs). */
   readonly labelsOnly?: boolean;
+  /** Select details before applying the cap. Counts and totalFindings still cover every check run. */
+  readonly kinds?: readonly SheetProofKind[];
   /** Findings to return, 1 to 500 (default 50); `counts` always covers all of them. */
   readonly maxFindings?: number;
 }
@@ -1275,7 +1344,7 @@ export interface PlanViewSpec {
   readonly hideDeviceMarks?: boolean;
   /**
    * Drafting categories to hide on this view only (tags, callouts, and the rest).
-   * tags hides placed equipment tags and automatic marks. Enlarged-plan callouts stay until callouts is listed.
+   * tags hides every tag: placed tags (documents.tag, documents.autoTag) and automatic labels and marks; to hide only the placed ones use explicit_tags. Enlarged-plan callouts stay until callouts is listed.
    * Granular toggles: `run_labels` (alias `pipe_labels`) hides automatic inline run labels only; `run_insulation`
    * hides run insulation graphics (insulation stays in the model and schedules); `part_marks` hides automatic marks;
    * `space_labels` (alias `room_labels`) hides automatic room/space labels; `explicit_tags` hides placed tags except room/space name tags.
@@ -1336,7 +1405,7 @@ export interface ViewChanges {
   readonly hideDeviceMarks?: boolean;
   /**
    * Drafting categories to hide on this view only (tags, callouts, and the rest).
-   * tags hides placed equipment tags and automatic marks. Enlarged-plan callouts stay until callouts is listed.
+   * tags hides every tag: placed tags (documents.tag, documents.autoTag) and automatic labels and marks; to hide only the placed ones use explicit_tags. Enlarged-plan callouts stay until callouts is listed.
    * Granular toggles: `run_labels` (alias `pipe_labels`), `run_insulation`, `part_marks`, `space_labels` (alias `room_labels`), `explicit_tags`.
    * Replaces the view's hidden drafting list (classic categories and granular toggles).
    */
@@ -1406,7 +1475,11 @@ export interface VerticalViewSpec {
   readonly direction?: 1 | -1;
   /** Far clip depth beyond the plane (default 20 ft). */
   readonly depth?: Measure;
-  /** Optional explicit section crop box (along-cut x and elevation y). */
+  /**
+   * Optional explicit crop, in the section's own frame: x is the distance along the cut from
+   * `from` toward `to` (0 at `from`), y is the elevation above project zero (model z). Either
+   * corner order: `{ from: { x: ft(-2), y: ft(-1) }, to: { x: ft(32), y: ft(14) } }`.
+   */
   readonly crop?: { readonly from: { readonly x: Measure; readonly y: Measure }; readonly to: { readonly x: Measure; readonly y: Measure } };
   /** Extra annotative extension of the section head past `from` (independent of cut range). */
   readonly headExt?: Measure;
@@ -1572,7 +1645,7 @@ export interface ViewTemplateSpec {
   readonly hide?: ViewProps["hiddenCategories"];
   readonly showClearanceLabels?: boolean;
   readonly hideDeviceMarks?: boolean;
-  /** Drafting categories this template hides. tags hides equipment labels and automatic marks; callouts stay until callouts is listed. Granular toggles (`run_labels`, `run_insulation`, `part_marks`, `space_labels`, `explicit_tags`) apply too. Applied when category_overrides is locked. */
+  /** Drafting categories this template hides. tags hides every tag, placed ones included (explicit_tags hides only the placed ones); callouts stay until callouts is listed. Granular toggles (`run_labels`, `run_insulation`, `part_marks`, `space_labels`, `explicit_tags`) apply too. Applied when category_overrides is locked. */
   readonly hideDrafting?: readonly HideDrafting[];
   readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
   /** Add-on view graphics hints stored on the template (e.g. `{ circuitGraphics: ... }`), applied when `"pack_props"` is locked. */
@@ -1893,13 +1966,32 @@ function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
   throw new ScriptRunError(`Schedule view "${view.name}" has no definition yet.`);
 }
 
-function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string) {
+function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string, slice?: ModelSlice) {
+  let session: ReturnType<typeof openScheduleWithFallback>;
   try {
-    return openScheduleWithFallback(model, def, { viewId, revision: model.revision });
+    session = openScheduleWithFallback(model, def, { viewId, revision: model.revision });
   } catch (err) {
     if (err instanceof ScheduleDefinitionError) throw new ScriptRunError(`This schedule can't be built: ${err.problems.map((p) => p.message).join(" ")}`);
     throw err;
   }
+  const issue = slice ? scheduleReadIssue(slice, def.name, session.reads?.()) : null;
+  if (issue) throw new ScriptReadError(issue);
+  return session;
+}
+
+/**
+ * Why a schedule can't be read on this slice, naming what to add to `reads`; null when the slice holds
+ * every kind its rows and fields read (#1289). The engine is the one the sheet prints through, so on
+ * the whole model a script and the sheet read the same value; on part of it, a stack's fixture units
+ * (or any value walked over the model) come out smaller with no sign they are, so refuse instead.
+ */
+export function scheduleReadIssue(slice: Pick<ModelSlice, "complete" | "reads">, name: string, reads: ScheduleReads | undefined): string | null {
+  if (!reads || slice.complete || slice.reads.all) return null;
+  const why = `so its values could differ from what the sheet prints`;
+  if (reads.whole) return `Schedule "${name}" reads the whole model, and this script's reads bring only part of it, ${why}. Set reads: { all: true } and run the script again.`;
+  const missing = reads.kinds.filter((kind) => !sliceHoldsAll(slice, kind));
+  if (missing.length === 0) return null;
+  return `Schedule "${name}" reads every ${reads.kinds.join(", ")} element, and this script's reads don't bring them all (missing ${missing.join(", ")}), ${why}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds, or set reads: { all: true }, and run the script again.`;
 }
 
 /** Options for placing a keynote (Plan Reference Note) tag on an element in a view. */
@@ -2282,8 +2374,15 @@ export const documents = {
   },
   /**
    * Print Proof: check one sheet against the model that printed it. Labels that collide (estimated text boxes),
-   * space labels printed outside their outline, printed values that disagree with the model and lengths a metric
-   * model still prints in feet and inches. Read-only; needs `reads: { all: true }`. `sheet` is a sheet id, number or title.
+   * space labels printed outside their outline, printed values that disagree with the model, lengths a metric
+   * model still prints in feet and inches, `title_block_overflow` (a title block value too long for its slot even
+   * wrapped and shrunk to 1.8 mm text, so it prints cut short with "…"; a value that wrapped or shrank to fit is not
+   * a finding) and `viewport_overhang` (a viewport whose printed frame runs past the drawing area, inside the border
+   * and left of the title block: the same rule and words as the warning an edit gets, and as
+   * `documents.inspectSheetLayout`'s `outOfBounds`) and `viewport_overlap` (two viewports whose printed frames
+   * overlap, a schedule's frame taking in its group and grand totals and footer notes). These three are skipped with
+   * `labelsOnly`.
+   * Read-only; needs `reads: { all: true }`. `sheet` is a sheet id, number or title.
    */
   proofSheet(ctx: ScriptContext, sheet: string, spec: ProofSheetSpec = {}): ProofSheetReport {
     return onCompleteWorking(ctx, "documents.proofSheet", (model) => {
@@ -2292,7 +2391,9 @@ export const documents = {
         ...(spec.labelsOnly !== undefined ? { labelsOnly: spec.labelsOnly } : {}),
       });
       const max = Math.max(1, Math.min(500, Math.round(spec.maxFindings ?? 50)));
-      return { ...r, findings: r.findings.slice(0, max), totalFindings: r.findings.length };
+      const kinds = spec.kinds && new Set(spec.kinds);
+      const details = kinds ? r.findings.filter((f) => kinds.has(f.kind)) : r.findings;
+      return { ...r, findings: details.slice(0, max), totalFindings: r.findings.length };
     });
   },
 
@@ -3083,7 +3184,7 @@ export const documents = {
       const view = viewIn(model, schedule, "schedule view");
       if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
       const def = storedDefinition(view);
-      const session = openRows(model, def, view.id);
+      const session = openRows(model, def, view.id, sliceOf(ctx));
       return rowsOut(
         view.name,
         session.window(Math.max(0, window.offset ?? 0), Math.min(Math.max(1, window.limit ?? 200), 2000)),
@@ -3104,7 +3205,7 @@ export const documents = {
     const planned = onWorking(ctx, "documents.editScheduleCells", (model) => {
       const view = viewIn(model, schedule, "schedule view");
       if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
-      const session = openRows(model, storedDefinition(view), view.id);
+      const session = openRows(model, storedDefinition(view), view.id, sliceOf(ctx));
       const columns = session.rows().columns;
       const commands: Command[] = [];
       const affected = new Set<string>();
@@ -3607,11 +3708,13 @@ export const documents = {
   },
   /**
    * Tags every element of these categories in a view, each head placed clear
-   * of the others and of notes and dimensions, as one edit. Returns how many
-   * it tagged, what it skipped (with why), and any tag that had to sit across
-   * a grid line or section cut (with their ids).
+   * of the others and of notes and dimensions, as one edit. Members (beams,
+   * columns, walls, slabs, footings) print their mark; a line member's tag sits
+   * at midspan. Returns how many it tagged, what it skipped (with why, and a
+   * `code` for a member with no mark or a piece already tagged), and any tag
+   * that had to sit across a grid line or section cut (with their ids).
    */
-  autoTag(ctx: ScriptContext, spec: AutoTagSpec): { readonly tagged: number; readonly skipped: readonly { readonly elementId: string; readonly reason: string }[]; readonly crossing: readonly { readonly elementId: string; readonly crosses: readonly string[] }[] } {
+  autoTag(ctx: ScriptContext, spec: AutoTagSpec): { readonly tagged: number; readonly skipped: readonly { readonly elementId: string; readonly reason: string; readonly code?: "no_mark" | "same_piece" }[]; readonly crossing: readonly { readonly elementId: string; readonly crosses: readonly string[] }[] } {
     const { view, plan } = onWorking(ctx, "documents.autoTag", (model) => {
       const v = viewIn(model, spec.view, "view");
       return {
@@ -3624,6 +3727,7 @@ export const documents = {
           ...(spec.textHeight ? { textSizeMm: mm(spec.textHeight, "Tag text height") } : {}),
           ...(spec.styleId ? { styleId: spec.styleId } : {}),
           ...(spec.only ? { onlyElementIds: new Set(spec.only) } : {}),
+          ...(spec.dedupeBy ? { dedupeBy: spec.dedupeBy } : {}),
         }),
       };
     });
@@ -3631,11 +3735,25 @@ export const documents = {
     for (const it of items) ctx.edit({ type: "add_drawing_item", itemId: it.itemId, ownerId: view.id, shape: "tag", points: [it.at], tag: it.tag });
     return { tagged: items.length, skipped: plan.skipped, crossing: items.flatMap((it) => (it.crosses ? [{ elementId: it.elementId, crosses: it.crosses }] : [])) };
   },
-  /** Dimensions runs, walls or grid lines in a plan or section as one edit; every dimension follows its elements. */
+  /**
+   * Dimensions runs, walls or grid lines in a plan or section as one edit;
+   * every dimension follows its elements. A grid chain sits just inside the
+   * grid bubbles (top or left by default; `side` or `at` to choose), and
+   * `overall: true` adds the first-to-last dimension further out.
+   */
   autoDimension(ctx: ScriptContext, spec: AutoDimensionSpec): void {
     const command = onWorking(ctx, "documents.autoDimension", (model) => {
       const v = viewIn(model, spec.view, "view");
-      return autoDimensionCommand(model, v.id, v, spec.elements, { mode: spec.mode, ...(spec.direction ? { direction: spec.direction } : {}), offsetMm: spec.offset ? mm(spec.offset, "Dimension offset") : 0.375 * 25.4, idPrefix: ctx.id("adim") });
+      return autoDimensionCommand(model, v.id, v, spec.elements, {
+        mode: spec.mode,
+        ...(spec.direction ? { direction: spec.direction } : {}),
+        ...(spec.offset ? { offsetMm: mm(spec.offset, "Dimension offset") } : {}),
+        ...(spec.side !== undefined ? { side: spec.side } : {}),
+        ...(spec.at ? { at: { x: mm(spec.at.x, "Dimension line x"), y: mm(spec.at.y, "Dimension line y") } } : {}),
+        ...(spec.overall ? { overall: true } : {}),
+        ...(spec.overallSpacing ? { overallSpacingMm: mm(spec.overallSpacing, "Overall spacing") } : {}),
+        idPrefix: ctx.id("adim"),
+      });
     });
     if (typeof command === "string") throw new ScriptRunError(command);
     ctx.editSteps(command);
@@ -4868,6 +4986,10 @@ export const documents = {
    * Inspects the rendered paper-space bounding boxes of every viewport, expanded
    * calculation table, live legend, and sheet note on a sheet, reporting any
    * overlapping pairs or items encroaching on the margins/title block.
+   * `drawingArea` is the sheet's drawing area as every check uses it (inside the
+   * border, left of or above the title block, less a 6 mm clear band), with the
+   * same 0.5 mm tolerance as the warning an edit gets and Print Proof's
+   * `viewport_overhang`.
    */
   inspectSheetLayout(ctx: ScriptContext, sheetRef: string): SheetLayoutInspection {
     return onWorking(ctx, "documents.inspectSheetLayout", (model) => {
@@ -4955,23 +5077,20 @@ export const documents = {
       }
 
       const tbRow = sheet.props?.titleBlockRow;
-      const drawingArea = tbRow
-        ? titleBlockDrawingArea(tbRow.definition)
-        : {
-            min: { x: 12.7, y: 12.7 },
-            max: { x: scene.paper.x - 12.7 - (scene.paper.x < 600 ? 70 : 100), y: scene.paper.y - 12.7 },
-          };
+      // The same drawing area and tolerance as the warning an edit gets and Print Proof's viewport_overhang (`frameOverhang`).
+      const drawingArea = sheetDrawingArea(sheet);
+      const t = OVERHANG_TOLERANCE_MM;
       const orientation = tbRow ? titleBlockOrientationOf(tbRow.definition) : "right";
       const paper = (mmVal: number): string => paperLengthText(mmVal, unitSystemOf(model));
       const outOfBounds: { readonly id: string; readonly reason: string }[] = [];
       for (const item of items) {
         const right = item.box.xMm + item.box.widthMm;
         const bottom = item.box.yMm + item.box.heightMm;
-        if (item.box.xMm < drawingArea.min.x)
+        if (item.box.xMm < drawingArea.min.x - t)
           outOfBounds.push({ id: item.id, reason: `left edge ${paper(item.box.xMm)} < ${paper(drawingArea.min.x)} margin` });
-        else if (item.box.yMm < drawingArea.min.y)
+        else if (item.box.yMm < drawingArea.min.y - t)
           outOfBounds.push({ id: item.id, reason: `top edge ${paper(item.box.yMm)} < ${paper(drawingArea.min.y)} margin` });
-        else if (right > drawingArea.max.x)
+        else if (right > drawingArea.max.x + t)
           outOfBounds.push({
             id: item.id,
             reason:
@@ -4979,7 +5098,7 @@ export const documents = {
                 ? `right edge ${paper(right)} encroaches on title block (${paper(drawingArea.max.x)})`
                 : `right edge ${paper(right)} exceeds drawing area (${paper(drawingArea.max.x)})`,
           });
-        else if (bottom > drawingArea.max.y)
+        else if (bottom > drawingArea.max.y + t)
           outOfBounds.push({
             id: item.id,
             reason:
@@ -5011,7 +5130,7 @@ export const documents = {
     sheetRef: string,
     opts: {
       readonly label?: string;
-      readonly regionMm?: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
+      readonly regionMm?: RenderBox;
       readonly includeMarkups?: boolean;
       readonly includeResolvedMarkups?: boolean;
       readonly monochromeSheet?: boolean;
@@ -5038,7 +5157,7 @@ export const documents = {
         kind: "sheet",
         targetId: sheet.id,
         label: opts.label ?? `Sheet ${sheet.number} (${sheet.title})`,
-        ...(opts.regionMm ? { regionMm: opts.regionMm } : {}),
+        ...(opts.regionMm ? { regionMm: renderBox(opts.regionMm, "regionMm", false) } : {}),
         includeMarkups: opts.includeMarkups ?? true,
         ...(opts.includeResolvedMarkups ? { includeResolvedMarkups: true } : {}),
         ...(opts.monochromeSheet !== undefined ? { monochromeSheet: opts.monochromeSheet } : {}),
@@ -5056,12 +5175,18 @@ export const documents = {
     viewRef: string,
     opts: {
       readonly label?: string;
-      readonly regionMm?: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
+      readonly regionMm?: RenderBox;
+      readonly modelRegion?: RenderBox;
+      readonly around?: readonly string[];
+      readonly padding?: Measure;
       readonly highlightIds?: readonly string[];
       readonly dpi?: number;
       readonly maxPx?: number;
     } = {},
   ): ScriptRenderRequest {
+    const crops = [opts.regionMm, opts.modelRegion, opts.around].filter((c) => c !== undefined).length;
+    if (crops > 1) throw new ScriptRunError("documents.renderView takes one crop: regionMm (paper millimetres), modelRegion (model coordinates) or around (element ids).");
+    if (opts.around !== undefined && (!Array.isArray(opts.around) || opts.around.length === 0)) throw new ScriptRunError("documents.renderView around is a list of element ids.");
     const req = onWorking(ctx, "documents.renderView", (model): ScriptRenderRequest => {
       const trimmed = viewRef.trim();
       const direct = model.elements[trimmed];
@@ -5080,7 +5205,9 @@ export const documents = {
         kind: "view",
         targetId: view.id,
         label: opts.label ?? `View ${view.name}`,
-        ...(opts.regionMm ? { regionMm: opts.regionMm } : {}),
+        ...(opts.regionMm ? { regionMm: renderBox(opts.regionMm, "regionMm", false) } : {}),
+        ...(opts.modelRegion ? { modelRegionMm: renderBox(opts.modelRegion, "modelRegion", true) } : {}),
+        ...(opts.around ? { aroundIds: [...opts.around], ...(opts.padding ? { aroundPadMm: mm(opts.padding, "padding") } : {}) } : {}),
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
         ...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
         ...(opts.maxPx !== undefined ? { maxPx: opts.maxPx } : {}),

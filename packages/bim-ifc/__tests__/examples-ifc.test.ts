@@ -215,7 +215,7 @@ describe("electrical-room", () => {
     expect([text(board, 2), text(board, 7)]).toEqual(["LP-1", "LP-1"]);
     const point = get(file, ref(get(file, ref(get(file, ref(board, 5)), 1)), 0)).args[0];
     const xyz = point?.kind === "list" ? point.items.map((c) => (c.kind === "number" ? c.value : NaN)) : [];
-    expect(xyz.map((c) => Math.round(c * 10) / 10)).toEqual([2 * FT, 13.75 * FT, 0]);
+    expect(xyz.map((c) => Math.round(c * 10) / 10)).toEqual([2 * FT, 13.75 * FT, 4 * FT]);
   });
 
   it("types the board by its panelboard type, with its rated voltage and ratings", () => {

@@ -8,9 +8,8 @@
  */
 import type { RuleDef } from "@permitzip/bim-pack/runtime";
 import { doorOf } from "bim-pack-openings";
-import { checkDoor } from "../check-door";
 import { PACK_ID, RULE_IDS } from "../ids";
-import { at, isFireReentry, modelMessage, modelSubject } from "./finding";
+import { at, checkForRule, isFireReentry, modelMessage, modelSubject } from "./finding";
 
 const fireReentry: RuleDef = {
   id: RULE_IDS.fireReentry,
@@ -24,7 +23,7 @@ const fireReentry: RuleDef = {
   run(ctx, el) {
     const door = doorOf(el);
     if (!door) return;
-    const check = checkDoor(ctx.model.elements, el);
+    const check = checkForRule(ctx, door);
     if (check.s !== "checked") return;
     const own = check.verdict.violations.filter(isFireReentry);
     const message = modelMessage(ctx, door, check.setId, check.verdict, own);

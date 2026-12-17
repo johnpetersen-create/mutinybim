@@ -706,6 +706,25 @@ Assistant tools still use a local drawing-tools host for some non-set outputs,
 and script work directories and the editor build remain local. Shared storage,
 restart, recovery and replica behavior need their own integration evidence.
 
+## Hosted library writes
+
+The hosted app allows signed-in users to save personal assets and materials.
+Omit `id` on creation (201). To update your own entry, include its returned
+`id` and the complete replacement fields (200). An unknown or inaccessible
+ID returns 404. Saves cannot transfer ownership or change scope. Model team
+membership does not imply library publishing rights. The hosted app denies
+firm and community saves until it has a verified library publishing policy.
+Existing community entries remain visible. Firm entries require a matching
+verified team, including for download counters.
+
+The single-process disk store limits new blobs to 128 MiB per account and
+1 GiB in total, charging at least 64 KiB per unique file. It keeps 1 GiB of
+disk headroom on admission. Repeated content does not add a charge. Accounting
+uses the persisted library index, including previously uploaded blobs. Limit
+responses are 413 (account) and 507 (volume or total). Each account can make
+60 library writes per minute, including at most 12 upload attempts. At most
+four uploads can be in flight per process. Busy clients receive 429.
+
 ## Limits today
 
 - One machine. Each model is written to disk within a second of each change,

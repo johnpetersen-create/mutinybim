@@ -560,6 +560,12 @@ export interface DecisionImpactSummary {
   /** Anchored element/space/zone id, or `"model"` for model-wide records. */
   readonly subjectId: string;
   readonly key: string;
+  /** A determination's decided value (a code of record's edition, a chosen method); absent on rules and requirement states. */
+  readonly value?: number | string | boolean;
+  /** The value's unit, when the determination gives one. */
+  readonly unit?: string;
+  /** The adopted edition the determination was decided under, when it names one ("2023"). */
+  readonly edition?: string;
   readonly title: string;
   readonly status: string;
   /** Included when present. */

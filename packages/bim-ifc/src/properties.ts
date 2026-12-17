@@ -111,7 +111,9 @@ export type PropertyInput =
       readonly bounded?: boolean;
     }
   | { readonly kind: "text"; readonly name: string; readonly value: string }
-  | { readonly kind: "bool"; readonly name: string; readonly value: boolean };
+  | { readonly kind: "bool"; readonly name: string; readonly value: boolean }
+  /** Written as an IfcPropertyEnumeratedValue: the values a standard set's enumeration names (`ConductorFunction`), as labels. */
+  | { readonly kind: "enum"; readonly name: string; readonly values: readonly string[] };
 
 /** Values grouped by the set they land in, for one object. */
 export class PropertyBag {
@@ -178,7 +180,7 @@ function wholeCount(value: number): number | null {
   return Number.isSafeInteger(whole) && Math.abs(value - whole) < 1e-9 ? whole + 0 : null;
 }
 
-function nominal(units: UnitSet, input: PropertyInput): StepValue {
+function nominal(units: UnitSet, input: Exclude<PropertyInput, { readonly kind: "enum" }>): StepValue {
   switch (input.kind) {
     case "number": {
       const m = measureOf(input.value, input.unit);
@@ -229,7 +231,15 @@ export interface WrittenSet {
 export function writeSets(g: StepGraph, units: UnitSet, bag: PropertyBag, guidOf: (setName: string) => string): WrittenSet[] {
   const out: WrittenSet[] = [];
   for (const [name, props] of [...bag.psets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const items = [...props.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map((p) => (p.kind === "number" && p.bounded ? g.add("IFCPROPERTYBOUNDEDVALUE", [str(p.name), $, $, $, $, nominal(units, p)]) : g.add("IFCPROPERTYSINGLEVALUE", [str(p.name), $, nominal(units, p), $])));
+    const items = [...props.values()]
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      .map((p) =>
+        p.kind === "enum"
+          ? g.add("IFCPROPERTYENUMERATEDVALUE", [str(p.name), $, list(p.values.map((v) => typed("IFCLABEL", str(v)))), $])
+          : p.kind === "number" && p.bounded
+            ? g.add("IFCPROPERTYBOUNDEDVALUE", [str(p.name), $, $, $, $, nominal(units, p)])
+            : g.add("IFCPROPERTYSINGLEVALUE", [str(p.name), $, nominal(units, p), $]),
+      );
     out.push({ name, ref: g.add("IFCPROPERTYSET", [str(guidOf(name)), $, str(name), $, list(items)]) });
   }
   for (const [name, qs] of [...bag.qtos].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {

@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { autoDimensionCommand, documentIndex, executeCommand, withUpgradePolicy, type Command } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
@@ -85,6 +86,43 @@ describe("oss-packs-local-server", () => {
     expect(Number(mid?.revision)).toBe(Number(before?.revision) + 1);
     answer = "approve";
     await client.close();
+  });
+
+  it("uses the shared grid chain gap unless the caller supplies an offset", async () => {
+    const client = await connect();
+    let model = starterModel("grid-chain");
+    const apply = (command: Command) => {
+      const result = withUpgradePolicy(() => true, () => executeCommand(model, command));
+      if (!result.ok) throw new Error(result.error.message);
+      model = result.model;
+    };
+    const ids = ["g1", "g2"];
+    ids.forEach((elementId, i) => {
+      const x = i * 9000;
+      apply({ type: "create_element", elementId, kind: "grid", levelId: "level-1", label: String(i + 1), placement: { kind: "line", start: { x, y: 0 }, end: { x, y: 12000 } } });
+    });
+    apply({ type: "create_view", viewId: "plan", name: "Plan", viewType: "floor_plan", props: { level: "Level 1", scale: 96 } });
+    const view = model.elements.plan;
+    if (view?.kind !== "view") throw new Error("no plan");
+    const expected = autoDimensionCommand(model, view.id, view, ids, { idPrefix: "grid", mode: "chain" });
+    if (typeof expected === "string" || expected.type !== "add_drawing_item" || !expected.dim) throw new Error("no chain");
+    await models.seed(model);
+    const draw = (offset_in?: number) => client.callTool({ name: "bim_auto_dimension", arguments: {
+      project_id: PROJECT, model_id: model.modelId, view: view.id, element_ids: ids, mode: "chain", ...(offset_in !== undefined ? { offset_in } : {}),
+    } });
+    try {
+      expect(bodyOf(await draw())).toMatchObject({ status: "saved" });
+      const offsets = async () => {
+        const head = await models.head(model.modelId);
+        if (!head) throw new Error("no model");
+        return (documentIndex(head).itemsByOwner.get(view.id) ?? []).map((i) => i.dim?.offsetMm);
+      };
+      expect(await offsets()).toEqual([expected.dim.offsetMm]);
+      expect(bodyOf(await draw(0))).toMatchObject({ status: "saved" });
+      expect(await offsets()).toContainEqual(expect.closeTo(expected.dim.offsetMm - 6.35, 3));
+    } finally {
+      await client.close();
+    }
   });
 
   it("a service that needs a hosted MutinyBIM says so in plain words", async () => {

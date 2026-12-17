@@ -6,15 +6,15 @@ The one top-level function: a script's kind, what it reads, its parameters and i
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`defineScript`](#definescript): A script: its kind (part, layout or route), what it reads (defaults to {}), its typed parameters (defaults to {}) and its run.
+- [`defineScript`](#definescript): A script: its kind (part, layout or route), what it reads (defaults to {}), its typed parameters (defaults to {}), optional default provenance `notes` (`publicNote`, `privateNote`) and its run.
 - [`scriptRefusalOf`](#scriptrefusalof): Returns { kernel_code, element_ids } from an error thrown when the kernel refuses ctx.edit, or undefined for other errors.
 
 ## defineScript
 
-A script: its kind (part, layout or route), what it reads (defaults to {}), its typed parameters (defaults to {}) and its run. The default export of every script.
+A script: its kind (part, layout or route), what it reads (defaults to {}), its typed parameters (defaults to {}), optional default provenance `notes` (`publicNote`, `privateNote`) and its run. The default export of every script.
 
 ```ts
-function defineScript<P extends Record<string, ParameterDecl> = Record<string, never>>(spec: { kind: "part" | "layout" | "route"; reads?: ScriptReads; parameters?: P; presets?: { id: string; label: string; values: Record<string, string | number | boolean> }[]; run(ctx: ScriptContext, values: ValuesOf<P>): void | Promise<void> }): ScriptDefinition
+function defineScript<P extends Record<string, ParameterDecl> = Record<string, never>>(spec: { kind: "part" | "layout" | "route"; reads?: ScriptReads; parameters?: P; presets?: { id: string; label: string; values: Record<string, string | number | boolean> }[]; notes?: { publicNote?: string; privateNote?: string }; run(ctx: ScriptContext, values: ValuesOf<P>): void | Promise<void> }): ScriptDefinition
 ```
 
 Topics: script, start, parameters, reads, how to write

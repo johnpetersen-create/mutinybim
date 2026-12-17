@@ -12,6 +12,7 @@ import { levelElevationOf } from "./levels-across";
 import { isGravity } from "./pipe/design";
 import type { RunFitting, RunPoint } from "./types";
 import { drainSystemKinds, serviceById } from "../services/registry";
+import { packConnectorLoad } from "../fields/pack-parameters";
 
 type Elements = Record<string, BimElement>;
 
@@ -186,7 +187,11 @@ export function declaredConnectorDemand(elements: Readonly<Elements>, part: Part
   if (c?.flow !== undefined) return c.flow;
   const fromType = partConnectionTypeLoad(elements, part, c?.systemKind ?? null);
   if (fromType !== null) return fromType;
-  const primary = c ? serviceById(c.systemKind)?.quantities[0]?.replace(/^load\./, "") : undefined;
+  const quantity = c ? serviceById(c.systemKind)?.quantities[0] : undefined;
+  // A design value kept in the pack parameter that carries this service's load (`PackParameter.connectorLoad`).
+  const fromPack = packConnectorLoad(type.definition, part.values, quantity);
+  if (fromPack !== null) return fromPack;
+  const primary = quantity?.replace(/^load\./, "");
   const keys = primary ? [primary, ...FALLBACK_LOAD_PARAMS] : FALLBACK_LOAD_PARAMS;
   for (const k of keys) {
     const v = paramValue(type.definition, part.values, k);

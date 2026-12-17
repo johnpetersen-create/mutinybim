@@ -194,7 +194,7 @@ describe("Wave 9 #837 — compact & multi-sheet SLD for 55-node multifamily serv
 
   it("recognizes meter stacks as horizontal buses in electricalDiagramGraph, oneLineSpecFromModel, and evaluateDiagram", () => {
     const ms4 = withPackSet(ALL, () => builtinPartType("builtin:meter-stack-4gang-208@1"));
-    const unitPanel = withPackSet(ALL, () => builtinPartType("builtin:panelboard-125-208-1ph@1"));
+    const unitPanel = withPackSet(ALL, () => builtinPartType("builtin:panelboard-125-208-1ph@2"));
     expect(ms4).toBeDefined();
     expect(unitPanel).toBeDefined();
 
@@ -246,7 +246,7 @@ describe("Wave 9 #837 — compact & multi-sheet SLD for 55-node multifamily serv
         },
       },
     };
-    const evaluated = withPackSet(ALL, () => evaluateDiagram(model.elements, view));
+    const evaluated = withPackSet(ALL, () => evaluateDiagram(model.elements, view, "imperial"));
     expect(evaluated).not.toBeNull();
     const hasHeavyHorizontalBus = evaluated!.items.some(
       (it) => it.shape === "line" && it.lineStyle?.weight === "heavy" && it.points.length === 2 && Math.abs(it.points[0]!.y - it.points[1]!.y) < 0.2,
@@ -556,6 +556,12 @@ describe("Wave 9 #837 — multi-primitive cabinet geometry & 4-gang / 6-gang met
       {
         id: "builtin:panelboard-225-480@1",
         expectedOrig: { min: [-10 * IN, 0, 300], max: [10 * IN, 5.75 * IN, 60 * IN + 300] },
+        minPrimitives: 7,
+      },
+      {
+        // Version 2 mounts by the bottom of the enclosure (panel-mounting-v2.test.ts).
+        id: "builtin:panelboard-225-480@2",
+        expectedOrig: { min: [-10 * IN, 0, 0], max: [10 * IN, 5.75 * IN, 60 * IN] },
         minPrimitives: 7,
       },
       {

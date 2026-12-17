@@ -1,3 +1,4 @@
+import type { UnitSystem } from "../display-units";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { BimElement, ElementId } from "../types";
@@ -33,6 +34,8 @@ export interface ResolvedField {
 }
 
 export interface FieldOptions {
+  /** Display units for generated text. Numeric field values keep their declared units. */
+  readonly unitSystem?: UnitSystem;
   /** Code rules id for demand figures ("nec-2023"); absent: connected loads only. */
   readonly rules?: string | null;
   /** The "Supply from" template; absent: the pack's default. */
@@ -74,7 +77,7 @@ const PIPING: FieldResolverDef = {
   resolveRank: 20,
   listRank: 20,
   paths: PIPE_FIELD_PATHS,
-  resolve: (elements, elementId, path) => resolvePipingField(elements, elementId, path),
+  resolve: (elements, elementId, path, opts) => resolvePipingField(elements, elementId, path, opts.unitSystem),
 };
 
 /** `param.<name>` on a part, for every trade: after the pack rows that answer their own prefixes, before the hop rows. */

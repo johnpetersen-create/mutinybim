@@ -7,6 +7,8 @@ import {
   kitDeclarations,
   parseScriptOutput,
   runScript,
+  queryKitNamespace,
+  referenceTopic,
   searchReference,
   sliceModel,
   type SliceBranchInfo,
@@ -178,6 +180,69 @@ describe("bim-script branches kit (#672)", () => {
     });
   });
 
+  describe("branches.close (#1244)", () => {
+    const slice = () => sliceModel(baseModel(5), {}, [], [], {}, { branch: null, branches: KNOWN_BRANCHES });
+    const closeScript = (spec: Parameters<typeof branches.close>[1]) =>
+      defineScript({ kind: "layout", reads: {}, parameters: {}, run: (ctx) => branches.close(ctx, spec) });
+
+    it("records a close branch action (target trimmed, optional reason) that parses and checks clean", async () => {
+      const closed = await runScript(closeScript({ target: "  br-opt-a ", reason: " Carried into the unified set " }), {
+        slice: slice(),
+        values: {},
+        scriptHash: "sha256:branch-close",
+      });
+      expect(closed).toEqual({
+        kind: "branch_action",
+        label: 'Close branch "br-opt-a": Carried into the unified set',
+        branchAction: { action: "close", target: "br-opt-a", reason: "Carried into the unified set" },
+      });
+      expect(parseScriptOutput(closed)).toEqual(closed);
+      expect(checkScriptOutput(baseModel(5), closed)).toMatchObject({ kind: "branch_action", ok: true, problems: [] });
+
+      const noReason = await runScript(closeScript({ target: "Option B" }), { slice: slice(), values: {}, scriptHash: "sha256:branch-close-2" });
+      expect(noReason).toEqual({ kind: "branch_action", label: 'Close branch "Option B"', branchAction: { action: "close", target: "Option B" } });
+    });
+
+    it("refuses to close Main and rejects bad targets and reasons", async () => {
+      for (const target of ["main", " MAIN "]) {
+        await expect(runScript(closeScript({ target }), { slice: slice(), values: {}, scriptHash: "sha256:close-main" })).rejects.toThrow(
+          "Main can't be closed",
+        );
+      }
+      for (const spec of [{ target: "" }, { target: "bad\nid" }, { target: "x".repeat(201) }, { target: "br-opt-a", reason: "  " }, { target: "br-opt-a", reason: "r".repeat(401) }]) {
+        await expect(runScript(closeScript(spec), { slice: slice(), values: {}, scriptHash: "sha256:close-bad" })).rejects.toBeInstanceOf(ScriptBuildError);
+      }
+      // A raw output from another runner can't close Main either: the output schema refuses it.
+      expect(() => parseScriptOutput({ kind: "branch_action", label: "x", branchAction: { action: "close", target: "Main" } })).toThrow();
+      expect(() => parseScriptOutput({ kind: "branch_action", label: "x", branchAction: { action: "close", target: "br-opt-a", delete: true } })).toThrow();
+    });
+
+    it("is mutually exclusive with edits and with another branch action", async () => {
+      const mixed = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          branches.close(ctx, { target: "br-opt-a" });
+          ctx.edit({ type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 4000 });
+        },
+      });
+      await expect(runScript(mixed, { slice: slice(), values: {}, scriptHash: "sha256:close-mixed" })).rejects.toThrow(
+        "Create, switch, merge or close a branch in its own script first",
+      );
+      const two = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          branches.close(ctx, { target: "br-opt-a" });
+          branches.close(ctx, { target: "br-opt-b" });
+        },
+      });
+      await expect(runScript(two, { slice: slice(), values: {}, scriptHash: "sha256:close-two" })).rejects.toThrow("at most one branch action per run");
+    });
+  });
+
   it("validates branch name, checkout target, fromRevision, and summary with ScriptBuildError", async () => {
     const slice = sliceModel(baseModel(5), {}, [], [], {}, { branch: null, branches: KNOWN_BRANCHES });
     const runBad = async (fn: (ctx: Parameters<Parameters<typeof defineScript>[0]["run"]>[0]) => void) => {
@@ -210,7 +275,7 @@ describe("bim-script branches kit (#672)", () => {
       },
     });
     await expect(runScript(branchThenEdit, { slice, values: {}, scriptHash: "sha256:mix1" })).rejects.toThrow(
-      "Create, switch, or merge a branch in its own script first, then run your edit script on that branch.",
+      "Create, switch, merge or close a branch in its own script first, then run your edit script on that branch.",
     );
 
     const editThenBranch = defineScript({
@@ -223,7 +288,7 @@ describe("bim-script branches kit (#672)", () => {
       },
     });
     await expect(runScript(editThenBranch, { slice, values: {}, scriptHash: "sha256:mix2" })).rejects.toThrow(
-      "Create, switch, or merge a branch in its own script first, then run your edit script on that branch.",
+      "Create, switch, merge or close a branch in its own script first, then run your edit script on that branch.",
     );
 
     const twoBranchActions = defineScript({
@@ -240,6 +305,25 @@ describe("bim-script branches kit (#672)", () => {
     );
   });
 
+  it("keeps common branch actions discoverable alongside exact close requests", () => {
+    expect(searchReference("branch", 8).map((hit) => hit.name)).toEqual(
+      expect.arrayContaining(["branches.create", "branches.checkout", "branches.proposeMerge"]),
+    );
+    for (const query of ["close  branch", "how do I close a branch", "close my branch", "branch-close"]) {
+      expect(searchReference(query)[0]?.name).toBe("branches.close");
+    }
+    expect(searchReference("close pipe branch")[0]?.name).toMatch(/^routes\./);
+    for (const query of ["merge branch", "merge a branch into main", "propose branch merge", "send branch for review", "merge to main"]) {
+      expect(searchReference(query)[0]?.name).toBe("branches.proposeMerge");
+    }
+    for (const phrase of ["close branch", "close a branch", "close hosted branch", "close a hosted branch", "branch close", "close the branch", "closing a branch", "close branches", "closing branches", "close hosted branches"]) {
+      expect(searchReference(phrase.toUpperCase() + "?")[0]?.name).toBe("branches.close");
+      expect(queryKitNamespace("branches", phrase)?.functions[0]?.name).toBe("branches.close");
+      // A direct topic lookup still prefers the existing recipe when both are tagged.
+      expect(referenceTopic(phrase)?.name).toBe(phrase === "close branch" ? "Hosted model branching" : "branches.close");
+    }
+  });
+
   it("surfaces branches kit functions and recipe in reference search and kitDeclarations", () => {
     const hits = searchReference("branch", 20).map((h) => h.name);
     expect(hits).toEqual(
@@ -253,10 +337,13 @@ describe("bim-script branches kit (#672)", () => {
         "Hosted model branching",
       ]),
     );
+    expect(searchReference("close branch", 3).map((h) => h.name)).toContain("branches.close");
     const dts = kitDeclarations();
     expect(dts).toContain("export const branches:");
     expect(dts).toContain("SliceBranchInfo");
     expect(dts).toContain("BranchCreateSpec");
     expect(dts).toContain("BranchRebaseFromMainSpec");
+    expect(dts).toContain("BranchCloseSpec");
+    expect(dts).toContain("close(ctx: ScriptContext, spec: BranchCloseSpec): void;");
   });
 });

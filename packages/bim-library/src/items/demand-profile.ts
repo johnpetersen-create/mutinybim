@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from "zod";
-import { derivedDemandProfileProblems, isDerivedDemandProfile, validateDemandProfile, type DemandProfile, type StoredDemandProfile } from "@permitzip/bim-calc";
+import type { StoredDemandProfile } from "@permitzip/bim-calc";
 import { ITEM_ID_PATTERN, itemBase, text } from "../item-base";
 
 /**
@@ -42,18 +42,13 @@ export function demandProfileFromItem(item: DemandProfileItem): StoredDemandProf
 }
 
 /**
- * What is wrong with the item's profile, in words; none when it can be used.
- * A derived profile's base is resolved where it is used (the base may be a
- * code profile an add-on registers), so only its shape is checked here.
+ * Pure identity check on a `demand_profile` item (no `@permitzip/bim-calc`
+ * runtime import). For full profile validation against the evaluator, use
+ * `demandProfileItemIssues` or `bimDemandProfileCheck` from
+ * `@permitzip/bim-library/bim-calc`.
  */
-export function demandProfileItemIssues(item: DemandProfileItem): string[] {
+export function demandProfileItemKeyIssues(item: DemandProfileItem): string[] {
   const profile = item.profile as { id?: unknown };
-  const problems: string[] = [];
-  if (profile.id !== item.key) problems.push(`its key is ${item.key}, but its profile's id is ${typeof profile.id === "string" ? profile.id : "missing"}. They must be the same.`);
-  if (isDerivedDemandProfile(item.profile as unknown as StoredDemandProfile)) {
-    for (const problem of derivedDemandProfileProblems(item.profile)) problems.push(`its profile: ${problem}.`);
-    return problems;
-  }
-  for (const problem of validateDemandProfile(item.profile as unknown as DemandProfile)) problems.push(`its profile: ${problem}`);
-  return problems;
+  if (profile.id !== item.key) return [`its key is ${item.key}, but its profile's id is ${typeof profile.id === "string" ? profile.id : "missing"}. They must be the same.`];
+  return [];
 }

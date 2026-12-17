@@ -15,7 +15,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./node": "./src/node-fs.ts",
-    "./bim-formula": "./src/bim-formula.ts"
+    "./bim-formula": "./src/bim-formula.ts",
+    "./bim-calc": "./src/bim-calc.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"
@@ -28,6 +29,9 @@
     "zod": "^4.0.0"
   },
   "peerDependenciesMeta": {
+    "@permitzip/bim-calc": {
+      "optional": true
+    },
     "@permitzip/bim-formula": {
       "optional": true
     },
@@ -36,6 +40,7 @@
     }
   },
   "devDependencies": {
+    "@permitzip/bim-calc": "*",
     "@permitzip/bim-formula": "*",
     "@permitzip/bim-units": "*"
   }

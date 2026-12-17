@@ -1,4 +1,5 @@
 import { scaleLabel, type Viewport } from "../documents";
+import { unitSystemOf } from "../display-units";
 import { documentIndex } from "../commands/views";
 import { elementsOfKind, kindsWrittenSince } from "../store";
 import { viewLevelNames } from "../levels";
@@ -6,6 +7,7 @@ import { siteOf } from "../site";
 import { sheetFieldValues } from "../project-parameters";
 import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asElementId, asRevision, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
 import { drawNorthArrow } from "./north";
+import { TITLE_BLOCK_MIN_CAP_MM, fitTitleBlockText, type TitleBlockFitRecord, type TitleBlockFitSpec } from "./title-block-fit";
 import type { Primitive, SceneFont, SheetScene } from "./sheet";
 import {
   titleBlockDrawingArea,
@@ -76,10 +78,11 @@ function fieldOr(fields: Readonly<Record<string, string>>, key: string, fallback
 /** The printed scale: the placed views' one scale, AS NOTED for several, NONE when nothing is to scale. */
 export function sheetScaleText(model: ModelState, sheet: Sheet): string {
   const labels = new Set<string>();
+  const units = unitSystemOf(model);
   for (const { viewport, view } of placedViews(model, sheet)) {
     if (view.viewType === "schedule" || view.viewType === "three_d") continue;
     if (view.viewType === "detail" && viewport.scale === 1) continue;
-    labels.add(scaleLabel(viewport.scale));
+    labels.add(scaleLabel(viewport.scale, units));
   }
   if (labels.size === 0) return "NONE";
   if (labels.size > 1) return "AS NOTED";
@@ -360,6 +363,11 @@ function wrap(text: string, size: number, room: number, maxLines: number): strin
   return kept;
 }
 
+/** How a definition's font measures: its cap height share of the em and whether it is a bold face. */
+function faceSpec(font: TitleBlockFont): Pick<TitleBlockFitSpec, "bold" | "capRatio"> {
+  return { bold: font.weight >= 600, capRatio: font.capHeight > 0 ? font.capHeight : 0.716 };
+}
+
 /** Perceptual luminance (0 = black, 1 = white) for monochrome-safe fill shading of `#rrggbb` fills. */
 function hexToMonochromeGrey(hexColor: string): number {
   const r = Number.parseInt(hexColor.slice(1, 3), 16) / 255;
@@ -376,7 +384,7 @@ function interpolateFields(raw: string, fieldMap: Readonly<Record<string, string
   return raw.replace(FIELD_TOKEN, (_match, key: string) => fieldMap[key] ?? "");
 }
 
-function resolveGraphicText(spec: TitleBlockGraphicText, fieldMap: Readonly<Record<string, string>>): { readonly text: string; readonly size: number } {
+function resolveGraphicText(spec: TitleBlockGraphicText, fieldMap: Readonly<Record<string, string>>, font: TitleBlockFont): { readonly text: string; readonly size: number; readonly whole: string; readonly fit?: ReturnType<typeof fitTitleBlockText> } {
   let value = "";
   if (spec.template !== undefined) {
     value = interpolateFields(spec.template, fieldMap);
@@ -388,18 +396,10 @@ function resolveGraphicText(spec: TitleBlockGraphicText, fieldMap: Readonly<Reco
   }
   value = value.trim();
   if (spec.uppercase) value = value.toUpperCase();
-  let size = spec.capMm;
-  if (value && spec.maxWidthMm !== undefined) {
-    const estWidth = value.length * size * CAPS_WIDTH_PER_CAP;
-    if (estWidth > spec.maxWidthMm) {
-      size = Math.max(0.8, Math.min(spec.capMm, spec.maxWidthMm / Math.max(1, value.length * CAPS_WIDTH_PER_CAP)));
-      const maxChars = Math.max(1, Math.floor(spec.maxWidthMm / (size * CAPS_WIDTH_PER_CAP)));
-      if (value.length > maxChars) {
-        value = maxChars > 1 ? `${value.slice(0, maxChars - 1)}…` : "…";
-      }
-    }
-  }
-  return { text: value, size };
+  if (!value || spec.maxWidthMm === undefined) return { text: value, size: spec.capMm, whole: value };
+  // A text with a width limit fits it on one line (`title-block-fit.ts`): shrink to the legible minimum, else cut short and report.
+  const fit = fitTitleBlockText(value, { widthMm: spec.maxWidthMm, capMm: spec.capMm, ...faceSpec(font) });
+  return { text: fit.lines[0] ?? "", size: fit.size, whole: value, fit };
 }
 
 function drawGraphicSlot(
@@ -409,6 +409,7 @@ function drawGraphicSlot(
   def: TitleBlockDefinition,
   fonts: Record<FontKey, TitleBlockFont>,
   fieldMap: Readonly<Record<string, string>>,
+  fits: TitleBlockFitRecord[],
 ): void {
   const ink = def.colors.ink;
   const ox = origin.x;
@@ -491,9 +492,13 @@ function drawGraphicSlot(
   }
 
   for (const t of slot.texts ?? []) {
-    const resolved = resolveGraphicText(t, fieldMap);
-    if (!resolved.text) continue;
     const fontKey: FontKey = t.font ?? "body";
+    const resolved = resolveGraphicText(t, fieldMap, fonts[fontKey]);
+    const fit = resolved.fit;
+    if (fit && (fit.shrunk || !fit.fits)) {
+      fits.push({ field: t.field ?? t.template ?? t.text ?? "text", text: resolved.whole, lines: fit.lines, size: fit.size, nominalSize: t.capMm, minSize: Math.min(t.capMm, TITLE_BLOCK_MIN_CAP_MM), fits: fit.fits, at: { x: ox + t.x, y: oy + t.y }, widthMm: t.maxWidthMm ?? 0 });
+    }
+    if (!resolved.text) continue;
     const bold = t.bold !== undefined ? t.bold : fontKey !== "body";
     prims.push({
       kind: "text",
@@ -523,6 +528,8 @@ export interface DrawnTitleBlock {
   readonly codeSlot?: { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number };
   /** Each slot's frame on paper (top to bottom on right-edge strips, left to right on bottom-edge strips). */
   readonly slots: ReadonlyArray<DrawnTitleBlockSlotFrame>;
+  /** Values wrapped or shrunk to fit their slot, or that do not fit even at the minimum (`title-block-fit.ts`). */
+  readonly fits: readonly TitleBlockFitRecord[];
 }
 
 export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockDefinition, inputs: TitleBlockInputs): DrawnTitleBlock {
@@ -539,6 +546,29 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
     if (value) prims.push({ kind: "text", at, text: value, size, anchor, font: fontId(fonts[font]), color, ...(font !== "body" ? { bold: true } : {}) });
   };
   const rule = (a: Vec2, b: Vec2, widthMm: number, color = ink) => prims.push({ kind: "line", a, b, pen: "thin", widthMm, color });
+  const fits: TitleBlockFitRecord[] = [];
+  /**
+   * One value fitted to its room (`title-block-fit.ts`) and drawn from `at` (the first baseline when it prints
+   * on one line at its own size; `firstBaseline(size)` once it wraps or shrinks). Returns where the next line would go.
+   */
+  const fitted = (
+    field: string,
+    value: string,
+    at: Vec2,
+    size: number,
+    font: FontKey,
+    color: string,
+    spec: Omit<TitleBlockFitSpec, "capMm" | "bold" | "capRatio">,
+    firstBaseline: (size: number) => number = () => at.y,
+    anchor: "start" | "end" = "start",
+  ): number => {
+    if (!value) return at.y;
+    const fit = fitTitleBlockText(value, { ...spec, capMm: size, ...faceSpec(fonts[font]) });
+    const y0 = fit.size === size ? at.y : firstBaseline(fit.size);
+    fit.lines.forEach((line, k) => text({ x: at.x, y: y0 + k * fit.pitchMm }, line, fit.size, font, color, anchor));
+    if (fit.wrapped || fit.shrunk || !fit.fits) fits.push({ field, text: value, lines: fit.lines, size: fit.size, nominalSize: size, minSize: Math.min(size, spec.minCapMm ?? TITLE_BLOCK_MIN_CAP_MM), fits: fit.fits, at: { x: at.x, y: y0 }, widthMm: spec.widthMm });
+    return y0 + fit.lines.length * fit.pitchMm;
+  };
 
   // Outer border (with binding margin on the left) and the strip boundary rule.
   const borderLeft = def.marginsMm.left;
@@ -616,10 +646,10 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
         }
         v.firmLines.forEach((line, k) => {
           cy += k === 0 ? 2.5 : 3.6;
-          if (k === 0) text({ x: x0, y: cy }, line.toUpperCase(), 2.5, "display", ink);
-          else text({ x: x0, y: cy }, line, 2.0, "body", ink);
+          if (k === 0) fitted("firm_name", line.toUpperCase(), { x: x0, y: cy }, 2.5, "display", ink, { widthMm: w });
+          else fitted("firm_address", line, { x: x0, y: cy }, 2.0, "body", ink, { widthMm: w });
         });
-        if (v.registration) text({ x: x0, y: cy + 4 }, v.registration, 2.0, "body", ink);
+        if (v.registration) fitted("registration", v.registration, { x: x0, y: cy + 4 }, 2.0, "body", ink, { widthMm: w });
         // Accent rule under the firm block (ink-only accent; the strip reads without it).
         if (def.lines.accentRuleMm) rule({ x: x0, y: bottom - 2 }, { x: x1, y: bottom - 2 }, def.lines.accentRuleMm, def.colors.accent);
         break;
@@ -630,24 +660,19 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
         for (const row of v.consultants) {
           if (cy + 5 > bottom) break;
           labelAt(cy, row.label);
-          text({ x: x0 + w * 0.34, y: cy }, row.value, 2.2, "body", ink);
+          fitted(row.label.toLowerCase(), row.value, { x: x0 + w * 0.34, y: cy }, 2.2, "body", ink, { widthMm: w * 0.66 });
           cy += 5.2;
         }
         break;
       }
       case "project": {
         heading(top + 6, "PROJECT");
-        let cy = top + 13;
-        for (const line of wrap(v.projectName, 5, w, 2)) {
-          text({ x: x0, y: cy }, line, 5, "displayBold", ink);
-          cy += 7;
-        }
-        for (const line of wrap(v.projectAddress, 2.5, w, 2)) {
-          text({ x: x0, y: cy }, line, 2.5, "body", ink);
-          cy += 3.8;
-        }
+        // The name's cap top stays 8 mm under the slot's top; two lines at 1.4× pitch, shrinking before it is cut short.
+        let cy = fitted("project_name", v.projectName, { x: x0, y: top + 13 }, 5, "displayBold", ink, { widthMm: w, heightMm: 12, maxLines: 2, pitch: 1.4 }, (s) => top + 8 + s);
+        const addressAt = cy;
+        fitted("address", v.projectAddress, { x: x0, y: addressAt }, 2.5, "body", ink, { widthMm: w, heightMm: 2.5 + 3.8, maxLines: 2, pitch: 3.8 / 2.5 }, (s) => addressAt - 2.5 + s);
         labelAt(bottom - 4, "PROJECT NO.");
-        text({ x: x0 + w * 0.34, y: bottom - 4 }, v.projectNumber, 2.5, "body", ink);
+        fitted("project_number", v.projectNumber, { x: x0 + w * 0.34, y: bottom - 4 }, 2.5, "body", ink, { widthMm: w * 0.66 });
         break;
       }
       case "key_plan": {
@@ -669,10 +694,10 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
         prims.push({ kind: "rect", at, size: { x: side, y: side }, pen: "thin", widthMm: def.lines.ruleMm, color: ink });
         let cy = at.y + side + 5;
         labelAt(cy, "ENGINEER");
-        text({ x: x0 + w * 0.34, y: cy }, v.engineerName, 2.2, "body", ink);
+        fitted("engineer_name", v.engineerName, { x: x0 + w * 0.34, y: cy }, 2.2, "body", ink, { widthMm: w * 0.66 });
         cy += 4.6;
         labelAt(cy, "LICENSE / STATE");
-        text({ x: x0 + w * 0.34, y: cy }, v.engineerLicense, 2.2, "body", ink);
+        fitted("engineer_license", v.engineerLicense, { x: x0 + w * 0.34, y: cy }, 2.2, "body", ink, { widthMm: w * 0.66 });
         cy += 6;
         if (v.sealStatement) {
           for (const line of wrap(v.sealStatement.toUpperCase(), 1.8, w, 2)) {
@@ -690,7 +715,7 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
       }
       case "revisions": {
         heading(top + 6, "ISSUES & REVISIONS");
-        text({ x: x0, y: top + 13 }, v.issuePurpose, 3, "displayBold", ink);
+        fitted("issue_purpose", v.issuePurpose, { x: x0, y: top + 13 }, 3, "displayBold", ink, { widthMm: w });
         const row = 5;
         const header = top + 17;
         const noW = 9;
@@ -717,20 +742,18 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
       case "sheet_data": {
         const rowH = height / 2;
         const col = w / 3;
-        const cell = (cx: number, cy: number, name: string, value: string, size = 2.5) => {
+        // Each cell's value fits between its left edge and the next column's rule (2 mm before the column, 1 mm clear).
+        const cell = (cx: number, cy: number, name: string, value: string, field: string, room = col - 3) => {
           labelAt(cy + 4, name, cx);
-          text({ x: cx, y: cy + 9 }, value, size, "body", ink);
+          fitted(field, value, { x: cx, y: cy + 9 }, 2.5, "body", ink, { widthMm: room });
         };
-        cell(x0, top, "DRAWN BY", v.drawnBy);
-        cell(x0 + col, top, "CHECKED BY", v.checkedBy);
-        cell(x0 + col * 2, top, "DATE", v.date);
+        cell(x0, top, "DRAWN BY", v.drawnBy, "drawn_by");
+        cell(x0 + col, top, "CHECKED BY", v.checkedBy, "checked_by");
+        cell(x0 + col * 2, top, "DATE", v.date, "date", col);
         rule({ x: left, y: top + rowH }, { x: right, y: top + rowH }, def.lines.ruleMm);
-        cell(x0, top + rowH, "SCALE", v.scale);
-        if (v.contractNumber) {
-          const contractSize = Math.min(2.5, Math.max(0.8, (col - 3) / Math.max(1, v.contractNumber.length * 0.8)));
-          cell(x0 + col, top + rowH, "CONTRACT NO.", v.contractNumber, contractSize);
-        }
-        cell(x0 + col * 2, top + rowH, "PROJECT NO.", v.projectNumber);
+        cell(x0, top + rowH, "SCALE", v.scale, "scale");
+        if (v.contractNumber) cell(x0 + col, top + rowH, "CONTRACT NO.", v.contractNumber, "contract_number");
+        cell(x0 + col * 2, top + rowH, "PROJECT NO.", v.projectNumber, "project_number", col);
         rule({ x: x0 + col - 2, y: top }, { x: x0 + col - 2, y: top + rowH }, def.lines.ruleMm);
         rule({ x: x0 + col * 2 - 2, y: top }, { x: x0 + col * 2 - 2, y: bottom }, def.lines.ruleMm);
         break;
@@ -743,13 +766,12 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
       }
       case "sheet_id": {
         labelAt(top + 5, "SHEET TITLE");
-        let cy = top + 6 + slot.titleCapMm + 1.5;
-        for (const line of wrap(v.sheetTitle, slot.titleCapMm, w, 2)) {
-          text({ x: x0, y: cy }, line, slot.titleCapMm, "display", ink);
-          cy += slot.titleCapMm * 1.45;
-        }
-        labelAt(bottom - slot.numberCapMm - 5, "SHEET");
-        text({ x: x1, y: bottom - 3.5 }, v.sheetNumber, slot.numberCapMm, "displayBold", ink, "end");
+        // The title's cap top stays 7.5 mm under the slot's top; it wraps down to 1.5 mm above the SHEET label's caps.
+        const sheetLabelY = bottom - slot.numberCapMm - 5;
+        const capTop = top + 7.5;
+        fitted("sheet_title", v.sheetTitle, { x: x0, y: capTop + slot.titleCapMm }, slot.titleCapMm, "display", ink, { widthMm: w, heightMm: Math.max(slot.titleCapMm, sheetLabelY - 1.8 - 1.5 - capTop) }, (s) => capTop + s);
+        labelAt(sheetLabelY, "SHEET");
+        fitted("sheet_number", v.sheetNumber, { x: x1, y: bottom - 3.5 }, slot.numberCapMm, "displayBold", ink, { widthMm: w }, undefined, "end");
         break;
       }
       case "footer": {
@@ -761,7 +783,7 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
         break;
       }
       case "graphic": {
-        drawGraphicSlot(prims, slot, { x: left, y: top }, def, fonts, fieldMap);
+        drawGraphicSlot(prims, slot, { x: left, y: top }, def, fonts, fieldMap, fits);
         break;
       }
     }
@@ -776,7 +798,7 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
       }
     }
   });
-  return { primitives: prims, fonts: titleBlockSceneFonts(def), ...(codeSlot ? { codeSlot } : {}), slots: frames };
+  return { primitives: prims, fonts: titleBlockSceneFonts(def), ...(codeSlot ? { codeSlot } : {}), slots: frames, fits };
 }
 
 function drawLogo(prims: Primitive[], logo: TitleBlockLogo, at: Vec2, fonts: Record<FontKey, TitleBlockFont>): void {

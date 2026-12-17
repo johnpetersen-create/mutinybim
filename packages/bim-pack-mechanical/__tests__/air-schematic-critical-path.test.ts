@@ -16,8 +16,12 @@ describe("Air Schematic critical path, required ESP & combustion-vent filtering 
 
   it("filters WH-2 combustion-air/flue vents out of HVAC Air Schematic and computes RTU-1 & EF-1 ESP", () => {
     const model = createShowcaseDemoModel("showcase-air-353");
-    // As the M-201 view reads it: the M-203 riser demo (no fan of its own) is hidden there.
-    const graph = airSchematicGraph(model.elements, { highlightCriticalPath: true, hidden: [RISER_TAKEOFF_SYSTEM] });
+    const view = model.elements["view-diag-air"];
+    if (view?.kind !== "view" || view.props?.diagram?.kind !== "air_schematic") throw new Error("Expected the M-201 air schematic");
+    const hints = view.props.diagram.hints;
+    expect(hints?.highlightCriticalPath).toBe(true);
+    expect(hints?.hidden).toContain(RISER_TAKEOFF_SYSTEM);
+    const graph = airSchematicGraph(model.elements, hints);
 
     // No orphan "! NO UNIT" warnings from WH-2 combustion intake / flue vents
     expect(graph.warnings.filter((w) => w.short === "NO UNIT")).toEqual([]);

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, ChevronDown, Download, Plus, Printer, Stamp, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { elementsOfKind, scaleLabel, setOrder, sheetPaperSize, type ModelState, type Sheet, type SheetRevision } from '@permitzip/bim-kernel'
+import { elementsOfKind, scaleLabel, unitSystemOf, setOrder, sheetPaperSize, type ModelState, type Sheet, type SheetRevision } from '@permitzip/bim-kernel'
 import {
   Badge, Dialog as SetDialog, DialogContent as SetDialogContent, DialogDescription as SetDialogDescription,
   DialogFooter as SetDialogFooter, DialogHeader as SetDialogHeader, DialogTitle as SetDialogTitle,
@@ -110,7 +110,7 @@ export function ArrangeSheetDialog({ model, sheet, onCancel, submit }: { model: 
             <div className="flex flex-col gap-1 text-sm" data-testid="arrange-preview">
               <p>{plan.command ? `${plan.layout.moves.length} view${plan.layout.moves.length === 1 ? '' : 's'} move${plan.layout.moves.length === 1 ? 's' : ''}.` : 'Everything is already where this arrangement puts it.'}</p>
               {plan.layout.moves.filter((m) => m.scale !== undefined).map((m) => (
-                <p key={m.viewportId} className="text-xs text-muted-foreground">{m.viewName} drops to {scaleLabel(m.scale ?? 1)} to fit.</p>
+                <p key={m.viewportId} className="text-xs text-muted-foreground">{m.viewName} drops to {scaleLabel(m.scale ?? 1, unitSystemOf(model))} to fit.</p>
               ))}
               {plan.layout.unplaced.map((u) => (
                 <p key={u.viewportId} className="text-xs text-danger-600">{u.viewName} can&apos;t fit: {u.reason}</p>

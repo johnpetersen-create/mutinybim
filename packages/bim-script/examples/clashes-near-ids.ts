@@ -3,7 +3,8 @@
  * Two pipes cross at the west end, an unrelated pair crosses 30 m east, and a
  * third new pipe runs clear 60 m east. Checking the two new pipes by id finds
  * the west crossing only: each id is checked within the scope radius around
- * it, never across the span between scattered ids.
+ * it, never across the span between scattered ids. `involving: true` keeps
+ * only the findings that name one of the ids, not every finding near them.
  *
  * Run locally with `npm run example -- clashes-near-ids`.
  */
@@ -37,6 +38,8 @@ export default defineScript({
     const near = checks.clashes(ctx, { ids, types: ["hard", "clearance"] });
     ctx.report("Clashes near the new pipes", near.map((f) => ({ rule: f.rule, elements: f.elementIds })));
     ctx.report("Report near the new pipes", checks.clashReport(ctx, { scope: "all", ids, types: ["hard", "clearance"], detail: "summary" }));
+    // Near is not naming: `involving: true` keeps only findings that name one of the ids.
+    ctx.report("Clashes the new pipes are in", checks.clashes(ctx, { ids, involving: true, types: ["hard", "clearance"] }).map((f) => f.elementIds));
     ctx.report("Whole model", checks.clashReport(ctx, { scope: "all", types: ["hard", "clearance"], detail: "summary" }));
     if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
       ctx.note({ publicNote: "Drew test pipes and checked only the clashes near the new ones." });

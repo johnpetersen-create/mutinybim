@@ -105,8 +105,8 @@ const GAS_TABLE: BlockTableDef = {
 };
 
 const DIAGRAMS: readonly DiagramGraphDef[] = [
-  { kind: "plumbing_riser", build: (elements, hints) => plumbingDiagramGraph(elements, hints) },
-  { kind: "plumbing_isometric", build: (elements, hints) => plumbingDiagramGraph(elements, hints) },
+  { kind: "plumbing_riser", build: (elements, hints, context) => plumbingDiagramGraph(elements, hints, context) },
+  { kind: "plumbing_isometric", build: (elements, hints, context) => plumbingDiagramGraph(elements, hints, context) },
 ];
 
 /** The plumbing starter library: fixtures and equipment shipped with starter connection types. */

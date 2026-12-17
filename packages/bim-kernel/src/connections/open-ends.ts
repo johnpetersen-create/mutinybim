@@ -147,6 +147,18 @@ export function runOpenEnds(elements: Elements, el: RunSegment | RunFitting): Op
   return out;
 }
 
+/**
+ * Whether this one end of a run is open the way `checks.openEnds` counts it:
+ * no link, no load point on it, not a cap, and not on a fitting that is
+ * itself orphaned. A delete's and a batch's "left open" words use this, so
+ * the summary and the read-back can't disagree.
+ */
+export function runEndIsOpen(elements: Elements, ref: { readonly elementId: ElementId; readonly port: string }): boolean {
+  const el = elements[ref.elementId];
+  if (el?.kind !== "run_segment" && el?.kind !== "run_fitting") return false;
+  return runOpenEnds(elements, el).some((e) => e.port === ref.port);
+}
+
 /** Unified query for open run ends and unconnected part connectors across a model. */
 export function openEndsOf(elements: Elements, filter: OpenEndsFilter = {}): OpenEnd[] {
   const idSet = filter.ids && filter.ids.length > 0 ? new Set<string>(filter.ids) : null;

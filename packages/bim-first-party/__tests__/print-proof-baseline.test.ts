@@ -32,8 +32,18 @@ interface Headline {
   readonly generatedUnitLeaks: number;
 }
 
-function headline(model: ModelState): Headline {
-  const h = { collisions: 0, collisionsOutsideDenseViews: 0, crowdedLabels: 0, crowdedLabelsOutsideDenseViews: 0, labelsOffHost: 0, valueMismatches: 0, generatedUnitLeaks: 0 };
+// Both unit systems share these limits. The full schedule frames stay clear
+// of one another and inside the drawing area, and all title values fit.
+const LAYOUT_LIMITS = {
+  titleBlockOverflows: 0,
+  viewportOverhangs: 0,
+  viewportOverlaps: 0,
+};
+
+type PrintCounts = Headline & typeof LAYOUT_LIMITS;
+
+function headline(model: ModelState): PrintCounts {
+  const h = { collisions: 0, collisionsOutsideDenseViews: 0, crowdedLabels: 0, crowdedLabelsOutsideDenseViews: 0, labelsOffHost: 0, valueMismatches: 0, generatedUnitLeaks: 0, titleBlockOverflows: 0, viewportOverhangs: 0, viewportOverlaps: 0 };
   const titleRule = ALL_RULES.find((r) => r.id === "title-field-not-printing");
   if (!titleRule) throw new Error("title-field-not-printing rule is gone");
   for (const el of Object.values(model.elements)) {
@@ -50,6 +60,9 @@ function headline(model: ModelState): Headline {
     h.crowdedLabelsOutsideDenseViews += r.views.filter((v) => !v.dense).reduce((n, v) => n + v.crowded, 0);
     h.labelsOffHost += r.counts.label_off_host;
     h.valueMismatches += r.counts.value_mismatch;
+    h.titleBlockOverflows += r.counts.title_block_overflow;
+    h.viewportOverhangs += r.counts.viewport_overhang;
+    h.viewportOverlaps += r.counts.viewport_overlap;
     // The lint rule already proves title-block fields print; reuse it rather than check twice.
     const ctx = { model, projectName: PROJECT, emit: () => (h.valueMismatches += 1) } as unknown as RuleContext;
     titleRule.run(ctx, el);
@@ -69,13 +82,16 @@ function headline(model: ModelState): Headline {
  * height tags and duct/pipe schedule cells now print a metric model in mm.
  * Lowered 2026-12-12 from 566 to 555: drafted dimensions and tag styles that
  * name no units, and the sheet scale bar, follow the model too.
+ * Lowered 2026-12-17 from 555 to the measured 477, as viewport titles and the
+ * title block print a metric model's scale as a ratio (1:48), not 1/4" = 1'-0".
  */
 const IMPERIAL: Headline = { collisions: 1337, collisionsOutsideDenseViews: 131, crowdedLabels: 967, crowdedLabelsOutsideDenseViews: 234, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 0 };
-const METRIC: Headline = { collisions: 1406, collisionsOutsideDenseViews: 133, crowdedLabels: 982, crowdedLabelsOutsideDenseViews: 237, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 555 };
+const METRIC: Headline = { collisions: 1406, collisionsOutsideDenseViews: 133, crowdedLabels: 982, crowdedLabelsOutsideDenseViews: 237, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 357 };
 
 /** Every number over its ceiling, as "name: got > ceiling". Empty when the sheets print no new lie. */
-function over(got: Headline, ceiling: Headline): string[] {
-  return (Object.keys(ceiling) as (keyof Headline)[]).filter((k) => got[k] > ceiling[k]).map((k) => `${k}: ${got[k]} > ${ceiling[k]}`);
+function over(got: PrintCounts, baseline: Headline): string[] {
+  const ceiling = { ...baseline, ...LAYOUT_LIMITS };
+  return (Object.keys(ceiling) as (keyof PrintCounts)[]).filter((k) => got[k] > ceiling[k]).map((k) => `${k}: ${got[k]} > ${ceiling[k]}`);
 }
 
 describe("Print Proof on the Showcase", () => {

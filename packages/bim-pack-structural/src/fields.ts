@@ -1,9 +1,10 @@
-import { columnVerticalSpan, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { columnVerticalSpan, lineLengthsMm, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
+import { footingThicknessMm } from "./bodies";
 import { STRUCT_KEYS } from "./frame";
 import { structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
-import { sectionById } from "./sections";
+import { memberSectionById } from "./sections";
 
 /**
  * The structural classes' own fields (beam length/section/loads, column
@@ -14,11 +15,9 @@ import { sectionById } from "./sections";
 type Field = NonNullable<FieldProvider["fields"]>[number];
 type Elements = Readonly<Record<string, BimElement>>;
 
-const DEFAULT_FOOTING_THICKNESS_MM = 18 * 25.4;
 const locked = (reason: string): FieldWriter => ({ kind: "none", reason });
 const finite = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const textOrNull = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
-const dist = (a: Vec2, b: Vec2): number => Math.hypot(b.x - a.x, b.y - a.y);
 const deflectionRatio = (span: Quantity<"length">, deflection: Quantity<"length">): string => {
   const magnitude = Math.abs(deflection);
   if (!(magnitude > 1e-9)) return "—";
@@ -88,7 +87,7 @@ function sectionNameOf(elements: Elements, el: BimElement): string | null {
 function sectionDisplayOf(elements: Elements, el: BimElement): string | null {
   const name = sectionNameOf(elements, el);
   if (!name) return null;
-  return sectionById(name)?.label ?? name;
+  return memberSectionById(name)?.label ?? name;
 }
 
 function columnTopLevelName(elements: Elements, el: BimElement): string | null {
@@ -111,7 +110,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
   id: "struct.members",
   fields: [
     // Original four fields (paths, labels, and groups preserved)
-    mmLength("length", "Length", ["struct.beam"], (el) => (el.kind === "beam" ? dist(el.start, el.end) : null), locked("Drag the beam's ends.")),
+    mmLength("length", "Length", ["struct.beam"], (el) => (el.kind === "beam" ? lineLengthsMm(el).lengthMm : null), locked("Drag the beam's ends.")),
     mmLength("width", "Width", ["struct.column", "struct.footing"], (el) => (el.kind === "column" || el.kind === "component" ? el.size.x : null)),
     mmLength("depth", "Depth", ["struct.column", "struct.footing"], (el) => (el.kind === "column" || el.kind === "component" ? el.size.y : null)),
     { path: "material", label: "Material", classes: ["struct.column"], valueType: "choice", choices: ["concrete", "steel"], writer: locked("Edit it in the model."), group: "Identity", read: (el) => (el.kind === "column" ? el.material : null) },
@@ -122,6 +121,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
     mmLength("base_offset", "Base offset", ["struct.column"], (el) => (el.kind === "column" && el.placement?.kind === "point" ? el.placement.offsetMm : null)),
     mmLength("top_offset", "Top offset", ["struct.column"], (el) => (el.kind === "column" && (el.placement?.kind === "point" || el.placement?.kind === "line") ? (el.placement.topOffsetMm ?? 0) : null)),
     { path: "section", label: "Section", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.section on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => sectionDisplayOf(ctx.elements, el) },
+    { path: "material.id", label: "Material ID", classes: ["struct.beam"], valueType: "text", writer: locked("Set the material on the member or its type."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "material.id")) },
     { path: "grade", label: "Steel grade", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.grade on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "struct.grade")) },
 
     // Beam nominal depth & live structural forces
@@ -132,7 +132,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       (el, els) => {
         if (el.kind !== "beam") return null;
         const name = sectionNameOf(els, el);
-        const sec = name ? sectionById(name) : null;
+        const sec = name ? memberSectionById(name) : null;
         return sec ? to(sec.depth, "mm") : null;
       },
       locked("Set struct.section on the beam or its type."),
@@ -220,11 +220,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       "thickness",
       "Thickness",
       ["struct.footing"],
-      (el, els) => {
-        if (el.kind !== "component") return null;
-        const v = elementTypeValue(els, el, "struct.footing_thickness_mm");
-        return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : DEFAULT_FOOTING_THICKNESS_MM;
-      },
+      (el, els) => el.kind === "component" ? footingThicknessMm(els, el) : null,
       locked("Set struct.footing_thickness_mm on the footing or its type."),
       READS_TYPE,
     ),

@@ -5,7 +5,7 @@ import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } f
 import { LintEngine, lintEdit, readLintConfig } from "@permitzip/bim-lint";
 import { ARCHITECTURE_PACK, asStair, stairGeometry } from "@permitzip/bim-pack-architecture";
 import { element, Log, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { building, checks, defineScript, evaluateClashes, runScript, sliceModel, units, type ModelSlice, type ScriptContext } from "../src";
+import { building, checks, defineScript, evaluateClashReport, evaluateClashes, runScript, sliceModel, units, type ModelSlice, type ScriptContext } from "../src";
 
 installFirstPartyAddOns();
 
@@ -77,6 +77,11 @@ it("keeps a touched arrival visible when its previous upper story is no longer n
   expect(stairGeometry(read(m), m.head.elements)?.topLevelId).toBe("L2");
   expect(evaluateClashes(m.head, { types: ["junctions"], scope: "touched" }, ["mid"], before))
     .toMatchObject([{ subject: "invalid", message: expect.stringContaining("500 mm") }]);
+  // The former story triggers the recheck but isn't named in the finding.
+  const filter = { types: ["junctions"], scope: "touched", ids: ["mid"] } as const;
+  expect(evaluateClashReport(m.head, filter, [], before).total).toBe(1);
+  expect(evaluateClashReport(m.head, { ...filter, involving: true }, [], before))
+    .toMatchObject({ total: 0, shown: 0, findings: [], ids: { given: 1, match: "involving" } });
 });
 
 it("rechecks the original slab after a cutter leaves it", async () => {

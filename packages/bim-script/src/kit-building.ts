@@ -1,4 +1,4 @@
-import { roundBore } from "@permitzip/bim-kernel";
+import { isBuildingStoryLevel, roundBore } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
@@ -19,6 +19,8 @@ import {
   assemblyThermalSummary,
   bagFromTotals,
   builtinPartType,
+  builtinPartTypes,
+  supersededBuiltinPartTypes,
   ceilingGrid,
   ceilingGridCellCenter,
   connectionTypeOf,
@@ -99,17 +101,20 @@ import {
   DOOR_OPERATION_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
   encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
 } from "@permitzip/bim-pack-architecture";
+import { isPrecastSection, memberSectionById, sectionProblem, STRUCTURAL_MATERIAL, type MemberSection } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
-import { measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, to as qtyIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { readCampusDisciplineHandoff } from "./kit-campus-disciplines";
+import { copyToLevels } from "./kit-level-copy";
 export type { CampusDisciplineHandoff, CampusDisciplineHandoffResult, CampusMemberCheck, CampusZoneCheck } from "./kit-campus-disciplines";
 import { readCampusFootprints, scaffoldCampus } from "./kit-campus";
 export type { CampusFootprint, CampusFootprintReview, CampusScaffold, CampusFootprintReviewResult, CampusScaffoldResult } from "./kit-campus";
 import { existingLevel, levelOf } from "./levels";
 import { materialFlow } from "./kit-material-flow";
 import { compareMaterialFlowAlternatives } from "./kit-material-flow-alternatives";
+export type { CopyTargetSpec, CopyToLevelsResult, CopyToLevelsSpec, LevelCopyResult } from "./kit-level-copy";
 export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } from "./kit-material-flow-alternatives";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
@@ -169,6 +174,27 @@ function ksi(m: Measure, what: string): number {
 
 function planMm(p: PlanPoint, what: string): { x: number; y: number } {
   return { x: mm(p.x, `${what} x`), y: mm(p.y, `${what} y`) };
+}
+
+/** The catalogue row a member's `section` names (wide-flange steel or precast concrete); refused in words that list the families when neither catalogue has it. */
+function memberSection(name: string, member: "beam" | "column"): MemberSection {
+  const problem = typeof name === "string" ? sectionProblem(name, member) : `the section must be a designation such as "W16X26" or "12DT30"`;
+  const found = problem === null ? memberSectionById(name) : null;
+  if (!found) throw new ScriptRunError(`building.${member}: ${problem ?? `"${name}" isn't in the Structural catalogue.`}`);
+  return found;
+}
+
+/** Avoid storing a second, contradictory section for readers of the member's dimensions. */
+function checkPrecastSize(section: MemberSection | null, spec: { readonly width?: Measure; readonly depth?: Measure; readonly classId?: string }): void {
+  if (!isPrecastSection(section)) return;
+  const expected = `struct.${section.member}_precast`;
+  if (spec.classId !== undefined && spec.classId !== expected) throw new ScriptRunError(`building.${section.member}: ${section.id} needs class ${expected}.`);
+  for (const key of ["width", "depth"] as const) {
+    const input = spec[key];
+    if (input !== undefined && mm(input, key) !== mm(measure("length", qtyIn(section[key], "mm"), "mm"), key)) {
+      throw new ScriptRunError(`building.${section.member}: ${section.id} sets its own ${key}. Omit ${key} or use the catalogue dimension.`);
+    }
+  }
 }
 
 /** A floor's slope as the kernel stores it (`rise` per unit run toward `directionDeg`), or an error in words. A zero pitch is a flat floor. */
@@ -872,6 +898,8 @@ function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T
 }
 
 export const building = {
+  /** Copies parts, runs, fittings (hosted taps included) and ceilings or soffits to other levels as one edit: typical floors. Links inside the set are rewired; links leaving it are reported as open ends. */
+  copyToLevels,
   readCampusFootprints,
   scaffoldCampus,
   readCampusDisciplineHandoff,
@@ -993,6 +1021,24 @@ export const building = {
     };
     ctx.edit(command);
     return command.levelId;
+  },
+  /**
+   * Marks a level a building story (true) or a reference datum (false: a
+   * ceiling, beam underside, top of steel, roof bearing), over what its name
+   * says; null goes back to reading it from the name. Risers routed after this
+   * are cut, and their pieces filed, at building stories only, so a branch can
+   * be tapped right next to a datum line.
+   */
+  setBuildingStory(ctx: ScriptContext, level: string, buildingStory: boolean | null): void {
+    if (buildingStory !== null && typeof buildingStory !== "boolean") throw new ScriptRunError("building.setBuildingStory takes true (a building story), false (a datum) or null (read it from the level's name).");
+    ctx.edit({ type: "update_level", levelId: levelOf(ctx, level), buildingStory });
+  },
+  /** Whether a level is a building story: its own `buildingStory` when set, else what its name says ("U.S. 4TH FLOOR BEAM", "T.O. STEEL", "Ceiling" are datums). Read the levels (`reads.levels`). */
+  isBuildingStory(ctx: ScriptContext, level: string): boolean {
+    const id = levelOf(ctx, level);
+    const el = ctx.model.find(id);
+    if (el?.kind !== "level") throw new ScriptRunError(`building.isBuildingStory: "${level}" isn't a level this script read. Set reads.levels to true.`);
+    return isBuildingStoryLevel(el);
   },
   /** A room found from the walls around a point; the kernel refuses an open room in words. Returns the space's id. */
   spaceInWalls(ctx: ScriptContext, spec: SpaceInWallsSpec): string {
@@ -1294,7 +1340,7 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
-  /** A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`; returns its id. */
+  /** A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional wide-flange or precast (`PC24X24`) `section`; returns its id. An unknown section is refused. */
   column(
     ctx: ScriptContext,
     spec: {
@@ -1318,13 +1364,21 @@ export const building = {
       readonly id?: string;
     },
   ): string {
-    const size = sizeMm({ width: spec.width, depth: spec.depth, height: spec.height });
+    const sec = spec.section !== undefined ? memberSection(spec.section, "column") : null;
+    checkPrecastSize(sec, spec);
+    const precast = isPrecastSection(sec) ? sec : null;
+    const size = sizeMm({
+      width: spec.width ?? (precast ? measure("length", qtyIn(precast.width, "mm"), "mm") : undefined),
+      depth: spec.depth ?? (precast ? measure("length", qtyIn(precast.depth, "mm"), "mm") : undefined),
+      height: spec.height,
+    });
+    const material = spec.material ?? (precast ? STRUCTURAL_MATERIAL.precastConcrete : undefined);
     const mergedValues =
-      spec.material || spec.values || spec.section || spec.grade || spec.mark
+      material || spec.values || sec || spec.grade || spec.mark
         ? {
             ...(spec.values ?? {}),
-            ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
-            ...(spec.section ? { "struct.section": spec.section } : {}),
+            ...(material ? { [MATERIAL_ID_KEY]: material } : {}),
+            ...(sec ? { "struct.section": sec.id } : {}),
             ...(spec.grade ? { "struct.grade": spec.grade } : {}),
             ...(spec.mark ? { mark: spec.mark } : {}),
           }
@@ -1339,9 +1393,9 @@ export const building = {
         position: planMm(spec.at, "Column point"),
         ...(spec.rotationDeg !== undefined ? { rotationDeg: spec.rotationDeg } : {}),
       },
-      ...(spec.classId ? { classId: spec.classId } : spec.section ? { classId: "struct.column_steel" } : {}),
+      ...(spec.classId ? { classId: spec.classId } : sec ? { classId: precast ? "struct.column_precast" : "struct.column_steel" } : {}),
       ...(spec.typeId ? { typeId: spec.typeId } : {}),
-      ...(spec.columnMaterial ? { material: spec.columnMaterial } : spec.section ? { material: "steel" } : {}),
+      ...(spec.columnMaterial ? { material: spec.columnMaterial } : sec ? { material: precast ? "concrete" : "steel" } : {}),
       ...(size ? { size } : {}),
       ...(spec.topLevel ? { topLevelId: levelOf(ctx, spec.topLevel, "The top level") } : {}),
       ...(spec.topOffset ? { topOffsetMm: mm(spec.topOffset, "Top offset") } : {}),
@@ -1351,7 +1405,7 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
-  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth` or AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). */
+  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth`, AISC `section` or precast concrete `section` (`12DT30`, `IT32/20`, `L32/20`, `RB36/24`, `SP72/8`), `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. An unknown section is refused. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). */
   beam(
     ctx: ScriptContext,
     spec: {
@@ -1377,27 +1431,34 @@ export const building = {
       readonly id?: string;
     },
   ): string {
+    const sec = spec.section !== undefined ? memberSection(spec.section, "beam") : null;
+    checkPrecastSize(sec, spec);
+    const precast = isPrecastSection(sec) ? sec : null;
+    const material = spec.material ?? (precast ? STRUCTURAL_MATERIAL.precastConcrete : undefined);
     if (spec.baseOffset !== undefined && spec.startOffset !== undefined) throw new Error("Give the beam's start height as baseOffset or startOffset, not both.");
     const startOffset = spec.startOffset ?? spec.baseOffset;
     const startOffsetMm = startOffset !== undefined ? mm(startOffset, "Beam start offset") : undefined;
     const endOffsetMm = spec.endOffset !== undefined ? mm(spec.endOffset, "Beam end offset") : undefined;
     const mergedValues =
-      spec.material || spec.values || spec.section || spec.grade || spec.elasticModulus || spec.camber || spec.mark
+      material || spec.values || sec || spec.grade || spec.elasticModulus || spec.camber || spec.mark
         ? {
             ...(spec.values ?? {}),
-            ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
-            ...(spec.section ? { "struct.section": spec.section } : {}),
+            ...(material ? { [MATERIAL_ID_KEY]: material } : {}),
+            ...(sec ? { "struct.section": sec.id } : {}),
             ...(spec.grade ? { "struct.grade": spec.grade } : {}),
             ...(spec.elasticModulus ? { "struct.elastic_modulus": ksi(spec.elasticModulus, "Elastic modulus (E)") } : {}),
             ...(spec.camber ? { "struct.camber": mm(spec.camber, "Beam camber") } : {}),
             ...(spec.mark ? { mark: spec.mark } : {}),
           }
         : undefined;
+    // A precast member's rectangle is its overall section, for readers that only know width × depth.
+    const width = spec.width ?? (precast ? measure("length", qtyIn(precast.width, "mm"), "mm") : undefined);
+    const depth = spec.depth ?? (precast ? measure("length", qtyIn(precast.depth, "mm"), "mm") : undefined);
     const size =
-      spec.width !== undefined || spec.depth !== undefined
+      width !== undefined || depth !== undefined
         ? {
-            ...(spec.width !== undefined ? { widthMm: mm(spec.width, "Beam width") } : {}),
-            ...(spec.depth !== undefined ? { depthMm: mm(spec.depth, "Beam depth") } : {}),
+            ...(width !== undefined ? { widthMm: mm(width, "Beam width") } : {}),
+            ...(depth !== undefined ? { depthMm: mm(depth, "Beam depth") } : {}),
           }
         : undefined;
     const command: CreateElement = {
@@ -1406,9 +1467,9 @@ export const building = {
       levelId: levelOf(ctx, spec.level),
       kind: "beam",
       placement: { kind: "line", start: planMm(spec.from, "Beam start"), end: planMm(spec.to, "Beam end") },
-      ...(spec.classId ? { classId: spec.classId } : spec.section ? { classId: "struct.beam_steel" } : {}),
+      ...(spec.classId ? { classId: spec.classId } : sec ? { classId: precast ? "struct.beam_precast" : "struct.beam_steel" } : {}),
       ...(spec.typeId ? { typeId: spec.typeId } : {}),
-      ...(spec.section ? { label: spec.section } : {}),
+      ...(sec ? { label: sec.id } : {}),
       ...(startOffsetMm !== undefined ? { baseOffsetMm: startOffsetMm } : {}),
       ...(endOffsetMm !== undefined && endOffsetMm !== (startOffsetMm ?? 0) ? { endOffsetMm } : {}),
       ...(size ? { size } : {}),
@@ -2532,6 +2593,22 @@ export interface WallMountSpec {
   readonly offset?: Measure;
 }
 
+const supersededNoted = new WeakMap<ScriptContext, Set<string>>();
+
+/** A script placing an earlier built-in version (kept readable for models that have it) is told, once, which version the library offers now. */
+function noteSupersededType(ctx: ScriptContext, typeId: string): void {
+  if (!supersededBuiltinPartTypes().some((t) => t.id === typeId)) return;
+  const seen = supersededNoted.get(ctx) ?? new Set<string>();
+  if (seen.has(typeId)) return;
+  seen.add(typeId);
+  supersededNoted.set(ctx, seen);
+  const base = typeId.replace(/@\d+$/, "@");
+  const current = builtinPartTypes().find((t) => t.id.startsWith(base));
+  ctx.report("Earlier part type version", current
+    ? `${typeId} is an earlier version kept for models that placed it; the library offers ${current.id}${current.definition.description ? ` (${current.definition.description})` : ""}.`
+    : `${typeId} is an earlier version kept for models that placed it.`);
+}
+
 export interface PlaceSpec {
   readonly level: string;
   /**
@@ -2544,7 +2621,11 @@ export interface PlaceSpec {
   readonly type: string;
   /** Plan position. Required unless `onWall` names a wall with `along` or `toward`. */
   readonly at?: PlanPoint;
-  /** Height of its base above the level (a unit on a roof curb, a heater on a stand, a receptacle at 18" AFF). */
+  /**
+   * Height of its base above the level (a unit on a roof curb, a heater on a stand, a receptacle at 18" AFF).
+   * For a wall cabinet (panelboard, switchboard) at version 2, the bottom of the enclosure; version 1
+   * (`builtin:panelboard-…@1`) drew the enclosure 300 mm above this height.
+   */
   readonly height?: Measure;
   readonly rotationDeg?: number;
   readonly mark?: string;
@@ -2664,6 +2745,7 @@ export const equipment = {
     // The working model when the script has one (it sees types outside the script's reads), else the slice.
     const known = onWorkingIfAny(ctx, (model) => model.elements[spec.type] !== undefined) ?? ctx.model.find(spec.type) !== undefined;
     const libraryDefinition = known ? undefined : (builtinPartType(spec.type)?.definition ?? ctx.model.libraryPart(spec.type));
+    if (!known && libraryDefinition) noteSupersededType(ctx, spec.type);
     const host: PartHost | undefined = wallMount ? wallMount.host : spec.onSlab ? { kind: "slab", elementId: spec.onSlab } : undefined;
     const rotationDeg = wallMount ? wallMount.rotationDeg : spec.rotationDeg;
     const command: PlacePart = {

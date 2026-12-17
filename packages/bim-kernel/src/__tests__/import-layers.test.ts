@@ -222,6 +222,12 @@ const LAYER_RULES: readonly LayerRule[] = [
     from: (f) => !inKernel(f),
     to: (t, relative) => inKernel(t) && relative,
   },
+  {
+    id: "library-core-imports-no-engines",
+    why: "bim-library core keeps calculation and formula engines (bim-calc, bim-formula) behind injected adapters (bim-calc.ts, bim-formula.ts)",
+    from: (f) => packageOf(f) === "bim-library" && f !== "packages/bim-library/src/bim-formula.ts" && f !== "packages/bim-library/src/bim-calc.ts",
+    to: (t) => ["bim-calc", "bim-formula"].includes(packageOf(t) ?? ""),
+  },
 ];
 
 function layerViolations(graph: Graph, relativeEdges: ReadonlySet<string>): Record<string, string[]> {
@@ -301,9 +307,11 @@ describe("MutinyBIM import layers", () => {
     const bad = new Map(graph);
     bad.set(`${K}registry/types.ts`, [...(graph.get(`${K}registry/types.ts`) ?? []), `${K}routing/commands.ts`]);
     bad.set("packages/bim-units/src/index.ts", [...(graph.get("packages/bim-units/src/index.ts") ?? []), `${K}index.ts`]);
+    bad.set("packages/bim-library/src/items/demand-profile.ts", [...(graph.get("packages/bim-library/src/items/demand-profile.ts") ?? []), "packages/bim-calc/src/index.ts"]);
     const failures = ratchet(cycleGroups(bad), layerViolations(bad, relativeEdges), baseline).failures;
     expect(failures.some((f) => f.startsWith("schema-imports-no-domain") && f.endsWith(`${K}registry/types.ts -> ${K}routing/commands.ts`))).toBe(true);
     expect(failures.some((f) => f.startsWith("primitives-import-no-kernel"))).toBe(true);
+    expect(failures.some((f) => f.startsWith("library-core-imports-no-engines"))).toBe(true);
   });
 
   it("finds a deliberately added two-file cycle", () => {

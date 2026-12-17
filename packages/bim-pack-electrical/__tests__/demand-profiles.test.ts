@@ -148,7 +148,7 @@ describe("the reference building through a profile", () => {
       expect(p.demand.lines[i]!.demandVa).toBeCloseTo(line.demandVa, 6);
     }
     expect(p.demand.demandVa).toBeCloseTo(a.demand.demandVa, 6);
-    expect(p.demand.sizingVa).toBeCloseTo(a.demand.sizingVa, 6);
+    expect(p.demand.sizingVa).toBeCloseTo(a.demand.sizingVa!, 6);
     expect(p.demand.minimumDeviceA).toBe(a.demand.minimumDeviceA);
     expect(p.demand.largestMotor?.adderVa).toBeCloseTo(a.demand.largestMotor?.adderVa ?? Number.NaN, 6);
   });
@@ -616,6 +616,73 @@ describe("a panel that names its own demand profile", () => {
     profile: { id: "project.h1", label: "H1 lab demand", version: "1", base: "nec-2023", overrides: [{ line: "lighting", rule: { kind: "factor", factor: 0.5 }, reason: "Metered diversity", by: "A. Engineer, PE" }] },
   };
 
+  it("keeps inventory evidence across reload without offering sizing (#1330)", () => {
+    const b = referenceBuilding();
+    const profile = { ...saved.profile, inventoryOnly: true };
+    b.ok({ type: "save_catalog_entry", entry: { ...saved, profile } } as never);
+    set(b, { "electrical.demand_profile": profile.id, "electrical.demand_profile_reason": "Survey pending" });
+    b.head = JSON.parse(JSON.stringify(b.head));
+    const args = { panel: "H1", nec_edition: "2023" };
+    const result = read(b, "electrical.loads", args);
+    expect(result).toMatchObject({
+      sizingA: null,
+      demand: { minimumDeviceA: null, sizingVa: null, sizingHold: { code: "inventory_only", profile: profile.id } },
+      capacity: { limitA: null, headroomA: null, loadA: null },
+    });
+    expect(result.demand.demandVa).toBeGreaterThan(0);
+    expect(result.demand.notes).toContain("Set on H1: Survey pending");
+    expect(JSON.stringify(result.demand)).toContain("Metered diversity");
+    expect(read(b, "electrical.feeder_proposal", args)).toMatchObject({ refused: expect.stringContaining("Inventory only"), sizingHold: { code: "inventory_only" } });
+    expect(fieldText(b.head.elements, "h1", "demand_va", { rules: "nec-2023" })).toBe("");
+    const form = schedule(b);
+    expect(form.footer).toContain("Inventory only");
+    expect(form.totals.map(t => t.label)).toContain("INVENTORY SUBTOTAL");
+    expect(form.totals.map(t => t.label)).not.toContain("AVAILABLE CAPACITY");
+    expect(read(b, "electrical.check", { nec_edition: "2023" })).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ says: expect.stringContaining("Inventory only") })]) });
+    set(b, { "electrical.demand_profile": null, "electrical.demand_profile_reason": null });
+    expect(read(b, "electrical.feeder_proposal", args)).toHaveProperty("entry");
+  });
+
+  it.each(["h1", "mdp"])("withholds sizing across the supply path when %s holds the inventory (#1330)", (source) => {
+    const b = referenceBuilding();
+    b.place("separate", "panel480", { panel_name: "Separate" });
+    b.place("unit", "mech3", { voltage: 480, load_va: 3000 });
+    b.ok({ type: "create_service_link", linkId: "separate-load", sourceId: "separate", members: [{ elementId: "unit" }], electrical: { ratingA: 20 } });
+    const entry = { ...saved, profile: { ...saved.profile, inventoryOnly: true } };
+    b.ok({ type: "save_catalog_entry", entry } as never);
+    const report = (id: string) => electricalNodeDisplayReport(b.head, id, "nec-2023").report!;
+    const before = report("mdp").demand.demandVa;
+    const separate = report("separate");
+    expect(separate.demand.minimumDeviceA).toBeGreaterThan(0);
+    withUpgradePolicy(() => true, () => b.ok({ type: "set_element_values", elementIds: [source], values: { "electrical.demand_profile": saved.name, "electrical.demand_profile_reason": "Survey pending" } } as never));
+    for (const panel of ["H1", "MDP", "L1"]) {
+      expect(report(panel.toLowerCase())).toMatchObject({ sizingA: null, capacity: { headroomA: null }, demand: { minimumDeviceA: null } });
+      expect(read(b, "electrical.feeder_proposal", { panel, nec_edition: "2023", method: "standard" })).toMatchObject({ sizingHold: { code: "inventory_only" } });
+    }
+    expect(report("separate")).toEqual(separate);
+    if (source === "h1") expect(report("mdp").demand.demandVa).toBe(before);
+    b.ok({ type: "save_catalog_entry", entry: saved } as never);
+    expect(report("mdp").sizingA).toBeGreaterThan(0);
+    expect(report("l1").capacity.headroomA).not.toBeNull();
+    b.ok({ type: "save_catalog_entry", entry } as never);
+    expect(report("l1").capacity.headroomA).toBeNull();
+    expect(report("mdp").sizingA).toBeNull();
+  });
+
+  it("holds whole profiles without rounding real loads down across a rating (#1330)", () => {
+    const base = { ...necDemandProfile(necEdition("2020")), id: "test.whole", verification: { status: "unverified" as const, note: "Test fixture" } };
+    const run = (inventoryOnly: boolean, total: number) => profileElectricalRules("2020", { ...base, inventoryOnly }).demand({
+      node: "Allowance panel", system: { lineToLine: 480, lineToNeutral: 277, phases: 3, wires: 4 },
+      loads: [{ label: "Estimates", loadClass: "other", quantity: 12, continuous: false, va: total / 12 }],
+    });
+    const hold = run(true, 166276.88);
+    expect(hold.connectedVa).toBeCloseTo(166276.88, 6);
+    expect(hold).toMatchObject({ sizingVa: null, minimumDeviceA: null });
+    expect(run(false, 166276.88).minimumDeviceA).toBe(225);
+    expect(run(false, 167000).minimumDeviceA).toBe(225);
+    expect(run(false, 166000).minimumDeviceA).toBe(200);
+  });
+
   it("keeps the branch warning when the panel demand cannot be calculated", () => {
     const b = referenceDistribution();
     b.place("unit", "mech3", { voltage: 480, load_va: 240_000 }, "Unit");
@@ -817,14 +884,14 @@ describe("a panel that names its own demand profile", () => {
     // The board upstream is worked under its own rules: its independent report, the sibling's view of it and H1's view of it agree.
     const mdp = electricalNodeDisplayReport(b.head, "mdp", "nec-2023").report!;
     expect(mdp.rules.id).toBe("nec-2023");
-    expect(mdp.demand.sizingVa).toBeCloseTo(mdpBefore.demand.sizingVa, 6);
+    expect(mdp.demand.sizingVa).toBeCloseTo(mdpBefore.demand.sizingVa!, 6);
     expect(mdp.capacity.limitA).toBe(mdpBefore.capacity.limitA);
     const spareText = upstreamLimit("t1")!.description;
     expect(spareText).toBe(siblingBefore!.description);
     expect(upstreamLimit("h1")!.description).toBe(spareText);
     const upPer = mdp.connectedVa / mdp.connectedA;
-    const leftVa = mdp.capacity.limitA! * upPer - mdp.demand.sizingVa;
-    expect(upstreamLimit("h1")!.amps).toBeCloseTo((h1.report!.demand.sizingVa + leftVa) / (h1.report!.connectedVa / h1.report!.connectedA), 6);
+    const leftVa = mdp.capacity.limitA! * upPer - mdp.demand.sizingVa!;
+    expect(upstreamLimit("h1")!.amps).toBeCloseTo((h1.report!.demand.sizingVa! + leftVa) / (h1.report!.connectedVa / h1.report!.connectedA), 6);
 
     // H1 itself: the editor's helper, the printed schedule and the script read give the same figures.
     const loads = read(b, "electrical.loads", { panel: "H1", nec_edition: "2023" }) as Out & { capacity: { limitedBy: { amps: number } | null } };
@@ -1009,8 +1076,10 @@ describe("area served by a panel", () => {
     expect(warnings(b)).toEqual([expect.stringContaining("exclusions")]);
     const board = new ElectricalLoadEngine(necElectricalRules("2023")).report(b.head, "mdp")!;
     const limit = next.capacity.limits.find((l) => l.kind === "upstream")!;
-    expect(limit.amps - next.capacity.loadA).toBeCloseTo(board.capacity.headroomA!, 6);
-    expect(read(b, "electrical.check", { method: "dwelling_optional", facts: { floor_area: 50 } })).toMatchObject({ refused: expect.stringContaining("one served area") });
+    expect(limit.amps - next.capacity.loadA!).toBeCloseTo(board.capacity.headroomA!, 6);
+    // The whole model has several boards: one floor_area can't serve them all. Scoped to H1 alone, it can.
+    expect(read(b, "electrical.check", { panel: undefined, method: "dwelling_optional", facts: { floor_area: 50 } })).toMatchObject({ refused: expect.stringContaining("one served area") });
+    expect(read(b, "electrical.check", { method: "dwelling_optional", facts: { floor_area: 50 } })).toMatchObject({ scope: { panel: "H1", nodes: ["H1"] } });
   });
 });
 
@@ -1047,7 +1116,7 @@ describe("the distribution check follows a panel's own profile", () => {
     const mdp = new ElectricalLoadEngine(necElectricalRules("2023")).report(b.head, "mdp")!;
     const h1 = ELECTRICAL_SCRIPT_READS.find((entry) => entry.id === "electrical.loads")!.run(b.head, { panel: "H1", nec_edition: "2023" }) as typeof mdp;
     const upstream = h1.capacity.limits.find((limit) => limit.kind === "upstream")!;
-    expect(upstream.amps - h1.capacity.loadA).toBeCloseTo(mdp.capacity.headroomA!, 6);
+    expect(upstream.amps - h1.capacity.loadA!).toBeCloseTo(mdp.capacity.headroomA!, 6);
     const editor = electricalNodeDisplayReport(b.head, "h1", new ElectricalLoadEngine(necElectricalRules("2023"))).report!;
     expect(editor.demand.demandVa).toBe(h1.demand.demandVa);
     expect(editor.capacity).toEqual(h1.capacity);

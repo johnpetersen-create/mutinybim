@@ -57,7 +57,7 @@ describe("k14 stored diagram kinds are open", () => {
       expect(diagramKindLabel(KIND)).toBe("Tray diagram");
       const view = m.head.elements["v-tray"];
       if (view?.kind !== "view") throw new Error("no view");
-      expect(evaluateDiagram(m.head.elements, view)?.kind).toBe(KIND);
+      expect(evaluateDiagram(m.head.elements, view, "imperial")?.kind).toBe(KIND);
     });
   });
 
@@ -93,7 +93,7 @@ describe("k14 stored diagram kinds are open", () => {
     if (view?.kind !== "view") throw new Error("no view");
     const errors = jest.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      const ev = evaluateDiagram(m.head.elements, view);
+      const ev = evaluateDiagram(m.head.elements, view, "imperial");
       expect(ev?.items ?? []).toEqual([]);
       expect(errors).toHaveBeenCalled();
     } finally {

@@ -1,12 +1,13 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { ROOT_LINEAGE_ID } from "@permitzip/bim-kernel/lineages";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
+import { SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
 import { SHOWCASE_COPIES, seedShowcaseCopies } from "../src/showcase-copies";
 
 /**
- * `npm run demo` opens the Showcase Campus with three working copies: a
- * private MEP option, a contractor coordination copy and a clean owner
- * review copy. Main is the design record and never changes when a copy does.
+ * `npm run demo` opens the Showcase Campus with four working copies: a
+ * private MEP option, a contractor coordination copy, a clean owner
+ * review copy and a finished MEP test branch for the G-707 close walkthrough. Main is the design record and never changes when a copy does.
  */
 describe("Showcase working copies", () => {
   test("seeds each copy once, edits only the copy, and leaves Main as it was", async () => {
@@ -32,5 +33,50 @@ describe("Showcase working copies", () => {
 
     const owner = await (await host.open(made[2]!.modelId))!.sequencer.head();
     expect(owner.elements["dc-crah-1"]).toEqual(before.elements["dc-crah-1"]);
+  });
+
+  test("seeds the G-707 test branch open, and closing it keeps its history (#1244)", async () => {
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-close-test"));
+    const base = (await host.main.sequencer.head()).modelId;
+    const made = await seedShowcaseCopies(host, () => "2026-12-05T00:00:00.000Z");
+    const seeded = made.find((c) => c.name === SHOWCASE_CLOSABLE_BRANCH)!;
+    const listed = (await host.registry.list(base)).find((b) => b.name === SHOWCASE_CLOSABLE_BRANCH)!;
+    expect(listed).toMatchObject({ modelId: seeded.modelId, state: "open" });
+    const head = await (await host.open(seeded.modelId))!.sequencer.head();
+    expect((head.elements["dc-crah-1"] as { values?: Record<string, unknown> }).values?.serves).toBe("Data Hall 01 (test: carried into the unified set)");
+
+    await expect(host.registry.close(seeded.modelId)).resolves.toMatchObject({ state: "closed" });
+    expect((await host.registry.list(base)).find((b) => b.modelId === seeded.modelId)).toMatchObject({ state: "closed" });
+    const kept = await (await host.open(seeded.modelId))!.sequencer.head();
+    expect(kept.revision).toBe(head.revision);
+    expect(kept.elements["dc-crah-1"]).toEqual(head.elements["dc-crah-1"]);
+  });
+
+  test("seeds a trade branch from the unified set, and merging it lands there, never on Main (#1339)", async () => {
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-merge-into-test"));
+    const before = await host.main.sequencer.head();
+    const base = before.modelId;
+    const made = await seedShowcaseCopies(host, () => "2026-12-05T00:00:00.000Z");
+    const unified = made.find((c) => c.name === SHOWCASE_UNIFIED_BRANCH)!;
+    const trade = made.find((c) => c.name === SHOWCASE_TRADE_BRANCH)!;
+    const rows = await host.registry.rows(base);
+    const unifiedRow = rows.find((r) => r.lineage.name === SHOWCASE_UNIFIED_BRANCH)!;
+    const tradeRow = rows.find((r) => r.lineage.name === SHOWCASE_TRADE_BRANCH)!;
+    expect(tradeRow.lineage.parent).toEqual({ lineageId: unifiedRow.lineage.id, revision: unified.revision });
+
+    const service = host.main.hub as unknown as { options: { branches: { handle: (msg: unknown, who: unknown) => Promise<{ type: string; status?: string; revision?: number; edits?: readonly string[]; reason?: string }> } } };
+    const who = { actorId: "firm:mep-eor", canWrite: true };
+    const preview = await service.options.branches.handle({ type: "branch_merge_into", requestId: "p", source: tradeRow.lineage.id, target: unifiedRow.lineage.id, preview: true }, who);
+    expect(preview).toMatchObject({ type: "branch_merge_into_result", status: "preview", edits: ["dc-crah-1"] });
+    const merged = await service.options.branches.handle({ type: "branch_merge_into", requestId: "m", source: tradeRow.lineage.id, target: unifiedRow.lineage.id }, who);
+    expect(merged).toMatchObject({ status: "merged", revision: unified.revision + 1 });
+    const crah = (await (await host.open(unified.modelId))!.sequencer.head()).elements["dc-crah-1"] as { values?: Record<string, unknown> };
+    // Both edits: the unified set's "serves" and the trade branch's "chw_loop" (different fields, merged cleanly).
+    expect(crah.values).toMatchObject({ serves: "Data Hall 01 (unified construction set)", chw_loop: "Primary CHW (condensate to floor sink, plumbing)" });
+    expect(trade.modelId).not.toBe(unified.modelId);
+
+    const intoMain = await service.options.branches.handle({ type: "branch_merge_into", requestId: "x", source: unifiedRow.lineage.id, target: "main" }, who);
+    expect(intoMain.type).toBe("request_refused");
+    expect((await host.main.sequencer.head()).revision).toBe(before.revision);
   });
 });

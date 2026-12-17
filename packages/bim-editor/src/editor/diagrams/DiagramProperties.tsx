@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, EyeOff, RotateCcw, TriangleAlert } from 'lucide-react'
-import { diagramKindLabel, elementsOfKind, evaluateDiagram, resolveField, type DiagramHints, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { diagramKindLabel, elementsOfKind, evaluateDiagram, unitSystemOf, resolveField, type DiagramHints, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
@@ -45,7 +45,8 @@ interface Props {
 export function DiagramProperties({ model, view, selectedIds, canEdit, blockedReason, submit, onSelect }: Props) {
   const [error, setError] = useState<string | null>(null)
   const def = view.props?.diagram
-  const evaluation = useMemo(() => evaluateDiagram(model.elements, view), [model.elements, view])
+  const units = unitSystemOf(model)
+  const evaluation = useMemo(() => evaluateDiagram(model.elements, view, units), [model.elements, view, units])
   if (!def || !evaluation) return null
   const hints: DiagramHints = def.hints ?? {}
   const isOneLine = def.kind === 'one_line'

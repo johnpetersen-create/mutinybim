@@ -3,6 +3,7 @@ import type { DrawingItem } from "../documents";
 import type { Pen, Primitive, Tone } from "../drawing/sheet";
 import type { Vec2 } from "../types";
 import { activeSymbolRegistry, draftingFormOf, symbolById } from "../categories/symbol-registry";
+import { COMPONENT_OPTIONS_MAX, shapedComponent, type ComponentOptions } from "./component-forms";
 
 /** Protocol feature gating CAD drafting standards: halftone/screened hatch tone, extended hatch patterns, opaque note masks, and filled leader arrows/dots. */
 export const DRAFTING_CAD_STANDARDS_FEATURE = "drafting:cad_standards";
@@ -119,6 +120,8 @@ export interface ComponentPlacement {
   readonly mirror?: boolean;
   /** Repeating detail only: distance between copies (default: the symbol's width). */
   readonly spacingMm?: number;
+  /** A parametric component's options (`kernel.component_form`): only those set; a length in mm. Absent: its defaults. */
+  readonly options?: ComponentOptions;
 }
 
 export interface BattSpec {
@@ -177,6 +180,10 @@ export const componentPlacementSchema = z
     rotationDeg: z.number().finite().min(-360).max(360).optional(),
     mirror: z.boolean().optional(),
     spacingMm: z.number().positive().max(100_000).optional(),
+    options: z
+      .record(z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/), z.union([z.string().max(120), z.number().finite(), z.boolean()]))
+      .refine((o) => Object.keys(o).length <= COMPONENT_OPTIONS_MAX, `A detail component stores at most ${COMPONENT_OPTIONS_MAX} options.`)
+      .optional(),
   })
   .strict();
 export const battSpecSchema = z.object({ thicknessMm: z.number().positive().max(10_000) }).strict();
@@ -796,12 +803,20 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
       const sym = item.component ? detailComponent(item.component.symbolId) : undefined;
       if (!at || !sym || !item.component) return true;
       const before = ctx.prims.length;
-      drawSymbol(ctx.prims, sym, placeSymbol(sym, at, item.component), ctx.toPaper, ctx.scale);
+      const shaped = shapedComponent(sym, item.component);
+      const map = placeSymbol(shaped.sym, at, item.component);
+      drawSymbol(ctx.prims, shaped.sym, map, ctx.toPaper, ctx.scale);
+      for (const label of shaped.labels) {
+        const p = ctx.toPaper(map(label.at));
+        // Paper runs y down: a hanging label drops by its cap height. A mirrored component reads its labels from the other side.
+        const anchor = item.component.mirror && label.anchor !== "middle" ? (label.anchor === "start" ? "end" : "start") : label.anchor;
+        ctx.prims.push({ kind: "text", at: label.below ? { x: p.x, y: p.y + label.sizeMm } : p, text: label.text, size: label.sizeMm, anchor });
+      }
       if ((tone && tone !== "ink") || dash) {
         for (let i = before; i < ctx.prims.length; i++) {
           const pr = ctx.prims[i]!;
           if (pr.kind === "line") ctx.prims[i] = { ...pr, ...(tone && tone !== "ink" ? { tone } : {}), ...(dash ? { dash } : {}) };
-          else if (pr.kind === "fill" && tone && tone !== "ink") ctx.prims[i] = { ...pr, tone };
+          else if ((pr.kind === "fill" || pr.kind === "text") && tone && tone !== "ink") ctx.prims[i] = { ...pr, tone };
         }
       }
       return true;
@@ -811,13 +826,15 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
       const sym = item.component ? detailComponent(item.component.symbolId) : undefined;
       if (!a || !b || !sym || !item.component) return true;
       const l = len(sub(b, a));
-      const spacing = item.component.spacingMm ?? item.component.widthMm ?? sym.widthMm;
+      const base = shapedComponent(sym, { options: item.component.options, heightMm: item.component.heightMm }).sym;
+      const spacing = item.component.spacingMm ?? item.component.widthMm ?? base.widthMm;
       const u = mul(sub(b, a), 1 / (l || 1));
       const count = Math.min(500, Math.max(1, Math.floor(l / spacing + 1e-6)));
-      const width = item.component.widthMm ?? Math.min(sym.widthMm, spacing);
+      const width = item.component.widthMm ?? Math.min(base.widthMm, spacing);
+      const shaped = shapedComponent(sym, { ...item.component, widthMm: width }).sym;
       for (let i = 0; i < count; i++) {
         const origin = add(a, mul(u, i * spacing));
-        drawSymbol(ctx.prims, sym, placeSymbol(sym, origin, { ...item.component, widthMm: width }, add(origin, mul(u, width))), ctx.toPaper, ctx.scale);
+        drawSymbol(ctx.prims, shaped, placeSymbol(shaped, origin, { ...item.component, widthMm: width }, add(origin, mul(u, width))), ctx.toPaper, ctx.scale);
       }
       return true;
     }
@@ -832,18 +849,25 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
   }
 }
 
+/** A repeating detail's default height: its component's, for its options. */
+function repeatHeightMm(component: ComponentPlacement | undefined): number {
+  const sym = component ? detailComponent(component.symbolId) : undefined;
+  return sym && component ? shapedComponent(sym, { options: component.options }).sym.heightMm : 0;
+}
+
 /** The paper box of a detailing item (selection and collisions). */
 export function detailItemBounds(item: DrawingItem, toPaper: (p: Vec2) => Vec2): { min: Vec2; max: Vec2 } | null {
   let pts: Vec2[] = [];
   if (item.shape === "component" && item.points[0] && item.component) {
     const sym = detailComponent(item.component.symbolId);
     if (sym) {
-      const map = placeSymbol(sym, item.points[0], item.component);
+      const shaped = shapedComponent(sym, item.component).sym;
+      const map = placeSymbol(shaped, item.points[0], item.component);
       pts = ([[0, 0], [1, 0], [1, 1], [0, 1]] as const).map((p) => toPaper(map(p)));
     }
   } else if ((item.shape === "repeat" || item.shape === "batt") && item.points.length === 2) {
     const [a, b] = item.points;
-    const h = item.shape === "batt" ? (item.batt?.thicknessMm ?? 0) : (item.component?.heightMm ?? detailComponent(item.component?.symbolId ?? "")?.heightMm ?? 0);
+    const h = item.shape === "batt" ? (item.batt?.thicknessMm ?? 0) : (item.component?.heightMm ?? repeatHeightMm(item.component));
     if (a && b) {
       const l = len(sub(b, a)) || 1;
       const n = { x: -(b.y - a.y) / l, y: (b.x - a.x) / l };

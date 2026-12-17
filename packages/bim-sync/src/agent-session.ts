@@ -209,6 +209,11 @@ export class AgentSession {
   }
 
   /** The model server answers `coverage_check` here (round 9). */
+  /** #1339: the server merges branches into branches and forks named branches. */
+  mergeIntoAvailable(): boolean {
+    return this.client.mergeIntoAvailable();
+  }
+
   coverageAvailable(): boolean {
     return this.client.coverageAvailable();
   }

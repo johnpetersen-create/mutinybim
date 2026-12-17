@@ -11,7 +11,7 @@
  * comes in as the box it was, and the report says so.
  */
 import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, landImport, type BimElement, type ModelState, type PartInstance } from "@permitzip/bim-kernel";
-import { runScript, sliceModel, type ScriptDefinition } from "@permitzip/bim-script";
+import { building, defineScript, equipment, runScript, sliceModel, units, type ScriptDefinition } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
@@ -102,16 +102,32 @@ describe("importIfc keeps a part at its placement (#65)", () => {
     }
   });
 
-  it("electrical-room: the panel stays on its wall, its box in front of and above its insertion point", async () => {
-    const model = await build(electricalRoom);
+  // Preserve the original #65 regression: the first version's solid began 300 mm above its insertion point.
+  const earlierPanel = defineScript({
+    kind: "layout", reads: { levels: true }, parameters: {},
+    run(ctx) {
+      const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+      building.walls(ctx, { level, points: [at(32, 14), at(0, 14)], thickness: units.in(6), height: units.ft(9) });
+      equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@1", at: at(2, 13.5), onWall: "nearest", mark: "LP-1" });
+    },
+  });
+
+  it.each([
+    ["earlier cabinet", earlierPanel, 0, 300],
+    ["electrical-room", electricalRoom, 1219.2, 0],
+  ] as const)("%s: the panel stays on its wall and preserves its mounting reference", async (_name, script, offsetMm, bottom) => {
+    const model = await build(script);
     const { plan, pairs } = roundTrip(model);
     const panel = pairs.find((p) => p.stored.mark === "LP-1");
-    expect(panel?.got).toMatchObject({ position: { x: 609.6, y: 4191 }, offsetMm: 0, rotationDeg: 180 });
+    expect(panel?.got).toMatchObject({ position: { x: 609.6, y: 4191 }, offsetMm, rotationDeg: 180 });
     const type = plan.records.find((r) => r.id === panel?.got.typeId);
     const box = type?.kind === "part_type" ? type.definition.geometry[0] : undefined;
-    // 361.95 wide, 101.6 deep, 762 tall; the back on the wall and the bottom 300 mm up, as the type draws it.
+    // Check the exported solid independently of the imported insertion point.
+    expect(panel?.bounds.min.z).toBeCloseTo(offsetMm + bottom, 3);
+    expect(panel?.bounds.max.z).toBeCloseTo(offsetMm + bottom + 762, 3);
     const width = expect.closeTo(361.95, 0);
-    expect(box).toEqual({ kind: "box", center: [0, 50.8, 681], size: [width, 101.6, 762] });
+    expect(box).toEqual({ kind: "box", center: [0, 50.8, bottom + 381], size: [width, 101.6, 762] });
     expect(type?.kind === "part_type" ? type.definition.symbol : null).toEqual([{ kind: "rect", center: [0, 50.8], size: [width, 101.6] }]);
   });
 

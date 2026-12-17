@@ -97,7 +97,8 @@ that is:
 
 ```ts
 import { bimFormulaEngine, bimUnitsCatalog } from "@permitzip/bim-library/bim-formula";
-const env = { formula: bimFormulaEngine, units: bimUnitsCatalog, registry: fieldProviderRegistry() };
+import { bimDemandProfileCheck } from "@permitzip/bim-library/bim-calc";
+const env = { formula: bimFormulaEngine, units: bimUnitsCatalog, checkDemandProfile: bimDemandProfileCheck, registry: fieldProviderRegistry() };
 ```
 
 A calculation's expression uses the formula engine's syntax. Its own

@@ -54,6 +54,8 @@ export interface SliceBranchInfo {
   readonly name: string;
   readonly state: string;
   readonly baseRevision: number;
+  /** #1339: the branch this one was started from; null (or absent, on an older host) when it was started from Main. */
+  readonly parentId?: string | null;
 }
 
 export interface ModelSlice {
@@ -192,6 +194,7 @@ const sliceBranchInfoSchema = z.object({
   name: z.string().min(1).max(80),
   state: z.string().min(1).max(40),
   baseRevision: z.number().int().min(0),
+  parentId: z.string().min(1).max(64).nullable().optional(),
 });
 
 const linkedSurfaceElementSchema = z.object({

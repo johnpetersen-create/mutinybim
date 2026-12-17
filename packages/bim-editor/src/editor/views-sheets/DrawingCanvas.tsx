@@ -1,12 +1,13 @@
 'use client'
 
+import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SheetTitle } from '../../contracts/building-model/sheet-title'
 import { toast } from 'sonner'
 import { escapeLeavesField, leftFieldHint } from '../escape-step'
 import { ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
-import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, STANDARD_SCALES, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
+import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, DEFAULT_PLAN_SCALE, paperSizeText, unitSystemOf, type UnitSystem, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
   tagLinkedDetail,
   formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
@@ -2139,7 +2140,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
     const id = newId('vp')
     if (send({ type: 'place_viewport', viewportId: id, sheetId: target.sheetId, viewId, center: at }, `place ${view.name}`)) {
       setSelection({ kind: 'viewport', id })
-      toast.success(`${view.name} placed at ${scaleLabel(view.props?.scale ?? 48)}. Double-click it to edit the view on the sheet.`)
+      toast.success(`${view.name} placed at ${scaleLabel(view.props?.scale ?? DEFAULT_PLAN_SCALE, unitSystemOf(model))}. Double-click it to edit the view on the sheet.`)
     }
   }
 
@@ -3790,6 +3791,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
           <ViewportProperties
             name={selectedViewport.view.name}
             scale={selectedViewport.viewport.scale}
+            units={unitSystemOf(model)}
             title={selectedViewport.viewport.title ?? 'with_line'}
             northArrow={viewportNorthArrow(model, selectedViewport.viewport, selectedViewport.view) !== null}
             size={selectedViewport.frame.size}
@@ -4601,6 +4603,7 @@ const VIEWPORT_TITLE_OPTIONS: readonly { readonly value: ViewportTitle; readonly
 ]
 
 function ViewportProperties({
+  units,
   name,
   scale,
   title,
@@ -4620,6 +4623,7 @@ function ViewportProperties({
 }: {
   name: string
   scale: number
+  units: UnitSystem
   title: ViewportTitle
   northArrow: boolean
   size: Vec2
@@ -4640,7 +4644,7 @@ function ViewportProperties({
       <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Viewport</span>
       <span className="text-sm font-medium">{name}</span>
       <span className="text-xs text-muted-foreground">
-        {(size.x / 25.4).toFixed(2)}&quot; × {(size.y / 25.4).toFixed(2)}&quot; on paper: the view&apos;s crop box at this scale.
+        {paperSizeText(size.x, size.y, units)} on paper: the view&apos;s crop box at this scale.
       </span>
       <div className="flex gap-2">
         <Button variant="outline" size="sm" className="flex-1" onClick={onEditHere} disabled={editing} data-testid="open-view-on-sheet">
@@ -4652,20 +4656,7 @@ function ViewportProperties({
       </div>
       <Field>
         <FieldLabel htmlFor="vp-scale">Scale on this sheet</FieldLabel>
-        <Select value={String(scale)} onValueChange={(v) => onScale(Number(v))} disabled={!canEdit}>
-          <SelectTrigger id="vp-scale" size="sm">
-            <SelectValue placeholder={scaleLabel(scale)} />
-          </SelectTrigger>
-          <SelectContent className={CLOSES_AT_ONCE}>
-            <SelectGroup>
-              {STANDARD_SCALES.map((s) => (
-                <SelectItem key={s.scale} value={String(s.scale)}>
-                  {s.label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
+        <DrawingScaleSelect id="vp-scale" units={units} value={scale} onChange={onScale} disabled={!canEdit} contentClassName={CLOSES_AT_ONCE} />
         <FieldDescription>{isometric ? '3D views print from their own camera, cropped to their 3D box; scale sets their size.' : canEdit ? 'The crop box stays; the frame grows or shrinks on paper.' : blockedReason}</FieldDescription>
       </Field>
       {!isSchedule && (

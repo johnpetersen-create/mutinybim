@@ -44,7 +44,6 @@ function modelWithLevel(): ModelState {
 }
 
 const READS: ScriptReads = { levels: true, kinds: ["wall", "opening", "part", "part_type", "service_link", "run_segment", "run_fitting"] };
-const RTU = "builtin:rtu-5-ton@1";
 
 interface Stopped {
   readonly err: unknown;
@@ -94,20 +93,23 @@ describe("script-refusal-codes: a step the kernel refuses carries its code and e
     expect(got.refusal).toEqual({ kernel_code: "wrong_kind", element_ids: [sourceId] });
   });
 
-  it("a part with runs connected can't be rotated: anchored_would_move, naming the part", async () => {
+  it.each(["builtin:rtu-5-ton@1", "builtin:rtu-5-ton@2"])("%s with runs connected can't be rotated: anchored_would_move, naming the part", async (type) => {
     let unitId = "";
     let steps = 0;
     const got = await stoppedBy((ctx) => {
-      const unit = equipment.place(ctx, { level: "L1", type: RTU, at: at(30, 15), height: units.ft(14), mark: "RTU-1" });
+      const unit = equipment.place(ctx, { level: "L1", type, at: at(30, 15), height: units.ft(14), mark: "RTU-1" });
       unitId = unit.id;
       const counted: ScriptContext = { ...ctx, edit: (c) => (steps++, ctx.edit(c)) };
       routes.along(counted, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air", name: "Supply air" }, height: units.ft(11), from: unit.connector("supply"), points: [at(15, 15), at(8, 15)] });
       ctx.edit({ type: "rotate_elements", ids: [unit.id], angleDeg: 90 });
     });
-    expect(got.message).toMatch(/^Step \d+ \(rotate_elements\) was refused: RTU-1 has runs connected to it; disconnect them before rotating it$/);
+    const [reason, ...reports] = got.message.split(". What it reported before stopping: ");
+    expect(reason).toBe(`Step ${steps + 2} (rotate_elements) was refused: RTU-1 has runs connected to it; disconnect them before rotating it`);
+    if (type.endsWith("@1")) {
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toMatch(/^Earlier part type version: "builtin:rtu-5-ton@1 is an earlier version.*offers builtin:rtu-5-ton@2 /);
+    } else expect(reports).toEqual([]);
     expect(got.refusal).toEqual({ kernel_code: "anchored_would_move", element_ids: [unitId] });
-    // Steps count from 1 over everything the script sent: the placement, the route's own steps, then the rotation.
-    expect(got.message).toContain(`Step ${steps + 2} (`);
   });
 
   it("a conduit bent past 360° between pull points: unsupported_geometry, and no element to name", async () => {

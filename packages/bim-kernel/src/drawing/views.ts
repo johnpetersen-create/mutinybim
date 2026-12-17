@@ -1,4 +1,4 @@
-import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
+import { lengthText, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
 import { activeCategoryRegistry, isRepetitiveDevicePartCategory, type CategoryRegistry } from "../categories/registry";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import type { PackSet } from "../packs/set";
@@ -6,9 +6,10 @@ import { registerRevisionCarry } from "../revision-carry";
 import { disciplineCovers, disciplineDef } from "../disciplines/registry";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
 import { siteOf } from "../site";
-import { frameOverhang, type ViewportOverhang } from "../layout/sheet-layout";
+import { OVERHANG_TOLERANCE_MM, frameOverhang, type ViewportOverhang } from "../layout/sheet-layout";
 import { NORTH_ARROW_RADIUS_MM, drawNorthArrow, viewRotationDeg, viewportNorthArrow } from "./north";
 import { drawTitleBlock } from "./title-block";
+import { TITLE_BLOCK_MIN_CAP_MM, fitTitleBlockText, type TitleBlockFitRecord } from "./title-block-fit";
 import { withSheetFieldValues } from "../project-parameters";
 import { DOCUMENT_ZONE, documentIndex, viewContentItems } from "../commands/views";
 import { TEXT_WIDTH_PER_CHAR, effectiveCrop, rectCenter, viewWindow, windowPaperSize, type Rect } from "../crop";
@@ -1070,6 +1071,11 @@ function spaceLabelsShown(view: ViewElement): boolean {
   return generatedTagsShown(view) && categoryLook(view, "space_labels").visible;
 }
 
+/** Whether a plan prints its rooms' and spaces' automatic name and number labels (Rooms shown, space labels and tags on). */
+export function automaticSpaceLabelsShown(view: ViewElement): boolean {
+  return categoryLook(view, "rooms").visible && spaceLabelsShown(view);
+}
+
 function runInsulationHidden(view: Pick<ViewElement, "props">): boolean {
   return insulationHiddenInView(view);
 }
@@ -1190,7 +1196,7 @@ function drawPlan(
   const resolvedLevelId = resolvedLevel?.id ?? view.props?.level ?? "";
   const planRange = planReachRange(model, view) ?? { lowMm: floor - 1, highMm: floor + 3500 };
   const matchesPlanUnderlay = (u: Extract<BimElement, { kind: "drawing_underlay" }>) =>
-    underlayMatchesPlanView(model.elements, u, view, resolvedLevel?.id, floor, planRange.lowMm, planRange.highMm);
+    !hidden(model, view, u) && underlayMatchesPlanView(model.elements, u, view, resolvedLevel?.id, floor, planRange.lowMm, planRange.highMm);
   const planPt = (pt: { readonly x: number; readonly y: number; readonly z: number }): Vec2 => ({ x: pt.x, y: pt.y });
   drawVectorUnderlays(model, p, "background", matchesPlanUnderlay, planPt);
   const drawPlanForegroundUnderlays = () => drawVectorUnderlays(model, p, "foreground", matchesPlanUnderlay, planPt);
@@ -2174,7 +2180,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   drawLevelLines(model, view, p, floor);
   drawSectionGridLines(model, view, p, cut.start, cut.end, cutLen);
   const matchesSectionUnderlay = (u: Extract<BimElement, { kind: "drawing_underlay" }>) =>
-    underlayMatchesSectionView(model.elements, u, view, cut.start, cut.end, cut.direction, cut.depthMm);
+    !hidden(model, view, u) && underlayMatchesSectionView(model.elements, u, view, cut.start, cut.end, cut.direction, cut.depthMm);
   const sectionPt = (pt: { readonly x: number; readonly y: number; readonly z: number }): Vec2 => {
     const pr = projector.project(pt);
     return { x: pr.u, y: pr.v };
@@ -3140,6 +3146,49 @@ export function sheetViewportOverhangs(model: ModelState, sheetId: string): View
   return out;
 }
 
+/** Two viewports on one sheet whose printed frames overlap: what one prints lands on the other. */
+export interface ViewportOverlap {
+  readonly sheetId: string;
+  readonly viewportIds: readonly [string, string];
+  readonly viewIds: readonly [string, string];
+  /** The shared rectangle, paper mm. */
+  readonly box: { readonly min: Vec2; readonly max: Vec2 };
+  readonly message: string;
+}
+
+/**
+ * Viewports on a sheet whose printed frames overlap by more than the drawing-area tolerance both ways (in sheet
+ * order). A frame is what prints: a schedule's includes its title, headings, rows, group and grand totals and its
+ * footer notes, as it grows from its top-left corner. Pairwise over one sheet's viewports.
+ */
+export function sheetViewportOverlaps(model: ModelState, sheetId: string): ViewportOverlap[] {
+  const sheet = model.elements[sheetId];
+  if (sheet?.kind !== "sheet" || sheet.deleted) return [];
+  const units = unitSystemOf(model);
+  const boxes = sheetViewports(model, sheet).map(({ viewport, view }) => {
+    const f = frameForViewport(model, viewport, view);
+    return { viewport, view, min: { x: f.center.x - f.size.x / 2, y: f.center.y - f.size.y / 2 }, max: { x: f.center.x + f.size.x / 2, y: f.center.y + f.size.y / 2 } };
+  });
+  const out: ViewportOverlap[] = [];
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i]!;
+      const b = boxes[j]!;
+      const min = { x: Math.max(a.min.x, b.min.x), y: Math.max(a.min.y, b.min.y) };
+      const max = { x: Math.min(a.max.x, b.max.x), y: Math.min(a.max.y, b.max.y) };
+      if (max.x - min.x <= OVERHANG_TOLERANCE_MM || max.y - min.y <= OVERHANG_TOLERANCE_MM) continue;
+      out.push({
+        sheetId,
+        viewportIds: [a.viewport.id, b.viewport.id],
+        viewIds: [a.view.id, b.view.id],
+        box: { min, max },
+        message: `Viewports "${a.view.name}" and "${b.view.name}" on sheet ${sheet.number} overlap by ${paperSizeText(max.x - min.x, max.y - min.y, units)}, so what one prints lands on the other. Move one of them, or resize it.`,
+      });
+    }
+  }
+  return out;
+}
+
 /**
  * What a printed sheet depends on: the sheet, its viewports, its views and
  * their drawing items, and the model elements on the levels its views show
@@ -3467,7 +3516,7 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
           ? `SCALE: ${dualScaleLabel(view.props.profile.horizontalScale, view.props.profile.verticalScale, view.props.profile.stationStyle === "metric" ? "metric" : "imperial")}`
           : view.viewType === "detail" && viewport.scale === 1
             ? "SCALE: NONE"
-            : `SCALE: ${scaleLabel(viewport.scale)}`;
+            : `SCALE: ${scaleLabel(viewport.scale, unitSystemOf(model))}`;
     const backRef = referencingSheet(model, view);
     const bubble = !!backRef && shown.number;
     const tl = viewportTitleLayout(frame, viewport, view.name, !!backRef);
@@ -3541,12 +3590,13 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
       ...(images.length > 0 ? { images } : {}),
       fonts: drawn.fonts,
       ...(drawn.codeSlot ? { codeSlot: drawn.codeSlot } : {}),
+      ...(drawn.fits.length > 0 ? { titleBlockFits: drawn.fits } : {}),
       ...(finalBounds && Object.keys(finalBounds).length > 0 ? { itemBounds: finalBounds } : {}),
       ...(Object.keys(clipRegions).length > 0 ? { clipRegions } : {}),
       crossingsBroken: true,
     };
   }
-  drawTitleBlockFor(finalPrims, sheet, paper, opts);
+  const titleBlockFits = drawTitleBlockFor(finalPrims, sheet, paper, opts);
   return {
     paper,
     revision: model.revision,
@@ -3557,6 +3607,7 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
     schedule: [],
     textBlocks: finalBlocks,
     ...(images.length > 0 ? { images } : {}),
+    ...(titleBlockFits.length > 0 ? { titleBlockFits } : {}),
     ...(finalBounds && Object.keys(finalBounds).length > 0 ? { itemBounds: finalBounds } : {}),
     ...(Object.keys(clipRegions).length > 0 ? { clipRegions } : {}),
     crossingsBroken: true,
@@ -4304,7 +4355,16 @@ export function titleFieldLayout(keys: readonly string[], firstY: number, lastY:
   };
 }
 
-function drawTitleBlockFor(prims: Primitive[], sheet: Sheet, paper: Vec2, opts: SheetDrawOptions): void {
+/** Room down a built-in field for a wrapped value: from 0.3 mm under the field's line to 1 mm of descender room above the next field's rule. */
+const FIELD_VALUE_HEIGHT_MM = 7.7;
+
+/**
+ * The built-in title block (no library row). Every value fits its slot through
+ * `fitTitleBlockText` (`title-block-fit.ts`): PROJECT and SHEET TITLE wrap to a
+ * second line, then shrink; the rest shrink on one line. Returns the values it
+ * wrapped, shrank or could not fit, for the scene and Print Proof.
+ */
+function drawTitleBlockFor(prims: Primitive[], sheet: Sheet, paper: Vec2, opts: SheetDrawOptions): TitleBlockFitRecord[] {
   const small = paper.x < 600;
   const w = small ? 70 : 100;
   const x = paper.x - 12.7 - w;
@@ -4312,23 +4372,34 @@ function drawTitleBlockFor(prims: Primitive[], sheet: Sheet, paper: Vec2, opts: 
   const bottom = paper.y - 12.7;
   const fields = sheet.props?.fields ?? {};
   const printed = titleBlockValues(sheet, opts);
-  // Shrink a value until it fits the block's width, so a long project name is never cut off.
-  const fit = (value: string, size: number, room = w - 6) => Math.max(1.6, Math.min(size, room / Math.max(1, value.length * TEXT_WIDTH_PER_CHAR)));
+  const fits: TitleBlockFitRecord[] = [];
+  const room = w - 6;
   prims.push({ kind: "line", a: { x, y: top }, b: { x, y: bottom }, pen: "heavy" });
-  const field = (y: number, labelText: string, value: string, size = 3) => {
+  const field = (y: number, labelText: string, value: string, size: number, key: string, lines = 1) => {
     prims.push({ kind: "line", a: { x, y: y - 6 }, b: { x: x + w, y: y - 6 }, pen: "thin" });
     prims.push({ kind: "text", at: { x: x + 3, y: y - 1.5 }, text: labelText, size: 1.8, anchor: "start" });
-    if (value) prims.push({ kind: "text", at: { x: x + 3, y: y + size + 1 }, text: value, size: fit(value, size), anchor: "start", bold: true });
+    if (!value) return;
+    const fit = fitTitleBlockText(value, { widthMm: room, capMm: size, bold: true, ...(lines > 1 ? { heightMm: FIELD_VALUE_HEIGHT_MM, maxLines: lines } : {}) });
+    // One line prints where it always did; wrapped lines start just under the field's line.
+    const first = fit.lines.length > 1 ? y + 0.3 + fit.size : y + size + 1;
+    fit.lines.forEach((line, i) => prims.push({ kind: "text", at: { x: x + 3, y: first + i * fit.pitchMm }, text: line, size: fit.size, anchor: "start", bold: true }));
+    if (fit.wrapped || fit.shrunk || !fit.fits) fits.push({ field: key, text: value, lines: fit.lines, size: fit.size, nominalSize: size, minSize: Math.min(size, TITLE_BLOCK_MIN_CAP_MM), fits: fit.fits, at: { x: x + 3, y: first }, widthMm: room });
   };
-  if (printed.firm) prims.push({ kind: "text", at: { x: x + w / 2, y: top + 14 }, text: printed.firm, size: fit(printed.firm, small ? 4.5 : 6), anchor: "middle", bold: true });
-  field(top + 32, "PROJECT", printed.project, 3);
-  field(top + 47, "PROJECT NO.", printed.projectNumber, 2.8);
-  field(top + 62, "SHEET TITLE", sheet.title.toUpperCase(), 2.8);
+  const centered = (key: string, value: string, y: number, nominal: number) => {
+    const fit = fitTitleBlockText(value, { widthMm: room, capMm: nominal, bold: true });
+    const at = { x: x + w / 2, y };
+    if (fit.lines[0]) prims.push({ kind: "text", at, text: fit.lines[0], size: fit.size, anchor: "middle", bold: true });
+    if (fit.shrunk || !fit.fits) fits.push({ field: key, text: value, lines: fit.lines, size: fit.size, nominalSize: nominal, minSize: TITLE_BLOCK_MIN_CAP_MM, fits: fit.fits, at, widthMm: room });
+  };
+  if (printed.firm) centered("firm_name", printed.firm, top + 14, small ? 4.5 : 6);
+  field(top + 32, "PROJECT", printed.project, 3, "project_name", 2);
+  field(top + 47, "PROJECT NO.", printed.projectNumber, 2.8, "project_number");
+  field(top + 62, "SHEET TITLE", sheet.title.toUpperCase(), 2.8, "sheet_title", 2);
   const extra = Object.keys(fields).filter((k) => !FIXED_FIELDS.has(k));
   const keys = [...FIELD_ORDER.filter((k) => fields[k]), ...extra.filter((k) => !(FIELD_ORDER as readonly string[]).includes(k)).sort()];
   const revisionsTop = drawRevisionTable(prims, sheet.props?.revisions ?? [], x, w, bottom - 70, small);
   const layout = titleFieldLayout(keys.filter((k) => fields[k]), top + 80, revisionsTop - 8);
-  for (const { key, y } of layout.placed) field(y, FIELD_LABEL[key] ?? key.replace(/_/g, " ").toUpperCase(), fields[key] ?? "", 2.5);
+  for (const { key, y } of layout.placed) field(y, FIELD_LABEL[key] ?? key.replace(/_/g, " ").toUpperCase(), fields[key] ?? "", 2.5, key);
   // #716: a field that doesn't fit is never dropped silently. The block says how many are left out, and the
   // `title-field-not-printing` lint names them.
   if (layout.omitted.length > 0 && layout.markY !== null) {
@@ -4337,9 +4408,10 @@ function drawTitleBlockFor(prims: Primitive[], sheet: Sheet, paper: Vec2, opts: 
   }
   // The sheet's own issue revision (the last row of its revision table), not the model's save counter: a sheet is "Rev 3" because it was issued three times.
   const issued = sheet.props?.revisions?.at(-1);
-  field(bottom - 62, "REVISION", issued ? issued.number : "NOT ISSUED", 2.5);
+  field(bottom - 62, "REVISION", issued ? issued.number : "NOT ISSUED", 2.5, "revision");
   prims.push({ kind: "line", a: { x, y: bottom - SHEET_NUMBER_BOX_MM }, b: { x: x + w, y: bottom - SHEET_NUMBER_BOX_MM }, pen: "medium" });
   prims.push({ kind: "text", at: { x: x + 3, y: bottom - 40 }, text: "SHEET NUMBER", size: 1.8, anchor: "start" });
-  prims.push({ kind: "text", at: { x: x + w / 2, y: bottom - 14 }, text: sheet.number, size: small ? 10 : 14, anchor: "middle", bold: true });
+  centered("sheet_number", sheet.number, bottom - 14, small ? 10 : 14);
+  return fits;
 }
 

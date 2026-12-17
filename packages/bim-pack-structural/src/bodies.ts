@@ -1,8 +1,10 @@
-import { columnVerticalSpan, type BimElement, type ClassSolidPart, type ClassSolidsRow, type Vec2 } from "@permitzip/bim-kernel";
+import { columnVerticalSpan, triangulateSimplePolygon, type BimElement, type ClassSolidPart, type ClassSolidsRow, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { STRUCT_KEYS } from "./frame";
+import { STRUCTURAL_MATERIAL } from "./materials";
 import { sectionById } from "./sections";
+import { precastSectionById, type PrecastSection, type ProfilePoint } from "./sections-precast";
 
 /**
  * Structural 3D & section solids (`kernel.class_solids`):
@@ -11,6 +13,10 @@ import { sectionById } from "./sections";
  * - Steel columns (`struct.column_steel`): 3-part AISC wide-flange H-column
  *   spanning exact `columnVerticalSpan` (`topLevelId`/`topOffsetMm`/`height`)
  *   and rotated by `placement.rotationDeg`.
+ * - Precast concrete beams (`struct.beam_precast`): the catalogue profile
+ *   (`sections-precast.ts`: double tee, inverted tee, L-beam, rectangular
+ *   beam, spandrel) extruded from the beam's start to its end as one closed
+ *   triangle mesh, so 3D views shade it and sections cut its real outline.
  * - Pad footings (`struct.footing_pad`): concrete pad footing prism extending
  *   below its top-of-footing elevation by `struct.footing_thickness_mm`
  *   (default 18" = 457.2 mm).
@@ -18,7 +24,11 @@ import { sectionById } from "./sections";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-const DEFAULT_FOOTING_THICKNESS_MM = 18 * 25.4;
+/** Shared by the footing solid, its field and its quantity. */
+export function footingThicknessMm(elements: Elements, el: BimElement): number {
+  const raw = elementTypeValue(elements, el, "struct.footing_thickness_mm");
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : 18 * 25.4;
+}
 
 function rotPoint(c: Vec2, dx: number, dy: number, cos: number, sin: number): Vec2 {
   return { x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos };
@@ -141,8 +151,7 @@ export const PAD_FOOTING_BODY: ClassSolidsRow = {
     if (hx <= 0 || hy <= 0) return null;
     const offMm = el.placement?.kind === "point" ? el.placement.offsetMm : 0;
     const topZ = ctx.floorMm + offMm;
-    const rawThick = elementTypeValue(ctx.elements, el, "struct.footing_thickness_mm");
-    const thickMm = typeof rawThick === "number" && Number.isFinite(rawThick) && rawThick > 0 ? rawThick : DEFAULT_FOOTING_THICKNESS_MM;
+    const thickMm = footingThicknessMm(ctx.elements, el);
     return [
       {
         shape: {
@@ -158,4 +167,80 @@ export const PAD_FOOTING_BODY: ClassSolidsRow = {
   },
 };
 
-export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PAD_FOOTING_BODY];
+/** The precast catalogue row a member names (its own or its type's `struct.section`, else a beam's section name), or null. */
+export function precastSectionOf(elements: Elements, el: BimElement): PrecastSection | null {
+  const v = elementTypeValue(elements, el, STRUCT_KEYS.section);
+  if (typeof v === "string" && v.trim()) return precastSectionById(v);
+  if (el.kind === "beam" && el.sectionName.trim()) return precastSectionById(el.sectionName);
+  return null;
+}
+
+/** World mm of a beam's top at each end: its level floor, its placement offsets and its vertical justification. */
+export function beamTopZ(el: Extract<BimElement, { kind: "beam" }>, floorMm: number, depthMm: number): { readonly start: number; readonly end: number } {
+  const p = el.placement?.kind === "line" ? el.placement : null;
+  const vAlign = p?.vertical ?? "top";
+  const zShift = vAlign === "bottom" ? depthMm : vAlign === "center" ? depthMm / 2 : 0;
+  return { start: floorMm + (p?.startOffsetMm ?? 0) + zShift, end: floorMm + (p?.endOffsetMm ?? 0) + zShift };
+}
+
+/**
+ * A cross-section (`profile`, counterclockwise, x across to the left of the
+ * member, y up from its top) swept straight from `start` (top at `zStart`) to
+ * `end` (top at `zEnd`), as a closed mesh. Each face has its own corners, so
+ * 3D shading stays flat; the two end caps are the profile triangulated.
+ */
+export function extrudeProfile(profile: readonly ProfilePoint[], start: Vec2, end: Vec2, zStart: number, zEnd: number): { readonly positionsMm: number[]; readonly indices: number[] } | null {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-3 || profile.length < 3) return null;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const at = (q: ProfilePoint, base: Vec2, z: number): readonly [number, number, number] => [base.x + nx * q.x, base.y + ny * q.x, z + q.y];
+  const positionsMm: number[] = [];
+  const indices: number[] = [];
+  const vertex = (p: readonly [number, number, number]): number => {
+    positionsMm.push(p[0], p[1], p[2]);
+    return positionsMm.length / 3 - 1;
+  };
+  const n = profile.length;
+  for (let i = 0; i < n; i++) {
+    const a = profile[i]!;
+    const b = profile[(i + 1) % n]!;
+    const s0 = vertex(at(a, start, zStart));
+    const s1 = vertex(at(b, start, zStart));
+    const e1 = vertex(at(b, end, zEnd));
+    const e0 = vertex(at(a, end, zEnd));
+    indices.push(s0, s1, e1, s0, e1, e0);
+  }
+  const key = (q: { readonly x: number; readonly y: number }) => `${Math.round(q.x * 1000)},${Math.round(q.y * 1000)}`;
+  const slot = new Map(profile.map((q, i) => [key(q), i] as const));
+  const tris = triangulateSimplePolygon(profile.map((q) => ({ x: q.x, y: q.y })));
+  const startCap = profile.map((q) => vertex(at(q, start, zStart)));
+  const endCap = profile.map((q) => vertex(at(q, end, zEnd)));
+  for (const [a, b, c] of tris) {
+    const ia = slot.get(key(a));
+    const ib = slot.get(key(b));
+    const ic = slot.get(key(c));
+    if (ia === undefined || ib === undefined || ic === undefined) continue;
+    // Counterclockwise in (across, up) faces along the member: the end cap as is, the start cap reversed.
+    indices.push(endCap[ia]!, endCap[ib]!, endCap[ic]!, startCap[ia]!, startCap[ic]!, startCap[ib]!);
+  }
+  return { positionsMm, indices };
+}
+
+export const PRECAST_BEAM_BODY: ClassSolidsRow = {
+  classId: "struct.beam_precast",
+  label: "Precast concrete beam",
+  solids(el, ctx) {
+    if (el.kind !== "beam") return null;
+    const sec = precastSectionOf(ctx.elements, el);
+    if (!sec || sec.member !== "beam") return null;
+    const z = beamTopZ(el, ctx.floorMm, to(sec.depth, "mm"));
+    const mesh = extrudeProfile(sec.profile, el.start, el.end, z.start, z.end);
+    if (!mesh) return null;
+    return [{ shape: { form: "mesh", positionsMm: mesh.positionsMm, indices: mesh.indices, materialId: STRUCTURAL_MATERIAL.precastConcrete, category: "structure", role: "architecture" } }];
+  },
+};
+
+export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PRECAST_BEAM_BODY, PAD_FOOTING_BODY];

@@ -69,7 +69,7 @@ describe("m14 outside add-on: its own diagram selects both ways", () => {
       expect(diagramEntriesOf(m, id("v-tray"), id("w-2"))).toEqual(["node:w-2", "piece:w-1"]);
       expect(modelIdsOf(m, id("v-tray"), "node:w-1")).toEqual(["w-1"]);
       const view = m.elements["v-tray"];
-      const ev = view?.kind === "view" ? evaluateDiagram(m.elements, view) : null;
+      const ev = view?.kind === "view" ? evaluateDiagram(m.elements, view, "imperial") : null;
       if (!ev) throw new Error("no evaluation");
       expect(diagramSelectionIndex(ev)).toBe(diagramSelectionIndex(ev));
     });

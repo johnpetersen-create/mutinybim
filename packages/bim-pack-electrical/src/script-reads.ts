@@ -8,7 +8,7 @@ import { feederTypeText, feederTypes } from "./catalog/feeder-types";
 import { loadClasses } from "./catalog/load-classes";
 import { NEC_DEMAND_METHODS, demandChoiceProblem, electricalRulesForProfile, necElectricalRules, necRulesFor, profileElectricalRules, type NecDemandMethod } from "./calc/aggregation-rules";
 import { proposeFeederType } from "./calc/feeder-type";
-import { electricalCheck } from "./connections/check";
+import { electricalCheck, nodesBelow } from "./connections/check";
 import { ElectricalLoadEngine, hasIncompleteLoad, type ElectricalNodeReport, vaPerAmp } from "./connections/engine";
 import { distributionEquipment } from "./connections/panel";
 import { connectedLoadFacts } from "./planned-row-facts";
@@ -212,7 +212,7 @@ function resolveRules(model: Pick<ModelState, "elements">, nec: (typeof NEC_EDIT
 }
 
 const LOADS_INPUT = z.object({ panel: z.string().min(1).max(200), nec_edition: edition, occupancy, method, profile, facts });
-const CHECK_INPUT = z.object({ nec_edition: edition, occupancy, method, profile, facts });
+const CHECK_INPUT = z.object({ panel: z.string().min(1).max(200).optional().describe("Check only this panel (mark, panel name or id) and everything it feeds; absent: the whole model."), nec_edition: edition, occupancy, method, profile, facts });
 const CATALOG_INPUT = z.object({ kind: z.enum(["all", "connection_types", "feeder_types", "templates", "demand_profiles", "load_classes"]).optional() });
 const REBALANCE_INPUT = z.object({ panel: z.string().min(1).max(200), keep_circuits: z.array(z.string().min(1)).max(200).optional(), max_moves: z.number().int().min(1).max(84).optional() });
 const TEMPLATE_INPUT = z.object({
@@ -257,7 +257,7 @@ export interface FeederProposalOptions {
 export function feederProposal(model: ModelState, nec: NecEdition, panelId: string, options: FeederProposalOptions = {}) {
   const engine = new ElectricalLoadEngine(options.rules ?? necElectricalRules(nec));
   const { report, refused } = electricalNodeSizingReport(model, panelId, engine, !options.rules);
-  if (refused) return { refused };
+  if (refused) return { refused, ...(report?.demand.sizingHold ? { sizingHold: report.demand.sizingHold } : {}) };
   return feederFromReport(model, nec, panelId, report, options);
 }
 
@@ -266,6 +266,11 @@ function feederFromReport(model: ModelState, nec: NecEdition, panelId: string, r
   const info = part?.kind === "part" ? distributionOf(model.elements, part) : null;
   if (!info) return { refused: `${panelId} is not a panel, switchboard or transformer.` };
   if (!report) return { refused: `${info.name} has no load report.` };
+  const installed = installedFeeder(report);
+  // A zero load is not evidence for the smallest feeder: an empty board, or loads not counted here, would size to 15 A.
+  if (!(report.demand.demandVa > 0)) {
+    return { for: info.name, ...(installed ? { installed } : {}), refused: `${info.name} has no load to size a feeder from (0 VA counted). Circuit its loads, or check that what it feeds passes its loads up, before sizing${installed?.breakerA != null ? `; keep its installed ${installed.breakerA} A feeder until then` : ""}.` };
+  }
   const per = vaPerAmp(info.supply);
   const continuousA = report.demand.continuousVa / per;
   const noncontinuousA = Math.max(0, report.demand.demandVa - report.demand.continuousVa) / per;
@@ -275,7 +280,27 @@ function feederFromReport(model: ModelState, nec: NecEdition, panelId: string, r
   // factor here or treating a rounded device rating as the load.
   const { demandVa, continuousVa, sizingVa, notes } = report.demand;
   const loadBasis = { demandVa, continuousVa, sizingVa, feederSizingVa: sized.run.detail.requiredA * per, notes, ...(report.demand.areaBasis ? { areaBasis: report.demand.areaBasis } : {}) };
-  return { for: info.name, loadBasis, entry: sized.entry, schedule: feederTypeText(sized.entry), steps: sized.run.steps.map((st) => `${st.label}: ${st.detail}`), issues: sized.run.issues.map((i) => i.message) };
+  const issues = sized.run.issues.map((i) => i.message);
+  const smaller = installed?.breakerA != null && sized.entry.ratingA < installed.breakerA;
+  if (smaller) issues.unshift(`The proposed ${sized.entry.ratingA} A feeder is smaller than the ${installed.breakerA} A breaker installed on ${installed.link}${installed.conductors ? ` (${installed.conductors})` : ""}. Keep the installed feeder unless the load is verified complete and the smaller size is intended.`);
+  return {
+    for: info.name,
+    loadBasis,
+    entry: sized.entry,
+    schedule: feederTypeText(sized.entry),
+    ...(installed ? { installed, comparison: { installedBreakerA: installed.breakerA, proposedBreakerA: sized.entry.ratingA, smallerThanInstalled: smaller } } : {}),
+    steps: sized.run.steps.map((st) => `${st.label}: ${st.detail}`),
+    issues,
+  };
+}
+
+/** The feeder that supplies a board now, as modeled: its link, breaker, conductors and feeder type; null when nothing feeds it. */
+function installedFeeder(report: ElectricalNodeReport) {
+  const s = report.supplyFrom;
+  if (!s) return null;
+  const c = s.conductors;
+  const conductors = c ? `${c.sets > 1 ? `${c.sets} sets of ` : ""}#${c.phaseSize} ${c.material.toUpperCase()}` : null;
+  return { link: s.name, linkId: s.linkId, from: s.sourceName, breakerA: s.ratingA, conductors, feederType: s.feederType };
 }
 
 const demandChoice = (data: { readonly occupancy?: LightingOccupancy | undefined; readonly method?: NecDemandMethod | undefined; readonly profile?: string | Record<string, unknown> | undefined; readonly facts?: Record<string, number> | undefined }): ElectricalDemandChoice => ({
@@ -348,16 +373,21 @@ function followNodes(asked: { readonly occupancy?: unknown; readonly method?: un
 function checkRead(model: ModelState, input: unknown) {
   const parsed = CHECK_INPUT.safeParse(input ?? {});
   if (!parsed.success) return issuesIn(parsed.error);
+  const panelId = parsed.data.panel !== undefined ? findPanelId(model.elements, parsed.data.panel) : null;
+  if (parsed.data.panel !== undefined && !panelId) return noPanel(model.elements, parsed.data.panel);
   const r = resolveModelElectricalRules(model, parsed.data.nec_edition, demandChoice(parsed.data));
   if ("refused" in r) return r;
-  if (r.rules.areaUpstreamRulesId && parsed.data.facts?.floor_area !== undefined && new ElectricalLoadEngine(r.rules).distribution(model).length > 1) {
+  const engine = new ElectricalLoadEngine(r.rules);
+  const scoped = panelId ? nodesBelow(engine, model, panelId) : null;
+  if (r.rules.areaUpstreamRulesId && parsed.data.facts?.floor_area !== undefined && (scoped ?? engine.distribution(model)).length > 1) {
     return { refused: "A floor_area applies to one served area. Set each panel's area or zone separately, or use electrical.loads for one panel." };
   }
   // With no method asked for, each panel that names its own profile (with a reason) is checked under it.
-  const items = refusable(() => electricalCheck(new ElectricalLoadEngine(r.rules), model, { followNodes: followNodes(parsed.data) }));
+  const items = refusable(() => electricalCheck(engine, model, { followNodes: followNodes(parsed.data), ...(panelId ? { panelId } : {}) }));
   if ("refused" in items) return items;
   return {
     items: items.map((i) => ({ severity: i.severity, says: i.message, elementIds: i.elementIds })),
+    ...(scoped ? { scope: { panel: parsed.data.panel, nodes: scoped.map((id) => engine.loads(model, id)?.info.name ?? id) } } : {}),
     rules: { id: r.rules.id, label: r.rules.label, placeholder: r.rules.placeholder },
     ...(r.note ? { note: r.note } : {}),
   };
@@ -409,7 +439,7 @@ function feederRead(model: ModelState, input: unknown) {
   }
   const { length_ft, material, conduit } = parsed.data;
   const { report, refused, override: own } = electricalNodeSizingReport(model, panelId, new ElectricalLoadEngine(r.rules), followNodes(parsed.data));
-  if (refused) return { refused };
+  if (refused) return { refused, ...(report?.demand.sizingHold ? { sizingHold: report.demand.sizingHold } : {}) };
   if (!report) return { refused: `${parsed.data.panel} has no load report.` };
   const rules = report.rules;
   const out = feederFromReport(model, r.edition, panelId, report, { ...(length_ft ? { lengthFt: length_ft } : {}), ...(material ? { material } : {}), ...(conduit ? { conduit } : {}) });

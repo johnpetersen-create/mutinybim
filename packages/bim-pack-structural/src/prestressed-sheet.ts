@@ -1,4 +1,4 @@
-import type { ModelState } from "@permitzip/bim-kernel";
+import { lengthText, unitSystemOf, type ModelState } from "@permitzip/bim-kernel";
 import { to } from "@permitzip/bim-units";
 import type { CalcSheetBuildRequest, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import { frameOf, type FrameBeam } from "./frame";
@@ -56,6 +56,18 @@ export function prestressedMemberSheetSpec(model: ModelState, request: CalcSheet
   const res = out.detail;
   if (!res) return { refused: out.issues[0]?.message ?? "The member can't be checked" };
 
+  // Stations come from the calculation in feet. Convert before display rounding.
+  const units = unitSystemOf(model);
+  const station = (ft: number) => units === "metric" ? lengthText(ft * MM_PER_FT, units) : `${fmt(ft)} ft`;
+  const checkStation = (check: (typeof res.checks)[number]) => {
+    if (check.atFt === null) return "—";
+    if (units === "imperial") return fmt(check.atFt);
+    // The check summaries round feet to hundredths. Use the same full-precision
+    // stations as Mu and Vu to keep the metric table and the input notes aligned.
+    if (check.key === "flexure" && res.strength) return station(res.strength.atFt);
+    if ((check.key === "shear" || check.key === "shear_minimum") && res.shear) return station(res.shear.atFt);
+    return station(check.atFt);
+  };
   const typed = (key: string, label: string, unit: string, value: number, basis: string): CalcSheetInput => ({ key, label: printText(label), unit, bind: { from: "typed", value: Math.round(value * 1000) / 1000 }, basis: printText(basis) });
   const inputs: CalcSheetInput[] = [
     typed("span", "Span, centre to centre of bearings", "ft", i.span_ft, beam ? `Plan length of ${beam.label}` : "Typed"),
@@ -71,14 +83,14 @@ export function prestressedMemberSheetSpec(model: ModelState, request: CalcSheet
   const steps: CalcSheetSpec["steps"][number][] = [];
   if (res.strength) {
     inputs.push(
-      typed("mu", "Factored moment Mu", "kip.ft", res.strength.muKipFt, `${i.dead_factor}D + ${i.live_factor}L at ${fmt(res.strength.atFt)} ft`),
+      typed("mu", "Factored moment Mu", "kip.ft", res.strength.muKipFt, `${i.dead_factor}D + ${i.live_factor}L at ${station(res.strength.atFt)}`),
       typed("phi_mn", "Design strength φMn", "kip.ft", res.strength.phiMnKipFt, `fps ${fmt(res.strength.fpsKsi)} ksi, φ ${fmt(res.strength.phi, 3)} (ACI 318-19 20.3.2.3.1)`),
     );
     steps.push({ key: "flexure_ratio", label: printText("Mu ÷ φMn"), formula: "{mu} / {phi_mn}", unit: "1" });
   }
   if (res.shear) {
     inputs.push(
-      typed("vu", "Factored shear Vu at h/2", "kip", res.shear.vuKip, `At ${fmt(res.shear.atFt)} ft from the support`),
+      typed("vu", "Factored shear Vu at h/2", "kip", res.shear.vuKip, `At ${station(res.shear.atFt)} from the support`),
       typed("phi_vc", "Design shear strength φVc", "kip", res.shear.phiVcKip, "Simplified Vc (ACI 318-19 Table 22.5.6.2)"),
     );
     steps.push({ key: "shear_ratio", label: printText("Vu ÷ φVc"), formula: "{vu} / {phi_vc}", unit: "1" });
@@ -105,8 +117,8 @@ export function prestressedMemberSheetSpec(model: ModelState, request: CalcSheet
     sections: [
       {
         title: "Checks (stresses + compression, − tension)",
-        headers: ["Check", "Demand", "Limit", "Unit", "At (ft)", "Result", "ACI 318-19"],
-        rows: res.checks.map((c) => [c.label, fmt(c.demand), fmt(c.capacity), c.unit, c.atFt === null ? "—" : fmt(c.atFt), c.status.toUpperCase(), c.clause].map(printText)),
+        headers: ["Check", "Demand", "Limit", "Unit", units === "metric" ? "At" : "At (ft)", "Result", "ACI 318-19"],
+        rows: res.checks.map((c) => [c.label, fmt(c.demand), fmt(c.capacity), c.unit, checkStation(c), c.status.toUpperCase(), c.clause].map(printText)),
       },
     ],
     result: { key: "passes", label: "Member passes (1 yes, 0 no)" },

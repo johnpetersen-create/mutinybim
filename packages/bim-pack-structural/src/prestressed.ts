@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { beta1 } from "./aci-concrete";
+
+export { beta1 };
 
 /**
  * A simply supported, pretensioned precast member (a double tee, an inverted
@@ -205,13 +208,6 @@ export class PrestressedMemberInputError extends Error {
 
 /** Modulus of normalweight concrete, ksi, from f'c in psi (ACI 318-19 19.2.2.1(b)). */
 export const concreteModulusKsi = (fcPsi: number): number => (57_000 * Math.sqrt(fcPsi)) / 1000;
-
-/** β1 of the equivalent rectangular stress block (ACI 318-19 Table 22.2.2.4.3), f'c in psi. */
-export function beta1(fcPsi: number): number {
-  if (fcPsi <= 4000) return 0.85;
-  if (fcPsi >= 8000) return 0.65;
-  return 0.85 - (0.05 * (fcPsi - 4000)) / 1000;
-}
 
 /** γp for the bonded approximate fps (ACI 318-19 Table 20.3.2.3.1), by fpy / fpu. */
 export function gammaP(fpyRatio: number): number {

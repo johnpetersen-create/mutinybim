@@ -2,7 +2,7 @@
  * @jest-environment node
  *
  * A flex duct is written as the tube the 3D view draws along its curve, not as one straight duct between its ends
- * (#258, item 2). The export never read the segment's flex path: the showcase's six flex ducts had boxes 74 to 127 mm
+ * (#258, item 2). The export never read the segment's flex path: the showcase's flex ducts had boxes 74 to 127 mm
  * off, and each end's port faced along the straight line between the ends, so none of the 12 ports faced the tap or
  * the diffuser neck it is connected to.
  */
@@ -43,8 +43,9 @@ const box = (points: readonly V3[]) => ({
 });
 
 describe("flex duct", () => {
-  it("the showcase has the six flex ducts this checks", () => {
-    expect(flex).toHaveLength(6);
+  it("the showcase has the nine flex ducts this checks", () => {
+    // Six in the building, and three to the bath exhaust grilles on M-401 (#1245).
+    expect(flex).toHaveLength(9);
   });
 
   it("is written as the tube the 3D view draws along its curve: its box is the curve's box, a radius out", () => {
@@ -86,6 +87,6 @@ describe("flex duct", () => {
         pairs++;
       }
     }
-    expect(pairs).toBe(12);
+    expect(pairs).toBe(2 * 9);
   });
 });

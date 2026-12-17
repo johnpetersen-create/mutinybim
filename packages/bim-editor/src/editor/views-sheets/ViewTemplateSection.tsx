@@ -1,11 +1,12 @@
 'use client'
 
+import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { TooltipHint } from '../../ui/tooltip'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronRight, Lock, Plus, RefreshCw, Settings2, Trash2, Unlink } from 'lucide-react'
 import {
   KNOWN_VIEW_TEMPLATE_KERNEL_KEYS,
-  STANDARD_SCALES,
+  type UnitSystem,
   VIEW_TEMPLATE_LOCK_GROUP_KEYS,
   VIEW_TEMPLATE_LOCK_KEYS,
   disciplineLabel,
@@ -229,12 +230,12 @@ function buildTemplatePropsPatch(before: ViewProps, after: ViewProps): ViewProps
   return patch as ViewPropsPatch
 }
 
-function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey): string {
+function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey, units: UnitSystem): string {
   switch (group) {
     case 'detail_level': {
       const parts: string[] = []
       if (props.detailLevel) parts.push(props.detailLevel.charAt(0).toUpperCase() + props.detailLevel.slice(1))
-      if (props.scale !== undefined) parts.push(scaleLabel(props.scale))
+      if (props.scale !== undefined) parts.push(scaleLabel(props.scale, units))
       return parts.length > 0 ? parts.join(' · ') : 'Default'
     }
     case 'visual_style': {
@@ -365,6 +366,7 @@ export interface ManageTemplateRequest {
 }
 
 interface ViewTemplateSectionProps {
+  readonly units: UnitSystem
   readonly view: ViewElement
   readonly resolvedProps: ViewProps
   readonly boundTemplate: ViewTemplateElement | null
@@ -385,6 +387,7 @@ interface ViewTemplateSectionProps {
  * - Manage existing templates (rename, edit locked groups and properties directly, sync settings from view, delete)
  */
 export function ViewTemplateSection({
+  units,
   view,
   resolvedProps,
   boundTemplate,
@@ -580,6 +583,7 @@ export function ViewTemplateSection({
 
       {manageOpen && (
         <ManageViewTemplatesDialog
+          units={units}
           view={view}
           resolvedProps={resolvedProps}
           boundTemplate={boundTemplate}
@@ -801,6 +805,7 @@ function CreateViewTemplateDialog({ view, resolvedProps, existingTemplates, subm
 }
 
 interface ManageDialogProps {
+  readonly units: UnitSystem
   readonly view: ViewElement
   readonly resolvedProps: ViewProps
   readonly boundTemplate: ViewTemplateElement | null
@@ -817,6 +822,7 @@ interface ManageDialogProps {
 }
 
 function ManageViewTemplatesDialog({
+  units,
   view,
   resolvedProps,
   boundTemplate,
@@ -1015,30 +1021,13 @@ function ManageViewTemplatesDialog({
           <div className="flex flex-col gap-3">
             <Field>
               <FieldLabel htmlFor="vt-prop-scale">Scale</FieldLabel>
-              <Select
-                value={draftProps.scale !== undefined ? String(draftProps.scale) : '__default__'}
+              <DrawingScaleSelect
+                id="vt-prop-scale"
+                units={units}
+                value={draftProps.scale}
                 disabled={!canEdit}
-                onValueChange={(v) => {
-                  const n = Number(v)
-                  if (Number.isFinite(n) && n > 0) patchDraft({ scale: n })
-                }}
-              >
-                <SelectTrigger id="vt-prop-scale" size="sm" data-testid="vt-prop-scale">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {draftProps.scale === undefined && (
-                      <SelectItem value="__default__">Keep view default</SelectItem>
-                    )}
-                    {STANDARD_SCALES.map((s) => (
-                      <SelectItem key={s.scale} value={String(s.scale)}>
-                        {s.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+                onChange={(scale) => patchDraft({ scale })}
+              />
             </Field>
             <LinesFields
               view={templateView}
@@ -1353,7 +1342,7 @@ function ManageViewTemplatesDialog({
                             </span>
                             <span className="flex shrink-0 items-center gap-1.5">
                               <span className="max-w-[11rem] truncate text-[11px] font-normal text-muted-foreground">
-                                {summarizeGroupProps(draftProps, key)}
+                                {summarizeGroupProps(draftProps, key, units)}
                               </span>
                               <Badge
                                 variant={isLocked ? 'secondary' : 'outline'}

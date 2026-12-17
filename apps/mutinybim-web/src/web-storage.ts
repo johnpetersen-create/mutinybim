@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { mkdir, statfs } from "node:fs/promises";
 import path from "node:path";
 import { parseBranchModelId } from "@permitzip/bim-kernel";
 import type { ObjectStore } from "@permitzip/bim-object-store";
@@ -76,6 +77,12 @@ export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?
   });
   const library = createLibraryAssetStore({
     store: diskObjectStore(path.join(config.dataDir, "library-blobs")),
+    async hasSpace(bytes) {
+      await mkdir(config.dataDir, { recursive: true });
+      const { bavail, bsize } = await statfs(config.dataDir);
+      // Keep at least 1 GiB available for accounts, models and exports.
+      return bavail * bsize >= bytes + 1024 ** 3;
+    },
     repo: createJsonFileLibraryAssetRepository(path.join(config.dataDir, "library-index.json")),
   });
   return {

@@ -14,6 +14,7 @@
  */
 import { DEFAULT_SETTINGS, ROUTING_TEE_RUN_ON_FEATURE, executeCommand, validateModel, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition, type RunFitting, type RunSegment, type RunSize } from "../src";
 import { segmentCutback } from "../src/routing/fittings/geometry";
+import { noRoomForTakeoffWords } from "../src/routing/connect-commands";
 import { hostedPipeLayout } from "../src/routing/pipe/run-checks";
 
 const IN = 25.4;
@@ -156,5 +157,23 @@ describe("elbow_to_tee runOn: \"shortest\" on a riser's top", () => {
     const { m, elbow } = riserWithArm(6);
     const r = run(m, toTee(elbow, "shortest"), (f) => f !== ROUTING_TEE_RUN_ON_FEATURE);
     expect(r).toMatchObject({ ok: false, error: { code: "unsupported_geometry", message: expect.stringMatching(/older version\. Leave out runOn/) } });
+  });
+});
+
+describe("elbow_to_tee: a refusal for want of room says how much straight pipe is needed and how much there is", () => {
+  it("states both lengths for a riser-top arm used up by its end fittings", () => {
+    let m: ModelState = { modelId: "no-room", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    // An 11 in. arm off the riser's top, turning again at its far end: its two elbows take most of it.
+    m = commit(m, { type: "route_run", idPrefix: "r", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: FT, system: SYS, points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: CORNER }, { x: 11 * IN, y: 0 }, { x: 11 * IN, y: 2 * FT }] });
+    const arm = m.elements["r-s2"] as RunSegment;
+    const words = noRoomForTakeoffWords(m, arm, "start", 4 * IN);
+    const match = /no room for the takeoff: it needs (.+) of straight pipe on the 2" PVC vent pipe from the corner and the leg has (.+) before the fitting at its far end\. Lengthen the leg by (.+), or choose a shorter fitting there/.exec(words);
+    expect(match).not.toBeNull();
+    // The leg has its length less the far elbow's take-out; the corner elbow goes, so its take-out counts.
+    const have = 11 * IN - segmentCutback(m.elements, arm, "end");
+    expect(have).toBeGreaterThan(0);
+    expect(have).toBeLessThan(11 * IN);
+    expect(match![1]).not.toBe(match![2]);
   });
 });

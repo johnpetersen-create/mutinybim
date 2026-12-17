@@ -1,4 +1,6 @@
-import { bundleItems, bundleWithItems, contentHashOf, demandProfileFromItem, demandProfileItemIssues, demandProfileItemSchema, libraryBundleSchema, makeItem, parseItem, LIBRARY_ITEM_TYPES } from "../src";
+import { bundleItems, bundleWithItems, checkBundle, contentHashOf, demandProfileFromItem, demandProfileItemKeyIssues, demandProfileItemSchema, libraryBundleSchema, makeItem, parseItem, LIBRARY_ITEM_TYPES } from "../src";
+import { bimDemandProfileCheck, demandProfileItemIssues } from "../src/bim-calc";
+import { bimFormulaEngine, bimUnitsCatalog } from "../src/bim-formula";
 
 // Every figure here is made up for the test: a firm's own decision, not a code value.
 const derived = {
@@ -76,5 +78,10 @@ describe("demand_profile firm-library items", () => {
     }
     const broken = demandProfileItemSchema.parse({ ...whole, profile: { ...whole.profile, loadUnit: { kind: "power_apparent", unit: "furlongs" } } });
     expect(demandProfileItemIssues(broken).some((p) => p.startsWith("its profile:"))).toBe(true);
+    // Pure key check runs in core without bim-calc; checkBundle runs the evaluator check when injected.
+    expect(demandProfileItemKeyIssues(demandProfileItemSchema.parse({ ...derived, key: "firm.other" }))[0]).toMatch(/must be the same/);
+    const bundle = libraryBundleSchema.parse({ format: "mutinybim-library", version: 1, id: "firm-lib", name: "Firm", publisher: "Test firm", revision: 1, demandProfiles: [broken] });
+    const problemsWithCalc = checkBundle(bundle, { formula: bimFormulaEngine, units: bimUnitsCatalog, checkDemandProfile: bimDemandProfileCheck });
+    expect(problemsWithCalc.some((p) => p.message.includes("its profile:"))).toBe(true);
   });
 });

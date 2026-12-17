@@ -21,6 +21,16 @@ export const HISTORY_REVISION_READS_FEATURE = "history:revision_reads";
  */
 export const BRANCHES_STATE_BROADCAST_FEATURE = "branches:state_broadcast";
 
+/**
+ * #1339: the server forks a branch from a named branch (`branch_create.from`),
+ * merges one branch into another (`branch_merge_into`, never into Main) and
+ * rebases onto a chosen line (`branch_rebase.onto`). Served: a hub advertises
+ * it only when its host serves branch-to-branch merges; a client sends these
+ * fields and messages only then. An older client never sends them, and an
+ * older server's branches (no parent) read as children of Main.
+ */
+export const BRANCHES_MERGE_INTO_FEATURE = "branches:merge_into";
+
 /** The branch this session is on changed state; the page updates in place (no reconnect). */
 export interface BranchStateMessage {
   readonly type: "branch_state";
@@ -34,6 +44,8 @@ const requestId = z.string().min(1).max(100);
 const revision = z.number().int().min(0);
 /** A revision, or that model's head now (a copy's session learns its parent's head this way). */
 const revisionOrHead = z.union([revision, z.literal("head")]);
+/** A branch id, or "main". */
+const branchRef = z.string().min(1).max(64);
 
 export const branchRebaseResolutionSchema = z
   .object({
@@ -49,13 +61,32 @@ export type BranchRebaseResolutionWire = z.infer<typeof branchRebaseResolutionSc
 export const branchClientMessageSchemas = [
   z.object({ type: z.literal("branch_list"), requestId }),
   /** From the head, or from a saved or issued version. On a copy's session: a copy of that copy. */
-  z.object({ type: z.literal("branch_create"), requestId, name: z.string().trim().min(1).max(80), fromRevision: revision.optional() }),
+  /** `from` (#1339, `branches:merge_into`): the branch to fork, by id, or "main"; absent: this session's copy. */
+  z.object({ type: z.literal("branch_create"), requestId, name: z.string().trim().min(1).max(80), fromRevision: revision.optional(), from: branchRef.optional() }),
   z.object({ type: z.literal("branch_close"), requestId, branchId: z.string().min(1).max(64) }),
   /** Pull/rebase the parent's (Main's) latest changes into the current open branch, optionally resolving listed conflicts. */
   z.object({
     type: z.literal("branch_rebase"),
     requestId,
     resolutions: z.array(branchRebaseResolutionSchema).max(500).optional(),
+    /** #1339: "parent" (the default) or "main". A branch whose parent is Main rebases onto Main either way. */
+    onto: z.enum(["parent", "main"]).optional(),
+  }),
+  /**
+   * #1339: merge branch `source` into branch `target` (ids). Never into Main: Main only changes through the
+   * reviewed merge. `preview`: plan only, nothing saved. To apply, send the heads the preview was read at;
+   * a moved branch is refused so a person never approves a merge they didn't see.
+   */
+  z.object({
+    type: z.literal("branch_merge_into"),
+    requestId,
+    source: branchRef,
+    target: branchRef,
+    preview: z.boolean().optional(),
+    summary: z.string().trim().min(1).max(400).optional(),
+    resolutions: z.array(branchRebaseResolutionSchema).max(500).optional(),
+    closeSource: z.boolean().optional(),
+    expect: z.object({ sourceHead: revision, targetHead: revision }).strict().optional(),
   }),
   z.object({ type: z.literal("version_list"), requestId }),
   z.object({ type: z.literal("version_save"), requestId, name: z.string().trim().min(1).max(80), revision: revision.optional() }),
@@ -101,6 +132,36 @@ export type BranchClientMessage = z.infer<(typeof branchClientMessageSchemas)[nu
 
 export const BRANCH_CLIENT_TYPES: ReadonlySet<string> = new Set(branchClientMessageSchemas.map((s) => s.shape.type.value));
 
+/** Where a branch-to-branch merge started from: the fork point, or the source's head at the last merge into this target. */
+export interface BranchMergeIntoBaseWire {
+  readonly kind: "fork" | "last_merge";
+  /** The revision of the source's line the base was read at. */
+  readonly revision: number;
+}
+
+/** #1339: the answer to `branch_merge_into`. */
+export interface BranchMergeIntoResult {
+  readonly type: "branch_merge_into_result";
+  readonly requestId: string;
+  /** `preview`: a plan, nothing saved. `merged`: one revision landed on the target. `conflict`: nothing saved. `up_to_date`: nothing to carry. */
+  readonly status: "preview" | "merged" | "conflict" | "up_to_date";
+  readonly source: BranchRef;
+  readonly target: BranchRef;
+  readonly base: BranchMergeIntoBaseWire;
+  readonly sourceHead: number;
+  readonly targetHead: number;
+  readonly creates: readonly string[];
+  readonly edits: readonly string[];
+  readonly deletes: readonly string[];
+  readonly autoMergedIds: readonly string[];
+  readonly conflicts: readonly MergeConflict[];
+  /** `merged`: the target's new revision. */
+  readonly revision?: number;
+  /** `merged` with `closeSource`: the source as saved (closed). */
+  readonly sourceClosed?: boolean;
+  readonly message: string;
+}
+
 export type BranchServerMessage =
   | { readonly type: "branches"; readonly requestId: string; readonly branches: readonly BranchRef[] }
   | { readonly type: "branch_saved"; readonly requestId: string; readonly branch: BranchRef }
@@ -117,6 +178,7 @@ export type BranchServerMessage =
       readonly conflicts: readonly MergeConflict[];
       readonly message: string;
     }
+  | BranchMergeIntoResult
   | { readonly type: "versions"; readonly requestId: string; readonly head: number; readonly versions: readonly SavedVersion[] }
   | { readonly type: "version_saved"; readonly requestId: string; readonly version: SavedVersion }
   | { readonly type: "version_deleted"; readonly requestId: string; readonly versionId: string }
@@ -137,6 +199,7 @@ export const BRANCH_SERVER_TYPES: readonly BranchServerMessage["type"][] = [
   "branches",
   "branch_saved",
   "branch_rebase_result",
+  "branch_merge_into_result",
   "versions",
   "version_saved",
   "version_deleted",

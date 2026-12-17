@@ -574,6 +574,14 @@ function planSplit(it: DrawingItem, c: Curve, op: Extract<ModifyOp, { op: "split
  * live item in the owner (joined ends that follow, boundaries, the match
  * source). Coordinates are stored ones.
  */
+type Placement = NonNullable<DrawingItem["component"]>;
+
+/** Match properties swaps the symbol, so the options go with it: the picked one's, never the old symbol's. */
+function matchedComponent(target: Placement, source: Placement): Placement {
+  const { options: _old, ...rest } = target;
+  return { ...rest, symbolId: source.symbolId, ...(source.options ? { options: source.options } : {}) };
+}
+
 export function planModify(items: readonly DrawingItem[], operation: ModifyOp, idPrefix: string, lookup: (id: string) => DrawingItem | undefined, all: readonly DrawingItem[] = items): ModifyPlan {
   if (items.length === 0) return { ok: false, reason: "Select something to change first." };
   if (MOVES_OR_RESHAPES.has(operation.op)) {
@@ -753,7 +761,7 @@ export function planModify(items: readonly DrawingItem[], operation: ModifyOp, i
           ...(source.lineStyle ? { lineStyle: source.lineStyle } : {}),
           ...(source.category ? { category: source.category } : {}),
           ...(source.fill && it.shape === "region" && source.shape === "region" ? { fill: source.fill } : {}),
-          ...(source.component && it.component && source.shape === it.shape ? { component: { ...it.component, symbolId: source.component.symbolId } } : {}),
+          ...(source.component && it.component && source.shape === it.shape ? { component: matchedComponent(it.component, source.component) } : {}),
         });
       }
       if (steps.length === 0) return { ok: false, reason: "Pick other elements to match to it." };

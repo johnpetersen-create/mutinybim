@@ -1,3 +1,4 @@
+import { elementDiscipline } from "./element-discipline";
 import {
   headlineKindValue,
   noteText,
@@ -18,6 +19,7 @@ import {
   resolveFitting,
   runLabel,
   scaleLabel,
+  unitSystemOf,
   sizeLabel,
   systemRules,
   validateModel,
@@ -292,7 +294,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
       return {
         sheet: sheet?.kind === "sheet" ? `${sheet.number} (${sheet.id})` : el.sheetId,
         view: view?.kind === "view" ? `${view.name} (${view.id})` : el.viewId,
-        scale: scaleLabel(el.scale),
+        scale: scaleLabel(el.scale, unitSystemOf(model)),
         title: el.title ?? "with_line",
         ...(el.northArrow !== undefined ? { north_arrow: el.northArrow } : {}),
       };
@@ -598,7 +600,8 @@ export function queryElements(model: ModelState, query: ElementQuery): { readonl
     const p = partitionOf(el);
     if (query.level && p.level !== query.level) continue;
     if (query.zone && p.zone !== query.zone) continue;
-    if (query.discipline && p.discipline !== query.discipline) continue;
+    // Computed on read: a service link reads as its trade and a sheet as its number's discipline, whatever partition stores them.
+    if (query.discipline && elementDiscipline(el) !== query.discipline) continue;
     total += 1;
     if (matches.length < limit) matches.push({ id: el.id, kind: el.kind, area: partitionKey(p), facts: factsOf(el, model) });
   }

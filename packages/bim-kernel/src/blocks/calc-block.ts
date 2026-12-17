@@ -1,3 +1,4 @@
+import { addDependencies } from "../calc-sheets/evaluate";
 import { placeCalcSheet, type CalcSheetContext } from "../calc-sheets/point";
 import { renderCalcSheet } from "../calc-sheets/render";
 import { DEFAULT_SETTINGS, asRevision, type ElementId, type ModelState } from "../types";
@@ -25,12 +26,14 @@ export function renderCalcBlock(model: Pick<ModelState, "elements">, calc: CalcB
   // Hosts pass whole model states; a caller with only elements gets an empty network and default settings.
   const full: ModelState = { modelId: "", revision: asRevision(0), connections: [], settings: DEFAULT_SETTINGS, ...model };
   const placed = placeCalcSheet(full, calc.template, { ...(subjectId !== undefined ? { subjectId } : {}), ...(calc.options ? { options: calc.options } : {}) }, ctx);
+  // A refusal can be fixed by changing a dependency without editing the subject.
+  const deps = new Set<ElementId>();
+  if (subjectId !== undefined) addDependencies(full.elements, subjectId, deps);
   if ("refused" in placed) {
     console.error("[bim-kernel/blocks] a calculation block can't be worked out", { template: calc.template, refused: placed.refused });
-    return { text: placed.refused, unresolved: [calc.template], dependsOn: subjectId !== undefined ? [subjectId] : [] };
+    return { text: placed.refused, unresolved: [calc.template], dependsOn: [...deps].sort() };
   }
   const rendered = renderCalcSheet(placed.spec, placed.evaluation, { withTitle: false });
-  const deps = new Set(rendered.dependsOn);
-  if (subjectId !== undefined) deps.add(subjectId);
+  for (const id of rendered.dependsOn) deps.add(id);
   return { ...rendered, dependsOn: [...deps].sort() };
 }

@@ -9,7 +9,7 @@ import { hostedPoints, len3, p3, round3, sub3 } from "../geometry";
 import { RunPropagator } from "../propagate";
 import { runLabel } from "../validate";
 import type { MepSystem, RunFitting, RunPoint, RunSegment } from "../types";
-import { MAX_PITCH_IN_PER_FT, inPerFtLabel, isGravity, minSlopeFor, serviceOf } from "./design";
+import { MAX_PITCH_IN_PER_FT, gradeRule, inPerFtLabel, isGravity, minSlopeFor, serviceOf } from "./design";
 import { isPumpedSegment, nominalInOf, slopeInPerFt, slopeMeets } from "./gravity";
 import { jointIssue, pipeParams } from "./families";
 
@@ -204,6 +204,9 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
   const target = cmd.inPerFt ?? (gravity ? need : current);
   if (gravity && !slopeMeets(target, need)) {
     refuse("invalid_value", `${inPerFtLabel(target, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`, [seg.id]);
+  }
+  if (gradeRule(system.systemKind) === "when_given" && cmd.inPerFt === undefined) {
+    refuse("invalid_value", `${system.name} has no slope rule of its own; give the slope you want (1/8" per ft, say) so it drains back by gravity`, [seg.id]);
   }
   if (serviceOf(system.systemKind) === "water" || serviceOf(system.systemKind) === "gas") {
     if (cmd.inPerFt === undefined) refuse("invalid_value", `${system.name} isn't a drain; give the slope you want`, [seg.id]);

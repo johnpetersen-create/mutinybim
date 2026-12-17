@@ -1,5 +1,5 @@
 import { lengthText, unitSystemOf } from "../display-units";
-import { sizeLabel } from "../routing/rules";
+import { nominalSizeText, sizeLabel } from "../routing/rules";
 import { systemLineCode } from "../routing/system-graphics";
 import type { BimElement, ModelState, RunFitting, RunSegment, Vec2, Wall } from "../types";
 import { isSingleLineRun } from "./runs";
@@ -570,7 +570,7 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
 
 function compactCalloutSize(size: RunSegment["size"], units: ReturnType<typeof unitSystemOf>): string {
   if (units === "metric") {
-    if ("nominalMm" in size) return `DN${Math.round(size.nominalMm)}`;
+    if ("nominalMm" in size) return nominalSizeText(size, "metric");
     if ("tradeSizeMm" in size) return lengthText(size.tradeSizeMm, "metric");
     if ("diameter" in size) return lengthText(size.diameter, "metric");
     return `${lengthText(size.width, "metric")}×${lengthText(size.height, "metric")}`;

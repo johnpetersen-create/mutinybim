@@ -1,3 +1,5 @@
+import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
+import { inPerFtLabel } from "../routing/pipe/design";
 import { segmentLength3 } from "../routing/geometry";
 import { slopeInPerFt } from "../routing/pipe/gravity";
 import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
@@ -29,7 +31,7 @@ export const PIPE_FIELD_PATHS: readonly FieldPathInfo[] = [
   { path: "pipe.direction", label: "Vertical rise/drop direction (UP or DN)", on: "pipe", example: "DN" },
   { path: "pipe.length_ft", label: "Pipe length (ft)", on: "pipe", example: "93.4" },
   { path: "pipe.length_lf", label: "Pipe length, as tagged", on: "pipe", example: "94 LF" },
-  { path: "pipe.slope", label: "Pipe slope (in/ft)", on: "pipe", example: '⅛"/FT' },
+  { path: "pipe.slope", label: "Pipe slope (in/ft or %)", on: "pipe", example: '⅛"/FT' },
   { path: "pipe.invert_start", label: "Invert at the start (ft)", on: "pipe", example: "-2.17'" },
   { path: "pipe.invert_end", label: "Invert at the end (ft)", on: "pipe", example: "-2.42'" },
   { path: "pipe.flow", label: "What the pipe carries (flow or demand)", on: "pipe", example: "18 GPM" },
@@ -44,9 +46,24 @@ const SLOPE_TEXT: ReadonlyArray<readonly [number, string]> = [
 ];
 
 /** `1/8"/FT` for the slopes plumbers draw, else the decimal. */
-export function slopeText(inPerFt: number): string {
+export function slopeText(inPerFt: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  if (units === "metric") return inPerFtLabel(inPerFt, units);
   for (const [v, t] of SLOPE_TEXT) if (Math.abs(inPerFt - v) < 0.004) return t;
   return `${Math.round(inPerFt * 1000) / 1000}"/FT`;
+}
+
+/**
+ * A piece of run's developed length as a diagram prints it beside the size: whole linear
+ * feet (`13 LF`, at least 1) or metres to one place (`4.1 m`, at least 0.1).
+ */
+export function runLengthText(lengthMm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  if (units === "metric") return `${Math.max(0.1, Math.round(lengthMm / 100) / 10)} m`;
+  return `${Math.max(1, Math.round(lengthMm / FT))} LF`;
+}
+
+/** An invert or other height above the project's zero, with its sign: `-2.17'` in feet, `-662 mm` in metric. */
+export function heightText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  return units === "metric" ? lengthText(mm, units) : feetText(mm / FT);
 }
 
 /** Feet to two places, with the sign: `-2.17'`. */
@@ -82,16 +99,16 @@ function invertFt(elements: Elements, seg: RunSegment, end: "start" | "end"): nu
 const out = (value: FieldScalar, text: string) => ({ value, text });
 
 /** A `pipe.*` path on a pipe; null when the path is not a pipe path (the general resolver answers). */
-export function resolvePipingField(elements: Elements, elementId: string, path: string): { value: FieldScalar; text: string } | null {
+export function resolvePipingField(elements: Elements, elementId: string, path: string, units?: UnitSystem): { value: FieldScalar; text: string } | null {
   if (!path.startsWith("pipe.")) return null;
   const seg = pipeSegmentOf(elements, elementId);
   if (!seg) return out(null, "");
   const lengthFt = segmentLength3(seg) / FT;
   switch (path.slice("pipe.".length)) {
     case "size":
-      return out(seg.size.shape === "pipe" ? Math.round((seg.size.nominalMm / IN) * 1000) / 1000 : nominalSizeText(seg.size), nominalSizeText(seg.size));
+      return out(seg.size.shape === "pipe" ? Math.round((seg.size.nominalMm / IN) * 1000) / 1000 : nominalSizeText(seg.size, units), nominalSizeText(seg.size, units));
     case "size_full":
-      return out(sizeLabel(seg.size), sizeLabel(seg.size));
+      return out(sizeLabel(seg.size, units), sizeLabel(seg.size, units));
     case "material": {
       if (seg.size.shape !== "pipe") return out(null, "");
       const label = pipeMaterialOf(seg.size).label;
@@ -123,7 +140,7 @@ export function resolvePipingField(elements: Elements, elementId: string, path: 
       const horizontal = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
       if (horizontal < 1) return out(null, "");
       const s = slopeInPerFt(seg);
-      return out(Math.round(s * 10000) / 10000, s > 0 ? slopeText(s) : "");
+      return out(Math.round(s * 10000) / 10000, s > 0 ? slopeText(s, units) : "");
     }
     case "invert_start":
     case "invert_end": {

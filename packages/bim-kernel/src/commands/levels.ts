@@ -19,7 +19,8 @@ const elementLabel = (el: BimElement): string => `${el.kind.replace(/_/g, " ").r
  * - update_level: rename a level and/or move its elevation. Everything on the
  *   level goes with it (parts and runs store their heights relative to it),
  *   and every element, plan and schedule that names the level follows a
- *   rename.
+ *   rename. It also marks a level a building story or a datum
+ *   (`buildingStory`), over what its name says.
  * - sync_levels: make the model's levels match a linked model's storeys in
  *   one change. A storey already made into a level updates it (moved or
  *   renamed by the architect); a level a person made for the same floor (same
@@ -53,6 +54,13 @@ export const levelCommandSchemas = [
     levelId: idSchema,
     name: nameSchema.optional(),
     elevationMm: elevationSchema.optional(),
+    /**
+     * Whether the level is an occupied building story (true) or a reference
+     * datum (false: a ceiling, beam underside, top of steel, roof bearing);
+     * null goes back to reading it from the name. Risers are cut, and their
+     * pieces filed, at building stories only. Needs `levels:building-story`.
+     */
+    buildingStory: z.boolean().nullable().optional(),
   }),
   z.object({
     type: z.literal("sync_levels"),
@@ -89,6 +97,9 @@ export const levelCommandSchemas = [
 export type LevelCommand = z.infer<(typeof levelCommandSchemas)[number]>;
 export type SyncLevelsCommand = Extract<LevelCommand, { type: "sync_levels" }>;
 export type SyncStorey = SyncLevelsCommand["storeys"][number];
+
+/** Peers that take `buildingStory` on `update_level` (an older peer would drop it). */
+export const LEVELS_BUILDING_STORY_FEATURE = "levels:building-story";
 
 /** Peers that store a starter level (`ensure_starter_level`, `Level.starter`). */
 export const LEVELS_STARTER_FEATURE = "levels:starter";
@@ -275,6 +286,8 @@ interface LevelChange {
   readonly name: string;
   readonly elevationMm: number;
   readonly source?: LevelSource;
+  /** Undefined: keep; null: back to the name; a boolean: set. */
+  readonly buildingStory?: boolean | null;
 }
 
 /**
@@ -350,12 +363,15 @@ function applyLevelChanges(reader: TrackedReader, working: Record<string, BimEle
       }
     }
     // A level a person renamed, moved or tied to the architect's floor is theirs now, no longer a starter.
-    const { starter: _starter, ...kept } = c.level;
-    const level: Level = { ...kept, name: c.name, elevationMm: round(c.elevationMm), ...(c.source ? { source: c.source } : {}) };
+    const { starter: _starter, buildingStory: storyBefore, ...kept } = c.level;
+    const story = c.buildingStory === undefined ? storyBefore : (c.buildingStory ?? undefined);
+    const level: Level = { ...kept, name: c.name, elevationMm: round(c.elevationMm), ...(c.source ? { source: c.source } : {}), ...(story !== undefined ? { buildingStory: story } : {}) };
     working[level.id] = level;
     touched.push(level.id);
     if (c.name !== from) authored.push({ elementId: level.id, field: "name", value: c.name });
     if (Math.abs(c.elevationMm - c.level.elevationMm) >= MOVE_EPS_MM) authored.push({ elementId: level.id, field: "elevationMm", value: level.elevationMm });
+    // Going back to the name (null) is no explicit value, so only a set story or datum is authored.
+    if (story !== storyBefore && story !== undefined) authored.push({ elementId: level.id, field: "buildingStory", value: story });
   }
   return { touched: [...new Set(touched)], authored };
 }
@@ -377,9 +393,16 @@ function updateLevel(model: ModelState, command: Extract<LevelCommand, { type: "
       refuse("already_exists", `There is already a level named ${clash.name}`, [clash.id]);
     }
   }
-  if (name === target.name && Math.abs(elevationMm - target.elevationMm) < MOVE_EPS_MM) refuse("invalid_value", `${target.name} is already called that, at that height`, [target.id]);
+  const story = command.buildingStory;
+  if (story !== undefined && !peerReads(LEVELS_BUILDING_STORY_FEATURE)) {
+    refuse("invalid_value", `${target.name} can't be marked a building story or a datum yet: the model server this model is open on is an older version. Try again once the server is updated`, [target.id]);
+  }
+  const storyChanges = story !== undefined && (story ?? undefined) !== target.buildingStory;
+  if (name === target.name && Math.abs(elevationMm - target.elevationMm) < MOVE_EPS_MM && !storyChanges) {
+    refuse("invalid_value", story !== undefined ? `${target.name} is already ${story === null ? "read from its name" : story ? "a building story" : "a datum"}, called that, at that height` : `${target.name} is already called that, at that height`, [target.id]);
+  }
   const working = draftElements(model.elements);
-  const { touched, authored } = applyLevelChanges(reader, working, [{ level: target, name, elevationMm }]);
+  const { touched, authored } = applyLevelChanges(reader, working, [{ level: target, name, elevationMm, ...(story !== undefined ? { buildingStory: story } : {}) }]);
   return finish(reader, working, touched, authored, intentsOf(authored));
 }
 

@@ -107,6 +107,9 @@ describe("viewport title sync feature gate", () => {
       sheet: "A-101 (sh-1)",
       view: "Level 1 Plan (v-1)",
       title: "no_line",
+      scale: '1/4" = 1\'-0"',
     });
+    const metric: ModelState = { ...res.model, settings: { ...res.model.settings, unitSystem: "metric" } };
+    expect(queryElements(metric, { kinds: ["viewport"] }).rows[0]?.facts.scale).toBe("1:48");
   });
 });

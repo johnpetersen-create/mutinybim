@@ -1,4 +1,4 @@
-import { FormulaError, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
+import { FormulaError, linkAdapterId, linkServing, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, type ServiceLink, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 
 /**
@@ -255,11 +255,97 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
   return { kind, name, system, supply: system, spaces: spaces !== null ? Math.floor(spaces) : null, busA, mainA, kva, input, alternateInput: null, port: "bus", ocpdRole: "branch_ocpd" };
 }
 
+/**
+ * The distribution equipment a link carries power on to, whose own loads
+ * pass up through the link: a feeder's fed node, or a bus link (a cross-bus
+ * to a switchboard section, a circuit to a disconnect) stored as a branch
+ * with that one piece of equipment as its only member. Null for a branch
+ * circuit to loads. A generator is never fed through a branch: a circuit to
+ * it serves its own accessories (block heater, battery charger).
+ */
+export function fedDistributionOf(elements: Elements, link: ServiceLink): PartInstance | null {
+  const m = link.members[0];
+  const part = m ? elements[m.elementId] : undefined;
+  if (link.role === "feeder") return part?.kind === "part" ? part : null;
+  if (link.members.length !== 1 || part?.kind !== "part") return null;
+  const info = distributionOf(elements, part);
+  return info && info.kind !== "generator" ? part : null;
+}
+
+/** Whether a link feeds distribution equipment (see `fedDistributionOf`): its load is the fed node's, not its members' own. */
+export function feedsDistribution(elements: Elements, link: ServiceLink): boolean {
+  return link.role === "feeder" || fedDistributionOf(elements, link) !== null;
+}
+
+/**
+ * The electrical link that supplies a piece of distribution equipment: the
+ * one serving its input connector, else, when no connector is named as the
+ * input (a switchboard section with several bus connectors), the one
+ * electrical link from other distribution equipment that serves it alone.
+ */
+export function distributionSupplyLink(elements: Elements, part: PartInstance, info: DistributionInfo): ServiceLink | null {
+  if (info.input) return linkServing(elements, part.id, info.input);
+  if (info.kind === "generator") return null;
+  let found: ServiceLink | null = null;
+  for (const id of Object.values(part.served ?? {})) {
+    const link = elements[id];
+    if (link?.kind !== "service_link" || linkAdapterId(link) !== "electrical" || fedDistributionOf(elements, link)?.id !== part.id) continue;
+    const source = elements[link.source.elementId];
+    if (source?.kind !== "part" || !distributionOf(elements, source)) continue;
+    if (found && found.id !== link.id) return null;
+    found = link;
+  }
+  return found;
+}
+
 /** What one electrical connector of a part needs from its source. */
 export interface ElectricalDemand {
   readonly connector: string;
+  /** The nameplate voltage; for equipment rated at several, the highest (what it reads when nothing serves it yet). */
   readonly voltage: number;
   readonly poles: number;
+  /**
+   * Every nameplate voltage, lowest first, when the device is rated at more
+   * than one (208/230 V equipment): it runs on a source that supplies any of
+   * them. Absent for a single rating.
+   */
+  readonly ratings?: readonly number[];
+}
+
+/**
+ * The connector value (`values`) that lists every voltage a device is rated
+ * at, as text: "208/230". A plain `voltage` holds the highest of them, so a
+ * reader that doesn't know the key still sees one nameplate voltage.
+ */
+export const RATED_VOLTAGES_KEY = "electrical.rated_voltages";
+
+/** "208/230", "208-230 V", "208-230/1/60", 230 → the volts it lists, lowest first (three-digit values only, so phase and hertz drop out). */
+export function parseRatedVoltages(value: unknown): number[] {
+  if (typeof value === "number") return Number.isFinite(value) && value > 0 ? [value] : [];
+  if (typeof value !== "string") return [];
+  const out = new Set<number>();
+  for (const m of value.matchAll(/\d{3,4}(?:\.\d+)?/g)) {
+    const v = Number(m[0]);
+    if (Number.isFinite(v) && v >= 100) out.add(v);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/** Every voltage a demand is rated at, lowest first. */
+export function ratedVoltages(d: Pick<ElectricalDemand, "voltage" | "ratings">): readonly number[] {
+  return d.ratings && d.ratings.length > 0 ? d.ratings : [d.voltage];
+}
+
+/** "208/230" for a dual-rated device, "120" for one rating: the voltage text a schedule or tag prints. */
+export function ratedVoltageText(d: Pick<ElectricalDemand, "voltage" | "ratings">): string {
+  return ratedVoltages(d).map((v) => String(Math.round(v * 10) / 10)).join("/");
+}
+
+/** A demand from a nameplate voltage and an optional list of ratings: `ratings` set only when there are two or more. */
+function demandOf(connector: string, voltage: number, poles: number, listed: readonly number[]): ElectricalDemand {
+  const all = [...new Set([...listed, voltage])].sort((a, b) => a - b);
+  if (all.length < 2) return { connector, voltage, poles };
+  return { connector, voltage: all[all.length - 1] as number, poles, ratings: all };
 }
 
 interface PartConnectors {
@@ -312,9 +398,25 @@ export function electricalConnectorOf(elements: Elements, part: PartInstance, co
   // The device's connection type names its voltage and poles (on its first power connector).
   const ct = connectors[0]?.id === c.id ? connectionTypeOfPart(elements, part) : null;
   if (ct) return { connector: c.id, voltage: electricalFieldsOf(ct).voltage, poles: ct.poles };
-  const voltage = c.voltage ?? num(type, part, "voltage");
+  const listed = ratingsListed(type, part, c.values?.[RATED_VOLTAGES_KEY]);
+  const voltage = c.voltage ?? num(type, part, "voltage") ?? (listed.length > 0 ? (listed[listed.length - 1] as number) : null);
   if (voltage === null) return null;
-  return { connector: c.id, voltage, poles: c.poles ?? 1 };
+  return demandOf(c.id, voltage, c.poles ?? 1, listed);
+}
+
+/**
+ * The ratings a part lists beyond its one `voltage`: the connector's
+ * `electrical.rated_voltages`, else a `rated_voltages` parameter, else a
+ * `voltage` parameter written as text with several ("208/230").
+ */
+function ratingsListed(type: PartTypeElement, part: PartInstance, onConnector: unknown): number[] {
+  const fromConnector = parseRatedVoltages(onConnector);
+  if (fromConnector.length > 0) return fromConnector;
+  const param = paramValue(type.definition, part.values, "rated_voltages");
+  const fromParam = parseRatedVoltages(param);
+  if (fromParam.length > 0) return fromParam;
+  const text = paramValue(type.definition, part.values, "voltage");
+  return typeof text === "string" && !Number.isFinite(Number(text)) ? parseRatedVoltages(text) : [];
 }
 
 /** The electrical connectors of a part, for choosing one when the sender didn't. Equipment with a nameplate voltage but no drawn connector has one: `power`. */
@@ -341,14 +443,15 @@ const EQUIPMENT_CATEGORIES: ReadonlySet<string> = new Set(["mechanical_equipment
  */
 function equipmentConnection(type: PartTypeElement, part: PartInstance): ElectricalDemand | null {
   if (!EQUIPMENT_CATEGORIES.has(type.definition.category)) return null;
-  const voltage = num(type, part, "voltage");
+  const listed = ratingsListed(type, part, undefined);
+  const voltage = num(type, part, "voltage") ?? (listed.length > 0 ? (listed[listed.length - 1] as number) : null);
   if (voltage === null || voltage <= 0) return null;
   const rated = num(type, part, "mca", "mocp", "mop", "fla", "load_va", "load_w", "watts", "motor_hp", "hp", "heater_kw");
   if (rated === null) return null;
   const phase = num(type, part, "phases", "phase");
   const nominal = nominalVoltage(voltage);
   const poles = phase === 3 ? 3 : phase === 1 ? (nominal === 120 || nominal === 277 || nominal === 347 ? 1 : 2) : nominal !== null && nominal >= 440 ? 3 : nominal === 120 || nominal === 277 ? 1 : 2;
-  return { connector: EQUIPMENT_CONNECTOR, voltage, poles };
+  return demandOf(EQUIPMENT_CONNECTOR, voltage, poles, listed);
 }
 
 /** The connection type a device names (`connection_type`, the same lookup fixtures and load points use: load-points/model.ts), when the catalog has it. */
@@ -357,27 +460,59 @@ export function connectionTypeOfPart(elements: Elements, part: PartInstance): Co
   return v !== null ? connectionTypeOf(elements, v) : null;
 }
 
-function needs(d: ElectricalDemand): string {
-  const v = nominalVoltage(d.voltage) ?? d.voltage;
-  return d.poles >= 3 ? `${v} V 3-phase` : d.poles === 2 ? `${v} V, 2 poles` : `${v} V, 1 pole`;
+function needs(volts: string, poles: number): string {
+  return poles >= 3 ? `${volts} V 3-phase` : poles === 2 ? `${volts} V, 2 poles` : `${volts} V, 1 pole`;
+}
+
+/** Why a system can't serve `poles` poles at nominal `v`, or null when it can; `volts` is the voltage the words name. */
+function refusalAt(who: string, v: number, volts: string, poles: number, offered: string, system: VoltageSystem): string | null {
+  if (poles > hotConductors(system)) return `${who} needs ${needs(volts, poles)}; ${offered}, so it can't serve it`;
+  if (poles === 1) {
+    if (system.lineToNeutral === null) return `${who} needs ${volts} V line to neutral; ${offered} with no neutral, so it can't serve it`;
+    if (system.lineToNeutral !== v) return `${who} needs ${needs(volts, poles)}; ${offered}, so it can't serve it`;
+    return null;
+  }
+  if (system.lineToLine !== v) return `${who} needs ${needs(volts, poles)}; ${offered}, so it can't serve it`;
+  return null;
 }
 
 /**
  * Why `source` (supplying `system`) can't serve a load connector, in plain
- * words, or null when it can.
+ * words, or null when it can. A device rated at several voltages (208/230 V)
+ * is served when any one of them runs on the system with its poles; a
+ * refusal then names every rating.
  */
 export function loadRefusal(who: string, d: ElectricalDemand, sourceName: string, system: VoltageSystem): string | null {
-  const v = nominalVoltage(d.voltage);
   const offered = `${sourceName} is ${voltageSystemLabel(system)}`;
-  if (v === null) return `${who} is rated ${d.voltage} V, which is not a standard system voltage; correct its voltage before circuiting it`;
-  if (d.poles > hotConductors(system)) return `${who} needs ${needs(d)}; ${offered}, so it can't serve it`;
-  if (d.poles === 1) {
-    if (system.lineToNeutral === null) return `${who} needs ${v} V line to neutral; ${offered} with no neutral, so it can't serve it`;
-    if (system.lineToNeutral !== v) return `${who} needs ${needs(d)}; ${offered}, so it can't serve it`;
-    return null;
+  const ratings = ratedVoltages(d);
+  const standard = ratings.flatMap((r) => {
+    const v = nominalVoltage(r);
+    return v === null ? [] : [v];
+  });
+  if (standard.length === 0) return `${who} is rated ${ratedVoltageText(d)} V, which is not a standard system voltage; correct its voltage before circuiting it`;
+  const volts = ratings.length > 1 ? ratedVoltageText(d) : String(standard[0]);
+  let first: string | null = null;
+  for (const v of standard) {
+    const why = refusalAt(who, v, volts, d.poles, offered, system);
+    if (why === null) return null;
+    first ??= why;
   }
-  if (system.lineToLine !== v) return `${who} needs ${needs(d)}; ${offered}, so it can't serve it`;
-  return null;
+  return first;
+}
+
+/**
+ * The nameplate voltage a device runs at on a system: for a dual-rated
+ * device, the rating the system supplies (208 on a 120/208 V panel, 230 on
+ * 120/240 V); else its one voltage. Load VA from nameplate amps and motor
+ * tables uses it, so line current is read at the voltage the circuit has.
+ */
+export function ratedVoltageOn(d: ElectricalDemand, system: VoltageSystem): number {
+  if (!d.ratings) return d.voltage;
+  for (const r of d.ratings) {
+    const v = nominalVoltage(r);
+    if (v !== null && refusalAt("", v, "", d.poles, "", system) === null) return r;
+  }
+  return d.voltage;
 }
 
 /**

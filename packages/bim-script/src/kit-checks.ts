@@ -1,6 +1,6 @@
-import { asStair, checkStairArrival, STAIR_ARRIVAL_RULE, type StairArrivalResult } from "@permitzip/bim-pack-architecture";
+import { asStair, checkStairArrival, DOOR_CLEARANCE_RULES, STAIR_ARRIVAL_RULE, type DoorLandingBasis, type StairArrivalResult } from "@permitzip/bim-pack-architecture";
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
-import { ALL_RULES, findingOnLevel, LintEngine, activeLintRules, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { ALL_RULES, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   ROUTING_ZONE_KINDS,
@@ -48,6 +48,7 @@ import type { ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll, type ModelSlice } from "./slice";
 import { ScriptBuildError, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
+import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
 
@@ -60,7 +61,7 @@ export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindi
  * are checked by default (`includeLinked: false` disables them).
  */
 
-export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions"] as const;
+export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure", "door_clearance"] as const;
 export type ClashType = (typeof CLASH_TYPES)[number];
 
 /** An absent stair has no marker. */
@@ -82,6 +83,11 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   placement: ["outside-building", "floating-equipment", "buried-equipment", "no-host"],
   junctions: ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-end-junction"],
   connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch"],
+  // Add-on rules join by their `coordinationGroup` (the Structural add-on's member clashes, bearing and beam ends on nothing).
+  structure: [],
+  // Contributed by the Architecture add-on (coordinationGroup "door_clearance"): MEP and components in a door's swing or landing
+  // (architecture.door_clearance) or an exterior door's landing (architecture.exterior_door_landing).
+  door_clearance: [],
 };
 
 const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1, info: 2 };
@@ -89,7 +95,7 @@ const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1
 export interface ClashCheckSpec {
   /** "coordination" (default: hard and soft clashes, clearances), "default", "documents" or "issue". */
   readonly ruleset?: Ruleset;
-  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions"). */
+  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": MEP and components in a door's swing or landing). */
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
@@ -100,8 +106,15 @@ export interface ClashCheckSpec {
   /**
    * Only findings near these elements: within the scope radius (10 ft by default) of each one,
    * plus findings that depend on them. Scattered ids never widen the check to the span between them.
+   * A finding near an id need not name it (two other pipes crossing within 10 ft of it): set
+   * `involving: true` to keep only the findings that name one of the ids.
    */
   readonly ids?: readonly string[];
+  /**
+   * With `ids`: keep only the findings that name one of them as an element (the panel and the duct
+   * in its dedicated space), not every finding near them. Default false.
+   */
+  readonly involving?: boolean;
   /** Include clashes and clearances against linked IFC/reference models attached to the run (default true when linked models are present). */
   readonly includeLinked?: boolean;
   /** Distance threshold for hard clashes and junction findings (default 1/2"). */
@@ -110,7 +123,7 @@ export interface ClashCheckSpec {
   readonly softClearance?: Measure;
   /** Minimum clearance to architecture/structure (default 2"). */
   readonly structureClearance?: Measure;
-  /** Maximum findings to return (default 20, max 100). */
+  /** Maximum findings to return: `checks.clashReport` default 20, `checks.clashes` default all; at most 1000 (`MAX_CLASH_FINDINGS`; a larger number is held to it and the report says so). */
   readonly maxFindings?: number;
   /** Rules to leave out. */
   readonly skipRules?: readonly string[];
@@ -120,6 +133,33 @@ export interface ClashCheckSpec {
    * `ruleset` given, every rule set is searched ("issue"). A misspelt id is refused.
    */
   readonly onlyRules?: readonly string[];
+  /**
+   * Parameters for this check only, by rule id, over the firm's and the project's stored values (`checks.rules`
+   * lists each rule's parameters). For example `{ "architecture.door_clearance": { code_basis: "IBC 1010.1.5" } }`.
+   * A rule or parameter that doesn't exist, or a value of the wrong type or out of range, is refused.
+   */
+  readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, RuleParamValue>>>>;
+}
+
+/** `checks.doorClearance`: which doors' clear floor to check, and how deep the landing is. */
+export interface DoorClearanceSpec {
+  /** Where the landing depth comes from: "IRC R311.3" (36 in., exterior doors; the default) or "IBC 1010.1.5" (44 in. under the 2021 code); "IBC 1010.1.5 Exception" (36 in.) for Groups R-3 and U and within individual R-2 units. Legacy "IBC 1010.1.6" also uses 44 in. */
+  readonly codeBasis?: DoorLandingBasis;
+  /** A landing depth of the project's own, from the wall face in the direction of travel (over the code basis's). */
+  readonly landingDepth?: Measure;
+  /** How far the landing reaches past each jamb beyond the door's width (default 3 in.). */
+  readonly widthAllowance?: Measure;
+  /** "touched" (what this script edited), "level" or "all" (default). */
+  readonly scope?: ClashScope;
+  readonly level?: string;
+  readonly ids?: readonly string[];
+  /** With ids, keep only findings naming one of those elements. Default false also includes nearby findings. */
+  readonly involving?: boolean;
+  /** Check doors in attached linked IFC models too (default true when any is attached). */
+  readonly includeLinked?: boolean;
+  readonly minSeverity?: Severity;
+  /** Maximum findings to return (default 100, capped like checks.clashes). */
+  readonly maxFindings?: number;
 }
 
 export interface ClashReportSpec extends ClashCheckSpec {
@@ -135,6 +175,7 @@ export interface RawClashReportOptions {
   readonly detail?: ClashDetailLevel;
   readonly level?: string;
   readonly ids?: readonly string[];
+  readonly involving?: boolean;
   readonly includeLinked?: boolean;
   readonly toleranceIn?: number;
   readonly softClearanceIn?: number;
@@ -142,6 +183,7 @@ export interface RawClashReportOptions {
   readonly maxFindings?: number;
   readonly skipRules?: readonly string[];
   readonly onlyRules?: readonly string[];
+  readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, RuleParamValue>>>>;
 }
 
 /** One check rule as `checks.rules` lists it: what it is, what it ships with, and what is in force on this model. */
@@ -171,6 +213,8 @@ export interface CheckRuleInfo {
   readonly setBy: readonly RuleSettingSource[];
   /** Each declared parameter: type, default, unit, range, description, and the value in force. */
   readonly parameters: readonly RuleParamEntry[];
+  /** Where the limits it checks against are set when they are not its own parameters (another rule's settings, a script read), in plain words. */
+  readonly limits?: string;
 }
 
 export interface CheckRulesSpec {
@@ -189,6 +233,9 @@ export interface CheckRulesSpec {
 export interface CompactClashFinding {
   readonly rule: string;
   readonly severity: Severity;
+  /** The elements the finding names, as on a full finding (`Finding.elementIds`). */
+  readonly elementIds: readonly string[];
+  /** The same list as `elementIds`, kept for scripts that read it. */
   readonly elements: readonly string[];
   readonly linked?: readonly LinkedRef[];
   readonly level: string;
@@ -211,6 +258,8 @@ export interface ClashReport {
   readonly linked_models?: number;
   readonly by_severity: { readonly error: number; readonly warning: number; readonly info: number };
   readonly by_rule: Readonly<Record<string, number>>;
+  /** With `ids`: how the findings were narrowed ("near" or "involving" them), how many ids were given, and the ids the model doesn't have (they narrow nothing). */
+  readonly ids?: { readonly match: "near" | "involving"; readonly given: number; readonly notFound?: readonly string[] };
   /** Rules this check skipped because the firm's or the project's stored settings turned them off, with who and why. Absent: none. */
   readonly turned_off?: readonly RuleTurnedOff[];
   readonly findings?: readonly (CompactClashFinding | Finding)[];
@@ -274,7 +323,28 @@ export function listCheckRules(model: Pick<ModelState, "elements">, spec: CheckR
       enabled: e.enabled,
       setBy: e.setBy ?? [],
       parameters: e.parameters,
+      ...(e.limits ? { limits: e.limits } : {}),
     });
+  }
+  return out;
+}
+
+/** `ruleParams` as the session layer of rule settings: every rule named, every parameter declared and in range. */
+function sessionRuleParams(params: RawClashReportOptions["ruleParams"]): Record<string, { readonly params: Readonly<Record<string, RuleParamValue>> }> | undefined {
+  if (params === undefined) return undefined;
+  const rules = new Map(activeLintRules().map((r) => [r.id, r]));
+  const out: Record<string, { readonly params: Readonly<Record<string, RuleParamValue>> }> = {};
+  for (const [id, values] of Object.entries(params)) {
+    const rule = rules.get(id);
+    if (!rule) throw new ScriptBuildError(`ruleParams names "${id}", which is no check rule. checks.rules(ctx, { search }) lists the rule ids.`);
+    const declared = Object.keys(rule.params ?? {});
+    const unknown = Object.keys(values).find((k) => !declared.includes(k));
+    if (unknown !== undefined) {
+      throw new ScriptBuildError(`${id} has no parameter "${unknown}". ${declared.length > 0 ? `It takes ${declared.join(", ")}.` : "It takes none."}`);
+    }
+    const problems = ruleOverrideProblems(rule, { params: values });
+    if (problems.length > 0) throw new ScriptBuildError(`ruleParams for ${id}: ${problems[0]}`);
+    out[id] = { params: { ...values } };
   }
   return out;
 }
@@ -329,6 +399,7 @@ function allowedRules(types: readonly ClashType[] | undefined): ReadonlySet<stri
   }
   for (const rule of activeLintRules()) {
     if (rule.coordinationGroup && types.includes(rule.coordinationGroup)) out.add(rule.id);
+    if (rule.hardClash && types.includes("hard")) out.add(rule.id);
   }
   return out;
 }
@@ -373,14 +444,17 @@ export function evaluateClashes(
     ...(options.softClearanceIn !== undefined ? { soft_clearance_in: options.softClearanceIn } : {}),
     ...(options.structureClearanceIn !== undefined ? { structure_clearance_in: options.structureClearanceIn } : {}),
     ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}),
+    ...(options.ruleParams ? { rule_overrides: sessionRuleParams(options.ruleParams) } : {}),
   });
   const rules = allowedRules(options.types);
   const idSet = ids?.length ? new Set(ids) : null;
   const touched = scope === "touched" ? idSet : null;
+  const involving = options.involving && options.ids?.length ? idSet : null;
   const affected = new Map<string, Set<string>>();
   const partial = slice && !slice.complete && !slice.reads.all
     ? { holdsAll: (kind: string) => sliceHoldsAll(slice, kind) } : null;
-  if (partial || touched) {
+  // An exact match on a complete model needs no second scan for dependent readers.
+  if (partial || (touched && !involving)) {
     for (const rule of rulesFor(activeLintRules(), effectiveLintConfig(model, config))) {
       if ((rules && !rules.has(rule.id)) || (only && !only.includes(rule.id))) continue;
       if (partial && only) {
@@ -424,7 +498,7 @@ export function evaluateClashes(
   });
 
   const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 2;
-  const previous = touched && input && (!rules || rules.has(STAIR_ARRIVAL_RULE))
+  const previous = !involving && touched && input && (!rules || rules.has(STAIR_ARRIVAL_RULE))
     ? previousArrivalReaders(model, input.elements, touched) : undefined;
   let wantedLevel: string | null = null;
   if (options.level) {
@@ -438,6 +512,8 @@ export function evaluateClashes(
     if (rules && !rules.has(f.rule)) return false;
     if (SEVERITY_RANK[f.severity] > minRank) return false;
     if (wantedLevel !== null && !findingOnLevel(f, model, wantedLevel)) return false;
+    // A touched dependency can trigger a recheck without being named in its finding.
+    if (involving) return f.elementIds.some(id => involving.has(id));
     if (touched && !f.elementIds.some(id => touched.has(id) || affected.get(f.rule)?.has(id))) {
       return f.rule === STAIR_ARRIVAL_RULE && !!previous && f.elementIds.some(id => previous.has(id));
     }
@@ -449,11 +525,19 @@ export function evaluateClashes(
   });
 }
 
+/** The most findings `checks.clashes` and `checks.clashReport` list at once (`maxFindings` is held to it; `total` still counts every finding). */
+export const MAX_CLASH_FINDINGS = 1000;
+
+function clashFindingCap(asked: number): number {
+  return Math.max(1, Math.min(MAX_CLASH_FINDINGS, Math.round(Number.isFinite(asked) ? asked : 20)));
+}
+
 /** A finding as the compact report lists it. */
 export function compactClashFinding(f: Finding): CompactClashFinding {
   return {
     rule: f.rule,
     severity: f.severity,
+    elementIds: f.elementIds,
     elements: f.elementIds,
     ...(f.linked && f.linked.length > 0 ? { linked: f.linked } : {}),
     level: f.at.level,
@@ -478,7 +562,7 @@ export function evaluateClashReport(
 ): ClashReport {
   const scope: ClashScope = options.scope ?? "all";
   const detail: ClashDetailLevel = options.detail ?? "compact";
-  const maxFindings = Math.max(1, Math.min(100, Math.round(options.maxFindings ?? 20)));
+  const maxFindings = clashFindingCap(options.maxFindings ?? 20);
   const slice = input && "format" in input ? input : undefined;
   const resolvedLinked = linkedSources ?? slice?.linkedSources ?? [];
   const effectiveIncludeLinked = options.includeLinked !== false && resolvedLinked.length > 0;
@@ -497,13 +581,19 @@ export function evaluateClashReport(
     : scope === "all" && options.level
       ? "This report is limited to a level or zone. Remove the level and zone filters to check the whole model."
       : undefined;
+  const capped = options.maxFindings !== undefined && options.maxFindings > MAX_CLASH_FINDINGS && all.length > MAX_CLASH_FINDINGS
+    ? `maxFindings is held to ${MAX_CLASH_FINDINGS}; total counts all ${all.length}. Narrow with types, level, ids or onlyRules to list the rest.`
+    : undefined;
   const turnedOff = clashRulesTurnedOff(model, options);
+  const givenIds = options.ids && options.ids.length > 0 ? [...new Set(options.ids)] : null;
+  const notFound = givenIds?.filter((id) => !Object.hasOwn(model.elements, id) || !model.elements[id]) ?? [];
   const report = {
     ...(turnedOff.length > 0 ? { turned_off: turnedOff } : {}),
     scope, detail, total: all.length,
     include_linked: effectiveIncludeLinked, linked_models: linkedModels,
     by_severity: bySeverity, by_rule: byRule,
-    ...(warning ? { warning } : {}),
+    ...(givenIds ? { ids: { match: options.involving ? "involving" as const : "near" as const, given: givenIds.length, ...(notFound.length > 0 ? { notFound: notFound.slice(0, 20) } : {}) } } : {}),
+    ...(warning || capped ? { warning: [warning, capped].filter(Boolean).join(" ") } : {}),
   };
   if (detail === "summary") return { ...report, shown: 0 };
   const sliced = all.slice(0, maxFindings);
@@ -520,6 +610,7 @@ function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLeve
     ...(spec.detail ? { detail: spec.detail } : {}),
     ...(spec.level ? { level: spec.level } : {}),
     ...(spec.ids ? { ids: spec.ids } : {}),
+    ...(spec.involving !== undefined ? { involving: spec.involving } : {}),
     ...(spec.includeLinked !== undefined ? { includeLinked: spec.includeLinked } : {}),
     ...(spec.tolerance ? { toleranceIn: inches(spec.tolerance, "Tolerance") } : {}),
     ...(spec.softClearance ? { softClearanceIn: inches(spec.softClearance, "Soft clearance") } : {}),
@@ -527,6 +618,7 @@ function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLeve
     ...(spec.maxFindings !== undefined ? { maxFindings: spec.maxFindings } : {}),
     ...(spec.skipRules ? { skipRules: spec.skipRules } : {}),
     ...(spec.onlyRules ? { onlyRules: spec.onlyRules } : {}),
+    ...(spec.ruleParams ? { ruleParams: spec.ruleParams } : {}),
   };
 }
 
@@ -790,6 +882,15 @@ export const checks = {
     });
   },
   /**
+   * Building-code geometry for stairs, guards and parking garages (IBC 2021 1011, 1015, 406):
+   * every item measured, each `fail`, `pass` (with the measured value and the limit) or
+   * `unverified` (the model lacks what the check needs). Limits are the rules' parameters in
+   * force, so `checks.configureRules` changes them for a jurisdiction. Needs `reads: { all: true }`.
+   */
+  buildingCode(ctx: ScriptContext, spec: BuildingCodeSpec = {}): BuildingCodeReport {
+    return onCompleteWorking(ctx, "checks.buildingCode", (model) => evaluateBuildingCode(model, spec, (ids) => listCheckRules(model, { ids })));
+  },
+  /**
    * The check rules this model runs: each rule's id, what it flags (with its code clause), pack, version
    * and the rule sets that run it; its shipped severity and the one in force; whether it runs here; the
    * stored layers that changed it (firm, project); and each declared parameter with its default and the
@@ -819,7 +920,31 @@ export const checks = {
           offReported.set(ctx, seen);
         }
       }
-      return spec.maxFindings !== undefined ? all.slice(0, Math.max(1, Math.min(100, Math.round(spec.maxFindings)))) : all;
+      return spec.maxFindings !== undefined ? all.slice(0, clashFindingCap(spec.maxFindings)) : all;
+    });
+  },
+  /**
+   * Pipes, ducts, fittings, accessories, parts and floor-standing components in a door's clear floor: its leaf swing
+   * (native doors) and the landing on each side (native and linked IFC doors), below the door head. The
+   * `architecture.door_clearance` (warning) and `architecture.exterior_door_landing` (error) rules, run alone with these
+   * parameters for this check only.
+   */
+  doorClearance(ctx: ScriptContext, spec: DoorClearanceSpec = {}): readonly Finding[] {
+    const params: Record<string, RuleParamValue> = {
+      ...(spec.codeBasis !== undefined ? { code_basis: spec.codeBasis } : {}),
+      ...(spec.landingDepth ? { landing_depth_in: inches(spec.landingDepth, "Landing depth") } : {}),
+      ...(spec.widthAllowance ? { width_allowance_in: inches(spec.widthAllowance, "Width allowance") } : {}),
+    };
+    return checks.clashes(ctx, {
+      onlyRules: DOOR_CLEARANCE_RULES,
+      scope: spec.scope ?? "all",
+      maxFindings: spec.maxFindings ?? 100,
+      ...(Object.keys(params).length > 0 ? { ruleParams: Object.fromEntries(DOOR_CLEARANCE_RULES.map((id) => [id, params])) } : {}),
+      ...(spec.level !== undefined ? { level: spec.level } : {}),
+      ...(spec.ids !== undefined ? { ids: spec.ids } : {}),
+      ...(spec.involving !== undefined ? { involving: spec.involving } : {}),
+      ...(spec.includeLinked !== undefined ? { includeLinked: spec.includeLinked } : {}),
+      ...(spec.minSeverity !== undefined ? { minSeverity: spec.minSeverity } : {}),
     });
   },
   /** Configurable clash & clearance report (`detail: "summary" | "compact" | "full"`) with counts by severity and rule. */

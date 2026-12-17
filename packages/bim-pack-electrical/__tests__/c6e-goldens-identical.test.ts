@@ -53,12 +53,20 @@ function reports(engine: ElectricalLoadEngine, model: Pick<ModelState, "elements
  * immutable pre-round-6 baseline in `c6e-goldens.json` stays untouched while
  * still proving every other field in the command and model is byte-identical.
  */
+const CABINET_V2 = /^builtin:(panelboard-225-480|switchboard-800-480|panelboard-225-mcb|panelboard-225-480-mcb|panelboard-125-208-1ph)@2$/;
+
 function stripUpgradedCabinetSymbol(value: unknown): unknown {
+  // Version 2 wall cabinets (bottom of the enclosure at the insertion height, plus the NEC 110.26(E)
+  // dedicated space): the geometry is normalised below; the id, note and added zone are mapped back.
+  if (typeof value === "string" && CABINET_V2.test(value)) return value.replace(/@2$/, "@1");
   if (Array.isArray(value)) return value.map(stripUpgradedCabinetSymbol);
   if (value && typeof value === "object") {
     const rec = value as Record<string, unknown>;
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(rec)) {
+    for (const [rawKey, rawV] of Object.entries(rec)) {
+      const k = CABINET_V2.test(rawKey) ? rawKey.replace(/@2$/, "@1") : rawKey;
+      if (k === "description" && rec.category === "electrical_equipment" && typeof rawV === "string" && rawV.startsWith("Mounting height is the bottom of the enclosure")) continue;
+      const v = k === "clearances" && Array.isArray(rawV) ? rawV.filter((z) => (z as Record<string, unknown>)?.id !== "dedicated_space") : rawV;
       if (k === "hosting" && rec.category === "electrical_equipment" && Array.isArray(rec.symbol) && rec.symbol[0]?.fill === "mask") {
         expect(v).toBe("wall_face");
         continue;

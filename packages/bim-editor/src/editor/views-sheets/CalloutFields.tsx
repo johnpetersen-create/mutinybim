@@ -1,8 +1,9 @@
 'use client'
 
+import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { useState } from 'react'
 import { ExternalLink, Pencil, PenTool, RotateCcw, Trash2 } from 'lucide-react'
-import { STANDARD_SCALES, calloutHead, documentIndex, type CalloutSpec, type DrawingItem, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { unitSystemOf, calloutHead, documentIndex, type CalloutSpec, type DrawingItem, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
@@ -116,20 +117,7 @@ export function CalloutViewDialog({ model, ownerId, open, onCancel, onPlace, onC
             </Field>
             <Field>
               <FieldLabel htmlFor="callout-enlarged-scale">Scale</FieldLabel>
-              <Select value={String(scale)} onValueChange={(v) => setScale(Number(v))}>
-                <SelectTrigger id="callout-enlarged-scale" size="sm" data-testid="callout-enlarged-scale">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {STANDARD_SCALES.map((s) => (
-                      <SelectItem key={s.scale} value={String(s.scale)}>
-                        {s.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+              <DrawingScaleSelect id="callout-enlarged-scale" units={unitSystemOf(model)} value={scale} onChange={setScale} />
             </Field>
             <Field>
               <FieldLabel htmlFor="callout-label">Head label (optional)</FieldLabel>

@@ -8,9 +8,11 @@
  *
  * Not assessed, so never flagged: doors that slide, fold, lift, roll or revolve (no sweep), a pair whose leaves swing
  * opposite ways (which leaf goes which way isn't stored), and an operation that doesn't read or doesn't say how the
- * door moves. Only furniture and casework count: a run, a part or a wall in the sweep is the clash rules' business.
+ * door moves. Only furniture and casework count: a run or a part in the sweep or the landing is the Architecture
+ * add-on's door clearance rule's business (`architecture.door_clearance`, which reads the sweep from the drawing this
+ * one mirrors), and a wall is the clash rules'.
  */
-import { hostLineOf, type BimElement, type Component, type Vec2 } from "@permitzip/bim-kernel";
+import { componentPlanOutline, hostLineOf, type BimElement, type Component, type Vec2 } from "@permitzip/bim-kernel";
 import type { RuleDef } from "@permitzip/bim-pack/runtime";
 import { doorHanding, doorName, doorOf, doorOperation, type Door } from "../door-facts";
 import { doorSwing } from "../exit";
@@ -80,16 +82,6 @@ export function doorSweeps(elements: Readonly<Record<string, BimElement>>, door:
   return out;
 }
 
-/** A component's plan outline: its size about its position, turned by its rotation. */
-function outlineOf(c: Component): readonly Vec2[] {
-  const a = (c.rotationDeg * Math.PI) / 180;
-  const ax = { x: Math.cos(a), y: Math.sin(a) };
-  const ay = { x: -ax.y, y: ax.x };
-  const hx = c.size.x / 2;
-  const hy = c.size.y / 2;
-  return [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([i, j]) => add(c.position, add(mul(ax, i!), mul(ay, j!))));
-}
-
 /** The polygon's part on the kept side of the line through `p` with inward normal `n` (Sutherland-Hodgman). */
 function clip1(poly: readonly Vec2[], p: Vec2, n: Vec2): Vec2[] {
   const out: Vec2[] = [];
@@ -155,7 +147,7 @@ const doorSwingPlanOverlap: RuleDef = {
       if (Math.hypot(c.position.x - door.position.x, c.position.y - door.position.y) > reach + Math.hypot(c.size.x, c.size.y) / 2) continue;
       if (ctx.levelNameOf(c) !== level) continue;
       // A component keeps no height or base offset, so an overhead piece overlaps in plan like a floor one (see the message).
-      const outline = outlineOf(c);
+      const outline = componentPlanOutline(c);
       if (sweeps.some((s) => blocksSweep(outline, s))) hits.set(c.id, c);
     }
     for (const c of hits.values()) {

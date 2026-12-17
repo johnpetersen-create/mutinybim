@@ -367,6 +367,8 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     void work.then(done, done);
   }
   const { models, creator, files: fileStore, library: libraryAssetStore } = storage;
+  const libraryWrites = new Throttle(60, 60_000);
+  const libraryUploads = new Throttle(12, 60_000);
   const siteContextHandler = createSiteContextHandler();
   const throttle = new Throttle(20, 10 * 60_000);
   const mailer = options.mailer !== undefined ? options.mailer : config.mail ? smtpMailer(config.mail) : null;
@@ -1194,7 +1196,21 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     }
 
     if (user && pathname.startsWith("/api/library/")) {
-      if (await libraryAssetStore.handleNodeRequest(req, res, { actorUserId: user.id })) return;
+      // Model sharing does not grant catalog publishing rights. Until the host
+      // has a library role and verified team, only personal saves are allowed.
+      if (await libraryAssetStore.handleNodeRequest(req, res, {
+        actorUserId: user.id,
+        actorTeamId: null,
+        authorizeWrite: async (_request, scope) => {
+          if (scope !== undefined && scope !== "personal") {
+            return { ok: false, status: 403, error: "Shared library publishing is unavailable." };
+          }
+          if (!libraryWrites.allow(user.id) || (pathname === "/api/library/blobs" && !libraryUploads.allow(user.id))) {
+            return { ok: false, status: 429, error: "Too many library writes. Try again in a minute." };
+          }
+          return { ok: true };
+        },
+      })) return;
     }
 
     if (user && pathname === "/api/site-context") {

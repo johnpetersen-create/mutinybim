@@ -6,6 +6,9 @@ import {
   len3,
   lengthText,
   MARK_MAX_LENGTH,
+  parameterUnitForKind,
+  paramsOfDims,
+  resolveDim,
   runInsulationSchema,
   runNeighbours,
   sameInsulation,
@@ -27,7 +30,7 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
 import { levelOf } from "./levels";
@@ -293,7 +296,7 @@ export type DiffuserRef =
   | { readonly part: PlacedPart; readonly port?: string; readonly cfm?: number };
 
 export interface ConnectDiffusersSpec {
-  /** Air terminals (ids, `PlacedPart` handles, or `{ elementId/part, port?, cfm? }`). */
+  /** Air terminals (ids, `PlacedPart` handles, or `{ elementId/part, port?, cfm? }`). `cfm` is the design airflow (0 or more). */
   readonly from: readonly DiffuserRef[];
   /** Target duct trunk segment id, or `"nearest"`. */
   readonly into: string;
@@ -1255,7 +1258,10 @@ export const mechanical = {
   /**
    * Connects air terminals (supply diffusers, return/exhaust grilles) into a duct trunk
    * segment (or `"nearest"`) via `connect_into`. Optionally sets each terminal's design
-   * airflow (`cfm`) before connecting so flow propagates cleanly upstream to the trunk.
+   * airflow (`cfm`) before connecting so flow propagates cleanly upstream to the trunk:
+   * into the part type's `airflow` instance parameter when it has one, else into
+   * `mechanical.airflow` (the Mechanical add-on's air terminal parameter, which a duct
+   * connector with no flow of its own carries up the run).
    */
   connectDiffusers(ctx: ScriptContext, spec: ConnectDiffusersSpec): ConnectDiffusersResult {
     if (spec.from.length === 0) {
@@ -1279,17 +1285,46 @@ export const mechanical = {
       };
     });
 
-    // Apply optional per-terminal CFM overrides before connecting so duct flow propagates accurately
+    // Apply optional per-terminal CFM overrides before connecting so duct flow propagates accurately.
+    // A part whose type has an `airflow` instance parameter takes it there; every other air terminal
+    // (the add-on's own terminal kind, a library grille drawn without one) keeps `mechanical.airflow`,
+    // which a duct connector with no flow of its own carries up the run.
     for (const t of terminals) {
       if (t.cfm === undefined) continue;
-      const hasInstanceAirflow = onWorking(ctx, "mechanical.connectDiffusers:cfm", (m) => {
+      if (!Number.isFinite(t.cfm) || t.cfm < 0) {
+        throw new ScriptRunError(`mechanical.connectDiffusers: ${t.elementId}'s cfm is ${t.cfm}; give a design airflow of 0 CFM or more.`);
+      }
+      const cfm = t.cfm;
+      const target = onWorking(ctx, "mechanical.connectDiffusers:cfm", (m): { readonly via: "parameter"; readonly value: number } | { readonly via: "airflow_key" } | { readonly fixed: string } => {
         const part = m.elements[t.elementId] as PartInstance | undefined;
-        if (part?.kind !== "part") return false;
+        if (part?.kind !== "part") return { via: "airflow_key" };
         const pt = m.elements[part.typeId];
-        return pt?.kind === "part_type" && pt.definition.instanceParams.some((p) => p.name === "airflow");
+        if (pt?.kind !== "part_type") return { via: "airflow_key" };
+        const airflow = pt.definition.instanceParams.find((p) => p.name === "airflow");
+        const port = pt.definition.connectors.find((c) => c.id === t.port);
+        // A fixed neck still controls the run even if the family also exposes a field named airflow.
+        const flow = port?.flow;
+        const unit = parameterUnitForKind(airflow, "flow_air");
+        if (airflow && unit && !airflow.formula && (flow === undefined || paramsOfDims(pt.definition, [flow]).has(airflow.name))) {
+          const value = convert(cfm, "cfm", unit);
+          if (flow !== undefined) {
+            const actual = resolveDim(pt.definition, { ...part.values, airflow: value }, flow);
+            if (!Number.isFinite(actual) || Math.abs(actual - cfm) > 1e-9 * Math.max(1, cfm)) {
+              throw new ScriptRunError(`mechanical.connectDiffusers: ${part.mark || part.id}'s ${t.port} connector evaluates to ${actual} CFM for a request of ${cfm} CFM. Check the type formula or omit cfm.`);
+            }
+          }
+          return { via: "parameter", value };
+        }
+        if (flow !== undefined || (unit && airflow?.formula)) return { fixed: `${part.mark || part.id} (${pt.definition.familyName}, ${pt.definition.typeName})` };
+        return { via: "airflow_key" };
       });
-      if (hasInstanceAirflow) {
-        ctx.edit({ type: "set_parameters", id: t.elementId, scope: "instance", values: { airflow: t.cfm } });
+      if ("fixed" in target) {
+        throw new ScriptRunError(
+          `mechanical.connectDiffusers: ${target.fixed} has its airflow fixed by its type at the ${t.port} connector, so a cfm here would be ignored. Bind the connector to an \`airflow\` instance parameter, or leave out cfm for this terminal.`,
+        );
+      }
+      if (target.via === "parameter") {
+        ctx.edit({ type: "set_parameters", id: t.elementId, scope: "instance", values: { airflow: target.value } });
       } else {
         ctx.edit({ type: "set_element_values", elementIds: [t.elementId], values: { "mechanical.airflow": t.cfm } });
       }

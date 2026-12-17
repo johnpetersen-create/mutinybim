@@ -83,7 +83,7 @@ export interface ViewportOverhang {
 }
 
 /** Frames this close to the drawing area's edge (paper mm) still count as inside it. */
-const OVERHANG_TOLERANCE_MM = 0.5;
+export const OVERHANG_TOLERANCE_MM = 0.5;
 
 
 /** The overhang of a frame (top-left `min`, paper mm) on `sheet`, or null when it sits inside the drawing area. */

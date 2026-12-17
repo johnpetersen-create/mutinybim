@@ -8,3 +8,4 @@ export * from "./registry";
 export * from "./rebase";
 export * from "./service";
 export * from "./in-memory";
+export * from "./merge-into";
