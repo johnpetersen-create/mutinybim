@@ -1,10 +1,15 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { TriangleMesh } from '@permitzip/bim-geometry'
-import type { Plane3D } from './draft'
+import { PORT_DRAG_TYPE, type SurfaceHit } from './quick-model'
+import { OrbitPorts, pickSurface } from './OrbitPorts'
+import { partMesh, resolveConnectors } from '@permitzip/bim-kernel'
+import { MM_PER_IN, planes3d, sizedDefinition, type Draft, type Plane3D } from './draft'
+import { resizeHandles } from './resize-handles'
+import { OrbitHandles, orbitGrips, type OrbitProjection } from './OrbitHandles'
 import { WHEEL_GAIN } from '@permitzip/bim-viewer-3d/wheel-zoom'
 
 /**
@@ -20,11 +25,25 @@ import { WHEEL_GAIN } from '@permitzip/bim-viewer-3d/wheel-zoom'
  */
 
 interface Props {
+  onUnavailable?: () => void
+  draft: Draft
+  onResize?: (next: Draft) => void
+  selectedFeatureId?: string | null
+  unit?: 'in' | 'mm'
+  snapMm?: number
+  portLabels?: boolean
+  onSelectPort?: (id: string) => void
+  selectedPort?: string | null
+  movingPort?: boolean
+  ports: readonly { id: string; label: string; position: readonly [number, number, number] }[]
+  placing: string | null
+  onPlace: (hit: SurfaceHit) => void
   mesh: TriangleMesh | null
   planes: readonly Plane3D[]
   selectedPlane: string | null
   /** Shown or hidden by the parent (hidden: nothing is drawn). */
   visible: boolean
+  guides?: boolean
   /** Changing it fits the camera to the part again. */
   fitKey: number
 }
@@ -47,8 +66,53 @@ const toScene = (x: number, y: number, z: number) => new THREE.Vector3(x / 1000,
 const PLANE_COLOR = 0x2563eb
 const SELECTED_COLOR = 0xd97706
 
-export function PartView3D({ mesh, planes, selectedPlane, visible, fitKey }: Props) {
+// Intersect only the body. Its edge overlay and guide planes must never receive a port.
+function pick(ctx: Ctx, e: { clientX: number; clientY: number }, step = 0): SurfaceHit | null {
+  const body = ctx.solid.children[0]
+  if (!body) return null
+  const rect = ctx.renderer.domElement.getBoundingClientRect()
+  const pointer = new THREE.Vector2(2 * (e.clientX - rect.left) / rect.width - 1, 1 - 2 * (e.clientY - rect.top) / rect.height)
+  return pickSurface(body, ctx.camera, pointer, step)
+}
+
+export function PartView3D({
+  draft, onResize, onUnavailable, selectedFeatureId, unit = 'in', snapMm = MM_PER_IN,
+  ports: basePorts, portLabels = false, onSelectPort, selectedPort, movingPort, placing, onPlace, mesh: baseMesh, planes: basePlanes, selectedPlane, visible, fitKey, guides = true,
+}: Props) {
+  const [projection, setProjection] = useState<OrbitProjection | null>(null)
+  const [pendingResize, setPendingResize] = useState<{
+    base: Draft
+    mesh: TriangleMesh
+    planes: Props['planes']
+    ports: Props['ports']
+  } | null>(null)
+  const allowResize = visible && !placing && baseMesh && onResize
+  const preview = allowResize && pendingResize?.base === draft ? pendingResize : null
+  const mesh = preview?.mesh ?? baseMesh
+  const planes = preview?.planes ?? basePlanes
+  const ports = preview?.ports ?? basePorts
+  const showHandles = !!allowResize && !portLabels && ports.length > 0
+  const dimensions = useMemo(() => showHandles ? resizeHandles(draft, selectedFeatureId) : [], [draft, selectedFeatureId, showHandles])
+  const avoid = projection ? orbitGrips(dimensions, projection).flatMap(({ grip, x, y }) => [
+    { x: grip.x, y: grip.y, halfWidth: 13 }, { x, y, halfWidth: 68 },
+  ]) : []
+  // Preview the real driven geometry. Only pointer-up edits the undo stack.
+  function previewSize(next: Draft | null) {
+    if (!next) { setPendingResize(null); return true }
+    try {
+      const definition = sizedDefinition(next)
+      const candidate = partMesh(definition)
+      if (!candidate.triangleCount) return false
+      setPendingResize({ base: draft, mesh: candidate, planes: planes3d(next), ports: resolveConnectors(definition) })
+      return true
+    } catch {
+      // A combination of cuts and joins can have no valid solid at this size.
+      return false
+    }
+  }
   const host = useRef<HTMLDivElement>(null)
+  const [hover, setHover] = useState<{ x: number; y: number } | null>(null)
+  const down = useRef<[number, number] | null>(null)
   const labelHost = useRef<HTMLDivElement>(null)
   const ctxRef = useRef<Ctx | null>(null)
   const visibleRef = useRef(visible)
@@ -56,7 +120,16 @@ export function PartView3D({ mesh, planes, selectedPlane, visible, fitKey }: Pro
   useEffect(() => {
     const el = host.current
     if (!el) return
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true })
+    // Some clients can draw the SVG projections but cannot allocate WebGL.
+    // Keep the editor and any unsaved work mounted if this context fails.
+    let renderer: THREE.WebGLRenderer
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true })
+    } catch (error) {
+      if (!onUnavailable) throw error
+      onUnavailable()
+      return
+    }
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
     renderer.setClearColor(0x000000, 0)
     el.prepend(renderer.domElement)
@@ -92,6 +165,10 @@ export function PartView3D({ mesh, planes, selectedPlane, visible, fitKey }: Pro
         pending = requestAnimationFrame(() => {
           pending = 0
           draw(ctx, el)
+          const matrix = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+          const { clientWidth: width, clientHeight: height } = el
+          setProjection(last => last?.width === width && last.height === height && last.matrix.equals(matrix)
+            ? last : { matrix, width, height })
         })
       },
     }
@@ -101,6 +178,11 @@ export function PartView3D({ mesh, planes, selectedPlane, visible, fitKey }: Pro
       const w = el.clientWidth || 1
       const h = el.clientHeight || 1
       renderer.setSize(w, h)
+      // When opening a wider inspector, preserve the framing along the short axis.
+      if (w > 1 && h > 1 && camera.aspect !== w / h) {
+        const ratio = Math.min(1, camera.aspect) / Math.min(1, w / h)
+        camera.position.sub(controls.target).multiplyScalar(ratio).add(controls.target)
+      }
       camera.aspect = w / h
       camera.updateProjectionMatrix()
       ctx.request()
@@ -121,7 +203,7 @@ export function PartView3D({ mesh, planes, selectedPlane, visible, fitKey }: Pro
       renderer.domElement.remove()
       ctxRef.current = null
     }
-  }, [])
+  }, [onUnavailable])
 
   useEffect(() => {
     visibleRef.current = visible
@@ -152,11 +234,14 @@ export function PartView3D({ mesh, planes, selectedPlane, visible, fitKey }: Pro
   }, [mesh])
 
   // Reference planes, their labels and the insertion point's directions.
-  const extentKey = extentsOf(planes, mesh)
+  const extentKey = useMemo(() => extentsOf(planes, mesh), [planes, mesh])
+  // Size reference planes can be much larger than a sweep or imported body.
+  const fitExtent = useMemo(() => !guides && mesh?.positions.length ? extentsOf([], mesh, true) : extentKey, [guides,mesh,extentKey])
   useEffect(() => {
     const ctx = ctxRef.current
     const labelsEl = labelHost.current
     if (!ctx || !labelsEl) return
+    ctx.guides.visible = guides
     clear(ctx.guides)
     labelsEl.replaceChildren()
     ctx.labels = []
@@ -168,7 +253,7 @@ export function PartView3D({ mesh, planes, selectedPlane, visible, fitKey }: Pro
     }
     const [x0, x1] = pad(ext.min[0], ext.max[0])
     const [y0, y1] = pad(ext.min[1], ext.max[1])
-    const [z0, z1] = [Math.min(0, ext.min[2]) - 0.08 * (ext.max[2] - ext.min[2] || 300), pad(ext.min[2], ext.max[2])[1]]
+    const [z0, z1] = [ext.min[2] - 0.08 * (ext.max[2] - ext.min[2] || 300), pad(ext.min[2], ext.max[2])[1]]
     for (const p of planes) {
       const corners =
         p.axis === 'x'
@@ -207,35 +292,88 @@ export function PartView3D({ mesh, planes, selectedPlane, visible, fitKey }: Pro
       ctx.labels.push({ el: label, at: end })
     }
     ctx.request()
-  }, [planes, selectedPlane, extentKey])
+  }, [planes, selectedPlane, extentKey, guides])
 
   // Fit the camera to the part: on open and when asked (fitKey). Not on every
   // edit: a refit then would yank the camera while someone works.
-  const extentRef = useRef(extentKey)
+  const extentRef = useRef(fitExtent)
   useEffect(() => {
-    extentRef.current = extentKey
-  }, [extentKey])
+    extentRef.current = fitExtent
+  }, [fitExtent])
   useEffect(() => {
     const ctx = ctxRef.current
     if (!ctx) return
     const ext = extentRef.current
-    const lo = toScene(ext.min[0], ext.max[1], Math.min(0, ext.min[2]))
+    const lo = toScene(ext.min[0], ext.max[1], ext.min[2])
     const hi = toScene(ext.max[0], ext.min[1], ext.max[2])
     const box = new THREE.Box3().setFromPoints([lo, hi])
     const center = box.getCenter(new THREE.Vector3())
     const size = box.getSize(new THREE.Vector3()).length() || 1
     ctx.controls.target.copy(center)
-    ctx.camera.position.copy(center).add(new THREE.Vector3(size * 1.1, size * 0.8, size * 1.3))
+    // The bounding sphere must fit in the narrower of the two fields of view.
+    // Reserve a margin for the face handles, even in a portrait canvas.
+    const halfAngle = THREE.MathUtils.degToRad(ctx.camera.fov / 2)
+    const angle = Math.atan(Math.tan(halfAngle) * Math.min(1, ctx.camera.aspect))
+    const distance = size * 0.56 / Math.sin(angle)
+    ctx.camera.position.copy(center).addScaledVector(new THREE.Vector3(1.1, 0.8, 1.3).normalize(), distance)
     ctx.camera.near = size / 200
     ctx.camera.far = size * 200
     ctx.camera.updateProjectionMatrix()
     ctx.controls.update()
     ctx.request()
-  }, [fitKey])
+  }, [fitKey, !!mesh])
+
+  function track(e: MouseEvent<HTMLDivElement>) {
+    if (!placing || !ctxRef.current) return
+    const ctx = ctxRef.current
+    const hit = pick(ctx, e, movingPort && !e.altKey ? snapMm : 0)
+    const rect = e.currentTarget.getBoundingClientRect()
+    const projected = hit && toScene(...hit.point).project(ctx.camera)
+    setHover(projected ? { x: (projected.x + 1) * rect.width / 2, y: (1 - projected.y) * rect.height / 2 } : null)
+    return hit
+  }
 
   return (
-    <div ref={host} className={`relative size-full overflow-hidden ${visible ? '' : 'hidden'}`} data-testid="part-view-3d" data-planes={planes.length} role="img" aria-label="3D view of the part with its reference planes">
-      <div ref={labelHost} className="pointer-events-none absolute inset-0" />
+    <div ref={host}
+      style={{ cursor: placing ? 'crosshair' : undefined }}
+      onPointerDown={e => { down.current = [e.clientX, e.clientY] }}
+      onPointerMove={e => { if (!e.buttons) track(e) }}
+      onPointerLeave={() => setHover(null)}
+      onClick={e => {
+        if (!placing || !down.current || Math.hypot(e.clientX - down.current[0], e.clientY - down.current[1]) > 5) return
+        const hit = track(e)
+        if (hit) { onPlace(hit); setHover(null) }
+      }}
+      onDragOver={e => {
+        if (!placing || !e.dataTransfer.types.includes(movingPort ? PORT_DRAG_TYPE : 'application/x-mutiny-service')) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = track(e) ? (movingPort ? 'move' : 'copy') : 'none'
+      }}
+      onDragLeave={() => setHover(null)}
+      onDrop={e => {
+        if (!placing || !e.dataTransfer.types.includes(movingPort ? PORT_DRAG_TYPE : 'application/x-mutiny-service')) return
+        e.preventDefault()
+        const hit = track(e)
+        if (hit) onPlace(hit)
+        setHover(null)
+      }} className={`relative size-full overflow-hidden ${visible ? '' : 'hidden'}`} data-testid="part-view-3d" data-planes={planes.length} role="group" aria-label="3D view of the part with its reference planes">
+      {placing && <>
+        <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center">
+          <span className="rounded-full bg-background px-3 py-1.5 text-xs font-medium shadow-md" role="status">
+            {hover ? (movingPort ? 'Move ' : 'Place ') + placing : 'Choose a surface for ' + placing} · Esc to cancel
+          </span>
+        </div>
+        {hover && <span className="pointer-events-none absolute size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] border-background bg-primary ring-2 ring-primary" style={{ top: hover.y, left: hover.x }} />}
+      </>}
+      <div ref={labelHost} hidden={!guides} className="pointer-events-none absolute inset-0" />
+      {allowResize && projection && !portLabels && (
+        <OrbitHandles draft={draft} selected={selectedFeatureId} projection={projection}
+          edit={allowResize} preview={previewSize} unit={unit} snapMm={snapMm} />
+      )}
+      {visible && projection && ports.length > 0 && <OrbitPorts draft={draft} projection={projection}
+        labels={portLabels} avoid={avoid} unit={unit} snapMm={snapMm} ports={ports} selectedPort={selectedPort}
+        edit={allowResize && !preview ? allowResize : undefined} onSelectPort={placing || preview ? undefined : onSelectPort}
+        pick={(clientX, clientY, step) => ctxRef.current ? pick(ctxRef.current, { clientX, clientY }, step) : null} />}
     </div>
   )
 }
@@ -278,9 +416,10 @@ interface Extents {
 const extentCache = new Map<string, Extents>()
 
 /** The part's extent from its planes and solid, as a stable object per distinct value (an effect dependency). */
-function extentsOf(planes: readonly Plane3D[], mesh: TriangleMesh | null): Extents {
+function extentsOf(planes: readonly Plane3D[], mesh: TriangleMesh | null, tight = false): Extents {
   const min: [number, number, number] = [0, 0, 0]
   const max: [number, number, number] = [0, 0, 0]
+  if (tight) { min.fill(Infinity); max.fill(-Infinity) }
   const k = { x: 0, y: 1, z: 2 } as const
   for (const p of planes) {
     const i = k[p.axis]
@@ -296,7 +435,7 @@ function extentsOf(planes: readonly Plane3D[], mesh: TriangleMesh | null): Exten
       }
     }
   }
-  const key = [...min, ...max].map((n) => Math.round(n)).join(',')
+  const key = [...min, ...max].join(',')
   const hit = extentCache.get(key)
   if (hit) return hit
   const ext: Extents = { min, max }

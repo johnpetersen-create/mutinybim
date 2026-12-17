@@ -257,7 +257,7 @@ export interface FeederProposalOptions {
 export function feederProposal(model: ModelState, nec: NecEdition, panelId: string, options: FeederProposalOptions = {}) {
   const engine = new ElectricalLoadEngine(options.rules ?? necElectricalRules(nec));
   const { report, refused } = electricalNodeSizingReport(model, panelId, engine, !options.rules);
-  if (refused) return { refused };
+  if (refused) return { refused, ...(report?.demand.sizingHold ? { sizingHold: report.demand.sizingHold } : {}) };
   return feederFromReport(model, nec, panelId, report, options);
 }
 
@@ -439,7 +439,7 @@ function feederRead(model: ModelState, input: unknown) {
   }
   const { length_ft, material, conduit } = parsed.data;
   const { report, refused, override: own } = electricalNodeSizingReport(model, panelId, new ElectricalLoadEngine(r.rules), followNodes(parsed.data));
-  if (refused) return { refused };
+  if (refused) return { refused, ...(report?.demand.sizingHold ? { sizingHold: report.demand.sizingHold } : {}) };
   if (!report) return { refused: `${parsed.data.panel} has no load report.` };
   const rules = report.rules;
   const out = feederFromReport(model, r.edition, panelId, report, { ...(length_ft ? { lengthFt: length_ft } : {}), ...(material ? { material } : {}), ...(conduit ? { conduit } : {}) });

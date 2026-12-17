@@ -10,7 +10,7 @@
  * import of `bim-pack` here would load this file half-initialised.
  */
 import { ELECTRICAL_COMPONENTS, ELECTRICAL_PLAN_SYMBOLS } from "./annotation/electrical-symbols";
-import { TAG_STYLE_PRESET_POINT, BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, SERVICE_HOP, type BlockDependencyDef, type BlockHopDef, catalogElementId, linkAdapterId, linkServing, loadAnchorOf, loadIndexOf, FORM_SCHEDULE_POINT, type BimElement, type ElementId, type PartInstance, SYMBOL_POINT, symbolOfComponent, COMMAND_POINT, type PackCommandDef, refuse, POSITION_POLICY_POINT, NETWORK_ADAPTER_POINT, CATALOG_ENTRY_POINT, CONNECTION_FIELD_POINT, DIAGRAM_LAYOUT_POINT, VIEW_GRAPHICS_POINT, LOAD_SECTION_POINT, type NetworkAdapterItem, DIAGRAM_GRAPH_POINT, type DiagramGraphDef, FIELD_PROVIDER_POINT, type FieldProviderRow, FIELD_RESOLVER_POINT, DEDICATED_SPACE_RULE, DERIVED_ZONE_RULE_POINT, type DerivedZoneRuleDef, BUILTIN_LIBRARY_VERSION, PART_TYPE_POINT, type BuiltinPartTypeRow } from "@permitzip/bim-kernel";
+import { TAG_STYLE_PRESET_POINT, BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, SERVICE_HOP, type BlockDependencyDef, type BlockHopDef, catalogElementId, linkAdapterId, linkServing, loadAnchorOf, loadIndexOf, FORM_SCHEDULE_POINT, type BimElement, type ElementId, type PartInstance, SYMBOL_POINT, symbolOfComponent, COMMAND_POINT, type PackCommandDef, refuse, POSITION_POLICY_POINT, NETWORK_ADAPTER_POINT, CATALOG_ENTRY_POINT, CONNECTION_FIELD_POINT, DIAGRAM_LAYOUT_POINT, VIEW_GRAPHICS_POINT, LOAD_SECTION_POINT, type NetworkAdapterItem, DIAGRAM_GRAPH_POINT, type DiagramGraphDef, FIELD_PROVIDER_POINT, type FieldProviderRow, FIELD_RESOLVER_POINT, DEDICATED_SPACE_RULE, DERIVED_ZONE_RULE_POINT, type DerivedZoneRuleDef, BUILTIN_LIBRARY_VERSION, BUILTIN_PART_TYPES, PART_TYPE_POINT, type BuiltinPartTypeRow } from "@permitzip/bim-kernel";
 import { distributionOf, electricalConnectorIds } from "./connections/systems";
 import { ELECTRICAL_CATALOG_ROWS, ELECTRICAL_CONNECTION_FIELDS, demandProfileEntries, electricalLinkDesign, feederTypeScheduleRecords } from "./catalog";
 import { LOAD_CLASS_POINT, loadClassRowProblems } from "./catalog/load-classes";
@@ -36,7 +36,7 @@ import { AGENT_TOOL_POINT, PACK_READ_POINT, contribute, definePack, type ErasedC
 import { DISCIPLINE_POINT, FITTING_FAMILY_POINT, MATERIAL_POINT, MEASURE_RULE_POINT, PROPOSER_POINT, SERVICE_LINE_CODE_POINT, SERVICE_POINT } from "@permitzip/bim-kernel";
 import { ELECTRICAL_MATERIALS } from "./materials";
 import { ELECTRICAL_ELEMENT_ROW_FACTS, ELECTRICAL_PLANNED_ROW_FACTS } from "./planned-row-facts";
-import { ELECTRICAL_PROFILE_FITTINGS, ELECTRICAL_PROFILE_SERVICE_ROWS, ELECTRICAL_SERVICE_LINE_CODES, ELECTRICAL_SERVICE_ROWS } from "./services/rows";
+import { BATTERY_DC_SERVICE, CONTROL_SERVICE, ELECTRICAL_PROFILE_FITTINGS, ELECTRICAL_PROFILE_SERVICE_ROWS, ELECTRICAL_SERVICE_LINE_CODES, ELECTRICAL_SERVICE_ROWS } from "./services/rows";
 import { ELECTRICAL_DISCIPLINES } from "./disciplines";
 import { RECEPTACLE_PROPOSER } from "./propose/proposer";
 import { ELECTRICAL_MEASURE_RULE } from "./measure";
@@ -48,6 +48,8 @@ import { CONDUIT_FITTINGS } from "./conduit/fittings";
 import { declaredPoint, type KnownPoint } from "@permitzip/bim-pack/runtime";
 import { necRuleSets } from "./calc/aggregation-rules";
 import { ELECTRICAL_CALCS, PREVIEW_ELECTRICAL_CALCS } from "./calc/plugins";
+import { deviceProducts } from "./library/device-products";
+import { gearProducts } from "./library/gear-products";
 import { electricalStarterTypes, supersededElectricalStarterTypes } from "./library/electrical";
 import { ELECTRICAL_LINT_RULES } from "./lint";
 import { LINT_RULE_POINT } from "@permitzip/bim-lint";
@@ -303,8 +305,12 @@ const SOURCE_SUPPLY: SourceSupplyRow = {
 };
 
 /** The starter part types (switches, 277/480 V distribution, a transformer, a 480 V makeup air unit); earlier versions stay readable. */
+const electricalStarters = electricalStarterTypes(BUILTIN_LIBRARY_VERSION);
+const productBases = [...BUILTIN_PART_TYPES, ...electricalStarters];
 const PART_TYPES: readonly BuiltinPartTypeRow[] = [
-  ...electricalStarterTypes(BUILTIN_LIBRARY_VERSION).map((entry) => ({ entry })),
+  ...electricalStarters.map((entry) => ({ entry })),
+  ...deviceProducts(productBases).map((entry) => ({ entry })),
+  ...gearProducts(productBases).map((entry) => ({ entry })),
   ...supersededElectricalStarterTypes(BUILTIN_LIBRARY_VERSION).map((entry) => ({ entry, superseded: true })),
 ];
 
@@ -322,7 +328,7 @@ export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DIAGRAM_LAYOUT_POINT, [ONE_LINE_LAYOUT_ROW, CONTROLS_DIAGRAM_LAYOUT_ROW]),
   contribute(VIEW_GRAPHICS_POINT, [CIRCUIT_GRAPHICS_ROW, PHOTOMETRIC_GRID_ROW]),
   contribute(LOAD_SECTION_POINT, [ELECTRICAL_LOAD_SECTION]),
-  contribute(SERVICE_POINT, [...ELECTRICAL_SERVICE_ROWS, ...ELECTRICAL_PROFILE_SERVICE_ROWS]),
+  contribute(SERVICE_POINT, [...ELECTRICAL_SERVICE_ROWS, ...ELECTRICAL_PROFILE_SERVICE_ROWS, CONTROL_SERVICE, BATTERY_DC_SERVICE]),
   contribute(FITTING_FAMILY_POINT, [...ELECTRICAL_PROFILE_FITTINGS, ...CONDUIT_FITTINGS]),
   contribute(SERVICE_LINE_CODE_POINT, ELECTRICAL_SERVICE_LINE_CODES),
   contribute(DESIGN_LIMIT_DEFAULT_POINT, ELECTRICAL_DESIGN_LIMIT_DEFAULTS),

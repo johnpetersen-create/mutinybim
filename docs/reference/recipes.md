@@ -86,8 +86,9 @@ List panel circuits, devices and connected VA. Flag missing load data on branche
 
 1. Set mark to a unique panel mark. Read part, service_link, service_catalog and load_point with organization for repeated groups and phases, and space, zone and room for area and occupant loads. Use the panel ID for the load report.
 2. Join electrical.load_inventory links by linkId to the service link id. Each row uses the same evidence as electrical.element_row_facts. Report connected_load_va only when connected_load_complete is true. An unused breaker and a verified zero each contribute zero.
-3. For unknown loads show null, the reason and unquantified_loads when available. A partial panel total describes recorded inventory only. Do not infer spare capacity or demand from that value.
-4. For large panels set firstCircuit to the reported nextCircuit to continue. The total and completeness cover the whole panel on every page. Read a linkId with bim_query_elements for a long device list.
+3. For unknown loads show null, the reason and unquantified_loads when available. The reason names what is missing ("unknown (missing load data: EQ-3 on MS-2-3 has no VA, watts, MCA or connection type load)"). A partial panel total describes recorded inventory only. Do not infer spare capacity or demand from that value.
+4. A bus link onto distribution equipment (a cross-bus from a main switchboard to its sections, stored as a branch onto one section) carries that section's loads like a feeder, so the main section's electrical.loads includes them and the section reads the main as its supply.
+5. For large panels set firstCircuit to the reported nextCircuit to continue. The total and completeness cover the whole panel on every page. Read a linkId with bim_query_elements for a long device list.
 
 Uses: `ctx.model`, `ctx.read`, `ctx.report`
 
@@ -108,7 +109,7 @@ Task: pipe routing
 A horizontal dry vent has to fall back to the drainage pipe by gravity (IPC 905.2). Route a new header with a slope, or re-grade one already drawn level in place.
 
 1. New header: routes.branch / routes.along on the vent system with slope { rise: units.in(0.125), per: units.ft(1) }: a branch falls into the stack it leaves; a run on its own falls the way flow says (with_points by default). With no slope a vent stays level.
-2. Header already drawn level: routes.slope({ segments: [<piece at the stack>, …], slope }) grades each piece in drain order; the end at the stack holds, the far end rises and the vent riser there stretches (keep: "upstream" drops the stack end instead).
+2. Header already drawn level: routes.slope({ segments: [<piece at the stack>, …], slope }) grades each piece in drain order; the end at the stack holds, the far end rises and the vent riser there stretches (keep: "upstream" drops the stack end instead). A branch tee or double vent tee on a piece rides the graded centreline; its level branch vents move with it, their drops stretch, and a branch ending on a fixture connector refuses with the reason.
 3. Check the raised end still clears the framing it runs in before applying.
 
 Uses: `routes.slope`, `routes.branch`, `routes.along`
@@ -227,14 +228,14 @@ Uses: `ctx.calc`, `routes.along`, `routes.branch`, `routes.rect`, `routes.round`
 
 Task: cap an open end
 
-Close the far end of a duct or pipe run with a cap: `capEnd: true` on the route that draws it (routes.along, routes.branch, routes.drop). The kernel places the system's cap fitting (duct: duct.cap.flat, the End cap).
+Close an open end of a duct or pipe run with a cap: `routes.capEnd` on a run already in the model, or `capEnd: true` on the route that draws it (routes.along, routes.branch, routes.drop). The kernel places the system's cap fitting (duct: duct.cap.flat, the End cap).
 
-1. Draw the run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }).
-2. There is no separate command or kit function that places a cap. The caps routes.fittingTypes lists (duct.cap.flat) are what capEnd places; ctx.edit's route_run takes the same capEnd.
-3. A run already in the model that ends open: continue it from that end with routes.along({ from: routes.atRunEnd(segmentId, "end"), points: […], capEnd: true }).
+1. A run already in the model that ends open: routes.capEnd(ctx, { at: routes.atRunEnd(segmentId, "end") }) caps it where it is ("top" / "bottom" on a riser). Nothing moves; checks.openEnds stops listing it.
+2. Shorten an open dead leg and cap it in one step: routes.trimExtend({ mode: "axis", primaryId, end: "bottom", toHeight, cap: true }). Trim back to a takeoff and cap at its end clearance: routes.trimExtend({ mode: "axis", primaryId, toFitting, closeWith: "cap" }).
+3. Draw a new run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }). The caps routes.fittingTypes lists (duct.cap.flat) are what both place.
 4. bim_validation_issues doesn't list open ends. Run checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }) for open-run-end and open-part-connector findings, and mark intentionally open part ports with parts.setConnectorDisposition.
 
-Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.openEnds`, `checks.clashes`
+Uses: `routes.capEnd`, `routes.trimExtend`, `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.openEnds`, `checks.clashes`
 
 ## Pipe routing
 
@@ -425,6 +426,19 @@ A schedule of rooms, spaces or zones (any class) with fields, totals, sorting an
 
 Uses: `documents.scheduleFields`, `documents.schedule`, `documents.place`
 
+## Stack DFU schedule
+
+Task: schedule values
+
+Each stack's DFU once per row and total; floors are stories only.
+
+1. documents.schedule(ctx, { classes: ["mep.pipe"], columns: ["system", "stack.level_range", "stack.floors", "stack.dfu"], filters: [{ path: "stack.level_range", op: "present" }], groups: ["system", "stack.level_range"], itemize: false, totals: true }).
+2. Read it with documents.scheduleRows on reads: { all: true }: the stack fields walk pipes, fittings, fixtures, load points and levels, and a narrower reads is refused with the kinds to add.
+3. A level read as the wrong kind: building.setBuildingStory(ctx, level, false) makes it a datum (true a story).
+4. Why: every piece of a stack carries the stack's DFU, so a combined row and the total fold it once per stack (5 pieces of a 21 DFU stack read 21, not 105); a datum level ("U.S. 4TH FLOOR BEAM", "L1 Ceiling") is never a floor; a total on stack.size is refused.
+
+Uses: `documents.schedule`, `documents.scheduleRows`, `building.isBuildingStory`, `building.setBuildingStory`
+
 ## Read a schedule's numbers
 
 Task: schedule values
@@ -496,6 +510,16 @@ An electrical one-line drawn from a distribution you describe, or a live one-lin
 1. documents.oneLine(ctx, { name, diagram }) or { name, live: "one_line" }; documents.place it at scale 1.
 
 Uses: `documents.oneLine`, `documents.place`
+
+## Swap a terminal for a different neck size
+
+Task: duct routing
+
+Change a grille, register or diffuser to a type with a different neck size and resize the straight run that ends on it, in one edit with no transition. `equipment.changeType` alone is refused when the new neck doesn't fit the run (`profile_incompatible`, "it needs a transition"), and `routes.resize` alone leaves the old terminal behind a transition; `routes.resize` with `retypeEnd: { part, type }` does both at once. The part keeps its place, mark and connection; one undo step reverts both.
+
+1. routes.resize(ctx, { segments: <the branch's straight pieces>, size: <the new neck size>, retypeEnd: { part: <terminal id>, type: <type id whose neck takes that size> } }).
+
+Uses: `routes.resize`, `equipment.changeType`
 
 ## Size ducts from airflow
 
@@ -716,10 +740,13 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 1. Inspect the active branch and existing hosted branches with `bim_model_summary` or inside a script via `branches.current(ctx)` and `branches.list(ctx)`.
 2. Create a branch in its own script with `branches.create(ctx, { name })` (optionally `fromRevision`), preview with `bim_run_script`, and land with `bim_apply_output`. Never mix branch actions with model edits in the same script.
 3. Run subsequent read and edit scripts on the new branch (automatically active for the thread, or target any branch explicitly with the optional `branch` parameter on core MCP tools).
-4. Switch branches with `branches.checkout(ctx, { target })` (branch id, exact name, or `"main"`), pull newer Main updates into the current branch with `branches.rebaseFromMain(ctx)`, and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.
-5. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
+4. Switch branches with `branches.checkout(ctx, { target })` (branch id, exact name, or `"main"`), pull newer parent updates into the current branch with `branches.rebase(ctx)` (`branches.rebaseFromMain(ctx)` is the older name), and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.
+5. For trades that integrate before Main, start each trade's branch from a shared branch with `branches.create(ctx, { name, from })` and bring each into it with `branches.mergeInto(ctx, { source, target })`. A person approves every merge; mergeInto never targets Main, which only changes through `branches.proposeMerge`.
+6. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
+7. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
+8. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
 
-Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebaseFromMain`, `branches.proposeMerge`, `branches.close`
+Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`
 
 ## Photorealistic rendering, PBR materials & walkthroughs
 
@@ -739,10 +766,10 @@ Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryA
 
 Task: connector end types
 
-Exact connector endType IDs declared by active add-ons — pipe: plumbing_gas.threaded, plumbing_gas.sweat, plumbing_gas.press, plumbing_gas.no_hub, plumbing_gas.hub_gasket, plumbing_gas.solvent_weld, plumbing_gas.pex_crimp, plumbing_gas.pex_expansion, plumbing_gas.fusion, plumbing_gas.csst_mechanical, plumbing_gas.flare, mechanical.brazed; duct: mechanical.slip, mechanical.flanged, mechanical.formed_flange. Electrical connectors use shape: "none" with no endType.
+Exact connector endType IDs declared by active add-ons — pipe: plumbing_gas.threaded, plumbing_gas.bspp, plumbing_gas.flanged, plumbing_gas.compression, plumbing_gas.hose_thread, plumbing_gas.hose_barb, plumbing_gas.spud, plumbing_gas.bulkhead, plumbing_gas.open_termination, plumbing_gas.sweat, plumbing_gas.press, plumbing_gas.no_hub, plumbing_gas.hub_gasket, plumbing_gas.solvent_weld, plumbing_gas.pex_crimp, plumbing_gas.pex_expansion, plumbing_gas.fusion, plumbing_gas.csst_mechanical, plumbing_gas.flare, mechanical.brazed; duct: mechanical.slip, mechanical.flanged, mechanical.formed_flange, mechanical.threaded_flue, mechanical.atmosphere. Electrical connectors use shape: "none" with no endType.
 
-1. pipe: plumbing_gas.threaded (Threaded (NPT)), plumbing_gas.sweat (Sweat (soldered)) [via: plumbing_gas.threaded (sweat-to-thread adapter)], plumbing_gas.press (Press) [via: plumbing_gas.threaded (press-to-thread adapter)], plumbing_gas.no_hub (No-hub coupling) [via: plumbing_gas.hub_gasket (no-hub to hub adapter)], plumbing_gas.hub_gasket (Hub and spigot, compression gasket), plumbing_gas.solvent_weld (Solvent weld) [via: plumbing_gas.threaded (threaded adapter)], plumbing_gas.pex_crimp (PEX crimp ring) [via: plumbing_gas.threaded (PEX-to-thread adapter)], plumbing_gas.pex_expansion (PEX expansion) [via: plumbing_gas.threaded (PEX-to-thread adapter)], plumbing_gas.fusion (Socket fusion) [via: plumbing_gas.threaded (transition fitting)], plumbing_gas.csst_mechanical (CSST mechanical fitting) [via: plumbing_gas.threaded (CSST termination fitting)], plumbing_gas.flare (Flare (SAE 45°)) [via: plumbing_gas.threaded (flare-to-thread adapter)], mechanical.brazed (Brazed) [via: plumbing_gas.flare (braze-to-flare adapter), plumbing_gas.threaded (braze-to-thread adapter)].
-2. duct: mechanical.slip (Slip) [via: mechanical.flanged (slip-to-flange adapter), mechanical.formed_flange (slip-to-flange adapter)], mechanical.flanged (Flanged) [via: mechanical.formed_flange (companion flange)], mechanical.formed_flange (Formed flange (TDC / TDF)).
+1. pipe: plumbing_gas.threaded (Threaded (NPT)), plumbing_gas.bspp (BSP parallel thread (G)), plumbing_gas.flanged (Flanged), plumbing_gas.compression (Compression), plumbing_gas.hose_thread (Hose thread), plumbing_gas.hose_barb (Hose barb), plumbing_gas.spud (Flushometer spud coupling), plumbing_gas.bulkhead (Bulkhead fitting), plumbing_gas.open_termination (Open termination to atmosphere), plumbing_gas.sweat (Sweat (soldered)) [via: plumbing_gas.threaded (sweat-to-thread adapter)], plumbing_gas.press (Press) [via: plumbing_gas.threaded (press-to-thread adapter)], plumbing_gas.no_hub (No-hub coupling) [via: plumbing_gas.hub_gasket (no-hub to hub adapter)], plumbing_gas.hub_gasket (Hub and spigot, compression gasket), plumbing_gas.solvent_weld (Solvent weld) [via: plumbing_gas.threaded (threaded adapter)], plumbing_gas.pex_crimp (PEX crimp ring) [via: plumbing_gas.threaded (PEX-to-thread adapter)], plumbing_gas.pex_expansion (PEX expansion) [via: plumbing_gas.threaded (PEX-to-thread adapter)], plumbing_gas.fusion (Socket fusion) [via: plumbing_gas.threaded (transition fitting)], plumbing_gas.csst_mechanical (CSST mechanical fitting) [via: plumbing_gas.threaded (CSST termination fitting)], plumbing_gas.flare (Flare (SAE 45°)) [via: plumbing_gas.threaded (flare-to-thread adapter)], mechanical.brazed (Brazed) [via: plumbing_gas.flare (braze-to-flare adapter), plumbing_gas.threaded (braze-to-thread adapter)].
+2. duct: mechanical.slip (Slip) [via: mechanical.flanged (slip-to-flange adapter), mechanical.formed_flange (slip-to-flange adapter)], mechanical.flanged (Flanged) [via: mechanical.formed_flange (companion flange)], mechanical.formed_flange (Formed flange (TDC / TDF)), mechanical.threaded_flue (Threaded flue (NPT)) [via: mechanical.flanged (threaded flue to flange adapter)], mechanical.atmosphere (Open to atmosphere).
 3. Electrical connectors use domain: "electrical", systemKind: "power", shape: "none" and omit endType.
 4. Unknown or custom endType values are kept with an advisory warning so parts still preview and save, while declared IDs enable joint-compatibility and adapter checks.
 
@@ -752,11 +779,11 @@ Uses: `PartBuilder.connector`, `PartBuilder.connectorAt`, `parts.part`
 
 Task: connector system kinds
 
-Exact registered systemKind IDs accepted by connectors, routes, and part checks (duct: 4, pipe: 28, electrical: 8). Call parts.systemKinds(domain?) inside any script to inspect them live; use "other" for unlisted specialty fluids.
+Exact registered systemKind IDs accepted by connectors, routes, and part checks (duct: 6, pipe: 35, electrical: 10). Call parts.systemKinds(domain?) inside any script to inspect them live; use "other" for unlisted specialty fluids.
 
-1. duct: `supply_air` (Supply air), `return_air` (Return air), `exhaust_air` (Exhaust air), `outside_air` (Outside air).
-2. pipe: `domestic_cold_water` (Domestic cold water, CW), `domestic_hot_water` (Domestic hot water, HW), `domestic_hot_water_return` (Domestic hot water return, HWR), `sanitary` (Sanitary, SAN), `vent` (Vent, V), `storm` (Storm, ST), `natural_gas` (Natural gas, G), `hydronic_supply` (Hydronic supply, HWS), `hydronic_return` (Hydronic return, HWR), `condensate` (Condensate, CD), `refrigerant` (Refrigerant, REF), `other` (Other), `grease_waste` (Grease waste, GW), `indirect_waste` (Indirect waste, IW), `fire_protection_wet` (Fire protection, wet, FP), `fire_protection_dry` (Fire protection, dry, FPD), `chilled_water_supply` (Chilled water supply, CWS), `chilled_water_return` (Chilled water return, CWR), `heating_water_supply` (Heating water supply, HWS), `heating_water_return` (Heating water return, HWR), `compressed_air` (Compressed air, CA), `vacuum` (Vacuum, VAC), `process_water` (Process water, PW), `civil.storm` (Storm (site)), `civil.water` (Water (site), W), `civil.fire_water` (Fire water (site), FP), `civil.sanitary` (Sanitary sewer (site), SS), `civil.gas_site` (Gas (site), G).
-3. electrical: `power` (Power), `lighting` (Lighting), `data` (Data), `fire_alarm` (Fire alarm, FA), `electrical.data_tray` (Data cable tray), `electrical.busway_path` (Busway coordination envelope), `civil.electric_site` (Electric (site), E), `civil.telecom` (Telecom (site), T).
+1. duct: `supply_air` (Supply air), `return_air` (Return air), `exhaust_air` (Exhaust air), `outside_air` (Outside air), `mechanical.flue` (Flue gas), `mechanical.combustion_air` (Combustion air).
+2. pipe: `domestic_cold_water` (Domestic cold water, CW), `domestic_hot_water` (Domestic hot water, HW), `domestic_hot_water_return` (Domestic hot water return, HWR), `sanitary` (Sanitary, SAN), `vent` (Vent, V), `storm` (Storm, ST), `natural_gas` (Natural gas, G), `hydronic_supply` (Hydronic supply, HWS), `hydronic_return` (Hydronic return, HWR), `condensate` (Condensate, CD), `refrigerant` (Refrigerant, REF), `other` (Other), `grease_waste` (Grease waste, GW), `indirect_waste` (Indirect waste, IW), `fire_protection_wet` (Fire protection, wet, FP), `fire_protection_dry` (Fire protection, dry, FPD), `chilled_water_supply` (Chilled water supply, CWS), `chilled_water_return` (Chilled water return, CWR), `heating_water_supply` (Heating water supply, HWS), `heating_water_return` (Heating water return, HWR), `compressed_air` (Compressed air, CA), `vacuum` (Vacuum, VAC), `process_water` (Process water, PW), `plumbing_gas.force_main` (Sewage force main), `plumbing_gas.sump_discharge` (Pumped stormwater), `plumbing_gas.detergent` (Detergent), `plumbing_gas.rinse_agent` (Rinse agent), `plumbing_gas.diesel_supply` (Diesel supply), `plumbing_gas.diesel_return` (Diesel return), `plumbing_gas.regulator_vent` (Gas regulator vent), `civil.storm` (Storm (site)), `civil.water` (Water (site), W), `civil.fire_water` (Fire water (site), FP), `civil.sanitary` (Sanitary sewer (site), SS), `civil.gas_site` (Gas (site), G).
+3. electrical: `power` (Power), `lighting` (Lighting), `data` (Data), `fire_alarm` (Fire alarm, FA), `electrical.data_tray` (Data cable tray), `electrical.busway_path` (Busway coordination envelope), `electrical.controls` (Control signal), `electrical.battery_dc` (Battery DC bus), `civil.electric_site` (Electric (site), E), `civil.telecom` (Telecom (site), T).
 4. Unregistered systemKind IDs are rejected by PartBuilder.build(), bim_check_output, and bim_save_part_type before a part can be saved to the library.
 5. For project-specific specialty fluids not yet in a pack (e.g. chemical injection or RO reclaim), use systemKind: "other" on the connector and customize the system name / lineCode on the mep_system.
 

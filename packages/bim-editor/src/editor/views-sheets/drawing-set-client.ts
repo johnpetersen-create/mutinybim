@@ -39,6 +39,12 @@ function portOf(port: DrawingSetsPort): NonNullable<DrawingSetsPort> {
   return port
 }
 
+export async function fetchIssueHistoryFrom(port: DrawingSetsPort, projectId: string, modelId: string): Promise<SetHistory> {
+  const host = portOf(port)
+  if (!host.history) return (await fetchSetStatusFrom(host, projectId, modelId)).history
+  return answer<SetHistory>(await host.history({ projectId, modelId }), 'Reading issued sets')
+}
+
 export async function fetchSetStatusFrom(port: DrawingSetsPort, projectId: string, modelId: string, sheets?: readonly string[]): Promise<SetStatus> {
   return answer<SetStatus>(await portOf(port).status({ projectId, modelId, ...(sheets ? { sheets } : {}) }), 'Checking the set')
 }

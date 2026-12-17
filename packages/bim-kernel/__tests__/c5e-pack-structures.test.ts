@@ -138,7 +138,8 @@ describe("a pack's storm structures are parts with ports, joined by its own pipe
 
   it("a part's type parameters go through set_parameters; a pack parameter must belong to the part's class (round 3: pack parameters on parts)", () => {
     const typeParam = tryCommit(site(), { type: "set_element_values", elementIds: ["mh1"], values: { rim_elevation: 1 } });
-    expect(typeParam.ok ? "" : typeParam.message).toBe("rim_elevation is a parameter of Part MH-1's type; set it with set_parameters");
+    // #1307: it is an instance parameter, so the refusal names the instance scope (it said "the type's" before).
+    expect(typeParam.ok ? "" : typeParam.message).toBe('rim_elevation is an instance parameter of Part MH-1\'s type: each part keeps its own value. Set it with set_parameters { id: "mh1", scope: "instance", values: { rim_elevation: … } }');
     const notItsClass = tryCommit(site(), { type: "set_element_values", elementIds: ["mh1"], values: { "civil.rim": 1 } });
     expect(notItsClass.ok ? "" : notItsClass.message).toMatch(/^civil\.rim isn't a parameter of Part MH-1's class/);
   });

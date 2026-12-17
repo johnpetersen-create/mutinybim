@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { GitMerge, Hand, RefreshCw } from 'lucide-react'
-import { MODEL_SETTINGS_DISCIPLINE, disciplineLabel } from '@permitzip/bim-kernel'
+import { MODEL_SETTINGS_DISCIPLINE, disciplineLabel, type ModelState } from '@permitzip/bim-kernel'
 import type { LandedPart, MergePreview, WaitingPart } from '@permitzip/bim-sync'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
@@ -12,9 +12,11 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
 import { Skeleton } from '../../ui/skeleton'
 import { Spinner } from '../../ui/spinner'
+import { Textarea } from '../../ui/textarea'
+import { MergeItems } from './MergeItems'
 import type { ProposalView } from '../../contracts/bim/merge/model'
 import { useEditorHost } from '@permitzip/bim-editor/host'
-import { fetchMergesFrom, proposeMergeFrom, recordLandedFrom, takeResponsibilityFrom } from '../../contracts/bim/responsibilities/client'
+import { decideMergePartFrom, fetchMergesFrom, proposeMergeFrom, recordLandedFrom, takeResponsibilityFrom } from '../../contracts/bim/responsibilities/client'
 import { takeOutcomeWords } from '../responsibilities/signoff-words'
 
 /**
@@ -39,12 +41,16 @@ export interface MergeApplyResult {
 export interface ProposeMergeDialogProps {
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
+  readonly model?: ModelState | null
   readonly projectId: string
   readonly branchId: string
+  readonly targetName?: string
   /** Null: the person may propose and merge; else why not (shown on the disabled buttons). */
   readonly blockedReason: string | null
   readonly requestPreview: () => Promise<MergePreview>
   readonly requestApply: (proposalId: string) => Promise<MergeApplyResult>
+  readonly onReview?: () => void
+  readonly onMain?: () => void
   readonly labelOf?: (discipline: string) => string
 }
 
@@ -53,16 +59,18 @@ type Load =
   | { readonly state: 'error'; readonly message: string }
   | { readonly state: 'ready'; readonly preview: MergePreview; readonly proposal: ProposalView | null; readonly viewerId: string }
 
-export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, blockedReason, requestPreview, requestApply, labelOf = disciplineLabel }: ProposeMergeDialogProps) {
-  const responsibilities = useEditorHost().data.responsibilities
+export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branchId, targetName = 'Main', blockedReason, requestPreview, requestApply, onReview, onMain, labelOf = disciplineLabel }: ProposeMergeDialogProps) {
+  const host = useEditorHost()
+  const responsibilities = host.data.responsibilities
   const [attempt, setAttempt] = useState(0)
   const key = `${projectId}|${branchId}|${attempt}`
   // Answers are kept with the request they belong to; any other request reads as loading.
   const [answer, setAnswer] = useState<{ readonly key: string; readonly load: Load } | null>(null)
   const load: Load = open && answer && answer.key === key ? answer.load : { state: 'loading' }
-  const [busy, setBusy] = useState<'propose' | 'merge' | null>(null)
+  const [busy, setBusy] = useState<'propose' | 'merge' | 'approve' | null>(null)
   const [notice, setNotice] = useState<{ readonly tone: 'ok' | 'error'; readonly text: string } | null>(null)
   const [result, setResult] = useState<MergeApplyResult | null>(null)
+  const [decline, setDecline] = useState<{ digest: string; note: string } | null>(null)
   const [sentTo, setSentTo] = useState<Readonly<Record<string, string>>>({})
   const reload = useCallback(() => setAttempt((n) => n + 1), [])
 
@@ -72,7 +80,8 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
     Promise.all([requestPreview(), fetchMergesFrom(responsibilities, projectId)])
       .then(([preview, merges]) => {
         if (!live) return
-        const proposal = merges.proposals.find((p) => p.branchId === branchId) ?? null
+        if (preview.branchId !== branchId) throw new Error('The open branch changed. Reopen the merge from the current branch.')
+        const proposal = merges.proposals.find((p) => p.branchId === branchId && (p.status === 'open' || p.status === 'partly_merged')) ?? null
         setAnswer({ key, load: { state: 'ready', preview, proposal, viewerId: merges.viewerId } })
       })
       .catch((err: unknown) => {
@@ -89,6 +98,7 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
     if (!next) {
       setNotice(null)
       setResult(null)
+      setDecline(null)
       setAnswer(null)
     }
     onOpenChange(next)
@@ -99,7 +109,9 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
     setNotice(null)
     try {
       const saved = await proposeMergeFrom(responsibilities, projectId, preview)
-      setNotice({ tone: 'ok', text: saved.refreshed ? 'Proposal updated. Approvers see this version.' : 'Proposed. Each approver sees it in Checklist › Merges waiting for you.' })
+      setNotice({ tone: 'ok', text: host.capabilities.devProposalQueue
+        ? 'Local review saved. Approve each part you want to merge.'
+        : saved.refreshed ? 'Proposal updated. Approvers see this version.' : 'Proposed. Each approver sees it in Checklist › Merges waiting for you.' })
       reload()
     } catch (err) {
       console.error('[ProposeMerge] proposing failed', err)
@@ -122,14 +134,39 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
     }
   }
 
+  // The in-process demo has a single local reviewer. Hosted projects use
+  // Checklist, which captures checking context and optional signature proof.
+  async function decideLocal(proposal: ProposalView, deltaDigest: string, note?: string) {
+    setBusy('approve')
+    setNotice(null)
+    try {
+      await decideMergePartFrom(responsibilities, projectId, proposal.id, {
+        responsibilityId: null, branchHead: proposal.branchHead, deltaDigest,
+        ...(note ? { decision: 'declined', note } : { decision: 'approved' }),
+      })
+      setDecline(null)
+      reload()
+    } catch (err) {
+      setNotice({ tone: 'error', text: err instanceof Error ? err.message : 'Could not record your decision.' })
+    } finally { setBusy(null) }
+  }
+
   async function merge(proposal: ProposalView) {
     setBusy('merge')
     setNotice(null)
     try {
       const out = await requestApply(proposal.id)
       setResult(out)
-      if (out.landed.length > 0) await recordLandedFrom(responsibilities, projectId, proposal.id, { landed: out.landed, allLanded: out.allLanded })
-      reload()
+      if (out.landed.length > 0) {
+        try {
+          await recordLandedFrom(responsibilities, projectId, proposal.id, { landed: out.landed, allLanded: out.allLanded })
+        } catch (err) {
+          setNotice({ tone: 'error', text: `${targetName} was updated, but the review record didn't save. ` + (err instanceof Error ? err.message : '') })
+        }
+      }
+      // An all-landed branch closes on the server. Its next preview may be
+      // empty or refused, which used to replace the success receipt.
+      if (!out.allLanded) reload()
     } catch (err) {
       console.error('[ProposeMerge] merging failed', err)
       setNotice({ tone: 'error', text: err instanceof Error ? err.message : 'The merge didn’t finish. Try again.' })
@@ -141,11 +178,21 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
   const ready = load.state === 'ready' ? load : null
   const proposal = ready?.proposal ?? null
   const mine = proposal !== null && ready !== null && proposal.proposedBy === ready.viewerId
+  const liveMoved = !!model && !!ready && model.revision !== ready.preview.branchHead
   const nothing = ready !== null && ready.preview.parts.length === 0 && ready.preview.conflicts.length === 0
-  const proposeBlocked = blockedReason ?? (nothing ? 'This branch has no changes Main doesn’t already have.' : proposal && !mine ? `${proposal.proposedByLabel} already proposed this branch.` : null)
-  const anyApproved = proposal?.parts.some((p) => p.waiting === null) ?? false
+  const blocked = blockedReason ?? (liveMoved ? 'The branch changed. Refresh to review the current version.' : null)
+  const proposeBlocked = blocked ?? (nothing ? `This branch has no changes ${targetName} doesn’t already have.` : proposal && !mine ? `${proposal.proposedByLabel} already proposed this branch.` : null)
+  // Equal discipline and element counts do not prove that two parts are
+  // the same. Match the digest the server uses when applying approvals.
+  const byDigest = new Map(proposal?.parts.map(p => [p.deltaDigest, p]))
+  const current = ready?.preview.parts.flatMap(p => {
+    const view = byDigest.get(p.deltaDigest)
+    return view && view.discipline === p.discipline ? [view] : []
+  }) ?? []
+  const changed = proposal && current.length !== ready?.preview.parts.length
+  const anyApproved = current.some(p => p.waiting === null)
   const mergeBlocked =
-    blockedReason ??
+    blocked ??
     (proposal === null
       ? 'Propose it first, so the approvers can see it.'
       : !mine
@@ -154,16 +201,43 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
           ? 'No part is approved yet. Each part says whom it waits for.'
           : null)
 
+  const total = ready?.preview.parts.reduce((n, part) =>
+    n + (part.discipline === MODEL_SETTINGS_DISCIPLINE ? ready.preview.settingsChange?.changedKeys.length || 1 : part.elementIds.length), 0) ?? 0
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent className="max-w-2xl" data-testid="propose-merge-dialog">
+      <DialogContent className="max-h-[94dvh] max-w-2xl overflow-y-auto [overflow-wrap:anywhere]" data-testid="propose-merge-dialog">
         <DialogHeader>
-          <DialogTitle>Propose merge to Main</DialogTitle>
-          <DialogDescription>Main changes only when the approved parts land. Design change. Not a change order.</DialogDescription>
+          <DialogTitle>Propose merge to {targetName}</DialogTitle>
+          <DialogDescription>{ready ? `${ready.preview.branchName} · Rev ${ready.preview.branchHead} → ${targetName} · Rev ${ready.preview.mainHead}` : 'Only approved changes can merge.'}</DialogDescription>
         </DialogHeader>
-        {load.state === 'loading' ? (
+        {ready && !result?.allLanded && !nothing && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span className="font-semibold">{total} {total === 1 ? 'change' : 'changes'} to review</span>
+            {ready.preview.alreadyOnMain > 0 && <span className="text-muted-foreground">{ready.preview.alreadyOnMain} already on {targetName}</span>}
+            {proposal && <span className="text-muted-foreground">{current.filter(p => p.waiting === null).length} of {ready.preview.parts.length} parts approved</span>}
+          </div>
+        )}
+        {blocked && !result?.allLanded && <p role="status" className="text-sm text-muted-foreground">{blocked}</p>}
+        {result ? (
+          <Alert data-testid="propose-merge-result">
+            <AlertTitle>{result.allLanded ? `Merged into ${targetName}` : result.landed.length > 0 ? `Some parts merged into ${targetName}` : 'Nothing landed yet'}</AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc pl-4">
+                {result.landed.map((l) => (
+                  <li key={`${l.discipline}-${l.deltaDigest}-${l.revision}`}>
+                    {labelOf(l.discipline)} landed as version {l.revision}.
+                  </li>
+                ))}
+                {result.waiting.map((w, i) => (
+                  <li key={`${w.discipline}-${i}`}>{w.words}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        {result?.allLanded ? null : load.state === 'loading' ? (
           <div aria-busy="true" className="flex flex-col gap-2">
-            <span className="sr-only">Comparing this branch with Main</span>
+            <span className="sr-only">Comparing this branch with {targetName}</span>
             <Skeleton className="h-8" />
             <Skeleton className="h-8" />
           </div>
@@ -182,7 +256,7 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
           <Empty data-testid="propose-merge-empty">
             <EmptyHeader>
               <EmptyTitle>Nothing to merge</EmptyTitle>
-              <EmptyDescription>This branch has no changes Main doesn’t already have.</EmptyDescription>
+              <EmptyDescription>This branch has no changes {targetName} doesn’t already have.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
@@ -201,7 +275,8 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
             ) : null}
             <p className="text-sm" data-testid="propose-merge-waiting-for">
               {(() => {
-                const pending = (proposal?.parts ?? []).filter((p) => p.waiting !== null)
+                const pending = current.filter(p => p.waiting !== null)
+                if (changed) return mine ? 'This branch has changed. Update the proposal to request approval for the changed parts.' : 'The author must update this proposal to include the latest changes.'
                 if (proposal === null) {
                   const who = load.preview.parts.map((p) => `${labelOf(p.discipline)} (${p.approvers.length > 0 ? p.approvers.join(', ') : 'no one named and no project lead'})`)
                   return `Will need approval from: ${who.join(', ')}`
@@ -212,11 +287,11 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
             </p>
             <ul className="divide-y" aria-label="Parts">
               {load.preview.parts.map((p) => {
-                const view = proposal?.parts.find((v) => v.discipline === p.discipline && v.elementCount === p.elementIds.length)
+                const view = byDigest.get(p.deltaDigest)
                 const isSettings = p.discipline === MODEL_SETTINGS_DISCIPLINE
                 const changedSettingKeys = isSettings ? (load.preview.settingsChange?.changedKeys ?? []) : []
                 return (
-                  <li key={`${p.discipline}-${p.responsibilityIds.join(',')}`} className="flex flex-wrap items-center gap-2 py-1.5" data-testid="propose-merge-part">
+                  <li key={p.deltaDigest} className="flex min-w-0 flex-wrap items-center gap-2 py-3" data-testid="propose-merge-part">
                     <span className="text-sm font-medium">{labelOf(p.discipline)}</span>
                     <span className="text-xs text-muted-foreground">
                       {isSettings
@@ -226,6 +301,30 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
                         : `${p.elementIds.length} ${p.elementIds.length === 1 ? 'change' : 'changes'}`}
                     </span>
                     {view ? <Badge variant={view.waiting === null ? 'secondary' : 'outline'}>{view.waiting === null ? 'Approved' : view.waiting}</Badge> : null}
+                    {model && !liveMoved && !isSettings && <MergeItems model={model} ids={p.elementIds} />}
+                    {view?.approvers.filter(a => a.state === 'declined' && a.note).map(a => (
+                      <p key={a.responsibilityId ?? 'lead'} className="basis-full text-sm [overflow-wrap:anywhere]">{a.label} requested changes. {a.note}</p>
+                    ))}
+                    {host.capabilities.devProposalQueue && proposal && mine && view?.discipline === p.discipline && view.mine?.asLead && view.waiting !== null ? (
+                      decline?.digest === p.deltaDigest ? (
+                        <div className="flex basis-full flex-wrap gap-2">
+                          <Textarea aria-label="What needs to change?" placeholder="What needs to change?" maxLength={2000}
+                            value={decline.note} onChange={event => setDecline({ digest: p.deltaDigest, note: event.target.value })} />
+                          <Button size="sm" variant="outline" disabled={!!blocked || busy !== null || !decline.note.trim()}
+                            onClick={() => void decideLocal(proposal, p.deltaDigest, decline.note.trim())}>Confirm decline</Button>
+                          <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setDecline(null)}>Cancel</Button>
+                        </div>
+                      ) : (
+                        <>
+                          <Button size="sm" variant="outline" disabled={!!blocked || busy !== null}
+                            onClick={() => void decideLocal(proposal, p.deltaDigest)} data-testid="propose-merge-approve">
+                            Approve this part
+                          </Button>
+                          {view.mine.state !== 'declined' && <Button size="sm" variant="ghost" disabled={!!blocked || busy !== null}
+                            onClick={() => setDecline({ digest: p.deltaDigest, note: '' })}>Decline</Button>}
+                        </>
+                      )
+                    ) : null}
                     {p.approvers.length === 0 && !isSettings ? (
                       sentTo[p.discipline] ? (
                         <span className="text-xs" data-testid="propose-merge-take-sent">
@@ -249,23 +348,6 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
                 )
               })}
             </ul>
-            {result ? (
-              <Alert data-testid="propose-merge-result">
-                <AlertTitle>{result.allLanded ? 'Merged into Main' : result.landed.length > 0 ? 'Some parts merged into Main' : 'Nothing landed yet'}</AlertTitle>
-                <AlertDescription>
-                  <ul className="list-disc pl-4">
-                    {result.landed.map((l) => (
-                      <li key={`${l.discipline}-${l.deltaDigest}-${l.revision}`}>
-                        {labelOf(l.discipline)} landed as version {l.revision}.
-                      </li>
-                    ))}
-                    {result.waiting.map((w) => (
-                      <li key={`${w.discipline}-${w.words}`}>{w.words}</li>
-                    ))}
-                  </ul>
-                </AlertDescription>
-              </Alert>
-            ) : null}
           </div>
         )}
         {notice ? (
@@ -273,12 +355,16 @@ export function ProposeMergeDialog({ open, onOpenChange, projectId, branchId, bl
             {notice.text}
           </p>
         ) : null}
-        <DialogFooter>
+        <DialogFooter className="flex-wrap">
           <DialogClose asChild>
             <Button variant="ghost">Close</Button>
           </DialogClose>
-          {ready ? (
+          {result?.allLanded && onMain && <Button onClick={() => { changeOpen(false); onMain() }} className="h-auto max-w-full whitespace-normal">Back to {targetName}</Button>}
+          {ready && !result?.allLanded && !nothing ? (
             <>
+              <Button size="sm" variant="ghost" disabled={busy !== null} aria-label="Refresh merge status" onClick={reload}><RefreshCw /></Button>
+              {!host.capabilities.devProposalQueue && onReview && current.some(p => p.mine && p.waiting) &&
+                <Button variant="outline" onClick={() => { changeOpen(false); onReview() }}>Review in Checklist</Button>}
               <Button variant="outline" disabled={proposeBlocked !== null || busy !== null} title={proposeBlocked ?? undefined} onClick={() => void propose(ready.preview)} data-testid="propose-merge-propose">
                 {busy === 'propose' ? <Spinner aria-hidden /> : null}
                 {proposal && mine ? 'Update proposal' : 'Propose merge'}

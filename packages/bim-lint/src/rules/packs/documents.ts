@@ -14,6 +14,7 @@ import {
   type ViewElement,
   type Viewport,
 } from "@permitzip/bim-kernel";
+import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { p3 } from "../../geometry/convex";
 import { clip } from "../format";
 import type { RuleDef } from "../registry";
@@ -129,17 +130,26 @@ export const documentRules: readonly RuleDef[] = [
     scope: "document",
     kinds: ["view"],
     run: (ctx, el) => {
-      if (el.kind !== "view" || el.deleted || el.viewType !== "schedule" || !el.props?.schedule) return;
+      if (el.kind !== "view" || el.deleted || el.viewType !== "schedule") return;
+      // A v2 list schedule (what the builder and documents.schedule write) prints its emptyText ("NONE")
+      // when it has no rows, as a v1 one does (#1292). A form prints its template either way.
+      const v2 = el.props?.scheduleV2;
+      const v1 = v2 ? undefined : el.props?.schedule;
+      if (v2 ? v2.presentation.kind !== "list" : !v1) return;
       if (placedViewports(ctx.model, el.id).length === 0) return;
       let rows: number;
       try {
-        rows = evaluateSchedule(ctx.model, el.props.schedule).rows.length;
+        rows = v2
+          ? openScheduleWithFallback(ctx.model, v2, { viewId: el.id, revision: Number(ctx.model.revision) }).rows().rowKeys.length
+          : v1
+            ? evaluateSchedule(ctx.model, v1).rows.length
+            : 0;
       } catch (err) {
         console.error("[bim-lint] a schedule could not be evaluated", { viewId: el.id, err });
         return;
       }
       if (rows > 0) return;
-      const placeholder = scheduleEmptyRow(el.props.schedule.emptyText);
+      const placeholder = scheduleEmptyRow(v2 ? v2.display.emptyText : v1?.emptyText);
       ctx.emit({ rule: "empty-schedule-on-sheet", severity: "warning", elementIds: [el.id], at: noAt(), message: clip(`Schedule ${el.name} is on a sheet with no rows (it prints ${placeholder ?? "headings only"})`), fix: { tool: "bim_schedule_define", hint: "check its category and filters, or take it off the sheet" } });
     },
   },

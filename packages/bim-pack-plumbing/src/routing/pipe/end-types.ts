@@ -18,6 +18,14 @@ const toThread = (fitting: string) => [{ endType: "plumbing_gas.threaded", fitti
 
 export const PIPE_END_TYPES: readonly ConnectorEndTypeItem[] = [
   pipe("threaded", "Threaded (NPT)"),
+  pipe("bspp", "BSP parallel thread (G)"),
+  pipe("flanged", "Flanged"),
+  pipe("compression", "Compression"),
+  pipe("hose_thread", "Hose thread"),
+  pipe("hose_barb", "Hose barb"),
+  pipe("spud", "Flushometer spud coupling"),
+  pipe("bulkhead", "Bulkhead fitting"),
+  { id: "plumbing_gas.open_termination", label: "Open termination to atmosphere", domains: ["pipe"], joinsItself: false },
   pipe("sweat", "Sweat (soldered)", toThread("sweat-to-thread adapter")),
   pipe("press", "Press", toThread("press-to-thread adapter")),
   pipe("no_hub", "No-hub coupling", [{ endType: "plumbing_gas.hub_gasket", fitting: "no-hub to hub adapter" }]),

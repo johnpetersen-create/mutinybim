@@ -1,4 +1,4 @@
-import { DEMAND_FACT_NAME } from "@permitzip/bim-calc";
+import { DEMAND_FACT_NAME, type DemandProfileResult } from "@permitzip/bim-calc";
 import type { ConductorSet } from "@permitzip/bim-kernel";
 import type { LoadClassId } from "../catalog/load-classes";
 import type { LinkedDemandArea } from "./demand-area";
@@ -101,7 +101,8 @@ export interface DemandResult {
   /** The share of the calculated load that is continuous. */
   readonly continuousVa: number;
   /** Sizing basis from this profile's continuous factor. A separate feeder calculation can use a different factor. */
-  readonly sizingVa: number;
+  readonly sizingVa: number | null;
+  readonly sizingHold?: DemandProfileResult["sizingHold"];
   readonly largestMotor: { readonly label: string; readonly va: number; readonly adderVa: number } | null;
   /** The smallest standard overcurrent device for the sizing load, when the rules know the ratings. */
   readonly minimumDeviceA: number | null;
@@ -168,3 +169,8 @@ export const CONNECTED_LOAD_ONLY: ElectricalRules = {
     return null;
   },
 };
+
+/** The value on a panel, switchboard or transformer that names the demand profile it is calculated under. */
+export const NODE_DEMAND_PROFILE_KEY = "electrical.demand_profile";
+/** Why: required. A profile named without a reason is not used, and the schedule says so. */
+export const NODE_DEMAND_REASON_KEY = "electrical.demand_profile_reason";

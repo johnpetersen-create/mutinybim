@@ -7,7 +7,7 @@
  * the model server doesn't send it to one (`partTypeProtocolFeatures`).
  * Fails before: the new functions were stored with no gate at all.
  */
-import { DEFAULT_SETTINGS, PARTS_FORMULA_INVERSE_TRIG_FEATURE, storedFormulas, exampleFloorDrain, executeCommand, partTypeProtocolFeatures, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition } from "../src";
+import { partTypeIssues, DEFAULT_SETTINGS, PARTS_FORMULA_INVERSE_TRIG_FEATURE, storedFormulas, exampleFloorDrain, executeCommand, partTypeProtocolFeatures, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition } from "../src";
 
 const level = (): ModelState => {
   const r = executeCommand({ modelId: "formula-peers", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS }, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
@@ -33,6 +33,20 @@ describe("part formulas and older peers", () => {
     const connector: PartTypeDefinition = { ...drain, connectors: drain.connectors.map((c) => ({ ...c, position: [0, 0, { formula: "-(body_depth + outlet_length) * cos(atan2(0, 1))" }] })) };
     expect(storedFormulas(connector)).toContain("-(body_depth + outlet_length) * cos(atan2(0, 1))");
     expect(partTypeProtocolFeatures(connector)).toEqual([PARTS_FORMULA_INVERSE_TRIG_FEATURE]);
+  });
+
+  it("checks service clearances, motor loads and pasted drawing formulas as strictly as model dimensions", () => {
+    const part: PartTypeDefinition = {
+      ...drain,
+      connectors: drain.connectors.map(c => ({ ...c, motorHp: { param: "missing_motor" } })),
+      clearances: [{ id: "service", purpose: "service_access", name: "Access", face: "front",
+        depth: { param: "missing_depth" }, width: { formula: "atan2(1, 2)" }, offset: { formula: "1 +" } }],
+      symbol: [{ kind: "circle", radius: { formula: "2 *" }, center: [0, 0] }],
+    };
+    const fields = partTypeIssues(part).map(i => i.field);
+    expect(fields).toEqual(expect.arrayContaining(["missing_motor", "missing_depth", "clearances.service", "geometry"]));
+    expect(storedFormulas(part).filter(f => f === "atan2(1, 2)")).toHaveLength(1);
+    expect(partTypeProtocolFeatures(part)).toContain(PARTS_FORMULA_INVERSE_TRIG_FEATURE);
   });
 
   it("is refused while a peer can't evaluate it, and saved once every peer can", () => {

@@ -115,3 +115,49 @@ python packages/bim-cli/__tests__/fixtures/verify-quantity-package.py test-hando
 The last step is an optional independent verification with OpenPyXL and
 PyMuPDF. It reads the workbook and the PDF back and checks them against the
 fixture's known dimensions and the recorded hashes.
+
+## Score how an IFC file comes in
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs score import building.ifc --out before.json
+# change the importer, then:
+node packages/bim-cli/bin/mutiny.mjs score import building.ifc --against before.json --out after.json
+node packages/bim-cli/bin/mutiny.mjs score compare before.json after.json
+```
+
+The import score is the export score's sibling. It imports the file into a
+new model (one level, Level 1 at 0) with the installed add-ons and lands it the way the app does
+(`landImport`). It then reports on every object in the file. An object is
+anything with a GlobalId and a placement, except spatial structure, zones,
+openings, ports, grids and analysis members.
+
+- **Shape.** Whether the file gives the object a shape, and whether web-ifc
+  can draw it.
+- **Native.** The object became one of our records. Its 3D body is compared
+  with web-ifc's mesh of the original. It is *within* when its box is no more
+  than 10 mm from the original and its volume differs by no more than 2%.
+  If either mesh is open, or its faces are turned inconsistently, the volume
+  can't be measured, so the object is *not checked*. That never counts as
+  right. Objects that make one record together (a stair and its flights) are
+  compared as their union.
+- **Redrawn.** Doors, windows, stairs and rooms become our own types, so only
+  their position, width and height are compared. A door or window is judged
+  along its wall, also an angled one. Across the wall it is off only when
+  the original's centre lies more than 10 mm outside our body, because our
+  body fills the wall and a file's is often only the frame. Rooms have no
+  3D body.
+- **Linked.** The object stays on the linked model; the score gives the
+  importer's reason. A record the model refused on landing says so.
+- **Never mentioned.** The import report says nothing about the object.
+
+Choose a new filename for each `--out`. The command refuses to replace any
+existing file, including the original IFC or a prior score.
+
+`--against` and `score compare` exit with 1 when a count gets worse, or when
+any one object gets worse even if another gets better. They also exit with 1
+when the two runs can't be compared: different files, missing digests,
+different sets of objects or limits, only one run measured shapes, or
+another web-ifc version drew them. An invalid file or a score whose totals disagree with its rows
+gets one line and exit 2. `--no-shapes` skips web-ifc. Run one file per process, because web-ifc keeps memory
+between files. The score is `scoreIfcImport` in `@permitzip/bim-ifc` (pure
+TypeScript); shapes reach it through the `IfcImportShapes` port.

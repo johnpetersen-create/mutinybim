@@ -223,6 +223,11 @@ function content(el: BimElement | null): string {
   return canonicalJson(rest);
 }
 
+/** Whether two records hold the same content for merging (bookkeeping such as version counters ignored). */
+export function sameMergeContent(a: BimElement | null, b: BimElement | null): boolean {
+  return content(a) === content(b);
+}
+
 function textField(el: BimElement | null, key: "mark" | "name" | "label"): string | null {
   if (el === null || !(key in el)) return null;
   const value: unknown = Reflect.get(el, key);

@@ -9,7 +9,7 @@ import { peerReads } from "../elements/feature";
 import { LINKS_DESIGN_FEATURE } from "../services/types";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
 import type { MemberCandidate, TradeAdapter } from "./adapter";
-import { linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf } from "./model";
+import { linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf, connectionPartName } from "./model";
 import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceTrade, linkAdapterId, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
 
 /**
@@ -143,7 +143,7 @@ export function isServiceLinkCommand(command: { readonly type: string }): comman
 }
 
 function nameOf(elements: Readonly<Record<string, BimElement>>, part: PartInstance): string {
-  return sourceTradeOf(elements, part)?.info.name ?? (part.mark || part.id);
+  return connectionPartName(elements, part);
 }
 
 function requirePart(reader: TrackedReader, id: string, what: string): PartInstance {

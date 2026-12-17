@@ -68,6 +68,31 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     }
   });
 
+  it("keeps both ends plumb and the full vertical depth on a falling diagonal beam", () => {
+    const m = twoLevels("beam-falling-diagonal");
+    const start = { x: 1000, y: 500 }, end = { x: 2200, y: 2100 };
+    m.ok({ type: "create_element", elementId: "beam", levelId: "L2", kind: "beam", size: { widthMm: 80, depthMm: 250 },
+      placement: { kind: "line", start, end } });
+    m.ok({ type: "set_element_placement", elementId: "beam", placement: { kind: "line", levelId: "L2", start, end,
+      startOffsetMm: 1700, endOffsetMm: 200, lateral: "center", vertical: "top" } });
+    const { file } = roundTrip(m.head);
+    const solid = extrusionOf(file, ofType(file, "IFCBEAM")[0]!);
+    const profile = file.entities.get(ref(solid, 0))!;
+    const frame = file.entities.get(ref(solid, 1))!;
+    const xyz = (id: number) => {
+      const args = file.entities.get(id)?.args[0];
+      if (args?.kind !== "list") throw new Error("Expected three coordinates");
+      return args.items.map(t => t.kind === "number" ? t.value : null);
+    };
+    // The end plane is normal to the 2 m plan run. The 1.5 m fall is in the sweep only.
+    expect([num(profile, 3), num(profile, 4)]).toEqual([80, 250]);
+    expect(xyz(ref(frame, 0))).toEqual([1000, 500, 1575]);
+    expect(xyz(ref(frame, 1))).toEqual([0.6, 0.8, 0]);
+    expect(xyz(ref(frame, 2))).toEqual([-0.8, 0.6, 0]);
+    expect(xyz(ref(solid, 2))).toEqual([0, -0.6, 0.8]);
+    expect(num(solid, 3)).toBe(2500);
+  });
+
   it("brings level beams back as beams on their line, and a sloped one stays linked because it slopes", () => {
     const model = framing();
     const { back, of } = roundTrip(model);
@@ -85,12 +110,14 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(2);
   });
 
-  it("lands every showcase beam on import (all 72 campus beams and S-503's 2 tie beams convert cleanly)", () => {
+  it("lands all 72 campus beams, two S-503 tie beams and four S-601 envelopes on their original axes", () => {
     const model = createShowcaseDemoModel("beam-body-showcase");
     // S-501's seven and S-202's four precast members go out as their real outline, a mesh, and come back linked: #1217.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
     const level = beams(model).filter((b) => b.classId !== "struct.beam_precast");
-    expect(level).toHaveLength(74);
+    const bay = level.filter((b) => b.id.startsWith("pc-"));
+    expect(bay.map((b) => b.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
+    expect(level).toHaveLength(78);
     const { back, of } = roundTrip(model);
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 72, linked: [] });
     // The tie beams come back as precast beams: the importer reads the catalogue section they name.
@@ -101,6 +128,6 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
       expect(Math.hypot(got.start.x - el.start.x, got.start.y - el.start.y)).toBeLessThan(1);
       expect(Math.hypot(got.end.x - el.end.x, got.end.y - el.end.y)).toBeLessThan(1);
     }
-    expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(74);
+    expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(level.length);
   }, 120_000);
 });

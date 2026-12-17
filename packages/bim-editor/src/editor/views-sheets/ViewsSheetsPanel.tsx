@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useMemo, useState } from 'react'
-import { ArrowUpDown, Box, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, Sparkles, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
+import { ArrowUpDown, Box, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, Sparkles, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
 import { canonicalViewLevel, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -213,7 +213,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
       onOpenChange: (next: boolean) => setOverrides((prev) => new Map(prev).set(id, next)),
     }
   }
-  const viewsState = groupState('views')
+  const viewsState = groupState('views', open.kind !== 'sheet')
   const sheetsState = groupState('sheets')
   const allCollapsed = !viewsState.open && !sheetsState.open
   function toggleCollapseAll() {
@@ -359,6 +359,12 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
     groupState(`views:${viewGroupBy}:${label}`, visibleViews.length <= 20 || (open.kind === 'view' && items.some((v) => v.id === open.id)))
   const sheetGroup = (label: string, items: readonly Sheet[]) =>
     groupState(`sheets:${label}`, sheets.length <= 20 || (open.kind === 'sheet' && items.some((s) => s.id === open.id)))
+  // Page in exactly the same order as the tree, including grouped drawing sets.
+  const sequence = useMemo(() => sheetGroups?.flatMap(group => group.items) ?? sheets, [sheets, sheetGroups])
+  const position = open.kind === 'sheet' ? sequence.findIndex(sheet => sheet.id === open.id) : -1
+  const current = sequence[position]
+  const previous = sequence[position - 1]
+  const next = sequence[position + 1]
   const terms = query.trim().toLowerCase()
   const results = useMemo(() => {
     if (!terms) return null
@@ -443,7 +449,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                 setQuery('')
               }
             }}
-            className="bg-(--mutiny-field) pl-8 text-xs md:text-xs"
+            className="bg-(--mutiny-panel) pl-8 text-xs shadow-none md:text-xs"
           />
         </div>
       )}
@@ -464,10 +470,24 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
         </div>
       ) : (
         <>
+          {current && sequence.length > 1 && (
+            <div className="flex items-center gap-1 rounded-lg border bg-(--mutiny-panel) p-1" role="group" aria-label="Browse drawing set">
+              <Button variant="ghost" size="icon-sm" aria-label="Previous sheet" title={previous?.number} disabled={!previous} onClick={() => previous && onOpen({ kind: 'sheet', id: previous.id })}>
+                <ChevronLeft />
+              </Button>
+              <div className="min-w-0 flex-1 truncate text-center text-xs tabular-nums">
+                <strong>{current.number}</strong>
+                <span className="ml-2 text-muted-foreground">{position + 1} of {sequence.length}</span>
+              </div>
+              <Button variant="ghost" size="icon-sm" aria-label="Next sheet" title={next?.number} disabled={!next} onClick={() => next && onOpen({ kind: 'sheet', id: next.id })}>
+                <ChevronRight />
+              </Button>
+            </div>
+          )}
           <Collapsible {...viewsState} data-testid="views-section">
             <div className="flex items-center justify-between gap-1" data-testid="views-browser-controls">
               <CollapsibleTrigger asChild>
-                <Button variant="ghost" size="sm" className={HEADING_CLASS} data-testid="views-section-toggle">
+                <Button variant="ghost" size="sm" className={cn(HEADING_CLASS, 'text-[11px] tracking-wider text-muted-foreground uppercase')} data-testid="views-section-toggle">
                   {viewsState.open ? <ChevronDown data-icon="inline-start" /> : <ChevronRight data-icon="inline-start" />}
                   Views
                   <span className="ml-1 text-xs font-normal text-muted-foreground tabular-nums">{visibleViews.length}</span>
@@ -652,9 +672,9 @@ function byLevelThenName(model: ModelState | null) {
     (viewLevelLabel(model, a) ?? '').localeCompare(viewLevelLabel(model, b) ?? '', undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true })
 }
 
-const HEADING_CLASS = 'h-8 min-w-0 flex-1 justify-start gap-1.5 px-1 text-[13px] font-semibold aria-expanded:bg-transparent aria-expanded:hover:bg-muted'
+const HEADING_CLASS = 'h-7 min-w-0 flex-1 justify-start gap-1.5 px-1 text-[13px] font-semibold aria-expanded:bg-transparent aria-expanded:hover:bg-muted'
 const ACTIVE_ROW = 'bg-(--mutiny-accent-subtle) shadow-[inset_2px_0_var(--mutiny-selection)]'
-const ROW_CLASS = 'min-h-8 min-w-0 flex-nowrap gap-0.5 rounded-md border-0 py-0 pl-1.5 pr-0.5 hover:bg-muted'
+const ROW_CLASS = 'min-h-7 min-w-0 flex-nowrap gap-0.5 rounded-md border-0 py-0 pl-1.5 pr-0.5 hover:bg-muted'
 const ROW_ACTIONS = 'shrink-0 text-muted-foreground [@media(hover:hover)]:opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 has-aria-expanded:opacity-100'
 
 function Group({ title, count, root = false, open, onOpenChange, children }: {
@@ -669,9 +689,9 @@ function Group({ title, count, root = false, open, onOpenChange, children }: {
   return (
     <Collapsible open={open} onOpenChange={onOpenChange} className={cn('min-w-0', root && 'border-t pt-1.5')}>
       <CollapsibleTrigger asChild>
-        <Button variant="ghost" size="sm" className={cn(HEADING_CLASS, 'w-full', !root && 'gap-2 pl-2 text-xs font-medium')}>
+        <Button variant="ghost" size="sm" className={cn(HEADING_CLASS, 'w-full', root ? 'text-[11px] tracking-wider text-muted-foreground uppercase' : 'gap-2 pl-2 text-xs font-medium')}>
           {open ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
-          {!root && <Icon className="size-4 text-muted-foreground" aria-hidden />}
+          {!root && <Icon className={cn('size-4', open ? 'fill-(--mutiny-accent-subtle) text-(--mutiny-selection)' : 'text-muted-foreground')} aria-hidden />}
           <span className="min-w-0 truncate">{title}</span>
           <span className={cn('shrink-0 text-xs font-normal text-muted-foreground tabular-nums', root ? 'ml-1' : 'ml-auto')}>{count}</span>
         </Button>
@@ -782,7 +802,7 @@ function ViewRow({
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 min-w-0 flex-1 justify-start gap-1.5 overflow-hidden px-1 text-xs font-normal hover:bg-transparent"
+              className="h-7 min-w-0 flex-1 justify-start gap-1.5 overflow-hidden px-1 text-xs font-normal hover:bg-transparent"
               aria-current={active ? 'page' : undefined}
               onClick={onOpen}
               draggable={draggable}
@@ -873,12 +893,12 @@ function SheetRow({
         <Button
           variant="ghost"
           size="sm"
-          className="h-8 min-w-0 flex-1 justify-start gap-1.5 overflow-hidden px-1 text-xs font-normal hover:bg-transparent"
+          className="h-auto min-h-8 min-w-0 flex-1 justify-start gap-2 overflow-hidden px-1 py-1.5 text-xs font-normal hover:bg-transparent"
           aria-current={active ? 'page' : undefined}
           onClick={onOpen}
         >
-          <span className="shrink-0 font-medium">{sheet.number}</span>
-          <span className="min-w-0 flex-1 truncate text-left text-muted-foreground">{sheet.title}</span>
+          <span className={cn('shrink-0 font-mono text-xs font-semibold', active && 'text-(--mutiny-text)')}>{sheet.number}</span>
+          <span className={cn("line-clamp-2 min-w-0 flex-1 text-left text-[11px] leading-[14px] whitespace-normal", !active && 'text-muted-foreground')}>{sheet.title}</span>
         </Button>
       </TooltipHint>
       <TooltipHint text={`${viewCount} ${viewCount === 1 ? 'view' : 'views'} placed`}>

@@ -43,7 +43,9 @@ try {
   const showcase = args.includes("--showcase");
   const run = await runExample(source, { repoRoot, modelId: showcase ? "showcase-demo" : name, start: showcase ? "showcase" : "empty" });
   const elapsed = ((Date.now() - started) / 1000).toFixed(1);
-  if (run.steps > 0) {
+  if (run.savedPartIds) {
+    process.stdout.write(`${name} saved ${run.savedPartIds.join(", ")} in a temporary library (${elapsed} s). No project changes.\n`);
+  } else if (run.steps > 0) {
     await mkdir(outDir, { recursive: true });
     const saved = path.join(outDir, `${name}.model.json`);
     await writeFile(saved, `${JSON.stringify(run.model, null, 2)}\n`);

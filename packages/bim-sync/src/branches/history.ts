@@ -2,11 +2,14 @@ import {
   asElementId,
   changedBetween,
   changedMainVsBranch,
+  connectionsAt,
+  ForkHistoryError,
   settingsAt,
   stateAt,
   type BimElement,
   type BranchRef,
   type Changeset,
+  type Connection,
   type ElementId,
   type ModelSettings,
   type ModelState,
@@ -26,6 +29,8 @@ export interface HistoryReader {
   changesBetween(from: number, to: number): Promise<readonly Changeset[]>;
   /** Optional historical model settings reader at `revision`. */
   settingsAt?(revision: number): Promise<ModelSettings>;
+  /** Optional: the connections touching any of `ids` at `revision` (a branch's discard reads Main's at its base). */
+  connectionsAt?(revision: number, ids: readonly string[]): Promise<readonly Connection[]>;
 }
 
 /** What a history reader needs from a commit store (InMemoryCommitStore, PostgresCommitStore). */
@@ -52,6 +57,11 @@ export function storeHistory(store: HistorySource): HistoryReader {
       const head = await store.head();
       const after = revision < head.revision ? await store.changesSince(revision) : [];
       return settingsAt(head, revision, after);
+    },
+    async connectionsAt(revision, ids) {
+      const head = await store.head();
+      const after = revision < head.revision ? await store.changesSince(revision) : [];
+      return connectionsAt(head, revision, after, ids.map(asElementId));
     },
   };
 }
@@ -80,6 +90,11 @@ export function branchHistory(branch: Pick<BranchRef, "baseRevision"> | (() => n
       const fn = delegate().settingsAt;
       if (fn) return fn(revision);
       return (await own.head()).settings;
+    },
+    connectionsAt: (revision, ids) => {
+      const fn = delegate().connectionsAt;
+      if (!fn) throw new ForkHistoryError("This model server can't read connections at a past revision yet.");
+      return fn(revision, ids);
     },
   };
 }

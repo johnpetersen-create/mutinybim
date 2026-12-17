@@ -24,6 +24,12 @@ export const ARCHITECTURE_CLASSES: readonly PackClass[] = [
     recognize: { elementKinds: ["ceiling"] },
     description: "Typed horizontal surfaces: flat, sloped, clouds, soffits and open to structure, with what they are made of as an element type.",
   },
+  {
+    id: "arch.rafter_insulation", label: "Rafter insulation", discipline: "architecture",
+    // A covering alone does not identify the roof facet, bounding rafters or end cuts.
+    ifc: { entity: "IfcCovering", predefinedType: "INSULATION", exportOnly: true },
+    recognize: { elementKinds: ["architecture.rafter_insulation"] },
+  },
   { id: "arch.roof", label: "Roofs", discipline: "architecture", ifc: { entity: "IfcRoof", predefinedType: "FLAT_ROOF", typeEntity: "IfcRoofType" }, recognize: { elementKinds: ["architecture.roof"] } },
   // Any IfcStair: its predefined type says which form it is (written from the form on export), and the import rule takes the forms it draws.
   { id: "arch.stair", label: "Stairs", discipline: "architecture", ifc: { entity: "IfcStair", typeEntity: "IfcStairType" }, recognize: { elementKinds: ["architecture.stair"] } },

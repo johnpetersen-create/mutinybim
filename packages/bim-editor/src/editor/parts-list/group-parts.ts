@@ -1,4 +1,4 @@
-import { partGroupName } from '@permitzip/bim-kernel'
+import { partGroupName, serviceLabel } from '@permitzip/bim-kernel'
 import type { CatalogEntry } from '../model-session'
 
 /** One family (a part group) and its types, in display order. */
@@ -35,9 +35,24 @@ function filterWords(filter: string): string[] {
   return filter.trim().toLowerCase().split(/\s+/).filter((w) => w !== '')
 }
 
+/** A product alternative takes the starter's place in normal browsing.
+ * Existing pinned parts and explicit access to the original sizes remain. */
+export function productEntry(entry: CatalogEntry): boolean {
+  const fields = entry.definition.typeValues
+  return !!fields?.reference_type && !!fields.cut_sheet && !!fields.model_number
+}
+
+export function preferredEntries(entries: readonly CatalogEntry[]): readonly CatalogEntry[] {
+  const replaced = new Set(entries.filter(e => productEntry(e) && e.typeId.startsWith("builtin:") && e.definition.typeValues.retain_base !== "yes").map(e => e.definition.typeValues.reference_type))
+  return entries.filter(e => e.inModel || !!e.library || !replaced.has(e.typeId))
+}
+
 function matches(entry: CatalogEntry, words: readonly string[]): boolean {
   if (words.length === 0) return true
-  const text = `${entry.categoryLabel} ${partGroupName(entry.definition)} ${entry.definition.typeName}`.toLowerCase()
+  const { definition: d } = entry
+  const v = d.typeValues
+  const ports = d.connectors?.map(c => [c.label, c.domain, c.systemKind?.replaceAll('_', ' '), c.systemKind && serviceLabel(c.systemKind)].join(' ')).join(' ')
+  const text = [entry.categoryLabel, partGroupName(d), d.typeName, v?.manufacturer, v?.model_number, v?.model, v?.material_id, ports].join(' ').toLowerCase()
   return words.every((w) => text.includes(w))
 }
 
@@ -75,7 +90,7 @@ export function groupParts(entries: readonly CatalogEntry[], filter: string): Pa
     const families: PartFamilyGroup[] = []
     let count = 0
     for (const [name, types] of bucket.families) {
-      types.sort((a, b) => byName(a.definition.typeName, b.definition.typeName) || byName(a.typeId, b.typeId))
+      types.sort((a, b) => Number(productEntry(b)) - Number(productEntry(a)) || byName(a.definition.typeName, b.definition.typeName) || byName(a.typeId, b.typeId))
       count += types.length
       families.push({ key: familyKey(category, name), name, types })
     }

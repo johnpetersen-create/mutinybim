@@ -1,4 +1,5 @@
 export * from "./theme";
+export * from "./studio";
 export * from "./theme-provider";
 export * from "./color-scheme";
 export * from "./theme-css";

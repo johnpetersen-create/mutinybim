@@ -51,7 +51,7 @@ describe("kernel field providers", () => {
   it("registers trade fields on the kernel's classes", () => {
     expect(fields.length).toBeGreaterThan(150);
     expect(new Set(fields.map((f) => f.field.source))).toEqual(
-      new Set(["provider:base.spatial", "provider:mep.electrical", "provider:mep.plumbing", "provider:mep.gas", "provider:mep.mechanical", "provider:placement", "provider:loads", "provider:mep.ventilation", "provider:qto", "provider:pack:architecture", "provider:architecture.building", "provider:pack:electrical", "provider:pack:mechanical", "provider:pack:struct", "provider:struct.members", "provider:pack:civil", "provider:civil.site", expect.stringMatching(/^provider:base:/)]),
+      new Set(["provider:base.spatial", "provider:mep.electrical", "provider:mep.plumbing", "provider:mep.gas", "provider:mep.mechanical", "provider:placement", "provider:loads", "provider:mep.ventilation", "provider:qto", "provider:pack:architecture", "provider:architecture.building", "provider:pack:electrical", "provider:pack:mechanical", "provider:pack:struct", "provider:struct.members", "provider:pack:civil", "provider:civil.site", "provider:pack:plumbing_gas", expect.stringMatching(/^provider:base:/)]),
     );
   });
 
@@ -194,6 +194,14 @@ describe("base fields on a class a library adds", () => {
     // The second head is outside the room's outline.
     expect(read("sp2", "room")).toBeNull();
     expect(registry.field("fp.sprinkler_head", "mark")?.writer).toEqual({ kind: "command", command: "set_parameters", argument: "mark" });
+  });
+
+  it("reads a library element's model group by stable ID and honors the General fallback", () => {
+    const field = registry.field("fp.sprinkler_head", "group_id");
+    const sp = head("sp1", "SP-1", 5 * FT);
+    expect(field?.read?.(sp, { elements })).toBe("grp-general");
+    expect(field?.read?.({ ...sp, groupId: "grp-new" }, { elements })).toBe("grp-new");
+    expect(field?.read?.({ ...sp, groupId: "removed" }, { elements })).toBe("grp-general");
   });
 
   it("walks to the room and the level as relationships", () => {

@@ -42,7 +42,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   /** Change the loaded areas; the server sends only partitions not already covered. */
   z.object({ type: z.literal("interest"), interest: interestSchema }),
   z.object({ type: z.literal("command"), request: commandRequestSchema }),
-  z.object({ type: z.literal("read_save_receipt"), idempotencyKey: z.string().min(8).max(128), commandDigest: z.string().regex(/^[0-9a-f]{16}$/) }),
+  z.object({ type: z.literal("read_save_receipt"), idempotencyKey: commandRequestSchema.shape.idempotencyKey, commandDigest: z.string().regex(/^[0-9a-f]{16}$/) }),
   z.object({
     type: z.literal("heartbeat"),
     lastRevision: z.number().int().min(0),

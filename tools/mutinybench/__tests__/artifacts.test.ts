@@ -5,6 +5,7 @@ import path from "node:path";
 import { crc32 } from "node:zlib";
 import { PDFDocument } from "pdf-lib";
 import { artifactExpectations, checkArtifacts, collectArtifacts } from "../artifacts";
+import { requiredCoverage } from "../reps";
 import { checkReport, checkRun } from "../check-run";
 import { diffFingerprints, fingerprintModel } from "../fingerprint";
 import { parseRequestSet, summaryRequest } from "../plan";
@@ -191,6 +192,14 @@ test("a replacement request set rechecks an artifact without answering the origi
     expect(legacy.verdict).toBe("unchecked");
     expect(legacy.required?.unchecked).toEqual(["artifacts[0]"]);
     expect(checkReport([legacy], { name: "reference", builtin: true }, new Map()).gateProblems).toEqual([expect.stringContaining("artifacts[0]")]);
+
+    // A run can lack both native checks and original artifact proof. Neither gate can mask the other.
+    const required = requiredCoverage(["artifacts[0]", "v34.fixture_waste_only"], legacy.items);
+    const mixed = checkReport([{ ...legacy, required }], { name: "reference", builtin: true }, new Map());
+    expect(mixed.gateProblems).toEqual(expect.arrayContaining([
+      expect.stringContaining("missing native evidence for v34.fixture_waste_only"),
+      expect.stringContaining("artifacts[0]"),
+    ]));
 
     const sameRubric = run(before, [original]);
     expect(status(sameRubric, "artifacts[0]")).toBe("fail");

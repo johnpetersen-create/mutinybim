@@ -41,6 +41,8 @@ export interface PlanImportOptions {
   readonly referenceId: string;
   /** Short key for element ids (`imp.<key>.<GlobalId>`); the source version's id prefix. */
   readonly sourceKey: string;
+  /** Keep every linked source reason for an exhaustive audit. Ordinary proposals keep the bounded receipt. */
+  readonly collectLinkedReasons?: boolean;
   /** Exact source-group GlobalIds whose stated system slope criteria were independently reviewed for this import. */
   readonly reviewedPipeSlopeGroups?: readonly string[];
   /** Part disciplines that the destination peers cannot store, with the reason to report. */
@@ -149,7 +151,9 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const convertedRows: Extract<ImportObjectEvidenceRow, { outcome: "converted" }>[] | undefined = source.unreadableObjects ? [] : undefined;
   const linkedRows: Extract<ImportObjectEvidenceRow, { outcome: "linked" }>[] | undefined = source.unreadableObjects ? [] : undefined;
   const fieldProbes = source.unreadableObjects ? new Map<ElementId, readonly ImportFieldProbe[]>() : undefined;
+  const linked = opts.collectLinkedReasons ? new Map<string, string>() : undefined;
   const linkedEvidence = (product: ImportProduct, reason: string): void => {
+    if (linked && !linked.has(product.sourceId)) linked.set(product.sourceId, reason);
     if (linkedRows && linkedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(linkedRows, product, { outcome: "linked", reason });
   };
   const notes = new Set<string>();
@@ -594,7 +598,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         if (probes.length > 0) fieldProbes.set(own.id, probes);
       }
     }
-    if (!own && linkedRows) linkedEvidence(product, "its conversion did not create an editable element");
+    if (!own) linkedEvidence(product, "its conversion did not create an editable element");
     line(landed.id, landed.id, landed.label).converted += 1;
   }
   for (const { product, leave } of unhomed) {
@@ -741,7 +745,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
-  return { records, converted, report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+  return { records, converted, ...(linked ? { linked } : {}), report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
 }
 
 /** How far a drawn corner may be from the file's before a wall's angled end is said not to come out as drawn, mm. */

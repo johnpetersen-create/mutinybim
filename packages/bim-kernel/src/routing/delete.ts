@@ -5,6 +5,25 @@ import { systemRules, fittingLabel } from "./rules";
 import { findOrphanedFittingsAfterDelete } from "./topology";
 import { isDoubleBranch, withoutBranch } from "./hosted-double";
 import type { PortRef, RunFitting } from "./types";
+import { runEndIsOpen } from "../connections/open-ends";
+
+/** The words a delete or a batch uses for run ends it leaves open. */
+export function leftOpenWords(open: number): string {
+  return `${open} run ${open === 1 ? "end is" : "ends are"} left open`;
+}
+
+/** Of `ends`, the ones still open in `elements`, as `checks.openEnds` counts them, each once. */
+export function stillOpen(elements: Readonly<Record<string, BimElement>>, ends: readonly PortRef[]): PortRef[] {
+  const seen = new Set<string>();
+  const out: PortRef[] = [];
+  for (const ref of ends) {
+    const key = `${ref.elementId}\u0000${ref.port}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (runEndIsOpen(elements, ref)) out.push(ref);
+  }
+  return out;
+}
 
 /** A link that a delete cuts: `keep` is the port on the element that stays. */
 export interface RunCut {
@@ -85,10 +104,10 @@ export function expandOrphanedFittings(
  * open gets a cap (parts are never capped: their connector is just free).
  * Returns the elements changed and created, and what happened, in words.
  */
-export function applyRunDelete(working: Record<string, BimElement>, plan: RunDeletePlan, cap: boolean): { touched: ElementId[]; summary: string[] } {
+export function applyRunDelete(working: Record<string, BimElement>, plan: RunDeletePlan, cap: boolean): { touched: ElementId[]; summary: string[]; leftOpen: PortRef[] } {
   const touched: ElementId[] = [];
   let capped = 0;
-  let open = 0;
+  const maybeOpen: PortRef[] = [];
   let freed = 0;
   for (const cut of plan.cuts) {
     const keep = working[cut.keep.elementId];
@@ -121,13 +140,13 @@ export function applyRunDelete(working: Record<string, BimElement>, plan: RunDel
       continue;
     }
     if (!cap || (next.kind !== "run_segment" && next.kind !== "run_fitting")) {
-      open += 1;
+      maybeOpen.push(cut.keep);
       continue;
     }
     const at = portInfo(working, cut.keep);
     const system = working[next.systemId];
     if (!at || !at.size || system?.kind !== "mep_system") {
-      open += 1;
+      maybeOpen.push(cut.keep);
       continue;
     }
     let capId = asElementId(`${next.id}-cap-${cut.keep.port}`);
@@ -158,10 +177,12 @@ export function applyRunDelete(working: Record<string, BimElement>, plan: RunDel
     working[host.id] = { ...host, branches: host.branches.filter((b) => b !== t.branchId) };
     touched.push(host.id);
   }
+  // Counted the way `checks.openEnds` counts: an end on a load point, or on a fitting left orphaned, isn't an open run end.
+  const open = stillOpen(working, maybeOpen);
   const summary: string[] = [];
   if (plan.trims.length > 0) summary.push(`${plan.trims.length === 1 ? "The trunk stays" : "The trunks stay"} whole where ${plan.trims.length === 1 ? "the branch was" : "branches were"} taken off`);
   if (capped > 0) summary.push(`${capped} open ${capped === 1 ? "end was" : "ends were"} capped`);
-  if (open > 0) summary.push(`${open} run ${open === 1 ? "end is" : "ends are"} left open`);
+  if (open.length > 0) summary.push(leftOpenWords(open.length));
   if (freed > 0) summary.push(`${freed} part ${freed === 1 ? "connector is" : "connectors are"} free again`);
-  return { touched: [...new Set(touched)], summary };
+  return { touched: [...new Set(touched)], summary, leftOpen: open };
 }

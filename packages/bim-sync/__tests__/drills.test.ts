@@ -321,6 +321,15 @@ describe("model reset under an open browser", () => {
     expect(client.confirmedRevision()).toBe(1);
   });
 
+  it("counts a refused reviewed edit when its head check confirms a reset", async () => {
+    const { client, net, resets, outcomes } = await browserAcrossReset();
+    client.submit({ type: "batch_edits", expectedHeadRevision: 2, label: "Reviewed level",
+      commands: [{ type: "create_level", levelId: "upper", name: "Upper", elevationMm: 4000 }] });
+    await net.settle();
+    expect(outcomes.at(-1)).toMatchObject({ status: "rejected", error: { code: "stale_base" } });
+    expect(resets).toEqual([{ fromRevision: 2, toRevision: 0, droppedEdits: 1 }]);
+  });
+
   it("an edit refused because its base is ahead reloads once, and the next edit saves", async () => {
     const { client, net, resets, outcomes, reset } = await browserAcrossReset();
     client.submit({ type: "slide_branch", tapId: "tap-1", s: 10 * FT });

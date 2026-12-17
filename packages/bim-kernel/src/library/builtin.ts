@@ -39,7 +39,7 @@ function source(): PartTypeDefinition["source"] {
 }
 
 function power(id: string, z: Dim, voltage: Dim, poles: number, load: Dim): PartConnector {
-  return { id, label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
+  return { id, label: "Power", domain: "electrical", systemKind: "power", flowDirection: "in", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
 }
 
 const DUPLEX: LibraryEntry = {

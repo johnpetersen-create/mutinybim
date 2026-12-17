@@ -1,4 +1,4 @@
-import { drainSystemKinds, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
+import { drainSystemKinds, inchesOfDn, nominalDnText, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
 import type { DiagramEdge, DiagramNode, ElementId, OneLineItem, OneLineTextLine, Pen, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
 import {
   applyRiserCrossingBreaks,
@@ -54,6 +54,8 @@ function parseNum(s: string | undefined): number {
 
 function parseNominalIn(sizeLabel: string | undefined): number {
   if (!sizeLabel) return 0;
+  const dn = /^\s*DN\s*(\d+)/i.exec(sizeLabel);
+  if (dn) return inchesOfDn(Number(dn[1])) ?? Number(dn[1]) / 25.4;
   const s = sizeLabel
     .replace(/½/g, ".5")
     .replace(/¼/g, ".25")
@@ -68,11 +70,25 @@ function parseNominalIn(sizeLabel: string | undefined): number {
   return Number.isFinite(num) ? num : 0;
 }
 
+/**
+ * A drawn pipe's nominal size in inches: the number its edge carries, else (an edge built
+ * without one, by an older add-on) read from the printed label.
+ */
+function nominalInOfEdge(edge: DiagramEdge | undefined, label?: string): number {
+  if (edge?.nominalMm !== undefined && (label === undefined || label === edge.label)) return edge.nominalMm / 25.4;
+  return parseNominalIn(label ?? edge?.label);
+}
+
+/** Whether a drain is at 1/4" per ft or steeper (IPC Table 710.1(1)'s second column): the edge's number, else its printed slope. */
+function quarterSlopeOfEdge(edge: DiagramEdge | undefined, slopeLabel?: string): boolean {
+  if (edge?.slopeInPerFt !== undefined && (slopeLabel === undefined || slopeLabel === edge.slope)) return edge.slopeInPerFt >= 0.25 - 0.004;
+  const text = slopeLabel ?? edge?.slope;
+  return text ? /1\/4|0\.25|2%/i.test(text) : false;
+}
+
 /** IPC Table 710.1(1) / 710.1(2) DFU capacity for horizontal building drain / branch by size & slope. */
-function ipcDrainDfuCapacity(sizeLabel: string | undefined, slopeLabel: string | undefined, isMain: boolean): number | null {
-  const d = parseNominalIn(sizeLabel);
+function ipcDrainDfuCapacity(d: number, isQuarter: boolean, isMain: boolean): number | null {
   if (!(d > 0)) return null;
-  const isQuarter = slopeLabel ? /1\/4|0\.25|2%/i.test(slopeLabel) : false;
   if (isMain) {
     if (d <= 2.1) return isQuarter ? 21 : 18;
     if (d <= 3.1) return isQuarter ? 42 : 36;
@@ -89,11 +105,11 @@ function ipcDrainDfuCapacity(sizeLabel: string | undefined, slopeLabel: string |
   return 360;
 }
 
-function formatLoadOrCapacity(n: number, service: string, showCapacity: boolean, sizeLabel?: string, slopeLabel?: string, isMain = false): string {
+function formatLoadOrCapacity(n: number, service: string, showCapacity: boolean, edge: DiagramEdge | undefined, sizeLabel?: string, slopeLabel?: string, isMain = false): string {
   const r = Math.round(n * 100) / 100;
   if (service === "storm") return `${r.toLocaleString("en-US")} GPM`;
   if (showCapacity) {
-    const cap = ipcDrainDfuCapacity(sizeLabel, slopeLabel, isMain);
+    const cap = ipcDrainDfuCapacity(nominalInOfEdge(edge, sizeLabel), quarterSlopeOfEdge(edge, slopeLabel), isMain);
     if (cap !== null) return `${r.toLocaleString("en-US")} / ${cap.toLocaleString("en-US")} DFU`;
   }
   return `${r.toLocaleString("en-US")} DFU`;
@@ -811,7 +827,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
     const pickLargerVentSize = (sIdx: number, edge: DiagramEdge | undefined) => {
       if (!edge?.label) return;
       const cur = ventStackSizeByStack.get(sIdx);
-      if (!cur || parseNominalIn(edge.label) > parseNominalIn(cur)) {
+      if (!cur || nominalInOfEdge(edge) > nominalInOfEdge(ventStackEdgeByStack.get(sIdx), cur)) {
         ventStackSizeByStack.set(sIdx, edge.label);
         ventStackEdgeByStack.set(sIdx, edge);
       }
@@ -1098,7 +1114,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
     // Main building drain size + DFU/GPM + slope cleanly BELOW the drain line (2 crisp lines when slope present, no dangling middot!)
     const mainLine1 = [
       showSize && mainDrainSize ? `${mainDrainSize} ${dm.code}` : "",
-      (showLoad || showCapacity) && totalLoad > 0 ? formatLoadOrCapacity(totalLoad, drainRoot.service, showCapacity, mainDrainSize, mainDrainSlope, true) : "",
+      (showLoad || showCapacity) && totalLoad > 0 ? formatLoadOrCapacity(totalLoad, drainRoot.service, showCapacity, mainDrainEdge, mainDrainSize, mainDrainSlope, true) : "",
     ]
       .filter(Boolean)
       .join(" · ");
@@ -1174,7 +1190,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
           const brLine1 = [
             showSize && sInfo?.size ? `${sInfo.size} ${dm.code}` : "",
             (showLoad || showCapacity) && sInfo && sInfo.loadNum > 0
-              ? formatLoadOrCapacity(sInfo.loadNum, drainRoot.service, showCapacity, sInfo.size, sInfo.slope, false)
+              ? formatLoadOrCapacity(sInfo.loadNum, drainRoot.service, showCapacity, sInfo.edge, sInfo.size, sInfo.slope, false)
               : "",
           ]
             .filter(Boolean)
@@ -1196,7 +1212,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
           const vLeftX = Math.min(...vLiveXs, liveVentStackX);
           const vRightX = Math.max(...vLiveXs, liveVentStackX);
           const vHdrSeg = pipeSeg(`${drainRoot.id}:vhdr:${wi}:${b}`, `L${b} Branch Vent`, vInfo?.edge, { x: vLeftX, y: vY }, { x: vRightX, y: vY }, true, "medium", "Vent");
-          const vSize = vInfo?.size ?? '2"';
+          const vSize = vInfo?.size ?? (opts.units === "metric" ? nominalDnText(2 * 25.4) : '2"');
           labelText(vHdrSeg?.nodeId ?? `${drainRoot.id}:vhdr:${wi}:${b}`, [`${vSize} V`], { x: vLeftX + 2, y: vY + 4.4 }, 20, undefined, { x: (vLeftX + vRightX) / 2, y: vY });
         }
 
@@ -1274,7 +1290,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
           // Name it a stack, as the vent stack is ("3\" V STACK"), so the soil stack reads as one on the riser.
           "STACK",
           (showLoad || showCapacity) && stackLoad > 0
-            ? formatLoadOrCapacity(stackLoad, drainRoot.service, showCapacity, stackInfo?.size, stackInfo?.slope, true)
+            ? formatLoadOrCapacity(stackLoad, drainRoot.service, showCapacity, stackInfo?.edge, stackInfo?.size, stackInfo?.slope, true)
             : "",
         ].filter(Boolean);
         if (stackLbl.length > 0) {

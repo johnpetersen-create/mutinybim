@@ -9,7 +9,8 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../../ui/item'
 import type { CatalogEntry } from '../model-session'
 import { useWindowedRows, windowBoxStyle, windowSlice } from '../use-windowed-rows'
-import { flattenPartGroups, groupParts, type PartsListRow } from './group-parts'
+import { flattenPartGroups, groupParts, preferredEntries, type PartsListRow } from './group-parts'
+import { PartPreview } from './PartPreview'
 import { partEditBlockedReason } from './part-edit'
 
 export interface GroupedPartsListProps {
@@ -32,7 +33,7 @@ const ROW_PX = 52
  * why it can't.
  */
 export function GroupedPartsList({ entries, filter, onClearFilter, selectedTypeId, onSelectType, onEditPart }: GroupedPartsListProps) {
-  const groups = useMemo(() => groupParts(entries, filter), [entries, filter])
+  const groups = useMemo(() => groupParts(preferredEntries(entries), filter), [entries, filter])
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const [collapsedFor, setCollapsedFor] = useState(filter)
   // A new filter opens every group again, so a match is never hidden in a closed one.
@@ -149,25 +150,26 @@ function GroupHeader({ row, onToggle }: { row: Extract<PartsListRow, { kind: 'ca
 
 function TypeRow({ entry, selected, onSelect, onOpenEditor, canEdit }: { entry: CatalogEntry; selected: boolean; onSelect: () => void; onOpenEditor: () => void; canEdit: boolean }) {
   const origin = entry.inModel ? null : entry.library === 'firm' ? 'firm library' : 'starter library'
-  const why = canEdit && entry.definition.model ? partEditBlockedReason(entry, true) : null
+  const why = canEdit ? partEditBlockedReason(entry, true) : null
   return (
-    <Item size="sm" variant={selected ? 'outline' : 'default'} className={selected ? 'ml-8 border-primary bg-primary-50' : 'ml-8'} asChild>
+    <Item size="sm" variant={selected ? 'outline' : 'default'} className={selected ? 'border-(--mutiny-selection) bg-(--mutiny-accent-subtle) p-1' : 'p-1'} asChild>
       <div className="flex items-center gap-1">
         <Button
           variant="ghost"
-          className="h-auto flex-1 justify-start text-left whitespace-normal"
+          className="h-auto min-w-0 flex-1 justify-start gap-1.5 p-0.5 text-left whitespace-normal"
           onClick={onSelect}
           onDoubleClick={onOpenEditor}
           aria-pressed={selected}
           title="Click to place. Double-click to open in the part editor."
           data-testid={`part-type-${entry.typeId}`}
         >
-          <ItemContent>
+          <PartPreview definition={entry.definition} className="h-11 w-14 shrink-0" />
+          <ItemContent className="min-w-0 break-words">
             <ItemTitle className="text-xs">{entry.definition.typeName}</ItemTitle>
             {origin && <ItemDescription className="text-xs">{origin}</ItemDescription>}
           </ItemContent>
         </Button>
-        {canEdit && entry.definition.model && (
+        {canEdit && (
           <ItemActions>
             {why === null ? (
               <Button variant="ghost" size="icon-sm" aria-label={`Edit part ${partGroupName(entry.definition)}`} title="Edit part" onClick={onOpenEditor} data-testid={`edit-part-${entry.typeId}`}>

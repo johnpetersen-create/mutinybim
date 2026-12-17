@@ -32,8 +32,10 @@ import {
 import {
   BUILTIN_FIRM_DECISION_TEMPLATES,
   decisionTemplateFromDetermination,
+  decisionTemplateItemSchema,
   type DecisionTemplateItem,
 } from '@permitzip/bim-library'
+import { DocumentFingerprint, type Fingerprint } from './DocumentFingerprint'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
@@ -41,6 +43,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { newId, type ProjectHubSection, type SubmitCommand } from '../views-sheets/types'
 
 export interface UnifiedStorybookBoardProps {
+  readonly projectId: string
+  readonly userId?: string
+  readonly sampleTemplates?: boolean
+  readonly lineageId: string
   readonly model: ModelState | null
   readonly readerPartyId: string | null
   readonly canEdit: boolean
@@ -52,7 +58,13 @@ export interface UnifiedStorybookBoardProps {
   readonly onOpenSheet: (sheetId: string) => void
 }
 
-const FIRM_LIBRARY_STORAGE_KEY = 'mutinybim.firm-decision-library.v1'
+// Older v1 data had no owner or project. Leave it intact and never adopt
+// it automatically into whichever project happens to open this browser.
+function libraryKey(props: UnifiedStorybookBoardProps) {
+  return 'mutinybim.firm-decision-library.v2.' + JSON.stringify([
+    props.sampleTemplates === true, props.userId, props.projectId, props.readerPartyId,
+  ])
+}
 
 const KIND_LABELS: Record<string, string> = {
   determination: 'Decision',
@@ -65,24 +77,28 @@ const KIND_LABELS: Record<string, string> = {
   change_order: 'Change Order',
 }
 
-function loadSavedFirmTemplates(): readonly DecisionTemplateItem[] {
+function loadSavedFirmTemplates(key: string): readonly DecisionTemplateItem[] {
   try {
     if (typeof window === 'undefined') return []
-    const raw = window.localStorage.getItem(FIRM_LIBRARY_STORAGE_KEY)
+    const raw = window.localStorage.getItem(key)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? (parsed as DecisionTemplateItem[]) : []
+    if (!Array.isArray(parsed)) return []
+    return parsed.flatMap(value => {
+      const item = decisionTemplateItemSchema.safeParse(value)
+      return item.success ? [item.data] : []
+    })
   } catch {
     return []
   }
 }
 
-function saveFirmTemplates(items: readonly DecisionTemplateItem[]): void {
+function saveFirmTemplates(key: string, items: readonly DecisionTemplateItem[]): boolean {
   try {
-    if (typeof window === 'undefined') return
-    window.localStorage.setItem(FIRM_LIBRARY_STORAGE_KEY, JSON.stringify(items))
+    window.localStorage.setItem(key, JSON.stringify(items))
+    return true
   } catch {
-    // ignore storage quota failures
+    return false
   }
 }
 
@@ -103,7 +119,16 @@ function defaultRelationFor(sourceKind: RecordKind, targetKind: RecordKind): str
   return 'relates_to'
 }
 
-export function UnifiedStorybookBoard({
+export function UnifiedStorybookBoard(props: UnifiedStorybookBoardProps) {
+  const storageKey = libraryKey(props)
+  return <ScopedStorybook key={storageKey} {...props} storageKey={storageKey} />
+}
+
+function ScopedStorybook({
+  storageKey,
+  userId,
+  sampleTemplates,
+  lineageId,
   model,
   readerPartyId,
   canEdit,
@@ -113,33 +138,34 @@ export function UnifiedStorybookBoard({
   onFocusRecord,
   onShowInModel,
   onOpenSheet,
-}: UnifiedStorybookBoardProps) {
+}: UnifiedStorybookBoardProps & { storageKey: string }) {
   const [kindFilter, setKindFilter] = useState<string>('all')
   const [search, setSearch] = useState('')
   const [showLibrary, setShowLibrary] = useState(false)
   const [showSealForm, setShowSealForm] = useState(false)
-  const [customTemplates, setCustomTemplates] = useState<readonly DecisionTemplateItem[]>(() => loadSavedFirmTemplates())
+  const [customTemplates, setCustomTemplates] = useState<readonly DecisionTemplateItem[]>(() => userId ? loadSavedFirmTemplates(storageKey) : [])
   const [dragSource, setDragSource] = useState<{ readonly id: string; readonly kind: RecordKind; readonly title: string } | null>(null)
   const [dropTargetId, setDropTargetId] = useState<string | null>(null)
   const [editingNotesId, setEditingNotesId] = useState<string | null>(null)
   const [draftPublicNote, setDraftPublicNote] = useState('')
   const [draftPrivateNote, setDraftPrivateNote] = useState('')
   const [attachingEvidenceId, setAttachingEvidenceId] = useState<string | null>(null)
-  const [evidenceFile, setEvidenceFile] = useState('CutSheet-Submittal.pdf')
   const [evidencePage, setEvidencePage] = useState('1')
   const [sealType, setSealType] = useState<IssuedArtifactType>('drawing_set')
-  const [sealTitle, setSealTitle] = useState('Permit Issue Record Drawing Set')
-  const [sealNumber, setSealNumber] = useState('IFC-REV-1')
-  const [sealBy, setSealBy] = useState('K. Example, PE')
-  const [sealLicence, setSealLicence] = useState('VA PE #040201')
+  const [sealTitle, setSealTitle] = useState('')
+  const [sealNumber, setSealNumber] = useState('')
+  const [sealBy, setSealBy] = useState('')
+  const [sealLicence, setSealLicence] = useState('')
   const [feedback, setFeedback] = useState<string | null>(null)
 
   const allTemplates = useMemo(() => {
     const byId = new Map<string, DecisionTemplateItem>()
-    for (const t of BUILTIN_FIRM_DECISION_TEMPLATES) byId.set(t.id, t)
+    if (sampleTemplates) {
+      for (const t of BUILTIN_FIRM_DECISION_TEMPLATES) byId.set(t.id, t)
+    }
     for (const t of customTemplates) byId.set(t.id, t)
     return [...byId.values()]
-  }, [customTemplates])
+  }, [customTemplates, sampleTemplates])
 
   const storybook = useMemo(() => {
     if (!model) return null
@@ -205,7 +231,7 @@ export function UnifiedStorybookBoard({
         ...(tpl.unit ? { unit: tpl.unit } : {}),
         reasoning: tpl.reasoning,
         ...(tpl.publicNote ? { publicNote: tpl.publicNote } : {}),
-        ...(tpl.firmPrivateNote
+        ...(tpl.firmPrivateNote && readerPartyId && readerPartyId !== '*'
           ? {
               privateNotes: [
                 {
@@ -229,21 +255,28 @@ export function UnifiedStorybookBoard({
   }
 
   const handleSaveToFirmLibrary = (entry: UnifiedStorybookEntry) => {
-    if (!model || entry.kind !== 'determination') return
+    if (!model || !userId || entry.kind !== 'determination') return
     const raw = model.elements[entry.id]
     if (!raw || raw.kind !== 'determination') return
     const det = (raw as DeterminationElement).determination
     const tpl = decisionTemplateFromDetermination(det, {
       name: entry.title,
       discipline: entry.discipline ?? 'general',
-      firmPrivateNote: entry.privateNotes[0]?.text,
+      firmPrivateNote: entry.privateNotes.find(n => n.partyId === readerPartyId)?.text,
       tags: ['project-promoted'],
     })
+    if (!decisionTemplateItemSchema.safeParse(tpl).success) {
+      setFeedback('This decision cannot be saved as a template. Check its title, discipline and reasoning.')
+      return
+    }
     const next = [...customTemplates.filter((t) => t.id !== tpl.id), tpl]
+    if (!saveFirmTemplates(storageKey, next)) {
+      setFeedback('Unable to save the template. Check browser storage permissions and space.')
+      return
+    }
     setCustomTemplates(next)
-    saveFirmTemplates(next)
     setShowLibrary(true)
-    setFeedback(`Saved "${tpl.name}" to your Firm Decision Library (reuse across future projects).`)
+    setFeedback(`Saved "${tpl.name}" for this project on this device.`)
   }
 
   const openNoteEditor = (entry: UnifiedStorybookEntry) => {
@@ -278,17 +311,17 @@ export function UnifiedStorybookBoard({
     }
   }
 
-  const saveEvidence = (entry: UnifiedStorybookEntry) => {
+  const saveEvidence = (entry: UnifiedStorybookEntry, file: Fingerprint) => {
     if (!canEdit) return
     const pageNum = Math.max(1, Number.parseInt(evidencePage, 10) || 1)
-    const cleanRef = evidenceFile.trim().replace(/[^A-Za-z0-9_.-]/g, '-') || 'document.pdf'
+    const cleanRef = file.name.trim().replace(/[^A-Za-z0-9_.-]/g, '-') || 'document.pdf'
     const err = submit(
       {
         type: 'attach_record_evidence',
         recordId: entry.id,
         evidence: {
           assetRef: cleanRef,
-          digest: `sha256:${'c'.repeat(64)}`,
+          digest: file.digest,
           reading: 'direct',
           locator: { kind: 'pdf_page', page: pageNum },
         },
@@ -303,8 +336,9 @@ export function UnifiedStorybookBoard({
     }
   }
 
-  const submitIssuedSeal = () => {
-    if (!canEdit || !model) return
+  const canRecord = canEdit && !!model && !!sealBy.trim() && !!sealNumber.trim() && !!sealTitle.trim()
+  const submitIssuedSeal = (file: Fingerprint) => {
+    if (!canRecord || !model) return
     const artifactId = newId('issued')
     const err = submit(
       {
@@ -312,12 +346,12 @@ export function UnifiedStorybookBoard({
         artifactId,
         artifact: {
           artifactType: sealType,
-          title: sealTitle.trim() || 'Issued Record Deliverable',
-          issueNumber: sealNumber.trim() || 'ISSUE-1',
-          lineageId: 'main',
+          title: sealTitle.trim(),
+          issueNumber: sealNumber.trim(),
+          lineageId,
           revision: model.revision,
-          contentDigest: `sha384:${'d'.repeat(96)}`,
-          sealedBy: sealBy.trim() || 'PE of Record',
+          contentDigest: file.digest,
+          sealedBy: sealBy.trim(),
           licenceRef: sealLicence.trim() || undefined,
           sealedAt: new Date().toISOString(),
           publicNote: `Formal PE-issued ${sealType.replace(/_/g, ' ')} sealed at Rev ${model.revision}.`,
@@ -393,7 +427,7 @@ export function UnifiedStorybookBoard({
             data-testid="toggle-seal-deliverable"
           >
             <FileCheck2 className="size-3.5" data-icon="inline-start" />
-            Seal Issued Deliverable
+            Record issued deliverable
           </Button>
         </div>
       </div>
@@ -421,10 +455,11 @@ export function UnifiedStorybookBoard({
             <div>
               <h2 className="flex items-center gap-1.5 text-sm font-semibold">
                 <Library className="size-4 text-primary" aria-hidden />
-                Firm Decision Library (@permitzip/bim-library)
+                Firm Decision Library
               </h2>
               <p className="text-xs text-muted-foreground">
-                Reusable Basis-of-Design standards with versioned pins (`libraryTemplateRef`) and firm-private QA checklists that stay invisible to external parties.
+                Templates you save here are stored for this project and user in this browser.
+                {sampleTemplates && ' Showcase includes example templates.'}
               </p>
             </div>
             <Button size="sm" variant="ghost" onClick={() => setShowLibrary(false)}>
@@ -432,11 +467,15 @@ export function UnifiedStorybookBoard({
             </Button>
           </div>
           <div className="grid gap-3 md:grid-cols-2">
+            {!allTemplates.length && <p className="text-sm text-muted-foreground md:col-span-2">
+              No saved templates. Choose Save to Library on a project decision to reuse it here.
+            </p>}
             {allTemplates.map((tpl) => (
               <div key={tpl.id} className="flex flex-col justify-between gap-2 rounded-md border bg-background p-3">
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold">{tpl.name}</span>
+                    {sampleTemplates && BUILTIN_FIRM_DECISION_TEMPLATES.includes(tpl) && <Badge variant="secondary">Example</Badge>}
                     <Badge variant="outline" className="text-[10px] capitalize">
                       {tpl.discipline.replace(/_/g, ' ')} · v{tpl.revision}
                     </Badge>
@@ -451,7 +490,7 @@ export function UnifiedStorybookBoard({
                       ))}
                     </div>
                   )}
-                  {tpl.firmPrivateNote && (
+                  {tpl.firmPrivateNote && readerPartyId && readerPartyId !== '*' && (
                     <div className="mt-1 flex items-start gap-1 rounded bg-muted/50 px-2 py-1 text-[11px] text-muted-foreground">
                       <Lock className="mt-0.5 size-3 shrink-0" aria-hidden />
                       <span>Firm QA note (party-scoped on stamp): {tpl.firmPrivateNote}</span>
@@ -482,10 +521,10 @@ export function UnifiedStorybookBoard({
           <div className="mb-3">
             <h2 className="flex items-center gap-1.5 text-sm font-semibold">
               <ShieldCheck className="size-4 text-primary" aria-hidden />
-              Seal Formal Issued Deliverable (PE Sign-Off)
+              Record an issued deliverable
             </h2>
             <p className="text-xs text-muted-foreground">
-              Professionals seal issued record drawings, formal calculations, or engineering reports — never the raw working model. Records an algorithm-agile SHA-384 digest and pins incremental `Reliance`.
+              Select an already sealed file to record its SHA-384 digest. This does not sign or verify the document.
             </p>
           </div>
           <div className="grid gap-3 md:grid-cols-3">
@@ -504,24 +543,26 @@ export function UnifiedStorybookBoard({
             </div>
             <div className="flex flex-col gap-1">
               <label className="text-[11px] font-medium text-muted-foreground">Issue Number</label>
-              <Input value={sealNumber} onChange={(e) => setSealNumber(e.target.value)} className="h-8 text-xs" />
+              <Input aria-label="Issue number" value={sealNumber} onChange={(e) => setSealNumber(e.target.value)} className="h-8 text-xs" />
             </div>
             <div className="flex flex-col gap-1">
               <label className="text-[11px] font-medium text-muted-foreground">Title</label>
-              <Input value={sealTitle} onChange={(e) => setSealTitle(e.target.value)} className="h-8 text-xs" />
+              <Input aria-label="Deliverable title" value={sealTitle} onChange={(e) => setSealTitle(e.target.value)} className="h-8 text-xs" />
             </div>
             <div className="flex flex-col gap-1">
               <label className="text-[11px] font-medium text-muted-foreground">Sealed By (PE / RA)</label>
-              <Input value={sealBy} onChange={(e) => setSealBy(e.target.value)} className="h-8 text-xs" />
+              <Input aria-label="Sealed by" value={sealBy} onChange={(e) => setSealBy(e.target.value)} className="h-8 text-xs" />
             </div>
             <div className="flex flex-col gap-1">
               <label className="text-[11px] font-medium text-muted-foreground">Licence Reference</label>
-              <Input value={sealLicence} onChange={(e) => setSealLicence(e.target.value)} className="h-8 text-xs" />
+              <Input aria-label="Licence reference" value={sealLicence} onChange={(e) => setSealLicence(e.target.value)} className="h-8 text-xs" />
             </div>
-            <div className="flex items-end gap-2">
-              <Button size="sm" onClick={submitIssuedSeal}>
+            <DocumentFingerprint algorithm="SHA-384" label="Sealed file">
+              {file => <Button size="sm" className="self-end" disabled={!canRecord || !file} onClick={() => file && submitIssuedSeal(file)}>
                 Record PE Seal
-              </Button>
+              </Button>}
+            </DocumentFingerprint>
+            <div className="flex items-end gap-2">
               <Button size="sm" variant="ghost" onClick={() => setShowSealForm(false)}>
                 Cancel
               </Button>
@@ -533,7 +574,7 @@ export function UnifiedStorybookBoard({
       {/* Unified Chronological Timeline Cards */}
       {visibleEntries.length === 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center text-xs text-muted-foreground">
-          No Storybook records match this filter. Stamp a decision from the Firm Decision Library or switch filters above.
+          No records match the current filters.
         </div>
       ) : (
         <div className="flex flex-col gap-3">
@@ -651,7 +692,7 @@ export function UnifiedStorybookBoard({
                         </Button>
                       </>
                     )}
-                    {entry.kind === 'determination' && (
+                    {entry.kind === 'determination' && userId && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -717,17 +758,16 @@ export function UnifiedStorybookBoard({
                 {/* Inline Evidence Attachment */}
                 {attachingEvidenceId === entry.id && (
                   <div className="mt-3 flex flex-wrap items-end gap-2 rounded-md border bg-muted/20 p-3">
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[11px] font-medium">Document Asset Ref (PDF / Workbook)</label>
-                      <Input value={evidenceFile} onChange={(e) => setEvidenceFile(e.target.value)} className="h-8 w-56 text-xs" />
-                    </div>
+
                     <div className="flex flex-col gap-1">
                       <label className="text-[11px] font-medium">PDF Page</label>
                       <Input value={evidencePage} onChange={(e) => setEvidencePage(e.target.value)} className="h-8 w-20 text-xs" />
                     </div>
-                    <Button size="sm" onClick={() => saveEvidence(entry)}>
-                      Attach Digest Pin
-                    </Button>
+                    <DocumentFingerprint algorithm="SHA-256" label="Evidence PDF">
+                      {file => <Button size="sm" disabled={!canEdit || !file} onClick={() => file && saveEvidence(entry, file)}>
+                        Attach Digest Pin
+                      </Button>}
+                    </DocumentFingerprint>
                     <Button size="sm" variant="ghost" onClick={() => setAttachingEvidenceId(null)}>
                       Cancel
                     </Button>

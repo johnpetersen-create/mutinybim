@@ -43,6 +43,12 @@ import { PIPE_TURN_TOLERANCE_DEG, branchClearance, runLabel } from "./validate";
  *   this; `"auto"` does it on systems whose service drains back by gravity
  *   (a capped leg below the takeoff can't drain), and caps past the takeoff
  *   elsewhere.
+ * - `cap: true` (with `toHeightMm` or `byMm`) caps the moved end when it is
+ *   open; a cap already there moves with it. `byMm: 0` caps an open end where
+ *   it is, the way to close a run left open in place (#1345).
+ * - Every cap past a takeoff is placed by measuring the result the way the
+ *   run validator does (`branchClearance` for non-pipe runs, hosted
+ *   fitting bodies for pipe), so a trim never refuses its own cap (#1345).
  */
 export interface AxisTrimCommand {
   readonly primaryId: string;
@@ -51,6 +57,8 @@ export interface AxisTrimCommand {
   readonly byMm?: number | undefined;
   readonly toFittingId?: string | undefined;
   readonly closeWith?: "auto" | typeof ELBOW_FITTING | "cap" | undefined;
+  /** With `toHeightMm` or `byMm`: cap the moved end when it is open. `byMm: 0` caps it where it is. */
+  readonly cap?: boolean | undefined;
   readonly idPrefix: string;
 }
 
@@ -179,6 +187,7 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
   const given = [cmd.toHeightMm, cmd.byMm, cmd.toFittingId].filter((v) => v !== undefined).length;
   if (given !== 1) refuse("invalid_value", "Axis trim/extend takes exactly one of toHeightMm, byMm or toFittingId");
   if (cmd.closeWith !== undefined && cmd.toFittingId === undefined) refuse("invalid_value", "closeWith applies only when trimming back to a takeoff (toFittingId)");
+  if (cmd.cap !== undefined && cmd.toFittingId !== undefined) refuse("invalid_value", 'cap goes with toHeightMm or byMm; to cap the run past a takeoff, use closeWith: "cap"');
 
   const seg0 = model.elements[asElementId(cmd.primaryId)];
   if (!seg0) refuse("element_not_found", `Run ${cmd.primaryId} does not exist`, [asElementId(cmd.primaryId)]);
@@ -226,11 +235,13 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
   if (keptLength <= tol) {
     refuse("invalid_value", `That ${cmd.byMm !== undefined && cmd.byMm < 0 ? "trim" : "height"} passes the other end of the ${name}; delete the run instead`, [seg.id]);
   }
-  if (keptLength < shortestStraightMm(model.settings, seg.size) - 1e-3) {
+  const inPlace = Math.abs(keptLength - length) < tol && !fitting;
+  if (!inPlace && keptLength < shortestStraightMm(model.settings, seg.size) - 1e-3) {
     refuse("min_straight_length", `Trimming the ${name} there leaves ${lengthText(keptLength, units)}, less than the shortest straight piece`, [seg.id]);
   }
-  if (Math.abs(keptLength - length) < tol && !fitting) {
-    return finish(reader, working, [], [], () => [], { summary: [`The ${name} already ends there`] });
+  if (inPlace && !(cmd.cap && state.kind === "open")) {
+    const already = cmd.cap && state.kind === "cap" ? `The ${endName} of the ${name} is already capped` : `The ${name} already ends there`;
+    return finish(reader, working, [], [], () => [], { summary: [already] });
   }
 
   // Takeoffs the trim passes refuse, all but the one it trims back to.
@@ -253,16 +264,52 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
     working[cap.id] = { ...cap, position: at, ports: cap.ports.map((p) => ({ ...p, position: at })) };
     touched.add(cap.id);
   };
+  const newCapId = state.kind === "cap" ? state.cap.id : uniqueId(working, `${cmd.idPrefix}-cap`);
+  /** Close the open `end` of `next` with a new cap (the system's cap fitting), linked both ways. */
+  const addCap = (next: RunSegment): RunSegment => {
+    const sys = systemOf(model, seg);
+    const at = end === "start" ? next.start : next.end;
+    const into = dir3(sub3(next[fixed], at));
+    const cap: RunFitting = {
+      id: newCapId,
+      kind: "run_fitting",
+      version: 0,
+      authoredRev: {},
+      ...(seg.partition ? { partition: seg.partition } : {}),
+      fittingType: "cap",
+      label: fittingLabel("cap", systemRules(sys.systemKind), null),
+      domain: seg.domain,
+      systemId: seg.systemId,
+      levelId: seg.levelId,
+      position: at,
+      ports: [{ id: "a", position: at, direction: into, size: seg.size, link: { elementId: seg.id, port: end } }],
+      ...chooseFitting(sys, "cap", seg.domain, [seg.size], undefined, undefined).fields,
+    };
+    working[cap.id] = cap;
+    touched.add(cap.id);
+    const linked = withLink(next, end, { elementId: cap.id, port: "a" }) as RunSegment;
+    working[linked.id] = linked;
+    return linked;
+  };
 
   if (!fitting) {
-    const next = moved(station);
+    if (inPlace) {
+      // An open end capped where it is: the run keeps its length and its takeoffs.
+      addCap(seg);
+      summary.push(`Capped the ${endName} of the ${name} where it is (${newCapId})`);
+      return finish(reader, working, touched, [], () => [], { summary });
+    }
+    let next = moved(station);
     working[next.id] = next;
     if (state.kind === "cap") moveCap(state.cap, end === "start" ? next.start : next.end);
+    else if (cmd.cap) next = addCap(next);
     const room = roomForFittings(working, next, units);
     if (room) refuse("min_straight_length", `No room on the ${name}: it ${room}`, [seg.id]);
     checkHosted(model, working, seg, next, units);
+    checkTakeoffClearance(model, working, seg, next, units);
     const delta = keptLength - length;
-    summary.push(`${delta > 0 ? "Extended" : "Trimmed"} the ${endName} of the ${name} ${lengthText(Math.abs(delta), units)}${state.kind === "cap" ? "; its cap moved with it" : ""}`);
+    const capped = state.kind === "cap" ? "; its cap moved with it" : cmd.cap ? ` and capped it (${newCapId})` : "";
+    summary.push(`${delta > 0 ? "Extended" : "Trimmed"} the ${endName} of the ${name} ${lengthText(Math.abs(delta), units)}${capped}`);
     return finish(reader, working, touched, [], () => [], { summary });
   }
 
@@ -378,44 +425,21 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
 
   // ---- Keep the takeoff; plug the run as close past it as its fittings allow.
   const outward = end === "end" ? 1 : -1;
-  const newCapId = state.kind === "cap" ? state.cap.id : uniqueId(working, `${cmd.idPrefix}-cap`);
   const capAt = (stub: number): RunSegment => {
-    const s = station + outward * stub;
-    const next = moved(s);
+    const next = moved(station + outward * stub);
     working[next.id] = next;
-    const at = end === "start" ? next.start : next.end;
     if (state.kind === "cap") {
-      moveCap(state.cap, at);
+      moveCap(state.cap, end === "start" ? next.start : next.end);
       return next;
     }
     // An open end gets a new cap.
-    const capId = newCapId;
-    const into = dir3(sub3(next[fixed], at));
-    const cap: RunFitting = {
-      id: capId,
-      kind: "run_fitting",
-      version: 0,
-      authoredRev: {},
-      ...(seg.partition ? { partition: seg.partition } : {}),
-      fittingType: "cap",
-      label: fittingLabel("cap", systemRules(sys.systemKind), null),
-      domain: seg.domain,
-      systemId: seg.systemId,
-      levelId: seg.levelId,
-      position: at,
-      ports: [{ id: "a", position: at, direction: into, size: seg.size, link: { elementId: seg.id, port: end } }],
-      ...chooseFitting(sys, "cap", seg.domain, [seg.size], undefined, undefined).fields,
-    };
-    working[capId] = cap;
-    touched.add(capId);
-    const linked = withLink(next, end, { elementId: capId, port: "a" }) as RunSegment;
-    working[linked.id] = linked;
-    return linked;
+    return addCap(next);
   };
-  const across = seg.size.shape === "pipe" ? seg.size.nominalMm : branchPort.size.shape === "pipe" ? branchPort.size.nominalMm : 0;
+  // Just past the takeoff's body: a pipe fitting by its nominal size, any other takeoff by its larger side.
+  const body = seg.size.shape === "pipe" ? seg.size.nominalMm : branchPort.size.shape === "pipe" ? branchPort.size.nominalMm : Math.max(0, ...(across(branchPort.size) ?? []));
   // Non-pipe hosts use the same end clearance as the segment validator.
   const endClearance = seg.domain === "pipe" ? 0 : branchClearance(seg.domain, model.settings).end;
-  let stub = Math.max(shortestStraightMm(model.settings, seg.size) / 2, across / 2, endClearance);
+  let stub = Math.max(shortestStraightMm(model.settings, seg.size) / 2, body / 2, endClearance);
   let placed: RunSegment | null = null;
   for (let i = 0; i < 8; i++) {
     const next = capAt(stub);
@@ -426,6 +450,13 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
       const short = end === "start" ? layout.lo - (span.s - span.half) : span.s + span.half - layout.hi;
       if (short > 0.5) {
         stub = Math.ceil(stub + short + 0.5);
+        continue;
+      }
+    } else {
+      // Measure the placed run as the validator will: rounding the new end can leave the takeoff a hair inside the clearance.
+      const short = takeoffClearanceShort(working, next, f.id, endClearance, end);
+      if (short > 0) {
+        stub += short + 0.01;
         continue;
       }
     }
@@ -511,6 +542,34 @@ function reduceBranchThenElbow(model: ModelState, cmd: AxisTrimCommand, exec: Ex
   }
   const why = last ? last.message : `the ${runLabel(model.elements, branch)} is ${lengthText(total, units)} long, too short for an elbow, a reducer and the straight pipe between`;
   refuse(last ? stepCode(last.code) : "min_straight_length", `The ${tee} can't become a ${sizeLabel(seg.size)} elbow with a reducer on its ${sizeLabel(branch.size)} branch: ${why}`, [seg.id, f.id, branch.id]);
+}
+
+/** How far inside the end clearance the takeoff `fid` sits from the `end` of the placed run (≤ 0: clear). Same test as the run validator. */
+function takeoffClearanceShort(working: Readonly<Record<string, BimElement>>, next: RunSegment, fid: string, clearance: number, end: End): number {
+  const b = working[fid];
+  if (b?.kind !== "run_fitting" || !b.host) return 0;
+  const len = len3(sub3(next.end, next.start));
+  return end === "start" ? clearance - b.host.s : b.host.s - (len - clearance);
+}
+
+/** A trim by height or length must not leave a non-pipe takeoff inside its end clearance: refuse with the room it needs. */
+function checkTakeoffClearance(model: ModelState, working: Readonly<Record<string, BimElement>>, before: RunSegment, after: RunSegment, units: UnitSystem): void {
+  if (after.domain === "pipe" || after.branches.length === 0) return;
+  const clear = branchClearance(after.domain, model.settings).end;
+  const len = len3(sub3(after.end, after.start));
+  for (const id of after.branches) {
+    const b = working[id];
+    if (b?.kind !== "run_fitting" || !b.host) continue;
+    const was = model.elements[id];
+    const wasLen = len3(sub3(before.end, before.start));
+    const wasIn = was?.kind === "run_fitting" && was.host ? was.host.s < clear || was.host.s > wasLen - clear : false;
+    if (wasIn || (b.host.s >= clear && b.host.s <= len - clear)) continue;
+    refuse(
+      "outside_host",
+      `Trimming the ${runLabel(model.elements, before)} there leaves the ${runLabel(model.elements, b)} (${b.id}) within ${lengthText(clear, units, { round: "up" })} of its end; stop ${lengthText(clear, units, { round: "up" })} past it, or trim back to it with toFittingId and closeWith: "cap"`,
+      [before.id, b.id],
+    );
+  }
 }
 
 function anyLabel(model: ModelState, el: BimElement | undefined): string {

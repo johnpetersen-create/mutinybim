@@ -10,9 +10,10 @@ import { OPENINGS_PACK_ID, OPENINGS_RANGE, PACK_ID, PACK_VERSION } from "./ids";
 import { DOOR_DETAILER_READS } from "./reads";
 import { EGRESS_MODEL_RULES } from "./rules/egress-model";
 import { FIRE_REENTRY_RULES } from "./rules/fire-reentry";
+import { FORCED_DOOR_ALARM_RULES } from "./rules/forced-door-alarm";
 
 /** Every lint rule, in ALL_RULE_IDS order. */
-export const DOOR_DETAILER_RULES: readonly RuleDef[] = [...EGRESS_MODEL_RULES, ...FIRE_REENTRY_RULES];
+export const DOOR_DETAILER_RULES: readonly RuleDef[] = [...EGRESS_MODEL_RULES, ...FIRE_REENTRY_RULES, ...FORCED_DOOR_ALARM_RULES];
 
 export const DOOR_DETAILER_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(CATALOG_ENTRY_POINT, [DETAILING_ROW]),

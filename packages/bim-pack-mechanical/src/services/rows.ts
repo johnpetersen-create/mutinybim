@@ -27,6 +27,12 @@ const air = (id: string, label: string, predefinedType: string, colour: string, 
   flowUnit: "CFM",
 });
 
+/** Combustion ports must not join general building exhaust or ventilation. */
+export const COMBUSTION_SERVICES: readonly ServiceRow[] = [
+  { ...air("mechanical.flue", "Flue gas", "EXHAUST", "#92503b", false), feature: SERVICES_REGISTRY_FEATURE },
+  { ...air("mechanical.combustion_air", "Combustion air", "VENTILATION", "#348b80", false), feature: SERVICES_REGISTRY_FEATURE },
+];
+
 export const MECHANICAL_SERVICE_ROWS: readonly ServiceRow[] = [
   air("supply_air", "Supply air", "AIRCONDITIONING", "#2f7fd8", true),
   air("return_air", "Return air", "AIRCONDITIONING", "#b04fc8", false),

@@ -37,7 +37,7 @@ describe("e12: the hash-mark and fault-current switches save", () => {
     expect(plan.kind === "view" ? resolveCircuitGraphics(plan).hashMarks : null).toBe("hots_neutral_ground");
     const ol = b.el("v-ol");
     if (ol.kind !== "view") throw new Error("no one-line");
-    const texts = JSON.stringify(evaluateDiagram(b.head.elements, ol));
+    const texts = JSON.stringify(evaluateDiagram(b.head.elements, ol, "imperial"));
     // The one-line prints its text blocks in capitals.
     expect(texts).toContain("AFC: UTILITY VALUE NEEDED");
   });

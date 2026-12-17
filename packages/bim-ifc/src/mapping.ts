@@ -120,7 +120,7 @@ function refine(entity: string, el: BimElement, hint: ObjectClassIfc, partType: 
   const upper = entity.toUpperCase();
   if (el.kind === "part" && partType) {
     // The hint's type entity is its own entity's, so a part written as another entity takes that entity's type.
-    const part = partEntity(entity, partType.typeValues);
+    const part = partEntity(entity, partType.typeValues, partType.familyName);
     if (part) return { entity: part.entity, predefinedType: part.predefinedType, ...(part.predefinedType === "USERDEFINED" ? { objectType: partType.familyName } : {}), ownType: true };
   }
   if (upper === "IFCFLOWFITTING") {

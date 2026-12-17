@@ -1433,10 +1433,11 @@ export const plumbingCodeRules: readonly RuleDef[] = [
   },
   {
     id: "cleanout-required-missing",
-    version: 1,
+    // 2: one rule with the proposer; cleanout equivalents count (708.1.6); stack base and upper end by code edition (#1301-#1303).
+    version: 2,
     pack: "systems",
     severity: "warning",
-    title: "Required drainage cleanout missing (base of stack, horizontal spacing, >45° cumulative turns, or building drain exit; IPC 708)",
+    title: "Required drainage cleanout missing (horizontal spacing, change of direction over 45°, building drain/sewer junction; base of stack or upper end where the code edition asks; cleanout equivalents count; IPC 708)",
     scope: "system",
     run: (ctx, el) => {
       if (el.kind !== "mep_system" || (el.systemKind !== "sanitary" && el.systemKind !== "grease_waste")) return;

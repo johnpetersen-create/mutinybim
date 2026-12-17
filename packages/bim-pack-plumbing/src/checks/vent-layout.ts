@@ -33,6 +33,7 @@ import {
   partVentMethod,
   readPartParam,
   readPartText,
+  throughInlineDrainPart,
 } from "./venting";
 
 /**
@@ -736,7 +737,7 @@ class Dwv {
           linkedTopVent = true;
         }
       }
-      for (const nb of this.neighbours(id)) {
+      for (const nb of this.neighbours(id).flatMap((n) => (n.includes("#") ? throughInlineDrainPart(this.els, n) : [n]))) {
         if (seen.has(nb) || nb.includes("#")) continue;
         const ni = this.segs.get(nb);
         const el = this.els[nb];

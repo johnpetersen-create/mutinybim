@@ -3,7 +3,7 @@ import path from "node:path";
 import { effectiveAttribution } from "./attribution";
 import { artifactExpectations, checkArtifacts } from "./artifacts";
 import { controlGate, controlKindOf } from "./controls";
-import { PASS_K_SCHEMA, passK, passKLines, requiredCheckIds, requiredComplete, requiredCoverage, type PassK, type RequiredCoverage } from "./reps";
+import { PASS_K_SCHEMA, nativeEvidence, passK, passKLines, requiredCheckIds, requiredComplete, requiredCoverage, type PassK, type RequiredCoverage } from "./reps";
 import { CHECKS_SCHEMA, counts, evaluateRun, noopGateProblems, referenceGateProblems, verdictOf, type CallFact, type CheckItem, type RunChecks } from "./check";
 import type { RunSummary } from "./run-one";
 
@@ -95,7 +95,9 @@ function unchangedModelItems(request: Record<string, unknown>, summary: RunSumma
  */
 function requiredOf(start: Record<string, unknown> | undefined, fromTrace: Record<string, unknown> | null, request: Record<string, unknown>): string[] {
   const saved = start?.required_checks;
-  if (Array.isArray(saved) && saved.every((id) => typeof id === "string")) return saved;
+  if (Array.isArray(saved) && saved.every((id) => typeof id === "string")) {
+    return fromTrace ? Array.from(new Set(saved.concat(nativeEvidence(fromTrace)))) : saved;
+  }
   return requiredCheckIds(fromTrace ?? request);
 }
 
@@ -208,6 +210,9 @@ export function checkReport(results: readonly CheckedRun[], agent: { readonly na
   if (agent.builtin && agent.name.startsWith("reference")) {
     gateProblems = referenceGateProblems(results);
     for (const run of results) {
+      for (const id of run.required?.missing ?? []) {
+        if (id.startsWith("v34.") || id === "check_profile") gateProblems.push(`${run.request_id}/${run.rep} missing native evidence for ${id}`);
+      }
       for (const item of unreadOutputEvidence(run.items)) {
         gateProblems.push(`${run.request_id}/${run.rep} ${item.id}: ${item.reason}`);
       }

@@ -1010,6 +1010,18 @@ export function customPartProfile(slug: string): CustomPartProfile | null {
     // ------------------------------------------------------------------
     // Existing custom parts upgraded to first-party plumbing_gas materials
     // ------------------------------------------------------------------
+    case "cleanout-inline":
+      // The in-line cleanout keeps its plain box. IPC 708.1.10: clear space in front of the plug, 18" for a drain of 6" and
+      // smaller, 36" for 8" and larger (`cleanout_clearance`, set by the drain size; see `cleanoutInlineType`). The plug faces up
+      // out of the wye, so the space is above it, where nothing solid may stand (708.1.11: not concealed).
+      return {
+        materialId: "plumbing_gas.cast_iron_dwv",
+        extraParams: [len("cleanout_clearance", "Clearance in front of the plug")],
+        extraValues: { cleanout_clearance: 18 * IN },
+        geometry: [{ kind: "box", center: [0, 0, half("height")], size: [p("width"), p("depth"), p("height")] }],
+        clearances: [{ id: "cleanout_access", name: "Cleanout access (in front of the plug)", purpose: "service_access", face: "top", depth: p("cleanout_clearance"), cite: "IPC 708.1.10" }],
+      };
+
     case "cleanout-floor":
       return {
         materialId: "plumbing_gas.brass_bronze",

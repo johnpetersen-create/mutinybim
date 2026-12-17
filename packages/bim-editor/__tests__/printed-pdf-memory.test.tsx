@@ -1,9 +1,9 @@
 /**
  * @jest-environment jsdom
  */
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { SheetScene } from '@permitzip/bim-kernel'
-import { PrintedPdfLayer } from '../src/editor/views-sheets/PrintedPdfLayer'
+import { PrintedPdfLayer, RENDER_TIMEOUT_MS } from '../src/editor/views-sheets/PrintedPdfLayer'
 
 const mockScenePdfBytes = jest.fn<Promise<Uint8Array>, [SheetScene, string, string, unknown]>()
 const mockRender = jest.fn()
@@ -115,6 +115,50 @@ describe('PrintedPdfLayer memory lifecycle', () => {
     expect(destroyTask).toHaveBeenCalledTimes(1)
     expect(liveCanvas.width).toBe(0)
     expect(liveCanvas.height).toBe(0)
+  })
+
+  it('rebuilds the whole-page cache when the title changes at the same revision and zoom', async () => {
+    const scene = sceneAt(12)
+    const destroy = jest.fn().mockResolvedValue(undefined)
+    mockScenePdfBytes.mockResolvedValue(new Uint8Array([37]))
+    mockRender.mockImplementation(() => ({ promise: Promise.resolve(), cancel: jest.fn() }))
+    mockGetDocument.mockReturnValue({
+      promise: Promise.resolve({ getPage: async () => ({ getViewport: () => ({ width: 2592, height: 1728 }), render: mockRender }) }),
+      destroy,
+    })
+    const tick = () => act(async () => { jest.advanceTimersByTime(200); await flushMicrotasks() })
+    const { rerender, unmount } = render(<PrintedPdfLayer scene={scene} title="Before" widthPx={1000} />)
+    await tick()
+    rerender(<PrintedPdfLayer scene={scene} title="After" widthPx={1000} />)
+    await tick()
+    expect(mockRender).toHaveBeenCalledTimes(2)
+    expect(destroy).toHaveBeenCalledTimes(1)
+    rerender(<PrintedPdfLayer scene={scene} title="After" widthPx={1000} frame="pan" />)
+    await tick()
+    expect(mockRender).toHaveBeenCalledTimes(2)
+    unmount()
+  })
+
+  it('lets a slow document continue, retries in place, and cancels the earlier loading task', async () => {
+    const destroy = jest.fn().mockResolvedValue(undefined)
+    mockScenePdfBytes.mockResolvedValue(new Uint8Array([37]))
+    mockRender.mockImplementation(() => ({ promise: Promise.resolve(), cancel: jest.fn() }))
+    mockGetDocument.mockReturnValueOnce({ promise: new Promise(() => {}), destroy })
+      .mockReturnValueOnce({
+        promise: Promise.resolve({ getPage: async () => ({ getViewport: () => ({ width: 2592, height: 1728 }), render: mockRender }) }),
+        destroy,
+      })
+    const { unmount } = render(<PrintedPdfLayer scene={sceneAt(13)} title="M-301" widthPx={1000} />)
+    await act(async () => { jest.advanceTimersByTime(200); await flushMicrotasks() })
+    await act(async () => { jest.advanceTimersByTime(RENDER_TIMEOUT_MS); await flushMicrotasks() })
+    expect(screen.getByTestId('printed-pdf-status').textContent).toContain('Still preparing')
+    expect(destroy).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Retry preview'))
+    await act(async () => { jest.advanceTimersByTime(200); await flushMicrotasks() })
+    expect(destroy).toHaveBeenCalledTimes(1)
+    expect(mockScenePdfBytes).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId('printed-pdf-status').textContent).toContain('Rev 13')
+    unmount()
   })
 
   it('destroys a pending pdf.js loadingTask if unmounted before the document finishes loading', async () => {

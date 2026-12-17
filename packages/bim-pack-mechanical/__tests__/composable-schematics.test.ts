@@ -670,7 +670,7 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
       const evalFull = evaluateDiagram(elements, {
         id: asElementId("view-hydro"),
         props: { diagram: { kind: HYDRONIC_SCHEMATIC_KIND, hints: { showInternalSections: true, showControls: true } } },
-      });
+      }, "imperial");
       expect(evalFull).not.toBeNull();
       expect(evalFull!.items.length).toBeGreaterThan(20);
       expect(evalFull!.boxes.some((b) => b.elementId === ch.id)).toBe(true);
@@ -682,7 +682,7 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
       const evalCompact = evaluateDiagram(elements, {
         id: asElementId("view-hydro-compact"),
         props: { diagram: { kind: HYDRONIC_SCHEMATIC_KIND, hints: { showInternalSections: false, showControls: false } } },
-      });
+      }, "imperial");
       expect(evalCompact).not.toBeNull();
       expect(evalCompact!.items.length).toBeLessThan(evalFull!.items.length);
       expect(evalCompact!.equipment).not.toContain(ddc.id);
@@ -698,7 +698,7 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
         {
           id: asElementId("view-hydro"),
           props: { diagram: { kind: HYDRONIC_SCHEMATIC_KIND, hints: { showInternalSections: true, showControls: true } } },
-        },
+        }, "imperial"
       );
       expect(evalAgain!.items).toEqual(evalFull!.items);
     });
@@ -765,7 +765,7 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
       const evaluated = evaluateDiagram(elements, {
         id: asElementId("view-hvac"),
         props: { diagram: { kind: HVAC_SYSTEM_SCHEMATIC_KIND, hints: { title: "HVAC System Schematic" } } },
-      });
+      }, "imperial");
       expect(evaluated).not.toBeNull();
       expect(evaluated!.boxes.some((b) => b.elementId === ahu.id)).toBe(true);
       expect(evaluated!.boxes.some((b) => b.pipe?.elementIds.includes(ductMain.id))).toBe(true);
@@ -788,6 +788,36 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
       const updatedGraph = hvacSystemSchematicGraph(updatedElements);
       const updatedAhu = updatedGraph.roots.find((r) => r.elementId === ahu.id);
       expect(updatedAhu?.lines.some((l) => l.text.includes("8,500 CFM"))).toBe(true);
+    });
+  });
+
+  it("hides the parts on a hidden system's runs instead of listing them as unrouted equipment", () => {
+    const elements: Record<string, BimElement> = {};
+    const add = (el: BimElement) => {
+      elements[el.id] = el;
+    };
+    add(makePartType("pt-ahu", modularAhuDef()));
+    add(makePartType("pt-vav", vavReheatDef()));
+    add(makePartType("pt-sd", diffuserDef()));
+    add(makeSystem("sys-sa", "Supply Air 1", "duct", "supply_air"));
+    add(makeSystem("sys-detail", "Detail sheet supply", "duct", "supply_air"));
+    // AHU-1 feeds VAV-101 on the shown system; VAV-101 feeds SD-9 on a system a detail sheet draws on its own.
+    const ahu = makePart("ahu-1", "pt-ahu", "AHU-1", { supply_cfm: 4000 }, { sa_out: { elementId: asElementId("duct-main"), port: "start" } });
+    const vav = makePart("vav-1", "pt-vav", "VAV-101", { max_cfm: 1200 }, {
+      inlet: { elementId: asElementId("duct-main"), port: "end" },
+      outlet: { elementId: asElementId("duct-detail"), port: "start" },
+    });
+    const sd = makePart("sd-9", "pt-sd", "SD-9", { airflow: 600 }, { neck: { elementId: asElementId("duct-detail"), port: "end" } });
+    const ductMain = makeDuctSegment("duct-main", "sys-sa", 500, 300, { elementId: ahu.id, port: "sa_out" }, { elementId: vav.id, port: "inlet" }, 1200);
+    const ductDetail = makeDuctSegment("duct-detail", "sys-detail", 300, 200, { elementId: vav.id, port: "outlet" }, { elementId: sd.id, port: "neck" }, 600);
+    for (const el of [ahu, vav, sd, ductMain, ductDetail]) add(el);
+
+    withPackSet(testPackSet(), () => {
+      expect(hvacSystemSchematicGraph(elements).roots.map((r) => r.name)).toEqual(expect.arrayContaining(["AHU-1", "VAV-101", "SD-9"]));
+      const names = hvacSystemSchematicGraph(elements, { hidden: ["sys-detail"] }).roots.map((r) => r.name);
+      // SD-9 is only on the hidden system and leaves with it; VAV-101 is also on the shown system and stays.
+      expect(names).toEqual(expect.arrayContaining(["AHU-1", "VAV-101"]));
+      expect(names).not.toContain("SD-9");
     });
   });
 });

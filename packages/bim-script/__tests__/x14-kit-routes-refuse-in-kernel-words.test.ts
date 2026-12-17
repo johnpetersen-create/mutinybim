@@ -23,6 +23,7 @@ function recorder(m: ModelState): { ctx: ScriptContext; sent: Command[] } {
   const slice = sliceModel(m, { levels: true });
   const ctx: ScriptContext = {
     kind: "route",
+    partTravelContact: () => { throw new Error("Unexpected travel query in routing test"); },
     model: { get: (id) => { const e = slice.elements[id]; if (!e) throw new Error(id); return e; }, find: (id) => slice.elements[id], ofKind: () => [], levels: () => Object.values(slice.elements).filter((e) => e.kind === "level"), selection: () => [], partTypes: () => [], libraryPart: () => undefined, linkedModels: () => [], linkedWalls: () => [], linkedOpenings: () => [], linkedSpaces: () => [], linkedElements: () => [], snapToLinkedWall: () => null, revision: slice.revision },
     id: (p) => `${p ?? "x"}-1`,
     random: () => 0.5,

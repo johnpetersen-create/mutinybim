@@ -1,4 +1,5 @@
 import type { PackRefusal } from "../packs/points";
+import { unitSystemOf } from "../display-units";
 import type { ElementId, ModelState, ViewElement } from "../types";
 import { evaluateDiagram, type DiagramEvaluation } from "./evaluate";
 
@@ -99,7 +100,7 @@ export function diagramSelectionIndex(evaluation: DiagramEvaluation): DiagramSel
 function liveDiagram(model: ModelState, diagramId: ElementId): { readonly view: ViewElement; readonly index: DiagramSelectionIndex } | PackRefusal {
   const view = model.elements[diagramId];
   if (view?.kind !== "view" || view.deleted) return { refused: `There is no view ${diagramId} in the model` };
-  const evaluation = evaluateDiagram(model.elements, view);
+  const evaluation = evaluateDiagram(model.elements, view, unitSystemOf(model));
   if (!evaluation) return { refused: `${view.name} isn't a live diagram, so nothing on it stands for model elements` };
   return { view, index: diagramSelectionIndex(evaluation) };
 }

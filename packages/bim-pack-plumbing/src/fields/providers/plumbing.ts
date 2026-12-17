@@ -2,7 +2,7 @@ import { QUANTITY_BINDINGS } from "@permitzip/bim-units";
 import { CONNECTION_SIZE_KEYS, QUANTITIES, QUANTITY_KEYS, quantityParameterKey, type QuantityKey, nominalInOf, segmentLength3, pipeSegmentOf, resolvePipingField, command, finite, locked, resolvedNumber, resolvedText, textOrNull, type BimElement, type ProviderField } from "@permitzip/bim-kernel";
 import type { FieldProvider } from "@permitzip/bim-kernel";
 import { pipeCarriesQuantity, plumbingQuantity, systemTotalQuantity } from "../plumbing";
-import { resolveStackField, STACK_FIELD_PATHS } from "../../plumbing/stack-fields";
+import { resolveStackField, stackOwnerOf, STACK_FIELD_PATHS } from "../../plumbing/stack-fields";
 import { projectPlumbingSettings } from "../../routing/pipe/plumbing-catalog";
 import { pipeInsulationRValue, scheduledPipeInsulation } from "../../routing/pipe/plumbing-settings";
 
@@ -160,7 +160,10 @@ const stackFields: ProviderField[] = STACK_FIELD_PATHS.map((p): ProviderField =>
       valueType: "quantity",
       kind,
       unit,
-      aggregation: "none",
+      // A stack's size doesn't add up; its fixture units do, once per stack: every piece of the stack
+      // carries the stack's own total, so a combined row and a schedule total fold it per stack (#1291).
+      aggregation: isSize ? "none" : "sum",
+      ...(isSize ? {} : { sharedBy: (el: BimElement, ctx: { readonly elements: Readonly<Record<string, BimElement>> }) => stackOwnerOf(ctx.elements, el.id) }),
       writer: STACK_WRITER,
       deps: { connections: true, elementKinds: STACK_ELEMENT_KINDS },
       group: "Stack",

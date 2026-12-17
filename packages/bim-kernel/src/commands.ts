@@ -45,6 +45,7 @@ import { executeGraphCommand, graphCommandSchemas, isGraphCommand, publishDeterm
 import { executeLifecycleCommand, isLifecycleCommand, lifecycleCommandSchemas } from "./lifecycle/commands";
 import { executeRecordFindingDisposition, recordFindingDispositionSchema } from "./findings/record";
 import { ceilingCommandSchemas, executeCeilingCommand, isCeilingCommand } from "./ceilings/commands";
+import { copyToLevelsCommandSchemas, executeCopyToLevelsCommand, isCopyToLevelsCommand } from "./commands/copy-to-levels";
 import { classificationCommandSchemas, executeClassificationCommand, isClassificationCommand } from "./classification/commands";
 import { constructionCommandSchemas, executeConstructionCommand, isConstructionCommand } from "./construction/commands";
 
@@ -125,6 +126,7 @@ const editStepOptions = strictCommands([
   ...lifecycleCommandSchemas,
   recordFindingDispositionSchema,
   ...ceilingCommandSchemas,
+  ...copyToLevelsCommandSchemas,
   ...classificationCommandSchemas,
   ...constructionCommandSchemas,
   ...mountingPlaneCommandSchemas,
@@ -394,6 +396,8 @@ export const serverCommandSchemas = strictCommands([
     discipline: z.string().min(1).max(100),
     disciplines: z.array(z.string().min(1).max(100)).min(1).max(64).optional(),
     label: z.string().trim().min(1).max(160),
+    /** Branch-to-branch merges (#1339): the source branch's head this landing carried, so the next merge between the two starts from it. */
+    sourceRevision: z.number().int().min(0).optional(),
   }),
   /** Publish approved wording for an internal determination note, on the host's exact reviewed revision. */
   z.object({
@@ -509,6 +513,8 @@ function executeEditBatch(model: ModelState, command: EditBatchCommand, context:
   const steps = command.commands;
   const undoAt = steps.findIndex((step) => step.type === "undo");
   if (undoAt >= 0) return { ok: false, error: { code: "invalid_value", message: `Step ${undoAt + 1} of ${steps.length} is an undo; undo the batch's revision on its own instead`, elementIds: [] } };
+  const discardAt = steps.findIndex((step) => step.type === "discard_branch_changes");
+  if (discardAt >= 0) return { ok: false, error: { code: "invalid_value", message: `Step ${discardAt + 1} of ${steps.length} discards branch changes; send that on its own instead`, elementIds: [] } };
   // Each step is decided as the same person at the same time (questions record who replied).
   const who: CommandContext = { actorId: context.actorId, actor: context.actor, at: context.at };
   // Inner steps skip per-step strict provenance so a batch may supersede a determination in any order;
@@ -522,7 +528,7 @@ function executeEditBatch(model: ModelState, command: EditBatchCommand, context:
 }
 
 function isPartCommand(command: Command): command is PartCommand {
-  if (isEditBatchCommand(command) || isBatchCommand(command) || isViewCommand(command) || isRoutingCommand(command) || isConnectCommand(command) || isTrimAlignCommand(command) || isPipeSizeCommand(command) || isFittingCommand(command) || isStretchCommand(command) || isOrganizationCommand(command) || isSiteCommand(command) || isPartModelCommand(command) || isLevelCommand(command) || isServiceLinkCommand(command) || isCatalogCommand(command) || isServiceBatchCommand(command) || isMountingPlaneCommand(command) || isFlexCommand(command) || isConnectIntoCommand(command) || isSheetSetCommand(command) || isDocumentStepCommand(command) || isSpatialCommand(command) || isSpaceCommand(command) || isBlockCommand(command) || isQuestionCommand(command) || isSubmittalCommand(command) || isGraphCommand(command) || isLifecycleCommand(command) || command.type === "record_finding_disposition" || isCeilingCommand(command) || isClassificationCommand(command) || isConstructionCommand(command) || isLoadPointCommand(command) || isSystemGraphicsCommand(command) || isProposeCommand(command) || !KERNEL_TYPES.has(command.type) || isArchitectureCommand(command) || isElementCommand(command)) return false;
+  if (isEditBatchCommand(command) || isBatchCommand(command) || isViewCommand(command) || isRoutingCommand(command) || isConnectCommand(command) || isTrimAlignCommand(command) || isPipeSizeCommand(command) || isFittingCommand(command) || isStretchCommand(command) || isOrganizationCommand(command) || isSiteCommand(command) || isPartModelCommand(command) || isLevelCommand(command) || isServiceLinkCommand(command) || isCatalogCommand(command) || isServiceBatchCommand(command) || isMountingPlaneCommand(command) || isFlexCommand(command) || isConnectIntoCommand(command) || isSheetSetCommand(command) || isDocumentStepCommand(command) || isSpatialCommand(command) || isSpaceCommand(command) || isBlockCommand(command) || isQuestionCommand(command) || isSubmittalCommand(command) || isGraphCommand(command) || isLifecycleCommand(command) || command.type === "record_finding_disposition" || isCeilingCommand(command) || isCopyToLevelsCommand(command) || isClassificationCommand(command) || isConstructionCommand(command) || isLoadPointCommand(command) || isSystemGraphicsCommand(command) || isProposeCommand(command) || !KERNEL_TYPES.has(command.type) || isArchitectureCommand(command) || isElementCommand(command)) return false;
   switch (command.type) {
     case "slide_branch":
     case "resize_run":
@@ -573,6 +579,7 @@ function executeCommandInternal(
   if (
     command.type === "batch_edits" ||
     command.type === "undo" ||
+    command.type === "discard_branch_changes" ||
     command.type === "merge_branch_part" ||
     command.type === "import_elements" ||
     command.type === "record_determination" ||
@@ -670,6 +677,7 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
   if (isLifecycleCommand(command)) return executeLifecycleCommand(model, command);
   if (command.type === "record_finding_disposition") return executeRecordFindingDisposition(model, command, context);
   if (isCeilingCommand(command)) return executeCeilingCommand(model, command);
+  if (isCopyToLevelsCommand(command)) return executeCopyToLevelsCommand(model, command);
   if (isClassificationCommand(command)) return executeClassificationCommand(model, command);
   if (isConstructionCommand(command)) return executeConstructionCommand(model, command);
   if (isMountingPlaneCommand(command)) return guard(() => executeMountingPlaneCommand(model, command, executeCommand));

@@ -68,7 +68,7 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_set_parameters` | ctx.edit: `set_parameters` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_move_wall` | ctx.edit: `move_wall` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_lint_configure` | `checks.rules(ctx)` and `checks.configureRules(ctx, { rules })` for per-rule settings | host step | a thread's tolerances, radius and pictures are stored by the host; which rules run, each rule's severity and its parameters are kept in the model (firm, then project) and set from a script |
-| `bim_lint_check` | `checks.clashes(ctx, { ruleset, onlyRules })` on the script's model | covered | `checks.rules(ctx)` lists the rule ids and `onlyRules` runs the named ones alone (a code check on a large model inside the script time limit); linked models' elements and accepted findings are the host's; script covers it → retirement candidate (maintainer's call) |
+| `bim_lint_check` | `checks.clashes(ctx, { ruleset, onlyRules })` on the script's model | covered | `checks.rules(ctx)` lists the rule ids and `onlyRules` runs the named ones alone (a code check on a large model inside the script time limit); `ruleParams` sets a rule's declared parameters for one check, and `checks.doorClearance(ctx)` runs the door clearance rule (pipes, parts and components in a door's swing or landing, native and linked IFC doors) alone; linked models' elements and accepted findings are the host's; script covers it → retirement candidate (maintainer's call) |
 | `bim_status_snapshot` | `bim_model_summary` and `checks.clashes` for the model's part | host step | prints and issues are the host's record |
 
 ## drafting

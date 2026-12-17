@@ -156,9 +156,9 @@ export interface StepHeader {
 }
 
 /**
- * A STEP string literal: apostrophe and backslash doubled, and every character
- * outside printable ASCII as `\X2\…\X0\` (UTF-16 code units in hex), so the
- * file is pure ASCII.
+ * A STEP string literal uses doubled apostrophes and backslashes. Encode
+ * nonprintable and non-ASCII BMP characters in X2 runs and supplementary
+ * characters as X4 scalars. Readers can discard surrogate pairs inside X2.
  */
 export function stepString(s: string): string {
   let out = "'";
@@ -167,12 +167,14 @@ export function stepString(s: string): string {
     if (wide) out += `\\X2\\${wide}\\X0\\`;
     wide = "";
   };
-  for (let i = 0; i < s.length; i++) {
-    const code = s.charCodeAt(i);
+  for (const ch of s) {
+    const code = ch.codePointAt(0)!;
     if (code >= 0x20 && code <= 0x7e) {
       flush();
-      const ch = s.charAt(i);
       out += ch === "'" ? "''" : ch === "\\" ? "\\\\" : ch;
+    } else if (code > 0xffff) {
+      flush();
+      out += `\\X4\\${code.toString(16).toUpperCase().padStart(8, "0")}\\X0\\`;
     } else {
       wide += code.toString(16).toUpperCase().padStart(4, "0");
     }

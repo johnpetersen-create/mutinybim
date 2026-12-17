@@ -177,6 +177,8 @@ export interface EditorHostCapabilities {
 
 /** Everything the editor asks of its host. */
 export interface EditorHost {
+  /** Optional isolated part preview. The host receives no model or project reference. */
+  readonly previewPartScript?: (source: string, values: Readonly<Record<string, number | string | boolean>>, signal: AbortSignal) => Promise<unknown>
   /** Server requests, one optional port per capability. */
   readonly data: EditorDataHost;
   /** The host's frame: settings layout, header slot, asset addresses. */

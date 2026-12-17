@@ -708,7 +708,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       reads: { includePrivateNotes },
       ...(cli ? {} : { previews: () => keptScripts }),
       branches: sessionBranchActions(activeBranches),
-      renderImages: (_extra, _args, model, requests) => renderScriptRequests(model, requests),
+      renderImages: (_extra, _args, model, requests, context) => renderScriptRequests(model, requests, context?.linkedSources ? { linked3d: context.linkedSources } : {}),
       ...(options.runAnalyses ? { runAnalyses: options.runAnalyses } : {}),
       ...(options.saveExport
         ? {

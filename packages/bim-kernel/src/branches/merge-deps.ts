@@ -70,6 +70,9 @@ export function recordRefs(el: BimElement): ElementId[] {
     const id = idAt(el, key);
     if (id) out.push(id);
   }
+  // A paper markup can have a different reviewer from its parent sheet.
+  // Do not land it before its drawing exists on Main.
+  if (el.kind === "drawing_item") out.push(el.ownerId);
   out.push(...idsAt(el, "feeds"), ...idsAt(el, "served"));
   return out.filter((id) => id !== el.id);
 }

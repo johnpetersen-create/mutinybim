@@ -74,6 +74,8 @@ export const trimAlignCommandSchemas = [
     toFittingId: idSchema.optional(),
     /** `axis` with `toFittingId`: `elbow` (a smaller branch gets a reducer past it), `cap` (plug the run past the takeoff), or `auto` (an elbow where one fits; for a smaller branch only where the service drains back by gravity). */
     closeWith: z.enum(["auto", ELBOW_FITTING, "cap"]).optional(),
+    /** `axis` with `toHeightMm` or `byMm`: cap the moved end if it is open (a cap already there moves with it). `byMm: 0` caps the end where it is. */
+    cap: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("align_elements"),
@@ -481,7 +483,7 @@ function executeTrimExtend(model: ModelState, cmd: Extract<TrimAlignCommand, { t
     if (cmd.keepSide !== undefined) refuse("invalid_value", "Axis trim/extend takes end, not keepSide");
     return executeAxisTrimExtend(model, { ...cmd, idPrefix: prefix }, exec);
   }
-  for (const key of ["end", "toHeightMm", "byMm", "toFittingId", "closeWith"] as const) {
+  for (const key of ["end", "toHeightMm", "byMm", "toFittingId", "closeWith", "cap"] as const) {
     if (cmd[key] !== undefined) refuse("invalid_value", `${key} applies only to mode "axis"`);
   }
   const targetIds = cmd.targetIds ?? [];

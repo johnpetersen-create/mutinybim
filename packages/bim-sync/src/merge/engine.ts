@@ -88,6 +88,8 @@ export interface MainLander {
     readonly settings?: ModelSettings;
     /** Main's head the merge was computed on: a later change on Main to what this part writes refuses it. */
     readonly mainHead?: number;
+    /** Branch-to-branch merges (#1339): the source's head this landing carries, recorded on the landing so the next merge starts from it. */
+    readonly sourceRevision?: number;
   }): Promise<{ readonly ok: true; readonly revision: number } | { readonly ok: false; readonly message: string }>;
 }
 

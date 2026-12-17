@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { uncoveredRoofSpans } from "../src";
+import { clipPolygonToConvex, polygonBounds, uncoveredRoofSpans } from "../src";
 
 const start = { x: 0, y: 0 }, end = { x: 1000, y: 0 };
 const rectangle = (x0: number, y0: number, x1: number, y1: number) => [
@@ -20,6 +20,22 @@ describe("authored roof footprint coverage", () => {
   it("uses the entire wall strip, including exact contact at its edge", () => {
     expect(uncoveredRoofSpans(start, end, 100, rectangle(0, 40, 1000, 100))).toEqual([]);
     expect(uncoveredRoofSpans(start, end, 100, rectangle(0, 50, 1000, 100))).toEqual([]);
+  });
+
+  it("keeps a near-parallel roof edge within its original span when clipping", () => {
+    const edge = 50 + 1e-6; // Half the wall width plus the strip's contact tolerance.
+    const strip = rectangle(0, -edge, 1000, edge);
+    const roof = [
+      { x: 300, y: 0 }, { x: 500, y: 0 },
+      { x: 500, y: edge + 1.6e-9 }, { x: 300, y: edge + 0.8e-9 },
+    ];
+    // Both top corners lie outside. Only one is close enough to be retained.
+    for (const ring of [roof, [...roof].reverse()]) {
+      expect(polygonBounds(clipPolygonToConvex(ring, strip))).toMatchObject({ min: { x: 300 }, max: { x: 500 } });
+    }
+    expect(uncoveredRoofSpans(start, end, 100, roof)).toEqual([
+      { startMm: 0, endMm: 300 }, { startMm: 500, endMm: 1000 },
+    ]);
   });
 
   it("keeps the gap between disjoint components of a concave roof's overlap", () => {

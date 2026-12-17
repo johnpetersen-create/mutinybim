@@ -7,7 +7,7 @@
  *   points out of the host along the connection: the kernel's own connector direction, for a part connector (as
  *   the part is turned and mounted), a run segment end and a fitting port.
  * - Its size, and what it is designed to carry, are in the IFC 4.3 standard port property sets, never in a
- *   MutinyBIM_* set.
+ *   custom set. A separate connector label preserves the service when IFC shares its classification.
  * - A branch fitting (a tap, a tee) on a trunk that stays one piece: the trunk has a nested port where the branch
  *   leaves it, facing the branch, joined to a port of the fitting.
  */
@@ -111,6 +111,9 @@ function frameOf(file: StepFile, placementId: number): Frame {
   return { origin, x: out(lx), y: out(ly), z: out(lz), hasAxis };
 }
 
+type PortProperty = { entity: string; measure: string; value: number | string | readonly string[] };
+const serviceLabel = (value: string) => ({ Kind: { entity: "IFCPROPERTYSINGLEVALUE", measure: "IFCLABEL", value } });
+
 interface Exported {
   readonly text: string;
   readonly file: StepFile;
@@ -121,7 +124,7 @@ interface Exported {
   readonly connections: ReadEntity[];
   readonly partnerOf: (port: ReadEntity) => ReadEntity[];
   /** A port's property sets: set name, then property name, then the written entity type, measure type and value. */
-  readonly setsOf: (port: ReadEntity) => Record<string, Record<string, { entity: string; measure: string; value: number | readonly string[] }>>;
+  readonly setsOf: (port: ReadEntity) => Record<string, Record<string, PortProperty>>;
 }
 
 function exported(model: ModelState): Exported {
@@ -144,9 +147,9 @@ function exported(model: ModelState): Exported {
   const partnerOf = (port: ReadEntity) => connections.flatMap((c) => (ref(c, 4) === port.id ? [get(file, ref(c, 5))] : ref(c, 5) === port.id ? [get(file, ref(c, 4))] : []));
   const defines = ofType(file, "IFCRELDEFINESBYPROPERTIES");
   const setsOf = (port: ReadEntity) => {
-    const sets: Record<string, Record<string, { entity: string; measure: string; value: number | readonly string[] }>> = {};
+    const sets: Record<string, Record<string, PortProperty>> = {};
     for (const set of defines.filter((r) => refs(r, 4).includes(port.id)).map((r) => get(file, ref(r, 5)))) {
-      const props: Record<string, { entity: string; measure: string; value: number | readonly string[] }> = {};
+      const props: Record<string, PortProperty> = {};
       for (const p of refs(set, 4).map((id) => get(file, id))) {
         // IfcPropertyEnumeratedValue: its EnumerationValues (the third attribute), as labels.
         if (p.type === "IFCPROPERTYENUMERATEDVALUE") {
@@ -157,7 +160,7 @@ function exported(model: ModelState): Exported {
         // IfcPropertySingleValue: NominalValue is the third attribute. IfcPropertyBoundedValue: SetPointValue is the sixth, with no bounds.
         const v = p.type === "IFCPROPERTYSINGLEVALUE" ? p.args[2] : p.args[5];
         if (p.type === "IFCPROPERTYBOUNDEDVALUE") expect([p.args[2]?.kind, p.args[3]?.kind]).toEqual(["null", "null"]);
-        props[text(p, 0) ?? "?"] = { entity: p.type, measure: v?.kind === "typed" ? v.type : "?", value: v?.kind === "typed" && v.value.kind === "number" ? v.value.value : NaN };
+        props[text(p, 0) ?? "?"] = { entity: p.type, measure: v?.kind === "typed" ? v.type : "?", value: v?.kind === "typed" && (v.value.kind === "number" || v.value.kind === "string") ? v.value.value : NaN };
       }
       const name = text(set, 2) ?? "?";
       expect(sets[name]).toBeUndefined();
@@ -477,6 +480,7 @@ describe("standard port property sets", () => {
     const port = x.portsOf(unit.id).find((p) => text(p, 2) === first.label);
     if (!port || !resolved) throw new Error("no port");
     expect(x.setsOf(port)).toEqual({
+      MutinyBIM_Connector: serviceLabel(first.systemKind),
       Pset_DistributionPortTypeDuct: {
         NominalWidth: { entity: "IFCPROPERTYSINGLEVALUE", measure: "IFCNONNEGATIVELENGTHMEASURE", value: expect.closeTo(resolved.width ?? NaN, 6) },
         NominalHeight: { entity: "IFCPROPERTYSINGLEVALUE", measure: MM, value: expect.closeTo(resolved.height ?? NaN, 6) },
@@ -497,21 +501,46 @@ describe("standard port property sets", () => {
         expect(text(p, 8)).toBe("CABLE");
         // Its poles as the line conductors it takes, where the connector says.
         const conductors = c.poles ? { ConductorFunction: { entity: "IFCPROPERTYENUMERATEDVALUE", measure: "IFCLABEL", value: ["PHASE_L1", "PHASE_L2", "PHASE_L3"].slice(0, c.poles) } } : {};
-        expect(y.setsOf(p)).toEqual({ Pset_DistributionPortTypeCable: { Voltage: { entity: "IFCPROPERTYBOUNDEDVALUE", measure: "IFCELECTRICVOLTAGEMEASURE", value: c.voltage }, ...conductors } });
+        expect(y.setsOf(p)).toEqual({
+          MutinyBIM_Connector: serviceLabel(c.systemKind),
+          Pset_DistributionPortTypeCable: { Voltage: { entity: "IFCPROPERTYBOUNDEDVALUE", measure: "IFCELECTRICVOLTAGEMEASURE", value: c.voltage }, ...conductors },
+        });
         withVoltage++;
       }
     }
     expect(withVoltage).toBeGreaterThan(0);
   });
 
-  it("ports with the same values share one set, and no port has a MutinyBIM set", async () => {
-    const x = exported(await build(plumbingRiser));
+  it("shares standard sizes across services and limits extra plumbing metadata to the originating connector kind", async () => {
+    const model = await build(plumbingRiser);
+    const x = exported(model);
+    const kinds = new Map<number, string>();
+    for (const part of ofKind(model, "part")) {
+      const type = model.elements[part.typeId];
+      if (type?.kind !== "part_type") throw new Error("Missing plumbing part type");
+      for (const c of resolveConnectors(type.definition, part.values)) {
+        const port = x.portsOf(part.id).find(p => text(p, 2) === c.label);
+        if (port) kinds.set(port.id, c.systemKind);
+      }
+    }
     const ports = ofType(x.file, "IFCDISTRIBUTIONPORT");
     const portSets = ofType(x.file, "IFCPROPERTYSET").filter((s) => (text(s, 2) ?? "").startsWith("Pset_DistributionPort"));
-    const sizes = new Set(ports.map((p) => JSON.stringify(x.setsOf(p))));
+    const sizes = new Set<string>();
+    let labeled = 0;
+    for (const port of ports) {
+      const { MutinyBIM_Connector: service, ...standard } = x.setsOf(port);
+      if (service) {
+        const kind = kinds.get(port.id);
+        if (!kind) throw new Error("Unexpected service label on a port with no part connector");
+        expect(service).toEqual(serviceLabel(kind));
+        labeled++;
+      }
+      expect(Object.keys(standard).filter(name => !name.startsWith("Pset_"))).toEqual([]);
+      sizes.add(JSON.stringify(standard));
+    }
+    expect(labeled).toBeGreaterThan(0);
     expect(portSets.length).toBe(sizes.size);
     expect(portSets.length).toBeLessThan(ports.length / 4);
-    for (const p of ports) expect(Object.keys(x.setsOf(p)).filter((n) => !n.startsWith("Pset_"))).toEqual([]);
   });
 });
 

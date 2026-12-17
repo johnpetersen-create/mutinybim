@@ -1,5 +1,5 @@
 import type { Changeset } from "../changeset";
-import { asElementId, type BimElement, type ElementId, type ModelSettings, type ModelState } from "../types";
+import { asElementId, type BimElement, type Connection, type ElementId, type ModelSettings, type ModelState } from "../types";
 import { ForkHistoryError } from "./fork";
 
 /**
@@ -41,6 +41,31 @@ export function stateAt(model: ModelState, revision: number, after: readonly Cha
   }
   for (const id of wanted) out[id] = model.elements[id] ?? null;
   return out;
+}
+
+/**
+ * The connections that touched any of `ids` at `revision`, from a later model
+ * and the changesets after `revision` up to it: each changeset is walked back
+ * (what it added comes off, what it removed goes back on). Reads only the
+ * changesets in the range; a connection is kept whole, both ends, as it was.
+ */
+export function connectionsAt(model: ModelState, revision: number, after: readonly Changeset[], ids: readonly ElementId[]): Connection[] {
+  if (revision > model.revision) throw new ForkHistoryError(`Version ${revision} is newer than this model (it is at version ${model.revision}).`);
+  const wanted = new Set<string>(ids);
+  const touches = (c: Connection) => wanted.has(c.a.elementId) || wanted.has(c.b.elementId);
+  const at = new Map<string, Connection>();
+  for (const c of model.connections) if (touches(c)) at.set(c.id, c);
+  if (revision < model.revision) {
+    const steps = after.filter((cs) => cs.revision > revision && cs.revision <= model.revision).sort((a, b) => b.revision - a.revision);
+    if (steps.length !== model.revision - revision || steps.some((cs, i) => cs.revision !== model.revision - i)) {
+      throw new ForkHistoryError(`The history back to version ${revision} is no longer kept, so its connections can't be read.`);
+    }
+    for (const cs of steps) {
+      for (const c of cs.addedConnections ?? []) at.delete(c.id);
+      for (const c of cs.removedConnections ?? []) if (touches(c)) at.set(c.id, c);
+    }
+  }
+  return [...at.values()].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
 }
 
 /**

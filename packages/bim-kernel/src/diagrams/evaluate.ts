@@ -16,7 +16,8 @@ import {
   type OneLineSpec,
 } from "../layout/one-line";
 import type { DiagramDefinition, DiagramHints, DiagramSection } from "./definition";
-import { DIAGRAM_GRAPH_POINT, diagramNodes, type DiagramGraph, type DiagramGraphDef, type DiagramNode, type DiagramWarning } from "./graph";
+import { DIAGRAM_GRAPH_POINT, diagramNodes, type DiagramBuildContext, type DiagramGraph, type DiagramGraphDef, type DiagramNode, type DiagramWarning } from "./graph";
+import type { UnitSystem } from "../display-units";
 import { activePackSet } from "../packs/scope";
 import { firstPartyStoredOwner } from "../packs/first-party/manifests";
 import { packNotLoadedMessage } from "../packs/set";
@@ -894,12 +895,12 @@ function laidFrom(result: DiagramGraphLayoutResult, row: DiagramLayoutRow): Laid
   return { layout: result, pieces: result.pieces ?? {}, serviceSections: row.serviceSections !== false };
 }
 
-function layoutFor(elements: Elements, def: DiagramDefinition, graph: DiagramGraph, roots: readonly DiagramNode[], viewId: string): Laid | null {
+function layoutFor(elements: Elements, def: DiagramDefinition, graph: DiagramGraph, roots: readonly DiagramNode[], viewId: string, units: UnitSystem): Laid | null {
   if (roots.length === 0) return null;
   const hints = def.hints ?? {};
   const row = layoutRowFor(def.kind);
   if (!isPackRefusal(row) && row.layoutGraph) {
-    const result = row.layoutGraph({ elements, graph, roots, hints });
+    const result = row.layoutGraph({ elements, graph, roots, hints, units });
     if (isPackRefusal(result)) {
       console.error("[bim-kernel/diagrams] the add-on that lays out this diagram kind refused; drawing it empty", { viewId, kind: def.kind, why: result.refused });
       return null;
@@ -944,29 +945,34 @@ function pipeBoxes(items: readonly OneLineItem[], pipes: Readonly<Record<string,
   return out;
 }
 
-/** The diagram as drawn now: items, clickable boxes, warnings. Null when the view is not a live diagram. */
-export function evaluateDiagram(elements: Elements, view: Pick<ViewElement, "id" | "props">): DiagramEvaluation | null {
+/**
+ * The diagram as drawn now: items, clickable boxes, warnings. Null when the view is not a live diagram.
+ * `units` is the model's unit system (`unitSystemOf(model)`): every caller passes it, so the editor,
+ * the printed sheet and a script read the same text.
+ */
+export function evaluateDiagram(elements: Elements, view: Pick<ViewElement, "id" | "props">, units: UnitSystem): DiagramEvaluation | null {
   const def = view.props?.diagram;
   if (!def) return null;
   const set = activePackSet();
   const cache = set.memo("kernel.diagram_graph#evaluations", () => new WeakMap<Elements, Map<string, DiagramEvaluation>>());
   const byView = cache.get(elements);
-  const key = `${view.id}|${JSON.stringify(def)}`;
+  const key = `${units}|${view.id}|${JSON.stringify(def)}`;
   const known = byView?.get(key);
   if (known) return known;
-  const result = evaluateUncached(elements, view.id, def);
+  const result = evaluateUncached(elements, view.id, def, units);
   if (byView) byView.set(key, result);
   else cache.set(elements, new Map([[key, result]]));
   return result;
 }
 
-function evaluateUncached(elements: Elements, viewId: string, def: DiagramDefinition): DiagramEvaluation {
+function evaluateUncached(elements: Elements, viewId: string, def: DiagramDefinition, units: UnitSystem): DiagramEvaluation {
+  const context: DiagramBuildContext = { units };
   const hints = def.hints ?? {};
   const graphDef = graphDefFor(def.kind);
   if (!graphDef) console.error("[bim-kernel/diagrams] no pack in this model's set draws this diagram kind; drawing it empty", { viewId, kind: def.kind, why: missingGraphMessage(def.kind) });
-  const graph = graphDef ? graphDef.build(elements, hints) : EMPTY_GRAPH;
-  const roots = graphDef?.roots ? graphDef.roots(elements, graph, hints) : graph.roots;
-  const laid = layoutFor(elements, def, graph, roots, viewId);
+  const graph = graphDef ? graphDef.build(elements, hints, context) : EMPTY_GRAPH;
+  const roots = graphDef?.roots ? graphDef.roots(elements, graph, hints, context) : graph.roots;
+  const laid = layoutFor(elements, def, graph, roots, viewId, units);
   if (!laid) {
     return { kind: def.kind, items: [], boxes: [], texts: [], warnings: graph.warnings, extent: { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } }, equipment: [], reads: graph.reads };
   }
@@ -1016,8 +1022,8 @@ function evaluateUncached(elements: Elements, viewId: string, def: DiagramDefini
 }
 
 /** The drawing items a view shows that come from its live diagram ([] for any other view). */
-export function diagramItemsOf(elements: Elements, view: Pick<ViewElement, "id" | "props">): readonly DrawingItem[] {
-  return evaluateDiagram(elements, view)?.items ?? [];
+export function diagramItemsOf(elements: Elements, view: Pick<ViewElement, "id" | "props">, units: UnitSystem): readonly DrawingItem[] {
+  return evaluateDiagram(elements, view, units)?.items ?? [];
 }
 
 /** The model element at a point in a diagram view (drawing mm), smallest box first; null when none. */

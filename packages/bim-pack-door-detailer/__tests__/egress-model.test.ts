@@ -45,11 +45,12 @@ describe("door_detailer.egress_model", () => {
   });
 
   it.each([
-    ["wrong-rex-input", { detailing: { exitSwitchInput: "other_input" } }, "D-1: STR-1 model fails NoFalseForcedDoorAlarm (forced-door alarm on a normal exit) in 1 step: inside exit; set HW-1."],
-    ["outside-to-rex", { detailing: { outsidePlate: "exit_request_input" } }, "D-1: STR-1 model fails AuthorizedRelease (strike released without a card or inside exit) in 2 steps: outside plate, controller releases strike; set HW-1."],
-    ["wrong-inside-lock", { set: { egressSide: "held_when_locked" } }, "D-1: STR-1 model fails FreeEgress (no free exit from inside) in its starting state; set HW-1 (+1 more)."],
-  ] as const)("%s, wired through the add-on's fields, is named with its shortest steps", (_, build, message) => {
-    expect(ours(model(build as Build)).map((f) => f.message)).toEqual([message]);
+    // A nuisance alarm, not an egress failure: forced_door_alarm's warning (#338), never egress_model's error.
+    ["wrong-rex-input", { detailing: { exitSwitchInput: "other_input" } }, RULE_IDS.forcedDoorAlarm, "D-1: STR-1 model fails NoFalseForcedDoorAlarm (forced-door alarm on a normal exit) in 1 step: inside exit; set HW-1."],
+    ["outside-to-rex", { detailing: { outsidePlate: "exit_request_input" } }, RULE_IDS.egressModel, "D-1: STR-1 model fails AuthorizedRelease (strike released without a card or inside exit) in 2 steps: outside plate, controller releases strike; set HW-1."],
+    ["wrong-inside-lock", { set: { egressSide: "held_when_locked" } }, RULE_IDS.egressModel, "D-1: STR-1 model fails FreeEgress (no free exit from inside) in its starting state; set HW-1 (+1 more)."],
+  ] as const)("%s, wired through the add-on's fields, is named with its shortest steps", (_, build, rule, message) => {
+    expect(ours(model(build as Build)).map((f) => [f.rule, f.message])).toEqual([[rule, message]]);
   });
 
   it("flipping one wiring toggle on the saved detailing turns the door red, and flipping it back clears it", () => {

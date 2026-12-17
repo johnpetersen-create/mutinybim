@@ -1,6 +1,6 @@
 import { asElementId, type BimElement } from "../../types";
 import { add3, dir3, dot3, hostedPoints, len3, p3, portInfo, scale3, segmentAxis, sub3, unit3 } from "../geometry";
-import type { RunFitting, RunPoint, RunSegment, RunSize } from "../types";
+import type { PortRef, RunFitting, RunPoint, RunSegment, RunSize } from "../types";
 import { activePackSet } from "../../packs/scope";
 import { firstPartyBaseRevision, packSetReadsRecorded, type PackSet } from "../../packs/set";
 import { drawnWidth, pipeFittingBody } from "../pipe/geometry";
@@ -403,6 +403,29 @@ function transitionSides(elements: Elements, f: RunFitting): { near: RunFitting[
   return { near: pb, far: pa };
 }
 
+/** Reach at the anchor of a transition. Adjacent transitions can share their
+ * zero-reach faces. Walk through any preceding far faces without recursively
+ * building their bodies, even on incomplete or cyclic imported runs. */
+function transitionReach(elements: Elements, link: PortRef | undefined): number {
+  let reach = 0;
+  let seen: Set<string> | undefined;
+  while (link) {
+    const other = elements[link.elementId];
+    if (other?.kind !== "run_fitting") break;
+    if (other.fittingType !== "transition") return reach + (fittingBody(elements, other).takeoffs[link.port] ?? 0);
+    const sides = transitionSides(elements, other);
+    if (!sides || sides.far.id !== link.port) break;
+    if (seen?.has(other.id)) return 0;
+    (seen ??= new Set()).add(other.id);
+    const rf = resolveFitting(systemOf(elements, other), other);
+    if (!rf) break;
+    if (rf.family.geometry === "pipe_fitting") return reach + (fittingBody(elements, other).takeoffs[link.port] ?? 0);
+    reach += transitionShape(sides.near.size, sides.far.size, rf).lengthMm;
+    link = sides.near.link;
+  }
+  return reach;
+}
+
 function transitionBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): FittingBody {
   const sides = transitionSides(elements, f);
   if (!sides) return emptyBody(f, rf.family);
@@ -411,7 +434,11 @@ function transitionBody(elements: Elements, f: RunFitting, rf: ResolvedFitting):
   const t = unit3(far.direction);
   const w = widthAxisFor(t, linkedWidthAxisOf(elements, f, far) ?? linkedWidthAxisOf(elements, f, near) ?? RISER_DEFAULT_WIDTH_AXIS);
   const h = unit3(cross3(t, w));
-  const start = near.position;
+  // What it joins may reach past the shared node: an elbow's take-off does. The body starts at
+  // that face, so neither body is drawn inside the other, and the far side carries the reach so
+  // the piece behind the transition is cut back by both.
+  const reach = transitionReach(elements, near.link);
+  const start = reach > 0 ? add3(near.position, scale3(t, reach)) : near.position;
   const end = add3(add3(add3(start, scale3(t, shape.lengthMm)), scale3(w, shape.shiftW)), scale3(h, shape.shiftH));
   const rings = [ring(start, t, w, near.size), ring(end, t, w, far.size)];
   return {
@@ -419,7 +446,7 @@ function transitionBody(elements: Elements, f: RunFitting, rf: ResolvedFitting):
     tubes: [{ rings, faceted: true }],
     plates: [],
     faces: { [near.id]: { center: start, normal: near.direction, size: near.size }, [far.id]: { center: end, normal: far.direction, size: far.size } },
-    takeoffs: { [near.id]: 0, [far.id]: shape.lengthMm },
+    takeoffs: { [near.id]: 0, [far.id]: shape.lengthMm + reach },
     lengthMm: shape.lengthMm,
   };
 }

@@ -17,13 +17,14 @@
  * mark, since the bench model's ids are seeded).
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { useShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { DEFAULT_SETTINGS, asRevision, executeCommand, gatedRecordFeatures, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { checks, defineScript, equipment, plumbing, runScript, sliceModel, units, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import smallOffice from "../examples/small-office";
 
 installFirstPartyAddOns();
+const freshShowcase = useShowcaseFixture();
 
 const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
 
@@ -102,7 +103,7 @@ describe("an edit to a part whose script's reads leave out levels (LT-01, DL-02)
   });
 
   it("DL-02: moving GCO-1 (fco-1) 6 ft south with reads: { kinds: [\"part\", \"view\", \"drawing_item\"] } is no longer refused", async () => {
-    const model = createShowcaseDemoModel("showcase");
+    const model = freshShowcase("showcase");
     const fco = model.elements["fco-1"];
     expect(fco).toMatchObject({ kind: "part", levelId: "L1" });
     // The agent's script after its own fix (move_elements for move_equipment), without the callout edit (#329 covers that).
@@ -121,14 +122,14 @@ describe("an edit to a part whose script's reads leave out levels (LT-01, DL-02)
   });
 
   it("a slice still carries no level the script didn't touch: a part outside the reads brings nothing", () => {
-    const model = createShowcaseDemoModel("showcase");
+    const model = freshShowcase("showcase");
     const slice = sliceModel(model, { kinds: ["view"] }, [], FEATURES);
     expect(Object.values(slice.elements).some((e) => e.kind === "level")).toBe(false);
   });
 });
 
 it("previews edits to connected Showcase parts when reads omit runs (#870)", async () => {
-  const model = createShowcaseDemoModel("showcase");
+  const model = freshShowcase("showcase");
   const script = defineScript({
     kind: "layout",
     reads: { levels: true, kinds: ["part"] },
@@ -143,7 +144,7 @@ it("previews edits to connected Showcase parts when reads omit runs (#870)", asy
 });
 
 it("can raise a fan read by ID when its discharge ends at another part (#870)", async () => {
-  const model = createShowcaseDemoModel("showcase");
+  const model = freshShowcase("showcase");
   const script = defineScript({
     kind: "layout", reads: { ids: ["ef-1"] }, parameters: {},
     run(ctx) {
@@ -158,7 +159,7 @@ it("can raise a fan read by ID when its discharge ends at another part (#870)", 
 });
 
 it("keeps deleted runs out of part reads and still refuses a broken link (#870)", async () => {
-  const model = createShowcaseDemoModel("showcase");
+  const model = freshShowcase("showcase");
   const duct = model.elements["ea-l2-s1"];
   if (duct?.kind !== "run_segment") throw new Error("Missing exhaust duct.");
   const broken = { ...model, elements: { ...model.elements, [duct.id]: { ...duct, deleted: true as const } } };
@@ -174,7 +175,7 @@ it("keeps deleted runs out of part reads and still refuses a broken link (#870)"
 });
 
 it("flags partial clash counts and leaves whole-model reports alone (#870)", async () => {
-  const model = createShowcaseDemoModel("showcase");
+  const model = freshShowcase("showcase");
   const count = (reads: ScriptDefinition["manifest"]["reads"]) => run(model, defineScript({
     kind: "layout",
     reads,
@@ -196,7 +197,7 @@ it("flags partial clash counts and leaves whole-model reports alone (#870)", asy
 
 describe("an edit to a run whose script's reads leave out run_fitting", () => {
   it("brings the fitting at a segment's end, so the Showcase cold-water branch isn't refused for dcw-wc1-f1 'no longer there'", () => {
-    const model = createShowcaseDemoModel("showcase");
+    const model = freshShowcase("showcase");
     expect(model.elements["dcw-wc1-s1"]).toMatchObject({ kind: "run_segment" });
     expect(model.elements["dcw-wc1-f1"]).toMatchObject({ kind: "run_fitting" });
     const slice = sliceModel(model, { levels: true, kinds: ["part", "run_segment"] }, [], FEATURES);
@@ -207,7 +208,7 @@ describe("an edit to a run whose script's reads leave out run_fitting", () => {
   });
 
   it("the agent's insulation script with reads: { kinds: [\"part\", \"run_segment\"] } previews instead of stopping", async () => {
-    const model = createShowcaseDemoModel("showcase");
+    const model = freshShowcase("showcase");
     const script = defineScript({
       kind: "route",
       reads: { levels: true, kinds: ["part", "run_segment", "view", "organization"] },
@@ -228,7 +229,7 @@ describe("an edit to a run whose script's reads leave out run_fitting", () => {
 describe("an edit refused for a record outside the slice says what to add, not that it doesn't exist", () => {
   it("names the missing id and reads.ids", async () => {
     // A sheet edited by a script that reads sheets only: the views it places are outside the slice.
-    const model = createShowcaseDemoModel("showcase");
+    const model = freshShowcase("showcase");
     const sheet = Object.values(model.elements).find((e): e is Extract<BimElement, { kind: "sheet" }> => e.kind === "sheet" && e.viewIds.length > 0);
     expect(sheet).toBeDefined();
     const view = sheet!.viewIds[0]!;
@@ -254,7 +255,8 @@ describe("an edit refused for a record outside the slice says what to add, not t
 });
 
 describe("ctx.decisions readers on a slice that doesn't hold the decisions asked for (GV-03)", () => {
-  const model = createShowcaseDemoModel("showcase");
+  let model: ReturnType<typeof freshShowcase>;
+  beforeAll(() => { model = freshShowcase("showcase"); });
 
   it("the showcase has both versions of the gas pressure decision on sys-gas", () => {
     expect(model.elements["det-gas-pressure-v1"]).toMatchObject({ kind: "determination", determination: { status: "superseded", subject: { id: "sys-gas" } } });

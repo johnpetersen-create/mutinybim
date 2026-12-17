@@ -17,6 +17,7 @@ import {
   SyncHub,
   agentActor,
   commandDigest,
+  clientMessageSchema,
   percentiles,
   syncUrlForModel,
   type CommitOutcome,
@@ -116,6 +117,29 @@ async function startHub(options: ConstructorParameters<typeof SyncHub>[1] = {}) 
   const sequencer = await Sequencer.start(store);
   return { hub: new SyncHub(sequencer, options), store, sequencer };
 }
+
+it("saves edits by a 200-character actor with distinct keys that also fit receipt reads", async () => {
+  const { hub, store } = await startHub();
+  const actor = { ...avery, id: avery.id.padEnd(200, "a") };
+  const tab = attach(hub, actor, "long-actor");
+  try {
+    await waitFor("connected", () => tab.status() === "live");
+    for (const i of [1, 2]) {
+      expect(tab.client.submit({ type: "create_level", levelId: `service-${i}`, name: `Service ${i}`, elevationMm: i * 6000 }).ok).toBe(true);
+      await waitFor("save acknowledged", () => tab.outcomes.length === i);
+      expect(tab.outcomes[i - 1]?.status).toBe("committed");
+    }
+    const saved = await store.changesSince(0);
+    expect(new Set(saved.map(({ idempotencyKey }) => idempotencyKey)).size).toBe(2);
+    for (const change of saved) {
+      expect(change.actor.id).toBe(actor.id);
+      expect(clientMessageSchema.safeParse({ type: "read_save_receipt", idempotencyKey: change.idempotencyKey,
+        commandDigest: commandDigest(change.command) }).success).toBe(true);
+    }
+  } finally {
+    tab.client.dispose();
+  }
+});
 
 describe("stale-edit protection between two sessions of the same person", () => {
   it("refuses the second tab's edit made on a revision the first tab already changed", async () => {

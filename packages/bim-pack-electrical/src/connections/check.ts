@@ -114,6 +114,9 @@ export function electricalCheck(engine: ElectricalLoadEngine, model: Pick<ModelS
     if (refused) {
       items.push({ kind: "demand_unavailable", severity: "error", message: `${report.name}: ${refused}`, elementIds: [nodeId], panelId: nodeId });
     }
+    if (report.demand.sizingHold) {
+      items.push({ kind: "demand_unavailable", severity: "info", message: `${report.name}: ${report.demand.sizingHold.message}`, elementIds: [nodeId], panelId: nodeId });
+    }
     for (const f of report.findings) items.push({ kind: f.kind, severity: f.severity, message: f.message, elementIds: f.elementIds, panelId: nodeId });
   }
   const { open, missing } = scan(model);

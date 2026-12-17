@@ -3,11 +3,11 @@
  *
  * Verifies that:
  * 1. `sliceModel` automatically hydrates sheet review markups (`drawing_item` with
- *    `shape === "markup"`) and sheet viewports/views whenever a sheet is included in
+ *    `shape === "markup"`) whenever a sheet is included in
  *    the slice (via `reads.kinds: ["sheet"]` or `reads.ids: [sheetId]`), while leaving
  *    non-markup drawing items out.
  * 2. `markups.list` and `markups.sheetsWithMarkups` throw `ScriptReadError` with clear
- *    guidance on a partial slice that omitted `"sheet"` and `"drawing_item"` rather
+ *    guidance on a partial slice that omitted the required sheets rather
  *    than silently returning `[]`.
  */
 import {
@@ -111,7 +111,7 @@ describe("script slice markup hydration and partial-slice guards", () => {
     expect(items[0]?.note).toBe("Align troffers with ceiling grid");
   });
 
-  it("hydrates markups when a sheet is read by explicit reads.ids", async () => {
+  it.each(["sheet-e203", "E-203", "lighting rcp"])("reads markups by %s on a sheet included by ID", async (ref) => {
     const model = makeModelWithSheetMarkups();
     const slice = sliceModel(model, { ids: ["sheet-e203"] }, [], FEATURES);
     expect(slice.elements["mk-open-1"]).toBeDefined();
@@ -121,7 +121,7 @@ describe("script slice markup hydration and partial-slice guards", () => {
       reads: { ids: ["sheet-e203"] },
       parameters: {},
       run(ctx) {
-        ctx.report("items", markups.list(ctx, "sheet-e203"));
+        ctx.report("items", markups.list(ctx, ref));
       },
     });
     const output = await runScript(script, { slice, values: {}, scriptHash: "hydrate-sheet-id" });
@@ -132,14 +132,14 @@ describe("script slice markup hydration and partial-slice guards", () => {
     expect(items[0]?.id).toBe("mk-open-1");
   });
 
-  it("throws ScriptReadError from markups.sheetsWithMarkups and markups.list on a partial slice missing sheet and drawing_item", async () => {
+  it.each([{ levels: true }, { kinds: ["drawing_item"] }])("refuses incomplete sheet reads %j even when the markup is present", async (reads) => {
     const model = makeModelWithSheetMarkups();
-    const partialSlice = sliceModel(model, { levels: true }, [], FEATURES);
+    const partialSlice = sliceModel(model, reads, [], FEATURES);
     expect(partialSlice.complete).toBeUndefined();
 
     const listMarked = defineScript({
       kind: "layout",
-      reads: { levels: true },
+      reads,
       parameters: {},
       run(ctx) {
         ctx.report("sheets", markups.sheetsWithMarkups(ctx));
@@ -150,11 +150,11 @@ describe("script slice markup hydration and partial-slice guards", () => {
     ).rejects.toThrow(ScriptReadError);
     await expect(
       runScript(listMarked, { slice: partialSlice, values: {}, scriptHash: "partial-sheets-msg" }),
-    ).rejects.toThrow(/Add "sheet" or "drawing_item" to reads\.kinds/);
+    ).rejects.toThrow(/Add "sheet" to reads\.kinds/);
 
     const listOne = defineScript({
       kind: "layout",
-      reads: { levels: true },
+      reads,
       parameters: {},
       run(ctx) {
         ctx.report("items", markups.list(ctx, "E-203"));
@@ -165,7 +165,7 @@ describe("script slice markup hydration and partial-slice guards", () => {
     ).rejects.toThrow(ScriptReadError);
     await expect(
       runScript(listOne, { slice: partialSlice, values: {}, scriptHash: "partial-list-msg" }),
-    ).rejects.toThrow(/Add "sheet" or "drawing_item" to reads\.kinds/);
+    ).rejects.toThrow(/Add "sheet" to reads\.kinds/);
   });
 });
 

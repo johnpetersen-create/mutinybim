@@ -72,6 +72,7 @@ import {
   type BimElement,
   type Discipline,
   type ElementId,
+  type ModelSettings,
   type ModelState,
   type Partition,
   type Sheet,
@@ -1358,15 +1359,15 @@ export function viewportFrameSize(model: Pick<ModelState, "elements" | "connecti
 }
 
 /** The view's window in its drawing frame: its crop box, or all of its content with crop off. */
-export function viewWindowIn(model: Pick<ModelState, "elements" | "connections">, view: ViewElement): Rect {
+export function viewWindowIn(model: Pick<ModelState, "elements" | "connections"> & { readonly settings?: Partial<ModelSettings> }, view: ViewElement): Rect {
   return viewWindow(view, effectiveCrop(model, view, viewContentItems(model, view)));
 }
 
 /** What a view draws as drawing items: its own, then (a live diagram) what the diagram draws from the model now. */
-export function viewContentItems(model: Pick<ModelState, "elements" | "connections">, view: ViewElement): readonly DrawingItem[] {
+export function viewContentItems(model: Pick<ModelState, "elements" | "connections"> & { readonly settings?: Partial<ModelSettings> }, view: ViewElement): readonly DrawingItem[] {
   const own = documentIndex(model).itemsByOwner.get(view.id) ?? [];
   if (!view.props?.diagram) return own;
-  return [...diagramItemsOf(model.elements, view), ...own];
+  return [...diagramItemsOf(model.elements, view, unitSystemOf(model)), ...own];
 }
 
 /**

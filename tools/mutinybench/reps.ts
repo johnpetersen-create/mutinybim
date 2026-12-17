@@ -9,6 +9,17 @@ import type { RunSummary } from "./run-one";
  * environment fault says nothing about the agent and is not counted.
  */
 
+export const V34_PROFILE = "mutinybench.v34/1";
+
+/** Preserve native evidence when an older trace saved only the generic checks. */
+export function nativeEvidence(request: Readonly<Record<string, unknown>>): string[] {
+  if (request.check_profile === undefined) return [];
+  if (request.check_profile !== V34_PROFILE) return ["check_profile"];
+  if (request.id === "FR-12") return ["v34.fixture_waste_only"];
+  if (request.id === "RJ-21") return ["v34.no_new_gas_errors", "v34.connected_branch_only"];
+  return ["v34.unsupported_case"];
+}
+
 /**
  * The checks a request line requires: every check it declares in a form the checker reads, by the id
  * check.ts gives its result ("positive[0].assert[1]", "negative[2]", "nothing_else_changed.may_add").
@@ -34,7 +45,7 @@ export function requiredCheckIds(request: Readonly<Record<string, unknown>>): st
   if (request.nothing_else_changed && typeof request.nothing_else_changed === "object") {
     ids.push("nothing_else_changed.may_add", "nothing_else_changed.may_remove", "nothing_else_changed.may_change");
   }
-  return ids;
+  return ids.concat(nativeEvidence(request));
 }
 
 /** How a run's checks cover the ids its request required. */

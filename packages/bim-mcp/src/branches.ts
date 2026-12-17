@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { branchAcceptsEdits, branchModelId, parseBranchModelId, type BranchRef, type MergeConflict } from "@permitzip/bim-kernel";
 import type { ScriptBranchRebaseResolution, SliceBranchInfo } from "@permitzip/bim-script";
-import type { AgentSession } from "@permitzip/bim-sync";
+import type { AgentSession, BranchMergeIntoResult } from "@permitzip/bim-sync";
 import type { Extra } from "./caller";
 import type { ModelAccess, ModelArgs, ToolResult } from "./host";
 
@@ -63,6 +63,12 @@ export type AgentBranchResult =
       readonly message: string;
     }
   | {
+      /** #1339: a branch-to-branch merge: `preview` (nothing saved), `merged`, `conflict` or `up_to_date`. */
+      readonly status: "merge_into";
+      readonly result: BranchMergeIntoResult;
+      readonly message: string;
+    }
+  | {
       readonly status: "refused";
       readonly message: string;
     };
@@ -74,6 +80,8 @@ export interface CallerBranchActions {
     readonly session: AgentSession;
     readonly name: string;
     readonly fromVersion?: number;
+    /** #1339: the branch to start from (id or exact name) or "main"; absent: the session's own line. */
+    readonly from?: string;
   }): Promise<AgentBranchResult>;
   /** Switch this thread onto an existing open branch (by id or name), or "main" to return to Main. */
   checkout(input: {
@@ -85,7 +93,11 @@ export interface CallerBranchActions {
     readonly session: AgentSession;
     readonly summary?: string;
     readonly resolutions?: readonly ScriptBranchRebaseResolution[];
+    /** #1339: "parent" (default) or "main". */
+    readonly onto?: "parent" | "main";
   }): Promise<AgentBranchResult>;
+  /** #1339: merge a branch into another branch (never Main). Optional for custom hosts; the tool falls back to `mergeIntoBranchSession`. */
+  mergeInto?(input: MergeIntoSessionInput): Promise<AgentBranchResult>;
   /**
    * Close a branch (by id, composite id or exact name): it keeps its history and becomes read-only.
    * Never a delete. Optional for custom hosts; the tool falls back to `closeBranchSession`.
@@ -261,6 +273,7 @@ export function toSliceBranchInfo(ref: BranchRef): SliceBranchInfo {
     name: ref.name,
     state: ref.state,
     baseRevision: ref.baseRevision,
+    parentId: ref.parentBranchId ?? null,
   };
 }
 
@@ -312,8 +325,9 @@ export async function rebaseBranchSession(input: {
   readonly session: AgentSession;
   readonly summary?: string;
   readonly resolutions?: readonly ScriptBranchRebaseResolution[];
+  readonly onto?: "parent" | "main";
 }): Promise<AgentBranchResult> {
-  const { session, summary, resolutions } = input;
+  const { session, summary, resolutions, onto } = input;
   if (!session.branchesAvailable()) {
     return { status: "refused", message: NO_BRANCHES_MESSAGE };
   }
@@ -330,9 +344,14 @@ export async function rebaseBranchSession(input: {
       message: `Branch "${current.name}" (${current.branchId}) is ${current.state} and cannot be rebased.`,
     };
   }
+  if (onto === "main" && current.parentBranchId !== undefined) {
+    return { status: "refused", message: REBASE_ONTO_MAIN_NESTED_WORDS };
+  }
   const reply = await session.request({
     type: "branch_rebase",
     ...(resolutions && resolutions.length > 0 ? { resolutions: [...resolutions] } : {}),
+    // Sent only to a server that reads it; an older server rebases onto the parent (Main) either way.
+    ...(onto !== undefined && session.mergeIntoAvailable() ? { onto } : {}),
   });
   if (reply.type === "request_refused") {
     return { status: "refused", message: reply.reason };
@@ -364,6 +383,78 @@ export async function rebaseBranchSession(input: {
     autoMergedIds: reply.autoMergedIds,
     message: `${reply.message}${note}`,
   };
+}
+
+export const REBASE_ONTO_MAIN_NESTED_WORDS =
+  "This branch was started from another branch, so it rebases onto that branch. Merge it into its parent (branches.mergeInto), or start a branch from Main for work that goes straight to Main.";
+export const MERGE_INTO_UNAVAILABLE_WORDS =
+  "Merging one branch into another isn't available on this model server yet. Ask your administrator to update the server.";
+export const MERGE_INTO_MAIN_WORDS =
+  "Main only changes through a reviewed merge. Use branches.proposeMerge(ctx) from the branch to send its work to Main.";
+
+export interface MergeIntoSessionInput {
+  readonly session: AgentSession;
+  /** Source branch (id or exact name); absent: the session's branch. */
+  readonly source?: string;
+  readonly target: string;
+  readonly summary?: string;
+  readonly resolutions?: readonly ScriptBranchRebaseResolution[];
+  readonly closeSource?: boolean;
+  /** true: plan only, nothing saved. */
+  readonly preview: boolean;
+  /** For an apply: the heads the person approved; a moved branch is refused. */
+  readonly expect?: { readonly sourceHead: number; readonly targetHead: number };
+}
+
+/** Resolves a merge's source and target to branch ids, refusing Main as a target in words. */
+export function resolveMergeIntoTargets(
+  branches: readonly BranchRef[],
+  current: BranchRef | null,
+  source: string | undefined,
+  target: string,
+): { readonly ok: true; readonly source: BranchRef; readonly target: BranchRef } | { readonly ok: false; readonly message: string } {
+  if (target.trim().toLowerCase() === "main") return { ok: false, message: MERGE_INTO_MAIN_WORDS };
+  const to = resolveBranchTarget(branches, target);
+  if (!to.ok) return to;
+  if (!to.branch) return { ok: false, message: MERGE_INTO_MAIN_WORDS };
+  let from: BranchRef | null = null;
+  if (source === undefined) {
+    from = current ? (branches.find((b) => b.branchId === current.branchId) ?? current) : null;
+    if (!from) return { ok: false, message: "This session is on Main. Name the branch to merge with source, or switch to it first." };
+  } else {
+    const resolved = resolveBranchTarget(branches, source);
+    if (!resolved.ok) return resolved;
+    if (!resolved.branch) return { ok: false, message: "Main isn't merged into a branch. Pull Main's changes with branches.rebase(ctx) on the branch instead." };
+    from = resolved.branch;
+  }
+  if (from.branchId === to.branch.branchId) return { ok: false, message: "A branch can't be merged into itself. Pick a different target branch." };
+  if (!branchAcceptsEdits(to.branch.state)) return { ok: false, message: `Branch "${to.branch.name}" (${to.branch.branchId}) is ${to.branch.state}, so nothing can be merged into it.` };
+  if (!branchAcceptsEdits(from.state)) return { ok: false, message: `Branch "${from.name}" (${from.branchId}) is ${from.state}; only an open branch's work can be merged.` };
+  return { ok: true, source: from, target: to.branch };
+}
+
+/** Merge a branch into another branch through the model server (`branch_merge_into`, #1339). */
+export async function mergeIntoBranchSession(input: MergeIntoSessionInput): Promise<AgentBranchResult> {
+  const { session } = input;
+  if (!session.branchesAvailable()) return { status: "refused", message: NO_BRANCHES_MESSAGE };
+  if (!session.mergeIntoAvailable()) return { status: "refused", message: MERGE_INTO_UNAVAILABLE_WORDS };
+  const resolved = resolveMergeIntoTargets(await listSessionBranches(session), session.branch(), input.source, input.target);
+  if (!resolved.ok) return { status: "refused", message: resolved.message };
+  const reply = await session.request({
+    type: "branch_merge_into",
+    source: resolved.source.branchId,
+    target: resolved.target.branchId,
+    ...(input.preview ? { preview: true } : {}),
+    ...(input.summary ? { summary: input.summary } : {}),
+    ...(input.resolutions && input.resolutions.length > 0 ? { resolutions: [...input.resolutions] } : {}),
+    ...(input.closeSource ? { closeSource: true } : {}),
+    ...(input.expect ? { expect: input.expect } : {}),
+  });
+  if (reply.type === "request_refused") return { status: "refused", message: reply.reason };
+  if (reply.type !== "branch_merge_into_result") {
+    return { status: "refused", message: `Unexpected model server reply (${reply.type}) while merging "${resolved.source.name}" into "${resolved.target.name}".` };
+  }
+  return { status: "merge_into", result: reply, message: reply.message };
 }
 
 /**
@@ -405,14 +496,26 @@ export function sessionBranchActions(store?: ActiveBranchStore): BranchActions {
   return async (extra) => {
     const key = callerBranchKey(extra);
     return {
-      async start({ session, name, fromVersion }) {
+      async start({ session, name, fromVersion, from }) {
         if (!session.branchesAvailable()) {
           return { status: "refused", message: NO_BRANCHES_MESSAGE };
+        }
+        let fromId: string | undefined;
+        if (from !== undefined) {
+          const resolved = resolveBranchTarget(await listSessionBranches(session), from);
+          if (!resolved.ok) return { status: "refused", message: resolved.message };
+          fromId = resolved.branchId ?? "main";
+          const own = session.branch()?.branchId ?? "main";
+          if (fromId !== own && !session.mergeIntoAvailable()) return { status: "refused", message: MERGE_INTO_UNAVAILABLE_WORDS };
+          if (resolved.branch && !branchAcceptsEdits(resolved.branch.state)) {
+            return { status: "refused", message: `Branch "${resolved.branch.name}" (${resolved.branch.branchId}) is ${resolved.branch.state}, so a new branch can't start from it.` };
+          }
         }
         const reply = await session.request({
           type: "branch_create",
           name,
           ...(fromVersion !== undefined ? { fromRevision: fromVersion } : {}),
+          ...(fromId !== undefined && session.mergeIntoAvailable() ? { from: fromId } : {}),
         });
         if (reply.type === "request_refused") {
           return { status: "refused", message: reply.reason };
@@ -428,7 +531,7 @@ export function sessionBranchActions(store?: ActiveBranchStore): BranchActions {
           status: "started",
           branch: reply.branch,
           thread: store ? "switched" : "no_thread",
-          message: `Created branch "${reply.branch.name}" (${reply.branch.branchId}) from Rev ${reply.branch.baseRevision}${store ? " and switched this session onto it" : ""}.`,
+          message: `Created branch "${reply.branch.name}" (${reply.branch.branchId}) from ${reply.branch.parentBranchId ? `branch ${reply.branch.parentBranchId}` : "Main"} Rev ${reply.branch.baseRevision}${store ? " and switched this session onto it" : ""}.`,
         };
       },
 
@@ -461,12 +564,17 @@ export function sessionBranchActions(store?: ActiveBranchStore): BranchActions {
         };
       },
 
-      async rebaseFromMain({ session, summary, resolutions }) {
+      async rebaseFromMain({ session, summary, resolutions, onto }) {
         return rebaseBranchSession({
           session,
           ...(summary !== undefined ? { summary } : {}),
           ...(resolutions && resolutions.length > 0 ? { resolutions } : {}),
+          ...(onto !== undefined ? { onto } : {}),
         });
+      },
+
+      async mergeInto(input) {
+        return mergeIntoBranchSession(input);
       },
 
       async close({ session, target, reason }) {

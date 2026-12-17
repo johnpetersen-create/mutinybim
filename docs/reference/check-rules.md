@@ -34,6 +34,8 @@ From an add-on.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `architecture.stair_arrival` | warning | 1 | `default`, `coordination`, `issue` | none | Check the stair exit against its named upper slab |
+| `architecture.door_clearance` | warning | 1 | `default`, `coordination`, `issue` | [`code_basis`](#architecturedoor_clearance), [`landing_depth_in`](#architecturedoor_clearance), [`width_allowance_in`](#architecturedoor_clearance); limits: Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Rule parameters code_basis, landing_depth_in and width_allowance_in, the same on architecture.door_clearance and architecture.exterior_door_landing (checks.rules lists them; checks.doorClearance sets both; checks.clashes takes ruleParams by rule id). | Pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5) |
+| `architecture.exterior_door_landing` | error | 1 | `default`, `coordination`, `issue` | [`code_basis`](#architectureexterior_door_landing), [`landing_depth_in`](#architectureexterior_door_landing), [`width_allowance_in`](#architectureexterior_door_landing); limits: Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Rule parameters code_basis, landing_depth_in and width_allowance_in, the same on architecture.door_clearance and architecture.exterior_door_landing (checks.rules lists them; checks.doorClearance sets both; checks.clashes takes ruleParams by rule id). | Pipe, duct, part or floor-standing component in an exterior door's landing (IRC R311.3 / IBC 1010.1.5) |
 | `architecture.stair_riser_tread` | error | 1 | `default`, `issue` | [`riser_min_in`](#architecturestair_riser_tread), [`riser_max_in`](#architecturestair_riser_tread), [`tread_min_in`](#architecturestair_riser_tread), [`uniformity_in`](#architecturestair_riser_tread); limits: Parameters default to IBC 2021 1011.5.2, 1011.5.4; a project sets its own with checks.configureRules. | Stair riser height, tread depth and their uniformity in a flight, the floor slabs included (IBC 2021 1011.5.2, 1011.5.4) |
 | `architecture.stair_width` | error | 1 | `default`, `issue` | [`min_width_in`](#architecturestair_width), [`reduced_min_width_in`](#architecturestair_width), [`reduced_below_occupants`](#architecturestair_width), [`occupant_load`](#architecturestair_width); limits: Parameters default to IBC 2021 1011.2; a project sets its own with checks.configureRules. | Stair narrower than the minimum width (IBC 2021 1011.2) |
 | `architecture.stair_landing` | error | 1 | `default`, `issue` | [`straight_run_cap_in`](#architecturestair_landing); limits: Parameters default to IBC 2021 1011.6; a project sets its own with checks.configureRules. | Stair landing shallower than the stair width in the direction of travel (IBC 2021 1011.6) |
@@ -181,6 +183,9 @@ From an add-on.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `struct.footing_unsupported` | error | 1 | `default`, `issue` | none | Column with no footing below it |
+| `struct.member_clash` | error | 1 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
+| `struct.bearing_length` | error | 1 | `default`, `coordination`, `issue` | [`min_bearing_in`](#structbearing_length), [`span_ratio`](#structbearing_length), [`seat_gap_in`](#structbearing_length), [`end_zone_in`](#structbearing_length), [`check_steel`](#structbearing_length) | Beam end seated on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in. for beams and stemmed members), or stopping short of the column the load path counts under it |
+| `struct.beam_end_unsupported` | warning | 1 | `default`, `coordination`, `issue` | limits: What counts as a seat or a framed end is set on struct.bearing_length (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, so both rules read each beam end alike. Turn this rule off to stop reporting free ends. | Beam end bearing on nothing: no seat, no member it frames into and no column the load path finds under it (it may be a cantilever) |
 
 ## systems
 
@@ -217,7 +222,7 @@ Built in.
 | `gas-appliance-venting-check` | warning | 1 | `default`, `issue` | none | Gas-fired water heater, furnace or boiler has an unconnected flue/combustion-air connector or missing venting specification (IFGC 501.2 / 304) |
 | `water-pressure-prv-required` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).water (set with plumbing.configureCodeRules) | Domestic cold water static supply pressure exceeds 80 psi with no PRV in the path (IPC 604.8) |
 | `gas-system-sizing-lint` | error | 1 | `default`, `issue` | none | Fuel gas system has IFGC sizing, pressure-zone regulator, minimum inlet pressure or sediment-trap issues (IFGC 402.4 / 408.4 / 410) |
-| `cleanout-required-missing` | warning | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).cleanouts (set with plumbing.configureCodeRules) | Required drainage cleanout missing (base of stack, horizontal spacing, >45° cumulative turns, or building drain exit; IPC 708) |
+| `cleanout-required-missing` | warning | 2 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).cleanouts (set with plumbing.configureCodeRules) | Required drainage cleanout missing (horizontal spacing, change of direction over 45°, building drain/sewer junction; base of stack or upper end where the code edition asks; cleanout equivalents count; IPC 708) |
 | `wet-vent-sizing` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Wet vent pipe undersized for the drainage fixture units it carries (IPC 912 / Table 912.3) |
 | `circuit-vent-check` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Circuit-vented horizontal branch exceeds fixture limit, undersizes circuit vent, or lacks relief vent (IPC 914) |
 | `island-vent-check` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Island fixture vent serves prohibited fixture, lacks return/foot vent above flood rim, or misses cleanout access (IPC 916) |
@@ -252,6 +257,26 @@ Built in.
 ## Parameters
 
 The parameters each rule declares, with the value it uses when nobody has set one.
+
+### architecture.door_clearance
+
+Pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5). Pack `architecture`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `code_basis` | string | `IRC R311.3` |  | `IRC R311.3`, `IBC 1010.1.5`, `IBC 1010.1.5 Exception`, `IBC 1010.1.6` | Where the landing depth comes from: IRC R311.3 / VRC (36 in., exterior doors), 2021 IBC 1010.1.5 / VCC (44 in.), or its exception for Groups R-3 and U and within individual R-2 units (36 in.). IBC 1010.1.6 is a legacy 44 in. preset. |
+| `landing_depth_in` | number | `0` | in | 0 to 120 | Landing depth from the wall face in the direction of travel; 0 uses the code basis's depth. |
+| `width_allowance_in` | number | `3` | in | 0 to 24 | How far the landing extends past each jamb beyond the door's width. |
+
+### architecture.exterior_door_landing
+
+Pipe, duct, part or floor-standing component in an exterior door's landing (IRC R311.3 / IBC 1010.1.5). Pack `architecture`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `code_basis` | string | `IRC R311.3` |  | `IRC R311.3`, `IBC 1010.1.5`, `IBC 1010.1.5 Exception`, `IBC 1010.1.6` | Where the landing depth comes from: IRC R311.3 / VRC (36 in., exterior doors), 2021 IBC 1010.1.5 / VCC (44 in.), or its exception for Groups R-3 and U and within individual R-2 units (36 in.). IBC 1010.1.6 is a legacy 44 in. preset. |
+| `landing_depth_in` | number | `0` | in | 0 to 120 | Landing depth from the wall face in the direction of travel; 0 uses the code basis's depth. |
+| `width_allowance_in` | number | `3` | in | 0 to 24 | How far the landing extends past each jamb beyond the door's width. |
 
 ### architecture.stair_riser_tread
 
@@ -353,6 +378,27 @@ Feeder raceway missing, inconsistent with the schedule or unverified. Pack `elec
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |
 | `minimumTradeSizeIn` | number | `0` | in | 0 to … | Require a linked raceway at or above this nominal trade size. Zero turns off the project modeling requirement. Linked segments are still checked. |
+
+### struct.member_clash
+
+Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab. Pack `struct`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `end_zone_in` | number | `1` | in | 0 to 12 | An overlap that reaches within this distance of a member's end is a joint at that end (a seat or a framed end), not a clash. |
+| `check_slabs` | boolean | `true` |  |  | Report a beam that rises above the top of a slab it crosses. A beam embedded in a slab from below is never reported. |
+
+### struct.bearing_length
+
+Beam end seated on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in. for beams and stemmed members), or stopping short of the column the load path counts under it. Pack `struct`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `min_bearing_in` | number | `3` | in | 0 to 24 | Least seat length along the member. 3 in. for beams and stemmed members (double tees); set 2 in. for solid or hollow-core slab members. |
+| `span_ratio` | number | `180` | ratio | 0 to 1000 | The seat must also be at least the clear span divided by this. 0 turns the span test off. |
+| `seat_gap_in` | number | `1` | in | 0 to 6 | A support this far below the member's bottom face still counts as its seat (a bearing pad between them). |
+| `end_zone_in` | number | `1` | in | 0 to 12 | A seat must reach within this distance of the member's end to bear that end. |
+| `check_steel` | boolean | `false` |  |  | Also measure rolled steel beams (a catalogue section), which normally frame into their supports with connections rather than sit on seats. |
 
 ### equipment-requirements-drift
 

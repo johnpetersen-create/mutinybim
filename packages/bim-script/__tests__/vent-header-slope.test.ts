@@ -47,6 +47,8 @@ describe("vent headers graded back to their stack (IPC 905.2)", () => {
     expect(commands.filter((c) => c.type === "set_slope")).toEqual([
       { type: "set_slope", segmentId: "demo-graded-old-s1", inPerFt: 0.125, keep: "downstream" },
       { type: "set_slope", segmentId: "demo-graded-old-s2", inPerFt: 0.125, keep: "downstream", flow: "toward_start" },
+      { type: "set_slope", segmentId: "demo-graded-branch-1-s1", inPerFt: 0.125, keep: "downstream", flow: "toward_start" },
+      { type: "set_slope", segmentId: "demo-graded-branch-2-s1", inPerFt: 0.125, keep: "downstream", flow: "toward_start" },
     ]);
     const after = apply(m, commands);
     for (const id of ["demo-graded-new-s1", "demo-graded-old-s1", "demo-graded-old-s2"]) expect(slopeInPerFt(seg(after, id))).toBeCloseTo(0.125, 3);
@@ -58,6 +60,24 @@ describe("vent headers graded back to their stack (IPC 905.2)", () => {
     expect(Math.max(old2.start.z, old2.end.z)).toBeGreaterThan(Math.max(old1.start.z, old1.end.z) - 0.01);
     const near = plan(old1.start) < plan(old1.end) ? old1.start : old1.end;
     expect(near.z).toBeCloseTo(11 * 304.8, 1);
+    // #1358: the double vent tee on the second piece rode up the graded centreline; both branch vents rose with it.
+    const tee = Object.values(after.elements).find((el) => el.kind === "run_fitting" && el.host?.segmentId === "demo-graded-old-s2");
+    if (tee?.kind !== "run_fitting" || !tee.host) throw new Error("no tee on the regraded header");
+    expect(tee.family).toBe("dwv.double_vent_tee");
+    const t = tee.host.s / Math.hypot(old2.end.x - old2.start.x, old2.end.y - old2.start.y, old2.end.z - old2.start.z);
+    expect(tee.position.z).toBeCloseTo(old2.start.z + (old2.end.z - old2.start.z) * t, 2);
+    expect(tee.position.z).toBeGreaterThan(11 * 304.8 + 1);
+    expect(tee.ports.map((p) => p.link?.elementId).sort()).toEqual(["demo-graded-branch-1-s1", "demo-graded-branch-2-s1"]);
+    for (const port of tee.ports) {
+      const branch = seg(after, port.link!.elementId);
+      const end = branch[port.link!.port as "start" | "end"];
+      expect(Math.hypot(end.x - port.position.x, end.y - port.position.y, end.z - port.position.z)).toBeLessThan(0.01);
+      expect(branch.end.z).toBeGreaterThan(branch.start.z);
+      expect(slopeInPerFt(branch)).toBeCloseTo(0.125, 3);
+      // Its drop stretched: the foot stayed at 5 ft.
+      const drop = seg(after, port.link!.elementId.replace(/-s1$/, "-s2"));
+      expect(Math.min(drop.start.z, drop.end.z)).toBeCloseTo(5 * 304.8, 1);
+    }
   });
 
   it("leaves a piece already at the slope alone, and refuses pieces out of drain order", async () => {

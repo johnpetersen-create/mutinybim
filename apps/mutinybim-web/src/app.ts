@@ -27,6 +27,7 @@ import {
   extractThermalEnvelopeAndAssumptions,
   validateEpJsonDocument,
 } from "@permitzip/bim-pack-thermal";
+import { previewPart } from "@permitzip/bim-script-runner";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { principalForAgentKey, readClientMessage, type HubConnection } from "@permitzip/bim-sync";
 import { createEditorDemo, type EditorDemo } from "../../../packages/bim-editor/demo/server";
@@ -1936,6 +1937,16 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         }
       }
       return html(res, 200, quotePage(config, config.quote, user, list, chosen, summary));
+    }
+
+    if (pathname === "/api/part-preview") {
+      res.setHeader("cache-control", "no-store");
+      if (!user || req.headers.origin !== config.origin || req.headers["x-part-user"] !== user.id) {
+        return json(res, 403, { error: "Sign in again to preview a part." });
+      }
+      if (!hostedScripts.sealed) return json(res, 503, { error: "This server has no sealed runner. Import a part definition or runner JSON." });
+      const answer = await previewPart(req, user.id, hostedScripts);
+      return json(res, answer.status, answer.body);
     }
 
     // What is waiting for this person's answer (the editor's notice and the header count read it every few seconds).

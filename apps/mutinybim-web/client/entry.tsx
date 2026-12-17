@@ -1,6 +1,6 @@
 /**
  * The editor page of the hosted app: the full Building Model editor against
- * this app's model server, under a slim bar with the way back to the model
+ * this app's model server, with a model menu with the way back to the model
  * list, Ask AI (the person's own key, browser to provider) and, when the
  * deployment has one, the quote link. Package imports only.
  */
@@ -8,7 +8,9 @@ import { StrictMode, useCallback, useEffect, useRef, useState, type ReactNode } 
 import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { Toaster } from 'sonner'
-import { Badge, Button, Card, CardDescription, CardTitle, MutinyThemeProvider, Spinner, Textarea, ThemeToggle, isMutinyColorScheme, useMutinyPortalContainer, type ColorSchemeAdapter, type MutinyColorScheme, type MutinyThemeOverrides } from '@permitzip/bim-ui'
+import { Badge, Button, Card, CardDescription, CardTitle, MutinyThemeProvider, Spinner, Textarea, isMutinyColorScheme, useMutinyPortalContainer, type ColorSchemeAdapter, type MutinyColorScheme } from '@permitzip/bim-ui'
+import { Ellipsis, Sparkles } from 'lucide-react'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@permitzip/bim-editor/ui/dropdown-menu'
 import { EditorHostProvider } from '@permitzip/bim-editor/host'
 import { createLocalEditorHost, createLocalShellHost } from '@permitzip/bim-editor/host/local'
 import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-boundary'
@@ -62,9 +64,6 @@ function readPageData(): PageData {
 }
 
 const data = readPageData()
-const THEME: MutinyThemeOverrides = {
-  brand: { logoUrl: '/assets/bim-ui/mutiny-logo.png', iconUrl: '/assets/bim-ui/mutiny-icon.svg' },
-}
 const params = new URLSearchParams(window.location.search)
 const viewParam = params.get('view')
 const initialView: BuildingModelView = viewParam === '3d' || viewParam === 'sheet' ? viewParam : 'plan'
@@ -72,6 +71,7 @@ const authorityUrl = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://
 const localHost = createLocalEditorHost({
   authorityUrl,
   userId: data.userId,
+  partPreview: true,
   displayName: data.displayName,
   token: 'session',
   connectHint: 'Connect your own AI assistant to this model: Connect an assistant, in the bar above.',
@@ -204,12 +204,12 @@ function HostedEditor() {
   const [signedOut, setSignedOut] = useState(false)
   const onSignedOut = useCallback(() => setSignedOut(true), [])
   return <>
-    <HostedBar signedOut={signedOut} activeCopy={activeCopy} onComparison={setComparison} />
     {signedOut
       ? <p role="alert" className="px-3 py-2 text-sm">You are signed out. Log in again and reopen this model.</p>
       : <ApprovalNotices modelId={data.modelId} modelName={data.modelName} onSignedOut={onSignedOut} />}
     <EditorHostProvider host={host}>
-      <BuildingModelSurface projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView}
+      <BuildingModelSurface projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
+        workspaceActions={<HostedBar signedOut={signedOut} activeCopy={activeCopy} onComparison={setComparison} />}
         publishedReview={!signedOut ? comparison?.review : null} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
         publishedReviewDetailsLabel={comparison?.detailsLabel}
         onBranchChange={data.reviewsEnabled && !signedOut ? setActiveCopy : undefined} />
@@ -221,36 +221,26 @@ function HostedBar({ signedOut, activeCopy, onComparison }: { readonly signedOut
   const [askOpen, setAskOpen] = useState(false)
   const close = useCallback(() => setAskOpen(false), [])
   return (
-    <div className="flex flex-none flex-wrap items-center gap-2 border-b border-(--mutiny-border) bg-(--mutiny-surface) px-3 py-1.5 text-sm text-(--mutiny-text)" data-testid="hosted-bar">
-      <Button asChild variant="ghost" size="sm">
-        <a href="/models" title="Back to my models">
-          ← My models
-        </a>
+    <div className="flex h-[37px] max-w-[46%] shrink-0 items-center gap-1 overflow-x-auto border-b border-l border-(--mutiny-border) px-2 [scrollbar-width:none]" data-testid="hosted-bar">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label="Model menu" title="Model menu"><Ellipsis /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuLabel className="break-words">{data.modelName}</DropdownMenuLabel>
+          {data.owner && <p className="px-2 pb-2 text-xs text-(--mutiny-muted)">Owned by {data.owner}</p>}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem asChild><a href="/models">My models</a></DropdownMenuItem>
+          <DropdownMenuItem asChild><a href="/connect">Connect an assistant</a></DropdownMenuItem>
+          <DropdownMenuItem asChild><a href={`/models/${encodeURIComponent(data.modelId)}/copy-access`}>Private copies</a></DropdownMenuItem>
+          {data.quoteLabel && <DropdownMenuItem asChild><a href={`/quote?model=${encodeURIComponent(data.modelId)}`}>{data.quoteLabel}</a></DropdownMenuItem>}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {data.access === 'view' && <Badge variant="secondary" title="The owner shared this model to view. Edits are refused.">View only</Badge>}
+      {data.reviewsEnabled && !signedOut ? <Reviews onComparison={onComparison} activeCopy={activeCopy} router={host.router} modelId={data.modelId} modelName={data.modelName} userId={data.userId} onOpen={close} /> : null}
+      <Button type="button" variant={askOpen ? 'outline' : 'default'} size="sm" onClick={() => setAskOpen((v) => !v)} aria-expanded={askOpen}>
+        <Sparkles aria-hidden /> Ask AI
       </Button>
-      <img src="/assets/bim-ui/mutiny-icon.svg" alt="" width={20} height={20} />
-      <strong className="max-w-[40ch] truncate">{data.modelName}</strong>
-      {data.owner ? <span className="text-(--mutiny-muted)">{data.owner}'s</span> : null}
-      {data.access === 'view' ? (
-        <Badge variant="secondary" title="The owner shared this model to view. Edits are refused.">View only</Badge>
-      ) : null}
-      <span className="ml-auto flex flex-wrap items-center gap-2">
-        <ThemeToggle />
-        {data.reviewsEnabled && !signedOut ? <Reviews onComparison={onComparison} activeCopy={activeCopy} router={host.router} modelId={data.modelId} modelName={data.modelName} userId={data.userId} onOpen={close} /> : null}
-        <Button type="button" variant={askOpen ? 'outline' : 'default'} size="sm" onClick={() => setAskOpen((v) => !v)} aria-expanded={askOpen}>
-          Ask AI
-        </Button>
-        <Button asChild variant="ghost" size="sm">
-          <a href="/connect">Connect an assistant</a>
-        </Button>
-        <Button asChild variant="ghost" size="sm">
-          <a href={`/models/${encodeURIComponent(data.modelId)}/copy-access`}>Private copies</a>
-        </Button>
-        {data.quoteLabel ? (
-          <Button asChild variant="outline" size="sm">
-            <a href={`/quote?model=${encodeURIComponent(data.modelId)}`}>{data.quoteLabel}</a>
-          </Button>
-        ) : null}
-      </span>
       {askOpen ? createPortal(<AskAiPanel onClose={close} />, document.body) : null}
     </div>
   )
@@ -267,7 +257,7 @@ if (!mount) throw new Error('[mutinybim-web] the page has no #app element')
 
 createRoot(mount).render(
   <StrictMode>
-    <MutinyThemeProvider presentation="standalone" theme={THEME} hostVars={mutinyToShadcnVars} colorSchemeAdapter={schemeAdapter} initialColorScheme={data.colorScheme} applyToDocument className="flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-(--mutiny-surface)" data-testid="mutiny-root">
+    <MutinyThemeProvider presentation="standalone" initialStudioPreset="mutiny" hostVars={mutinyToShadcnVars} colorSchemeAdapter={schemeAdapter} initialColorScheme={data.colorScheme} applyToDocument className="flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-(--mutiny-surface)" data-testid="mutiny-root">
       <TooltipProvider>
         <Overlays>
           <HostedEditor />

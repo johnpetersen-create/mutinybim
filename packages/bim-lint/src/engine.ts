@@ -228,6 +228,18 @@ export class LintEngine {
     return [...out];
   }
 
+  /** Both roles can belong to one kind. Resolve once per edit from the active rules. */
+  pairObstacleScope(): { kinds: ReadonlySet<string>; paddingMm: number } {
+    const kinds = new Set<string>();
+    let paddingMm = 0;
+    for (const rule of this.rules) {
+      if (!rule.pairsOnly || !rule.pairObstacles) continue;
+      for (const kind of rule.pairObstacles.kinds) kinds.add(kind);
+      paddingMm = Math.max(paddingMm, rule.pairObstacles.paddingMm ?? 0);
+    }
+    return { kinds, paddingMm };
+  }
+
   /** True when any registered `pairsOnly` rule targets `kind` directly. */
   isPairSpeakerKind(kind: string): boolean {
     for (const r of this.rules) {
@@ -299,7 +311,10 @@ export class LintEngine {
       let entry = byKind.get(kind);
       if (!entry) {
         const all = elementRules.filter((r) => !r.kinds || r.kinds.some((k) => k === kind));
-        entry = { all, outside: all.filter((r) => !r.pairsOnly) };
+        // A non-contact association can change outside the geometric pair
+        // search. Only the rule declaring that dependency gets a wider read.
+        const outside = all.filter((r) => !r.pairsOnly || r.pairObstacles?.fullScopeOn?.some((k) => scope.changedKinds?.has(k)));
+        entry = { all, outside };
         byKind.set(kind, entry);
       }
       return entry;
@@ -588,7 +603,7 @@ export class LintEngine {
       for (const el of elementValues(model.elements)) {
         if (el.kind !== "view" || el.deleted || !el.props?.diagram) continue;
         try {
-          const ev = evaluateDiagram(model.elements, el);
+          const ev = evaluateDiagram(model.elements, el, unitSystemOf(model));
           if (ev?.reads.some((r) => changed.has(r))) targets.add(el.id);
         } catch (err) {
           console.error("[bim-lint] a diagram could not be evaluated for scope", { viewId: el.id, err });

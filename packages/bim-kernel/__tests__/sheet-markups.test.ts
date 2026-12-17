@@ -24,6 +24,8 @@ import {
   type ModelState,
   type Revision,
 } from "../src/index";
+import { sharePartitionIndex } from "../src/partition";
+import { draftElements, freezeElements } from "../src/store";
 import { textWidth } from "../src/annotation/text-layout";
 
 function run(model: ModelState, cmd: Command): ModelState {
@@ -44,6 +46,26 @@ function modelWithSheet(): ModelState {
 }
 
 describe("sheet review markups", () => {
+  it("indexes a redone stroke once after undo removes its record", () => {
+    const drawn = run(modelWithSheet(), {
+      type: "add_sheet_markup", itemId: "stroke", sheetId: "sheet-m101",
+      points: [{ x: 10, y: 10 }, { x: 90, y: 20 }],
+      markup: { tool: "marker", color: "#dc2626", widthMm: 1.8, status: "open" },
+    });
+    const ids = (m: ModelState) => (documentIndex(m).markupsBySheet.get("sheet-m101") ?? []).map(item => item.id);
+    expect(ids(drawn)).toEqual(["stroke"]);
+    const undo = draftElements(drawn.elements);
+    delete undo.stroke;
+    const removed = { ...drawn, elements: freezeElements(undo) };
+    sharePartitionIndex(drawn.elements, removed.elements, ["stroke"]);
+    expect(ids(removed)).toEqual([]);
+    const redo = draftElements(removed.elements);
+    redo.stroke = drawn.elements.stroke!;
+    const restored = { ...removed, elements: freezeElements(redo) };
+    sharePartitionIndex(removed.elements, restored.elements, ["stroke"]);
+    expect(ids(restored)).toEqual(["stroke"]);
+  });
+
   it("wraps wide PNG glyphs inside the mask and keeps edge labels off their own ink", () => {
     const paper = { x: 210, y: 297 };
     let m = modelWithSheet();

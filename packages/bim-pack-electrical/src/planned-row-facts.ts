@@ -4,7 +4,7 @@ import { hasAssignedLoad, linkLoad } from "./circuiting/link-load";
 import type { LinkLoad } from "./connections/engine";
 import { electricalLoadOf, isDemolished } from "./connections/loads";
 import { electricalConnections, isCircuitableLoad } from "./connections/panel";
-import { distributionOf, electricalName } from "./connections/systems";
+import { distributionOf, electricalName, feedsDistribution } from "./connections/systems";
 
 /**
  * What the electrical add-on says about a planned row in the Not placed yet
@@ -46,6 +46,18 @@ interface LinkLoadCompleteness {
   missingMembers: boolean;
   unquantified: number;
   unresolvedMotorHp: number;
+  /** What lacks load data, in words: "RTU-1 (no VA, watts or MCA)", "panel LP-2 (no circuits and no assigned load)". */
+  missing: string[];
+}
+
+/** At most this many missing items are named; the rest are counted. */
+const MISSING_NAMED = 5;
+
+/** "unknown: RTU-1 has no VA, watts or MCA" — what is missing, so the reader knows what to record. */
+function unknownText(state: LinkLoadCompleteness): string {
+  const named = state.missing.slice(0, MISSING_NAMED);
+  const more = state.missing.length - named.length;
+  return named.length === 0 ? "unknown (missing load data)" : `unknown (missing load data: ${named.join("; ")}${more > 0 ? `; and ${more} more` : ""})`;
 }
 
 /**
@@ -55,11 +67,16 @@ interface LinkLoadCompleteness {
  * (which needs an NEC edition's full-load current table).
  */
 function inspectLinkLoad(elements: ModelState["elements"], link: ServiceLink, visited = new Set<string>(), scale = 1): LinkLoadCompleteness {
-  const out: LinkLoadCompleteness = { missingMembers: false, unquantified: 0, unresolvedMotorHp: 0 };
+  const out: LinkLoadCompleteness = { missingMembers: false, unquantified: 0, unresolvedMotorHp: 0, missing: [] };
   if (visited.has(link.id)) return out;
   visited.add(link.id);
   // A spare branch carries zero. A feeder without a destination lacks evidence.
-  if (link.role === "feeder" && link.members.length === 0) out.unquantified++;
+  if (link.role === "feeder" && link.members.length === 0) {
+    out.unquantified++;
+    out.missing.push(`${serviceLinkName(elements, link)} feeds nothing`);
+  }
+  // A bus link (a cross-bus to a switchboard section) carries the section's loads, like a feeder.
+  const feeds = feedsDistribution(elements, link);
   const source = elements[link.source.elementId];
   if (source?.kind !== "part") {
     out.missingMembers = true;
@@ -78,7 +95,7 @@ function inspectLinkLoad(elements: ModelState["elements"], link: ServiceLink, vi
       continue;
     }
     const mult = scale * typicalMultiplier(elements, member, source).count;
-    if (link.role === "feeder") {
+    if (feeds) {
       let hasDownstream = false;
       for (const subId of member.feeds ?? []) {
         const sub = elements[subId];
@@ -92,14 +109,21 @@ function inspectLinkLoad(elements: ModelState["elements"], link: ServiceLink, vi
           if (nested.missingMembers) out.missingMembers = true;
           out.unquantified += nested.unquantified;
           out.unresolvedMotorHp += nested.unresolvedMotorHp;
+          out.missing.push(...nested.missing);
         }
       }
-      if (!hasDownstream && !isDemolished(elements, member) && !hasAssignedLoad(elements, member.id)) out.unquantified++;
+      if (!hasDownstream && !isDemolished(elements, member) && !hasAssignedLoad(elements, member.id)) {
+        out.unquantified++;
+        out.missing.push(`${electricalName(elements, member)} has no circuits and no assigned load`);
+      }
     } else {
       const load = electricalLoadOf(elements, link, m, "");
       if (load.demolished || load.from !== "none") continue;
       if (load.unresolvedMotorHp) out.unresolvedMotorHp += load.unresolvedMotorHp * mult;
-      else out.unquantified++;
+      else {
+        out.unquantified++;
+        out.missing.push(`${electricalName(elements, member)} on ${serviceLinkName(elements, link)} has no VA, watts, MCA or connection type load`);
+      }
     }
   }
   return out;
@@ -110,7 +134,7 @@ export function connectedLoadFacts(model: ModelState, link: ServiceLink, known?:
   const state = inspectLinkLoad(model.elements, link);
   const unknown = { connected_load_complete: false };
   if (state.missingMembers) return { ...unknown, connected_load: "not shown (partial area slice; read without level/zone filter for full load)" };
-  if (state.unquantified) return { ...unknown, connected_load: "unknown (missing load data)", unquantified_loads: state.unquantified };
+  if (state.unquantified) return { ...unknown, connected_load: unknownText(state), unquantified_loads: state.unquantified };
   const load = known ?? linkLoad(model, link.id);
   if (!load) return unknown;
   const va = Math.round(load.inventory.va);
@@ -118,7 +142,11 @@ export function connectedLoadFacts(model: ModelState, link: ServiceLink, known?:
     const hp = Math.round(state.unresolvedMotorHp * 100) / 100;
     return { ...unknown, connected_load: `${va > 0 ? va + " VA + " : ""}${hp} hp motor load (pass nec_edition to electrical.loads for motor table VA)` };
   }
-  if (load.incomplete) return { ...unknown, connected_load: "unknown (missing load data)" };
+  if (load.incomplete) {
+    const fed = load.feeds ? model.elements[load.feeds] : undefined;
+    const where = fed?.kind === "part" ? `the circuits and feeders below ${electricalName(model.elements, fed)}` : `the devices on ${load.name}`;
+    return { ...unknown, connected_load: `unknown (missing load data: check ${where} with electrical.load_inventory)` };
+  }
   return { connected_load_complete: true, connected_load_va: va };
 }
 

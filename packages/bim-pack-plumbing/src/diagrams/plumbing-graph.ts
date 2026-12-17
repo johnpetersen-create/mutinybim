@@ -1,5 +1,5 @@
 import { systemRules, elementsOfKind, drainSystemKinds } from "@permitzip/bim-kernel";
-import type { MepSystem, BimElement, ElementId, DiagramHints, DiagramGraph, DiagramNode, DiagramPipe } from "@permitzip/bim-kernel";
+import type { DiagramBuildContext, MepSystem, BimElement, ElementId, DiagramHints, DiagramGraph, DiagramNode, DiagramPipe } from "@permitzip/bim-kernel";
 import { copyPlumbingNodeMeta, plumbingTrees } from "./plumbing-topology";
 
 /**
@@ -78,7 +78,7 @@ function collectTerminalIds(node: DiagramNode, out: Set<string>): void {
   for (const c of node.children) collectTerminalIds(c, out);
 }
 
-export function plumbingDiagramGraph(elements: Elements, hints: DiagramHints = {}): DiagramGraph {
+export function plumbingDiagramGraph(elements: Elements, hints: DiagramHints = {}, context: DiagramBuildContext = { units: "imperial" }): DiagramGraph {
   const reads = new Set<ElementId>();
   const hidden = new Set(hints.hidden ?? []);
   const pipes: DiagramPipe[] = [];
@@ -86,7 +86,7 @@ export function plumbingDiagramGraph(elements: Elements, hints: DiagramHints = {
   for (const system of plumbingSystems(elements, hints.systemKinds)) {
     reads.add(system.id);
     if (hidden.has(system.id)) continue;
-    for (const tree of plumbingTrees(elements, system, hidden)) {
+    for (const tree of plumbingTrees(elements, system, hidden, context.units)) {
       for (const id of tree.reads) reads.add(id);
       pipes.push(...tree.pipes);
       roots.push(tree.root);

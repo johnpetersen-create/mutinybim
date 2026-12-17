@@ -42,6 +42,15 @@ const FINE: Record<UnitSystem, Formatter> = {
   metric: formatter("length", PROFILE_METRIC_MM, { precision: { kind: "decimals", digits: 1 }, trimZeros: true }),
 };
 
+// A supplied dimension can distinguish two catalogue sizes closer than the
+// normal drawing precision. Keep submillimetres without exposing float noise.
+const STOCK_MM = formatter("length", PROFILE_METRIC_MM, { precision: { kind: "decimals", digits: 6 }, trimZeros: true });
+
+/** A manufacturer dimension in millimetres, retaining fractional size labels. */
+export function metricStockSizeText(mm: number): string {
+  return STOCK_MM(mm * SI_PER_MM);
+}
+
 const PAPER: Record<UnitSystem, Formatter> = {
   // On a sheet, inches to 1/16": 36", 24 1/2".
   imperial: formatter("length", PROFILE_US_FEET_INCHES, { unit: "in", format: "inches_fraction", precision: { kind: "fraction", denominator: 16 } }),

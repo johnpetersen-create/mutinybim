@@ -3,6 +3,7 @@ import {
   PartGeometryUnavailableError,
   PartModelError,
   executeCommand,
+  type BranchBase,
   partConnectorServiceProblems,
   partTypeImportReport,
   partTypeIssues,
@@ -17,7 +18,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { nativeFirstOutputWarnings, type NativeFirstWarning } from "./native-first-check";
-import { parseScriptOutput, type ScriptBranchAction, type ScriptOutput } from "./output";
+import { landingOf, parseScriptOutput, type ScriptBranchAction, type ScriptOutput } from "./output";
 import { kernelRefusalFields, type ScriptRefusal } from "./refusal";
 import { sliceHoldsAll, type ModelSlice } from "./slice";
 
@@ -50,7 +51,9 @@ export interface CheckOptions {
   /**
    * The slice the script ran on. For a creation refusal, it can say that the script did not read the requested ID.
    */
-  readonly slice?: Pick<ModelSlice, "complete" | "reads" | "elements">;
+  readonly slice?: Pick<ModelSlice, "complete" | "reads" | "elements" | "undo">;
+  /** Main at the branch's start for a discard's ids, read by the host after the run (#1335). */
+  readonly branchBase?: BranchBase;
 }
 
 /**
@@ -135,7 +138,9 @@ function checkIn(model: ModelState, raw: unknown, options: CheckOptions): Output
   let head = model;
   const scriptCheckCtx = { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } };
   for (const [index, batch] of output.batches.entries()) {
-    const preview = previewEdit(head, batch, { label: batch.label, context: scriptCheckCtx });
+    // A one-step undo batch is decided as the bare `undo` it lands as, on the history the run read (#1335).
+    const landing = landingOf(batch, scriptCheckCtx, { ...(options.slice?.undo ? { undo: options.slice.undo } : {}), ...(options.branchBase ? { branchBase: options.branchBase } : {}) });
+    const preview = previewEdit(head, landing.command, { label: batch.label, context: landing.context });
     if (preview.status === "refused") {
       const refusal = kernelRefusalFields(preview);
       batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: refusedWords(model, options, preview.message, refusal, batch.commands), ...refusal, reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
@@ -146,7 +151,7 @@ function checkIn(model: ModelState, raw: unknown, options: CheckOptions): Output
       batches.push({ label: batch.label, steps: batch.commands.length, status: "checked", reopens: preview.reopens, quantityChanges: preview.quantityChanges, lint: [], fingerprint: preview.fingerprint });
       break;
     }
-    const applied = executeCommand(head, batch, scriptCheckCtx);
+    const applied = executeCommand(head, landing.command, landing.context);
     if (!applied.ok) {
       const refusal = kernelRefusalFields(applied.error);
       batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: refusedWords(model, options, applied.error.message, refusal, batch.commands), ...refusal, reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });

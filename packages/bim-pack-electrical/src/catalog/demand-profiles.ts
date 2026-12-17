@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NEC_EDITIONS, derivedDemandProfileProblems, isDerivedDemandProfile, validateDemandProfile, type DemandProfile, type StoredDemandProfile } from "@permitzip/bim-calc";
+import { DEMAND_RULE_MAX_DEPTH, NEC_EDITIONS, derivedDemandProfileProblems, isDerivedDemandProfile, validateDemandProfile, type DemandProfile, type StoredDemandProfile } from "@permitzip/bim-calc";
 import { hasRegisteredElectricalRules } from "../fields/rule-sets";
 import { catalogEntryOf, catalogRecords, type BimElement, type CatalogEntryTypeRow, type ModelState } from "@permitzip/bim-kernel";
 
@@ -123,3 +123,17 @@ export const DEMAND_PROFILE_ROW: CatalogEntryTypeRow = {
   },
   trade: () => "electrical",
 };
+
+/** The record and every project record it derives from, nearest first. */
+export function demandProfileChain(model: Pick<ModelState, "elements">, entry: DemandProfileEntry, track?: (name: string) => void): DemandProfileEntry[] {
+  const chain = [entry];
+  for (let at = entry; isDerivedDemandProfile(at.profile) && chain.length <= DEMAND_RULE_MAX_DEPTH + 8; ) {
+    if (hasRegisteredElectricalRules(at.profile.base)) break;
+    track?.(at.profile.base);
+    const base = demandProfileEntryOf(model.elements, at.profile.base);
+    if (!base || hasRegisteredElectricalRules(base.name) || chain.includes(base)) break;
+    chain.push(base);
+    at = base;
+  }
+  return chain;
+}

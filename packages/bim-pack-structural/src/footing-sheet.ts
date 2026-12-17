@@ -1,6 +1,6 @@
 import type { BlockDependencyDef } from "@permitzip/bim-pack/runtime";
 import type { CalcSheetCitation, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
-import { elementValueSource, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { elementValueSource, recordsOfKinds, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { to } from "@permitzip/bim-units";
 import { barSizeSchema, fmt, passes, round, type BarSize } from "./aci-concrete";
 import { footingThicknessMm } from "./bodies";
@@ -173,7 +173,7 @@ export const FOOTING_BLOCK_DEPENDENCY: BlockDependencyDef = {
     const el = elements[id];
     if (el?.kind !== "component" || !(el.category === "footing" || el.classId === "struct.footing_pad")) return false;
     out.add(el.id);
-    for (const other of Object.values(elements)) if (FRAME_KINDS.has(other.kind)) out.add(other.id);
+    for (const other of recordsOfKinds(elements, [...FRAME_KINDS])) out.add(other.id);
     return true;
   },
 };

@@ -1,5 +1,5 @@
 import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
-import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
+import type { BimElement, ElementId, ParamValue, RunSize, Vec2 } from "../types";
 import type { PartExportClass } from "../parts";
 import type { VerticalJustification } from "../placement/geometric";
 import type { PipeDesign } from "../routing/pipe/design";
@@ -139,6 +139,8 @@ export interface ImportPort {
   readonly domain?: string | null;
   /** What it carries, in the file's own words (an IFC distribution system type), matched to a service row's IFC home. Absent or null: the file doesn't say. */
   readonly systemType?: string | null;
+  /** Explicit service id within that classification. Absent if unstated, null if malformed or conflicting. */
+  readonly systemKind?: string | null;
   /** The size of its opening, mm. Absent or null: the file doesn't say, or it has none. */
   readonly size?: ImportPortSize | null;
   /**
@@ -146,6 +148,8 @@ export interface ImportPort {
    * unit (the reader converts). A rule keeps the ones the connector schema takes. Absent or null: the file gives none.
    */
   readonly rated?: Readonly<Record<string, number>> | null;
+  /** Public connector inputs mapped by the reader, keyed exactly as in the connector schema. */
+  readonly values?: Readonly<Record<string, ParamValue>>;
 }
 
 /** A port's opening: a rectangle (its width and height) or a circle (its diameter), mm. */
@@ -230,6 +234,8 @@ export interface ImportProduct {
   /** Its type object (`sourceId`) and that type's name. */
   readonly typeId: string | null;
   readonly typeName: string | null;
+  /** Family carried separately from the size or variant name (IfcElementType.ElementType). */
+  readonly typeFamily?: string;
   /** The element whose opening it fills (doors, windows). */
   readonly hostId: string | null;
   /** Object evidence only. A single explicit IFC fill-to-void-to-host chain, independently of the importer's host choice. */
@@ -292,6 +298,8 @@ export interface ImportProduct {
   /** Sizing stated separately from the geometry of a run. The diameter is nominal, in model millimetres. */
   readonly runSizing?: {
     readonly nominalMm?: number;
+    /** Validated trade type and size of a round run whose body ends at the physical faces of bends. */
+    readonly tradeSize?: Extract<RunSize, { tradeSizeMm: number }>;
     readonly material?: string;
     readonly materialId?: string;
     readonly spec?: string;
@@ -493,6 +501,8 @@ export interface IfcImportPlan {
   readonly records: readonly BimElement[];
   /** Source ids that converted, by the element id they became. */
   readonly converted: ReadonlyMap<string, ElementId>;
+  /** Source ids that stayed linked, by the first reason the planner gave. Only when collectLinkedReasons is requested. */
+  readonly linked?: ReadonlyMap<string, string>;
   readonly report: IfcImportReport;
   /** Candidate receipt for the lander. A converted candidate is not yet a landed object. */
   readonly objectEvidence?: ImportObjectEvidence;

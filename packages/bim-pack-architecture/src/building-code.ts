@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementLevel, slabIsSloped, type BimElement, type Slab, type Vec2 } from "@permitzip/bim-kernel";
+import { elementLevel, elementsOfKind, slabIsSloped, type BimElement, type Slab, type Vec2 } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleParamDef, type RuleParamValue } from "@permitzip/bim-lint";
 import { checkStairArrival } from "./stair-arrival";
 import { insideSlab, resolvedStair, slabEdges, slabTop, spansAt, type CodeScene, type CodeSolid } from "./building-code-geometry";
@@ -701,8 +701,8 @@ const TIER_JOIN_MM = 1000;
  */
 export function vehicleDeckGroups(scene: CodeScene, levelId: string, vehicleWords: readonly string[]): readonly (readonly string[])[] {
   const elements = scene.model.elements;
-  const decks = Object.values(elements)
-    .filter((e): e is Slab => e?.kind === "slab" && e.placement?.kind === "area" && e.placement.levelId === levelId && !slabIsSloped(e) && isVehicleSlab(scene, e, vehicleWords))
+  const decks = elementsOfKind(elements, "slab")
+    .filter((e): e is Slab => e.placement?.kind === "area" && e.placement.levelId === levelId && !slabIsSloped(e) && isVehicleSlab(scene, e, vehicleWords))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const boxes = decks.map((d) => {
     const xs = d.outline.map((q) => q.x), ys = d.outline.map((q) => q.y);
@@ -729,7 +729,7 @@ export function vehicleDeckGroups(scene: CodeScene, levelId: string, vehicleWord
 export function tierOpenness(scene: CodeScene, levelId: string, vehicleWords: readonly string[], bandMm: number, slabIds?: readonly string[]): TierOpenness | null {
   const elements = scene.model.elements;
   const only = slabIds ? new Set(slabIds) : null;
-  const decks = Object.values(elements).filter((e): e is Slab => e?.kind === "slab" && e.placement?.kind === "area" && e.placement.levelId === levelId && (!only || only.has(e.id)) && !slabIsSloped(e) && isVehicleSlab(scene, e, vehicleWords));
+  const decks = elementsOfKind(elements, "slab").filter((e): e is Slab => e.placement?.kind === "area" && e.placement.levelId === levelId && (!only || only.has(e.id)) && !slabIsSloped(e) && isVehicleSlab(scene, e, vehicleWords));
   const level = elements[levelId];
   if (decks.length === 0 || level?.kind !== "level") return null;
   const above = scene.levels.find((l) => l.elevationMm > level.elevationMm + 1000 && (elements[l.id] as { buildingStory?: boolean } | undefined)?.buildingStory !== false);

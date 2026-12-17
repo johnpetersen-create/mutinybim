@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { flatSlabTopOffsetMm, openingSillMm, slabIsSloped, type BimElement, type ModelState, type Slab, type Vec2 } from "@permitzip/bim-kernel";
+import { elementsOfKind, flatSlabTopOffsetMm, openingSillMm, recordsOfKinds, slabIsSloped, type BimElement, type ModelState, type Slab, type Vec2 } from "@permitzip/bim-kernel";
 import { elementShape, loftConvex, pointInPolygon, prismConvex, verticalSpan, type Aabb, type BodyRecord, type Convex, type P3 } from "@permitzip/bim-lint";
 import { asStair, stairGeometry, stairLayout, STAIR_KIND, type StairLayout, type StairRecord } from "./kinds";
 import { asRailing, railingSpec, RAILING_KIND } from "./railing";
@@ -66,7 +66,7 @@ const AIRY_RAILINGS = new Set(["cable", "picket", "horizontal_bar"]);
 const CELL_MM = 3000;
 
 /** Kernel kinds the lint index builds a body for, which the code checks read. */
-const SHAPED_KINDS = new Set(["wall", "column", "beam", "slab", "part", "run_segment", "run_fitting", "opening"]);
+const SHAPED_KINDS = ["wall", "column", "beam", "slab", "part", "run_segment", "run_fitting", "opening"] as const;
 
 /** A simple plan bucket grid for solids the lint index doesn't hold. */
 class PlanGrid {
@@ -126,8 +126,8 @@ function boxOf(points: readonly P3[]): Aabb {
 
 export function levelsOf(elements: Elements): CodeLevel[] {
   const out: CodeLevel[] = [];
-  for (const el of Object.values(elements)) {
-    if (el?.kind === "level" && Number.isFinite(el.elevationMm)) out.push({ id: el.id, name: el.name, elevationMm: el.elevationMm });
+  for (const el of elementsOfKind(elements, "level")) {
+    if (Number.isFinite(el.elevationMm)) out.push({ id: el.id, name: el.name, elevationMm: el.elevationMm });
   }
   return out.sort((a, b) => a.elevationMm - b.elevationMm || (a.id < b.id ? -1 : 1));
 }
@@ -193,8 +193,8 @@ function railingSolid(elements: Elements, el: BimElement): CodeSolid | null {
  */
 function wallHoles(elements: Elements): Map<string, WallHole[]> {
   const out = new Map<string, WallHole[]>();
-  for (const el of Object.values(elements)) {
-    if (el?.kind !== "opening" || el.openingType === "door" || el.openingType === "window") continue;
+  for (const el of elementsOfKind(elements, "opening")) {
+    if (el.openingType === "door" || el.openingType === "window") continue;
     const host = elements[el.hostId];
     if (host?.kind !== "wall" || !(el.width > 0) || !(el.height > 0)) continue;
     // Heights above the wall's own base; `withHoles` lifts them onto the wall.
@@ -219,8 +219,7 @@ function withHoles(solid: CodeSolid, el: BimElement | undefined, holes: Map<stri
 /** Stairs and railings: the add-on solids the lint index holds no body for. */
 function addOnSolids(elements: Elements): PlanGrid {
   const grid = new PlanGrid();
-  for (const el of Object.values(elements)) {
-    if (!el) continue;
+  for (const el of recordsOfKinds(elements, [STAIR_KIND, RAILING_KIND])) {
     const kind = String(el.kind);
     const solid = kind === STAIR_KIND ? stairSolid(elements, el) : kind === RAILING_KIND ? railingSolid(elements, el) : null;
     if (solid) grid.add(solid);
@@ -246,8 +245,7 @@ export function modelScene(model: ModelState): CodeScene {
   const levelZ = new Map<string, number>();
   for (const l of levelsOf(elements)) levelZ.set(l.name.trim().toLowerCase(), l.elevationMm);
   const grid = new PlanGrid();
-  for (const el of Object.values(elements)) {
-    if (!el || !SHAPED_KINDS.has(el.kind)) continue;
+  for (const el of recordsOfKinds(elements, SHAPED_KINDS)) {
     let shape;
     try {
       shape = elementShape(elements, el, (name) => levelZ.get(name.trim().toLowerCase()) ?? null);
@@ -274,7 +272,8 @@ export function lintScene(model: ModelState, obstaclesNear: (box: Aabb) => reado
     const el = b.elementId ? elements[b.elementId] : undefined;
     const kind = el?.kind ?? b.linkedKind ?? "other";
     let cached: readonly Convex[] | null = null;
-    const solid = withHoles({ id, kind, box: b.box, pieces: () => (cached ??= safePieces(() => b.pieces())) }, el, (holes ??= wallHoles(elements)));
+    const base: CodeSolid = { id, kind, box: b.box, pieces: () => (cached ??= safePieces(() => b.pieces())) };
+    const solid = el?.kind === "wall" ? withHoles(base, el, (holes ??= wallHoles(elements))) : base;
     solids.set(id, solid);
     return [solid];
   }));

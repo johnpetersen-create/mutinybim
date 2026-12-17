@@ -66,7 +66,14 @@ async function runOnce(raw: string): Promise<ChildLine> {
   // A part script makes no edits, so no add-on decides it; every other kind's edits are decided under the model's add-ons.
   if (!addOns && definition.manifest.kind !== "part") throw new Error("The run request doesn't say which add-ons the model uses, so the script's edits can't be decided as the model server would. The host sending it needs the current MutinyBIM version.");
   const given = typeof values === "object" && values !== null ? (values as Record<string, string | number | boolean>) : {};
-  const resolved = kit.resolveValues(definition.manifest, given);
+  let resolved;
+  try {
+    resolved = kit.resolveValues(definition.manifest, given);
+  } catch (err) {
+    // A form needs the declared input fields even when a required value is missing.
+    if (definition.manifest.kind !== "part") throw err;
+    return { ok: false, message: scriptErrorWords(err), manifest: definition.manifest };
+  }
   // What this machine carries (ids and versions only; nothing loads): a refused add-on switch says it can be switched on outside the script only for these.
   const carriedAddOns = OPT_IN_ADDONS.map(({ id, version }) => ({ id, version }));
   const output = await kit.runScript(definition, { slice: parsedSlice.data as kit.ModelSlice, values: resolved, scriptHash, ...(packs ? { packs } : {}), carriedAddOns });
@@ -129,4 +136,4 @@ function main(): void {
 }
 
 // Run as the bundled CommonJS entry only; an ES module import has no `require`.
-if (typeof require !== "undefined" && require.main === module) main();
+if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module) main();

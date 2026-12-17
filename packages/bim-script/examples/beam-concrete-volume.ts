@@ -37,7 +37,7 @@ const SCHEDULE = "Beam Concrete Takeoff";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["beam", "view", "element_type"] },
+  reads: { levels: true, kinds: ["beam", "view", "element_type", "opening", "room"] },
   run(ctx) {
     const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
     const l2 = named("Level 2") ?? building.level(ctx, { name: "Level 2", elevation: ft(11) });

@@ -12,7 +12,7 @@ const model = process.argv[2];
 const env = { ...process.env };
 if (model) env.BIM_DEV_MODEL = model;
 
-const child = spawn(process.execPath, ["--import", "tsx", "packages/bim-devserver/src/server.ts"], {
+const child = spawn(process.execPath, ["packages/bim-devserver/scripts/start.mjs"], {
   cwd: root,
   env,
   stdio: "inherit",

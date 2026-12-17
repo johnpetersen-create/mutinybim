@@ -6,17 +6,22 @@ Hosted model branches: inspect the active branch and branch list, create an isol
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision }`), or `null` when running on Main.
-- [`branches.list`](#brancheslist): Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`).
-- [`branches.create`](#branchescreate): Requests creating a new hosted branch (optionally from `fromRevision`) and switching this thread onto it.
+- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.
+- [`branches.list`](#brancheslist): Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent.
+- [`branches.create`](#branchescreate): Requests creating a new hosted branch and switching this thread onto it. `from` starts it from another branch (id or exact name) or `"main"`; absent, it starts from the current branch (Main when on Main).
 - [`branches.checkout`](#branchescheckout): Requests switching this thread onto an existing open branch (by branch id or exact name), or `"main"` to return to Main.
 - [`branches.proposeMerge`](#branchesproposemerge): Requests proposing a merge of the current hosted branch into Main (a person approves the merge).
 - [`branches.rebaseFromMain`](#branchesrebasefrommain): Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge.
+- [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them).
+- [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main).
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
+- [`branches.discardChanges`](#branchesdiscardchanges): Discard this branch's changes to these elements: each goes back to the parent’s version at the branch base (Main or a parent branch).
+- [`branches.ownRevisions`](#branchesownrevisions): Your own saved revisions on this branch, newest first, from the history the script declared with `reads: { undo: true }` (the branch's last 100 saves) or `reads: { undo: <revision> }` (from that revision on): each with its command, label, time, element count and whether a standing undo took it back.
+- [`branches.undo`](#branchesundo): Undo one of your own saved revisions on this branch (default: your newest one that isn't an undo and still stands): the kernel's collaborative undo, previewed like any result (restored, edited and removed elements listed, original ids kept) and applied through `bim_apply_output` as one undo step.
 
 ## branches.current
 
-Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision }`), or `null` when running on Main.
+Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.
 
 ```ts
 current(ctx: ScriptContext): SliceBranchInfo | null
@@ -42,7 +47,7 @@ export default defineScript({
 
 ## branches.list
 
-Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`).
+Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent.
 
 ```ts
 list(ctx: ScriptContext): readonly SliceBranchInfo[]
@@ -68,13 +73,15 @@ export default defineScript({
 
 ## branches.create
 
-Requests creating a new hosted branch (optionally from `fromRevision`) and switching this thread onto it. Run in its own script without model edits.
+Requests creating a new hosted branch and switching this thread onto it. `from` starts it from another branch (id or exact name) or `"main"`; absent, it starts from the current branch (Main when on Main). The new branch records its parent and `baseRevision` on it. Optionally `fromRevision`. Run in its own script without model edits.
 
 ```ts
 create(ctx: ScriptContext, spec: BranchCreateSpec): void
 ```
 
-Topics: branch, branches, create branch, start branch, fork, hosted branch
+Topics: branch, branches, create branch, start branch, fork, hosted branch, parent branch
+
+Search phrases: branch from a branch, fork a branch from another branch, child branch, start branch from branch, sub branch
 
 <details><summary>Example script</summary>
 
@@ -85,8 +92,8 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    branches.create(ctx, { name: "Design Option B" });
-    ctx.label("Create Design Option B branch");
+    branches.create(ctx, { name: "Plumbing", from: "Unified construction set" });
+    ctx.label("Start a Plumbing branch from the unified construction set");
   },
 });
 ```
@@ -180,6 +187,70 @@ export default defineScript({
 
 </details>
 
+## branches.mergeInto
+
+Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. `closeSource: true` closes the source afterwards. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.
+
+```ts
+mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void
+```
+
+Topics: into another branch, branch to branch, integrate, coordination, parent branch, resolutions, conflicts
+
+Search phrases: into another branch, merge into another branch, merge branch into branch, combine branches, integrate trade branches, trade branch into unified branch
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    branches.mergeInto(ctx, {
+      source: "Plumbing",
+      target: "Unified construction set",
+      summary: "Condensate interface",
+      // Settle a conflict (ours = target, theirs = source):
+      // resolutions: [{ elementId: "sd-1", choose: "theirs" }],
+    });
+    ctx.label("Merge Plumbing into the unified construction set");
+  },
+});
+```
+
+</details>
+
+## branches.rebase
+
+Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main). Optional `resolutions` (`ours` = the line rebased onto, `theirs` = this branch). `branches.rebaseFromMain` is the older name. Run in its own script without model edits.
+
+```ts
+rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void
+```
+
+Topics: branch, branches, rebase, parent branch, pull, update, hosted branch, resolutions, conflicts
+
+Search phrases: rebase onto parent, pull parent changes, update from parent branch, rebase branch
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    branches.rebase(ctx, { summary: "Pick up the unified set's latest changes" });
+    ctx.label("Rebase this branch onto its parent");
+  },
+});
+```
+
+</details>
+
 ## branches.close
 
 Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`. The closed branch keeps its history and becomes read-only; closing is never a delete. Refused for Main, a merged or already-closed branch, or a branch the person may not edit. A person approves every close. Run in its own script without model edits.
@@ -208,6 +279,101 @@ export default defineScript({
     }
     branches.close(ctx, { target: done.id, reason: "Carried into the unified branch" });
     ctx.label(`Close branch "${done.name}"`);
+  },
+});
+```
+
+</details>
+
+## branches.discardChanges
+
+Discard this branch's changes to these elements: each goes back to the parent’s version at the branch base (Main or a parent branch). Created on the branch → removed; deleted → back with its original id; edited → the parent’s record. Runs are re-attached to the parts they were connected to on the parent, and the model's connections come back; one that can't be put back refuses, naming why. The model server reads the branch base itself, the preview lists the restored, edited and removed ids, and it applies through `bim_apply_output` as one step. Refused on Main, for an id on neither side, and for locked elements. Robust after `branches.rebaseFromMain` (it works per element, not per revision). Make it the script's only edit.
+
+```ts
+discardChanges(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly reason?: string }): void
+```
+
+Topics: discard, discard changes, revert, reset, restore, main, base, original ids, rebase
+
+Search phrases: discard branch changes, discard my changes, discard changes to these elements, revert to main, reset to main, restore from main, throw away branch changes, undo branch changes, put back what main has, restore deleted element on a branch
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["wall-1"] },
+  parameters: {},
+  run(ctx) {
+    if (!branches.current(ctx)) {
+      ctx.report("Discard needs a branch", "Switch to a branch first: on Main there is nothing to discard back to.");
+      return;
+    }
+    branches.discardChanges(ctx, { ids: ["wall-1"], reason: "Design reversed" });
+    ctx.label("Discard the branch's change to wall-1");
+  },
+});
+```
+
+</details>
+
+## branches.ownRevisions
+
+Your own saved revisions on this branch, newest first, from the history the script declared with `reads: { undo: true }` (the branch's last 100 saves) or `reads: { undo: <revision> }` (from that revision on): each with its command, label, time, element count and whether a standing undo took it back. Empty when the host read no history.
+
+```ts
+ownRevisions(ctx: ScriptContext): readonly { readonly revision: number; readonly command: string; readonly label?: string; readonly committedAt: string; readonly elements: number; readonly undone: boolean }[]
+```
+
+Topics: history, revision, revisions, my changes, own changes, saved result, undo
+
+Search phrases: my saved revisions, my own revisions, what did I save, my last save, revisions I saved
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { undo: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("My saved revisions", branches.ownRevisions(ctx).slice(0, 10));
+  },
+});
+```
+
+</details>
+
+## branches.undo
+
+Undo one of your own saved revisions on this branch (default: your newest one that isn't an undo and still stands): the kernel's collaborative undo, previewed like any result (restored, edited and removed elements listed, original ids kept) and applied through `bim_apply_output` as one undo step. Declare `reads: { undo: true }` (or `{ undo: <revision> }`) and make it the script's only edit. Refused, with the kernel's words, when the revision isn't yours or anyone changed the same elements since; undo several revisions newest first. Same as `ctx.edit({ type: "undo", revision })`. Returns the revision undone.
+
+```ts
+undo(ctx: ScriptContext, spec?: { readonly revision?: number }): number
+```
+
+Topics: undo, revert, roll back, rollback, take back, restore, original ids, history, revision
+
+Search phrases: undo my change, undo my last save, undo a saved script result, undo revision, revert my revision, take back my change, undo an agent save, roll back my edit
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { undo: true },
+  parameters: {},
+  run(ctx) {
+    const [latest] = branches.ownRevisions(ctx).filter((r) => r.command !== "undo" && !r.undone);
+    if (!latest) {
+      ctx.report("Nothing of yours to undo", branches.ownRevisions(ctx));
+      return;
+    }
+    const revision = branches.undo(ctx, { revision: latest.revision });
+    ctx.label(`Undo Rev ${revision}`);
   },
 });
 ```

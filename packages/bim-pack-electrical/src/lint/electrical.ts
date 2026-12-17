@@ -4,7 +4,7 @@ import { fedFromTextMismatch, fedFromTextUnlinked } from "../connections/fed-fro
 import { electricalEngineForNode, electricalNodeDisplayReport, NODE_DEMAND_PROFILE_KEY } from "../fields/rules-registry";
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
-import { containsPoint, evaluateDiagram, lengthText, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
+import { containsPoint, elementsOfKind, evaluateDiagram, lengthText, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
@@ -80,7 +80,7 @@ const distributionRules: readonly RuleDef[] = [
       let expected = 0;
       const unfed: string[] = [];
       try {
-        const evaluation = evaluateDiagram(ctx.model.elements, el);
+        const evaluation = evaluateDiagram(ctx.model.elements, el, unitSystemOf(ctx.model));
         if (!evaluation) return;
         const textOf = (i: (typeof evaluation.items)[number]) => i.text ?? (i.note?.paragraphs ?? []).map((p) => p.runs.map((r) => r.text).join("")).join("\n");
         drawn = evaluation.items.filter((i) => i.shape === "text" && /^UTILITY( \(|\n|$)/.test(textOf(i).trim())).length;
@@ -275,10 +275,8 @@ const disconnectRules: readonly RuleDef[] = [
         el.values.disconnect_required === false ||
         el.values.local_disconnect === "not_required"
       ) return;
-      const link = Object.values(ctx.model.elements).find(
-        (cand) =>
-          cand.kind === "service_link" &&
-          cand.members.some((m) => m.elementId === el.id),
+      const link = elementsOfKind(ctx.model.elements, "service_link").find(
+        (cand) => cand.members.some((m) => m.elementId === el.id),
       );
       if (!link || link.kind !== "service_link") return;
       const sourceId = typeof link.source === "string" ? link.source : "elementId" in link.source ? link.source.elementId : null;
@@ -329,7 +327,7 @@ const loadEvidenceReview: RuleDef = {
       if (!link.incomplete) continue;
       if (link.feeds && engine.loads(ctx.model, link.feeds)?.links.some((child) => child.incomplete)) continue;
       const unknown = link.members.filter((m) => !m.demolished && m.from === "none");
-      const reason = link.role === "feeder" ? "verify the downstream load or assign an estimate" : "record the missing device VA or a verified zero";
+      const reason = link.feeds ? "verify the downstream load or assign an estimate" : "record the missing device VA or a verified zero";
       ctx.emit({
         rule: "electrical.load_evidence",
         severity: "warning",

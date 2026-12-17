@@ -1,4 +1,4 @@
-import type { Profile, Vec2 } from "./types";
+import type { Component, Profile, Vec2 } from "./types";
 
 export const vec = (x: number, y: number): Vec2 => ({ x, y });
 export const add = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x + b.x, y: a.y + b.y });
@@ -32,6 +32,15 @@ export function unit(a: Vec2): Vec2 {
 
 /** Left-hand perpendicular of a direction. */
 export const perp = (a: Vec2): Vec2 => ({ x: -a.y, y: a.x });
+
+/** A component's footprint in model coordinates, shared by plan readers and clearance checks. */
+export function componentPlanOutline(c: Pick<Component, "position" | "size" | "rotationDeg">): Vec2[] {
+  const angle = c.rotationDeg * Math.PI / 180;
+  const axis = vec(Math.cos(angle), Math.sin(angle));
+  const x = scale(axis, c.size.x / 2);
+  const y = scale(perp(axis), c.size.y / 2);
+  return [sub(sub(c.position, x), y), sub(add(c.position, x), y), add(add(c.position, x), y), add(sub(c.position, x), y)];
+}
 
 /**
  * The stretches of the segment a→b that lie inside a closed outline, as

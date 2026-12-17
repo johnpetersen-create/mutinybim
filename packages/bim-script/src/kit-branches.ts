@@ -1,25 +1,87 @@
 import type { ScriptContext } from "./context";
 import type { ScriptBranchRebaseResolution } from "./output";
-import type { SliceBranchInfo } from "./slice";
+import { undoneRevisions } from "@permitzip/bim-kernel";
+import type { ScriptUndoHistory, SliceBranchInfo } from "./slice";
 import { ScriptBuildError, recordBranchAction, workingSlice } from "./working";
 
 /**
  * Script-first hosted branching kit: inspect the active hosted branch, list
- * hosted branches on the model, create a new branch, switch the thread's
- * active branch, pull/rebase Main into the active branch, propose merging
- * the current branch into Main, or close a finished branch (read-only, history kept).
+ * hosted branches on the model, create a new branch (from Main or from another
+ * branch), switch the thread's active branch, pull the parent's changes into
+ * the active branch, merge one branch into another branch (never into Main),
+ * propose merging the current branch into Main, or close a finished branch
+ * (read-only, history kept).
  *
- * Branch lifecycle actions (`create`, `checkout`, `rebaseFromMain`, `proposeMerge`, `close`)
+ * Main only changes through the reviewed merge (`proposeMerge`). A
+ * branch-to-branch merge (`mergeInto`) is refused when its target is Main.
+ *
+ * Branch lifecycle actions (`create`, `checkout`, `rebase`, `rebaseFromMain`, `mergeInto`, `proposeMerge`, `close`)
  * are mutually exclusive with model edits and part-type definitions: run a branch
  * action in its own script first, then run edit scripts on that branch.
+ *
+ * `branches.undo` is an edit, not a lifecycle action: it takes back one of your
+ * own saved revisions on this branch (#1335) and must be the script's only edit.
  */
 
 export { ScriptBuildError };
 
+/** One of your own saved revisions on this branch, from the history `reads.undo` read (newest first). */
+export interface OwnRevision {
+  readonly revision: number;
+  /** The command the revision saved (`batch_edits` for a script result, `undo` for an undo). */
+  readonly command: string;
+  /** The script result's label when it had one. */
+  readonly label?: string;
+  readonly committedAt: string;
+  /** Elements the revision wrote or removed. */
+  readonly elements: number;
+  /** A standing undo has taken it back. */
+  readonly undone: boolean;
+}
+
+export interface BranchDiscardSpec {
+  /** Elements to take back to the parent’s version at the branch base (Main or a parent branch). */
+  readonly ids: readonly string[];
+  /** Why, in words (shown on the approval and in history). */
+  readonly reason?: string;
+}
+
+export interface BranchUndoSpec {
+  /** One of your own saved revisions; default: your newest one that isn't an undo and still stands. */
+  readonly revision?: number;
+}
+
 export interface BranchCreateSpec {
   readonly name: string;
+  /** The branch to start from (#1339): `"main"`, or a branch's id or exact name. Absent: the thread's current branch (Main when on Main). */
+  readonly from?: string;
+  /** A revision of the line it starts from (its head when absent). */
   readonly fromRevision?: number;
 }
+
+export interface BranchRebaseSpec {
+  /** `"parent"` (default): the branch it was started from. `"main"`: only for a branch started from Main. */
+  readonly onto?: "parent" | "main";
+  readonly summary?: string;
+  /** Conflict resolutions (`ours` = the line rebased onto, `theirs` = this branch, `custom` = `value`). */
+  readonly resolutions?: readonly BranchRebaseResolution[];
+}
+
+export interface BranchMergeIntoSpec {
+  /** The branch whose work is merged (id or exact name). Absent: the current branch. */
+  readonly source?: string;
+  /** The branch that receives it (id or exact name). Never `"main"`: use `branches.proposeMerge`. */
+  readonly target: string;
+  readonly summary?: string;
+  /** Conflict resolutions (`ours` = target, `theirs` = source, `custom` = `value`). */
+  readonly resolutions?: readonly BranchRebaseResolution[];
+  /** Close the source after the merge lands (its history is kept). */
+  readonly closeSource?: boolean;
+}
+
+/** Said when `branches.mergeInto` names Main as its target. */
+export const MERGE_INTO_MAIN_SCRIPT_ERROR =
+  "Main only changes through a reviewed merge. Use branches.proposeMerge(ctx) from the branch to send its work to Main; mergeInto merges a branch into another branch.";
 
 export interface BranchCheckoutSpec {
   /** Branch id, exact branch name, or `"main"`. */
@@ -62,6 +124,21 @@ function validateBranchText(raw: unknown, label: string, maxLen: number): string
   return trimmed;
 }
 
+function validateResolutions(raw: readonly BranchRebaseResolution[] | undefined): BranchRebaseResolution[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) throw new ScriptBuildError("resolutions must be an array of { elementId, field?, choose, value? }.");
+  if (raw.length > 500) throw new ScriptBuildError(`resolutions supports at most 500 entries (got ${raw.length}).`);
+  return raw.map((entry, idx) => {
+    if (!entry || typeof entry !== "object") throw new ScriptBuildError(`resolutions[${idx}] must be an object.`);
+    const elementId = validateBranchText(entry.elementId, `resolutions[${idx}].elementId`, 200);
+    const field = entry.field !== undefined ? validateBranchText(entry.field, `resolutions[${idx}].field`, 200) : undefined;
+    if (entry.choose !== "ours" && entry.choose !== "theirs" && entry.choose !== "custom") {
+      throw new ScriptBuildError(`resolutions[${idx}].choose must be "ours", "theirs", or "custom".`);
+    }
+    return { elementId, ...(field !== undefined ? { field } : {}), choose: entry.choose, ...(entry.value !== undefined ? { value: entry.value } : {}) };
+  });
+}
+
 export const branches = {
   /** Returns the current hosted branch metadata for this script run, or `null` when on Main. */
   current(ctx: ScriptContext): SliceBranchInfo | null {
@@ -74,9 +151,73 @@ export const branches = {
     return known ? [...known] : [];
   },
 
-  /** Requests creating a new hosted branch and switching this thread onto it. */
+  /**
+   * Your own saved revisions on this branch, newest first, from the history the
+   * script declared with `reads: { undo: true }` (or `{ undo: <revision> }`).
+   */
+  ownRevisions(ctx: ScriptContext): readonly OwnRevision[] {
+    const read = undoRead(ctx, "branches.ownRevisions");
+    const undone = undoneRevisions(read.history);
+    return read.history
+      .filter((cs) => cs.actor.id === read.actorId)
+      .sort((a, b) => b.revision - a.revision)
+      .map((cs) => {
+        const label = "label" in cs.command && typeof cs.command.label === "string" ? cs.command.label : undefined;
+        return {
+          revision: cs.revision,
+          command: cs.command.type,
+          ...(label ? { label } : {}),
+          committedAt: cs.committedAt,
+          elements: new Set([...cs.elements.map((el) => el.id), ...(cs.removedIds ?? [])]).size,
+          undone: undone.has(cs.revision),
+        };
+      });
+  },
+
+  /**
+   * Undo one of your own saved revisions on this branch (#1335): the kernel's
+   * collaborative undo, previewed like any result and applied as one undo step.
+   * Run it alone (no other edits in the script). Elements come back with their
+   * original ids. Refused when the revision isn't yours or anyone changed the
+   * same elements since. Returns the revision undone.
+   */
+  undo(ctx: ScriptContext, spec?: BranchUndoSpec): number {
+    let revision = spec?.revision;
+    if (revision !== undefined && (typeof revision !== "number" || !Number.isInteger(revision) || revision < 1)) {
+      throw new ScriptBuildError("branches.undo: revision must be a whole revision number of 1 or more.");
+    }
+    if (revision === undefined) {
+      const latest = branches.ownRevisions(ctx).find((r) => r.command !== "undo" && !r.undone);
+      if (!latest) throw new ScriptBuildError("branches.undo: none of your own saved revisions on this branch is left to undo in the history this run read.");
+      revision = latest.revision;
+    }
+    ctx.edit({ type: "undo", revision });
+    return revision;
+  },
+
+  /**
+   * Discard this branch's changes to these elements (#1335): each goes back to
+   * the parent’s version at the branch base (Main or a parent branch). Created on the branch → removed;
+   * deleted → back with its original id; edited → the parent’s record. Runs are
+   * re-attached to the parts they were connected to on the parent; a connection that
+   * can't be put back refuses, naming why. The model server reads the branch base,
+   * the host previews it like any result, and it applies through
+   * `bim_apply_output` as one step. Refused on Main, for ids on neither side,
+   * and for locked elements. Run it alone (no other edits in the script).
+   */
+  discardChanges(ctx: ScriptContext, spec: BranchDiscardSpec): void {
+    const ids = spec?.ids;
+    if (!Array.isArray(ids) || ids.length === 0) throw new ScriptBuildError("branches.discardChanges: ids must list at least one element id.");
+    if (ids.length > 500) throw new ScriptBuildError(`branches.discardChanges: at most 500 ids in one discard (got ${ids.length}); split the work.`);
+    const clean = ids.map((id, i) => validateBranchText(id, `ids[${i}]`, 200));
+    const reason = spec.reason !== undefined ? validateBranchText(spec.reason, "Discard reason", 200) : undefined;
+    ctx.edit({ type: "discard_branch_changes", ids: [...new Set(clean)], ...(reason ? { reason } : {}) });
+  },
+
+  /** Requests creating a new hosted branch (from Main, the current branch, or `from` another branch) and switching this thread onto it. */
   create(ctx: ScriptContext, spec: BranchCreateSpec): void {
     const name = validateBranchText(spec?.name, "Branch name", 80);
+    const from = spec.from !== undefined ? validateBranchText(spec.from, "from", 80) : undefined;
     if (spec.fromRevision !== undefined) {
       if (typeof spec.fromRevision !== "number" || !Number.isInteger(spec.fromRevision) || spec.fromRevision < 0) {
         throw new ScriptBuildError("fromRevision must be a non-negative integer.");
@@ -85,6 +226,7 @@ export const branches = {
     recordBranchAction(ctx, "branches.create", {
       action: "create",
       name,
+      ...(from !== undefined ? { from } : {}),
       ...(spec.fromRevision !== undefined ? { fromRevision: spec.fromRevision } : {}),
     });
   },
@@ -107,7 +249,51 @@ export const branches = {
     });
   },
 
-  /** Requests pulling/rebasing Main's latest changes into the current open hosted branch, optionally supplying explicit conflict resolutions (`ours` = Main, `theirs` = branch, `custom`). */
+  /**
+   * Requests pulling the parent's latest changes into the current open branch (#1339): its parent branch, or Main
+   * for a branch started from Main. `onto: "main"` is only for a branch started from Main. A person approves it.
+   */
+  rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void {
+    const onto = spec?.onto;
+    if (onto !== undefined && onto !== "parent" && onto !== "main") throw new ScriptBuildError('onto must be "parent" or "main".');
+    const summary = spec?.summary !== undefined ? validateBranchText(spec.summary, "Rebase summary", 400) : undefined;
+    const resolutions = validateResolutions(spec?.resolutions);
+    recordBranchAction(ctx, "branches.rebase", {
+      action: "rebase",
+      ...(onto !== undefined ? { onto } : {}),
+      ...(summary !== undefined ? { summary } : {}),
+      ...(resolutions && resolutions.length > 0 ? { resolutions } : {}),
+    });
+  },
+
+  /**
+   * Requests merging one hosted branch into another (#1339): `source` (default: the current branch) into `target`.
+   * Never into Main (refused: use `branches.proposeMerge`). The preview lists creates, edits, deletes and conflicts;
+   * a person approves every merge, which lands as one revision on the target. Resolve conflicts with `resolutions`
+   * (`ours` = target, `theirs` = source, `custom` = `value`).
+   */
+  mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void {
+    const target = validateBranchText(spec?.target, "Merge target", 80);
+    if (target.toLowerCase() === "main") throw new ScriptBuildError(MERGE_INTO_MAIN_SCRIPT_ERROR);
+    const source = spec.source !== undefined ? validateBranchText(spec.source, "Merge source", 80) : undefined;
+    if (source !== undefined && source.toLowerCase() === "main") {
+      throw new ScriptBuildError("Main isn't merged into a branch. Pull Main's changes with branches.rebase(ctx) on the branch instead.");
+    }
+    if (source !== undefined && source === target) throw new ScriptBuildError("A branch can't be merged into itself. Pick a different target branch.");
+    const summary = spec.summary !== undefined ? validateBranchText(spec.summary, "Merge summary", 400) : undefined;
+    if (spec.closeSource !== undefined && typeof spec.closeSource !== "boolean") throw new ScriptBuildError("closeSource must be true or false.");
+    const resolutions = validateResolutions(spec.resolutions);
+    recordBranchAction(ctx, "branches.mergeInto", {
+      action: "merge_into",
+      target,
+      ...(source !== undefined ? { source } : {}),
+      ...(summary !== undefined ? { summary } : {}),
+      ...(resolutions && resolutions.length > 0 ? { resolutions } : {}),
+      ...(spec.closeSource ? { closeSource: true } : {}),
+    });
+  },
+
+  /** Requests pulling/rebasing Main's latest changes into the current open hosted branch, optionally supplying explicit conflict resolutions (`ours` = Main, `theirs` = branch, `custom`). Kept as an alias of `branches.rebase(ctx)`: on a branch started from another branch it pulls from that parent. */
   rebaseFromMain(ctx: ScriptContext, spec?: BranchRebaseFromMainSpec): void {
     let summary: string | undefined;
     if (spec?.summary !== undefined) {
@@ -166,3 +352,13 @@ export const branches = {
     });
   },
 };
+
+/** The history `reads.undo` gave this run, or a build error saying what to declare. */
+function undoRead(ctx: ScriptContext, helper: string): Extract<ScriptUndoHistory, { readonly history: unknown }> {
+  const slice = workingSlice(ctx, helper);
+  if (slice?.reads.undo === undefined) throw new ScriptBuildError(`${helper}: declare reads: { undo: true } so the host reads this branch's recent history.`);
+  // An older host reads no history: nothing of yours is in it (an undo step then says so in words).
+  const read = slice.undo ?? { actorId: "", history: [] };
+  if ("refused" in read) throw new ScriptBuildError(`${helper}: ${read.refused}`);
+  return read;
+}

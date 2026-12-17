@@ -28,6 +28,7 @@ export interface LineDraft {
 }
 
 export interface ProfileDraft {
+  readonly inventoryOnly?: boolean
   readonly id: string
   readonly label: string
   readonly version: string
@@ -129,7 +130,7 @@ export function draftOf(model: Model, entry: DemandProfileEntry, onInvalid?: (me
   const first = p.overrides[0]?.by ?? ''
   const by = p.overrides.every((o) => (o.by ?? '') === first) ? first : ''
   const lines = lineDrafts(model, entry.edition, p.base, p.overrides, entry.name)
-  return { id: p.id, label: p.label, version: p.version, description: entry.description, edition: entry.edition, base: p.base, by, lines, saved: { entry, overrides: p.overrides, by, lines: new Map(lines.map((line) => [line.key, line])) } }
+  return { ...(p.inventoryOnly ? { inventoryOnly: true } : {}), id: p.id, label: p.label, version: p.version, description: entry.description, edition: entry.edition, base: p.base, by, lines, saved: { entry, overrides: p.overrides, by, lines: new Map(lines.map((line) => [line.key, line])) } }
 }
 
 function overrideOf(line: LineDraft, by: string): DemandProfileOverride | string | null {
@@ -188,7 +189,7 @@ export function entryOfDraft(model: Model, draft: ProfileDraft, replaces: string
     if (typeof o === 'string') return o
     if (o) overrides.push(o)
   }
-  const profile: DerivedDemandProfile = { id, label: draft.label.trim(), version: draft.version.trim() || '1', base: draft.base, overrides }
+  const profile: DerivedDemandProfile = { ...(draft.inventoryOnly ? { inventoryOnly: true } : {}), id, label: draft.label.trim(), version: draft.version.trim() || '1', base: draft.base, overrides }
   const except = replaces ?? id
   try {
     electricalRulesForProfile(draft.edition, profile, { project: projectProfiles(model, except).filter((e) => e.name.toUpperCase() !== id.toUpperCase()).map((e) => e.profile) })

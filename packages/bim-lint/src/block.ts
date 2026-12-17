@@ -102,21 +102,23 @@ export function lintEdit(engine: LintEngine, input: LintEditInput): LintBlock {
   const obstacleEditBoxes: Aabb[] = [];
   const beforeBoxes = engine.boxesIn(before, moved, obstacleEditBoxes);
   const afterBoxes = engine.boxesIn(after, moved, obstacleEditBoxes);
-  // When an obstacle that doesn't emit pair clashes itself (e.g. a beam, column, wall, slab, or its
-  // element_type) moves or resizes, include nearby pair-speaking elements (runs, parts) in `pairsFrom`
-  // so newly introduced and resolved clashes against that obstacle appear in `lintEdit`.
-  const nonSpeakerIds = moved.filter((id) => {
-    const k = before.elements[id]?.kind ?? after.elements[id]?.kind;
-    return k !== undefined && !engine.isPairSpeakerKind(k);
+  // A changed subject can also be an obstacle for a different pair rule.
+  // Cover both sides of a kind replacement, including deleted obstacles.
+  const obstacles = engine.pairObstacleScope();
+  const wakesNeighbors = (kind: string | undefined) => kind !== undefined && (obstacles.kinds.has(kind) || !engine.isPairSpeakerKind(kind));
+  const obstacleIds = moved.filter((id) => {
+    const was = before.elements[id]?.kind;
+    const now = after.elements[id]?.kind;
+    return wakesNeighbors(was) || (was !== now && wakesNeighbors(now));
   });
-  const pairPadMm = Math.max(config.soft_clearance_in, config.structure_clearance_in, config.tolerance_in, 1) * 25.4;
-  const nonSpeakerBoxes = nonSpeakerIds.length === moved.length
+  const pairPadMm = Math.max(Math.max(config.soft_clearance_in, config.structure_clearance_in, 1) * 25.4, config.tolerance_in * 25.4 + obstacles.paddingMm);
+  const pairObstacleBoxes = obstacleIds.length === moved.length
     ? [...beforeBoxes, ...afterBoxes]
-    : nonSpeakerIds.length > 0
-      ? [...engine.boxesIn(before, nonSpeakerIds), ...engine.boxesIn(after, nonSpeakerIds)]
+    : obstacleIds.length > 0
+      ? [...engine.boxesIn(before, obstacleIds), ...engine.boxesIn(after, obstacleIds)]
       : [];
-  const pairsFrom = nonSpeakerBoxes.length > 0
-    ? [...new Set([...moved, ...engine.nearbyPairSpeakers(nonSpeakerBoxes, pairPadMm)])]
+  const pairsFrom = pairObstacleBoxes.length > 0
+    ? [...new Set([...moved, ...engine.nearbyPairSpeakers(pairObstacleBoxes, pairPadMm)])]
     : moved;
   const docKinds = new Set(["view", "sheet", "viewport", "drawing_item"]);
   const base = engine.scopeFor(moved, beforeBoxes, afterBoxes, radius);

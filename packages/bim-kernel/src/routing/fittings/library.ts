@@ -229,9 +229,30 @@ export interface ResolvedFitting {
   readonly defaulted: boolean;
 }
 
+// A stored parameter record is shared by geometry, loss and validation reads.
+// Keep only the most recent resolution per live record. Look the family up first
+// on every read so changing packs and recording dependencies both still work.
+const authoredFits = new WeakMap<NonNullable<RunFitting["params"]>, ResolvedFitting>();
+
+function resolveAuthored(family: FittingFamily, given: RunFitting["params"]): ResolvedFitting {
+  if (!given || typeof given !== "object") return { family, params: resolveParams(family, given), defaulted: false };
+  const cached = authoredFits.get(given);
+  if (cached?.family === family && matchesResolved(family, given, cached.params)) return cached;
+  const result = Object.freeze({ family, params: Object.freeze(resolveParams(family, given)), defaulted: false });
+  authoredFits.set(given, result);
+  return result;
+}
+
+// Stored fittings already have normalized values. Callers can also supply a
+// partial or edited record, so identity alone cannot stand in for its values.
+function matchesResolved(family: FittingFamily, given: NonNullable<RunFitting["params"]>, resolved: ResolvedFitting["params"]): boolean {
+  for (const { key } of family.params) if (!Object.is(given[key], resolved[key])) return false;
+  return !family.pipe || given[PIPE_JOINT_END_TYPE_PARAM] === resolved[PIPE_JOINT_END_TYPE_PARAM];
+}
+
 export function resolveFitting(system: Pick<MepSystem, "systemKind" | "domain" | "fittingDefaults"> | null, f: Pick<RunFitting, "fittingType" | "family" | "params" | "ports" | "domain" | "angleDeg">): ResolvedFitting | null {
   const authored = f.family ? fittingFamily(f.family) : null;
-  if (authored) return { family: authored, params: resolveParams(authored, f.params), defaulted: false };
+  if (authored) return resolveAuthored(authored, f.params);
   if (!system) return null;
   const sizes = f.ports.map((p) => p.size);
   const choice = systemDefault(system, slotFor(f.fittingType, sizes, { angleDeg: f.angleDeg ?? 90, gravity: isGravity(system.systemKind), orientation: "hh" }), sizes[0]);

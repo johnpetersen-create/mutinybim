@@ -219,6 +219,7 @@ function runPerformance(model: Pick<ModelState, "elements">, el: RunSegment, des
 }
 
 function ductRecord(model: RecordModel, el: RunSegment, levels: LevelNames): Record_ {
+  const units = unitSystemOf(model);
   const system = model.elements[el.systemId];
   const design = system?.kind === "mep_system" ? system.design : undefined;
   const lengthMm = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z);
@@ -230,12 +231,12 @@ function ductRecord(model: RecordModel, el: RunSegment, levels: LevelNames): Rec
     type: SHAPE_WORD[el.size.shape] ?? el.size.shape,
     level: levels.get(el.levelId) ?? (el.partition ?? DEFAULT_PARTITION).level,
     system: system?.kind === "mep_system" ? system.name : "",
-    size: sizeLabel(el.size),
+    size: sizeLabel(el.size, units),
     insulation: el.insulation ? insulationLabel(el.insulation) : "",
     liner_surface: LINER_SURFACE_WORD[linerSurface(el.insulation) ?? "none"] ?? "",
-    inside_size: sizeLabel(runAirway(el.size, el.insulation)),
-    outside_size: sizeLabel(runOuterSize(el.size, el.insulation)),
-    length: runLengthLabel(lengthMm, unitSystemOf(model)),
+    inside_size: sizeLabel(runAirway(el.size, el.insulation), units),
+    outside_size: sizeLabel(runOuterSize(el.size, el.insulation), units),
+    length: runLengthLabel(lengthMm, units),
     cfm: el.flow > 0 ? String(Math.round(el.flow)) : "",
     velocity_fpm: perf ? String(Math.round(perf.velocityFpm)) : "",
     friction_in_per_100ft: perf ? String(r(perf.frictionInPer100Ft, 3)) : "",
@@ -257,7 +258,7 @@ function pipeRecord(model: RecordModel, el: RunSegment, levels: LevelNames): Rec
     type: spec?.name ?? "",
     level: levels.get(el.levelId) ?? (el.partition ?? DEFAULT_PARTITION).level,
     system: system?.kind === "mep_system" ? system.name : "",
-    size: sizeLabel(el.size),
+    size: sizeLabel(el.size, units),
     material: spec?.name ?? "",
     insulation: el.insulation ? insulationLabel(el.insulation) : "",
     insulation_thickness: el.insulation ? thicknessLabel(el.insulation.thicknessMm) : "",

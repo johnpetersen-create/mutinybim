@@ -25,7 +25,7 @@ import { pipeTurnAngles } from "../routing/pipe/turn-angles";
 import { PIPE_TURN_TOLERANCE_DEG, type RunIssue } from "../routing/validate";
 import { activeServiceRegistry } from "../services/registry";
 import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
-import { PART_CATEGORIES, connectorSchema, type ParamDef, type PartCategory, type PartConnector, type PartTypeDefinition } from "../parts";
+import { PART_CATEGORIES, connectorSchema, connectorValuesSchema, type ParamDef, type PartCategory, type PartConnector, type PartTypeDefinition } from "../parts";
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { elementSolid } from "../drawing/solids";
 import { OPENING_SILL_KEY, OPENING_VOID_ROW } from "../hosting/rows";
@@ -34,6 +34,7 @@ import { wallBaseAtMm } from "../placement/surface-bind";
 import { areaHolesProblem } from "../placement/area-holes";
 import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
+import { drawnWidth } from "../routing/pipe/geometry";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { matchesPartBox } from "./box-evidence";
@@ -954,6 +955,30 @@ function statedSystemClass(group: ImportGroup): { readonly classId: string; read
   return { classId, values };
 }
 
+/**
+ * A trade-sized straight's body and its IFC ports end at the bend face. The native run instead ends at
+ * the bend's centre-line intersection. Only follow a unique, coincident join to a named bend whose
+ * insertion point lies on the outward continuation of this run. Never snap to a nearby unjoined bend.
+ */
+function trimmedRunEnd(ctx: ImportRuleContext, p: ImportProduct, face: ImportPoint, other: ImportPoint): ImportPoint {
+  const ports = p.ports.filter((port) => port.position && dist3(port.position, face) <= MEET_MM);
+  if (ports.length !== 1) return face;
+  const joins = ctx.joinedTo(ports[0]!);
+  const far = joins[0];
+  if (joins.length !== 1 || !far?.port.position || dist3(far.port.position, face) > MEET_MM) return face;
+  const bend = far.product;
+  const bounds = bend.geometry.bounds;
+  if (bend.predefinedType !== "BEND" || !bend.fittingMake || !bend.placement || !bounds) return face;
+  const family = fittingFamily(bend.fittingMake.family);
+  if (!family || !p.runSizing?.tradeSize || !sizeFitsDomain(p.runSizing.tradeSize, family.domain)) return face;
+  const at = bend.placement.origin;
+  const axis = dir3(sub3(face, other));
+  const v = sub3(at, face);
+  const along = dot3(v, axis);
+  if (along <= 0 || along > dist3(bounds.min, bounds.max) + MEET_MM) return face;
+  return Math.hypot(v.x - along * axis.x, v.y - along * axis.y, v.z - along * axis.z) <= MEET_MM ? at : face;
+}
+
 /** A straight run segment of the class's run domain, in the system the file puts it in. */
 const runSegment: ImportRuleDef = {
   id: "kernel.run_segment",
@@ -963,12 +988,18 @@ const runSegment: ImportRuleDef = {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
     const pipeEntity = p.entity === "IfcPipeSegment" || p.generalEntities?.includes("IfcPipeSegment");
-    const domain = ctx.fields.domain ?? (pipeEntity ? "pipe" : undefined);
+    // A utility class can serve several run domains. Its explicit trade size disambiguates a round raceway.
+    const domain = ctx.fields.domain ?? (pipeEntity ? "pipe" : p.runSizing?.tradeSize?.shape);
     if (!isRunDomain(domain)) return fail(`${ctx.cls.label} doesn't say what kind of run it is`);
     const sweep = straightSweep(p.geometry);
     if (!sweep) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight piece with a constant section");
+    const trade = p.runSizing?.tradeSize;
+    if (trade && (sweep.section.shape !== "round" || Math.abs(drawnWidth(trade) - sweep.section.diameter) > 0.1)) {
+      return fail("the run section doesn't match the envelope for its stated trade size and type");
+    }
     const size: RunSize | string = sweep.section.shape === "round"
-      ? domain === "pipe" ? importedPipeSize(p, sweep.section.diameter) : { shape: "round", diameter: round(sweep.section.diameter) }
+      ? domain === "pipe" ? importedPipeSize(p, sweep.section.diameter)
+        : trade ?? { shape: "round", diameter: round(sweep.section.diameter) }
       : { shape: "rect", width: round(sweep.section.width), height: round(sweep.section.height) };
     if (typeof size === "string") return fail(size);
     if (!sizeFitsDomain(size, domain)) return fail("its size needs the add-on that owns these runs' sizes (nominal size and material) to come in");
@@ -977,14 +1008,16 @@ const runSegment: ImportRuleDef = {
     const z = level.elevationMm;
     // Keep the slope of a short run near its required pitch; rounding both ends to tenths can change it.
     const coordinate = size.shape === "pipe" ? unitPart : round;
+    const start = trade ? trimmedRunEnd(ctx, p, sweep.start, sweep.end) : sweep.start;
+    const end = trade ? trimmedRunEnd(ctx, p, sweep.end, sweep.start) : sweep.end;
     const record: RunSegment = {
       ...base(ctx, p, level),
       kind: "run_segment",
       domain,
       systemId: system.id,
       levelId: level.id,
-      start: { x: coordinate(sweep.start.x), y: coordinate(sweep.start.y), z: coordinate(sweep.start.z - z) },
-      end: { x: coordinate(sweep.end.x), y: coordinate(sweep.end.y), z: coordinate(sweep.end.z - z) },
+      start: { x: coordinate(start.x), y: coordinate(start.y), z: coordinate(start.z - z) },
+      end: { x: coordinate(end.x), y: coordinate(end.y), z: coordinate(end.z - z) },
       size,
       links: {},
       branches: [],
@@ -1025,8 +1058,13 @@ function runMeeting(ctx: ImportRuleContext, level: Level, port: ImportPort, far:
   if (!record) return "something it joins stays on the linked model";
   if (record.kind === "part") return "its branch joins a part directly, which isn't read from the file yet";
   if (record.kind !== "run_segment") return "it joins something other than a straight run, which isn't read from the file yet";
-  const here = far.port.position ?? port.position;
+  let here = far.port.position ?? port.position;
   if (!here) return "the file doesn't say where its openings are";
+  if (far.product.runSizing?.tradeSize) {
+    const sweep = straightSweep(far.product.geometry);
+    if (sweep && dist3(here, sweep.start) <= MEET_MM) here = trimmedRunEnd(ctx, far.product, sweep.start, sweep.end);
+    else if (sweep && dist3(here, sweep.end) <= MEET_MM) here = trimmedRunEnd(ctx, far.product, sweep.end, sweep.start);
+  }
   return { product: far.product, segment: record, floor: (ctx.level(far.product) ?? level).elevationMm, here, facing: far.port.direction ?? null };
 }
 
@@ -1471,7 +1509,11 @@ const runFitting: ImportRuleDef = {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
     const type = p.predefinedType ?? "";
-    const shape = POINT_FITTINGS[type];
+    // IFC has no OBSTRUCTION member for a cable carrier. Our exporter preserves that token as
+    // ObjectType. Only recognise this fallback with an explicit make that the library confirms.
+    const namedCap = p.entity === "IfcCableCarrierFitting" && type === "USERDEFINED" && p.objectType === "OBSTRUCTION"
+      && p.fittingMake && fittingFamily(p.fittingMake.family)?.fittingTypes.includes(CAP_SHAPE);
+    const shape = namedCap ? CAP_SHAPE : POINT_FITTINGS[type];
     if (!shape && type !== BRANCH_FITTING) return inlineItem(p, ctx, level) ?? fail(NOT_READ_KIND);
     if (p.ports.every((port) => ctx.joinedTo(port).length === 0)) return fail("the file doesn't say what its openings join");
     return shape ? pointFitting(p, ctx, level, shape) : branchFitting(p, ctx, level);
@@ -1633,6 +1675,21 @@ function portKind(ctx: ImportRuleContext, p: ImportProduct, port: ImportPort): P
   const fits = (row: ServiceRow): boolean => row.asSystem && !row.routeProfile && row.connector !== "none" && (stated === null || row.connector === stated);
   // The system type the file gives the port; failing that, the systems the file puts the product in.
   let rows = port.systemType ? registry.rows.filter((row) => fits(row) && row.ifc.system === "IfcDistributionSystem" && row.ifc.predefinedType === port.systemType) : [];
+  // An explicit id must agree with both the domain and the classification.
+  // Never reinterpret conflicting or unavailable services from display text.
+  if (port.systemKind !== undefined) {
+    const row = rows.find((candidate) => candidate.id === port.systemKind);
+    if (row) return { domain: row.connector, systemKind: row.id };
+    return stated && ([...BUILTIN_CONNECTOR_IDS, ...registry.connectorIds] as readonly string[]).includes(stated)
+      ? { domain: stated, systemKind: UNKNOWN_SYSTEM_KIND } : NO_KIND;
+  }
+  // A shared IFC classification alone does not imply a specialized service.
+  // Prefer its explicit qualifiers over a generic word like "bus" or "power".
+  if (rows.length > 1 && rows.some(row => row.ifc.portKeywords?.length)) {
+    const words = new Set((port.name ?? "").toLowerCase().split(/[^a-z0-9]+/));
+    const qualified = rows.filter(row => row.ifc.portKeywords?.some(word => words.has(word.toLowerCase())));
+    rows = qualified.length ? qualified : rows.filter(row => !row.ifc.portKeywords?.length);
+  }
   const exact = rows.length > 0;
   const fromGroups = (): ServiceRow[] => {
     const found = new Set<ServiceRow>();
@@ -1725,7 +1782,10 @@ function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat
     const size = port.size;
     const across = size?.shape === "rect" ? seatDirection(seat, port.across) : null;
     const flowDirection = FLOW_DIRECTIONS[port.flow ?? ""];
+    // Bad optional metadata must not discard a port's independently valid size or ratings.
+    const values = port.values && connectorValuesSchema.safeParse(port.values);
     const own = {
+      ...(values?.success ? { values: values.data } : {}),
       id: ids.get(port),
       label: port.name?.trim().slice(0, 80) || `Connection ${byPlace.findIndex((r) => r.port === port) + 1}`,
       domain: kind.domain,
@@ -1924,7 +1984,8 @@ const part: ImportRuleDef = {
     const parameters = typeParameters(ctx, p, category, typeName);
     const typeOf = (source: string, suffix: string) => (): PartTypeElement => {
       const definition: PartTypeDefinition = {
-        familyName: typeName,
+        // A type name may give only a rating. Preserve the family for class recognition.
+        familyName: p.typeFamily?.trim().slice(0, 200) || typeName,
         typeName,
         category,
         typeParams: [...parameters.typeParams],

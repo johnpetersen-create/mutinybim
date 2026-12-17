@@ -5,7 +5,7 @@ import path from "node:path";
 import { modelSetupOf, type Level, type Sheet } from "@permitzip/bim-kernel";
 import { mutinyDarkTheme, mutinyDefaultTheme } from "@permitzip/bim-ui";
 import { createApp, type App } from "../src/app";
-import { isStarterKind, ModelStore, previewsOfStarters } from "../src/models";
+import { isStarterKind, ModelStore, previewsOfStarters, starterModel } from "../src/models";
 import { digest, randomToken } from "../src/secrets";
 
 let dir: string;
@@ -28,6 +28,12 @@ beforeAll(async () => {
   const token = randomToken();
   await app.db.createSession(digest(token), ownerId, new Date(Date.now() + 600_000), "test");
   cookie = `mutinybim_session=${token}`;
+});
+
+// Build the real catalog once as an independent setup step. Keep the HTTP
+// checks for both themes separate from the cost of building the entire campus.
+beforeAll(() => {
+  expect(previewsOfStarters().map(({ kind }) => kind)).toEqual(["blank", "sample"]);
 });
 
 afterAll(async () => {
@@ -85,6 +91,18 @@ test("preview contents match the actual first snapshots written for both starter
       expect(preview.sheets.length).toBeGreaterThan(0);
     }
   }
+  await expectNoNewModel();
+});
+
+test("the detached sample template never shares records or a model identity", async () => {
+  const first = starterModel("m-first-project", "sample");
+  const next = starterModel("m-next-project", "sample");
+  expect(first.modelId).toBe("m-first-project");
+  expect(next.modelId).toBe("m-next-project");
+  expect(first.elements).not.toBe(next.elements);
+  expect(first.elements.L1).toBeDefined();
+  expect(first.elements.L1).not.toBe(next.elements.L1);
+  expect(first.settings).not.toBe(next.settings);
   await expectNoNewModel();
 });
 

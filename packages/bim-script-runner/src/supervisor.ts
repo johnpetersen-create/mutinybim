@@ -12,7 +12,7 @@ import { SCRIPT_CHILD_FILE, childEnv, childNodeArgs, clampLimits, clipRunMessage
 
 export type SupervisedResult =
   | { readonly ok: true; readonly output: unknown; readonly manifest: unknown; readonly bytes: number; readonly ms: number }
-  | { readonly ok: false; readonly code: "cap_memory" | "cap_time" | "cap_output" | "script_error" | "runner_error"; readonly message: string; readonly ms: number }
+  | { readonly ok: false; readonly manifest?: unknown; readonly code: "cap_memory" | "cap_time" | "cap_output" | "script_error" | "runner_error"; readonly message: string; readonly ms: number }
   | { readonly ok: false; readonly code: "step_refused"; readonly message: string; readonly ms: number; readonly kernel_code: string; readonly element_ids: readonly string[] };
 
 export interface SuperviseOptions {
@@ -73,7 +73,7 @@ export function superviseRun(run: ScriptRunnerRequestFile["run"], options: Super
         if (typeof msg.kernel_code === "string" && msg.kernel_code && Array.isArray(msg.element_ids) && msg.element_ids.every((id) => typeof id === "string")) {
           return done({ ...info, code: "step_refused", kernel_code: msg.kernel_code, element_ids: msg.element_ids });
         }
-        return done({ ...info, code: "script_error" });
+        return done({ ...info, code: "script_error", manifest: msg.manifest });
       }
       const bytes = Buffer.byteLength(JSON.stringify(msg.output));
       if (bytes > limits.outputBytes) return done({ ok: false, code: "cap_output", message: `${bytes} bytes`, ms: ms() });
@@ -140,7 +140,7 @@ export async function main(argv: readonly string[]): Promise<number> {
 }
 
 // Run as the bundled CommonJS entry only; an ES module import (the local runner) has no `require`.
-if (typeof require !== "undefined" && require.main === module) {
+if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module) {
   main(process.argv.slice(2))
     .then((code) => {
       process.exitCode = code;

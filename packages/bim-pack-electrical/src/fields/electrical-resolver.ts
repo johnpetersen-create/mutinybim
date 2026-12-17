@@ -12,6 +12,7 @@ import {
   hotConductors,
   phaseOfSlot,
   PHASE_NAMES,
+  ratedVoltageText,
   ratingKva,
   voltageSystemLabel,
   type DistributionInfo,
@@ -578,7 +579,7 @@ function computedDistributionField(elements: Elements, part: PartInstance, info:
   // The connected-only fallback carries VA through the engine but has no
   // calculated demand. Let tags and one-lines use the connected fields.
   const demand = field.startsWith("demand_");
-  if (demand && report.rules.placeholder) return EMPTY;
+  if (demand && (report.rules.placeholder || report.demand.sizingHold)) return EMPTY;
   const calculated = demand || field === "capacity" || field === "capacity_a";
   if (refused && calculated) return EMPTY;
   // A bare tag has no schedule footer to identify a subtotal. Suppress both
@@ -643,7 +644,7 @@ function loadField(elements: Elements, part: PartInstance, field: string): Field
       return demand ? numbered(String(demand.poles), demand.poles) : null;
     case "voltage_phase": {
       if (!demand) return null;
-      return { text: `${n0(demand.voltage)} V ${demand.poles >= 3 ? "3PH" : "1PH"}` };
+      return { text: `${demand.ratings ? ratedVoltageText(demand) : n0(demand.voltage)} V ${demand.poles >= 3 ? "3PH" : "1PH"}` };
     }
     default:
       return null;

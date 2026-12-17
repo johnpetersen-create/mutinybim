@@ -335,6 +335,28 @@ export function extractLinkedWalls(
   return out;
 }
 
+/** Long axis and thickness of a linked footprint in world coordinates. The
+ * convex plan hull carries orientation. A box alone supplies cardinal axes only. */
+export function linkedPlanFrame(el: LinkedSurfaceElement): {
+  readonly center: Vec2;
+  readonly unitDir: Vec2;
+  readonly lengthMm: number;
+  readonly thicknessMm: number;
+} | null {
+  if (!hasFiniteBox(el.box)) return null;
+  const raw = hullPointsOf(el);
+  const hull = raw.length >= 3 ? convexHullCcw(raw) : [];
+  const rect = minAreaRect(hull.length >= 3 ? hull : boxFootprint(el.box));
+  if (!rect) return null;
+  const { start, end, lengthMm, thicknessMm } = rect;
+  return {
+    center: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 },
+    unitDir: { x: (end.x - start.x) / lengthMm, y: (end.y - start.y) / lengthMm },
+    lengthMm,
+    thicknessMm,
+  };
+}
+
 /** Extract doors, windows, and wall openings from linked model sources. */
 export function extractLinkedOpenings(
   sources: readonly LinkedSurfaceSource[],
@@ -349,13 +371,9 @@ export function extractLinkedOpenings(
       if (opts.kind !== undefined && openingKind !== opts.kind) continue;
       const [x0, y0, z0, x1, y1, z1] = el.box;
       if (!matchesElevation(z0, z1, opts.elevationMm, opts.toleranceMm, true)) continue;
-      const rawPts = hullPointsOf(el);
-      const hull = rawPts.length >= 3 ? convexHullCcw(rawPts) : [];
-      const rect = hull.length >= 3 ? minAreaRect(hull) : null;
-      const widthMm = rect ? rect.lengthMm : Math.max(x1 - x0, y1 - y0);
-      const center = rect
-        ? { x: (rect.start.x + rect.end.x) / 2, y: (rect.start.y + rect.end.y) / 2 }
-        : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+      const frame = linkedPlanFrame(el);
+      const widthMm = frame?.lengthMm ?? Math.max(x1 - x0, y1 - y0);
+      const center = frame?.center ?? { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
       out.push({
         linkedModelId: source.modelId,
         linkedModelLabel: source.label,

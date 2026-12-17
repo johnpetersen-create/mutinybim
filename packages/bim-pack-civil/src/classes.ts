@@ -68,4 +68,15 @@ export const CIVIL_STORM_SERVICE_ROW: ServiceRow = {
 };
 
 /** Reinforced concrete pipe: the kernel's tables size and fit it as PE; the pack's Manning n reads the row. */
-export const CIVIL_PIPE_MATERIALS: readonly PipeMaterialRow[] = [{ id: CIVIL_RCP, label: "Reinforced concrete pipe", fallback: "pe", description: "Class III RCP, ASTM C76" }];
+export const CIVIL_PIPE_MATERIALS: readonly PipeMaterialRow[] = [
+  {
+    id: CIVIL_RCP,
+    label: "Reinforced concrete pipe",
+    fallback: "pe",
+    description: "Class III RCP, ASTM C76",
+    // Con Cast Pipe nominal vs actual IDs (e.g. 375 vs 381 mm). No substitution of the specified class.
+    // https://www.concastpipe.com/wp-content/uploads/2026/04/Joint-details-300-975mm-Diameter-Pipes.pdf
+    // https://www.concastpipe.com/wp-content/uploads/2026/04/1050mm-3000mm-Diameter-Pipe-Bends.pdf
+    dnSizesIn: [12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 48, 54, 60, 66, 72, 78, 84],
+  },
+];

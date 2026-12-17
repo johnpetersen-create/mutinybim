@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { levelOf } from "../fields/providers/spatial";
 import { TrackedReader } from "../model";
@@ -8,10 +9,12 @@ import { connectorEndsTable } from "../kinds/ends";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { spatialDesignFingerprint, SPATIAL_DESIGN_FIELD } from "./space-fingerprint";
 import {
+  boxOf,
   CAD_UNIT_MM,
   calibrateTwoPoints,
   cleanOutline,
   isCalibrated,
+  inBox,
   outlineAreaMm2,
   outlineProblem,
   parseDrawingScale,
@@ -20,6 +23,7 @@ import {
   statedScaleMmPerUnit,
   tracingRefusal,
   MM2_PER_M2,
+  type Box,
 } from "./space-geometry";
 import { addCeilings, beginCeilingEdit, finishCeilingEdit } from "../ceilings/commands";
 import { peerReadsServiceFeature } from "../services/write-gate";
@@ -194,6 +198,18 @@ export const spaceCommandSchemas = [
       accept: z.literal(true).optional(),
     })
     .strict(),
+  z.object({
+    type: z.literal("redraw_spaces_in_region"),
+    /** Use the exact committed basis. A later model revision needs a fresh review. */
+    modelId: id,
+    baseRevision: z.number().int().nonnegative(),
+    levelId: id,
+    /** Closed rectangle in native plan mm. Both the old and new outlines must fit entirely. */
+    region: z.object({ min: vec2, max: vec2 }).strict(),
+    /** These selected drawn spaces' plan bounds are keep-outs, never edit targets. */
+    keepSpaceIds: z.array(id).max(16),
+    spaces: z.array(z.object({ spaceId: id, outline: z.array(vec2).min(3).max(128) }).strict()).min(1).max(8),
+  }).strict(),
   z.object({ type: z.literal("delete_spaces"), spaceIds: z.array(id).min(1).max(500) }).strict(),
   z
     .object({
@@ -562,6 +578,73 @@ function editSpace(model: ModelState, command: Extract<SpaceDesignCommand, { typ
   if (command.accept) what.push("accepted the proposed outline");
   e.summary.push(`Changed space ${spaceLabel(next)}${what.length > 0 ? `: ${what.join(", ")}` : ""}`);
   return done(e);
+}
+
+const boxOverlap = (a: Box, b: Box): boolean => Math.min(a.maxX, b.maxX) > Math.max(a.minX, b.minX) &&
+  Math.min(a.maxY, b.maxY) > Math.max(a.minY, b.minY);
+
+function redrawSpacesInRegion(model: ModelState, command: Extract<SpaceDesignCommand, { type: "redraw_spaces_in_region" }>): ExecuteResult {
+  if (model.modelId !== command.modelId || model.revision !== command.baseRevision) {
+    refuse("invalid_value", "The model or saved revision changed. Review the space redraw on the current revision.");
+  }
+  const { min, max } = command.region;
+  const region = { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y };
+  if (![min.x, min.y, max.x, max.y].every(Number.isFinite) || !(min.x < max.x && min.y < max.y)) {
+    refuse("invalid_value", "Draw a finite region with positive width and height.");
+  }
+  if (!command.spaces.length || command.spaces.length > 8 || command.keepSpaceIds.length > 16 ||
+    command.spaces.some((space) => space.outline.length > 128)) {
+    refuse("invalid_value", "Choose up to eight spaces to redraw, with no more than 128 points each, and 16 spaces to keep.");
+  }
+  const editIds = new Set(command.spaces.map(({ spaceId }) => spaceId));
+  const keepIds = new Set(command.keepSpaceIds);
+  if (editIds.size !== command.spaces.length || keepIds.size !== command.keepSpaceIds.length || [...editIds].some((id) => keepIds.has(id))) {
+    refuse("invalid_value", "Choose distinct space IDs, with separate spaces to redraw and keep.");
+  }
+  const e = begin(model);
+  const level = requireLevel(e, command.levelId);
+  const atLevel = (id: string) => {
+    const space = current(e, id, "space", "space");
+    if (space.origin.kind !== "drawn" || space.bounds.kind !== "outline" || space.levelId !== level ||
+      space.bounds.outline.length > 128 || outlineProblem(space.bounds.outline)) {
+      refuse("invalid_value", `Choose an explicitly drawn space on the reviewed level for ${id}.`, [space.id]);
+    }
+    return { space, prior: space.bounds.outline };
+  };
+  const held = [...keepIds].map((id) => ({ id, box: boxOf(atLevel(id).prior) }));
+  const proposals: { id: string; box: Box }[] = [];
+  const expected = new Map<string, Space>();
+  for (const { spaceId, outline } of command.spaces) {
+    const { space, prior } = atLevel(spaceId);
+    const next = cleaned(outline);
+    if (!prior.every((point) => inBox(point, region)) || !next.every((point) => inBox(point, region))) {
+      refuse("invalid_value", `The existing and proposed outlines of ${spaceId} must both fit inside the reviewed region.`, [space.id]);
+    }
+    const box = boxOf(next);
+    const collision = [...held, ...proposals].find((candidate) => boxOverlap(candidate.box, box));
+    if (collision) refuse("invalid_value", `The proposed plan bounds of ${spaceId} overlap the bounds of ${collision.id}. Move the outline away or review a different scope.`, [space.id]);
+    proposals.push({ id: spaceId, box });
+    const desired: Space = { ...space, bounds: { kind: "outline", outline: next } };
+    if (spatialDesignFingerprint(desired) !== spatialDesignFingerprint(space)) {
+      expected.set(desired.id, desired);
+      put(e, desired);
+    }
+  }
+  if (!e.touched.length) refuse("invalid_value", "No selected outline would change.");
+  e.summary.push(`Redrew ${plural(e.touched.length, "selected space")} inside the reviewed region.`);
+  const result = done(e);
+  if (result.ok && (result.changedIds.some((id) => !expected.has(id)) || result.removedIds.length ||
+    result.addedConnections.length || result.removedConnections.length)) {
+    refuse("invalid_value", "This redraw would also change a record or connection outside the reviewed scope. Edit it separately after review.");
+  }
+  if (result.ok) for (const [id, desired] of expected) {
+    const saved = result.model.elements[id];
+    if (saved?.kind !== "space" ||
+      canonicalJson({ ...saved, version: desired.version, authoredRev: desired.authoredRev }) !== canonicalJson(desired)) {
+      refuse("invalid_value", `This redraw would also change more than the reviewed outline of ${id}. Edit it separately after review.`, [desired.id]);
+    }
+  }
+  return result;
 }
 
 /** An edit's optional field: `null` clears it, absent keeps what was there. */
@@ -1342,6 +1425,8 @@ export function executeSpaceDesignCommand(model: ModelState, command: SpaceDesig
         return createSpaces(model, command);
       case "edit_space":
         return editSpace(model, command);
+      case "redraw_spaces_in_region":
+        return redrawSpacesInRegion(model, command);
       case "delete_spaces":
         return deleteSpaces(model, command);
       case "make_spaces_from_rooms":

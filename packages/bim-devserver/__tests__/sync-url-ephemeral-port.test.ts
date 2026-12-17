@@ -5,7 +5,7 @@ import path from 'node:path'
 import WebSocket from 'ws'
 
 async function startEphemeralServer() {
-  const child = spawn(process.execPath, ['--import', 'tsx', 'packages/bim-devserver/src/server.ts'], {
+  const child = spawn(process.execPath, ['packages/bim-devserver/scripts/start.mjs'], {
     cwd: path.resolve(__dirname, '../../..'),
     env: {
       ...process.env,
@@ -62,6 +62,17 @@ it('returns the OS-assigned listener port in authority.url when BIM_DEV_PORT=0',
     expect(res.ok).toBe(true)
     const body = (await res.json()) as { authority?: { url?: string } }
     expect(body.authority?.url).toBe(`ws://127.0.0.1:${listenerPort}/sync`)
+
+    // Exercise the bundled ESM preview path without executing user code.
+    const endpoint = server.origin + '/api/part-preview'
+    const post = (origin: string) => fetch(endpoint, {
+      method: 'POST', headers: { origin, 'x-part-user': 'local', 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'import fs from "node:fs";' }),
+    })
+    expect((await post('https://foreign.example')).status).toBe(403)
+    const refused = await post(server.origin)
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toMatchObject({ error: expect.stringContaining('node:fs') })
 
     const ws1 = await openWs(body.authority!.url!)
     const ws2 = await openWs(body.authority!.url!)

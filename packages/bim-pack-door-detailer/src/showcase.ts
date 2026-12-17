@@ -8,7 +8,7 @@
  *   inside exit (egress_model: AuthorizedRelease).
  * - DD-2: the same hardware wired as designed: no finding (the near miss).
  * - DD-3: the inside exit switch on the wrong input, so a normal exit raises a forced-door alarm
- *   (egress_model: NoFalseForcedDoorAlarm).
+ *   (forced_door_alarm, a warning: NoFalseForcedDoorAlarm).
  * And two CLS-1 classroom doors (#333) in a second wall, 3 m further south:
  * - DD-4: an ordinary card still unlocks the door during lockdown (egress_model: LockdownBlocksElectricalEntry).
  * - DD-5: the same door with the card refused in lockdown: no finding (the near miss).
@@ -20,7 +20,7 @@ import { DETAILING_TYPE } from "./ids";
 export interface DetailerShowcaseOptions {
   /** The level the walls and doors go on. The host's own level; the commands don't create one. */
   readonly levelId: string;
-  /** The first wall's start point, in millimetres; each following wall is 3 m further south. Default 0, -4000 (clear of the Openings sheet's wall at 0, 0). */
+  /** The first wall's start point, in millimetres; each following wall is 3 m further south. Defaults to a separate strip south of the Showcase planting and the Openings wall. */
   readonly origin?: { readonly x: number; readonly y: number };
   /** Prefix for every id the commands create. Default "dd". */
   readonly idPrefix?: string;
@@ -30,7 +30,7 @@ export interface DetailerShowcaseOptions {
 export const DETAILER_SHOWCASE_DOORS = {
   "DD-1": "an outside plate on the exit-request input: the strike releases without a card (egress_model)",
   "DD-2": "the same opening wired as designed: no finding",
-  "DD-3": "the inside exit switch on the wrong input: a forced-door alarm on a normal exit (egress_model)",
+  "DD-3": "the inside exit switch on the wrong input: a forced-door alarm on a normal exit (forced_door_alarm, a warning)",
   "DD-4": "a classroom door whose card still unlocks it in lockdown (egress_model)",
   "DD-5": "the same classroom door with the card refused in lockdown: no finding",
   "DD-6": "the MAG-1 door that fails FireRelease (egress_model)",
@@ -40,7 +40,8 @@ export const DETAILER_SHOWCASE_DOORS = {
 /** The commands that add the doors. Every call returns new objects. */
 export function doorDetailerShowcaseCommands(options: DetailerShowcaseOptions): readonly Record<string, unknown>[] {
   const { levelId } = options;
-  const { x, y } = options.origin ?? { x: 0, y: -4000 };
+  // The landscaped frontage includes shrubs inside the old second door landing.
+  const { x, y } = options.origin ?? { x: 0, y: -22_000 };
   const p = options.idPrefix ?? "dd";
   const mark = (n: number) => (p === "dd" ? `DD-${n}` : `DD-${n} [${p}]`);
   const wall = `${p}-wall`;

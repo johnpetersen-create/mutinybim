@@ -1,6 +1,9 @@
+import { QUERY_READ, storyReadOn, type StoryRead } from "../story-reads";
 import { z } from "zod";
 import { directTouchedIdsOf, recordDirectTouched, type AuthoredWrite, type ExecuteErr, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "../command-core";
 import type { Connection, ElementId, ModelState } from "../types";
+import type { PortRef } from "../routing/types";
+import { leftOpenWords, stillOpen } from "../routing/delete";
 import { strictCommands } from "../strict-commands";
 import { documentIndex, executeViewCommand, viewCommandSchemas, type ViewCommand } from "./views";
 
@@ -66,10 +69,12 @@ export function executeSteps<S extends { readonly type: string }>(model: ModelSt
   const initialConnections = new Map(model.connections.map((c) => [c.id, c]));
   const removedConnections = new Map<string, Connection>();
   const addedConnections = new Map<string, Connection>();
+  const resolvedStoreys: StoryRead[] = [];
   const readSet: Record<string, number> = {};
   const authored = new Map<string, AuthoredWrite>();
   const intents = new Map<string, IntentPredicate>();
   const summary: string[] = [];
+  const leftOpen: PortRef[] = [];
   let openIssues: ExecuteOk["openIssues"];
   const refusedAt = (i: number, step: S, error: ExecuteErr["error"]): ExecuteErr => ({
     ok: false,
@@ -126,16 +131,24 @@ export function executeSteps<S extends { readonly type: string }>(model: ModelSt
           addedConnections.set(c.id, c);
         }
       }
+      if (result.resolvedStoreys) resolvedStoreys.push(...result.resolvedStoreys);
       // Only what existed before the batch can have been changed by someone else.
       for (const [id, version] of Object.entries(result.readSet)) {
         const before = model.elements[id];
-        if (before && readSet[id] === undefined) readSet[id] = Math.min(before.version, version);
+        if (version === QUERY_READ) readSet[storyReadOn(model, id) ?? id] = version;
+        else if (before && readSet[id] === undefined) readSet[id] = Math.min(before.version, version);
       }
       for (const a of result.authored) authored.set(`${a.elementId}\u0000${a.field}`, a);
       for (const p of result.intents) intents.set(intentKey(p), p);
-      if (result.summary) summary.push(...result.summary);
+      // Run ends a step left open are counted once, after the last step: a later step may have joined them.
+      const opened = result.leftOpenEnds ?? [];
+      leftOpen.push(...opened);
+      const words = opened.length > 0 ? leftOpenWords(opened.length) : null;
+      if (result.summary) summary.push(...result.summary.filter((line) => line !== words));
     }
   }
+  const open = stillOpen(current.elements, leftOpen);
+  if (open.length > 0) summary.push(leftOpenWords(open.length));
   const batchResult: ExecuteOk = {
     ok: true,
     model: current,
@@ -144,10 +157,12 @@ export function executeSteps<S extends { readonly type: string }>(model: ModelSt
     removedConnections: [...removedConnections.values()],
     addedConnections: [...addedConnections.values()],
     readSet,
+    ...(resolvedStoreys.length ? { resolvedStoreys } : {}),
     authored: [...authored.values()],
     intents: [...intents.values()],
     summary: [`${label}: ${steps.length} step${steps.length === 1 ? "" : "s"}`, ...summary],
     ...(openIssues && openIssues.length > 0 ? { openIssues } : {}),
+    ...(open.length > 0 ? { leftOpenEnds: open } : {}),
   };
   return recordDirectTouched(batchResult, [...directChanged]);
 }

@@ -281,6 +281,8 @@ export interface ProjectParameterEntry {
   /** Stored form: dates YYYY-MM-DD, a choice as listed. */
   readonly value: string;
   readonly def?: { readonly label: string; readonly valueType: "text" | "date" | "choice"; readonly choices?: readonly string[] };
+  /** Evidence kept out of the ordinary title-block default projection. */
+  readonly publication?: import("../project-publication").StoredPublicationEvidence;
 }
 
 /** Peers that store project-embedded operating schedules and shared performance curves (`organization:performance_data_1`). */

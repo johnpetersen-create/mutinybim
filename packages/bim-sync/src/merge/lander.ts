@@ -17,7 +17,7 @@ export function sequencerLander(input: {
 }): MainLander {
   const session = `merge-${globalThis.crypto.randomUUID()}`;
   return {
-    async land({ writes, add, remove, label, discipline, disciplines, settings, mainHead }) {
+    async land({ writes, add, remove, label, discipline, disciplines, settings, mainHead, sourceRevision }) {
       const base = mainHead ?? (await input.sequencer.head()).revision;
       const outcome = await input.sequencer.submit(
         {
@@ -31,6 +31,7 @@ export function sequencerLander(input: {
             discipline: discipline ?? "unassigned",
             ...(disciplines && disciplines.length > 1 ? { disciplines: [...disciplines] } : {}),
             label: label.slice(0, 160),
+            ...(sourceRevision !== undefined ? { sourceRevision } : {}),
           },
         },
         { mergeLanding: { writes, add, remove, ...(settings ? { settings } : {}) } },
