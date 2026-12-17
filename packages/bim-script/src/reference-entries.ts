@@ -1407,6 +1407,7 @@ export default defineScript({
     signature: "furniture(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width: Measure; readonly depth?: Measure; readonly height?: Measure; readonly baseOffset?: Measure; readonly category?: \"furniture\" | \"casework\"; readonly rotationDeg?: number; readonly label?: string; readonly typeId?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string",
     example: layout(`    building.furniture(ctx, { level: "L1", at: { x: units.mm(2000), y: units.mm(1000) }, width: units.mm(1800), depth: units.mm(900), height: units.mm(740), label: "Table" });\n    building.furniture(ctx, { level: "L1", category: "casework", at: { x: units.mm(5000), y: units.mm(200) }, width: units.mm(1200), depth: units.mm(350), height: units.mm(700), baseOffset: units.mm(1400), label: "Upper cabinet" });`),
     topics: ["furniture", "casework", "cabinet", "place a cabinet", "place furniture", "kitchen cabinet", "table", "desk", "counter", "component", "height", "base offset", "upper cabinet", "ifc import"],
+    searchPhrases: ["create a desk", "place a desk", "place a table", "add a cabinet"],
   },
   {
     name: "building.setFurnitureHeight",
@@ -1414,6 +1415,7 @@ export default defineScript({
     signature: "setFurnitureHeight(ctx: ScriptContext, componentId: string, height: Measure): void",
     example: layout(`    const table = building.furniture(ctx, { level: "L1", at: { x: units.mm(2000), y: units.mm(1000) }, width: units.mm(1800), depth: units.mm(900), label: "Table" });\n    building.setFurnitureHeight(ctx, table, units.mm(1050));`, `{ levels: true, kinds: ["component"] }`),
     topics: ["furniture", "casework", "height", "resize", "cabinet", "table", "component"],
+    searchPhrases: ["change casework height", "raise the tabletop", "lower the tabletop", "change cabinet height"],
   },
   {
     name: "building.compareMaterialFlowAlternatives",

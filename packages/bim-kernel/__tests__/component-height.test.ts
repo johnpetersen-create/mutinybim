@@ -206,4 +206,3 @@ describe("giving an older piece its first height keeps it where it was drawn", (
     expect(exportedZ(m.head, "old")).toEqual([4000, 4900]);
   });
 });
-
