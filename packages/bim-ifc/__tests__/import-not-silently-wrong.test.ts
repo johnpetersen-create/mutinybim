@@ -364,12 +364,13 @@ describe("a building element proxy that isn't a box", () => {
 });
 
 describe("trying to break it", () => {
-  it("a door in a wall whose GlobalId is shared stays linked, and says why", () => {
+  it.each([false, true])("a door in a wall whose GlobalId is shared stays linked, and says why (column first: %s)", (columnFirst) => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
+    if (columnFirst) column(t, [8000, 0, 0]);
     const wall = t.wall("Level 1", "W", [0, 0], 5000, 200, 3000);
     t.door("Level 1", wall, [0, 0], 2000, 900, 2100, "D1");
-    column(t, [8000, 0, 0]);
+    if (!columnFirst) column(t, [8000, 0, 0]);
     const text = t.text();
     const wallId = /IFCWALL\('([^']+)'/.exec(text)?.[1] as string;
     const colId = /IFCCOLUMN\('([^']+)'/.exec(text)?.[1] as string;
