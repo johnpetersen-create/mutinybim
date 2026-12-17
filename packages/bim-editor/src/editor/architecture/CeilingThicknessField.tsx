@@ -1,6 +1,6 @@
 'use client'
 
-import { ceilingThicknessMm, fineLengthText, isCeiling, storedCeilingThicknessMm, unitSystemOf, type BimElement, type ModelState } from '@permitzip/bim-kernel'
+import { CEILING_THICKNESS_MAX_MM, ceilingThicknessMm, fineLengthText, isCeiling, lengthText, storedCeilingThicknessMm, unitSystemOf, type BimElement, type ModelState } from '@permitzip/bim-kernel'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
@@ -37,6 +37,7 @@ export function CeilingThicknessField({ model, el, submit, editBlocked, notify }
     if (text.trim() === shown) return setWhy(null)
     const thicknessMm = parseLengthMm(text, units)
     if (thicknessMm === null || !(thicknessMm > 0)) return setWhy(`"${text.trim()}" doesn't read as a thickness. ${units === 'metric' ? 'Type millimetres: 20, 52.' : 'Type inches: 3/4", 2".'}`)
+    if (thicknessMm > CEILING_THICKNESS_MAX_MM) return setWhy(`A ceiling can be at most ${lengthText(CEILING_THICKNESS_MAX_MM, units)} thick.`)
     const err = submit({ type: 'edit_ceiling', ceilingId: el.id, thicknessMm }, 'Set the ceiling’s thickness')
     if (err) {
       console.error('[CeilingThicknessField] thickness refused', { ceilingId: el.id, err })

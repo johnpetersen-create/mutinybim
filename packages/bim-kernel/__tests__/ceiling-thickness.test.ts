@@ -4,9 +4,10 @@
  * A ceiling keeps its own thickness (`thicknessMm`), up from its underside (`heightMm`). Absent, it is drawn
  * 20 mm thick, as every ceiling was before, so existing models don't change. `create_ceiling` and `edit_ceiling`
  * take it; a named type's `size.thicknessMm` is copied in when no thickness is sent; `null` clears it. The mesh
- * export (and the clash checks that read it) draws it that thick.
+ * export draws it that thick, and the "higher than the structure" warning checks its top.
  *
  * Fails on main: the commands refuse `thicknessMm`, and the mesh export draws every ceiling 20 mm thick.
+ * The warning tests pin that a ceiling with no thickness of its own is warned about exactly as on main.
  */
 import { asElementId, ceilingHeightAt, ceilingThicknessMm, isCeiling, storedCeilingThicknessMm, type Ceiling, type ModelState } from "../src";
 import { extractExportScene } from "../src/formats";
@@ -61,7 +62,7 @@ describe("a ceiling's own thickness", () => {
     }
   });
 
-  it("is exported (and clash-checked) that thick, from the underside up, on its own level", () => {
+  it("is exported that thick by the mesh export, from the underside up, on its own level", () => {
     const m = drawn();
     expect(exportedZ(m.head, "tile")).toEqual([4000 + 2700, 4000 + 2752]);
     expect(exportedZ(m.head, "old")).toEqual([2400, 2420]);
@@ -119,5 +120,31 @@ describe("a ceiling's own thickness", () => {
     const m = drawn();
     m.ok({ type: "copy_to_levels", ids: ["tile"], targets: [{ levelId: "L1", idMap: { tile: "tile-l1" } }] });
     expect(ceilingOf(m, "tile-l1")).toMatchObject({ levelId: "L1", heightMm: 2700, thicknessMm: 52 });
+  });
+
+  describe("the warning when a ceiling is higher than the structure over it", () => {
+    // Level 2's floor is 4000 mm above Level 1's.
+    const warnings = (c: Record<string, unknown>) =>
+      summaryOf(twoLevels("warn").head, { type: "create_ceiling", ceilings: [{ ceilingId: "c", levelId: "L1", outline: ROOM, ...c }] }).filter((l) => /above its floor/.test(l));
+
+    it("checks the top of a ceiling with its own thickness, so a thick one can't pass through the floor above unsaid", () => {
+      expect(warnings({ heightMm: 3990, thicknessMm: 500 })).toEqual([
+        "Ceiling c's top (1'-7 11/16\" thick) reaches 14'-8 3/4\" above its floor, 1'-7 5/16\" higher than the floor of Level 2 at 13'-1 1/2\". Lower the ceiling or make it thinner, or check that level or slab",
+      ]);
+      expect(warnings({ heightMm: 3700, thicknessMm: 2000 })).toHaveLength(1);
+      // Its top just under the floor above, or within the 25 mm allowed for rounding: nothing to say.
+      expect(warnings({ heightMm: 3948, thicknessMm: 52 })).toEqual([]);
+      expect(warnings({ heightMm: 3970, thicknessMm: 52 })).toEqual([]);
+      expect(warnings({ heightMm: 2700, thicknessMm: 52 })).toEqual([]);
+    });
+
+    it("checks a ceiling with no thickness of its own at its underside, exactly as before", () => {
+      // Its 20 mm board's top would be 10 mm into Level 2, as it always was: no new warning.
+      expect(warnings({ heightMm: 3990 })).toEqual([]);
+      expect(warnings({ heightMm: 4020 })).toEqual([]);
+      expect(warnings({ heightMm: 4050 })).toEqual([
+        "Ceiling c reaches 13'-3 7/16\" above its floor, 1 15/16\" higher than the floor of Level 2 at 13'-1 1/2\". Lower the ceiling, or check that level or slab",
+      ]);
+    });
   });
 });

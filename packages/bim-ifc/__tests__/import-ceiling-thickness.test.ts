@@ -3,7 +3,7 @@
  *
  * A ceiling imported from IFC keeps the file's thickness (`Ceiling.thicknessMm`), with its underside at the
  * file's height. Before, every ceiling was drawn and exported 20 mm thick whatever the file said, so its top was
- * off by the file's thickness less 20 mm. A ceiling with no thickness in the file (a face) is drawn at the usual
+ * off by the file's thickness less 20 mm. A board under 0.1 mm thick (too thin to keep) is drawn at the usual
  * 20 mm, and the report says so; one thicker than 2 m stays linked with the reason.
  *
  * Fails on main: no thickness is stored, and IFC export writes every ceiling 20 mm thick.
@@ -84,7 +84,7 @@ describe("an imported ceiling keeps the file's thickness, its underside where th
     expect(ceilings(t.text()).all.map((c) => c.thicknessMm)).toEqual([0.5, 2000]);
   });
 
-  it("draws a ceiling thinner than a tenth of a millimetre (next to a face) at the usual 20 mm, and says so", () => {
+  it("draws a board under 0.1 mm thick at the usual 20 mm, and says it is too thin to keep", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     board(t, "Level 1", "Face", 2700, 0.03);
@@ -93,7 +93,7 @@ describe("an imported ceiling keeps the file's thickness, its underside where th
     expect(all[0]?.heightMm).toBe(2700);
     expect("thicknessMm" in all[0]!).toBe(false);
     expect(ceilingThicknessMm(all[0]!)).toBe(20);
-    expect(JSON.stringify(plan.report)).toMatch(/no thickness in the file, so it is drawn at the usual 20 mm/);
+    expect(JSON.stringify(plan.report)).toMatch(/is under 0.1 mm thick in the file, too thin to keep, so it is drawn at the usual 20 mm/);
   });
 
   it("leaves a ceiling thicker than 2 m linked, with the reason", () => {

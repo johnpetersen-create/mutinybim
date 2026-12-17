@@ -589,10 +589,10 @@ const ceiling: ImportRuleDef = {
     const heightMm = round(prism.bottom - level.elevationMm);
     if (!(heightMm > 0)) return fail("it sits at or below the floor of its level, and a ceiling here is above it");
     if (heightMm > CEILING_HEIGHT_MAX_MM) return fail(`it is more than ${CEILING_HEIGHT_MAX_MM / 1000} m above its level, higher than a ceiling here can be`);
-    // Its thickness, up from the underside: a body with none (a face) is drawn at the usual thickness, and said so.
+    // Its thickness, up from the underside: a board under the 0.1 mm a thickness keeps is drawn at the usual thickness, and said so.
     const thicknessMm = Math.round((prism.top - prism.bottom) * 10) / 10;
     if (thicknessMm > CEILING_THICKNESS_MAX_MM) return fail(`it is thicker than a ceiling may be (over ${CEILING_THICKNESS_MAX_MM / 1000} m)`);
-    if (!(thicknessMm > 0)) ctx.note(`${nameOf(p)}: has no thickness in the file, so it is drawn at the usual 20 mm`);
+    if (!(thicknessMm > 0)) ctx.note(`${nameOf(p)}: is under 0.1 mm thick in the file, too thin to keep, so it is drawn at the usual 20 mm`);
     const record: Ceiling = { ...base(ctx, p, level), kind: "ceiling", levelId: level.id, outline, ...(holes.length > 0 ? { holes } : {}), form: "flat", heightMm, ...(thicknessMm > 0 ? { thicknessMm } : {}) };
     return { ok: true, records: [record] };
   },
