@@ -132,11 +132,12 @@ it("accepts only complete supported STEP escapes when comparing pinned door name
   const { text } = issueSyntheticIfc(["Entrée & Est"]);
   const withEscape = (escape: string) => text.replace(/(IFCDOOR\('[^']+',[^,]+,)'[^']+'/u,
     (_, start: string) => start + "'Entr" + escape + "e & Est'");
-  for (const escape of ["\\X2\\00E9\\X0\\", "\\X4\\000000E9\\X0\\"]) {
+  // `\X\hh` and `\S\c` are ISO 10303-21 Latin-1 escapes the shared reader decodes: `\S\i` is é.
+  for (const escape of ["\\X2\\00E9\\X0\\", "\\X4\\000000E9\\X0\\", "\\X\\E9", "\\S\\i"]) {
     expect(check(encode(withEscape(escape)))).toMatchObject({ status: "pass", checked: 1 });
   }
   for (const bad of ["\\X2\\E9\\X0\\", "\\X2\\0E9Z\\X0\\", "\\X4\\0000E9\\X0\\", "\\X4\\00000E9Z\\X0\\",
-    "\\X2\\\\X0\\", "\\X2\\D800\\X0\\", "\\X4\\0000D800\\X0\\", "\\S\\i"]) {
+    "\\X2\\\\X0\\", "\\X2\\D800\\X0\\", "\\X4\\0000D800\\X0\\", "\\X\\G"]) {
     expect(check(encode(withEscape(bad)))).toMatchObject({ status: "not-checked", code: "unreadable-ifc" });
   }
   expect(readStep(withEscape("\\X2\\E9\\X0\\"))).toEqual(readStep(text));
