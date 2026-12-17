@@ -925,12 +925,15 @@ export class ModelViewer3D {
     // Rooms and annotation are bookkeeping, not geometry anyone wants to look at.
     const hidden = await model.getItemsOfCategories([/^IFCSPACE$/, /^IFCANNOTATION$/, /^IFCOPENINGELEMENT$/]);
     const hiddenIds = Object.values(hidden).flat();
-    if (hiddenIds.length > 0) await model.setVisible(hiddenIds, false);
+    const levels = await storeyItems(model);
+    const info = { id: spec.id, label: spec.label, discipline: spec.discipline, loadMs: 0, levels } satisfies LoadedReference;
+    const entry: LoadedEntry = { model, info, hiddenIds, toneHiddenIds: [], categoryIds: new Map(), dirtyTone: false, toIfc };
+    // A replacement arrives after the view has already isolated its storey or plan.
+    if (this.isolatedLevel !== null || this.mode === "plan") await this.applyReferenceVisibility(entry);
+    else if (hiddenIds.length > 0) await model.setVisible(hiddenIds, false);
     await this.fragments.update(true);
     this.gameWalk?.invalidateColliders();
-    const levels = await storeyItems(model);
-    const info: LoadedReference = { id: spec.id, label: spec.label, discipline: spec.discipline, loadMs: Math.round(performance.now() - t0), levels };
-    const entry: LoadedEntry = { model, info, hiddenIds, toneHiddenIds: [], categoryIds: new Map(), dirtyTone: false, toIfc };
+    info.loadMs = Math.round(performance.now() - t0);
     this.references.set(spec.id, entry);
     this.referencesBoxCache = null;
     if (this.referenceTones.has(spec.id) || this.sessionHiddenReferences.has(spec.id)) await this.applyReferenceTone(spec.id, entry);
@@ -4495,6 +4498,12 @@ export class ModelViewer3D {
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -elevationMm * MM);
     const point = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
     return point ? sceneToKernel(point) : null;
+  }
+
+  /** A file owns both its fragment ids and its device marker ids. */
+  get selectedReferenceId(): string | null {
+    const pick = this.selected;
+    return pick && pick.source !== "native" ? pick.referenceId : null;
   }
 
   async select(pick: Pick | null) {

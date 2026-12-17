@@ -971,7 +971,7 @@ export class ModelSession {
     }
     for (const id of [...this.referenceLabels.keys()]) {
       if (wanted.has(id)) continue
-      this.forgetReferenceFile(id)
+      await this.forgetReferenceFile(id)
       if (viewer.hasReference(id)) await viewer.removeReference(id)
       this.referenceLabels.delete(id)
       this.events.onReferenceRemoved(id)
@@ -982,7 +982,7 @@ export class ModelSession {
       const shown = this.referenceInfo.get(ref.id)
       if (!shown) continue
       if (shown.url !== ref.url) {
-        this.forgetReferenceFile(ref.id)
+        await this.forgetReferenceFile(ref.id)
         if (shown.parametersSource && !ref.parametersSource) this.events.onUnplaced?.(ref.id, { status: 'unavailable' })
         if (viewer.hasReference(ref.id)) await viewer.removeReference(ref.id)
         continue
@@ -1111,11 +1111,13 @@ export class ModelSession {
     return `${this.revitParametersUrl}${path}?${new URLSearchParams({ source: ref.parametersSource, ...query }).toString()}`
   }
 
-  private forgetReferenceFile(id: string): void {
+  private async forgetReferenceFile(id: string): Promise<void> {
     this.unplacedReads.get(id)?.abort()
     this.unplacedReads.delete(id)
     this.referenceInfo.delete(id)
     this.unplaced.delete(id)
+    // A replacement may reuse local ids for different objects. Cancel pending property reads too.
+    if (this.viewer?.selectedReferenceId === id) await this.clearSelection()
   }
 
   /** Place this reference's unplaced-device markers where its current placement puts them (again after a move). */
@@ -1795,8 +1797,9 @@ export class ModelSession {
           : selLocks.links
             ? rawPick
             : null
-    await this.viewer.select(pick)
     const token = ++this.selectionToken
+    await this.viewer.select(pick)
+    if (this.disposed || token !== this.selectionToken) return null
     this.selectedId = pick?.source === 'native' ? pick.elementId : null
     if (!pick) {
       this.events.onSelection(null)

@@ -68,6 +68,9 @@ function harness(options: { readonly holdFirstDownload?: boolean } = {}) {
       placed.set(id, placement)
       return true
     }),
+    selectedReferenceId: null as string | null,
+    setGroupSelection: jest.fn(),
+    select: jest.fn(),
     setMarkers: jest.fn(),
   }
   const events = {
@@ -136,6 +139,20 @@ describe('a linked model that moves or changes version while the 3D view is open
     expect(h.placed.get('duplex')).toEqual(at(5, 5))
     expect(h.events.onReferenceRemoved).not.toHaveBeenCalled()
     expect(h.events.onReferenceLoaded).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps selection on a move but clears the replaced file’s local ids and properties', async () => {
+    const h = harness()
+    await h.session.syncReferences([ref(null)])
+    h.viewer.selectedReferenceId = 'duplex'
+    await h.session.syncReferences([ref(at(2, 4))])
+    expect(h.viewer.select).not.toHaveBeenCalled()
+    await h.session.syncReferences([ref(null, 'v2')])
+    expect(h.viewer.select).toHaveBeenCalledWith(null)
+    expect(h.events.onSelection).toHaveBeenCalledWith(null)
+    h.viewer.selectedReferenceId = 'other'
+    await h.session.syncReferences([ref(null, 'v3')])
+    expect(h.viewer.select).toHaveBeenCalledTimes(1)
   })
 
   it('ends at the last saved position when moved twice while its file is still loading', async () => {
