@@ -182,7 +182,7 @@ describe("topology consumers include planned parts", () => {
     const b = referenceDistribution();
     const view: Pick<ViewElement, "id" | "props"> = { id: asElementId("v-ol"), props: { diagram: { kind: "one_line", hints: {} } } };
     const placedGraph = electricalDiagramGraph(b.head.elements);
-    const placedItems = evaluateDiagram(b.head.elements, view)?.items ?? [];
+    const placedItems = evaluateDiagram(b.head.elements, view, "imperial")?.items ?? [];
     expect(graphNode(placedGraph.roots, "l1")?.planned).toBeUndefined();
     expect(placedItems.some((i) => i.lineStyle?.pattern === "dashed")).toBe(false);
 
@@ -192,7 +192,7 @@ describe("topology consumers include planned parts", () => {
     expect(l1?.planned).toBe(true);
     expect(l1?.lines.map((l) => l.text)).toContain("NOT PLACED");
     expect(graphNode(graph.roots, "h1")?.planned).toBeUndefined();
-    const items = evaluateDiagram(planned.elements, view)?.items ?? [];
+    const items = evaluateDiagram(planned.elements, view, "imperial")?.items ?? [];
     expect(items.some((i) => i.lineStyle?.pattern === "dashed")).toBe(true);
   });
 

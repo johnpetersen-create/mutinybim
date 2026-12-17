@@ -20,6 +20,10 @@ const optionsOf =(hits: readonly ReferenceHit[], name: string) => {
 describe("reference-finds-options", () => {
   beforeAll(() => installFirstPartyAddOns());
 
+  it.each(["Check linked files before copying", "Check conflicting aliases"])("finds source intake for %s", (query) => {
+    expect(names(searchReference(query, 3))).toContain("documents.reviewSourceIntake");
+  });
+
   it.each(["E-204", "HP-1", "hospital lighting"])("finds the Showcase demand comparison from %s", (query) => {
     const read = searchReference(query, 3).find((hit) => hit.name === "ctx.read");
     expect(summaryOf(read)).toContain('ctx.read("electrical.loads", { panel: "HP-1", nec_edition: "2023" })');
@@ -58,18 +62,22 @@ describe("reference-finds-options", () => {
     expect(names(searchReference(query, 3))).toContain(target);
   });
 
-  it('"cap" finds the capEnd option on routes.along and route_run, and says which option matched', () => {
+  it('"cap" finds routes.capEnd and the capEnd option on routes.along and route_run, and says which option matched', () => {
     const hits = searchReference("cap");
-    // The cap recipe (it points at routes.along's capEnd) may lead; routes.along comes next.
-    expect(names(hits).filter((n) => n !== CAP_RECIPE)[0]).toBe("routes.along");
+    // The cap recipe leads; routes.capEnd (cap an end already in the model, #1345) is in the next three.
+    expect(names(hits)[0]).toBe(CAP_RECIPE);
+    expect(names(hits).slice(1, 4)).toContain("routes.capEnd");
     expect(optionsOf(hits, "routes.along")).toContain("capEnd");
-    expect(optionsOf(hits, "route_run")).toEqual(["capEnd"]);
-    expect(summaryOf(hits.find((h) => h.name === "route_run"))).toContain("takes capEnd");
+    expect(optionsOf(hits, "routes.trimExtend")).toContain("cap");
+    // The raw command is under "capEnd" (the kit functions fill "cap"'s first results).
+    const exact = searchReference("capEnd");
+    expect(optionsOf(exact, "route_run")).toEqual(["capEnd"]);
+    expect(summaryOf(exact.find((h) => h.name === "route_run"))).toContain("takes capEnd");
   });
 
-  it('"end cap" and "capEnd" put routes.along first, after the cap recipe', () => {
+  it('"end cap" puts routes.along first after the cap recipe; "capEnd" puts routes.capEnd first, then routes.along', () => {
     expect(names(searchReference("end cap")).filter((n) => n !== CAP_RECIPE)[0]).toBe("routes.along");
-    expect(names(searchReference("capEnd")).filter((n) => n !== CAP_RECIPE)[0]).toBe("routes.along");
+    expect(names(searchReference("capEnd")).filter((n) => n !== CAP_RECIPE).slice(0, 2)).toEqual(["routes.capEnd", "routes.along"]);
   });
 
   it('"mark" finds set_parameters, the command whose mark field sets a part\'s mark', () => {

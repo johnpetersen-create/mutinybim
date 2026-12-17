@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { useShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import {
   ORGANIZATION_PARTITION,
   asElementId,
@@ -44,6 +44,7 @@ import {
 beforeAll(() => {
   installFirstPartyAddOns();
 });
+const freshShowcase = useShowcaseFixture();
 
 // ---------------------------------------------------------------- test fixtures
 
@@ -194,7 +195,7 @@ function zoneInputsFromShowcase(model: ModelState, maxZones = 3): {
 
 describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topology & cut-sheet verification", () => {
   it("compiles DOAS-to-VAV-AHU cascade + CHW/HW/CW PlantLoops + buffer tank + model-embedded schedules & curves", () => {
-    const base = createShowcaseDemoModel("hvac-cascade-test");
+    const base = freshShowcase("hvac-cascade-test");
     const { zones, levelId } = zoneInputsFromShowcase(base, 2);
     expect(zones.length).toBe(2);
 
@@ -408,7 +409,7 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
   });
 
   it("compiles ZoneHVAC FourPipeFanCoil + PTHP and warns on IdealLoads fallback for unserved zones", () => {
-    const base = createShowcaseDemoModel("hvac-zone-units-test");
+    const base = freshShowcase("hvac-zone-units-test");
     const { zones, levelId } = zoneInputsFromShowcase(base, 3);
     expect(zones.length).toBe(3);
 
@@ -443,7 +444,7 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
   });
 
   it("compiles gas-furnace RTU (DX TwoSpeed + Fuel + ConstantVolume) and supports explicit ideal_loads mode", () => {
-    const base = createShowcaseDemoModel("hvac-rtu-test");
+    const base = freshShowcase("hvac-rtu-test");
     const { zones, levelId } = zoneInputsFromShowcase(base, 2);
 
     const rtuType = makePartType("pt-rtu", {
@@ -476,7 +477,7 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
   });
 
   it("merges the compiled HVAC topology into the compileModelToEpJson document (auto mode) and keeps every zone equipped", () => {
-    const showcase = createShowcaseDemoModel("hvac-merge-regression");
+    const showcase = freshShowcase("hvac-merge-regression");
     const auto = compileModelToEpJson(showcase, { hvacMode: "auto" });
     expect(auto.hvacTopology?.airLoops.length ?? 0).toBeGreaterThanOrEqual(1);
     // Every air loop and plant loop in the summary is a real object in the document.
@@ -494,7 +495,7 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
   });
 
   it("verifies valid equipment cut-sheet curves and catches non-monotonic, negative, and missing curves", () => {
-    const base = createShowcaseDemoModel("cut-sheet-test");
+    const base = freshShowcase("cut-sheet-test");
 
     const goodFanCurve: PerformanceCurve = {
       kind: "cubic",
@@ -635,7 +636,7 @@ describe("@permitzip/bim-pack-thermal Track B1: offline 8,760-hr EPW catalog, an
   });
 
   it("applies annual RunPeriod, Site:Location, SummaryReports, and monthly Output:Meter without mutating base epJSON", () => {
-    const model = createShowcaseDemoModel("annual-runperiod-test");
+    const model = freshShowcase("annual-runperiod-test");
     const compiled = compileModelToEpJson(model);
     const beforeSnapshot = canonicalJson(compiled.epJson);
     const weather = synthesizeClimateZoneEpw("5A");
@@ -738,7 +739,7 @@ describe("@permitzip/bim-pack-thermal Track B1: offline 8,760-hr EPW catalog, an
   });
 
   it("compares live ScenarioOverlay options purely and emits undoable batch_edits commands that apply cleanly", () => {
-    const model = createShowcaseDemoModel("scenario-compare-test");
+    const model = freshShowcase("scenario-compare-test");
     const baseSnapshot = canonicalJson(model.elements);
 
     const highPerfOverlay: ScenarioOverlay = {

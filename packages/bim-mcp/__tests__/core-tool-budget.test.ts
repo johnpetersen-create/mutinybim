@@ -68,6 +68,17 @@ describe("core-tool-budget", () => {
     await client.close();
   });
 
+  it("keeps all ten tools including the pack switch within the existing 4,300-token schema budget", async () => {
+    const client = await connect();
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.map(t => t.name)).toEqual(DEFAULT_LIST);
+      expect(Math.ceil(JSON.stringify(tools).length / 4)).toBeLessThanOrEqual(4_300);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("--packs takes none, all or a comma list of families, by slug, id or skill name", () => {
     expect((parseArgs(["--packs", "drafting,ducts_pipes,mutinybim-electrical"]) as CliOptions).packs).toEqual(["drafting", "ducts-pipes", "electrical"]);
     expect((parseArgs(["--packs", "all"]) as CliOptions).packs).toBe("all");

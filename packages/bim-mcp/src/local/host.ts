@@ -105,7 +105,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     },
     approvals,
     previews: () => kept,
-    renderImages: (_extra, _args, model, requests) => renderScriptRequests(model, requests),
+    renderImages: (_extra, _args, model, requests, context) => renderScriptRequests(model, requests, context?.linkedSources ? { linked3d: context.linkedSources } : {}),
     exportFiles: localScriptFileExporter(options.exportsDir),
     runAnalyses:
       options.runAnalyses ??

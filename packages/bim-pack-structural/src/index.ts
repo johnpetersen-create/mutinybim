@@ -4,14 +4,15 @@
  * `@permitzip/bim-pack`, `@permitzip/bim-units`, zod and the kernel's
  * published subpaths.
  */
-export { STRUCTURAL_PACK, STRUCT_PACK_ID, STRUCT_PACK_VERSION, FOOTING_UNSUPPORTED_RULE } from "./pack";
+export { STRUCTURAL_PACK, STRUCT_PACK_ID, STRUCT_PACK_VERSION, FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE } from "./pack";
+export { MEMBER_CLASH_RULE_ID, BEARING_LENGTH_RULE_ID, BEAM_END_UNSUPPORTED_RULE_ID } from "./member-checks";
 export { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 export { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
 export { STRUCT_LIBRARY_ROWS } from "./library-rows";
 export { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, PRECAST_SCHEDULE, STRUCTURAL_SCHEDULE_TEMPLATES } from "./schedules";
 export { FLOOR_DECK_PLAN_GRAPHICS, PAD_FOOTING_PLAN_GRAPHICS, PRECAST_BEAM_PLAN_GRAPHICS, ROOF_DECK_PLAN_GRAPHICS, STEEL_BEAM_PLAN_GRAPHICS, STEEL_COLUMN_PLAN_GRAPHICS, STRUCTURAL_PLAN_GRAPHICS } from "./graphics";
 export { PAD_FOOTING_BODY, PRECAST_BEAM_BODY, STEEL_BEAM_BODY, STEEL_COLUMN_BODY, STRUCTURAL_BODIES, beamTopZ, extrudeProfile, precastSectionOf } from "./bodies";
-export { PAD_FOOTING_MEASURE_RULE, SECTIONED_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, STRUCTURAL_MEASURE_RULES } from "./measure";
+export { NAMED_SECTION_BEAM_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE, SECTIONED_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, STRUCTURAL_MEASURE_RULES } from "./measure";
 export { STRUCTURAL_CLASSES } from "./classes";
 export { STRUCTURAL_FIELD_PROVIDER } from "./fields";
 export { STRUCT_CLASSES, STRUCT_PARAMETER_SET, GRAVITY_LOAD_SERVICE, GRAVITY_LOAD_SERVICE_ID, LOAD_KEYS, LOAD_PATH_ADAPTER_ID } from "./catalog";
@@ -48,6 +49,7 @@ export { TRIBUTARY_RULE, TRIBUTARY_RULE_ID, TRIBUTARY_PURPOSE, beamStrips, deckS
 export { frameOf, frameSupportsOf, STRUCT_KEYS, OPERATING_WEIGHT_STORAGE, STANDARD_GRAVITY, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameEquipment, type FrameFooting, type FrameSupportColumn, type FrameSupports } from "./frame";
 export {
   structuralLoadPath,
+  beamEndColumn,
   columnBearings,
   supportBearings,
   LOAD_PATH_ADAPTER,

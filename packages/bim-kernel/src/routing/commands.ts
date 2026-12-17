@@ -40,7 +40,7 @@ import { RunPropagator, linkAt } from "./propagate";
 import { branchFitMessage, branchFitsTrunk, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, fittingLabel, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, routingIssues, runLabel, type RunIssue } from "./validate";
 import { pitchNodes } from "./pipe/commands";
-import { inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT, minSlopeFor } from "./pipe/design";
+import { gradeRule, inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT, minSlopeFor } from "./pipe/design";
 import { pipeBranchForAngle } from "./pipe/families";
 import { branchOrientation, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, slopeMeets, turnOrientation } from "./pipe/gravity";
 import { resolveSegmentFlowSign } from "./flow-direction";
@@ -115,9 +115,9 @@ export const routingCommandSchemas = [
     capEnd: z.boolean().optional(),
     /** Fittings this route places, per slot, over the system's defaults (the elbow or takeoff chosen while drawing). */
     fittings: z.partialRecord(z.enum(FITTING_SLOTS), z.object({ family: z.string().min(1).max(80), params: z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)])).optional() })).optional(),
-    /** Gravity drains: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for the size. */
+    /** Gravity pipe: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for gravity liquid; level for a system graded only when given one (`gradeRule`). Refused on pressure pipe and every run that isn't pipe. */
     slopeInPerFt: z.number().finite().min(0).max(MAX_PITCH_IN_PER_FT).optional(),
-    /** Gravity drains: which way the water runs. Absent: into the trunk for a branch, else from the first point to the last. */
+    /** Gravity pipe: which way it falls. Absent: into the trunk for a branch, else from the first point to the last. A system graded only when given a slope needs `slopeInPerFt` with it. */
     flow: z.enum(["with_points", "against_points"]).optional(),
     /** Lifted / pressurized run on a gravity system: skips gravity pitching and stamps `flow.pumped: true` on generated segments. Absent: auto-detected when starting from a pumped discharge or continuing a lifted run. */
     pumped: z.boolean().optional(),
@@ -680,11 +680,24 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
       (cmd.to !== undefined && cmd.to.kind === "part" && isPumpedEndpoint(b.working, cmd.to)));
   const pumped = pipe ? (cmd.pumped ?? autoPumped) : false;
   const gravity = pipe && isGravity(system.systemKind) && !pumped;
+  // A system graded only when given a slope (it drains back by gravity) falls as gravity liquid does when given one; absent, it stays level.
+  const rule = pipe ? gradeRule(system.systemKind) : "as_drawn";
+  const onRequest = rule === "when_given";
+  const asked = cmd.slopeInPerFt !== undefined || cmd.flow !== undefined;
+  // Pressure pipe and every run that isn't pipe run as drawn: say so rather than drop the slope. (A pack's kind the kernel doesn't size is left to its pack.)
+  if (asked && !pumped && rule === "as_drawn") {
+    refuse("invalid_value", `${system.name} is ${pipe ? "pressure pipe" : domainWord(cmd.domain)}, which runs as drawn: slope and flow grade gravity pipe. Leave them out, or give each point the height you want`);
+  }
+  if (onRequest && cmd.flow !== undefined && cmd.slopeInPerFt === undefined) {
+    refuse("invalid_value", `${system.name} stays level unless you give a slope; give the slope with the flow (1/8" per ft, say) so it drains back by gravity`);
+  }
+  const graded = gravity || (onRequest && cmd.slopeInPerFt !== undefined);
 
-  // Gravity drains: level legs fall towards the downstream end. A fixed connection keeps its height; a branch on a stack finds its own.
-  if (gravity && cmd.size.shape === "pipe") {
+  // Gravity liquid, and a system given a slope it takes on request: level legs fall towards the downstream end. A fixed connection keeps its height; a branch on a stack finds its own.
+  if (graded && cmd.size.shape === "pipe") {
     const inches = Math.round((cmd.size.nominalMm / 25.4) * 1000) / 1000;
-    const need = minSlopeFor(inches, system.design?.pipe);
+    // Graded on request: no minimum fall of its own, the slope given is the grade.
+    const need = gravity ? minSlopeFor(inches, system.design?.pipe) : 0;
     const slope = cmd.slopeInPerFt ?? need;
     if (!slopeMeets(slope, need)) refuse("invalid_value", `${inPerFtLabel(slope, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`);
     const flowWithPoints = cmd.flow ? cmd.flow === "with_points" : start?.kind !== "run_branch";

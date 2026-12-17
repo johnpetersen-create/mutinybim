@@ -1,5 +1,6 @@
 import { diagramNodes, drainSystemKinds, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
-import type { DiagramNode, DiagramPipe, ElementId, OneLineItem, OneLineTextLine, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+import type { UnitSystem, DiagramNode, DiagramPipe, ElementId, OneLineItem, OneLineTextLine, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+import { edgeLengthText } from "./edge-text";
 import { classifyPlumbingDevice } from "./plumbing-topology";
 import { defaultPipeLabels, fitRiserLayoutWidth, pipeLook, type PipeRef, type PipingLayout } from "./piping-layout";
 
@@ -174,6 +175,8 @@ function splitByGaps(a: Vec2, b: Vec2, len: number, cuts: ReadonlyArray<readonly
 
 export interface IsometricOptions {
   readonly labels?: readonly PipeLabel[];
+  /** The units lengths print in (the model's); absent, imperial. */
+  readonly units?: UnitSystem;
   /** Viewing azimuth quadrant (`"sw"` default, `"se"`, `"nw"`, `"ne"`). */
   readonly azimuth?: IsometricAzimuth;
   /** Optional floor levels for light elevation datum reference lines. */
@@ -431,7 +434,7 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
       if (l === "load" && edge.load && n.role !== "terminal") lines.push({ text: edge.load });
       if (l === "slope" && edge.slope) lines.push({ text: edge.slope });
       if (l === "invert" && edge.invert) lines.push({ text: edge.invert });
-      if (l === "length" && edge.lengthFt) lines.push({ text: `${edge.lengthFt} LF` });
+      if (l === "length" && edge.lengthFt) lines.push({ text: edgeLengthText(edge, opts.units) });
     }
     if (lines.length === 0) continue;
     labelled.add(best.id);

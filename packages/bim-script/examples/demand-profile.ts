@@ -109,6 +109,11 @@ export default defineScript({
     // The panel names the profile as its own, with the reason. A read that asks for no method now follows the panel,
     // and the schedule prints "Set on LP-1: <reason>". Without a reason the profile is not used and the schedule says so.
     electrical.setDemandProfile(ctx, panel, { profile: LAB_BENCHES.id, reason: "Bench circuits are metered together" });
+    // Review the same subtotal without selecting a device or feeder.
+    const inventory = ctx.read<{ sizingA: number | null; demand: { demandVa: number; minimumDeviceA: number | null; sizingHold?: { code: string } } }>(
+      "electrical.loads", { panel: "LP-1", nec_edition: NEC, profile: { ...LAB_BENCHES, id: "example.review", inventoryOnly: true } },
+    );
+    ctx.report("Inventory only", { subtotalVa: inventory.demand.demandVa, sizingA: inventory.sizingA, deviceA: inventory.demand.minimumDeviceA, hold: inventory.demand.sizingHold });
     const onPanel = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC });
 
     // The load classes a profile line can name: the eight the standard method has a row for, and any an add-on

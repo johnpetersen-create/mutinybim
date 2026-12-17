@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { canonicalJson, commandSchema, executeCommand, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, commandSchema, executeCommand, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { ElectricalLoadEngine, electricalCheck, executeServiceLayoutCommand, necElectricalRules, panelSchedule, planServiceLayout, serviceLayoutCommandSchemas, type ServiceLayoutRequest } from "@permitzip/bim-pack-electrical";
 import { Building, referenceBuilding } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
@@ -45,6 +45,14 @@ const REQUESTS: Readonly<Record<string, Omit<ServiceLayoutRequest, "levelId">>> 
 function reports(engine: ElectricalLoadEngine, model: Pick<ModelState, "elements">): string {
   const all = engine.distribution(model).map((id) => engine.report(model, id));
   return JSON.stringify(all.map((r) => (r ? { ...r, links: r.links.filter((link) => !link.linkId.startsWith("verified-spare-")).map(({ incomplete: _incomplete, ...link }) => link) } : r)));
+}
+
+/** These layouts predate explicit supply flow. Check the single incoming
+ * terminal before comparing every original field against the saved hashes. */
+function beforeSupplyDirection(def: PartTypeDefinition): PartTypeDefinition {
+  const terminal = def.familyName === "Meter and CT cabinet" ? { id: "line", label: "Line" } : { id: "feeder", label: "Feeder" };
+  expect(def.connectors).toMatchObject([{ ...terminal, domain: "electrical", systemKind: "power", direction: [0, 0, 1], flowDirection: "in" }]);
+  return { ...def, connectors: def.connectors.map(({ flowDirection: _direction, ...port }) => port) };
 }
 
 /**
@@ -135,14 +143,28 @@ describe("c6e: electrical goldens are identical before and after the move", () =
       const plan = planServiceLayout(b.head, { levelId: "lvl-1", ...request });
       if (!plan.ok) throw new Error(plan.reason);
       const bytes = JSON.stringify(plan.command);
-      expectGolden(`${name}.command`, JSON.stringify(stripUpgradedCabinetSymbol(plan.command)));
+      const previous = {
+        ...plan.command,
+        partTypes: plan.command.partTypes.map(t => ({ ...t, definition: beforeSupplyDirection(t.definition) })),
+      };
+      expectGolden(`${name}.command`, JSON.stringify(stripUpgradedCabinetSymbol(previous)));
       // The kernel's command check (a pack command now) reads it exactly as the command's own schema does, as the static union did.
       const parsed = commandSchema.safeParse(JSON.parse(bytes));
       expect(parsed.success).toBe(true);
       expect(parsed.success ? JSON.stringify(parsed.data) : null).toBe(JSON.stringify(serviceLayoutCommandSchemas[0].parse(JSON.parse(bytes))));
       const done = executeCommand(b.head, plan.command);
       if (!done.ok) throw new Error(done.error.message);
-      expect(GOLDENS[`${name}.elements.sha256`]?.sha256).toBe(sha(canonicalJson(stripUpgradedCabinetSymbol(done.model.elements))));
+      const previousElements = { ...done.model.elements };
+      for (const { typeId } of plan.command.partTypes) {
+        const type = previousElements[typeId];
+        if (type?.kind !== "part_type") throw new Error(`Missing pinned type ${typeId}`);
+        previousElements[typeId] = { ...type, definition: beforeSupplyDirection(type.definition) };
+      }
+      expect(GOLDENS[`${name}.elements.sha256`]?.sha256).toBe(sha(canonicalJson(stripUpgradedCabinetSymbol(previousElements))));
+      // Replay an older command. Its pinned ports must stay exactly as stored.
+      const replay = executeCommand(b.head, previous);
+      if (!replay.ok) throw new Error(replay.error.message);
+      expect(canonicalJson(replay.model.elements)).toBe(canonicalJson(previousElements));
       // The kernel dispatches it to the add-on's own executor: same result as calling it directly.
       const direct = executeServiceLayoutCommand(b.head, plan.command);
       if (!direct.ok) throw new Error(direct.error.message);

@@ -14,11 +14,11 @@ Turn it on: `/mcp` (the default list).
 
 Read once before writing a script. No args: index. stage: recipes. namespace(+search)/search/topic/example/command: lookup. library: saved scripts. script_id: inspect.
 
-Input: `example`?, `namespace`?, `search`?, `stage`?, `target_add_ons`?, `topic`?, `command`?, `library`?, `key`?, `version`?, `script_id`?, `lines`?, `grep`?, `context`?
+Input: `example`?, `namespace`?, `offset`?, `search`?, `stage`?, `target_add_ons`?, `topic`?, `command`?, `library`?, `key`?, `version`?, `script_id`?, `lines`?, `grep`?, `context`?
 
 ### bim_check_output
 
-Lint and syntax of a script with line numbers, kit calls and commands that don't exist, and what its reads send (with model_id); or the kernel's checks on an output. Runs and saves nothing. The answer's script_id names the script in later calls.
+Check syntax, kit calls, commands and reads (with model_id) or validate output against the kernel. No run or save. Reuse script_id as script.id.
 
 Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`?, `selection`?, `output`?
 

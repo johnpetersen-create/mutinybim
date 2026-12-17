@@ -32,10 +32,26 @@ export function blankModel(modelId: string): ModelState {
   return { ...made.model, revision: 0 as ModelState["revision"] };
 }
 
+// The installed sample is the same for every new model. Cache only a serialized
+// copy of the built-in seed. Neither a preview nor a customer's live model can
+// mutate the template or share nested records with a subsequent creation.
+let sampleContents: string | undefined;
+function sampleModel(modelId: string): ModelState {
+  if (sampleContents === undefined) {
+    const seed = createShowcaseDemoModel("starter-template-showcase");
+    const { modelId: templateId, ...contents } = seed;
+    const encoded = canonicalJson(contents);
+    // Rebuild with the actual id if a future seed embeds self-references.
+    sampleContents = encoded.includes(templateId) ? "" : encoded;
+  }
+  if (!sampleContents) return createShowcaseDemoModel(modelId);
+  return { ...JSON.parse(sampleContents) as Omit<ModelState, "modelId">, modelId };
+}
+
 /** The hosted app's two registered starters, used for both creation and discovery. */
 const STARTERS = {
   blank: { label: "A blank model", build: blankModel },
-  sample: { label: "The sample building showcase", build: createShowcaseDemoModel },
+  sample: { label: "The sample building showcase", build: sampleModel },
 } as const;
 
 export type StarterKind = keyof typeof STARTERS;

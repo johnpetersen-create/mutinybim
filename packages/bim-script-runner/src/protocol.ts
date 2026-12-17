@@ -78,7 +78,7 @@ export function childEnv(): Record<string, string> {
 export type ChildLine =
   | { readonly ready: true; readonly heapLimitMb: number }
   | { readonly ok: true; readonly output: unknown; readonly manifest: unknown }
-  | { readonly ok: false; readonly message: string; readonly kernel_code?: string; readonly element_ids?: readonly string[] };
+  | { readonly ok: false; readonly message: string; readonly manifest?: unknown; readonly kernel_code?: string; readonly element_ids?: readonly string[] };
 
 /** The longest failure message a run result carries (the host's result schema takes 4,000 characters; longer ones were refused whole). */
 export const RUN_MESSAGE_MAX = 3500;

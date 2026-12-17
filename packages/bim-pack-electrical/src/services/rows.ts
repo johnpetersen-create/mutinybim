@@ -1,4 +1,4 @@
-import { ROUTING_PROFILE_FEATURE, type FittingFamilyRow, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
+import { SERVICES_REGISTRY_FEATURE, ROUTING_PROFILE_FEATURE, type FittingFamilyRow, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
 
 /**
  * The Electrical add-on's service rows (`SERVICE_POINT`, round 14 K14): power
@@ -8,6 +8,22 @@ import { ROUTING_PROFILE_FEATURE, type FittingFamilyRow, type ServiceLineCodeDef
  */
 
 const dist = (predefinedType: string) => ({ system: "IfcDistributionSystem" as const, predefinedType });
+
+/** Signal-only ports have no branch-circuit load or mains adapter. */
+export const CONTROL_SERVICE: ServiceRow = {
+  id: "electrical.controls", label: "Control signal", discipline: "electrical", medium: "signal",
+  regime: "signal", connector: "electrical", quantities: [], asSystem: true, asLoad: false,
+  ifc: dist("SIGNAL"), graphics: { colour: "#8060b8", pattern: "solid" }, feature: SERVICES_REGISTRY_FEATURE, flowUnit: "",
+};
+
+/** A battery string is an isolated DC link. Its rating does not represent
+ * a panel load and must never be treated as 480 V line-to-line AC. */
+export const BATTERY_DC_SERVICE: ServiceRow = {
+  id: "electrical.battery_dc", label: "Battery DC bus", discipline: "electrical", medium: "electric",
+  regime: "electric", connector: "electrical", quantities: [], asSystem: true, asLoad: false,
+  // A switchboard tie or feeder named "bus" alone is still AC power.
+  ifc: { ...dist("ELECTRICAL"), portKeywords: ["battery", "dc"] }, graphics: { colour: "#8060b8", pattern: "solid" }, feature: SERVICES_REGISTRY_FEATURE, flowUnit: "",
+};
 
 export const ELECTRICAL_SERVICE_ROWS: readonly ServiceRow[] = [
   { id: "power", label: "Power", discipline: "electrical", medium: "electric", regime: "electric", connector: "electrical", adapter: "electrical", quantities: ["load.va"], asSystem: true, asLoad: true, ifc: dist("ELECTRICAL"), graphics: { colour: "#d9a21b", pattern: "solid" }, flowUnit: "VA", solver: "nec_demand" },

@@ -21,6 +21,15 @@ export function setImportedBodySource(next: ImportedBodySource | null): void {
   source = next;
 }
 
+// Secondary sources can provide a verified local preview without replacing
+// the model host. A host that has loaded an asset always takes precedence.
+const fallbacks = new Set<ImportedBodySource>();
+
+export function addImportedBodyFallback(fallback: ImportedBodySource): () => void {
+  fallbacks.add(fallback);
+  return () => { fallbacks.delete(fallback); };
+}
+
 export function effectiveImportedBody(ref: ImportedBodyRef, detail: DetailLevel): TriangleMesh | null {
   return importedBody(ref, detail) ?? (detail === "fine" ? null : importedBody(ref, "fine"));
 }
@@ -41,7 +50,14 @@ export function importedBodyGeometryKey(ref: ImportedBodyRef, detail: DetailLeve
 }
 
 export function importedBody(ref: ImportedBodyRef, detail: DetailLevel): TriangleMesh | null {
-  return source ? source.body(ref, detail) : null;
+  const primary = source?.body(ref, detail);
+  if (primary || fallbacks.size === 0) return primary ?? null;
+  if (detail !== "fine" && source?.body(ref, "fine")) return null;
+  for (const fallback of fallbacks) {
+    const mesh = fallback.body(ref, detail);
+    if (mesh) return mesh;
+  }
+  return null;
 }
 
 /** A source over bodies already read, keyed by content hash (hosts and tests). */

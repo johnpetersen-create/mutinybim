@@ -410,12 +410,9 @@ export default defineScript({
       fixture.box({ length: mm(40), width: mm(60), height: mm(80) });
       const common = { id: "mate", label: "Fixture opening", domain: "duct", systemKind: "supply_air", facing: "bottom",
         at: [mm(20), mm(30), mm(40)] } as const;
-      if (rectangular) fixture.connectorAt({ ...common, at: [...common.at], shape: "rect", width: mm(100), height: mm(50) });
+      if (rectangular) fixture.connectorAt({ ...common, at: [...common.at], shape: "rect", width: mm(100), height: mm(50), widthAxis: [1, 0, 0] });
       else fixture.connectorAt({ ...common, at: [...common.at], shape: "round", diameter: mm(100) });
-      const definition = fixture.build();
-      return { typeId, definition: rectangular ? {
-        ...definition, connectors: definition.connectors.map((c) => ({ ...c, widthAxis: [1, 0, 0] as [number, number, number] })),
-      } : definition };
+      return { typeId, definition: fixture.build() };
     };
     ctx.edit({ type: "save_part_types", label: "Distinct synthetic mounted connector profiles",
       types: [type("b04.adapter", true), type("b04.round", false)] });
@@ -517,7 +514,7 @@ export default defineScript({
 
 ## equipment.changeType
 
-Points placed equipment at another type. Each part stays where it is, with its mark and its connections. The new type supplies the geometry, the parameters and, for electrical equipment, the single-line symbol.
+Points placed equipment at another type. Each part stays where it is, with its mark and its connections. The new type supplies the geometry, the parameters and, for electrical equipment, the single-line symbol. A terminal whose new neck doesn't fit its run is refused; swap it with its run in one edit with `routes.resize({ retypeEnd })` (example `swap-terminal-neck-size`).
 
 ```ts
 changeType(ctx: ScriptContext, spec: { parts: string | readonly string[]; type: string }): void

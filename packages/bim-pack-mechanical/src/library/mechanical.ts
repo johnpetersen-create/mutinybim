@@ -1,4 +1,7 @@
 import type { BuiltinPartTypeRow, Dim, LibraryEntry, ParamDef, PartConnector, PartPrimitive, PartTypeDefinition, SymbolPrimitive } from "@permitzip/bim-kernel";
+import { mechanicalProducts } from "./products";
+import { ventilationFamilies } from "./ventilation-products";
+import { coolingFamilies } from "./cooling-products";
 
 /**
  * Starter mechanical types (ceiling air terminals, packaged rooftop units,
@@ -39,7 +42,7 @@ function cross(w: string, d: string): SymbolPrimitive[] {
 }
 
 function power(id: string, z: Dim, voltage: Dim, poles: number, load: Dim): PartConnector {
-  return { id, label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
+  return { id, label: "Power", domain: "electrical", systemKind: "power", flowDirection: "in", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
 }
 
 const innerFace: SymbolPrimitive = { kind: "rect", center: [0, 0], size: [{ param: "face_size", scale: 0.6 }, { param: "face_size", scale: 0.6 }] };
@@ -62,6 +65,7 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
           label: "Neck",
           domain: "duct",
           systemKind: system,
+          flowDirection: system === "supply_air" ? "in" : "out",
           position: [0, 0, 150],
           direction: [0, 0, 1],
           shape: "round",
@@ -219,16 +223,17 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
     },
   };
 
+  const generic = [
+    ceilingTerminal("builtin:supply-diffuser-24@1", '24x24, 8" neck', "supply_air", 24, 8, 150),
+    ceilingTerminal("builtin:return-grille-24@1", '24x24, 12" neck', "return_air", 24, 12, 400),
+    ceilingTerminal("builtin:exhaust-grille-12@1", '12x12, 6" neck', "exhaust_air", 12, 6, 75),
+    RTU_V2,
+    INLINE_FAN,
+    INLINE_FAN_OA,
+    VAV_V2,
+  ];
   return {
-    offered: [
-      ceilingTerminal("builtin:supply-diffuser-24@1", '24x24, 8" neck', "supply_air", 24, 8, 150),
-      ceilingTerminal("builtin:return-grille-24@1", '24x24, 12" neck', "return_air", 24, 12, 400),
-      ceilingTerminal("builtin:exhaust-grille-12@1", '12x12, 6" neck', "exhaust_air", 12, 6, 75),
-      RTU_V2,
-      INLINE_FAN,
-      INLINE_FAN_OA,
-      VAV_V2,
-    ],
+    offered: [...generic, ...mechanicalProducts(generic), ...ventilationFamilies(version), ...coolingFamilies(version)],
     superseded: [RTU, VAV],
   };
 }

@@ -74,7 +74,7 @@ function reportAll(engine: ElectricalLoadEngine, model: ModelState): string {
   for (const id of engine.distribution(model)) {
     const r = engine.report(model, id);
     if (!r) throw new Error(`[perf/electrical] no report for ${id}`);
-    parts.push(`${id}:${r.connectedVa.toFixed(3)}:${r.demand.demandVa.toFixed(3)}:${r.demand.sizingVa.toFixed(3)}:${r.perPhase.map((p) => p.va.toFixed(3)).join("/")}:${r.capacity.limitA?.toFixed(3) ?? "-"}:${r.findings.length}`);
+    parts.push(`${id}:${r.connectedVa.toFixed(3)}:${r.demand.demandVa.toFixed(3)}:${r.demand.sizingVa?.toFixed(3) ?? "-"}:${r.perPhase.map((p) => p.va.toFixed(3)).join("/")}:${r.capacity.limitA?.toFixed(3) ?? "-"}:${r.findings.length}`);
   }
   return parts.join("\n");
 }
@@ -161,6 +161,7 @@ function main(): void {
         const top = engine.report(head, syn.mdpId);
         const own = engine.report(head, panel);
         if (!top || !own) throw new Error("[perf/electrical] report lost after an edit");
+        if (top.demand.sizingVa === null) throw new Error("Expected a sizing profile");
         return top.demand.sizingVa + own.connectedVa;
       }).ms,
     );

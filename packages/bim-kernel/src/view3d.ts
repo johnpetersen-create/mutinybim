@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { elementSolid, planPointsOf } from "./drawing/solids";
+import { elementSolid, meshAabbCorners, planPointsOf } from "./drawing/solids";
 import { levelContentExtent, type Rect } from "./view-extents";
 import { round } from "./geometry";
 import { modelLevels, viewFloorMm } from "./levels";
@@ -296,6 +296,7 @@ export function elementsAabb(model: ModelState, ids: readonly string[]): Aabb3 |
     const before = points.length;
     for (const piece of solid?.pieces ?? []) points.push(...piece.r0, ...piece.r1);
     for (const [a, b] of solid?.centerline ?? []) points.push(a, b);
+    if (solid?.mesh) points.push(...meshAabbCorners(solid.mesh.positions));
     if (points.length === before) for (const q of planPointsOf(el)) points.push(p(q.x, q.y, floor));
   }
   return points.length === 0 ? null : aabbOf(points);

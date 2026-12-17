@@ -1,3 +1,4 @@
+import { projectPiece } from "./showcase-fitout";
 import {
   BUILTIN_LIBRARY_VERSION,
   type ParamDef,
@@ -1317,7 +1318,7 @@ export const SHOWCASE_CAFE_ISLAND_VISUAL: () => PartVisualAsset = createMemoized
 /**
  * 3. Architectural Conference Table (10'-0" × 4'-0" × 30" H):
  * Boat-shaped chamfered American walnut slab top, twin sculpted fluted oval
- * brushed-brass & bronze architectural pedestals, and inlaid power grommet.
+ * brushed-brass & bronze architectural pedestals, and inlaid cable grommet.
  */
 export const SHOWCASE_CONF_TABLE_VISUAL: () => PartVisualAsset = createMemoizedVisualAsset("showcase_conf_table", (m) => {
   // 16-point convex boat/tonneau walnut slab profile (3048 × 1219 mm)
@@ -1642,8 +1643,7 @@ export const SHOWCASE_LOUNGE_SOFA: { readonly id: string; readonly definition: P
     typeName: "7'-6\" 3-Seat Ivory Bouclé Lounge Sofa",
     category: "generic",
     description: "Architectural 3-seat lounge sofa with rounded ivory bouclé cushions, bolster armrests, and splayed walnut legs.",
-    typeParams: [txt("material_id", "Material")],
-    typeValues: { material_id: "architecture.fabric_boucle" },
+    ...projectPiece("architecture.fabric_boucle", 760, "Bouclé upholstery over a walnut frame with four turned legs."),
     instanceParams: [txt("room", "Room")],
     connectors: [],
     geometry: [
@@ -1683,8 +1683,7 @@ export const SHOWCASE_LOUNGE_ARMCHAIR: { readonly id: string; readonly definitio
     typeName: "31\" Cognac Leather & Walnut Sled Armchair",
     category: "generic",
     description: "Sculpted full-grain cognac saddle-leather accent lounge chair in a continuous American walnut sled frame.",
-    typeParams: [txt("material_id", "Material")],
-    typeValues: { material_id: "architecture.leather_cognac" },
+    ...projectPiece("architecture.leather_cognac", 760, "Cognac leather upholstery with walnut sled supports."),
     instanceParams: [txt("room", "Room")],
     connectors: [],
     geometry: [
@@ -1717,8 +1716,7 @@ export const SHOWCASE_COFFEE_TABLE: { readonly id: string; readonly definition: 
     typeName: "42\" Ø Carrara Marble & Brushed Brass Coffee Table",
     category: "generic",
     description: "Low circular honed Carrara marble coffee table poised on a brushed-brass tripod and drum base.",
-    typeParams: [txt("material_id", "Material")],
-    typeValues: { material_id: "architecture.marble_carrara" },
+    ...projectPiece("architecture.marble_carrara", 457, "1067 mm marble disc on a brushed brass pedestal."),
     instanceParams: [txt("room", "Room")],
     connectors: [],
     geometry: [
@@ -1751,8 +1749,7 @@ export const SHOWCASE_OLIVE_TREE: { readonly id: string; readonly definition: Pa
     typeName: "7'-6\" Potted Olive Tree in Fluted Plaster Planter",
     category: "generic",
     description: "Architectural indoor olive tree in a fluted warm plaster planter with organic soil bed, multi-branch trunk, and layered canopy.",
-    typeParams: [txt("material_id", "Material")],
-    typeValues: { material_id: "architecture.plaster_warm" },
+    ...projectPiece("architecture.plaster_warm", 457, "Plaster planter with a brass rim and mulch. Hand watering, no irrigation connection."),
     instanceParams: [txt("room", "Room")],
     connectors: [],
     geometry: [

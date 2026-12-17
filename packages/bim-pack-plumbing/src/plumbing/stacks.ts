@@ -1,5 +1,5 @@
 import { pipeCarriesQuantity } from "../fields/plumbing";
-import { roomOf, runNeighbours, floorAt, levelElevationOf, elementsOfKind } from "@permitzip/bim-kernel";
+import { roomOf, runNeighbours, floorAt, levelElevationOf, elementsOfKind, buildingStories } from "@permitzip/bim-kernel";
 import type { RunSegment, BimElement, ElementId, Level } from "@permitzip/bim-kernel";
 import { advanceVerticalRunIndex, bottomEnd, chainAt, endHeightMm, verticalRunIndex, type VerticalChain, type VerticalRunFilter, type VerticalRunIndex } from "./chains";
 import { namedVerticalRuns, verticalRunSettings } from "./element";
@@ -139,10 +139,12 @@ function midHeight(elements: Elements, seg: RunSegment): number {
 }
 
 function floorsOf(elements: Elements, chain: VerticalChain, drainage: boolean): StackFloor[] {
-  const levels = levelsLowToHigh(elements);
+  // Floors are building stories (#1290): a datum the stack passes ("U.S. 4TH FLOOR BEAM", "L1 Ceiling")
+  // is not a floor of its own, so its pieces file under the story below, as a riser is cut (#1260).
+  const levels = buildingStories(levelsLowToHigh(elements));
   const byLevel = new Map<string, { level: Level | null; pieces: RunSegment[]; offsets: RunSegment[] }>();
   const slot = (seg: RunSegment) => {
-    // A piece belongs to the floor it runs through (its middle); a model with no levels uses the piece's own.
+    // A piece belongs to the story it runs through (its middle); a model with no levels uses the piece's own.
     const level = floorAt(levels, midHeight(elements, seg)) ?? null;
     const key = level?.id ?? seg.levelId;
     let s = byLevel.get(key);

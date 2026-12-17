@@ -8,7 +8,7 @@ import { exampleRooftopUnit } from '@permitzip/bim-kernel'
 import { createDemoFirmParts } from '../../bim-editor/demo/local-firm-parts'
 
 async function startServer(db: string, port = '0') {
-  const child = spawn(process.execPath, ['--import', 'tsx', 'packages/bim-devserver/src/server.ts'], {
+  const child = spawn(process.execPath, ['packages/bim-devserver/scripts/start.mjs'], {
     cwd: path.resolve(__dirname, '../../..'),
     env: { ...process.env, BIM_DEV_AUTHORITY_URL: '', BIM_DEV_EDITOR: 'lazy', BIM_DEV_PORT: port, BIM_DEV_FIRM_PARTS_DB: db },
     stdio: ['ignore', 'pipe', 'pipe'],

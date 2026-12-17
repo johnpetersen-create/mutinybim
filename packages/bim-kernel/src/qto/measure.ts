@@ -1,5 +1,5 @@
 import { elementClass } from "../categories/element";
-import { beamDimensions } from "../elements/read";
+import { statedBeamDimensions } from "../elements/read";
 import { elementTypeValue } from "../elements/types";
 import { elementsOfKind } from "../store";
 import { activePackSet } from "../packs/scope";
@@ -233,15 +233,22 @@ const BEAM_RULE: MeasureRuleDef = {
   id: "kernel.beam",
   label: "Beams",
   kinds: ["beam"],
-  measures: [primary({ ...LENGTH, from: "centreline length, slope included" }), COUNT, { key: "qto.volume", kind: "volume", unit: "m3", from: "width × vertical depth × plan length", label: "Volume" }, MASS_LINEAR],
+  measures: [
+    primary({ ...LENGTH, from: "centreline length, slope included" }),
+    COUNT,
+    { key: "qto.volume", kind: "volume", unit: "m3", from: "width × vertical depth × plan length (its own size, else its type's)", label: "Volume" },
+    MASS_LINEAR,
+  ],
   measure(el, elements) {
     if (el.kind !== "beam") return {};
     const { lengthMm, planMm } = lineLengthsMm(el);
     const length = lengthMm / MM_PER_M;
     const out: Record<string, number> = { "qto.length": length, "qto.count": 1 };
-    // The kernel's beam is a rectangle (`beamDimensions`); a pack rule for a sectioned class measures its own section.
-    const { widthMm, depthMm } = beamDimensions(elements, el);
-    out["qto.volume"] = (widthMm * depthMm * planMm) / (MM2_PER_M2 * MM_PER_M);
+    // The kernel's beam is a rectangle; a pack rule for a sectioned class (or a named catalogue section) measures its own section.
+    // Its depth is plumb, so a sloped beam's prism is the plan length × that depth. An unstated size has no volume:
+    // the drawing's 200 × 400 mm placeholder is no quantity to price.
+    const size = statedBeamDimensions(elements, el);
+    if (size) out["qto.volume"] = (size.widthMm * size.depthMm * planMm) / (MM2_PER_M2 * MM_PER_M);
     withLinearMass(out, elements, el, length);
     return out;
   },

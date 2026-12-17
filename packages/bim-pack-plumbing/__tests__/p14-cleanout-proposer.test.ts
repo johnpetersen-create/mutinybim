@@ -11,6 +11,9 @@
  *
  * Fails on round 13: there was no cleanout proposer and no way to put a part
  * on a pipe.
+ *
+ * The drain's upper end is a UPC 707.4 spot: these fixtures are a UPC project. Under the IPC 2021
+ * (and the VPC built on it) there is no upper-end spot; issue-1302-cleanout-rule.test.ts covers that.
  */
 import { PROPOSER_POINT, proposersFor, runNeighbours, partNode, type ElementId, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { acceptCleanoutsCommand, CLEANOUT_PROPOSER_ID, PLUMBING_GAS_PACK, proposeCleanouts, type CleanoutAnswer } from "../src";
@@ -29,6 +32,7 @@ function answer(m: ModelState, ids: readonly string[], spacingFt?: number): Clea
  */
 function site(toManhole = true): SewerSite {
   const s = new SewerSite();
+  s.ok({ type: "save_catalog_entry", entry: { type: "plumbing_settings", name: "Project", sizingMode: "check", codeRules: { codeBasis: "UPC 2021" } } });
   s.drawDrain();
   s.manhole({ invertFt: -20, rimFt: 0 });
   if (!toManhole) return s;

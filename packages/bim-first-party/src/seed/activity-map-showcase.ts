@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import { computeGanttSchedule, constructionStages, organizationOf, sha256HexOf, stageMembersOf, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { mapConstructionActivities } from "@permitzip/bim-kernel/schedules";
 
@@ -282,7 +283,7 @@ export function activityMapShowcaseCommands(model: ModelState): readonly Command
       name: "4D Sequencing — Phase 1 (Site Clearing & Building A)",
       viewType: "floor_plan",
       crop: { min: pt(-48 * FT, -38 * FT), max: pt(96 * FT, 66 * FT) },
-      props: { level: "Level 1", scale: 192, cutHeightMm: 1400, discipline: "architecture" },
+      props: { level: "Level 1", scale: 192, cutHeightMm: 1400, discipline: "architecture", ...CAMPUS_KEY_PLAN },
     },
     {
       type: "create_view",
@@ -290,7 +291,7 @@ export function activityMapShowcaseCommands(model: ModelState): readonly Command
       name: "4D Sequencing — Phase 2 (Building B Data Center & Yard)",
       viewType: "floor_plan",
       crop: { min: pt(104 * FT, -14 * FT), max: pt(244 * FT, 98 * FT) },
-      props: { level: "Level 1", scale: 192, cutHeightMm: 3400, discipline: "architecture" },
+      props: { level: "Level 1", scale: 192, cutHeightMm: 3400, discipline: "architecture", ...CAMPUS_KEY_PLAN },
     },
     { type: "create_sheet", sheetId, number: "G-721", name: "CAMPUS 4D SEQUENCING & GANTT SCHEDULE", discipline: "general", group: "Coordination", sortOrder: 721 },
     { type: "place_viewport", viewportId: "vp-4d-phase1", sheetId, viewId: "view-4d-phase1", center: { x: 215, y: 175 } },

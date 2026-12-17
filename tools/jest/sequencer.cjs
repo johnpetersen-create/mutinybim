@@ -21,7 +21,9 @@ module.exports = class TestSequencer extends JestSequencer {
       test,
     ]));
     if (!byPath.has(scale) || !byPath.has(examples) || !byPath.has(assistant)) return selected;
-    const move = byPath.get(scale);
-    return first ? [...selected, move] : selected.filter(test => test !== move);
+    // The full example replay now takes longer than scale and assistant combined.
+    // Keep it away from the assistant suite. The first runner has spare capacity.
+    const move = [byPath.get(scale), byPath.get(examples)];
+    return first ? [...selected, ...move] : selected.filter(test => !move.includes(test));
   }
 };

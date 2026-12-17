@@ -100,6 +100,11 @@ export interface ImportGroupContext {
   /** A record of the plan as it stands (a converted part's type), or one the model already has. */
   record(id: ElementId): BimElement | undefined;
   /**
+   * The connector a converted part's port became, by the product's and the port's ids in the file. Null: that port
+   * didn't become a connector here, or the part's rule doesn't say. Absent: this context can't tell.
+   */
+  connectorOf?(productSourceId: string, portId: string): string | null;
+  /**
    * Values the file gives, in the group's property sets, for the class's fields that a command writes (a field
    * whose `ifc` home is that set and property, and whose writer is `command`): each with the command's argument
    * for it and the field's label. A number is in the field's unit; `value` is null when the file gives a number

@@ -326,7 +326,7 @@ export function lineWeightsPatch(current: ViewProps["lineWeights"], input: LineW
 
 /** A live diagram view: its kind and hints, what it draws now and any warnings (it is never stored line work). */
 function liveDiagramSummary(model: ModelState, v: ViewElement) {
-  const ev = evaluateDiagram(model.elements, v);
+  const ev = evaluateDiagram(model.elements, v, unitSystemOf(model));
   return {
     kind: v.props?.diagram?.kind ?? "one_line",
     hints: v.props?.diagram?.hints ?? {},

@@ -18,6 +18,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.edit`](#ctxedit): One kernel command, applied at once to the script's working copy (later steps see it).
 - [`ctx.label`](#ctxlabel): What the edits do, in words, for the Approve card ("Receptacles every 12 ft, Level 2").
 - [`ctx.reviewActions`](#ctxreviewactions): Require an exact model action review.
+- [`ctx.partTravelContact`](#ctxparttravelcontact): Check one rigid slide or hinge swing from the current driver to the requested target.
 - [`ctx.report`](#ctxreport): Shows a value the script read or worked out to the agent: it comes back as `report` in bim_run_script's answer, beside the preview.
 - [`ctx.render`](#ctxrender): Queues a sheet or view PNG image (up to 6 per run) to be rasterized by the host and attached directly to bim_run_script's response so a vision-capable agent can inspect rendered sheets and human markups.
 - [`ctx.export`](#ctxexport): Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format).
@@ -358,6 +359,32 @@ export default defineScript({
     ctx.reviewActions();
     const sheet = documents.sheet(ctx, { number: "G-707", name: "Synthetic action receipt" });
     ctx.report("Proposed sheet", sheet);
+  },
+});
+```
+
+</details>
+
+## ctx.partTravelContact
+
+Check one rigid slide or hinge swing from the current driver to the requested target. A contact bracket gives the last proved-clear value and a tested contact pose. An incomplete read or unsupported solid can return not-checked.
+
+```ts
+partTravelContact(partId: string, positionId: string, target: number): {kind: "clear"} | {kind: "contact-bracket"; clearValue: number; contactValue: number; obstacleId: string} | {kind: "not-checked"; reason: string}
+```
+
+Topics: door, swing, hinge, slide, travel, first contact
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Door swing", ctx.partTravelContact("showcase-hinge-door", "swing", 1));
   },
 });
 ```
@@ -904,13 +931,13 @@ export default defineScript({
 
 ## ctx.decisions.query
 
-Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries; omits `privateNote` by default unless host authorized `includePrivateNotes: true`). A subject outside the script's `reads`, or a `key` across the whole model, needs `"determination"` in `reads.kinds` (the call stops and says so).
+Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries; omits `privateNote` by default unless host authorized `includePrivateNotes: true`). Each item has its `key` at the top level; a determination also has its decided `value` (with `unit` and `edition` when recorded), so a script can confirm the code of record: `ctx.decisions.query({ subjectId: "model", key: "code_of_record.electrical" })[0]?.value` ("NEC 2023"). `ctx.model.ofKind("determination")` returns the stored records, whose key and value sit under `record.determination`. A subject outside the script's `reads`, or a `key` across the whole model, needs `"determination"` in `reads.kinds` (the call stops and says so).
 
 ```ts
 decisions.query(filter?: DecisionQueryFilter): readonly DecisionImpactSummary[]
 ```
 
-Topics: query decisions, provenance, determinations, rules
+Topics: query decisions, provenance, determinations, rules, code of record, code_of_record.electrical, determination key, determination value, confirm code edition
 
 <details><summary>Example script</summary>
 
@@ -918,9 +945,11 @@ Topics: query decisions, provenance, determinations, rules
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { levels: true, kinds: ["determination"] },
   parameters: {},
   run(ctx) {
+    const code = ctx.decisions.query({ subjectId: "model", key: "code_of_record.electrical" })[0];
+    ctx.report("Electrical code of record", code ? { key: code.key, value: code.value, edition: code.edition } : "none recorded");
     ctx.report("decisions", ctx.decisions.query({ includeModelWide: true, limit: 10 }));
   },
 });

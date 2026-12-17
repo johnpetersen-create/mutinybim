@@ -13,6 +13,10 @@ import { sectionById } from "./sections";
  *
  * - Steel beams and columns: volume = AISC area × length, weight = section
  *   weight × length.
+ * - A plain beam (no steel or precast class) whose section name, its own or
+ *   its type's `struct.section`, is in either catalogue: measured by that
+ *   section, as its class would be, not by its width × depth box. Any other
+ *   plain beam falls through to the kernel's rectangle.
  * - Precast beams and columns: volume = catalogue profile area × plan span or height (the
  *   same outline the 3D body extrudes), weight = volume × the row's unit weight.
  * - Pad footings: volume = width × depth × thickness.
@@ -39,13 +43,13 @@ function sectionName(elements: Elements, el: BimElement): string | null {
   return null;
 }
 
-/** Section area (m²) and weight (kg per m) of a member's catalogue section, steel or precast; null when it names none. */
-function sectionAreaAndMass(elements: Elements, el: BimElement): { readonly areaM2: number; readonly kgPerM: number } | null {
+/** Section area (m²) and weight (kg per m) of a member's catalogue section, steel or precast; null when it names none. `plumb` marks a precast profile, swept with plumb ends. */
+function sectionAreaAndMass(elements: Elements, el: BimElement): { readonly areaM2: number; readonly kgPerM: number; readonly plumb: boolean } | null {
   const precast = precastSectionOf(elements, el);
-  if (precast) return { areaM2: to(precast.area, "m2"), kgPerM: to(precast.area, "m2") * to(precast.density, "kg/m3") };
+  if (precast) return { areaM2: to(precast.area, "m2"), kgPerM: to(precast.area, "m2") * to(precast.density, "kg/m3"), plumb: true };
   const name = sectionName(elements, el);
   const steel = name ? sectionById(name) : null;
-  if (steel) return { areaM2: to(steel.area, "m2"), kgPerM: to(steel.weight, "N/m") / STANDARD_GRAVITY };
+  if (steel) return { areaM2: to(steel.area, "m2"), kgPerM: to(steel.weight, "N/m") / STANDARD_GRAVITY, plumb: false };
   return null;
 }
 
@@ -55,24 +59,44 @@ function withMass(out: Record<string, number>, elements: Elements, el: BimElemen
   else if (kgPerM !== null) out["qto.mass"] = kgPerM * sweepM;
 }
 
+const BEAM_SECTION_MEASURES: readonly MeasureDef[] = [{ key: "qto.length", kind: "length", unit: "m", from: "centreline length", label: "Length", primary: true }, COUNT, VOLUME_SECTION, MASS_SECTION];
+
+function measureSectionedBeam(el: BimElement, elements: Elements): Readonly<Record<string, number>> {
+  if (el.kind !== "beam") return {};
+  const { planMm, lengthMm } = lineLengthsMm(el);
+  const length = lengthMm / MM_PER_M;
+  const out: Record<string, number> = { "qto.length": length, "qto.count": 1 };
+  const sec = sectionAreaAndMass(elements, el);
+  // The tee mesh has plumb ends. Its density applies to its enclosed volume.
+  // A specified mass per metre and rolled steel weights follow the actual line.
+  const sweepM = el.classId === "struct.beam_precast" || sec?.plumb === true ? planMm / MM_PER_M : length;
+  if (sec) out["qto.volume"] = sec.areaM2 * sweepM;
+  withMass(out, elements, el, length, sec?.kgPerM ?? null, sweepM);
+  return out;
+}
+
 export const SECTIONED_BEAM_MEASURE_RULE: MeasureRuleDef = {
   id: "struct.beam_section",
   label: "Steel and precast beams",
   classes: ["struct.beam_steel", "struct.beam_precast"],
-  measures: [{ key: "qto.length", kind: "length", unit: "m", from: "centreline length", label: "Length", primary: true }, COUNT, VOLUME_SECTION, MASS_SECTION],
-  measure(el, elements) {
-    if (el.kind !== "beam") return {};
-    const { planMm, lengthMm } = lineLengthsMm(el);
-    const length = lengthMm / MM_PER_M;
-    const out: Record<string, number> = { "qto.length": length, "qto.count": 1 };
-    const sec = sectionAreaAndMass(elements, el);
-    // The tee mesh has plumb ends. Its density applies to its enclosed volume.
-    // A specified mass per metre and rolled steel weights follow the actual line.
-    const sweepM = el.classId === "struct.beam_precast" ? planMm / MM_PER_M : length;
-    if (sec) out["qto.volume"] = sec.areaM2 * sweepM;
-    withMass(out, elements, el, length, sec?.kgPerM ?? null, sweepM);
-    return out;
-  },
+  measures: BEAM_SECTION_MEASURES,
+  measure: measureSectionedBeam,
+};
+
+/**
+ * A plain beam that names a catalogue section (an inverted tee drawn as a
+ * plain beam with a type whose `struct.section` is "IT42/24"): its section's
+ * area, not the width × depth box around it. `appliesTo` leaves every other
+ * plain beam to the kernel's rectangle (`kernel.beam`), so a beam with no
+ * catalogue section keeps that basis and one with no size still has no volume.
+ */
+export const NAMED_SECTION_BEAM_MEASURE_RULE: MeasureRuleDef = {
+  id: "struct.beam_named_section",
+  label: "Beams that name a catalogue section",
+  classes: ["struct.beam"],
+  appliesTo: (el, elements) => el.kind === "beam" && sectionAreaAndMass(elements, el) !== null,
+  measures: BEAM_SECTION_MEASURES,
+  measure: measureSectionedBeam,
 };
 
 export const SECTIONED_COLUMN_MEASURE_RULE: MeasureRuleDef = {
@@ -120,4 +144,4 @@ export const PAD_FOOTING_MEASURE_RULE: MeasureRuleDef = {
   },
 };
 
-export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [SECTIONED_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE];
+export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [SECTIONED_BEAM_MEASURE_RULE, NAMED_SECTION_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE];

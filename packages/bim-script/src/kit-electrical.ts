@@ -276,7 +276,7 @@ function resolveLuminaireIds(
 }
 
 /** A demand profile as it is saved: whole (schema 2) or derived (`base` and `overrides`, a reason on each). */
-export type DemandProfileData = { readonly id: string } & Readonly<Record<string, unknown>>;
+export type DemandProfileData = { readonly id: string; readonly inventoryOnly?: boolean } & Readonly<Record<string, unknown>>;
 
 export interface DemandProfileSaveSpec {
   /** The profile. Its id is the name schedules, panels and reads use for it. */

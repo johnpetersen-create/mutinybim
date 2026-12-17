@@ -1,4 +1,4 @@
-import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
 import { parameterUnit, fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { boxClass, generalEntitiesOf, isPhysicalEntity } from "../mapping";
@@ -7,7 +7,7 @@ import { fittingMakeOf } from "../fitting-params";
 import { SYSTEM_SLOPE_BANDS, readSystemSlopeBands } from "../system-slope-evidence";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, THERMAL_UNIT_TYPE, glassLabel, glassLayerCount, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "../glazing-pset";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
-import { UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
+import { CONNECTOR_KIND, CONNECTOR_SET, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
 import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../units";
 import { ifcEntityName, isInstantiableEntity, ownAttributes, type StatedEnumAttribute } from "../schema-ifc4x3";
 import { specificEntityOf } from "./legacy-entities";
@@ -34,6 +34,8 @@ export interface IfcReadOptions {
   readonly isCancelled?: () => boolean;
   /** Keep bounded per-object read failures for a proposal receipt. */
   readonly collectObjectEvidence?: boolean;
+  /** Stream every unreadable occurrence before aggregation, without growing the bounded receipt. */
+  readonly onUnreadable?: (stepId: number, entity: string, reason: string) => void;
 }
 
 export class IfcReadCancelled extends Error {
@@ -151,6 +153,9 @@ const PORT_SET_CONNECTS: readonly (readonly [string, string])[] = [
 
 /** The standard port property sets a port's size, flow and voltage are read from (`Pset_DistributionPortTypeDuct`, `…TypePipe`, `…TypeCable` and their kin). */
 const PORT_SETS = "Pset_DistributionPort";
+
+/** `ConductorFunction` values that are a line conductor: an electrical port takes one breaker pole for each. */
+const LINE_CONDUCTOR = /^PHASE_L[123]$/;
 
 /** The standard sets' lengths that say a port's opening. */
 const PORT_LENGTHS: ReadonlySet<string> = new Set(["NominalWidth", "NominalHeight", "NominalDiameter", "OuterDiameter"]);
@@ -292,7 +297,32 @@ function groupLink(set: Readonly<Record<string, ParamValue>> | undefined): Impor
     return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
   };
   const positions = (text("Positions") ?? "").split(",").map((p) => Number(p.trim())).filter((n) => Number.isInteger(n) && n > 0);
-  return { adapter: text("Adapter"), role: text("Role"), sourceId: text("Source"), sourcePort: text("SourcePort"), positions };
+  const memberConnectors = byMember(text("MemberConnectors"));
+  const memberPorts = byMember(text("MemberPorts"));
+  return {
+    adapter: text("Adapter"),
+    role: text("Role"),
+    sourceId: text("Source"),
+    sourcePort: text("SourcePort"),
+    positions,
+    ...(memberConnectors ? { memberConnectors } : {}),
+    ...(memberPorts ? { memberPorts } : {}),
+  };
+}
+
+/** A JSON object of text by member GlobalId (`MemberConnectors`, `MemberPorts`), or null when there is none or it can't be read. */
+function byMember(json: string | null): Readonly<Record<string, string>> | null {
+  if (!json) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const out: Record<string, string> = {};
+  for (const [member, v] of Object.entries(parsed)) if (typeof v === "string" && v.trim() !== "") out[member] = v.trim();
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 /** The set the exporter writes on a member placed by a line: which face of its section that line is (`Vertical`). */
@@ -1026,8 +1056,43 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     return out;
   };
+  /**
+   * How many breaker poles an electrical port takes: the line conductors (`PHASE_L1`..`PHASE_L3`) its standard set's
+   * `ConductorFunction` names. Null: no set names any, or two sets disagree.
+   */
+  const portPoles = (pid: number): number | null => {
+    const said = new Set<number>();
+    for (const set of portSets(pid)) {
+      for (const propId of refs(set.args[4])) {
+        const prop = file.entities.get(propId);
+        if (prop?.type !== "IFCPROPERTYENUMERATEDVALUE" || str(prop.args[0]) !== "ConductorFunction") continue;
+        const values = prop.args[2]?.kind === "list" ? prop.args[2].items : [];
+        const lines = new Set(values.map((v) => (str(v) ?? "").trim().toUpperCase()).filter((v) => LINE_CONDUCTOR.test(v)));
+        if (lines.size > 0) said.add(lines.size);
+      }
+    }
+    return said.size === 1 ? ([...said][0] ?? null) : null;
+  };
+  /** Only explicitly named fields on this port. Distinguish a conflict from an absent field. */
+  const portText = (pid: number, key: string): string | null | undefined => {
+    let value: string | undefined;
+    for (const id of psetsOf.get(pid) ?? []) {
+      const set = file.entities.get(id);
+      if (set?.type !== "IFCPROPERTYSET" || str(set.args[2]) !== CONNECTOR_SET) continue;
+      for (const propId of refs(set.args[4])) {
+        const prop = file.entities.get(propId);
+        if (!prop || str(prop.args[0]) !== key) continue;
+        const token = prop.args[2];
+        if (prop.type !== "IFCPROPERTYSINGLEVALUE" || token?.kind !== "typed" || (token.type !== "IFCLABEL" && token.type !== "IFCTEXT")) return null;
+        const text = str(token.value);
+        if (!text?.trim() || (value !== undefined && value !== text)) return null;
+        value = text;
+      }
+    }
+    return value;
+  };
   /** A port's opening, and the numbers it is rated at, from the standard port property sets. */
-  const portFacts = (pid: number, domain: string | null): Pick<ImportPort, "size" | "rated"> => {
+  const portFacts = (pid: number, domain: string | null): Pick<ImportPort, "size" | "rated" | "values" | "systemKind"> => {
     const numbers = portNumbers(pid);
     const length = (key: string): number | undefined => {
       const n = PORT_LENGTHS.has(key) ? numbers.get(key) : undefined;
@@ -1057,7 +1122,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     if (flowUnit && flow !== undefined) rated.flow = Math.round(fromSI(flow, flowUnit) * 1e6) / 1e6;
     const volts = inSI("Voltage", "ELECTRICVOLTAGEUNIT");
     if (volts !== undefined) rated.voltage = Math.round(volts * 1e6) / 1e6;
-    return { size, ...(Object.keys(rated).length > 0 ? { rated } : {}) };
+    const poles = domain === "electrical" ? portPoles(pid) : null;
+    if (poles !== null) rated.poles = poles;
+    const ratings = domain === "electrical" ? portText(pid, RATED_VOLTAGES) : undefined;
+    const systemKind = portText(pid, CONNECTOR_KIND);
+    return { size, ...(systemKind !== undefined ? { systemKind } : {}), ...(Object.keys(rated).length > 0 ? { rated } : {}), ...(ratings ? { values: { [RATED_VOLTAGES]: ratings } } : {}) };
   };
   const readPort = (pid: number): ImportPort[] => {
     const port = file.entities.get(pid);
@@ -1133,6 +1202,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
           ? `${label} refers to #${placementRef.id}, which is not a placement`
           : `the placement of ${label} refers to #${placementRef.id}, which is missing from the file`;
       }
+      opts.onUnreadable?.(e.id, entity, reason);
       unreadable.push({ entity, count: 1, reason, classHint: { predefinedType, objectType, ...(general.length > 0 ? { generalEntities: general } : {}) } });
       if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) {
         const detail = placementRef?.kind !== "ref" ? "it has no placement reference in the file"
@@ -1177,6 +1247,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     if (incomplete) shape.unread ??= `a ${e.type === "IFCROOF" ? "roof" : "stair"} with incomplete or repeated parts`;
     const parts = made && !incomplete ? [...made] : [];
     if (!hasShape && e.args[6]?.kind !== "ref" && !incomplete && parts.length === 0) {
+      opts.onUnreadable?.(e.id, entity, noShape);
       shapeless.set(entity, (shapeless.get(entity) ?? 0) + 1);
       if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(unreadableObjects, { sourceId, entity, name }, { outcome: "unreadable", reason: noShape });
       continue;
@@ -1219,7 +1290,14 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const materialId = sets[UNMAPPED_PARAMETER_SET]?.[MATERIAL_ID_KEY] ?? sets.MutinyBIM_Type?.[MATERIAL_ID_KEY];
     const lengths = readLengths([...(type ? refs(type.args[5]) : []), ...(psetsOf.get(e.id) ?? [])]);
     const statedClassId = statedClassOf(sets[ELEMENT_SET]);
-    const runSizing = nominalMm !== undefined || storedRun ? {
+    // A circular envelope on its own is insufficient. Use the declared trade size in the file's length unit.
+    const diameter = entity === "IfcCableCarrierSegment" ? lengths?.MutinyBIM_Run?.diameter : undefined;
+    const trade = diameter === undefined ? undefined : runSizeSchema.safeParse({
+      shape: "conduit", tradeSizeMm: Number(fromSI(diameter, "mm").toPrecision(12)), conduitType: sets.MutinyBIM_Run?.conduitType,
+    });
+    const tradeSize = trade?.success && trade.data.shape === "conduit" ? trade.data : undefined;
+    const runSizing = nominalMm !== undefined || storedRun || tradeSize ? {
+      ...(tradeSize ? { tradeSize } : {}),
       ...(nominalMm !== undefined ? { nominalMm } : {}),
       ...(typeof storedRun?.material === "string" ? { material: storedRun.material } : {}),
       ...(typeof storedRun?.materialId === "string" ? { materialId: storedRun.materialId } : {}),
@@ -1234,6 +1312,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const evidence = physical && !openings && geo.readsLocalPlacement(placementRef)
       ? boxEvidence(geo, frame, scale, e.args[6], type?.args[6]) : undefined;
     const partExportClass = evidence && boxSchema && !uncertainType.has(e.id) ? partClassOf(e, entity, type, boxSchema) : undefined;
+    const typeFamily = type?.type.endsWith("TYPE") ? str(type.args[TYPE_OWN_START - 1])?.trim() : null;
     products.push({
       sourceId,
       entity,
@@ -1249,6 +1328,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       storeyId: storeyOf(e.id),
       typeId: type ? globalIdOf(type) : null,
       typeName: type ? str(type.args[2]) : null,
+      ...(typeFamily ? { typeFamily } : {}),
       hostId,
       ...(verifiedOpeningHostId ? { verifiedOpeningHostId } : {}),
       ...(measuredOpeningPlacement ? { measuredOpeningPlacement: true } : {}),

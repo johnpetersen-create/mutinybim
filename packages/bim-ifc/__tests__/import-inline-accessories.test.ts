@@ -11,10 +11,11 @@
  * says), with no openings of its own, and the pipe lists it again. What still can't come in stays linked with a reason.
  */
 import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, landImport, planIfcImport, validateModel, type BimElement, type IfcImportPlan, type ImportSource, type ModelState, type RunFitting } from "@permitzip/bim-kernel";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { useShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { runScript, sliceModel, type ScriptDefinition } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { exportIfc, importIfc, readIfcSource } from "../src";
+import { SHOWCASE_INLINE_ITEMS } from "./showcase-ports-support";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import waterRecirc from "../../bim-script/examples/domestic-water-recirc-pressure-loss";
 import fuelGas from "../../bim-script/examples/fuel-gas-hybrid-pressure";
@@ -51,10 +52,11 @@ function roundTrip(model: ModelState, editSource?: (source: ImportSource) => Imp
 const fittingLine = (plan: IfcImportPlan) => plan.report.classes.find((c) => c.classId === "mep.run_fitting");
 const near = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-// Includes one stack-base cleanout on P-001, two on P-105 and two on P-107 (#1253).
-const SHOWCASE_INLINE_COUNT = 16;
+const SHOWCASE_INLINE_COUNT = SHOWCASE_INLINE_ITEMS.length;
+const freshShowcase = useShowcaseFixture();
+
 const MODELS: ReadonlyArray<readonly [string, () => Promise<ModelState> | ModelState, number]> = [
-  ["the showcase", () => createShowcaseDemoModel("inline-accessories"), SHOWCASE_INLINE_COUNT],
+  ["the showcase", () => freshShowcase("inline-accessories"), SHOWCASE_INLINE_COUNT],
   ["domestic-water-recirc-pressure-loss", () => build(waterRecirc), 3],
   ["fuel-gas-hybrid-pressure", () => build(fuelGas), 3],
 ];
@@ -109,7 +111,7 @@ describe("importIfc: inline items on a pipe come back on their pipe (#258, item 
 
   describe("what can't come in stays linked, in plain words", () => {
     async function planWith(change: (source: ImportSource, inline: ReadonlySet<string>) => ImportSource) {
-      const model = createShowcaseDemoModel("inline-accessories-less");
+      const model = freshShowcase("inline-accessories-less");
       const out = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
       const read = readIfcSource(out.text, READ);
       const inline = new Set(inlineItems(model).map((i) => out.report.globalIds[i.id] ?? ""));

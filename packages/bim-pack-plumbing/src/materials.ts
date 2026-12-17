@@ -14,6 +14,8 @@ export const PLUMBING_MATERIAL = {
   castBrass: "plumbing_gas.brass_bronze",
   vitreousChina: "plumbing_gas.vitreous_china",
   stainless304: "plumbing_gas.stainless_304",
+  stainless316: "plumbing_gas.stainless_316",
+  hdpe: "plumbing_gas.hdpe",
   chromeFixture: "plumbing_gas.chrome_fixture",
 } as const;
 
@@ -92,6 +94,28 @@ export const PLUMBING_MATERIALS: readonly MaterialDef[] = [
     thermalConductivityWPerMK: 16.2,
     densityKgPerM3: 8000,
     specificHeatJPerKgK: 500,
+  },
+  {
+    id: PLUMBING_MATERIAL.stainless316,
+    name: "316 Stainless Steel",
+    category: "equipment",
+    color: "#b7bec5",
+    roughness: 0.3,
+    metalness: 0.9,
+    pattern: "metal",
+    planCutFill: "#aeb6bc",
+    planCutHatch: "solid",
+  },
+  {
+    id: PLUMBING_MATERIAL.hdpe,
+    name: "Black High-Density Polyethylene",
+    category: "equipment",
+    color: "#343b40",
+    roughness: 0.56,
+    metalness: 0,
+    pattern: "solid",
+    planCutFill: "#464d53",
+    planCutHatch: "solid",
   },
   {
     id: "plumbing_gas.pvc_white",

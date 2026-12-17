@@ -65,6 +65,12 @@ export function sheetMembership(model: Pick<ModelState, "elements">): (el: BimEl
   }
   const memo = new Map<string, readonly string[]>();
   return (el) => {
+    // Redlines use paper coordinates. They belong to their sheet even if it
+    // has no viewports, and never to other sheets with overlapping plan crops.
+    if (el.kind === "drawing_item" && el.shape === "markup") {
+      const owner = model.elements[el.ownerId];
+      return owner?.kind === "sheet" && !owner.deleted ? [owner.id] : [];
+    }
     const known = memo.get(el.id);
     if (known) return known;
     const out = sheets.filter((s) => s.views.some((v) => draws(model, v, el))).map((s) => s.id);

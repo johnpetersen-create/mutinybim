@@ -9,13 +9,13 @@ import type { ScriptReport } from "@permitzip/bim-script";
 import { hostDecidedApproval } from "./approvals";
 import { starterModel } from "./cli";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer } from "./local";
-import { LOCAL_SCHEMAS } from "./schemas";
+import { LOCAL_PROJECT_ID, LOCAL_SCHEMAS } from "./schemas";
 import { createBimToolServer } from "./server";
 
 /**
  * Runs one script the way an agent does, through the core tools only:
- * bim_check_output → bim_run_script → bim_apply_output for edits, on an
- * in-memory model server with the local runner.
+ * Check and preview, then apply edits or save types in the example’s
+ * temporary model or library with the local runner.
  * `npm run example -- <name>` and the examples test both use it.
  */
 
@@ -23,6 +23,8 @@ export interface ExampleRun {
   /** What the script says it did (its approval line). */
   readonly label: string;
   readonly steps: number;
+  /** Types written to the example's temporary library, separate from model edits. */
+  readonly savedPartIds?: readonly string[];
   /** The model after the edits landed. */
   readonly model: ModelState;
   /** Elements by kind, for a summary. */
@@ -61,24 +63,36 @@ export function declaredReads(source: string): unknown {
 /**
  * `start`: "empty" (the default) is a model with nothing in it; "starter" is
  * the model a person gets when they make a new one (`starterModel`: one level,
- * "Level 1"), and "showcase" runs against the public demo model.
+ * "Level 1"), and "showcase" runs against the public demo model. An existing
+ * snapshot can also be replayed in an isolated server under its own ID.
  */
-export async function runExample(source: string, options: { readonly repoRoot: string; readonly modelId?: string; readonly start?: "empty" | "starter" | "showcase" }): Promise<ExampleRun> {
+export async function runExample(source: string, options: { readonly repoRoot: string } & (
+  | { readonly modelId?: string; readonly start?: "empty" | "starter" | "showcase" }
+  | { readonly modelId?: never; readonly start: ModelState }
+)): Promise<ExampleRun> {
   const modelId = options.modelId ?? "example";
-  const start = options.start === "showcase"
+  const start = typeof options.start === "object" ? options.start : options.start === "showcase"
     ? createShowcaseDemoModel(modelId)
     : options.start === "starter"
       ? starterModel(modelId)
       : { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
-  const run = await runScriptThroughCoreTools(start, source, { repoRoot: options.repoRoot, apply: true, acceptReports: true });
+  const run = await runScriptThroughCoreTools(start, source, {
+    repoRoot: options.repoRoot, apply: true, acceptReports: true,
+    // Only this disposable example run may choose its own library identity.
+    partSaveAs: { key: "local.example", name: "Local example", version: "1.0.0" },
+  });
   const reported = run.preview?.status === "reported";
   if (!run.ok && !reported) throw new ExampleRunError(run.stage, run.stage === "bim_check_output" ? run.checked.findings : run.stage === "bim_run_script" ? run.preview : run.applied);
   const model = run.model;
   const kinds: Record<string, number> = {};
   for (const el of elementValues(model.elements)) kinds[el.kind] = (kinds[el.kind] ?? 0) + 1;
   const previewReport = Array.isArray(run.preview?.report) ? (run.preview.report as readonly ScriptReport[]) : undefined;
+  const savedPartIds = run.stage === "bim_save_part_type"
+    ? z.array(z.object({ type_id: z.string() })).min(1).parse(run.applied?.parts).map(part => part.type_id)
+    : undefined;
   return {
-    label: String(run.preview?.label ?? ""),
+    ...(savedPartIds ? { savedPartIds } : {}),
+    label: String(run.preview?.label ?? (savedPartIds ? "Saved to temporary example library" : "")),
     steps: Number(run.preview?.steps ?? 0),
     model,
     kinds,
@@ -91,7 +105,7 @@ export interface CoreToolRun {
   /** True when every stage asked for answered as it should (checked clean, previewed, and saved when `apply`). */
   readonly ok: boolean;
   /** The last stage that answered. */
-  readonly stage: "bim_check_output" | "bim_run_script" | "bim_apply_output";
+  readonly stage: "bim_check_output" | "bim_run_script" | "bim_apply_output" | "bim_save_part_type";
   readonly checked: Body;
   readonly preview: Body | null;
   readonly applied: Body | null;
@@ -104,6 +118,8 @@ interface ScriptOptions {
   values?: Readonly<Record<string, string | number | boolean>>;
   acceptReports?: boolean;
   beforeApply?: () => void;
+  /** Never infer permission to save a firm library script from a model apply. */
+  partSaveAs?: { key: string; name: string; version: string };
 }
 
 export async function runConnectedScript(client: Client, model: { model_id: string; project_id?: string }, source: string, options: ScriptOptions): Promise<Omit<CoreToolRun, "model">> {
@@ -118,6 +134,15 @@ export async function runConnectedScript(client: Client, model: { model_id: stri
   const args = z.object({ args: body }).safeParse(preview.apply_with).data?.args;
   if (!args || args.model_id !== model.model_id || args.branch !== undefined) {
     return { ok: false, stage: "bim_run_script", checked, preview: { status: "refused", message: "Preview target changed." }, applied: null };
+  }
+  if (preview.kind === "part_types") {
+    const save = z.object({ tool: z.literal("bim_save_part_type") }).safeParse(preview.apply_with);
+    if (!save.success || !options.partSaveAs || args.project_id !== model.project_id) {
+      return { ok: false, stage: "bim_run_script", checked, preview, applied: null };
+    }
+    options.beforeApply?.();
+    const applied = await callCore(client, "bim_save_part_type", { ...args, save_as: options.partSaveAs });
+    return { ok: applied.status === "saved", stage: "bim_save_part_type", checked, preview, applied };
   }
   options.beforeApply?.();
   const applied = await callCore(client, "bim_apply_output", args);
@@ -149,7 +174,7 @@ export async function runScriptThroughCoreTools(
     const server = createBimToolServer({ host: { ...host, ...(options.apply ? { approvals: hostDecidedApproval } : {}) }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(b), client.connect(a)]);
-    const run = await runConnectedScript(client, { model_id: modelId }, source, options);
+    const run = await runConnectedScript(client, { model_id: modelId, project_id: LOCAL_PROJECT_ID }, source, options);
     const model = run.applied || (run.ok && run.preview?.status === "reported") ? await models.head(modelId) : start;
     if (!model) throw new ExampleRunError("model", "The model server has no model after the run.");
     return { ...run, model };

@@ -49,12 +49,25 @@ try {
           assert.equal(response.status, 200)
           return response.text()
         }
-        await get('/m/demo')
+        const page = await get('/m/demo')
+        const pinnedEntry = page.match(/src="(\/dist\/app.js\?build=[^"]+)"/)?.[1]
+        assert.ok(pinnedEntry)
+        const origin = `http://127.0.0.1:${addr.port}`
+        const response = await fetch(origin + pinnedEntry)
+        assert.equal(response.status, 200)
+        const etag = response.headers.get('etag')
+        assert.ok(etag)
+        await response.text()
+        const unchanged = await fetch(origin + pinnedEntry, { headers: { 'If-None-Match': etag } })
+        assert.equal(unchanged.status, 304)
         const chunk = (await bundle()).match(/chunks\/part-[\w-]+\.js/)?.[0]
         assert.ok(chunk)
         const report = () => readFile(path.join(outDir, 'report.json'), 'utf8').then(JSON.parse)
         await edit('document.body.textContent = "second";', await report())
-        assert.match(await get(`/dist/${chunk}`), /lazy-part/)
+        assert.match(await get(pinnedEntry), /part-/)
+        const lazy = await fetch(origin + '/dist/' + chunk)
+        assert.match(lazy.headers.get('cache-control') ?? '', /immutable/)
+        assert.match(await lazy.text(), /lazy-part/)
         assert.equal(builds, 1)
         await get('/m/demo')
         assert.match(await bundle(), /second/)

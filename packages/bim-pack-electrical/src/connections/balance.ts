@@ -1,7 +1,7 @@
 import { type BimElement, type PartInstance, combineNode, linksFedFrom, type ServiceLink } from "@permitzip/bim-kernel";
 import { acrossFeeder, EMPTY_INVENTORY, inventoryMonoid, memberInventory, type Inventory } from "./inventory";
 import { electricalLoadOf } from "./loads";
-import { distributionOf, electricalConnectorOf, electricalName, hotConductors, phaseOfSlot, type VoltageSystem } from "./systems";
+import { distributionOf, electricalConnectorOf, electricalName, feedsDistribution, hotConductors, phaseOfSlot, type VoltageSystem } from "./systems";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -46,7 +46,7 @@ function linkPhases(link: ServiceLink, system: VoltageSystem, poles: number): nu
 
 /** One link's inventory at its source, in the source's phases. */
 export function linkInventory(elements: Elements, system: VoltageSystem, link: ServiceLink, seen: Set<string> = new Set()): Inventory {
-  if (link.role === "feeder") {
+  if (feedsDistribution(elements, link)) {
     const m = link.members[0];
     const fed = m ? partOf(elements, m.elementId) : null;
     const fedInfo = fed ? distributionOf(elements, fed) : null;

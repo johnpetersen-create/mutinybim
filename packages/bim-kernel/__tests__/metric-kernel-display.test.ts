@@ -151,13 +151,16 @@ describe("gaps 4 and 5: the v1 duct and pipe schedule cells", () => {
     expect(shown.rows).toEqual([["3 810 mm"]]);
   });
 
-  it("prints a pipe's length and outside size in millimetres on a metric model; the nominal size stays", () => {
+  it("prints a pipe's length and outside size in millimetres and its nominal size as DN on a metric model", () => {
     const imperial = evaluateSchedule(withStack(), pipeDef);
     const shown = evaluateSchedule(metric(withStack()), pipeDef);
     expect(shown.headings).toEqual(imperial.headings);
     expect(shown.rows.length).toBeGreaterThan(0);
     shown.rows.forEach(([size, od, length], i) => {
-      expect(size).toBe(imperial.rows[i]![0]);
+      // The same pipe, named in DN (ISO 6708): 3" PVC is DN80 PVC.
+      expect(imperial.rows[i]![0]).toMatch(/^\S+" /);
+      expect(size).toMatch(/^DN\d+ /);
+      expect(size!.replace(/^DN\d+/, "")).toBe(imperial.rows[i]![0]!.replace(/^\S+"/, ""));
       expect(od).toMatch(/^\d+ mm$/);
       expect(length).toMatch(/^\d{1,3}( \d{3})* mm$/);
     });

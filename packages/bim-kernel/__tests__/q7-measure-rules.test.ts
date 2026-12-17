@@ -9,8 +9,11 @@
  * - A space's area comes from its outline; its volume needs a stated height.
  * - A beam's weight is its length × its type's weight per length; a
  *   column's is its type's unit weight; both count one each.
- * - A plain beam's volume is width × depth × length: its own size, else its
- *   type's, else the 200 × 400 mm default (#1209; it had no volume before).
+ * - A plain beam's volume is width × vertical depth × plan length: its own
+ *   size, else its type's (#1209; it had no volume before). A beam that
+ *   states no size has no volume: the 200 × 400 mm it is drawn at is a
+ *   placeholder, not a quantity. A sloped beam's length runs along the slope;
+ *   its plumb-ended prism is still width × depth × plan length.
  * - A type edit (its weight) re-measures its instances on the next read.
  * - The `qto.area_net` field reads the same number a schedule column shows.
  *
@@ -119,18 +122,55 @@ describe("q7 kernel measure rules", () => {
     expect(measuredValue(heavier, "b1", "qto.mass")).toBeCloseTo(len * 50, 6);
   });
 
-  it("a plain beam's volume is its rectangle times its length: own size, type size, then the default (#1209)", () => {
+  it("a plain beam's volume is its stated rectangle times its length: own size, then type size (#1209)", () => {
     const sized = typeRecord("t-rect", "12x24", { forKinds: ["beam"] });
     const typed = { ...sized, size: { widthMm: 305, depthMm: 610 } } as BimElement;
     const own = record({ id: asElementId("b1"), kind: "beam", sectionName: "", start: { x: 0, y: 0 }, end: { x: 20 * FT, y: 0 }, widthMm: 300, depthMm: 600 });
     const byType = record({ id: asElementId("b2"), kind: "beam", sectionName: "", start: { x: 0, y: 0 }, end: { x: 20 * FT, y: 0 }, typeId: asElementId("t-rect") });
-    const bare = record({ id: asElementId("b3"), kind: "beam", sectionName: "", start: { x: 0, y: 0 }, end: { x: 20 * FT, y: 0 } });
-    const m = modelOf([typed, own, byType, bare]);
+    // Its own width, its type's depth: each dimension is read as the drawn body reads it.
+    const mixed = record({ id: asElementId("b4"), kind: "beam", sectionName: "", start: { x: 0, y: 0 }, end: { x: 20 * FT, y: 0 }, typeId: asElementId("t-rect"), widthMm: 400 });
+    const m = modelOf([typed, own, byType, mixed]);
     const len = (20 * FT) / 1000;
     expect(measureRuleFor(m.elements, own)?.id).toBe("kernel.beam");
     expect(measuredValue(m.elements, "b1", "qto.volume")).toBeCloseTo(0.3 * 0.6 * len, 9);
     expect(measuredValue(m.elements, "b2", "qto.volume")).toBeCloseTo(0.305 * 0.61 * len, 9);
-    expect(measuredValue(m.elements, "b3", "qto.volume")).toBeCloseTo(0.2 * 0.4 * len, 9);
+    expect(measuredValue(m.elements, "b4", "qto.volume")).toBeCloseTo(0.4 * 0.61 * len, 9);
+    // The issue's inverted-tee web: 812.9 × 1219.2 mm over a 14.58 m line placement read null before.
+    const web = record({ id: asElementId("b5"), kind: "beam", sectionName: "", typeId: asElementId("pc.it-web"), start: { x: 0, y: 0 }, end: { x: 14_580, y: 0 }, widthMm: 812.9, depthMm: 1219.2 });
+    const it = modelOf([web]);
+    expect(measuredValue(it.elements, "b5", "qto.volume")).toBeCloseTo(0.8129 * 1.2192 * 14.58, 9);
+  });
+
+  it("a beam that states no size has no volume, never the 200 × 400 mm placeholder or zero", () => {
+    const bare = record({ id: asElementId("b3"), kind: "beam", sectionName: "", start: { x: 0, y: 0 }, end: { x: 20 * FT, y: 0 } });
+    const unsizedType = record({ id: asElementId("b6"), kind: "beam", sectionName: "", start: { x: 0, y: 0 }, end: { x: 20 * FT, y: 0 }, typeId: asElementId("t-plain") });
+    const halfSized = record({ id: asElementId("b7"), kind: "beam", sectionName: "", start: { x: 0, y: 0 }, end: { x: 20 * FT, y: 0 }, widthMm: 300 });
+    const zeroDepth = record({ id: asElementId("b8"), kind: "beam", sectionName: "", start: { x: 0, y: 0 }, end: { x: 20 * FT, y: 0 }, widthMm: 300, depthMm: 0 });
+    const sized = record({ id: asElementId("b9"), kind: "beam", sectionName: "", start: { x: 0, y: 0 }, end: { x: 20 * FT, y: 0 }, widthMm: 300, depthMm: 600 });
+    const m = modelOf([typeRecord("t-plain", "Plain", { forKinds: ["beam"] }), bare, unsizedType, halfSized, zeroDepth, sized]);
+    for (const id of ["b3", "b6", "b7", "b8"]) {
+      expect(measuredValue(m.elements, id, "qto.volume")).toBeNull();
+      // Length and count are still taken.
+      expect(measuredValue(m.elements, id, "qto.length")).toBeCloseTo((20 * FT) / 1000, 9);
+      expect(measuredValue(m.elements, id, "qto.count")).toBe(1);
+    }
+    // The model's beam volume is the sized beam's alone: the unsized ones add nothing, not a guess.
+    const volume = takeoffTotals(m.elements).filter((row) => row.measure.key === "qto.volume");
+    expect(volume.reduce((s, row) => s + row.value, 0)).toBeCloseTo(0.3 * 0.6 * ((20 * FT) / 1000), 9);
+  });
+
+  it("a sloped beam is measured along its slope; its plumb-ended prism is width × depth × plan length", () => {
+    const plan = 18_000;
+    const rise = 900;
+    const placement = { kind: "line", levelId: "L1", start: { x: 0, y: 0 }, end: { x: plan, y: 0 }, startOffsetMm: 0, endOffsetMm: rise, lateral: "center", vertical: "top" };
+    const sloped = record({ id: asElementId("b1"), kind: "beam", sectionName: "", start: { x: 0, y: 0 }, end: { x: plan, y: 0 }, widthMm: 400, depthMm: 750, placement });
+    const level = record({ id: asElementId("b2"), kind: "beam", sectionName: "", start: { x: 0, y: 0 }, end: { x: plan, y: 0 }, widthMm: 400, depthMm: 750, placement: { ...placement, endOffsetMm: 0 } });
+    const m = modelOf([sloped, level]);
+    expect(measuredValue(m.elements, "b1", "qto.length")).toBeCloseTo(Math.hypot(plan, rise) / 1000, 9);
+    expect(measuredValue(m.elements, "b2", "qto.length")).toBeCloseTo(plan / 1000, 9);
+    // Same plan, same plumb depth: the same concrete either way.
+    expect(measuredValue(m.elements, "b1", "qto.volume")).toBeCloseTo(0.4 * 0.75 * (plan / 1000), 9);
+    expect(measuredValue(m.elements, "b2", "qto.volume")).toBeCloseTo(0.4 * 0.75 * (plan / 1000), 9);
   });
 
   it("qto.* values reach a schedule through the field machinery", () => {

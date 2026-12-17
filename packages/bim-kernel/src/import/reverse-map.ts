@@ -110,7 +110,7 @@ export function reverseClassMap(registry: Registry, rules: readonly ImportRuleDe
   const byEntity = new Map<string, Indexed[]>();
   for (const cls of registry.listClasses({ includeAbstract: false })) {
     const hint = hintOf(registry, cls);
-    if (!hint) continue;
+    if (!hint || hint.exportOnly) continue;
     const key = hint.entity.toUpperCase();
     const list = byEntity.get(key) ?? [];
     list.push({ cls, hint, rank: [cls.source === "builtin" ? 0 : 1, registry.ancestors(cls.id).length] });

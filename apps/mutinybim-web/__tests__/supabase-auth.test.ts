@@ -14,6 +14,7 @@ import { createApp, type App } from "../src/app";
 import type { WebConfig } from "../src/config";
 import { openSupabaseStore } from "../src/db-supabase";
 import { openDb } from "../src/db";
+import { previewOfStarter } from "../src/models";
 import { migrateSqliteToSupabase } from "../src/migrate-sqlite";
 import { seedTeamShare } from "../__fixtures__/team-share";
 import type { Fetch } from "../src/oauth";
@@ -360,30 +361,38 @@ test("a viewer opening a model during handover sees the direct share or the new 
   expect(reads).toBe(2);
 });
 
-test("configured provider domains show a dismissible opt-in link prompt on My models only for matching unlinked users", async () => {
-  await start({
-    supabase: null,
-    providers: [{ id: "acme", label: "Log in with Acme", issuer: "https://acme.example.test", domains: ["acme.test"] }],
+describe("Provider prompts on My models", () => {
+  // Build the real starter cards before timing the account requests. The
+  // process caches these across users, never the user-specific prompt.
+  beforeAll(() => {
+    expect(previewOfStarter("sample")?.sheets.length).toBeGreaterThan(0);
   });
 
-  const matching = await post("/signup", { name: "Ada", email: "ada@acme.test", password: "correct-horse", agree: "1" });
-  const adaCookie = `mutinybim_session=${cookieMap(matching).get("mutinybim_session")}`;
+  test("configured provider domains show a dismissible opt-in link prompt on My models only for matching unlinked users", async () => {
+    await start({
+      supabase: null,
+      providers: [{ id: "acme", label: "Log in with Acme", issuer: "https://acme.example.test", domains: ["acme.test"] }],
+    });
 
-  const first = await (await fetch(`${base}/models`, { headers: { cookie: adaCookie } })).text();
-  expect(first).toContain('data-testid="link-prompt-acme"');
-  expect(first).toContain("/auth/acme/start?link=1&amp;return_to=%2Fmodels");
+    const matching = await post("/signup", { name: "Ada", email: "ada@acme.test", password: "correct-horse", agree: "1" });
+    const adaCookie = `mutinybim_session=${cookieMap(matching).get("mutinybim_session")}`;
 
-  // Non-matching domain sees no prompt.
-  const outside = await post("/signup", { name: "Bob", email: "bob@other.test", password: "correct-horse", agree: "1" });
-  const bobCookie = `mutinybim_session=${cookieMap(outside).get("mutinybim_session")}`;
-  const bobModels = await (await fetch(`${base}/models`, { headers: { cookie: bobCookie } })).text();
-  expect(bobModels).not.toContain('data-testid="link-prompt-acme"');
+    const first = await (await fetch(`${base}/models`, { headers: { cookie: adaCookie } })).text();
+    expect(first).toContain('data-testid="link-prompt-acme"');
+    expect(first).toContain("/auth/acme/start?link=1&amp;return_to=%2Fmodels");
 
-  // Dismissing hides it permanently.
-  const dismiss = await post("/auth/acme/link-prompt/dismiss", {}, { cookie: adaCookie });
-  expect(dismiss.status).toBe(303);
-  const afterDismiss = await (await fetch(`${base}/models`, { headers: { cookie: adaCookie } })).text();
-  expect(afterDismiss).not.toContain('data-testid="link-prompt-acme"');
+    // Non-matching domain sees no prompt.
+    const outside = await post("/signup", { name: "Bob", email: "bob@other.test", password: "correct-horse", agree: "1" });
+    const bobCookie = `mutinybim_session=${cookieMap(outside).get("mutinybim_session")}`;
+    const bobModels = await (await fetch(`${base}/models`, { headers: { cookie: bobCookie } })).text();
+    expect(bobModels).not.toContain('data-testid="link-prompt-acme"');
+
+    // Dismissing hides it permanently.
+    const dismiss = await post("/auth/acme/link-prompt/dismiss", {}, { cookie: adaCookie });
+    expect(dismiss.status).toBe(303);
+    const afterDismiss = await (await fetch(`${base}/models`, { headers: { cookie: adaCookie } })).text();
+    expect(afterDismiss).not.toContain('data-testid="link-prompt-acme"');
+  });
 });
 
 test("a populated SQLite upgrade preserves confirmation across a restart and clears it on an address change", async () => {

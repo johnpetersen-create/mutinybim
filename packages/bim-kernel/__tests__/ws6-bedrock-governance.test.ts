@@ -188,6 +188,8 @@ describe("WS-6 Pillar 1: Decision provenance, dual public/private notes & decisi
       kind: "determination",
       subjectId: "P-1",
       key: "equipment_sizing",
+      value: 15000,
+      unit: "VA",
       title: "EQ-1 updated sizing basis",
       status: "recorded",
       publicNote: "Upsized per Rev B cut-sheet.",

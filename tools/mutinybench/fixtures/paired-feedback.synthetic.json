@@ -1,0 +1,122 @@
+{
+  "format": "mutinybench-feedback-study/v1",
+  "plan": {
+    "studyId": "synthetic-feedback-metadata",
+    "model": "synthetic-none",
+    "runnerCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "contextDigest": "sha512:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "scorerDigest": "sha512:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "usageBasis": "synthetic-disjoint-v1",
+    "fullPolicyDigest": "sha512:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "tersePolicyDigest": "sha512:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "pairs": [
+      {
+        "caseId": "synthetic-door",
+        "repeat": 1,
+        "requestDigest": "sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "startModelDigest": "sha512:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "checkSetDigest": "sha512:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "inventory": {
+          "life_safety": 2,
+          "code": 1,
+          "coordination": 1,
+          "cosmetic": 1
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "caseId": "synthetic-door",
+      "repeat": 1,
+      "requestDigest": "sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "startModelDigest": "sha512:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "checkSetDigest": "sha512:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "contextDigest": "sha512:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "usageBasis": "synthetic-disjoint-v1",
+      "arm": "full",
+      "feedbackPolicyDigest": "sha512:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "tokens": {
+        "freshInput": 100,
+        "cacheRead": 20,
+        "cacheWrite": 10,
+        "output": 60
+      },
+      "score": {
+        "source": "outside_session",
+        "invariants": "pass",
+        "scorerDigest": "sha512:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "tiers": {
+          "life_safety": {
+            "checked": 2,
+            "notChecked": 0,
+            "redlines": 0
+          },
+          "code": {
+            "checked": 1,
+            "notChecked": 0,
+            "redlines": 0
+          },
+          "coordination": {
+            "checked": 1,
+            "notChecked": 0,
+            "redlines": 0
+          },
+          "cosmetic": {
+            "checked": 1,
+            "notChecked": 0,
+            "redlines": 0
+          }
+        },
+        "resultDigest": "sha512:11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+        "gradeReceiptDigest": "sha512:22222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222"
+      }
+    },
+    {
+      "caseId": "synthetic-door",
+      "repeat": 1,
+      "requestDigest": "sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "startModelDigest": "sha512:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "checkSetDigest": "sha512:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "contextDigest": "sha512:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "usageBasis": "synthetic-disjoint-v1",
+      "arm": "terse",
+      "feedbackPolicyDigest": "sha512:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "tokens": {
+        "freshInput": 80,
+        "cacheRead": 20,
+        "cacheWrite": 0,
+        "output": 55
+      },
+      "score": {
+        "source": "outside_session",
+        "invariants": "pass",
+        "scorerDigest": "sha512:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "tiers": {
+          "life_safety": {
+            "checked": 2,
+            "notChecked": 0,
+            "redlines": 0
+          },
+          "code": {
+            "checked": 1,
+            "notChecked": 0,
+            "redlines": 0
+          },
+          "coordination": {
+            "checked": 1,
+            "notChecked": 0,
+            "redlines": 0
+          },
+          "cosmetic": {
+            "checked": 1,
+            "notChecked": 0,
+            "redlines": 0
+          }
+        },
+        "resultDigest": "sha512:33333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333",
+        "gradeReceiptDigest": "sha512:44444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444"
+      }
+    }
+  ]
+}

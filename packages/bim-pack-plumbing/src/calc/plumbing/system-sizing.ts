@@ -96,6 +96,9 @@ export interface PipeSizingFinding {
 
 export type PipeSizingRole = "water" | "dhwr_return" | "building_drain" | "horizontal_branch" | "stack" | "vent_stack" | "branch_vent" | "storm_leader" | "storm_drain";
 
+/** How VPC 2021 906 / 904.5 reads a vent pipe: 906.1 for stack vents, vent stacks and headers; 906.2 for the rest. */
+export type VentKind = "stack_vent" | "vent_stack" | "vent_header" | "individual_vent" | "branch_vent" | "relief_vent";
+
 export interface PipeSizeProposal {
   readonly segmentId: string;
   readonly label: string;
@@ -118,6 +121,14 @@ export interface PipeSizeProposal {
   readonly demandBasis?: "hunter_main" | "fixture_sum_branch" | "dhwr_loop";
   /** Plain-English note contrasting branch-level vs main-level demand basis. */
   readonly demandNote?: string;
+  /** Vent: stack vent, vent stack, 904.5 header, or an individual, branch or relief vent. */
+  readonly ventKind?: VentKind;
+  /** Vent: the drainage fixture units it is sized on (a stack vent or header: the stacks' units at their base). */
+  readonly dfu?: number;
+  /** Vent: the developed length it is sized on, ft. */
+  readonly developedLengthFt?: number;
+  /** Vent: the drainage stacks a stack vent, vent stack or header serves. */
+  readonly stacks?: readonly string[];
 }
 
 export interface PipeSystemSizing {

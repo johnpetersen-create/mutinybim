@@ -4,7 +4,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { useShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { IMPORT_LIMITS, MeshCache, readGltf, readObj } from "@permitzip/bim-geometry";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { setPartMeshProvider } from "@permitzip/bim-kernel";
@@ -28,7 +28,7 @@ function glbTriangles(file: Uint8Array): { objects: number; vertices: number; tr
     nodes: { mesh: number }[];
     meshes: { primitives: { mode?: number; indices: number; attributes: { POSITION: number } }[] }[];
     accessors: { bufferView: number; byteOffset?: number; componentType: number; count: number; min?: number[] }[];
-    bufferViews: { byteOffset?: number }[];
+    bufferViews: { buffer: number; byteOffset?: number; byteLength: number }[];
   };
   const binStart = 20 + jsonLength + 8;
   if (view.getUint32(20 + jsonLength + 4, true) !== 0x004e4942) throw new Error("the second .glb chunk isn't binary");
@@ -61,15 +61,16 @@ function glbTriangles(file: Uint8Array): { objects: number; vertices: number; tr
   }
 
   // For an oversized scene, verify the part limit and decode every root
-  // in disjoint groups. The binary data and accessors stay unchanged.
+  // in disjoint groups using the original vertex and index bytes.
   const counts = { objects: roots.length, vertices, triangles, badIndices, badPositions };
   const options = { mmPerUnit: 1000, upAxis: "y" } as const;
-  if (triangles <= IMPORT_LIMITS.triangles) {
+  if (file.byteLength <= IMPORT_LIMITS.bytes && triangles <= IMPORT_LIMITS.triangles) {
     expect(readGltf(file, options).indices.length).toBe(triangles * 3);
     return counts;
   }
-  expect(() => readGltf(file, options)).toThrow("more than " + IMPORT_LIMITS.triangles + " triangles");
-  const batch = file.slice();
+  expect(() => readGltf(file, options)).toThrow(file.byteLength > IMPORT_LIMITS.bytes
+    ? "at most " + IMPORT_LIMITS.bytes / 1048576 + " MB"
+    : "more than " + IMPORT_LIMITS.triangles + " triangles");
   let decoded = 0;
   // The separate demonstration areas can also be more than one part's
   // maximum extent apart. Group nearby meshes using their metre coordinates.
@@ -83,26 +84,59 @@ function glbTriangles(file: Uint8Array): { objects: number; vertices: number; tr
     group.push(id);
     groups.set(cell, group);
   }
+  // Filtering scene.nodes alone would still send the entire building's binary
+  // chunk to the part reader. Repack only the selected primitives' geometry.
+  function decode(group: number[]): number {
+    const buffers: { uri: string; byteLength: number }[] = [];
+    const bufferViews: typeof doc.bufferViews = [];
+    const accessors: typeof doc.accessors = [];
+    function copy(index: number) {
+      const acc = doc.accessors[index]!;
+      const source = doc.bufferViews[acc.bufferView]!;
+      const start = binStart + (source.byteOffset ?? 0);
+      const bytes = Buffer.from(file.buffer, file.byteOffset + start, source.byteLength);
+      const buffer = buffers.push({ byteLength: bytes.length, uri: "data:application/octet-stream;base64," + bytes.toString("base64") }) - 1;
+      const bufferView = bufferViews.push({ ...source, buffer, byteOffset: 0 }) - 1;
+      return accessors.push({ ...acc, bufferView }) - 1;
+    }
+    const nodes = group.map((id, mesh) => ({ ...doc.nodes[id]!, mesh }));
+    const meshes = group.map(id => ({
+      primitives: doc.meshes[doc.nodes[id]!.mesh]!.primitives.map(p => ({
+        indices: copy(p.indices), attributes: { POSITION: copy(p.attributes.POSITION) },
+      })),
+    }));
+    const batch = { asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }], nodes, meshes, buffers, bufferViews, accessors };
+    return readGltf(Buffer.from(JSON.stringify(batch)), options).indices.length;
+  }
   for (const group of groups.values()) {
-    scene.nodes = group;
-    const json = new TextEncoder().encode(JSON.stringify(doc));
-    expect(json.length).toBeLessThanOrEqual(jsonLength);
-    batch.fill(0x20, 20, 20 + jsonLength);
-    batch.set(json, 20);
-    decoded += readGltf(batch, options).indices.length;
+    let batch: number[] = [];
+    let size = 0;
+    for (const id of group) {
+      const mesh = doc.meshes[doc.nodes[id]!.mesh]!;
+      const count = mesh.primitives.reduce((sum, p) => sum + at(p.indices).count / 3, 0);
+      if (batch.length && size + count > IMPORT_LIMITS.triangles / 4) {
+        decoded += decode(batch);
+        batch = [];
+        size = 0;
+      }
+      batch.push(id);
+      size += count;
+    }
+    decoded += decode(batch);
   }
   expect(decoded).toBe(triangles * 3);
   return counts;
 }
 
 describe("bim_run_script 3D model & object export (GLB, OBJ, STL)", () => {
+  const freshShowcase = useShowcaseFixture();
   afterEach(() => setPartMeshProvider(null));
 
   it("exports a single showcase equipment object (by mark) and the full showcase model to fine-detail GLB, OBJ, and STL", async () => {
     const engine = await nodeManifoldEngine();
     setPartMeshProvider(new MeshCache(engine));
 
-    const model = createShowcaseDemoModel("showcase-export-3d-test");
+    const model = freshShowcase("showcase-export-3d-test");
     const firstPart = Object.values(model.elements).find((e) => e.kind === "part" && e.mark.trim().length > 0);
     expect(firstPart).toBeDefined();
     if (!firstPart || firstPart.kind !== "part") return;
@@ -198,14 +232,15 @@ describe("bim_run_script 3D model & object export (GLB, OBJ, STL)", () => {
       expect(full.triangles).toBeGreaterThan(IMPORT_LIMITS.triangles / 2);
       expect(full.badIndices).toBe(0);
       expect(full.badPositions).toBe(0);
-      expect(() => readGltf(fullGlbBytes.subarray(0, -1), { mmPerUnit: 1000, upAxis: "y" })).toThrow("cut short");
+      expect(() => glbTriangles(fullGlbBytes.subarray(0, -1))).toThrow("length field");
+      expect(() => readGltf(glbBytes.subarray(0, -1), { mmPerUnit: 1000, upAxis: "y" })).toThrow("cut short");
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }
   });
 
   it("supports host persistence callbacks returning download URLs", async () => {
-    const model = createShowcaseDemoModel("showcase-export-url-test");
+    const model = freshShowcase("showcase-export-url-test");
     const saved: string[] = [];
     let receipt: unknown;
     const results = await exportScriptRequests(

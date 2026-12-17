@@ -215,6 +215,24 @@ describe("k10-deferred-point-reads", () => {
     }
   });
 
+  it("interleaved branch jobs make progress without discarding each other's partial index", () => {
+    const main = loaded("k10-main");
+    const branch = { ...opened(main), modelId: "k10-branch" };
+    issuesOf(main);
+    issuesOf(branch);
+    const before = pointReadsBuildStats();
+    expect(buildPointReads(main, 0)).toBe(false);
+    expect(buildPointReads(branch, 0)).toBe(false);
+    for (let i = 0; i < 100 && (pointReadsPending(main) || pointReadsPending(branch)); i++) {
+      buildPointReads(main, 0);
+      buildPointReads(branch, 0);
+    }
+    expect(pointReadsBuildStats()).toEqual({ built: before.built + 2, abandoned: before.abandoned });
+    expect(pointReadsPending(main)).toBe(false);
+    expect(pointReadsPending(branch)).toBe(false);
+    expect(readsOf(exportPointReads(branch), branch)).toEqual(readsOf(exportPointReads(main), main));
+  });
+
   it("a head that moves on mid-build starts again there; the old record gets no stale index", () => {
     const head0 = loaded("k10-moved");
     issuesOf(head0);

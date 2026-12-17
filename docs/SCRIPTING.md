@@ -275,6 +275,117 @@ user nobody and an empty environment, checked before the first run
 (`packages/bim-script-runner/README.md`). The kit's `runScript` still runs a
 script in the current process, for tests.
 
+## Move a part between the editor and a script
+
+Open **Library → New part** or select an existing part. For a script-owned
+part, choose **Edit a copy**. The copy has its own identity. Regenerating the
+original script will leave your copy alone.
+
+| In the part editor | In a [part script](reference/script-kit/part-builder.md) |
+| --- | --- |
+| Start with a box or cylinder, or sketch a profile and choose solid, void or revolve | `box`, `cylinder`, `extrude`, `cut`, `revolve` |
+| Sweep a section along a path, loft through sections or taper between openings | `sweep`, `loft`, `transition` |
+| Repeat earlier shapes or reflect them across a plane | `pattern`, `mirror` |
+| Import a body | `importBody` |
+| Parameters and sizes, values for individual placements | `param`, `instanceParam` |
+| Connectors, including a tilted outlet with a rotated rectangular face | `connector`, [`connectorAt`](reference/script-kit/part-builder.md#partbuilderconnectorat) |
+| Clearances | `clearance` |
+| Symbols and detail levels | `symbol`, `symbolRef`, `planSymbol` |
+| Motion, joints and positions | `mechanism`, `position` |
+| Assembly → Components and Internal links | `assembly.sections`, `assembly.sectionLinks` |
+| Assembly → Performance and Diagram | `assembly.curves`, section curves, `assembly.schematic` |
+| Test sizes and check warnings | `build`, `check` |
+
+For example, open **Sweep**, set a diameter and add a bend. After adding the
+sweep, use **Script** to inspect the path and its section. Download the
+TypeScript file and run it with the script runner or switch
+to JSON to inspect just the definition. Lengths in the definition are
+millimetres even when the editor displays inches. Connector coordinates are
+local to the part, with X forward, Y left and Z up.
+
+To bring a file back, open **Script** in a new part or the same editable
+part. Open the exported file or paste its definition, choose **Review
+changes**, then **Apply changes**. Inspect the result in 3D and test each
+size before saving. Undo returns to the previous draft. Applying changes
+keeps the destination model ID. Use a new part for a different source.
+
+The common format is the kernel's `PartTypeDefinition`. The exported
+`ctx.parts.define` call captures the current definition, including feature
+order, parameters and connectors. It cannot reconstruct loops or functions
+that produced that definition. After applying, choose **Reopen original script** and download the program
+before closing the editor
+if you want to keep the original code. Use JSON for oversized definitions.
+
+### Preview a custom part program
+
+Run `npm run example -- equipment-assembly` to try the same example
+from a checkout. It uses `bim_save_part_type` with a temporary local
+library and prints the resulting type ID. The library lasts for this
+run only. To keep a copy in a project, follow the editor steps below.
+
+1. Open **Library → New part → Script → Open file** and choose
+   [equipment-assembly.ts](../packages/bim-script/examples/equipment-assembly.ts).
+   You can also paste TypeScript from the script reference.
+2. Click **Run & review**. The host runs a `kind: "part"` program in a
+   sealed process against an empty model. It sends the source and input
+   values to the runner only when you request a preview. A script that
+   needs existing project data belongs in the model scripting workflow.
+3. If the script declares inputs, choose a preset or enter your values and
+   run again. Quantity fields use the display unit from the script. The
+   editor converts values to SI for the runner. When the program builds
+   multiple parts, pick the one to import.
+4. Click **Apply changes** to make an editable copy. Open **Assembly**
+   to inspect the filter, fan, internal flow and pressure curve. Compare
+   both cabinet sizes in **Parameters**. Use **Undo** to restore the
+   previous draft or **Save to project library** to keep your work.
+
+The hosted editor requires a signed-in session and a sealed script box.
+Local preview requires the in-process Linux demo on localhost with
+bubblewrap, prlimit and user namespaces available. A failed isolation probe
+disables execution. Exported definitions and JSON imports still work.
+
+You can also open the JSON output of a part script directly. For example,
+if you have a saved library script item, run
+`mutinybim-script run my-item.json --out parts.json` for your own trusted
+script. Open `parts.json` in **Script** and choose **Review changes**.
+When the result contains several types, pick the one to bring into this
+draft. Applying imports that definition only. Other script results such as
+reports or model edits stay outside the part. The browser reads data in the
+export wrapper, plain JSON definition or `part_types` output. It never runs
+pasted TypeScript.
+
+### Link a clearance to a size
+
+In **Parameters**, add a length named Reach. Open **Clearances**, select a
+purpose and click **Add**. Pick a face, then use **Link** next to Depth to
+choose Reach. The plan and elevation diagrams show the reserved space for
+the current size. Under **Width, height and offset**, leave an extent matched
+to the part or customize it. A positive offset slides toward the part's left
+on front and back faces, and toward its front on other faces. For a top
+clearance, **Coordination rules and source** controls whether structure or a
+suspended ceiling can shorten the zone on a placed part.
+
+The scripting equivalent below uses the same lengths, formulas and placement
+settings. Numeric length limits are in millimetres. A calculated parameter
+uses a formula in place of a value.
+
+```ts
+const b = parts.part("Cabinet", { type: "600", category: "generic", typeMark: "CB-1" });
+const width = b.param("width", { label: "Width", value: units.mm(600), min: 300 });
+const reach = b.param("reach", { label: "Reach", kind: "length", formula: "width * 1.5" });
+b.instanceParam("slide", { label: "Slide", kind: "length", default: units.mm(0) });
+b.box({ length: units.mm(450), width, height: units.mm(800) });
+b.clearance({
+  id: "access", name: "Service access", purpose: "service_access", face: "front",
+  depth: reach, offset: { param: "slide" },
+});
+ctx.parts.define("cabinet", b.build());
+```
+
+Imported bodies store a content reference. A local OBJ, GLB or glTF supplies
+geometry for the current tab. Keep the original file for reopening on a
+different machine or after refresh unless your host supplies the same body.
+
 ## Provenance
 
 Part types made by a script carry where they came from: the script, its

@@ -24,7 +24,7 @@ const MAX_BASELINE = {
   bodilessWarned: 12,
   unplaced: 8,
   boxedSteel: 120,
-  brokenCircuits: 3,
+  brokenCircuits: 0,
 } as const;
 
 /** Per-entity silent bodiless ceilings at 737b7925: no entity may regress or appear unbudgeted. */

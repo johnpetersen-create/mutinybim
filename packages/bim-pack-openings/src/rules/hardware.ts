@@ -46,8 +46,9 @@ const REVERSE: Readonly<Record<string, string>> = { LH: "LHR", LHR: "LH", RH: "R
 
 const handingMismatch: RuleDef = {
   id: RULE_IDS.handingMismatch,
-  // Batch 13: the finding names the set's record (P5 F1).
-  version: 2,
+  // Batch 13: the finding names the set's record (P5 F1). 3: a stored handing that isn't text, or is no handing, says
+  // it can't be read; one that isn't text used to give way to the operation's handing and could pass.
+  version: 3,
   pack: PACK_ID,
   severity: "warning",
   title: "Door handing doesn't match its handed hardware set",
@@ -66,6 +67,7 @@ const handingMismatch: RuleDef = {
     const ids = withRecord(elements, door, HARDWARE_SET_TYPE, s.id);
     if (h.s === "error") return emit(ctx, RULE_IDS.handingMismatch, door, `${name}: the door's handing can't be read (its field failed); hardware set ${s.id} is ${want}.`, ids);
     if (h.s === "none") return emit(ctx, RULE_IDS.handingMismatch, door, `${name}: no handing on the door; hardware set ${s.id} is ${want}.`, ids);
+    if (h.s === "unreadable") return emit(ctx, RULE_IDS.handingMismatch, door, `${name}: handing not checked; the stored handing "${quoted(h.raw, 24)}" can't be read. Set it to LH, RH, LHR or RHR; hardware set ${s.id} is ${want}.`, ids);
     const have = h.handing;
     if (have === want) return;
     if (REVERSE[have] === want) return emit(ctx, RULE_IDS.handingMismatch, door, `${name}: handing ${quoted(have)} is the reverse bevel of hardware set ${s.id} (${want}).`, ids);

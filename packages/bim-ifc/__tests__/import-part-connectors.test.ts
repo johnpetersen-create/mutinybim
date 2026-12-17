@@ -125,7 +125,7 @@ describe("importIfc brings a part's connection points back (#65)", () => {
     const { plan, pairs } = roundTrip(await build(electricalRoom));
     const panel = pairs.find((p) => p.was.mark === "LP-1");
     const panelType = plan.records.find((r) => r.id === panel?.got.typeId);
-    expect(panelType?.kind === "part_type" ? panelType.definition.connectors : null).toEqual([{ id: "feeder", label: "Feeder", domain: "electrical", systemKind: "power", position: [0, 0, 762], direction: [0, 0, 1], shape: "none", voltage: 208 }]);
+    expect(panelType?.kind === "part_type" ? panelType.definition.connectors : null).toEqual([{ id: "feeder", label: "Feeder", domain: "electrical", systemKind: "power", position: [0, 0, 762], direction: [0, 0, 1], shape: "none", voltage: 208, poles: 2, flowDirection: "in" }]);
     const receptacles = pairs.filter((p) => p.was.mark !== "LP-1");
     // Turned onto all four walls, each with its connector at the same point of the part: one part type still.
     expect(new Set(receptacles.map((p) => p.got.rotationDeg))).toEqual(new Set([0, 90, 180, 270]));
@@ -426,6 +426,21 @@ describe("importIfc reads ports from any file (#65)", () => {
     });
     expect(ports("SD-1")).toMatchObject([{ domain: "electrical" }]);
     expect(connectors("SD-1")).toEqual([{ id: "raceway", label: "Raceway", domain: "electrical", systemKind: "power", position: [0, 0, 300], direction: [0, 0, 1], shape: "none", flowDirection: "in" }]);
+    expect(plan.report.notes).toEqual([]);
+  });
+
+  it("distinguishes power bus ties from the battery bus on the same electrical equipment", () => {
+    const { connectors, plan } = foreign((t) => {
+      const host = terminal(t, "UPS-1", [5000, 4000, 2700], box(t));
+      nest(t, host, [
+        { name: "Bus left", at: [0, 0, 300], facing: [0, 0, 1], kind: ".SOURCEANDSINK.,.CABLE.,.ELECTRICAL." },
+        { name: "Battery DC bus", at: [0, 0, 0], facing: [0, 0, -1], kind: ".SOURCEANDSINK.,.CABLE.,.ELECTRICAL." },
+      ]);
+    });
+    expect(connectors("UPS-1")).toMatchObject([
+      { id: "bus_left", systemKind: "power" },
+      { id: "battery_dc_bus", systemKind: "electrical.battery_dc" },
+    ]);
     expect(plan.report.notes).toEqual([]);
   });
 

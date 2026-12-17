@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
-import { diagramSelectionIndex, evaluateDiagram, type DiagramNodeBox, type DiagramTextBox, type ModelState, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
+import { diagramSelectionIndex, evaluateDiagram, unitSystemOf, type DiagramNodeBox, type DiagramTextBox, type ModelState, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import type { SubmitCommand } from '../views-sheets/types'
 import { pinCommand, resetTextCommand, textLeaderCommand, textOffsetCommand } from './diagram-commands'
@@ -223,7 +223,8 @@ function rectOf(b: Pick<DiagramNodeBox, 'min' | 'max'>, toPaper: (p: Vec2) => Ve
  * well away. Esc cancels a drag.
  */
 export function DiagramLayer({ model, view, toPaper, toDrawing, paperOf, selectedIds, canEdit, blockedReason, submit, onSelect, hint }: Props) {
-  const evaluation = useMemo(() => evaluateDiagram(model.elements, view), [model.elements, view])
+  const units = unitSystemOf(model)
+  const evaluation = useMemo(() => evaluateDiagram(model.elements, view, units), [model.elements, view, units])
   const [drag, setDrag] = useState<Drag | null>(null)
   const [hover, setHover] = useState<number | null>(null)
   const [hoverText, setHoverText] = useState<string | null>(null)

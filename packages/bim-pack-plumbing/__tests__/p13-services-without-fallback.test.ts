@@ -37,7 +37,7 @@ describe("p13-services-without-fallback", () => {
     expect(systemKindIds(base)).not.toContain("sanitary");
     installFirstPartyPacks([PLUMBING_GAS_PACK]);
     const reg = withPackServices(base, activePackSet());
-    expect(systemKindIds(reg)).toEqual([...systemKindIds(ROUND13_REGISTRY), "compressed_air", "vacuum", "process_water"]);
+    expect(systemKindIds(reg)).toEqual([...systemKindIds(ROUND13_REGISTRY), "compressed_air", "vacuum", "process_water", "plumbing_gas.force_main", "plumbing_gas.sump_discharge", "plumbing_gas.detergent", "plumbing_gas.rinse_agent", "plumbing_gas.diesel_supply", "plumbing_gas.diesel_return", "plumbing_gas.regulator_vent"]);
     expect(loadServiceIds(reg)).toEqual(loadServiceIds(ROUND13_REGISTRY));
     for (const id of PLUMBING) expect(JSON.stringify(reg.byId.get(id))).toBe(JSON.stringify(ROUND13_REGISTRY.byId.get(id)));
   });

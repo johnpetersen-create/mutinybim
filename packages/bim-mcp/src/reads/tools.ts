@@ -261,7 +261,7 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
         ...area,
         kinds: z.array(z.enum([...ELEMENT_KINDS, "submittal", "divergence"] as const)).max(ELEMENT_KINDS.length + 2).optional(),
         class: z.string().min(1).max(120).optional().describe("A class id (built-in, add-on or firm, e.g. mep.receptacle): its elements and its subclasses'."),
-        discipline: z.enum(DISCIPLINES).optional(),
+        discipline: z.enum([...DISCIPLINES, "documentation"] as const).optional(),
         ids: z.array(z.string().min(1).max(200)).max(200).optional(),
         limit: z.number().int().min(1).max(500).optional(),
         why: z.boolean().optional().describe("Explain the first 25 elements. Requirements include IDs. Direct manual citations report the project's recorded status only."),

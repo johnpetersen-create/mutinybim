@@ -102,3 +102,32 @@ export function privateNoteFieldReplacer(reader: AudienceReader = {}): (key: str
 export function mayCarryPrivateNotes(serialized: string): boolean {
   return serialized.includes("privateNote");
 }
+
+/**
+ * Apply the note policy to serialized model frames and script undo history.
+ * Never send authority-only provenance, even to a reader allowed internal notes.
+ * Canonical records in authored writes need a second pass through the same rule.
+ */
+export function withoutInternalNotesOnWire(data: string, includePrivateNotes = false): string {
+  if (!mayCarryPrivateNotes(data)) return data;
+  if (includePrivateNotes && !data.includes('"privateNoteOrigin"')) return data;
+  const notes = privateNoteFieldReplacer({ readerPartyId: includePrivateNotes ? "*" : null });
+  return JSON.stringify(JSON.parse(data) as unknown, (field, value: unknown): unknown => {
+    if (field === "privateNoteOrigin") return undefined;
+    if (includePrivateNotes) return value;
+    const kept = notes(field, value);
+    if (kept === undefined || field !== "authored" || !Array.isArray(kept)) return kept;
+    // Graph changes also carry a canonical record encoded in AuthoredWrite.value.
+    // The full fingerprint is useful to the sequencer, never to an outside reader.
+    return kept.map((write: unknown) => {
+      if (!write || typeof write !== "object" || !("value" in write) ||
+        typeof write.value !== "string" || !mayCarryPrivateNotes(write.value)) return write;
+      try {
+        return { ...write, value: JSON.stringify(JSON.parse(write.value) as unknown, notes) };
+      } catch {
+        // Never keep a value that looks like a private record we could not parse.
+        return { ...write, value: "[Internal data omitted]" };
+      }
+    });
+  });
+}

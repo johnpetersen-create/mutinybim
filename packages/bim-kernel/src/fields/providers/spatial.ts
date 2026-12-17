@@ -1,4 +1,5 @@
 import { ALLOCATION_POLICY_LABELS, allocationPolicyOf } from "../../requirements/policy";
+import { groupIdOf, isOrganized, organizationOf } from "../../organization/model";
 import { BUILTIN_CLASSES } from "../../registry/builtin";
 import type { ClassId, FieldProvider, FieldReader, FieldWriter, ObjectClass, Registry, RelationshipResolver } from "../../registry/types";
 import { specOfSize } from "../../routing/pipe/specs";
@@ -187,6 +188,17 @@ function baseFields(registry: Registry, roots: readonly ClassId[]): ProviderFiel
     const read = (f: (elements: Elements, el: BimElement) => string | null): FieldReader => (el, ctx) => f(ctx.elements, el);
     out.push(
       { path: "mark", label: "Mark", classes, valueType: "text", writer: markWriter(registry, root), group: "Identity", read: (el) => markOf(el) },
+      {
+        path: "group_id",
+        label: "Group ID",
+        classes,
+        valueType: "text",
+        writer: locked("Assign the element to a different model group."),
+        group: "Identity",
+        deps: { elementKinds: ["organization"] },
+        description: "The model group’s stable ID. Renaming the group keeps schedule filters intact.",
+        read: read((elements, el) => isOrganized(el) ? groupIdOf(organizationOf({ elements, connections: [] }), el) : null),
+      },
       { path: "type_mark", label: "Type Mark", classes, valueType: "text", writer: locked("Edit the part type to change its Type Mark."), deps: { elementKinds: ["part_type"] }, group: "Identity", read: read(typeMarkOf) },
       { path: "type_name", label: "Type", classes, valueType: "text", writer: locked("Change its type to change this."), deps: { elementKinds: ["part_type"] }, group: "Identity", read: read(typeNameOf) },
       { path: "family", label: "Family", classes, valueType: "text", writer: locked("Change its type to change this."), deps: { elementKinds: ["part_type"] }, group: "Identity", read: read(familyOf) },

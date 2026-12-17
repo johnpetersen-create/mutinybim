@@ -34,7 +34,7 @@ import { isPackRefusal } from "@permitzip/bim-kernel/packs";
 import { sewerConnectionOf } from "./read";
 import { CLEANOUT_PROPOSAL_WORDS } from "../ui";
 import { projectPlumbingSettings } from "../routing/pipe/plumbing-catalog";
-import { resolvePlumbingCodeRulesFromEntry, type CleanoutSpacingBand } from "../routing/pipe/plumbing-settings";
+import { cleanoutEditionDefaults, resolvePlumbingCodeRulesFromEntry, type CleanoutSpacingBand, type ResolvedPlumbingCodeRules } from "../routing/pipe/plumbing-settings";
 
 /**
  * Cleanouts proposed on a selected drain (round 14 P14). The drain is walked
@@ -116,7 +116,7 @@ function parseSpacingBands(raw: unknown): readonly CleanoutSpacingBand[] | undef
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-export type CleanoutSpot = "upper_end" | "direction_change" | "spacing" | "sewer_connection";
+export type CleanoutSpot = "upper_end" | "stack_base" | "direction_change" | "spacing" | "sewer_connection";
 
 /** A proposed cleanout: where it goes on which pipe, as the generic ghost plus the run position Approve needs. */
 export interface CleanoutGhost extends GhostPlacement {
@@ -242,29 +242,106 @@ export const isCleanoutFitting = (el: BimElement | null | undefined): boolean =>
   return el?.kind === "run_fitting" && /cleanout/i.test(el.family ?? "");
 };
 
-/** The in-line cleanout type at a drain size. */
-export function cleanoutInlineType(nominalIn: number): { readonly typeId: string; readonly definition: PartTypeDefinition } | null {
+/** Clear space in front of a cleanout's plug (IPC 708.1.10): 18" for a drain of 6" and smaller, 36" for 8" and larger. */
+export function cleanoutClearanceMm(nominalIn: number): number {
+  return (nominalIn > 6 + 0.01 ? 36 : 18) * IN;
+}
+
+/**
+ * The starter catalogue supplies cast iron no-hub and PVC solvent-weld cleanouts only.
+ * Keep the legacy cast iron default for callers without a material. Never substitute
+ * a different material or assume a transition fitting on an explicitly sized run.
+ */
+export function cleanoutInlineType(nominalIn: number, material?: string): { readonly typeId: string; readonly definition: PartTypeDefinition } | null {
   const base = builtinPartType(CLEANOUT_INLINE_TYPE_ID);
   if (!base) return null;
-  if (Math.abs(nominalIn - 4) < 0.01) return { typeId: CLEANOUT_INLINE_TYPE_ID, definition: base.definition };
+  if (material !== undefined && material !== "cast_iron" && material !== "pvc") return null;
+  const pvc = material === "pvc";
+  const clearance = cleanoutClearanceMm(nominalIn);
+  if (!pvc && Math.abs(nominalIn - 4) < 0.01 && base.definition.typeValues.cleanout_clearance === clearance) return { typeId: CLEANOUT_INLINE_TYPE_ID, definition: base.definition };
   const label = `${Math.round(nominalIn * 100) / 100}"`;
+  const size = String(Math.round(nominalIn * 100)).padStart(4, "0");
+  const typeValues = { ...base.definition.typeValues, connection_size: nominalIn * IN, cleanout_clearance: clearance };
+  if (!pvc) {
+    return { typeId: `plumbing.cleanout_inline.${size}`, definition: { ...base.definition, typeName: `${label} wye with plug`, typeValues } };
+  }
   return {
-    typeId: `plumbing.cleanout_inline.${String(Math.round(nominalIn * 100)).padStart(4, "0")}`,
-    definition: { ...base.definition, typeName: `${label} wye with plug`, typeValues: { ...base.definition.typeValues, connection_size: nominalIn * IN } },
+    typeId: `plumbing.cleanout_inline.pvc.${size}`,
+    definition: {
+      ...base.definition,
+      typeName: `${label} PVC wye with plug`,
+      typeValues: { ...typeValues, material_id: "plumbing_gas.pvc_white" },
+      connectors: base.definition.connectors.map((c) => (c.domain === "pipe" ? { ...c, endType: "plumbing_gas.solvent_weld" } : c)),
+    },
   };
 }
 
 /** Most pipe (mm) between a drain's upper end and a fixture for that end to be the fixture's own drain (its trap arm and tail). */
 const FIXTURE_DRAIN_MAX_MM = 1800;
 
+/** Nominal drain sizes (in.), smallest first: "one size larger" in IPC 708.1.5 Exception 1 is the next one up. */
+const DRAIN_SIZES_IN = [1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15] as const;
+const nextSizeUpIn = (inches: number): number => DRAIN_SIZES_IN.find((s) => s > inches + 0.01) ?? inches;
+
+/** Installation evidence belongs to one fixture. A type or family name cannot prove field access. */
+const ACCESS_KIND = "plumbing_gas.cleanout_access";
+const FIRST_TURN_MM = "plumbing_gas.cleanout_first_turn_mm";
+export const CLEANOUT_ACCESS_PARAMETERS: import("@permitzip/bim-kernel").PackParameterSet = {
+  id: "plumbing_gas.cleanout_access",
+  label: "Fixture cleanout access",
+  parameters: [
+    {
+      key: ACCESS_KIND, classes: ["mep.plumbing_fixture"], valueType: "choice", group: "Cleanout access",
+      label: "Confirmed removable access", choices: ["unverified", "integral_trap", "removable_trap"],
+      description: "Confirm removal without altering concealed piping. For a removable P-trap verify slip or ground joints and the modeled trap size.",
+    },
+    {
+      key: FIRST_TURN_MM, classes: ["mep.plumbing_fixture"], valueType: "quantity", kind: "length", unit: "mm", group: "Cleanout access",
+      label: "Verified horizontal reach to first turn",
+      description: "Project confirmation that removal provides access at the first required turn, measured along the horizontal drain. Leave blank when unverified.",
+    },
+  ],
+};
+
+/** A cleanout equivalent at a drain's upper end (IPC 708.1.6): the fixture it is the drain of, and the largest drain it serves. */
+export interface CleanoutEquivalent {
+  readonly fixtureId: ElementId;
+  readonly firstTurnMm: number;
+  readonly kind: "integral_trap" | "removable_trap";
+  /** The largest drain (in.) it serves: a removable P-trap one size above its own (708.1.5 Exception 1); an integral trap any. */
+  readonly maxDrainIn: number;
+  readonly words: string;
+}
+
+/** Whether a fixture's trap counts as a cleanout (IPC 708.1.6), and for what size of drain. Only the installation can confirm access. */
+export function fixtureCleanoutEquivalent(elements: Elements, part: BimElement | undefined): CleanoutEquivalent | null {
+  if (part?.kind !== "part") return null;
+  const type = elements[part.typeId];
+  if (type?.kind !== "part_type") return null;
+  const def = type.definition;
+  if (def.category !== "plumbing_fixture") return null;
+  const kind = part.values?.[ACCESS_KIND];
+  if (kind !== "integral_trap" && kind !== "removable_trap") return null;
+  const reach = part.values?.[FIRST_TURN_MM];
+  const firstTurnMm = typeof reach === "number" && Number.isFinite(reach) && reach > 0 ? reach : 0;
+  const drain = def.connectors.find((c) => c.domain === "pipe" && (c.systemKind === "sanitary" || c.systemKind === "grease_waste"));
+  const trapMm = typeof drain?.diameter === "number" ? drain.diameter : typeof def.typeValues.connection_size === "number" ? def.typeValues.connection_size : null;
+  const trapIn = trapMm ? Math.round((trapMm / IN) * 100) / 100 : null;
+  const name = part.mark.trim() || part.id;
+  if (!drain) return null;
+  if (kind === "integral_trap") return { fixtureId: part.id, kind, firstTurnMm, maxDrainIn: Infinity, words: `${name}'s integral trap` };
+  if (trapIn === null || trapIn <= 0) return null;
+  return { fixtureId: part.id, kind, firstTurnMm, maxDrainIn: nextSizeUpIn(trapIn), words: `${name}'s removable trap` };
+}
+
 /**
- * Whether the line's upper end is a fixture's own short drain: going upstream from it, through two-port
- * fittings and pipe (under 1800 mm, the height the trap check takes for a stack), it reaches a fixture.
- * The fixture's trap is the way in there, so the drain's upper end needs no cleanout of its own.
+ * The fixture a drain line's upper end is the drain of: going upstream from it, through two-port fittings and
+ * pipe (under 1800 mm, the height the trap check takes for a stack), it reaches a fixture. Null when it reaches
+ * anything else (another drain, a stack, an open end, a cleanout).
  */
-function headServesFixture(elements: Elements, line: readonly Piece[]): boolean {
+function headFixture(elements: Elements, line: readonly Piece[]): BimElement | null {
   const first = line[0];
-  if (!first) return false;
+  if (!first) return null;
   let link = first.seg.links[first.reversed ? "end" : "start"];
   let piped = 0;
   for (let hop = 0; link && hop < 8; hop += 1) {
@@ -275,208 +352,546 @@ function headServesFixture(elements: Elements, line: readonly Piece[]): boolean 
         const to = elements[l.elementId];
         return (to?.kind === "run_segment" || to?.kind === "run_fitting") && to.systemId === first.seg.systemId;
       });
-      return !isCleanoutPart(elements, el) && onDrain.length <= 1;
+      return !isCleanoutPart(elements, el) && onDrain.length <= 1 ? el : null;
     }
     if (el?.kind === "run_fitting") {
-      if (el.host || el.ports.length !== 2) return false;
+      if (el.host || el.ports.length !== 2) return null;
       const arrived: string = link.port;
       link = el.ports.find((p) => p.id !== arrived)?.link;
       continue;
     }
-    if (el?.kind !== "run_segment") return false;
+    if (el?.kind !== "run_segment") return null;
     piped += len3(sub3(el.end, el.start));
-    if (piped > FIXTURE_DRAIN_MAX_MM) return false;
+    if (piped > FIXTURE_DRAIN_MAX_MM) return null;
     link = el.links[link.port === "start" ? "end" : "start"];
   }
-  return false;
+  return null;
+}
+
+/** The drain systems IPC 708 asks cleanouts on: sanitary and grease waste (not condensate, storm or indirect waste). */
+export const CLEANOUT_SYSTEM_KINDS: ReadonlySet<string> = new Set(["sanitary", "grease_waste"]);
+
+export type CleanoutRequirementReason = "stack_base" | "upper_end" | "direction_change" | "spacing" | "building_exit";
+
+/** One place the project's cleanout rules ask for a cleanout, and what serves it. */
+export interface CleanoutRequirement {
+  readonly reason: CleanoutRequirementReason;
+  /** The element a finding names: the pipe, or the bend for a change of direction. */
+  readonly elementId: ElementId;
+  readonly levelId: ElementId;
+  /** Where, in the element's level coordinates. */
+  readonly at: RunPoint;
+  /** The pipe a cleanout for it goes on, and how far along it from its upstream end (mm). */
+  readonly piece: Piece;
+  readonly line: readonly Piece[];
+  readonly fromHeadMm: number;
+  /** Where else a cleanout for it may go when `piece` is too short: past a bend, at the head of the pipe after it. */
+  readonly alt?: { readonly piece: Piece; readonly fromHeadMm: number };
+  /** What serves it: an existing cleanout, a cleanout equivalent (708.1.6), or one within the 708.1.4 run. Null when nothing does. */
+  readonly servedBy: string | null;
+  readonly message: string;
+  /** The proposer's words for the spot. */
+  readonly words: string;
+}
+
+interface RequirementOptions {
+  readonly rules: ResolvedPlumbingCodeRules;
+  readonly units: UnitSystem;
+  /** Override the spacing bands (the proposer's `spacingFt` option). */
+  readonly spacing?: CleanoutSpacingOptions;
+}
+
+/**
+ * Where the project's cleanout rules (IPC 708 / UPC 707, `plumbing_settings.codeRules.cleanouts`) ask for a cleanout
+ * on these drain lines, upstream first, and what serves each. The model check (`cleanout-required-missing`) reports
+ * the ones nothing serves, and the proposer (`plumbing.proposeCleanouts`) proposes a cleanout for each of them, so the
+ * two never disagree.
+ *
+ *  - Spacing: developed length past the band for the drain's size since the last cleanout (708.1.1).
+ *  - Change of direction: cumulative horizontal turn past `maxDirectionChangeDeg`; the cleanout at one change serves the
+ *    changes in the `directionChangeRunFt` (40 ft) after it (708.1.4).
+ *  - Building drain junction: where the drain meets the sewer connection (708.1.3). A water closet never serves it.
+ *  - Base of stack and upper terminal: only where the code edition asks (see `cleanoutEditionDefaults`).
+ *  - Cleanout equivalents (708.1.6) serve the upper end of their own drain: a water closet any size, a removable P-trap
+ *    for drain piping up to one size larger (708.1.5 Exception 1), with separate project confirmation for the first turn.
+ */
+export function cleanoutRequirements(elements: Elements, lines: readonly (readonly Piece[])[], opts: RequirementOptions): CleanoutRequirement[] {
+  const { rules, units } = opts;
+  const cr = rules.cleanouts;
+  const code = rules.codeBasis;
+  const spacingOptions: CleanoutSpacingOptions = opts.spacing ?? { spacingBySize: cr.spacingBySize };
+  const nearMm = Math.max(CLEANOUT_OVERLAP_CLEARANCE_MM, cr.existingClearanceFt * FT);
+  const stackNearMm = Math.max(nearMm, 5 * FT);
+  const exitNearMm = Math.max(nearMm, 10 * FT);
+  const runMm = cr.directionChangeRunFt * FT;
+  // Distance qualifies an access point only after the run links establish which drain it serves.
+  const anchorsByLine = new Map<readonly Piece[], readonly RunPoint[]>();
+  const out: CleanoutRequirement[] = [];
+
+  for (const line of lines) {
+    const anchors = connectedCleanoutAnchors(elements, line);
+    if (cr.requireAtStackBase) anchorsByLine.set(line, anchors);
+    const near = (point: RunPoint, distance: number) => {
+      return anchors.some((p) => nearCleanout(p, point, distance)) ? "an existing cleanout" : null;
+    };
+    const lengths = line.map((p) => len3(sub3(p.seg.end, p.seg.start)));
+    const first = line[0];
+    if (!first) continue;
+    const headEnd: "start" | "end" = first.reversed ? "end" : "start";
+    const headWorld = worldPtOf(elements, first.seg.levelId, first.seg[headEnd]);
+    const fixture = headFixture(elements, line);
+    const equivalent = cr.creditEquivalents ? fixtureCleanoutEquivalent(elements, fixture ?? undefined) : null;
+    const lineName = runLabel(elements, first.seg);
+
+    // The upper terminal (UPC 707.4), unless the drain is a fixture's own: its trap is the way in.
+    const upperEnd = cr.requireAtUpperEnd && (!equivalent || nominalInOf(first.seg.size) > equivalent.maxDrainIn + 1e-6);
+    if (upperEnd) {
+      out.push({
+        reason: "upper_end",
+        elementId: first.seg.id,
+        levelId: first.seg.levelId,
+        at: first.seg[headEnd],
+        piece: first,
+        line,
+        fromHeadMm: CLEAR_MM,
+        servedBy: near(headWorld, nearMm),
+        message: `Upper end of horizontal drain ${lineName} has no cleanout (${code} / UPC 707.4)`,
+        words: `the upper end of the drain (${lineName})`,
+      });
+    }
+
+    // Walk the line: developed length since the last way in, the turn since then, and where the last way in was.
+    let sinceMm = 0;
+    let turnDeg = 0;
+    let stationMm = 0;
+    // The project confirms the horizontal reach shown in plan. Grouping still follows the developed pipe length.
+    let planMm = 0;
+    // The grouping interval starts at the first qualifying turn, never at a fixture.
+    type ChangeAccess = { stationMm: number; by: string; maxDrainIn: number };
+    const withinRun = (prior: ChangeAccess | null, sizeIn: number): ChangeAccess | null =>
+      prior && stationMm - prior.stationMm <= runMm + 1e-6 && sizeIn <= prior.maxDrainIn + 1e-6 ? prior : null;
+    let access: ChangeAccess | null = null;
+    for (let i = 0; i < line.length; i += 1) {
+      const p = line[i] as Piece;
+      const seg = p.seg;
+      const total = lengths[i] ?? 0;
+      const sizeIn = nominalInOf(seg.size);
+      const pieceHead: "start" | "end" = p.reversed ? "end" : "start";
+      const pieceTail: "start" | "end" = p.reversed ? "start" : "end";
+      const atHead = worldPtOf(elements, seg.levelId, seg[pieceHead]);
+      const midPt = add3(seg.start, scale3(segmentAxis(seg), total / 2));
+      if (i > 0 && (isCleanoutPart(elements, p.via) || isCleanoutFitting(p.via))) {
+        sinceMm = 0;
+        turnDeg = 0;
+      }
+      if (i > 0 && p.via?.kind === "run_fitting" && p.via.fittingType === "elbow") {
+        const bend = p.via;
+        const deg = bend.angleDeg ?? 90;
+        turnDeg += deg;
+        if (turnDeg > cr.maxDirectionChangeDeg + 1e-6) {
+          const bendWorld = worldPtOf(elements, bend.levelId, bend.position);
+          const fromAccess = withinRun(access, sizeIn);
+          const existingHere = near(bendWorld, nearMm);
+          const confirmed: CleanoutEquivalent | null = !access && equivalent && equivalent.firstTurnMm > 0 && planMm <= equivalent.firstTurnMm + 1e-6 && sizeIn <= equivalent.maxDrainIn + 1e-6 ? equivalent : null;
+          const servedBy: string | null = existingHere ?? confirmed?.words ?? (fromAccess ? `${fromAccess.by}, ${lengthText(stationMm - fromAccess.stationMm, units)} upstream (one cleanout serves the changes in ${lengthText(runMm, units)})` : null);
+          const prev = line[i - 1] as Piece;
+          out.push({
+            reason: "direction_change",
+            elementId: bend.id,
+            levelId: bend.levelId,
+            at: bend.position,
+            piece: prev,
+            line,
+            fromHeadMm: (lengths[i - 1] ?? 0) - CLEAR_MM,
+            alt: { piece: p, fromHeadMm: CLEAR_MM },
+            servedBy,
+            message: `Horizontal drain change of direction (${Math.round(turnDeg)}° cumulative > ${cr.maxDirectionChangeDeg}° limit) at ${runLabel(elements, seg)} has no cleanout (${code} / IPC 708.1.4)`,
+            words: `a ${Math.round(deg)}° change of direction`,
+          });
+          // The cleanout at this change (found or proposed) serves the changes in the run after it.
+          if (!fromAccess) access = {
+            stationMm,
+            by: servedBy ?? "the cleanout at the change of direction",
+            maxDrainIn: existingHere ? Infinity : confirmed?.maxDrainIn ?? Infinity,
+          };
+          turnDeg = 0;
+        }
+      }
+      const alongSeg =
+        near(atHead, nearMm) !== null ||
+        near(worldPtOf(elements, seg.levelId, midPt), nearMm) !== null ||
+        (seg.branches ?? []).some((bId) => isCleanoutFitting(elements[bId]));
+      if (alongSeg) {
+        sinceMm = 0;
+        turnDeg = 0;
+      }
+
+      const spacingMm = cleanoutSpacingForSizeFt(sizeIn, spacingOptions) * FT;
+      let at = spacingMm - sinceMm;
+      let lastAt = -sinceMm;
+      // The developed length since the last way in, to this pipe's far end: what a finding says it runs.
+      const runToTailMm = sinceMm + total;
+      while (at < total - 1e-3) {
+        const along = Math.max(at, CLEAR_MM);
+        const local = add3(seg[pieceHead], scale3(sub3(seg[pieceTail], seg[pieceHead]), total > 0 ? along / total : 0));
+        const world = worldPtOf(elements, seg.levelId, local);
+        out.push({
+          reason: "spacing",
+          elementId: seg.id,
+          levelId: seg.levelId,
+          at: local,
+          piece: p,
+          line,
+          fromHeadMm: along,
+          servedBy: near(world, nearMm),
+          message: `Horizontal drain ${runLabel(elements, seg)} runs ${lengthText(runToTailMm, units)} without a cleanout (max ${lengthText(spacingMm, units)} for ${Math.round(sizeIn * 100) / 100}" drain; ${code} / IPC 708.1.1)`,
+          words: `${lengthText(spacingMm, units)} along the drain since the last cleanout`,
+        });
+        lastAt = along;
+        at = along + spacingMm;
+      }
+      sinceMm = total - lastAt;
+
+      if (cr.requireAtBuildingExit && i === line.length - 1) {
+        const tailLink = seg.links[pieceTail];
+        if (tailLink && meetsSewerConnection(elements, tailLink)) {
+          const tailWorld = worldPtOf(elements, seg.levelId, seg[pieceTail]);
+          out.push({
+            reason: "building_exit",
+            elementId: seg.id,
+            levelId: seg.levelId,
+            at: seg[pieceTail],
+            piece: p,
+            line,
+            fromHeadMm: total - CLEAR_MM,
+            // Only a cleanout serves the junction: a water closet's removal never does (708.1.3).
+            servedBy: near(tailWorld, exitNearMm),
+            message: `Building drain ${runLabel(elements, seg)} meets the sewer connection with no cleanout within ${lengthText(exitNearMm, units, { round: "down" })} of the junction (${code} / IPC 708.1.3; a water closet doesn't count there)`,
+            words: "where the drain meets the sewer connection",
+          });
+        }
+      }
+      stationMm += total;
+      planMm += Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
+    }
+  }
+  if (cr.requireAtStackBase) out.push(...stackBaseRequirements(elements, lines, anchorsByLine, { stackNearMm, units, code }));
+  return out;
+}
+
+/**
+ * The base of each drainage stack at least 6 ft tall that turns into these lines (IPC 2015 708.3.4, where the
+ * edition asks for it): a stack drawn in pieces is one stack, with its base at its lowest piece. Its cleanout goes on
+ * the line piece nearest the base.
+ */
+function stackBaseRequirements(
+  elements: Elements,
+  lines: readonly (readonly Piece[])[],
+  anchorsByLine: ReadonlyMap<readonly Piece[], readonly RunPoint[]>,
+  opts: { readonly stackNearMm: number; readonly units: UnitSystem; readonly code: string },
+): CleanoutRequirement[] {
+  const systems = new Set(lines.flatMap((l) => l.map((p) => p.seg.systemId)));
+  const pieces = new Map(lines.flatMap((line) => line.map((piece) => [piece.seg.id, { piece, line }] as const)));
+  const out: CleanoutRequirement[] = [];
+  for (const seg of elementsOfKind(elements, "run_segment")) {
+    if (seg.domain !== "pipe" || !systems.has(seg.systemId) || !upright(seg)) continue;
+    const zStart = levelElevationOf(elements, seg.levelId) + seg.start.z;
+    const zEnd = levelElevationOf(elements, seg.levelId) + seg.end.z;
+    const lowEnd: "start" | "end" = zStart <= zEnd ? "start" : "end";
+    // Only the lowest piece of a stack is its base (not a middle leg above another upright piece).
+    if (uprightPieceBeyond(elements, seg, lowEnd)) continue;
+    if (stackHeightAbove(elements, seg, lowEnd) < 6 * FT) continue;
+    const base = worldPtOf(elements, seg.levelId, seg[lowEnd]);
+    // A different drain can cross the base at exactly the same coordinates.
+    const joint = elements[seg.links[lowEnd]?.elementId ?? ""];
+    const drainId = stepFrom(elements, seg, lowEnd)?.seg.id ?? (joint?.kind === "run_fitting" ? joint.host?.segmentId : undefined);
+    const connected = drainId && pieces.get(drainId);
+    if (!connected || connected.piece.seg.systemId !== seg.systemId) continue;
+    const { piece, line } = connected;
+    const s0 = worldPtOf(elements, piece.seg.levelId, piece.seg.start);
+    const s1 = worldPtOf(elements, piece.seg.levelId, piece.seg.end);
+    const axis = sub3(s1, s0);
+    const length = len3(axis);
+    if (length < 1e-6) continue;
+    const t = Math.max(0, Math.min(1, ((base.x - s0.x) * axis.x + (base.y - s0.y) * axis.y + (base.z - s0.z) * axis.z) / (length * length)));
+    const fromStart = t * length;
+    const name = runLabel(elements, seg);
+    out.push({
+      reason: "stack_base",
+      elementId: seg.id,
+      levelId: seg.levelId,
+      at: seg[lowEnd],
+      piece,
+      line,
+      fromHeadMm: Math.max(CLEAR_MM, piece.reversed ? length - fromStart : fromStart),
+      servedBy: anchorsByLine.get(line)?.some((p) => nearCleanout(p, base, opts.stackNearMm)) ? "an existing cleanout" : null,
+      message: `Base of drainage stack ${name} has no cleanout within ${lengthText(opts.stackNearMm, opts.units, { round: "down" })} (${opts.code} / ${cleanoutEditionDefaults(opts.code).stackBaseCite})`,
+      words: `the base of the stack (${name})`,
+    });
+  }
+  return out;
+}
+
+/** Whether a drain's end meets the sewer connection: directly, or through the two-port fitting (a reducer or an adapter) at its inlet. */
+function meetsSewerConnection(elements: Elements, link: { readonly elementId: string; readonly port: string }): boolean {
+  if (sewerConnectionOf(elements, link.elementId)) return true;
+  const fit = elements[link.elementId];
+  if (fit?.kind !== "run_fitting" || fit.host || fit.ports.length !== 2) return false;
+  const beyond = fit.ports.find((p) => p.id !== link.port)?.link;
+  return beyond !== undefined && elements[beyond.elementId]?.kind === "part" && sewerConnectionOf(elements, beyond.elementId) !== null;
+}
+
+/** Every horizontal drain line of the systems (sanitary and grease waste) these pieces are on. */
+function systemLines(elements: Elements, systemIds: ReadonlySet<string>): Piece[][] {
+  const lines: Piece[][] = [];
+  const visited = new Set<string>();
+  const segs = elementsOfKind(elements, "run_segment")
+    .filter((s) => s.domain === "pipe" && systemIds.has(s.systemId) && !upright(s))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  for (const seed of segs) {
+    if (visited.has(seed.id)) continue;
+    const line = drainLine(elements, [seed.id]);
+    if (line.length === 0) continue;
+    for (const p of line) visited.add(p.seg.id);
+    lines.push(line);
+  }
+  return lines;
 }
 
 /**
  * Propose cleanouts on the drains the selection is on. `roomIds` are the selected pieces (the proposer point's
  * "where"); pieces on different drain lines (a whole system's horizontal drains) each get their line proposed on.
+ * The spots are `cleanoutRequirements`' unserved ones, the same ones the model check reports.
  */
 export function proposeCleanouts(model: Pick<ModelState, "elements" | "settings">, request: Pick<ProposerRequest, "roomIds" | "options">): CleanoutAnswer | { readonly refused: string } {
   const elements = model.elements;
   const units = unitSystemOf(model);
   const lines: Piece[][] = [];
   const onALine = new Set<string>();
+  const uncovered = new Map<string, number>();
   for (const id of request.roomIds) {
     if (onALine.has(id)) continue;
     const found = drainLine(elements, [id]);
     if (found.length === 0) continue;
     for (const p of found) onALine.add(p.seg.id);
+    const sys = elements[found[0]?.seg.systemId ?? ""];
+    const kind = sys?.kind === "mep_system" ? sys.systemKind : "";
+    if (!CLEANOUT_SYSTEM_KINDS.has(kind)) {
+      uncovered.set(kind, (uncovered.get(kind) ?? 0) + 1);
+      continue;
+    }
     lines.push(found);
   }
-  if (lines.length === 0) return { refused: "Select a level drain pipe to propose cleanouts on" };
+  if (lines.length === 0 && uncovered.size === 0) return { refused: "Select a level drain pipe to propose cleanouts on" };
+  const notes: string[] = [];
+  if (uncovered.size > 0) {
+    const which = [...uncovered].map(([kind, n]) => `${n} ${kind.replace(/_/g, " ") || "unassigned"} drain${n === 1 ? "" : "s"}`).join(", ");
+    notes.push(`Left out ${which}: the cleanout rules (IPC 708) are for sanitary and grease waste drains`);
+  }
   const projectSettings = projectPlumbingSettings(elements);
   const codeRules = resolvePlumbingCodeRulesFromEntry(projectSettings);
   const optSpacingFt = typeof request.options?.spacingFt === "number" && request.options.spacingFt > 0 ? request.options.spacingFt : undefined;
   const optBands = parseSpacingBands(request.options?.spacingBySize);
-  const spacingOptions: CleanoutSpacingOptions =
-    optSpacingFt !== undefined
-      ? { spacingFt: optSpacingFt }
-      : optBands !== undefined
-        ? { spacingBySize: optBands }
-        : projectSettings?.cleanoutSpacingFt !== undefined && !projectSettings?.codeRules?.cleanouts?.spacingBySize
-          ? { spacingFt: codeRules.cleanouts.maxSpacingFt }
-          : { spacingBySize: codeRules.cleanouts.spacingBySize };
-  const maxTurnDeg = codeRules.cleanouts.maxDirectionChangeDeg;
+  const spacing: CleanoutSpacingOptions | undefined = optSpacingFt !== undefined ? { spacingFt: optSpacingFt } : optBands !== undefined ? { spacingBySize: optBands } : undefined;
   const nearExistingMm = Math.max(CLEANOUT_OVERLAP_CLEARANCE_MM, codeRules.cleanouts.existingClearanceFt * FT);
-  const notes: string[] = [];
-  const raw: Array<{ piece: Piece; line: readonly Piece[]; fromHeadMm: number; spot: CleanoutSpot; reason: string }> = [];
-  const name = (p: Piece) => runLabel(elements, p.seg);
-  for (const line of lines) raw.push(...lineSpots(elements, line, { spacingOptions, maxTurnDeg, name, units }));
-  return placeGhosts(model, raw, { nearExistingMm, notes, units, drains: lines.length, pieces: lines.reduce((n, l) => n + l.length, 0) });
+  // Unconnected parts still occupy space, even though they cannot serve a drain.
+  const existing = new ModelCleanouts(elements, CLEANOUT_OVERLAP_CLEARANCE_MM);
+  const required = cleanoutRequirements(elements, lines, { rules: codeRules, units, ...(spacing ? { spacing } : {}) });
+  const unserved = required.filter((r) => r.servedBy === null);
+  const raw = unserved.map((r): RawSpot => ({ piece: r.piece, line: r.line, fromHeadMm: r.fromHeadMm, spot: SPOT_OF[r.reason], reason: r.words, ...(r.alt ? { alt: r.alt } : {}) }));
+  const answer = placeGhosts(model, raw, { nearExistingMm, notes, units, existing, drains: lines.length, pieces: lines.reduce((n, l) => n + l.length, 0) });
+  const served = required.length - unserved.length;
+  const unplaced = answer.unplaced;
+  return {
+    ghosts: answer.ghosts,
+    notes: answer.notes,
+    // Passing means the rules found nothing to add, not merely that no ghost fit.
+    passes: unserved.length === 0,
+    summary: [
+      answer.summary,
+      ...(unplaced > 0 ? [`${unplaced} required spot${unplaced === 1 ? "" : "s"} can't take a cleanout as drawn (see the notes)`] : []),
+      ...(served > 0 ? [`${served} required spot${served === 1 ? " is" : "s are"} already served (a cleanout or a cleanout equivalent)`] : []),
+    ].join("; "),
+  };
 }
 
-/** The spots one drain line wants a cleanout at, upstream first. */
-function lineSpots(
-  elements: Elements,
-  line: readonly Piece[],
-  opts: { readonly spacingOptions: CleanoutSpacingOptions; readonly maxTurnDeg: number; readonly name: (p: Piece) => string; readonly units: UnitSystem },
-): Array<{ piece: Piece; line: readonly Piece[]; fromHeadMm: number; spot: CleanoutSpot; reason: string }> {
-  const { spacingOptions, maxTurnDeg, name, units } = opts;
-  const raw: Array<{ piece: Piece; line: readonly Piece[]; fromHeadMm: number; spot: CleanoutSpot; reason: string }> = [];
-  const lengths = line.map((p) => len3(sub3(p.seg.end, p.seg.start)));
-
-  const first = line[0];
-  // A fixture's own short drain has its trap for a way in: no cleanout at its upper end.
-  if (first && !headServesFixture(elements, line)) raw.push({ piece: first, line, fromHeadMm: CLEAR_MM, spot: "upper_end", reason: `the upper end of the drain (${name(first)})` });
-  let sinceMm = 0;
-  let cumulativeTurnDeg = 0;
-  line.forEach((p, i) => {
-    const total = lengths[i] ?? 0;
-    const pieceSpacingFt = cleanoutSpacingForSizeFt(nominalInOf(p.seg.size), spacingOptions);
-    const pieceSpacingMm = pieceSpacingFt * FT;
-    if (i > 0 && p.via?.kind === "run_fitting" && p.via.fittingType === "elbow") {
-      const deg = p.via.angleDeg ?? 90;
-      cumulativeTurnDeg += deg;
-      if (cumulativeTurnDeg > maxTurnDeg + 1e-6) {
-        const prev = line[i - 1];
-        if (prev) {
-          raw.push({
-            piece: prev,
-            line,
-            fromHeadMm: (lengths[i - 1] ?? 0) - CLEAR_MM,
-            spot: "direction_change",
-            reason: `a ${Math.round(deg)}° change of direction`,
-          });
-        }
-        cumulativeTurnDeg = 0;
-      }
-    }
-    if (i > 0 && (isCleanoutPart(elements, p.via) || isCleanoutFitting(p.via))) {
-      sinceMm = 0;
-      cumulativeTurnDeg = 0;
-    }
-    let at = pieceSpacingMm - sinceMm;
-    if (at < CLEAR_MM && sinceMm >= pieceSpacingMm - 1e-6) at = CLEAR_MM;
-    let lastAt = -sinceMm;
-    while (at < total) {
-      raw.push({ piece: p, line, fromHeadMm: at, spot: "spacing", reason: `${lengthText(pieceSpacingMm, units)} along the drain since the last cleanout` });
-      lastAt = at;
-      at += pieceSpacingMm;
-    }
-    sinceMm = total - lastAt;
-  });
-  const last = line[line.length - 1];
-  if (last) {
-    const tailEnd = last.reversed ? "start" : "end";
-    const link = last.seg.links[tailEnd];
-    if (link && sewerConnectionOf(elements, link.elementId)) raw.push({ piece: last, line, fromHeadMm: (lengths[line.length - 1] ?? 0) - CLEAR_MM, spot: "sewer_connection", reason: "where the drain meets the sewer connection" });
-  }
-  return raw;
-}
+const SPOT_OF: Readonly<Record<CleanoutRequirementReason, CleanoutSpot>> = {
+  stack_base: "stack_base",
+  upper_end: "upper_end",
+  direction_change: "direction_change",
+  spacing: "spacing",
+  building_exit: "sewer_connection",
+};
 
 /** The spots as ghosts on their pipes: clamped to fit, skipping one that has a cleanout (or another ghost) beside it. */
+interface RawSpot {
+  readonly piece: Piece;
+  readonly line: readonly Piece[];
+  readonly fromHeadMm: number;
+  readonly spot: CleanoutSpot;
+  readonly reason: string;
+  /** Where else it may go when `piece` is too short (the head of the pipe past a bend). */
+  readonly alt?: { readonly piece: Piece; readonly fromHeadMm: number };
+}
+
 function placeGhosts(
   model: Pick<ModelState, "elements" | "settings">,
-  raw: ReadonlyArray<{ piece: Piece; line: readonly Piece[]; fromHeadMm: number; spot: CleanoutSpot; reason: string }>,
-  opts: { readonly nearExistingMm: number; readonly notes: string[]; readonly units: UnitSystem; readonly drains: number; readonly pieces: number },
-): CleanoutAnswer {
+  raw: readonly RawSpot[],
+  opts: { readonly nearExistingMm: number; readonly notes: string[]; readonly units: UnitSystem; readonly existing: ModelCleanouts; readonly drains: number; readonly pieces: number },
+): CleanoutAnswer & { readonly unplaced: number } {
   const elements = model.elements;
   const { nearExistingMm, notes, units } = opts;
   const name = (p: Piece) => runLabel(elements, p.seg);
   const ghosts: CleanoutGhost[] = [];
   const ghostWorldPoints: RunPoint[] = [];
-  const existing = new ModelCleanouts(elements, nearExistingMm);
+  const existing = opts.existing;
   const anchorsByLine = new Map<readonly Piece[], readonly RunPoint[]>();
-  for (const r of raw) {
-    let anchors = anchorsByLine.get(r.line);
-    if (!anchors) {
-      anchors = connectedCleanoutAnchors(elements, r.line);
-      anchorsByLine.set(r.line, anchors);
-    }
-    const seg = r.piece.seg;
-    const total = len3(sub3(seg.end, seg.start));
-    const type = cleanoutInlineType(nominalInOf(seg.size));
-    if (!type) {
-      notes.push("The starter in-line cleanout isn't in this model's add-ons");
-      break;
-    }
-    const half = halfLength(type.definition);
-    const min = model.settings.minStraightMm;
-    const cut = straightPiece(elements, seg);
-    const headRoom = Math.max(min, r.piece.reversed ? cut.cutEnd : cut.cutStart);
-    const tailRoom = Math.max(min, r.piece.reversed ? cut.cutStart : cut.cutEnd);
-    const ax = segmentAxis(seg);
-    const lo = headRoom + half + 1;
-    const hi = total - tailRoom - half - 1;
-    // Clamp the spot onto the piece so the cleanout fits between its ends.
-    const wanted = r.fromHeadMm + (r.spot === "upper_end" ? half : r.spot === "spacing" ? 0 : -half);
-    const station = (lower: number, upper: number): number => {
-      const fromHead = upper < lower ? Math.min(Math.max(wanted, 0), total) : Math.min(Math.max(wanted, lower), upper);
-      return Math.round((r.piece.reversed ? total - fromHead : fromHead) * 1000) / 1000;
-    };
-    let atMm = station(lo, hi);
-    let tooShort = hi < lo;
-    // An open, unbranched uphill side can move. Only reserve the extra straight length when the kernel
-    // actually needs it to isolate a pitched spool and leave connected ends or branches where they are.
-    const uphill = ax.z < 0 ? "start" : "end";
-    if (!tooShort && Math.abs(ax.z) > 1e-4 && Math.abs(ax.z) < 0.99 && (seg.links[uphill] || seg.branches.length > 0)) {
-      const plan = insertPartOnRun(model, { runId: seg.id, atMm, partDefinitionId: type.typeId, partType: type.definition });
-      if (isPackRefusal(plan) && plan.uphillSpoolTooShort) {
-        const headIsUphill = uphill === (r.piece.reversed ? "end" : "start");
-        const withRoom = headIsUphill ? { lo: lo + min, hi } : { lo, hi: hi - min };
-        atMm = station(withRoom.lo, withRoom.hi);
-        tooShort = withRoom.hi < withRoom.lo;
+  let unplaced = 0;
+  spots: for (const spot of raw) {
+    const candidates: readonly { piece: Piece; fromHeadMm: number; head: boolean }[] = [
+      { piece: spot.piece, fromHeadMm: spot.fromHeadMm, head: spot.spot === "upper_end" || spot.spot === "stack_base" },
+      ...(spot.alt ? [{ ...spot.alt, head: true }] : []),
+    ];
+    for (let c = 0; c < candidates.length; c += 1) {
+      const cand = candidates[c] as { piece: Piece; fromHeadMm: number; head: boolean };
+      const r = { ...spot, piece: cand.piece, fromHeadMm: cand.fromHeadMm };
+      let anchors = anchorsByLine.get(r.line);
+      if (!anchors) {
+        anchors = connectedCleanoutAnchors(elements, r.line);
+        anchorsByLine.set(r.line, anchors);
       }
+      const seg = r.piece.seg;
+      const total = len3(sub3(seg.end, seg.start));
+      const type = cleanoutInlineType(nominalInOf(seg.size), seg.size.shape === "pipe" ? seg.size.material : undefined);
+      if (!type) {
+        if (c < candidates.length - 1) continue;
+        const material = seg.size.shape === "pipe" ? seg.size.material : undefined;
+        notes.push(`No compatible in-line cleanout for ${name(r.piece)} (${material ?? "unknown material"}) at ${r.reason}. Select a matching fitting manually.`);
+        unplaced += 1;
+        continue spots;
+      }
+      const half = halfLength(type.definition);
+      const min = model.settings.minStraightMm;
+      const cut = straightPiece(elements, seg);
+      const headRoom = Math.max(min, r.piece.reversed ? cut.cutEnd : cut.cutStart);
+      const tailRoom = Math.max(min, r.piece.reversed ? cut.cutStart : cut.cutEnd);
+      const ax = segmentAxis(seg);
+      const lo = headRoom + half + 1;
+      const hi = total - tailRoom - half - 1;
+      // Clamp the spot onto the piece so the cleanout fits between its ends.
+      const wanted = r.fromHeadMm + (cand.head ? half : r.spot === "spacing" ? 0 : -half);
+      const station = (lower: number, upper: number): number => {
+        const fromHead = upper < lower ? Math.min(Math.max(wanted, 0), total) : Math.min(Math.max(wanted, lower), upper);
+        return Math.round((r.piece.reversed ? total - fromHead : fromHead) * 1000) / 1000;
+      };
+      let atMm = station(lo, hi);
+      let tooShort = hi < lo;
+      // An open, unbranched uphill side can move. Only reserve the extra straight length when the kernel
+      // actually needs it to isolate a pitched spool and leave connected ends or branches where they are.
+      const uphill = ax.z < 0 ? "start" : "end";
+      if (!tooShort && Math.abs(ax.z) > 1e-4 && Math.abs(ax.z) < 0.99 && (seg.links[uphill] || seg.branches.length > 0)) {
+        const plan = insertPartOnRun(model, { runId: seg.id, atMm, partDefinitionId: type.typeId, partType: type.definition });
+        if (isPackRefusal(plan) ? plan.uphillSpoolTooShort : !planRuns(model, seg, plan)) {
+          // The uphill spool is too short to stay put (a fixture or a branch holds that end): leave it more room,
+          // a step at a time, until the insert goes in as planned.
+          const headIsUphill = uphill === (r.piece.reversed ? "end" : "start");
+          for (let step = 1; step <= 4; step += 1) {
+            const withRoom = headIsUphill ? { lo: lo + step * min, hi } : { lo, hi: hi - step * min };
+            atMm = station(withRoom.lo, withRoom.hi);
+            tooShort = withRoom.hi < withRoom.lo;
+            if (tooShort) break;
+            const again = insertPartOnRun(model, { runId: seg.id, atMm, partDefinitionId: type.typeId, partType: type.definition });
+            if (!isPackRefusal(again) && planRuns(model, seg, again)) break;
+          }
+        }
+      }
+      const point = add3(seg.start, scale3(ax, atMm));
+      const worldPoint = { x: point.x, y: point.y, z: levelElevationOf(elements, seg.levelId) + point.z };
+      if (existing.near(worldPoint, CLEANOUT_OVERLAP_CLEARANCE_MM) || anchors.some((p) => nearCleanout(p, worldPoint, nearExistingMm))) {
+        if (c < candidates.length - 1) continue;
+        notes.push(`A nearby cleanout blocks placement at ${r.reason} without serving it. Verify access on ${name(r.piece)}.`);
+        unplaced += 1;
+        continue spots;
+      }
+      if (tooShort) {
+        // A bend's cleanout may go on the pipe past it instead.
+        if (c < candidates.length - 1) continue;
+        notes.push(`The ${lengthText(total, units)} ${name(r.piece)} is too short for a cleanout at ${r.reason}; put one on the pipe beside it`);
+        unplaced += 1;
+        continue spots;
+      }
+      const minGhostGap = Math.max(CLEANOUT_OVERLAP_CLEARANCE_MM, 2 * half + 2 * min);
+      if (ghosts.some((g) => g.segmentId === seg.id && Math.abs(g.atMm - atMm) < minGhostGap)) continue spots;
+      if (ghostWorldPoints.some((gp) => len3(sub3(gp, worldPoint)) < minGhostGap)) continue spots;
+      ghostWorldPoints.push(worldPoint);
+      ghosts.push({
+        key: `${seg.id}#${ghosts.length + 1}`,
+        roomId: seg.id,
+        segmentId: seg.id,
+        atMm,
+        spot: r.spot,
+        typeId: type.typeId,
+        partType: type.definition,
+        levelId: seg.levelId,
+        position: { x: Math.round(point.x * 1000) / 1000, y: Math.round(point.y * 1000) / 1000 },
+        heightMm: Math.round(point.z * 1000) / 1000,
+        rotationDeg: Math.round((Math.atan2(ax.y, ax.x) * 180) / Math.PI * 1000) / 1000,
+        reason: r.reason,
+      });
+      continue spots;
     }
-    const point = add3(seg.start, scale3(ax, atMm));
-    const worldPoint = { x: point.x, y: point.y, z: levelElevationOf(elements, seg.levelId) + point.z };
-    if (existing.near(worldPoint, nearExistingMm) || anchors.some((p) => nearCleanout(p, worldPoint, nearExistingMm))) continue;
-    if (tooShort) {
-      notes.push(`The ${lengthText(total, units)} ${name(r.piece)} is too short for a cleanout at ${r.reason}; put one on the pipe beside it`);
-      continue;
-    }
-    const minGhostGap = Math.max(CLEANOUT_OVERLAP_CLEARANCE_MM, 2 * half + 2 * min);
-    if (ghosts.some((g) => g.segmentId === seg.id && Math.abs(g.atMm - atMm) < minGhostGap)) continue;
-    if (ghostWorldPoints.some((gp) => len3(sub3(gp, worldPoint)) < minGhostGap)) continue;
-    ghostWorldPoints.push(worldPoint);
-    ghosts.push({
-      key: `${seg.id}#${ghosts.length + 1}`,
-      roomId: seg.id,
-      segmentId: seg.id,
-      atMm,
-      spot: r.spot,
-      typeId: type.typeId,
-      partType: type.definition,
-      levelId: seg.levelId,
-      position: { x: Math.round(point.x * 1000) / 1000, y: Math.round(point.y * 1000) / 1000 },
-      heightMm: Math.round(point.z * 1000) / 1000,
-      rotationDeg: Math.round((Math.atan2(ax.y, ax.x) * 180) / Math.PI * 1000) / 1000,
-      reason: r.reason,
-    });
   }
   const total = ghosts.length;
   const worded = ghosts.map((g, i) => ({ ...g, reason: `Cleanout ${i + 1} of ${total}: ${g.reason}` }));
   const where = opts.drains === 1 ? "this drain" : `these ${opts.drains} drains`;
   return {
     ghosts: worded,
-    summary: total === 0 ? `No cleanout to add on ${where} (${opts.pieces} piece${opts.pieces === 1 ? "" : "s"})` : `${total} cleanout${total === 1 ? "" : "s"} proposed on ${where}`,
+    summary: total === 0 ? `${unplaced ? "No cleanout could be placed" : "No cleanout to add"} on ${where} (${opts.pieces} piece${opts.pieces === 1 ? "" : "s"})` : `${total} cleanout${total === 1 ? "" : "s"} proposed on ${where}`,
     passes: total === 0,
     notes,
+    unplaced,
   };
+}
+
+/**
+ * Whether an insert plan on `seg` goes through (a plan can drag a run that a fixture holds). It is tried on the
+ * pipe's own neighbourhood, a few joints each way with the levels, systems and part types they name, so the cost
+ * doesn't grow with the model. Unknown (a partial model): yes.
+ */
+function planRuns(model: Pick<ModelState, "elements" | "settings">, seg: RunSegment, plan: readonly Command[]): boolean {
+  if (!("connections" in model) || !("revision" in model)) return true;
+  const full = model as ModelState;
+  const near: Record<string, BimElement> = {};
+  const take = (id: string) => {
+    const el = full.elements[id];
+    if (!el || near[id]) return;
+    near[id] = el;
+    if (el.kind === "part") take(el.typeId);
+    if ((el.kind === "run_segment" || el.kind === "run_fitting") && el.systemId) take(el.systemId);
+  };
+  for (const level of elementsOfKind(full.elements, "level")) take(level.id);
+  const seen = new Set<string>([seg.id]);
+  let ring = [seg.id as string];
+  for (let hop = 0; hop < 8 && ring.length > 0; hop += 1) {
+    const next: string[] = [];
+    for (const node of ring) {
+      take(node.includes("#") ? node.slice(0, node.indexOf("#")) : node);
+      for (const nb of runNeighbours(full.elements, node, { acrossSystems: true })) {
+        if (seen.has(nb)) continue;
+        seen.add(nb);
+        next.push(nb);
+      }
+    }
+    ring = next;
+  }
+  for (const node of ring) take(node.includes("#") ? node.slice(0, node.indexOf("#")) : node);
+  let working: ModelState = { ...full, elements: near };
+  for (const c of plan) {
+    const run = executeCommand(working, c);
+    if (!run.ok) return false;
+    working = run.model;
+  }
+  return true;
 }
 
 function halfLength(def: PartTypeDefinition): number {
@@ -493,8 +908,8 @@ function nearCleanout(point: RunPoint, worldPoint: RunPoint, nearMm: number): bo
   return len3(d) < nearMm || (Math.hypot(d.x, d.y) < CLEANOUT_OVERLAP_CLEARANCE_MM && Math.abs(d.z) < 1500);
 }
 
-/** Freestanding/nearby cleanouts from the kind index, collected once per proposal or audit. */
-class ModelCleanouts {
+/** Spatial index for placement conflicts only. Proximity cannot prove drainage access. */
+export class ModelCleanouts {
   private readonly cells = new Map<string, Array<{ readonly point: RunPoint; readonly systemId?: ElementId }>>();
 
   constructor(elements: Elements, private readonly cellMm: number) {
@@ -616,7 +1031,7 @@ function stackHeightAbove(elements: Elements, seg: RunSegment, lowEnd: "start" |
 }
 
 export interface CleanoutMissingFinding {
-  readonly reason: "stack_base" | "spacing" | "direction_change" | "building_exit";
+  readonly reason: CleanoutRequirementReason;
   readonly elementId: ElementId;
   readonly message: string;
   readonly at: { readonly x: number; readonly y: number; readonly z: number };
@@ -624,158 +1039,19 @@ export interface CleanoutMissingFinding {
 }
 
 /**
- * Audit a drainage system (`sanitary` or `grease_waste`) for missing required cleanouts
- * per IPC 708 (or project-configured `plumbing_settings.codeRules.cleanouts`):
- *  - Base of vertical drainage stacks (IPC 708.1.5)
- *  - Horizontal developed spacing exceeding configured limit (IPC 708.1, default 100 ft / 50 ft <= 3")
- *  - Cumulative horizontal direction changes > configured max angle (IPC 708.1.4, default 45°)
- *  - Building drain exit / sewer connection (IPC 708.1.2)
+ * Audit a drainage system (`sanitary` or `grease_waste`) for missing required cleanouts: the spots
+ * `cleanoutRequirements` finds on its horizontal drains that nothing serves (no cleanout, no cleanout
+ * equivalent, no cleanout within the 708.1.4 run). The proposer proposes exactly these.
  */
 export function missingCleanoutFindings(elements: Elements, systemId: ElementId, units: UnitSystem = DEFAULT_UNIT_SYSTEM): readonly CleanoutMissingFinding[] {
   const sys = elements[systemId];
-  if (sys?.kind !== "mep_system" || (sys.systemKind !== "sanitary" && sys.systemKind !== "grease_waste")) return [];
-  const settings = projectPlumbingSettings(elements);
-  const rules = resolvePlumbingCodeRulesFromEntry(settings);
-  const cr = rules.cleanouts;
-  const code = rules.codeBasis;
-  const spacingOptions: CleanoutSpacingOptions = { spacingBySize: cr.spacingBySize };
-  const nearMm = Math.max(CLEANOUT_OVERLAP_CLEARANCE_MM, cr.existingClearanceFt * FT);
-  const stackNearMm = Math.max(nearMm, 5 * FT);
-  const exitNearMm = Math.max(nearMm, 10 * FT);
-
-  const sysSegs = elementsOfKind(elements, "run_segment").filter((s) => s.domain === "pipe" && s.systemId === systemId);
-  if (sysSegs.length === 0) return [];
-
-  const existing = new ModelCleanouts(elements, exitNearMm);
-
-  const findings: CleanoutMissingFinding[] = [];
-
-  // 1. Base of each drainage stack (vertical leg >= 6 ft / 1800 mm turning into horizontal drainage)
-  if (cr.requireAtStackBase) {
-    const flaggedStacks = new Set<string>();
-    for (const seg of sysSegs) {
-      if (!upright(seg)) continue;
-      const zStart = levelElevationOf(elements, seg.levelId) + seg.start.z;
-      const zEnd = levelElevationOf(elements, seg.levelId) + seg.end.z;
-      const lowEnd: "start" | "end" = zStart <= zEnd ? "start" : "end";
-      // Only the lowest piece of a stack is its base (not a middle leg above another upright piece).
-      if (uprightPieceBeyond(elements, seg, lowEnd)) continue;
-      // A stack drawn in pieces (split at a floor, or continued from another route) is one stack: its height is all of them.
-      if (stackHeightAbove(elements, seg, lowEnd) < 6 * FT) continue;
-      const basePt = seg[lowEnd];
-      const baseWorld = worldPtOf(elements, seg.levelId, basePt);
-      const baseKey = `${Math.round(baseWorld.x / 100)},${Math.round(baseWorld.y / 100)},${Math.round(baseWorld.z / 100)}`;
-      if (flaggedStacks.has(baseKey)) continue;
-      if (!existing.near(baseWorld, stackNearMm, systemId)) {
-        flaggedStacks.add(baseKey);
-        findings.push({
-          reason: "stack_base",
-          elementId: seg.id,
-          levelId: seg.levelId,
-          at: basePt,
-          message: `Base of drainage stack ${runLabel(elements, seg)} has no cleanout within ${lengthText(stackNearMm, units, { round: "down" })} (${code} / IPC 708.1.5)`,
-        });
-      }
-    }
-  }
-
-  // 2, 3, 4. Walk each distinct horizontal drainage line for spacing, cumulative >45° turns, and building drain exit.
-  const visitedSegs = new Set<string>();
-  const horizSegs = sysSegs.filter((s) => !upright(s)).sort((a, b) => a.id.localeCompare(b.id));
-  for (const seed of horizSegs) {
-    if (visitedSegs.has(seed.id)) continue;
-    const line = drainLine(elements, [seed.id]);
-    if (line.length === 0) continue;
-    for (const p of line) visitedSegs.add(p.seg.id);
-    const anchors = connectedCleanoutAnchors(elements, line);
-    const hasCleanoutNear = (point: RunPoint, distance: number) => existing.near(point, distance) || anchors.some((p) => nearCleanout(p, point, distance));
-
-    let sinceMm = 0;
-    let cumulativeTurnDeg = 0;
-    for (let i = 0; i < line.length; i += 1) {
-      const p = line[i] as Piece;
-      const seg = p.seg;
-      const totalMm = len3(sub3(seg.end, seg.start));
-      const headEnd: "start" | "end" = p.reversed ? "end" : "start";
-      const tailEnd: "start" | "end" = p.reversed ? "start" : "end";
-      const headWorld = worldPtOf(elements, seg.levelId, seg[headEnd]);
-      const midPt = add3(seg.start, scale3(segmentAxis(seg), totalMm / 2));
-      const midWorld = worldPtOf(elements, seg.levelId, midPt);
-
-      if (i > 0 && (isCleanoutPart(elements, p.via) || isCleanoutFitting(p.via))) {
-        sinceMm = 0;
-        cumulativeTurnDeg = 0;
-      }
-
-      // Check direction change between pieces
-      if (i > 0 && p.via?.kind === "run_fitting" && p.via.fittingType === "elbow") {
-        const deg = p.via.angleDeg ?? 90;
-        cumulativeTurnDeg += deg;
-        if (cumulativeTurnDeg > cr.maxDirectionChangeDeg + 1e-6) {
-          const bendWorld = worldPtOf(elements, p.via.levelId, p.via.position);
-          if (!hasCleanoutNear(bendWorld, nearMm)) {
-            findings.push({
-              reason: "direction_change",
-              elementId: p.via.id,
-              levelId: p.via.levelId,
-              at: p.via.position,
-              message: `Horizontal drain change of direction (${Math.round(cumulativeTurnDeg)}° cumulative > ${cr.maxDirectionChangeDeg}° limit) at ${runLabel(elements, seg)} has no cleanout (${code} / IPC 708.1.4)`,
-            });
-          }
-          cumulativeTurnDeg = 0;
-        }
-      }
-
-      // Check if an existing cleanout sits along this segment (resets spacing & turn counters)
-      const hasCleanoutAlongSeg =
-        hasCleanoutNear(headWorld, nearMm) ||
-        hasCleanoutNear(midWorld, nearMm) ||
-        (seg.branches ?? []).some((bId) => {
-          const fit = elements[bId];
-          return fit?.kind === "run_fitting" && isCleanoutFitting(fit);
-        });
-      if (hasCleanoutAlongSeg) {
-        sinceMm = 0;
-        cumulativeTurnDeg = 0;
-      }
-
-      const maxSpacingFt = cleanoutSpacingForSizeFt(nominalInOf(seg.size), spacingOptions);
-      const maxSpacingMm = maxSpacingFt * FT;
-      sinceMm += totalMm;
-      if (sinceMm > maxSpacingMm + 1e-3) {
-        const tailWorld = worldPtOf(elements, seg.levelId, seg[tailEnd]);
-        if (!hasCleanoutNear(tailWorld, nearMm)) {
-          findings.push({
-            reason: "spacing",
-            elementId: seg.id,
-            levelId: seg.levelId,
-            at: midPt,
-            message: `Horizontal drain ${runLabel(elements, seg)} runs ${lengthText(sinceMm, units)} without a cleanout (max ${lengthText(maxSpacingMm, units)} for ${Math.round(nominalInOf(seg.size) * 100) / 100}" drain; ${code} / IPC 708.1)`,
-          });
-        }
-        sinceMm = 0;
-      }
-
-      // Check building drain exit / sewer connection at tail of last piece
-      if (cr.requireAtBuildingExit && i === line.length - 1) {
-        const tailLink = seg.links[tailEnd];
-        if (tailLink && sewerConnectionOf(elements, tailLink.elementId)) {
-          const tailWorld = worldPtOf(elements, seg.levelId, seg[tailEnd]);
-          if (!hasCleanoutNear(tailWorld, exitNearMm)) {
-            findings.push({
-              reason: "building_exit",
-              elementId: seg.id,
-              levelId: seg.levelId,
-              at: seg[tailEnd],
-              message: `Building drain exit at ${runLabel(elements, seg)} entering sewer connection lacks a cleanout within ${lengthText(exitNearMm, units, { round: "down" })} (${code} / IPC 708.1.2)`,
-            });
-          }
-        }
-      }
-    }
-  }
-
-  return findings;
+  if (sys?.kind !== "mep_system" || !CLEANOUT_SYSTEM_KINDS.has(sys.systemKind)) return [];
+  const rules = resolvePlumbingCodeRulesFromEntry(projectPlumbingSettings(elements));
+  const lines = systemLines(elements, new Set([systemId]));
+  if (lines.length === 0) return [];
+  return cleanoutRequirements(elements, lines, { rules, units })
+    .filter((r) => r.servedBy === null)
+    .map((r) => ({ reason: r.reason, elementId: r.elementId, levelId: r.levelId, at: r.at, message: r.message }));
 }
 
 /**

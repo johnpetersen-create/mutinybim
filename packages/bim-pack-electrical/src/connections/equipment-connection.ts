@@ -13,6 +13,8 @@ export interface EquipmentConnection {
   readonly name: string;
   readonly connector: string;
   readonly voltage: number | null;
+  /** Every nameplate voltage of a dual-rated unit (208/230 V), lowest first; absent for a single rating. */
+  readonly ratedVoltages?: readonly number[];
   readonly poles: number | null;
   readonly nameplate: EquipmentNameplate;
   /** The circuit it is on ("H1-13,15,17"), with its breaker and conductors. */
@@ -32,6 +34,7 @@ export function equipmentConnectionOf(elements: Elements, partId: string): Equip
     name: electricalName(elements, el),
     connector,
     voltage: demand?.voltage ?? null,
+    ...(demand?.ratings ? { ratedVoltages: demand.ratings } : {}),
     poles: demand?.poles ?? null,
     nameplate: equipmentNameplate(elements, el),
     circuit: link ? { linkId: link.id, name: serviceLinkName(elements, link), ratingA: electricalLinkDesign(link)?.ratingA ?? null, conductors: linkConstruction(elements, link).conductors } : null,

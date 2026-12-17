@@ -47,6 +47,13 @@ export interface TradeAdapter {
    * (electrical returns `{ electrical }`; a pack returns its own adapter id).
    */
   defaultDesign?(elements: Elements, members: readonly MemberCandidate[], role: ServiceRole, positions: readonly number[]): { readonly electrical?: ElectricalLinkDesign } & Readonly<Record<string, unknown>>;
+  /**
+   * How people name a part in this trade when it is not (or no longer) a
+   * source here: the name its schedules print (a panel name), or null to
+   * fall back to its mark. Absent: the mark. Used so a link from a part whose
+   * source data is incomplete still reads "MS-2-1,3", not its element id.
+   */
+  displayName?(elements: Elements, part: PartInstance): string | null;
   /** Roles a link of this adapter can take. Absent: `["branch", "feeder"]`. */
   readonly roles?: readonly string[];
   /** Validates `ServiceLink.design[adapterId]` for this adapter (a zod schema or anything with `safeParse`). */

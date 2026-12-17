@@ -157,3 +157,17 @@ test('the panel form shows the calculation refusal for a fractional appliance co
   expect(ok.refused).toBe(false)
   expect(ok.text).toBe('Set on H1: Test')
 })
+
+test('inventory-only survives profile edits and derivation (#1330)', () => {
+  const b = referenceBuilding()
+  const draft = { ...newDraft(b.head, '2023'), id: 'review', label: 'Inventory', inventoryOnly: true }
+  const entry = entryOfDraft(b.head, draft, null)
+  if (typeof entry === 'string') throw new Error(entry)
+  b.ok({ type: 'save_catalog_entry', entry })
+  expect(draftOf(b.head, entry)?.inventoryOnly).toBe(true)
+  const child = entryOfDraft(b.head, { ...draft, base: 'review', inventoryOnly: false, id: 'derived' }, null)
+  if (typeof child === 'string') throw new Error(child)
+  b.ok({ type: 'save_catalog_entry', entry: child })
+  const form = evaluateFormSchedule(b.head, { kind: 'panel', elementId: 'h1', template: builtinFormTemplate('panel'), rules: 'derived' })
+  expect(form.footer).toContain('Inventory only')
+})

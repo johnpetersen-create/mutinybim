@@ -266,4 +266,26 @@ describe("arch.door operation, swing, and handing", () => {
     expect(flipDoorOperation("ROLLINGUP")).toBeNull();
     expect(flipDoorOperation("REVOLVING")).toBeNull();
   });
+
+  // #302: a stored handing that isn't text can't be read. It used to be skipped and the handing worked out from the
+  // operation, so the schedule showed LH and a left-hand hardware set passed on a value nobody could read.
+  it.each([[7], [true], [{ hand: "RH" }], [["LH"]]])("a stored handing %p, which isn't text, gives no handing (not the operation's)", (bad) => {
+    const base = makeDoorModel({ [DOOR_OPERATION_KEY]: "SINGLE_SWING_LEFT" }, 1, 900);
+    const d = base.elements.d as Extract<BimElement, { kind: "opening" }>;
+    // Stored by hand: the command checks the choice, a damaged or imported record doesn't have to.
+    const elements = { ...base.elements, d: { ...d, values: { ...d.values, [DOOR_HANDING_KEY]: bad } } as unknown as BimElement };
+    const field = ARCHITECTURE_FIELD_PROVIDER.fields?.find((f) => f.path === "handing" && f.classes.includes("arch.door"));
+    expect(resolveDoorHanding(elements.d!, elements)).toBeNull();
+    expect(field?.read?.(elements.d!, { elements })).toBeNull();
+  });
+
+  it("a door with no stored handing still takes it from the operation and swing side", () => {
+    const noHanding: readonly Record<string, string>[] = [{}, { [DOOR_HANDING_KEY]: "" }];
+    for (const absent of noHanding) {
+      const left = makeDoorModel({ [DOOR_OPERATION_KEY]: "SINGLE_SWING_LEFT", ...absent }, 1, 900);
+      expect(resolveDoorHanding(left.elements.d!, left.elements)).toBe("LH");
+      const farRight = makeDoorModel({ [DOOR_OPERATION_KEY]: "SINGLE_SWING_RIGHT", ...absent }, -1, 900);
+      expect(resolveDoorHanding(farRight.elements.d!, farRight.elements)).toBe("RHR");
+    }
+  });
 });

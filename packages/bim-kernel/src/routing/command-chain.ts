@@ -1,3 +1,4 @@
+import { QUERY_READ, storyReadOn, type StoryRead } from "../story-reads";
 import { refuse, type AuthoredWrite, type CommandError, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "../command-core";
 import type { KernelErrorCode } from "../model";
 import type { Connection, ElementId, ModelState } from "../types";
@@ -18,6 +19,7 @@ export class Chain {
   private readonly removed = new Set<ElementId>();
   private readonly removedConnections = new Map<string, Connection>();
   private readonly addedConnections = new Map<string, Connection>();
+  private readonly resolvedStoreys: StoryRead[] = [];
   private readonly readSet: Record<string, number> = {};
   private readonly authored = new Map<string, AuthoredWrite>();
   private readonly intents = new Map<string, IntentPredicate>();
@@ -59,9 +61,11 @@ export class Chain {
     for (const id of r.removedIds) this.removed.add(id);
     for (const c of r.removedConnections) this.removedConnections.set(connectionKey(c), c);
     for (const c of r.addedConnections) this.addedConnections.set(connectionKey(c), c);
+    if (r.resolvedStoreys) this.resolvedStoreys.push(...r.resolvedStoreys);
     for (const [id, version] of Object.entries(r.readSet)) {
       const before = this.start.elements[id];
-      if (before && this.readSet[id] === undefined) this.readSet[id] = Math.min(before.version, version);
+      if (version === QUERY_READ) this.readSet[storyReadOn(this.start, id) ?? id] = version;
+      else if (before && this.readSet[id] === undefined) this.readSet[id] = Math.min(before.version, version);
     }
     for (const a of r.authored) this.authored.set(`${a.elementId}\u0000${a.field}`, a);
     for (const p of r.intents) this.intents.set(intentKey(p), p);
@@ -77,6 +81,7 @@ export class Chain {
       removedConnections: [...this.removedConnections.values()],
       addedConnections: [...this.addedConnections.values()],
       readSet: this.readSet,
+      ...(this.resolvedStoreys.length ? { resolvedStoreys: this.resolvedStoreys } : {}),
       authored: [...this.authored.values()],
       intents: [...this.intents.values()],
       summary: [summary],

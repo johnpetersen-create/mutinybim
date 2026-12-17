@@ -1,7 +1,8 @@
 'use client'
 
+import { FileCheck2 } from 'lucide-react'
 import { createPortal } from 'react-dom'
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { SheetScene } from '@permitzip/bim-kernel'
 import type { SheetImageSource } from '@permitzip/bim-sheets/pdf-core'
 import { getDeviceBudgets } from '@permitzip/bim-viewer-3d/light'
@@ -19,15 +20,16 @@ export const MAX_WHOLE_PAGE_PIXELS = 12_000_000
 export const MAX_RENDER_PIXELS = 28_000_000
 /** Wait for edits, zoom and pan to settle before rendering a new PDF. */
 const SETTLE_MS = 150
-/** A render still running after this long is reported as failed (a late finish still shows). */
+/** Offer a retry after this long without progress. A slow render can still finish. */
 export const RENDER_TIMEOUT_MS = 20_000
 /** Extra page drawn round the visible window, as a share of its size, so a short pan stays sharp. */
 const WINDOW_MARGIN = 0.25
 
 /** The last finished render: which scene and zoomed paper width the canvas was rendered for, or why it failed. */
+type Source = Pick<CachedPdfDoc, 'scene' | 'title' | 'images'>
 type Rendered =
-  | { readonly kind: 'ready'; readonly scene: SheetScene; readonly widthPx: number }
-  | { readonly kind: 'failed'; readonly scene: SheetScene; readonly message: string }
+  | { readonly kind: 'ready'; readonly source: Source; readonly widthPx: number }
+  | { readonly kind: 'failed' | 'slow'; readonly source: Source; readonly message: string }
 
 /** Where on the paper the bitmap sits, as shares of the paper, so a zoom keeps it in place until the next render. */
 interface Placement {
@@ -213,9 +215,11 @@ export function PrintedPdfLayer({
   /** Changes whenever the paper moves under the window (pan, zoom). */
   frame?: string
 }) {
+  const source = useMemo(() => ({ scene, title, images }), [scene, title, images])
+  const [attempt, setAttempt] = useState(0)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const docCacheRef = useRef<CachedPdfDoc | null>(null)
-  const lastWholeRef = useRef<{ readonly scene: SheetScene; readonly widthPx: number } | null>(null)
+  const lastWholeRef = useRef<{ readonly source: Source; readonly widthPx: number } | null>(null)
   const [rendered, setRendered] = useState<Rendered | null>(null)
   const [placement, setPlacement] = useState<Placement>({ left: 0, top: 0, width: 1, height: 1 })
   const [pageVisible, setPageVisible] = useState<boolean>(() => (typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'))
@@ -234,7 +238,7 @@ export function PrintedPdfLayer({
       docCacheRef.current?.destroy()
       docCacheRef.current = null
     }
-  }, [scene, title, images])
+  }, [source, attempt])
 
   // Release the live canvas backing store immediately when this layer unmounts.
   useEffect(() => {
@@ -248,7 +252,7 @@ export function PrintedPdfLayer({
     if (!pageVisible || widthPx <= 0) return
     // When the previous render already drew the entire page in one full-resolution bitmap and only pan position (`frame`)
     // changed, skip re-rendering completely so panning never causes a flicker or wasted pdf.js work.
-    if (lastWholeRef.current && lastWholeRef.current.scene === scene && Math.abs(lastWholeRef.current.widthPx - widthPx) < 0.5) {
+    if (lastWholeRef.current && lastWholeRef.current.source === source && Math.abs(lastWholeRef.current.widthPx - widthPx) < 0.5) {
       return
     }
     // Starting a replacement render invalidates the previous whole-page cache so a subsequent failure
@@ -258,12 +262,17 @@ export function PrintedPdfLayer({
     let finished = false
     let deadline: ReturnType<typeof setTimeout> | undefined
     let task: { cancel(): void } | null = null
-    const timer = setTimeout(() => {
+    // Track progress separately for document preparation and rasterization.
+    // Cold font/worker fetches should not consume the page drawing budget.
+    const watch = (message: string) => {
+      clearTimeout(deadline)
       deadline = setTimeout(() => {
         if (cancelled || finished) return
-        console.error('[PrintedPdfLayer] rendering the printed PDF timed out', { revision: scene.revision, timeoutMs: RENDER_TIMEOUT_MS })
-        setRendered({ kind: 'failed', scene, message: `It was still drawing after ${RENDER_TIMEOUT_MS / 1000} seconds. Reload the page to try again.` })
+        setRendered({ kind: 'slow', source, message })
       }, RENDER_TIMEOUT_MS)
+    }
+    const timer = setTimeout(() => {
+      watch('Still preparing the PDF.')
       void (async () => {
         const target = document.createElement('canvas')
         try {
@@ -281,10 +290,12 @@ export function PrintedPdfLayer({
               loadedDoc = null
             }
             const promise = (async () => {
-              const bytes = await scenePdfBytes(scene, title, `preview-rev-${scene.revision}`, images)
-              if (destroyed) throw new Error('Cancelled')
-              const { PDF_WORKER_SRC } = await import('@permitzip/bim-editor/assets/pdf-worker')
-              const { pdfjs } = await import('react-pdf')
+              // Load the viewer alongside the writer and fonts on a cold page.
+              const [bytes, { PDF_WORKER_SRC }, { pdfjs }] = await Promise.all([
+                scenePdfBytes(scene, title, `preview-rev-${scene.revision}`, images),
+                import('@permitzip/bim-editor/assets/pdf-worker'),
+                import('react-pdf'),
+              ])
               if (destroyed) throw new Error('Cancelled')
               pdfjs.GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC
               const nextTask = pdfjs.getDocument({ data: bytes }) as unknown as PdfLoadingTaskLike
@@ -318,6 +329,8 @@ export function PrintedPdfLayer({
 
           const { page, base } = await cached.promise
           if (cancelled) return
+          watch('Still drawing the PDF.')
+          setRendered(prev => prev?.kind === 'slow' ? null : prev)
           const budgets = getDeviceBudgets()
           const rawRatio = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
           const ratio = Math.min(rawRatio, budgets.printedPdfMaxDpr)
@@ -349,16 +362,17 @@ export function PrintedPdfLayer({
           const onScreen = shown.getContext('2d')
           if (!onScreen) throw new Error('This browser has no 2D drawing surface.')
           if (typeof onScreen.drawImage === 'function') onScreen.drawImage(target, 0, 0)
-          lastWholeRef.current = whole ? { scene, widthPx } : null
+          lastWholeRef.current = whole ? { source, widthPx } : null
           finished = true
           setPlacement(win.placement)
-          setRendered({ kind: 'ready', scene, widthPx })
+          setRendered({ kind: 'ready', source, widthPx })
         } catch (err) {
           if (cancelled) return
           finished = true
           console.error('[PrintedPdfLayer] rendering the printed PDF failed', { revision: scene.revision, err })
-          setRendered({ kind: 'failed', scene, message: err instanceof Error ? err.message : 'The PDF could not be drawn.' })
+          setRendered({ kind: 'failed', source, message: err instanceof Error ? err.message : 'The PDF could not be drawn.' })
         } finally {
+          clearTimeout(deadline)
           // Immediately free the offscreen scratch bitmap so rapid zooms cannot pile up GPU memory.
           releaseCanvas(target)
         }
@@ -371,17 +385,31 @@ export function PrintedPdfLayer({
       // A superseded render keeps the canvas busy; the next one on it would throw "same canvas during multiple render() operations".
       task?.cancel()
     }
-  }, [scene, title, widthPx, images, viewportRef, paperRef, frame, pageVisible])
+  }, [scene, title, widthPx, images, viewportRef, paperRef, frame, pageVisible, source, attempt])
 
   // Hide a stale bitmap that would be upscaled >15% while a higher-zoom tile renders so the crisp vector SVG underneath shows immediately.
-  const current = rendered?.kind === 'ready' && rendered.scene === scene && widthPx <= rendered.widthPx * 1.15
-  const failed = rendered?.kind === 'failed' && rendered.scene === scene ? rendered.message : null
+  const current = rendered?.kind === 'ready' && rendered.source === source && widthPx <= rendered.widthPx * 1.15
+  const notice = rendered && rendered.kind !== 'ready' && rendered.source === source ? rendered : null
   const box: CSSProperties = { left: `${placement.left * 100}%`, top: `${placement.top * 100}%`, width: `${placement.width * 100}%`, height: `${placement.height * 100}%` }
   const status = (
     <div className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status" data-testid="printed-pdf-status">
-      {current && `Printed PDF, Rev ${scene.revision}`}
-      {failed && <span className="text-danger-600">The printed PDF couldn&apos;t be drawn: {failed} The preview underneath is the same drawing.</span>}
-      {!current && !failed && (
+      {current && (
+        <span className="flex items-center gap-1.5" title={`Printed PDF, Rev ${scene.revision}`}>
+          <FileCheck2 className="size-4" aria-hidden />
+          <span className="@max-[1280px]/tray:sr-only">{`Printed PDF, Rev ${scene.revision}`}</span>
+        </span>
+      )}
+      {notice && (
+        <>
+          {notice.kind === 'slow' && <Spinner />}
+          <span className={notice.kind === 'failed' ? 'text-danger-600' : undefined}>{notice.message} Showing the drawing.</span>
+          <button type="button" className="pointer-events-auto shrink-0 underline underline-offset-2" onClick={() => {
+            setRendered(null)
+            setAttempt(n => n + 1)
+          }}>Retry preview</button>
+        </>
+      )}
+      {!current && !notice && (
         <>
           <Spinner />
           Updating the printed PDF…

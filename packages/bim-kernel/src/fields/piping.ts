@@ -1,4 +1,4 @@
-import { DEFAULT_UNIT_SYSTEM, type UnitSystem } from "../display-units";
+import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
 import { inPerFtLabel } from "../routing/pipe/design";
 import { segmentLength3 } from "../routing/geometry";
 import { slopeInPerFt } from "../routing/pipe/gravity";
@@ -52,6 +52,20 @@ export function slopeText(inPerFt: number, units: UnitSystem = DEFAULT_UNIT_SYST
   return `${Math.round(inPerFt * 1000) / 1000}"/FT`;
 }
 
+/**
+ * A piece of run's developed length as a diagram prints it beside the size: whole linear
+ * feet (`13 LF`, at least 1) or metres to one place (`4.1 m`, at least 0.1).
+ */
+export function runLengthText(lengthMm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  if (units === "metric") return `${Math.max(0.1, Math.round(lengthMm / 100) / 10)} m`;
+  return `${Math.max(1, Math.round(lengthMm / FT))} LF`;
+}
+
+/** An invert or other height above the project's zero, with its sign: `-2.17'` in feet, `-662 mm` in metric. */
+export function heightText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  return units === "metric" ? lengthText(mm, units) : feetText(mm / FT);
+}
+
 /** Feet to two places, with the sign: `-2.17'`. */
 export function feetText(ft: number): string {
   return `${(Math.round(ft * 100) / 100).toFixed(2)}'`;
@@ -92,9 +106,9 @@ export function resolvePipingField(elements: Elements, elementId: string, path: 
   const lengthFt = segmentLength3(seg) / FT;
   switch (path.slice("pipe.".length)) {
     case "size":
-      return out(seg.size.shape === "pipe" ? Math.round((seg.size.nominalMm / IN) * 1000) / 1000 : nominalSizeText(seg.size), nominalSizeText(seg.size));
+      return out(seg.size.shape === "pipe" ? Math.round((seg.size.nominalMm / IN) * 1000) / 1000 : nominalSizeText(seg.size, units), nominalSizeText(seg.size, units));
     case "size_full":
-      return out(sizeLabel(seg.size), sizeLabel(seg.size));
+      return out(sizeLabel(seg.size, units), sizeLabel(seg.size, units));
     case "material": {
       if (seg.size.shape !== "pipe") return out(null, "");
       const label = pipeMaterialOf(seg.size).label;

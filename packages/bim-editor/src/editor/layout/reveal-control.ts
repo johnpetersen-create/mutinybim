@@ -15,7 +15,12 @@ export function revealControl(
     if (node.matches(':is(aside, [data-section-id])[data-collapsed="true"]')) closed.push(node)
   }
   for (const panel of closed.reverse()) {
-    panel.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click()
+    // The workspace mounts rail toggles in the tool dock and tray. A nested
+    // disclosure inside the collapsed rail is not the rail's own toggle.
+    const toggle = panel.matches('aside') && panel.id
+      ? root.querySelector<HTMLButtonElement>(`button[aria-controls="${panel.id}"][aria-expanded="false"]`)
+      : panel.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')
+    toggle?.click()
   }
 
   // Layout and menu dismissal must commit before a hidden control can take focus.

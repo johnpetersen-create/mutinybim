@@ -1,4 +1,4 @@
-import { isGravity, type SystemKind } from '@permitzip/bim-kernel'
+import { isGravity, takesSlope, type SystemKind } from '@permitzip/bim-kernel'
 import type { ExistingSystem, RouteChoices } from './RoutePanel'
 
 /** The system kind a Route tool system value means: an existing system's, or `new:<kind>`'s. */
@@ -16,12 +16,17 @@ export const SLOPE_CHOICES: readonly { readonly value: string; readonly label: s
   { value: '0.5', label: '1/2" per ft' },
 ]
 
-/** The slope and fall direction a route sends: only for a gravity system; absent fields keep the kernel's own rule. */
+/**
+ * The slope and fall direction a route sends: only for a drain or a vent; absent fields keep the kernel's own rule
+ * (a drain's system minimum; a vent stays level, so a vent sends its fall direction only with a slope).
+ */
 export function routeSlope(c: RouteChoices, kind: SystemKind | null): { slopeInPerFt?: number; flow?: 'with_points' | 'against_points' } {
-  if (c.kind !== 'pipe' || !kind || !isGravity(kind)) return {}
+  if (c.kind !== 'pipe' || !kind || !takesSlope(kind)) return {}
   const slope = c.slopeInPerFt ? Number(c.slopeInPerFt) : NaN
+  const sloped = Number.isFinite(slope) && slope > 0
+  if (!sloped && !isGravity(kind)) return {}
   return {
-    ...(Number.isFinite(slope) && slope > 0 ? { slopeInPerFt: slope } : {}),
+    ...(sloped ? { slopeInPerFt: slope } : {}),
     ...(c.slopeDirection === 'down' ? { flow: 'with_points' as const } : c.slopeDirection === 'up' ? { flow: 'against_points' as const } : {}),
   }
 }

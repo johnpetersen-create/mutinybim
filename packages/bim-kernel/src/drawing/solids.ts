@@ -59,7 +59,8 @@ export interface ElementSolid {
 
 const ROUND_SAMPLES = 16;
 const DEFAULT_WALL_HEIGHT_MM = 10 * 304.8;
-const BUILDING_ROLE: SolidRole = "architecture";
+/** The role building elements (walls, slabs, linked-model context) draw with: halftone, receding. */
+export const BUILDING_ROLE: SolidRole = "architecture";
 
 const cross3 = (a: RunPoint, b: RunPoint): RunPoint => p3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
 const lift = (p: RunPoint, dz: number): RunPoint => p3(p.x, p.y, p.z + dz);
@@ -311,7 +312,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
 }
 
 /** A row's solid shape as pieces: a run lofted end to end, a prism as one box piece, or an indexed world triangle mesh. */
-function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid | null {
+export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid | null {
   if (shape.form === "prism") return { owner, category: shape.category, role: shape.role, pieces: [prism(shape.outline, shape.z0, shape.z1)] };
   if (shape.form === "prisms") return { owner, category: shape.category, role: shape.role, pieces: shape.blocks.map((b) => prism(b.outline, b.z0, b.z1, b.tilt0, b.tilt1)) };
   if (shape.form === "mesh") {
@@ -366,3 +367,27 @@ export function planPointsOf(el: BimElement): Vec2[] {
   return [];
 }
 
+/** Eight corners of a mesh's axis-aligned world box for 2D and 3D views. */
+export function meshAabbCorners(positions: ArrayLike<number>): RunPoint[] {
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i + 2 < positions.length; i += 3) {
+    const x = positions[i]!;
+    const y = positions[i + 1]!;
+    const z = positions[i + 2]!;
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (z < minZ) minZ = z;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+    if (z > maxZ) maxZ = z;
+  }
+  if (!Number.isFinite(minX)) return [];
+  const out: RunPoint[] = [];
+  for (const x of [minX, maxX]) for (const y of [minY, maxY]) for (const z of [minZ, maxZ]) out.push({ x, y, z });
+  return out;
+}

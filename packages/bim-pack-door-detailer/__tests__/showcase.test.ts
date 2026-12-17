@@ -26,13 +26,17 @@ describe("the Door detailer Showcase doors", () => {
   });
 
   it("keeps every Detailer finding exact, including the single MAG-1 error on DD-6", () => {
+    const doorFindings = findings.filter((f) => f.elementIds.some((id) => id.startsWith("dd-door-")));
+    expect(doorFindings.filter((f) => !OURS.has(f.rule))).toEqual([]);
     const ours = findings.filter((f) => OURS.has(f.rule));
-    expect(ours.map((f) => [f.rule, f.severity])).toEqual(Array(4).fill([RULE_IDS.egressModel, "error"]));
+    const E = [RULE_IDS.egressModel, "error"];
+    // DD-3's forced-door alarm on a normal exit is a nuisance alarm: its own warning, not an egress error (#338).
+    expect(ours.map((f) => [f.rule, f.severity])).toEqual([E, E, E, [RULE_IDS.forcedDoorAlarm, "warning"]]);
     expect(ours.map((f) => [f.elementIds, f.message])).toEqual([
       [["dd-door-1"], "DD-1: STR-1 model fails AuthorizedRelease (strike released without a card or inside exit) in 2 steps: outside plate, controller releases strike; set dd-hw-1."],
-      [["dd-door-3"], "DD-3: STR-1 model fails NoFalseForcedDoorAlarm (forced-door alarm on a normal exit) in 1 step: inside exit; set dd-hw-3."],
       [["dd-door-4"], "DD-4: CLS-1 model fails LockdownBlocksElectricalEntry (outside lever unlocked in lockdown) in 2 steps: lockdown, card; set dd-hw-4."],
       [["dd-door-6"], "DD-6: MAG-1 model fails FireRelease (mag lock stays powered in a fire alarm) in 1 step: fire alarm; set dd-hw-6."],
+      [["dd-door-3"], "DD-3: STR-1 model fails NoFalseForcedDoorAlarm (forced-door alarm on a normal exit) in 1 step: inside exit; set dd-hw-3."],
     ]);
     for (const id of ["dd-door-2", "dd-door-5", "dd-door-7"]) {
       expect(findings.filter((f) => f.elementIds.includes(id))).toEqual([]);

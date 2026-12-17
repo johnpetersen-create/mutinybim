@@ -308,6 +308,31 @@ describe("documents", () => {
     expect(fired(m.head, "empty-schedule-on-sheet", [])).toEqual(["Schedule v-pf is on a sheet with no rows (it prints NONE)"]);
   });
 
+  it("empty-schedule-on-sheet: a v2 list schedule that prints its emptyText (#1292); one with rows and one off the sheet stay quiet", () => {
+    const m = new Model();
+    m.duct("sa", SUPPLY, [[0, 0], [20, 0]], 9);
+    const v2 = (viewId: string, cls: string) =>
+      view(viewId, {
+        viewType: "schedule",
+        props: {
+          scheduleV2: {
+            name: viewId,
+            source: { kind: "classes", classes: [cls], includeSubclasses: true },
+            columns: [{ id: "mark", kind: "field", path: "mark", heading: "MARK" }],
+            filters: [],
+            sort: [],
+            groups: [],
+            grandTotals: false,
+            itemize: true,
+            presentation: { kind: "list" },
+            display: { textSizeMm: 2.38, emptyText: "NONE" },
+          },
+        },
+      });
+    m.put(v2("v-pipes", "mep.pipe"), v2("v-ducts", "mep.duct"), v2("v-loose", "mep.pipe"), sheet("s-1"), viewport("vp-pipes", "s-1", "v-pipes", { x: 200, y: 150 }), viewport("vp-ducts", "s-1", "v-ducts", { x: 600, y: 150 }));
+    expect(fired(m.head, "empty-schedule-on-sheet", [])).toEqual(["Schedule v-pipes is on a sheet with no rows (it prints NONE)"]);
+  });
+
   it("title-field-not-printing: the title block prints the model id as the project (#1); a project name clears it", () => {
     const m = new Model();
     m.put(sheet("s-1", { props: { fields: { project_number: "7334" } } }));

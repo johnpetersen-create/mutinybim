@@ -1,4 +1,5 @@
 import {
+  buildingStories,
   elementsOfKind,
   floorAt,
   levelElevationOf,
@@ -124,10 +125,11 @@ function formatLevelRange(names: readonly string[]): string | null {
   return `${unique[0]} – ${unique[unique.length - 1]}`;
 }
 
-function levelsLowToHigh(elements: Elements): Level[] {
+/** The building stories low to high (#1290): a datum level is never a floor a stack spans or counts. */
+function storiesLowToHigh(elements: Elements): Level[] {
   const cache = getChainFieldCache(elements);
   if (!cache.levels) {
-    cache.levels = [...elementsOfKind(elements, "level")].sort((a, b) => a.elevationMm - b.elevationMm);
+    cache.levels = buildingStories([...elementsOfKind(elements, "level")].sort((a, b) => a.elevationMm - b.elevationMm));
   }
   return cache.levels;
 }
@@ -222,7 +224,7 @@ function waterChainLevelRange(elements: Elements, chain: VerticalChain): { reado
   const hit = cache.get(chain.key);
   if (hit) return hit;
 
-  const levels = levelsLowToHigh(elements);
+  const levels = storiesLowToHigh(elements);
   const byLevel = new Map<string, { readonly name: string; readonly elevationMm: number }>();
   for (const id of chain.pieces) {
     const seg = elements[id];
@@ -257,6 +259,8 @@ interface RiserStackSummary {
   readonly floors: number;
   readonly levelRange: string | null;
   readonly tag: string | null;
+  /** The stack its values are read from: the drawn stack or water riser it stands in, else the riser itself. */
+  readonly owner: string;
 }
 
 const riserSummaryCache = new WeakMap<Elements, ReadonlyMap<string, RiserStackSummary>>();
@@ -352,8 +356,11 @@ function riserStackSummaryOf(elements: Elements, riserId: string): RiserStackSum
       let directWsfu = 0;
       let hasDirectWsfu = false;
 
+      const stories = storiesLowToHigh(elements);
       for (const seg of pieces) {
-        const lvl = levelOf(elements, seg);
+        // A piece on a datum level ("U.S. 4TH FLOOR BEAM") counts under the story it is in (#1290).
+        const own = levelOf(elements, seg);
+        const lvl = own ? (floorAt(stories, own.elevationMm) ?? own) : null;
         const name = lvl?.name.trim() || seg.partition?.level?.trim() || "";
         if (name) {
           const key = lvl?.id ?? name.toLowerCase();
@@ -451,6 +458,7 @@ function riserStackSummaryOf(elements: Elements, riserId: string): RiserStackSum
         floors: levelNames.length,
         levelRange,
         tag,
+        owner: matchedStack ? `stack:${matchedStack.key}` : matchedWater ? `water:${matchedWater.key}` : `riser:${id}`,
       });
     }
 
@@ -529,6 +537,24 @@ function formatFieldResult(path: string, value: FieldScalar): { readonly value: 
         ? String(round2(value))
         : String(value);
   return { value, text };
+}
+
+/**
+ * The stack an element's `stack.*` values belong to (#1291): every pipe, joint and riser segment of
+ * one stack carries the same DFU and WSFU, so a combined schedule row and a total count them once per
+ * key, never once per piece. A riser standing in a drawn stack shares the drawn stack's key. Null
+ * when the element is on no stack.
+ */
+export function stackOwnerOf(elements: Elements, elementId: string): string | null {
+  const el = elements[elementId];
+  if (el?.kind === "riser_segment") {
+    if (!PLUMBING_RISER_SERVICES.has(el.service)) return null;
+    return riserStackSummaryOf(elements, el.riserId)?.owner ?? `riser:${el.riserId}`;
+  }
+  const s = stackAt(elements, elementId as ElementId);
+  if (s) return `stack:${s.key}`;
+  const waterChain = chainAt(elements, elementId as ElementId, waterRiserFilter);
+  return waterChain ? `water:${waterChain.key}` : null;
 }
 
 /** A `stack.*` path on an element, or null when the path isn't a stack path (other resolvers answer it). */

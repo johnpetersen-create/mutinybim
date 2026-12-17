@@ -6,7 +6,7 @@ import {
   ONE_LINE_TEXT_MM,
   diagramHintsSchema,
   documentIndex,
-  evaluateDiagram,
+  evaluateDiagram, unitSystemOf,
   executeCommand,
   layoutOneLine,
   oneLineCommands,
@@ -204,7 +204,7 @@ function planLive(model: ModelState, extra: Extra, args: OneLineArgs): Planned |
   const after = executeCommand(model, command);
   if (!after.ok) return after.error.message;
   const v = after.model.elements[viewId];
-  const live = v?.kind === "view" ? evaluateDiagram(after.model.elements, v) : null;
+  const live = v?.kind === "view" ? evaluateDiagram(after.model.elements, v, unitSystemOf(after.model)) : null;
   const storedKind = v?.kind === "view" ? v.props?.diagram?.kind : undefined;
   if (!live || live.equipment.length === 0) return (storedKind !== undefined ? EMPTY_LIVE[storedKind] : undefined) ?? EMPTY_LIVE[kind];
   return { command, layout: null, live, viewId, fromModel: null, replaced, kept: 0 };

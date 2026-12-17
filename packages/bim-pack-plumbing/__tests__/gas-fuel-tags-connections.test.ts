@@ -65,7 +65,7 @@ describe("gas labels use the system's fuel", () => {
     if (!d.ok) throw new Error(d.error.message);
     const v = d.model.elements["v-gas"];
     if (v?.kind !== "view") throw new Error("view");
-    const words = (evaluateDiagram(d.model.elements, v)?.items ?? []).flatMap((i) => (i.shape === "text" ? (i.note?.paragraphs ?? []).map((p) => p.runs.map((r) => r.text).join("")) : []));
+    const words = (evaluateDiagram(d.model.elements, v, "imperial")?.items ?? []).flatMap((i) => (i.shape === "text" ? (i.note?.paragraphs ?? []).map((p) => p.runs.map((r) => r.text).join("")) : []));
     expect(words).toEqual(expect.arrayContaining(["PROPANE, 2 PSI, 1,024.41 MBH TOTAL"]));
     expect(words.join(" ")).not.toMatch(/NATURAL GAS/);
     golden("riser-gas-propane.svg", sceneToSvg(buildViewScene(d.model, "v-gas").scene));

@@ -143,7 +143,7 @@ export function nominalInches(text: string): number | null {
 function connector(port: Port, spec: FixtureSpec, sized: ReadonlySet<Port> = new Set()): PartConnector {
   const d = PORTS[port];
   const kind = (port === "in" || port === "out") && spec.inlineKind ? spec.inlineKind : d.kind;
-  if (port === "power") return { id: "power", label: d.label, domain: "electrical", systemKind: "power", position: [0, 0, p("height")], direction: [0, 0, 1], shape: "none" };
+  if (port === "power") return { id: "power", label: d.label, domain: "electrical", systemKind: "power", flowDirection: "in", position: [0, 0, p("height")], direction: [0, 0, 1], shape: "none" };
   const inline = port === "in" || port === "out";
   const sideX: Dim = Math.abs(d.x) <= (spec.size[0] * IN) / 2 ? d.x : { param: "width", scale: d.xScale };
   const sideZ: Dim = spec.size[2] * IN >= d.z ? d.z : half("height");
@@ -164,7 +164,8 @@ function connector(port: Port, spec: FixtureSpec, sized: ReadonlySet<Port> = new
     shape: "round",
     diameter: p(sized.has(port) ? (PORT_SIZE[port]?.param ?? "connection_size") : "connection_size"),
     endType: pipeEndTypeFor(kind),
-    ...(inline ? { flowDirection: port === "in" ? ("in" as const) : ("out" as const) } : {}),
+    flowDirection: port === "v" || spec.slug === "expansion-tank" ? "bidirectional"
+      : port === "out" || port === "w" || (port === "hw" && spec.slug.startsWith("water-heater-")) ? "out" : "in",
   };
 }
 
@@ -380,8 +381,8 @@ function legacyPlumbingStarterTypes(version: string): readonly LibraryEntry[] {
       typeValues: { fixture_units: 4, flush_gpf: 1.28, waste_size: 3 * IN, cw_size: 1 * IN },
       instanceParams: [{ name: "accessible", label: "Accessible (ADA)", kind: "boolean", default: false }],
       connectors: [
-        { id: "waste", label: "Waste", domain: "pipe", systemKind: "sanitary", position: [-150, 0, 0], direction: [0, 0, -1], shape: "round", diameter: p("waste_size"), endType: "plumbing_gas.no_hub" },
-        { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", position: [-370, 0, 300], direction: [-1, 0, 0], shape: "round", diameter: p("cw_size"), endType: "plumbing_gas.threaded" },
+        { id: "waste", label: "Waste", domain: "pipe", systemKind: "sanitary", flowDirection: "out", position: [-150, 0, 0], direction: [0, 0, -1], shape: "round", diameter: p("waste_size"), endType: "plumbing_gas.no_hub" },
+        { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", flowDirection: "in", position: [-370, 0, 300], direction: [-1, 0, 0], shape: "round", diameter: p("cw_size"), endType: "plumbing_gas.threaded" },
       ],
       geometry: [
         { kind: "box", center: [-280, 0, 380], size: [180, 500, 760] },
@@ -406,9 +407,9 @@ function legacyPlumbingStarterTypes(version: string): readonly LibraryEntry[] {
       typeValues: { width: 20 * IN, depth: 18 * IN, fixture_units: 1, waste_size: 1.25 * IN, supply_size: 0.5 * IN },
       instanceParams: [{ name: "accessible", label: "Accessible (ADA)", kind: "boolean", default: false }, { ...len("rim_height", "Rim height"), default: 34 * IN, max: 1200 }],
       connectors: [
-        { id: "waste", label: "Waste", domain: "pipe", systemKind: "sanitary", position: [0, 0, { param: "rim_height", add: -250 }], direction: [0, 1, 0], shape: "round", diameter: p("waste_size"), endType: "plumbing_gas.solvent_weld" },
-        { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", position: [100, 0, { param: "rim_height", add: -150 }], direction: [0, 1, 0], shape: "round", diameter: p("supply_size"), endType: "plumbing_gas.threaded" },
-        { id: "hw", label: "Hot water", domain: "pipe", systemKind: "domestic_hot_water", position: [-100, 0, { param: "rim_height", add: -150 }], direction: [0, 1, 0], shape: "round", diameter: p("supply_size"), endType: "plumbing_gas.threaded" },
+        { id: "waste", label: "Waste", domain: "pipe", systemKind: "sanitary", flowDirection: "out", position: [0, 0, { param: "rim_height", add: -250 }], direction: [0, 1, 0], shape: "round", diameter: p("waste_size"), endType: "plumbing_gas.solvent_weld" },
+        { id: "cw", label: "Cold water", domain: "pipe", systemKind: "domestic_cold_water", flowDirection: "in", position: [100, 0, { param: "rim_height", add: -150 }], direction: [0, 1, 0], shape: "round", diameter: p("supply_size"), endType: "plumbing_gas.threaded" },
+        { id: "hw", label: "Hot water", domain: "pipe", systemKind: "domestic_hot_water", flowDirection: "in", position: [-100, 0, { param: "rim_height", add: -150 }], direction: [0, 1, 0], shape: "round", diameter: p("supply_size"), endType: "plumbing_gas.threaded" },
       ],
       geometry: [
         { kind: "box", center: [0, neg("depth"), { param: "rim_height", add: -100 }], size: [p("width"), p("depth"), 200] },

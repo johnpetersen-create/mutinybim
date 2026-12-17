@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
-import { ROUTING_CONNECT_INTO_FEATURE, type ModelState } from '@permitzip/bim-kernel'
+import { ROUTING_CONNECT_INTO_FEATURE, withUpgradePolicy, type ModelState } from '@permitzip/bim-kernel'
 import { airConnectBlocked, airSystemsOfSelection, planSizeAirSystems, previewAirConnect, sizeDuctsLines } from '@permitzip/bim-pack-mechanical'
 import { AIR_CONNECT_WORDS, SIZE_DUCTS_WORDS } from '@permitzip/bim-pack-mechanical/ui'
 import type { SubmitCommand } from '../views-sheets/types'
@@ -56,7 +56,13 @@ export function useAirPlans(input: AirPlanInput): { readonly connectToDuct: Mech
   const sizeBlocked = sizeDuctsBlocked(model, selectedIds, editBlocked)
   const peerMissing = serverFeatures !== undefined && !serverFeatures.includes(ROUTING_CONNECT_INTO_FEATURE) ? AIR_CONNECT_WORDS.peerMissing : null
 
-  const connect = useMemo(() => (open?.kind === 'connect' && model ? previewAirConnect(model, selectedIds, open.idPrefix) : null), [open, model, selectedIds])
+  const connect = useMemo(() => {
+    if (open?.kind !== 'connect' || !model) return null
+    // The planner tries real routes. It needs the same peer capabilities as
+    // the eventual command, including permission to tap the bottom of a duct.
+    const plan = () => previewAirConnect(model, selectedIds, open.idPrefix)
+    return serverFeatures ? withUpgradePolicy((feature) => serverFeatures.includes(feature), plan) : plan()
+  }, [open, model, selectedIds, serverFeatures])
   const size = useMemo(() => {
     if (open?.kind !== 'size' || !model) return null
     const plan = planSizeAirSystems(model, airSystemsOfSelection(model.elements, selectedIds))

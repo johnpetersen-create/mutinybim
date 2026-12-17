@@ -22,13 +22,13 @@ function partition(SequencerClass, paths, shardCount) {
   );
 }
 
-it("moves only scale-equivalence when the three collide on shard 2, retaining every file exactly once", () => {
+it("moves scale-equivalence and examples when the three collide on shard 2, retaining every file exactly once", () => {
   const paths = [...heavy, ...others];
   const [first, second] = partition(JestSequencer, paths, 2);
   expect(second).toEqual(expect.arrayContaining(heavy));
   const shards = partition(Sequencer, paths, 2);
   expect(shards.flat().sort()).toEqual([...paths].sort());
-  expect(shards).toEqual([[...first, scale], second.filter(file => file !== scale)]);
+  expect(shards).toEqual([[...first, scale, examples], second.filter(file => file !== scale && file !== examples)]);
   expect(config.testSequencer).toBe("<rootDir>/tools/jest/sequencer.cjs");
   expect(Sequencer.prototype.sort).toBe(JestSequencer.prototype.sort);
 });

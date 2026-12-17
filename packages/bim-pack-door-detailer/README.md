@@ -8,13 +8,13 @@ Every example and test uses made-up openings. The output is design intent only, 
 
 - It needs the Openings add-on (`requires: openings ^0.8.0`). It reads the Openings door field
   `openings.hardware_set` and the hardware-set record, and never edits either.
-- It is built only through the add-on contract: one catalog record type, three lint rules and one read
+- It is built only through the add-on contract: one catalog record type, four lint rules and one read
   (`door_detailer.showcase_commands`). The opt-in Showcase uses seven synthetic doors.
 
 | Opening | Detailer rules | Showcase findings and clean controls |
 | --- | --- | --- |
-| STR-1 | `egress_model`, `model_not_checked` | DD-1 fails `AuthorizedRelease`, DD-3 fails `NoFalseForcedDoorAlarm`, DD-2 is clean. |
-| MOR-1 | `egress_model`, `model_not_checked` | Covered by package fixtures. |
+| STR-1 | `egress_model`, `forced_door_alarm`, `model_not_checked` | DD-1 fails `AuthorizedRelease`, DD-3 warns `NoFalseForcedDoorAlarm`, DD-2 is clean. |
+| MOR-1 | `egress_model`, `forced_door_alarm`, `model_not_checked` | Covered by package fixtures. |
 | STA-1 | `egress_model`, `fire_reentry`, `model_not_checked` | Covered by package fixtures. |
 | CLS-1 | `egress_model`, `model_not_checked` | DD-4 fails `LockdownBlocksElectricalEntry`, DD-5 is clean. |
 | MAG-1 | `egress_model`, `model_not_checked` | DD-6 fails `FireRelease`, DD-7 is clean. |
@@ -56,7 +56,13 @@ Rules:
 - `door_detailer.egress_model` (error): the opening breaks one of design.cfg's properties. The finding names the
   property with the shortest counterexample, and counts any others. For example, `D-1: STR-1 model fails
   AuthorizedRelease (strike released without a card or inside exit) in 2 steps: outside plate, controller releases
-  strike; set HW-1.`
+  strike; set HW-1.` It never reports `NoFalseForcedDoorAlarm`: that is `forced_door_alarm`'s.
+- `door_detailer.forced_door_alarm` (warning): a normal exit raises the controller's forced-door alarm
+  (`NoFalseForcedDoorAlarm`), for example `D-1: STR-1 model fails NoFalseForcedDoorAlarm (forced-door alarm on a
+  normal exit) in 1 step: inside exit; set HW-1.` The person still gets out, so it is a warning, not an egress error;
+  but a false alarm on every exit teaches staff to ignore real ones. Move the inside exit switch to the exit-request
+  input. A door that also breaks an egress property gets both findings, and the egress error is the same as without
+  the alarm (#338).
 - `door_detailer.model_not_checked` (warning): the set has a detailing, but STR-1 can't be applied, so nothing was
   checked. The reasons are: no electrified lock, a fail-safe lock (STR-1 drives its strike energize-to-release and
   the detailing has no field for the output's mode), no latch, a powered operator, a lock that needs more than the
@@ -109,11 +115,14 @@ open conductor unlocks the stair side at rest.
 
 Rules for these openings:
 
-- `door_detailer.egress_model` (error) reports every broken property except STA-1's re-entry, for example `D-1: CLS-1
-  model fails LockdownBlocksElectricalEntry (outside lever unlocked in lockdown) in 2 steps: lockdown, card; set HW-1.`
+- `door_detailer.egress_model` (error) reports every broken property except STA-1's re-entry and MOR-1's
+  forced-door alarm, for example `D-1: CLS-1 model fails LockdownBlocksElectricalEntry (outside lever unlocked in
+  lockdown) in 2 steps: lockdown, card; set HW-1.`
 - `door_detailer.fire_reentry` (error), STA-1 only: the stair side stays locked in a fire alarm (`FireReentry`) or with
   power off (`PowerLossReentry`). It is its own claim because re-entry is a different duty from free egress, and one
   stair door can carry both findings.
+- `door_detailer.forced_door_alarm` (warning), MOR-1 as for STR-1: the exit switch on the wrong input
+  (`WrongRexInput`) raises a forced-door alarm on a normal exit (`NoFalseForcedDoorAlarm`).
 
 ## Step 3: MAG-1
 

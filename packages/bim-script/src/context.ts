@@ -8,6 +8,8 @@ import {
   commandSchema,
   decisionImpactsFor,
   partsOfChangedTypes,
+  partTravelContact,
+  type PartTravelContact,
   dependsOn,
   directTouchedIdsOf,
   elementsOfKind,
@@ -214,6 +216,7 @@ export interface ScriptContext {
    * `includePrivateNotes: true` when building the slice.
    */
   readonly model: SliceReader;
+  partTravelContact(partId: string, positionId: string, target: number): PartTravelContact;
   /** A new id, the same on every run with the same script, values and slice revision. */
   id(prefix?: string): string;
   /** Seeded randomness in [0, 1): use this, never Math.random. */
@@ -520,6 +523,14 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const ctx: ScriptContext = {
     kind,
     model: sliceReader(input.slice, () => working),
+    partTravelContact(partId, positionId, target) {
+      if (!input.slice.complete) return { kind: "not-checked", reason: "Travel needs the complete model. Request reads.all." };
+      const part = working.elements[partId];
+      const type = part?.kind === "part" && working.elements[part.typeId];
+      const sweep = type && type.kind === "part_type" && type.definition.positions?.find(p => p.id === positionId)?.sweep;
+      if (!sweep || part?.kind !== "part") return { kind: "not-checked", reason: "The placed part or travel position is unavailable." };
+      return partTravelContact(working, part, sweep, target);
+    },
     id: (prefix) => deterministicId(seed, counter++, prefix),
     random,
     label(text) {
@@ -889,6 +900,16 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (!parsed.success) throw new ScriptRunError(`Step ${n} (${command.type}) isn't a valid edit: ${commandIssueMessage(parsed.error, one)}${unitWords(command)}${missingTradesWords(input.slice)}`);
       const step = isEditBatchCommand(parsed.data) ? parsed.data.commands[0] : undefined;
       if (!step) throw new ScriptRunError(`Step ${n} (${command.type}) isn't a single edit.`);
+      // An undo or a discard is one result on its own (the kernel never batches either): it lands as the bare command.
+      const first = steps[0]?.type;
+      if (first === "undo" || first === "discard_branch_changes") throw new ScriptRunError(`Step ${n} (${command.type}): ${first === "undo" ? UNDO_ALONE : DISCARD_ALONE}`);
+      if ((step.type === "undo" || step.type === "discard_branch_changes") && steps.length > 0) throw new ScriptRunError(`Step ${n} (${step.type}): ${step.type === "undo" ? UNDO_ALONE : DISCARD_ALONE}`);
+      if (step.type === "discard_branch_changes") {
+        // Decided by the host and the model server on Main at the branch's start, which a sealed run doesn't hold (#1335):
+        // recorded as it is; the preview the host shows comes from that decision.
+        steps.push(step);
+        return;
+      }
       // Direct catalog edits and checks.configureRules share this step, including edits in ctx.editSteps.
       if (step.type === "save_catalog_entry" && step.entry.type === "lint_settings") {
         const entry = step.entry;
@@ -904,6 +925,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         actorId: "script-runner",
         actor: { id: "script-runner", name: "Script", kind: "human" as const },
         ...(authorizedDeterminations.length > 0 ? { overrideDeterminationIds: authorizedDeterminations } : {}),
+        ...(step.type === "undo" ? undoContext(input.slice, step.revision, n) : {}),
       };
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
@@ -914,6 +936,15 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const switchWords = addOnSwitchWords(input.slice, input.carriedAddOns, step, result.error);
         if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error);
         throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error);
+      }
+      if (step.type === "undo") {
+        // What the undo puts back, by id (#1335): restored elements keep their original ids.
+        const ids = [...new Set([...result.changedIds, ...result.removedIds])].sort();
+        ctx.report(`Undo Rev ${step.revision}`, {
+          restored: ids.filter((id) => !working.elements[id] && result.model.elements[id]),
+          edited: ids.filter((id) => working.elements[id] && result.model.elements[id]),
+          removed: ids.filter((id) => working.elements[id] && !result.model.elements[id]),
+        });
       }
       for (const key of calcKeys.values()) key.advance(working, result);
       working = result.model;
@@ -992,9 +1023,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     throw withReports(err, reports);
   }
   const hasSubstantiveModelEdit = steps.some((s) => !GRAPH_ONLY_COMMAND_TYPES.has(s.type));
-  const keepsChangeNote = kind !== "part" && branchAction === null && steps.length > 0 && serverReads(GRAPH_DETERMINATIONS_FEATURE);
+  // An undo lands alone as the kernel's bare `undo` (#1335): it restores the revision exactly and keeps no change note.
+  const isUndo = steps[0]?.type === "undo" || steps[0]?.type === "discard_branch_changes";
+  const keepsChangeNote = kind !== "part" && branchAction === null && steps.length > 0 && !isUndo && serverReads(GRAPH_DETERMINATIONS_FEATURE);
   if (privateNote && !keepsChangeNote) {
-    const because = !serverReads(GRAPH_DETERMINATIONS_FEATURE) && steps.length > 0 ? "this model's server doesn't keep decisions yet" : "this run saves no edits to the model";
+    const because = isUndo ? "an undo restores the saved revision exactly and keeps no change note"
+      : !serverReads(GRAPH_DETERMINATIONS_FEATURE) && steps.length > 0 ? "this model's server doesn't keep decisions yet" : "this run saves no edits to the model";
     throw withReports(
       new ScriptRunError(
         `ctx.note's privateNote is saved on the run's change note in the model, and ${because}, so it can't be kept. Leave privateNote out of this run, or put it on ctx.decisions.record({ privateNote }) in a run that edits the model.`,
@@ -1013,8 +1047,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     if (steps.length > 0 || types.length > 0) throw withReports(new ScriptBuildError(BRANCH_MIXED_ERROR), reports);
     const chosen: ScriptBranchAction = pendingBranch;
     const defaultBranchLabel =
-      chosen.action === "create"
-        ? `Create branch "${chosen.name}"${chosen.fromRevision !== undefined ? ` from Rev ${chosen.fromRevision}` : ""}`
+      chosen.action === "merge_into"
+        ? `Merge ${chosen.source ? `branch "${chosen.source}"` : "the current branch"} into branch "${chosen.target}"${chosen.summary ? `: ${chosen.summary}` : ""}`
+        : chosen.action === "rebase"
+          ? `Rebase current branch onto ${chosen.onto === "main" ? "Main" : "its parent"}${chosen.summary ? `: ${chosen.summary}` : ""}`
+        : chosen.action === "create"
+        ? `Create branch "${chosen.name}"${chosen.from !== undefined ? ` from "${chosen.from}"${chosen.fromRevision !== undefined ? ` at Rev ${chosen.fromRevision}` : ""}` : chosen.fromRevision !== undefined ? ` from Rev ${chosen.fromRevision}` : ""}`
         : chosen.action === "checkout"
           ? chosen.target.toLowerCase() === "main"
             ? "Switch to Main"
@@ -1283,3 +1321,30 @@ function inferStorybookSubject(
 export function checkScriptSource(source: string): string[] {
   return scriptSourceIssues(source);
 }
+
+/** Said when a script mixes an undo with other edits. */
+export const UNDO_ALONE = "an undo is a result on its own; run it in its own script, then run other edits in another";
+
+/** Said when a script mixes discarding branch changes with other edits. */
+export const DISCARD_ALONE = "discarding branch changes is a result on its own; run it in its own script, then run other edits in another";
+
+/**
+ * The history and actor an undo step is decided on, from the slice's
+ * `reads.undo` (#1335): the kernel's own rules then apply unchanged (your
+ * own revisions only, refused when anyone changed the same elements since).
+ */
+function undoContext(slice: ModelSlice | null | undefined, revision: number, n: number): { readonly history: ModelSliceUndoHistory; readonly actorId: string } {
+  const declared = slice?.reads.undo;
+  const ask = `declare reads: { undo: ${revision} } so the host reads this branch's history from Rev ${revision}`;
+  if (declared === undefined || (declared !== true && declared > revision)) throw new ScriptRunError(`Step ${n} (undo): ${ask}.`);
+  const read = slice?.undo;
+  if (!read) throw new ScriptRunError(`Step ${n} (undo): this host didn't read the branch's history, so Rev ${revision} can't be undone from a script here.`);
+  if ("refused" in read) throw new ScriptRunError(`Step ${n} (undo) was refused: ${read.refused}`);
+  const oldest = read.history[0]?.revision;
+  if (declared === true && revision <= (slice?.revision ?? 0) && (oldest === undefined || revision < oldest)) {
+    throw new ScriptRunError(`Step ${n} (undo): Rev ${revision} is older than the recent history this run read${oldest === undefined ? "" : ` (from Rev ${oldest})`}; ${ask}.`);
+  }
+  return { history: read.history, actorId: read.actorId };
+}
+
+type ModelSliceUndoHistory = Extract<NonNullable<ModelSlice["undo"]>, { readonly history: unknown }>["history"];

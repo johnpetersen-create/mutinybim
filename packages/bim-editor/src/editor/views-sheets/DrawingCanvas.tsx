@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SheetTitle } from '../../contracts/building-model/sheet-title'
 import { toast } from 'sonner'
 import { escapeLeavesField, leftFieldHint } from '../escape-step'
-import { ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
+import { CircleHelp, Scan, ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
 import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, DEFAULT_PLAN_SCALE, paperSizeText, unitSystemOf, type UnitSystem, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
   tagLinkedDetail,
   formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
@@ -83,6 +83,8 @@ import { isDraftShape, marqueeHits } from './draft/draft-input'
 import { cycleDraftTab, draftCreateSimilarFor, resolveDraftItemClick, type DraftTabState } from './draft/draft-tab-select'
 import { useDraftController, type DraftController } from './draft/useDraftController'
 import { useDraftInput } from './draft/useDraftInput'
+import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
+import { DrawingTools } from '../layout/Workspace'
 import { ToolHintBar } from '../ToolHintBar'
 import { CLOSES_AT_ONCE } from '../menu-close'
 import { CreateSimilarChord } from '../create-similar'
@@ -2342,6 +2344,8 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
         ? 'Click where the note starts, or drag across to set its width. Type, then Esc or click outside to save.'
         : `Drag to draw a ${tool === 'cloud' ? 'revision cloud' : tool}. Esc to stop.`
 
+  const idleSheet = target.kind === 'sheet' && tool === 'select' && !active && !noteEdit && !draftInput.prompt
+
   /** The open view drawing's crop box on paper (the frame of its printed drawing). */
   const showOwnCrop = target.kind === 'detail' && frame && openView && openView.props?.cropView !== false && openView.props?.showCropBox !== false
   const ownCropRect = frame ? (drag?.kind === 'crop' ? drag.rect : rectFromCenter(frame.center, frame.size)) : null
@@ -2433,7 +2437,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   return (
     <div className="flex h-full min-h-0">
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center gap-2 border-b bg-background/95 px-2 py-1.5">
+        <DrawingTools>
           {!onToolChange && (
           <ToggleGroup type="single" size="sm" variant="outline" value={tool} onValueChange={(v) => v && setTool(tools.find((t) => t.tool === v)?.tool ?? 'select')} aria-label="Drawing tools">
             {tools.map((t) => (
@@ -2448,8 +2452,8 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
             ))}
           </ToggleGroup>
           )}
-          <div className="min-w-0 flex-1 pl-1" ref={setPrintStatus} />
-          <div className="ml-auto flex items-center gap-1">
+          <div className="max-w-56 pl-1 text-left" ref={setPrintStatus} />
+          <div className="flex items-center gap-1">
             {target.kind === 'sheet' && !active && (
               <>
                 <Tooltip>
@@ -2464,8 +2468,8 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
                       onClick={() => setTool(tool === 'markup' ? 'select' : 'markup')}
                     >
                       <PenTool className="size-3.5" style={tool === 'markup' ? { color: markupBrush.color } : undefined} />
-                      Marker
-                      <kbd className="rounded border border-border/80 bg-muted/60 px-1 font-mono text-[10px] text-muted-foreground">
+                      <span className="@max-[940px]/tray:sr-only">Marker</span>
+                      <kbd className="hidden @[1280px]/tray:inline rounded border border-border/80 bg-muted/60 px-1 font-mono text-[10px] text-muted-foreground">
                         {SHEET_MARKUP_SHORTCUT}
                       </kbd>
                       {openMarkupCount > 0 && (
@@ -2481,7 +2485,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" data-testid="sheet-markups-menu">
                         {markupBrush.showMarkups ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5 text-muted-foreground" />}
-                        Markups ({sheetMarkups.length})
+                        <span className="@max-[1160px]/tray:sr-only">Markups</span> ({sheetMarkups.length})
                         <ChevronDown className="size-3" />
                       </Button>
                     </DropdownMenuTrigger>
@@ -2584,9 +2588,26 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
               </TooltipTrigger>
               <TooltipContent>Zoom in (+). Pan: middle-drag, Space + drag, or drag empty paper. Fit: F or double-click the middle button.</TooltipContent>
             </Tooltip>
+            <Button variant="ghost" size="icon-sm" title="Zoom to fit (F)" aria-label="Fit drawing" onClick={zoomControl.fit}>
+              <Scan />
+            </Button>
+            {idleSheet && !suppressHint && (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" aria-label="Sheet tips" title="Sheet tips" data-testid="drawing-tool-hint">
+                    <CircleHelp />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="space-y-3 p-4 text-sm">
+                  <h3 className="font-semibold">Working on a sheet</h3>
+                  <p className="text-muted-foreground">{toolHint}</p>
+                  <p className="border-t pt-2 text-xs text-muted-foreground">Scroll to zoom. Hold Space and drag to pan. Press F to fit the sheet or F9 to toggle focus.</p>
+                </PopoverContent>
+              </Popover>
+            )}
           </div>
-        </div>
-        <div className="relative flex min-h-0 flex-1 flex-col" data-testid="drawing-canvas-area">
+        </DrawingTools>
+        <div className="relative flex min-h-0 flex-1 flex-col bg-(--mutiny-canvas) [background-image:radial-gradient(var(--mutiny-border)_1px,transparent_1px)] [background-size:16px_16px]" data-testid="drawing-canvas-area">
         {active && <EditingViewIndicator viewName={active.view.name} onDone={finishEditing} />}
         <div className={`pointer-events-none absolute inset-x-3 z-20 flex justify-center ${active ? 'top-12' : 'top-3'}`} data-testid="draft-options-slot">
           {tool === 'markup' && target.kind === 'sheet' && !active ? (
@@ -2687,7 +2708,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
           {drawingMenu.element}
           <SelectionContextMenu at={tagMenuAt} onClose={() => setTagMenuAt(null)} selectionLabel={selectedIds.length === 1 ? 'Tag' : `${selectedIds.length} items`} tags={tagElbows.menu} />
           <div
-            className={`bg-white shadow-sm ring-1 ${dropHint ? 'ring-2 ring-primary' : 'ring-border'}`}
+            className={`bg-white shadow-lg ring-1 ${dropHint ? 'ring-2 ring-primary' : 'ring-border'}`}
             ref={paperRef}
             style={zoomControl.paperStyle}
             data-testid="drawing-paper"
@@ -3737,7 +3758,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
         </div>
         </div>
         {tool === 'keynote' ? <KeynotePicker value={keynoteKey} onChange={setKeynoteKey} /> : null}
-        {toolHint && !suppressHint && <ToolHintBar text={toolHint} testId="drawing-tool-hint" />}
+        {toolHint && !idleSheet && !suppressHint && <ToolHintBar text={toolHint} testId="drawing-tool-hint" />}
         {calloutDraft && (
           <CalloutViewDialog
             model={model}
@@ -3779,6 +3800,8 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
         side="right"
         surface={PROPERTIES_SURFACE}
         testId="drawing-properties-rail"
+        defaultCollapsed={target.kind === 'sheet'}
+        hasSelection={!!selection || !!active}
         keepMounted
         title="Properties"
         defaultWidthPx={PROPERTIES_DEFAULT_WIDTH_PX}
@@ -3940,7 +3963,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
           </div>
         ) : target.kind === 'sheet' && sheet?.kind === 'sheet' ? (
           <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-muted-foreground">Sheet {sheet.number}</span>
+            <span className="text-xs font-bold tracking-wider text-(--mutiny-selection) uppercase">Sheet {sheet.number}</span>
             <h3 className="text-[15px] leading-snug font-semibold">{sheet.title}</h3>
             <span className="text-xs text-muted-foreground">
               {placed.length === 0 ? 'No views placed yet. Drag a view from the Browser onto this sheet.' : `${placed.length} view${placed.length === 1 ? '' : 's'} placed. Select a view to change scale or double-click to edit.`}
@@ -3949,7 +3972,8 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span>
-                    <Button variant="outline" size="sm" className="w-full" disabled={!canEdit} onClick={onEditSheet}>
+                    <Button variant="outline" size="sm" className="w-full gap-2" disabled={!canEdit} onClick={onEditSheet}>
+                      <TableProperties className="size-4" />
                       Edit title block
                     </Button>
                   </span>

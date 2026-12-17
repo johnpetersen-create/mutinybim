@@ -25,7 +25,12 @@ import { PLUMBING_GAS_CONTRIBUTIONS, PLUMBING_GAS_PACK, PLUMBING_SERVICE_ROWS } 
 import { ROUND13_SERVICE_ROWS, round13ServiceJson } from "../../bim-kernel/__tests__/fixtures/k14-round13-stand-ins";
 
 const PLUMBING_IDS = ["domestic_cold_water", "domestic_hot_water", "domestic_hot_water_return", "sanitary", "vent", "storm", "natural_gas", "cold_water", "hot_water", "gas", "grease_waste", "indirect_waste"];
-const PROCESS_IDS = ["compressed_air", "vacuum", "process_water"];
+const PROCESS_IDS = [
+  "compressed_air", "vacuum", "process_water",
+  "plumbing_gas.force_main", "plumbing_gas.sump_discharge",
+  "plumbing_gas.detergent", "plumbing_gas.rinse_agent",
+  "plumbing_gas.diesel_supply", "plumbing_gas.diesel_return", "plumbing_gas.regulator_vent",
+];
 
 describe("p12-services-from-addons", () => {
   it("each Plumbing and gas row equals round 13's row byte for byte", () => {

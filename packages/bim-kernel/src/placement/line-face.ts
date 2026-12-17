@@ -1,4 +1,4 @@
-import { roundVec } from "../geometry";
+import { round, roundVec } from "../geometry";
 import type { Vec2 } from "../types";
 import type { GeometricPlacement, LinePlacement } from "./geometric";
 
@@ -22,6 +22,13 @@ export function faceOf(start: Vec2, end: Vec2, lateral: LinePlacement["lateral"]
 
 const shift = (p: Vec2, d: Vec2): Vec2 => roundVec({ x: p.x + d.x, y: p.y + d.y });
 
+// Area placements can retain finer vertices than their rounded anchor. Keep
+// points already on the micrometre grid there without snapping finer rings.
+function shiftAreaRing(ring: readonly Vec2[], d: Vec2): Vec2[] {
+  const move = (v: number, delta: number) => round(v) === v && round(delta) === delta ? round(v + delta) : v + delta;
+  return ring.map(q => ({ x: move(q.x, d.x), y: move(q.y, d.y) }));
+}
+
 /** A stored placement moved by `d` in plan, whatever its shape (unknown shapes are kept as they are). */
 export function translatedPlacement(p: GeometricPlacement, d: Vec2): GeometricPlacement {
   switch (p.kind) {
@@ -32,7 +39,7 @@ export function translatedPlacement(p: GeometricPlacement, d: Vec2): GeometricPl
     case "path":
       return { ...p, start: shift(p.start, d), segments: p.segments.map((s) => ({ ...s, to: shift(s.to, d) })) };
     case "area":
-      return { ...p, outline: p.outline.map((q) => shift(q, d)), ...(p.holes ? { holes: p.holes.map((h) => h.map((q) => shift(q, d))) } : {}) };
+      return { ...p, outline: shiftAreaRing(p.outline, d), ...(p.holes ? { holes: p.holes.map((h) => shiftAreaRing(h, d)) } : {}) };
     default:
       return p;
   }

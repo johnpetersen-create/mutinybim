@@ -15,6 +15,7 @@ export { SCHEDULE_VARIES_TEXT } from "./types";
 export {
   scheduleProfile,
   ScheduleDefinitionError,
+  type ScheduleReads,
   type ScheduleSession,
   type ScheduleEngineContext,
   type ScheduleModel,

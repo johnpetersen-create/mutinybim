@@ -1,4 +1,5 @@
-import { fingerprintElement, IGNORED_ELEMENT_FIELDS, stableJson, type ElementEntry, type ModelDiff } from "./fingerprint";
+import { diffFingerprints, fingerprintElement, fingerprintModel, IGNORED_ELEMENT_FIELDS, stableJson, type ElementEntry, type ModelDiff } from "./fingerprint";
+import { V34_PROFILE, v34Checks } from "./case-checks-v34";
 import { appliedScriptTexts } from "./trace-scripts";
 
 /**
@@ -26,6 +27,8 @@ export interface CheckItem {
   readonly text: string;
   readonly status: CheckStatus;
   readonly reason: string;
+  /** This check must have evidence for a request with an explicit versioned profile. */
+  readonly required?: true;
 }
 
 /** The forms of a `final_model` assertion this checker reads. Anything else is `unchecked`. */
@@ -1357,7 +1360,11 @@ export interface RunFacts {
 }
 
 /** Every drafted check of a request, evaluated on one run. */
-export function evaluateRun(facts: RunFacts): CheckItem[] {
+export function evaluateRun(input: RunFacts): CheckItem[] {
+  const profile = input.request.check_profile;
+  const facts = profile === V34_PROFILE && input.base && input.after
+    ? { ...input, diff: diffFingerprints(fingerprintModel(input.base), fingerprintModel(input.after)) }
+    : input;
   const after = new ModelView(facts.after);
   const base = new ModelView(facts.base);
   const items: CheckItem[] = [];
@@ -1392,11 +1399,17 @@ export function evaluateRun(facts: RunFacts): CheckItem[] {
   (Array.isArray(facts.request.check_negative) ? facts.request.check_negative : []).forEach((c, i) => one("negative", `negative[${i}]`, c, true));
   const nec = facts.request.nothing_else_changed;
   if (nec && typeof nec === "object") items.push(...evaluateNothingElse(nec as Record<string, unknown>, facts.diff, after, base));
+  if (profile === V34_PROFILE) {
+    items.push(...v34Checks({ facts, base, after, view: (model) => new ModelView(model) }));
+    return items.map((item) => ({ ...item, required: true }));
+  }
+  if (profile !== undefined) items.push({ id: "check_profile", group: "positive", on: "final_model", text: String(profile), status: "unchecked", reason: "unknown check profile", required: true });
   return items;
 }
 
 export function verdictOf(items: readonly CheckItem[]): CheckStatus {
   if (items.some((i) => i.status === "fail")) return "fail";
+  if (items.some((i) => i.required && i.status === "unchecked")) return "unchecked";
   return items.some((i) => i.status === "pass") ? "pass" : "unchecked";
 }
 
@@ -1430,7 +1443,7 @@ export function isReplyWording(item: CheckItem): boolean {
  * a person, so checks on the reply's wording don't apply to it.
  */
 export function referenceGateProblems(results: readonly RunChecks[]): string[] {
-  return results.flatMap((r) => r.items.filter((i) => i.status === "fail" && !isReplyWording(i)).map((i) => `${r.request_id}/${r.rep} ${i.id}: ${i.reason} — ${i.text.slice(0, 140)}`));
+  return results.flatMap((r) => r.items.filter((i) => (i.status === "fail" || (i.required && i.status === "unchecked")) && !isReplyWording(i)).map((i) => `${r.request_id}/${r.rep} ${i.id}: ${i.reason} — ${i.text.slice(0, 140)}`));
 }
 
 /** The agent that does nothing must fail every request whose do_nothing_passes is false. */

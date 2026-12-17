@@ -206,7 +206,7 @@ export function Ribbon({
   )
 }
 
-function GroupControls({ group, compact, contextual }: { readonly group: RibbonGroup; readonly compact: boolean; readonly contextual?: boolean }) {
+export function GroupControls({ group, compact, contextual }: { readonly group: RibbonGroup; readonly compact: boolean; readonly contextual?: boolean }) {
   const handOff = useKeyboardHandOff()
   const first = group.commands[0]
   if (!first) return null
@@ -320,7 +320,7 @@ function SplitCommand({ command, compact }: { readonly command: RibbonCommand; r
   )
 }
 
-function CommandButton({ command, compact }: { readonly command: RibbonCommand; readonly compact: boolean }) {
+export function CommandButton({ command, compact }: { readonly command: RibbonCommand; readonly compact: boolean }) {
   const Icon = command.icon
   const disabledReason = command.disabledReason
   return (
@@ -424,7 +424,7 @@ function MenuItemFor({ command, onChosen }: { readonly command: RibbonCommand; r
   )
 }
 
-function CommandSearch({
+export function CommandSearch({
   compact,
   tabs: ribbonTabs,
   quick,

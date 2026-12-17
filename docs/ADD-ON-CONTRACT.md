@@ -101,6 +101,11 @@ route constraints, rating kinds, design limit defaults, calc sheets, finding
 sources, identity providers, lifecycle stages…). `KNOWN_POINTS` lists every
 point this release reads, and `PACK-CONTRACT.md` describes each.
 
+When a class needs authoring inputs that its IFC entity cannot supply, set
+`exportOnly: true` in its IFC mapping. The exporter still writes that entity.
+The reverse class lookup skips this mapping. For example, an `IfcCovering`
+alone cannot identify the two rafters supporting an insulation field.
+
 For IFC relationships, contract 1.14.0 accepts `{ synthetic: key }` in either
 endpoint to name a synthetic object. Use that form for generated parts: a
 real record id can equal their key. Plain strings keep the earlier lookup

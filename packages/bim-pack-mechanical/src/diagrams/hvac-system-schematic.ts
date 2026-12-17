@@ -35,6 +35,7 @@ import {
   type RunSegment,
   type Vec2,
 } from "@permitzip/bim-kernel";
+import type { DiagramBuildContext } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
 import {
   coilConnectorGpm,
@@ -517,7 +518,7 @@ function parseScope(scope?: string): ParsedScope {
  * Build the live composable HVAC system schematic graph combining air systems,
  * hydronic plant/coil loops, modular cutaway equipment parts, and control links.
  */
-export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints = {}): DiagramGraph {
+export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints = {}, context: DiagramBuildContext = { units: "imperial" }): DiagramGraph {
   const hidden = new Set<string>(hints.hidden ?? []);
   const showControls = hints.showControls !== false;
   const wantKinds = hints.systemKinds && hints.systemKinds.length > 0 ? new Set(hints.systemKinds) : null;
@@ -568,6 +569,13 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
     }
     list.push(el.id);
   }
+  // Parts on a hidden system's runs leave with it: step 2 would otherwise bring them back as
+  // unrouted equipment. A part also on a shown system is already added by that system in step 1.
+  const partsOfHiddenSystems = new Set<ElementId>();
+  for (const sys of elementsOfKind(elements, "mep_system")) {
+    if (!hidden.has(sys.id)) continue;
+    for (const pId of discoverRoutedSystemEdges(elements, sys, new Set(), runIdsBySystem.get(sys.id) ?? []).partIds) partsOfHiddenSystems.add(pId);
+  }
   const routedKeySet = new Set<string>();
   const orphanPlaceholders: DiagramNode[] = [];
 
@@ -597,9 +605,9 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
       // Hydronic edges keep the nominal pipe size, which reads the same in both unit systems.
       const sizeStr =
         !isAir && firstSeg && lastSeg
-          ? sizeLabel(firstSeg.size) === sizeLabel(lastSeg.size)
-            ? sizeLabel(firstSeg.size)
-            : `${sizeLabel(firstSeg.size)} to ${sizeLabel(lastSeg.size)}`
+          ? sizeLabel(firstSeg.size, context.units) === sizeLabel(lastSeg.size, context.units)
+            ? sizeLabel(firstSeg.size, context.units)
+            : `${sizeLabel(firstSeg.size, context.units)} to ${sizeLabel(lastSeg.size, context.units)}`
           : "";
       const code = streamCode(sys.systemKind);
       const label = sizeStr ? `${code} ${sizeStr}` : code;
@@ -650,7 +658,7 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
 
   // 2. Include unrouted modular HVAC / hydronic equipment parts
   for (const part of elementsOfKind(elements, "part")) {
-    if (hidden.has(part.id)) continue;
+    if (hidden.has(part.id) || partsOfHiddenSystems.has(part.id)) continue;
     if (!isPartHvacRelevant(elements, part)) continue;
     const band = classifyHvacKind(elements, part);
     if (scope.mode === "air" && (band === "hydronic_plant" || band === "hydronic_dist")) continue;
@@ -1386,7 +1394,7 @@ export const HVAC_SYSTEM_SCHEMATIC_GRAPH_ROW: DiagramGraphDef = {
     ],
     emptyMessage: "nothing to draw yet. Place HVAC equipment and route ducts or hydronic piping from the Mechanical tab.",
   },
-  build: (elements, hints) => hvacSystemSchematicGraph(elements, hints),
+  build: (elements, hints, context) => hvacSystemSchematicGraph(elements, hints, context),
 };
 
 export const HVAC_SYSTEM_SCHEMATIC_LAYOUT_ROW: DiagramLayoutRow = {

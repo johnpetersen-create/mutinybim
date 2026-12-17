@@ -14,6 +14,7 @@ import {
   sheetViewports,
   viewMapping,
   type DrawingItem,
+  type LinkedSurfaceSource,
   type ModelState,
   type SheetScene,
   type Vec2,
@@ -384,6 +385,17 @@ export interface RenderScriptRequestsOptions {
    * the requests (standalone views and every viewport's view on requested sheets).
    */
   readonly loadBackgrounds?: (views: readonly ViewElement[]) => Promise<ViewBackgrounds>;
+  /**
+   * Linked models (the host's linked index) drawn as halftone context in saved
+   * 3D views, inside each view's crop box (`linked-3d.ts` in the kernel). A
+   * request with `linkedModels: false` leaves them out.
+   */
+  readonly linked3d?: readonly LinkedSurfaceSource[];
+}
+
+/** Whether a render shows a saved 3D view (itself, or on a sheet), so the host loads linked models for it. */
+export function renderNeedsLinked3d(model: ModelState, requests: readonly ScriptRenderRequest[]): boolean {
+  return requests.some((req) => req.linkedModels !== false && collectTargetViews(model, [req]).some((v) => v.viewType === "three_d" && !!v.props?.camera3d));
 }
 
 function collectTargetViews(model: ModelState, requests: readonly ScriptRenderRequest[]): ViewElement[] {
@@ -423,6 +435,7 @@ export async function renderScriptRequests(
     ? { ...loadedBackgrounds, ...(opts.backgrounds ?? {}) }
     : (opts.backgrounds ?? {});
   const hasBackgrounds = Object.keys(backgrounds).length > 0;
+  const linked3d = opts.linked3d ?? [];
   const out: ScriptRenderedImage[] = [];
   for (const req of requests) {
     if (req.kind === "sheet") {
@@ -435,6 +448,7 @@ export async function renderScriptRequests(
         ...(hasBackgrounds ? { backgrounds } : {}),
         includeMarkups: req.includeMarkups ?? true,
         includeResolvedMarkups: req.includeResolvedMarkups ?? false,
+        ...(linked3d.length > 0 && req.linkedModels !== false ? { linked3d } : {}),
       });
       const rendered = await rasterizeScene(scene, req, highlightBoxesForSheet(model, sheet.id, req.highlightIds), fontFiles, fontDirs);
       out.push({
@@ -452,7 +466,7 @@ export async function renderScriptRequests(
     } else {
       const view = model.elements[req.targetId];
       if (!view || view.kind !== "view" || view.deleted) continue;
-      const { scene, frame } = buildViewScene(model, view.id, backgrounds[view.id] ?? []);
+      const { scene, frame } = buildViewScene(model, view.id, backgrounds[view.id] ?? [], req.linkedModels !== false && linked3d.length > 0 ? { linked3d } : {});
       const region = viewRenderRegion(model, view, frame, scene, req);
       const rendered = await rasterizeScene(scene, req, highlightBoxesForView(model, view, frame, req.highlightIds), fontFiles, fontDirs, region);
       out.push({

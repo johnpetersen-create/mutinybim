@@ -93,6 +93,16 @@ export function isBuildingStoryLevel(level: Pick<Level, "name" | "buildingStory"
 }
 
 /**
+ * The building stories among `levels`, in their order: what a count of floors
+ * or a floor range reads, so a datum ("U.S. 4TH FLOOR BEAM", "L1 Ceiling") is
+ * never a floor of its own. A model with no story at all keeps every level.
+ */
+export function buildingStories<L extends Pick<Level, "name" | "buildingStory">>(levels: readonly L[]): L[] {
+  const stories = levels.filter(isBuildingStoryLevel);
+  return stories.length > 0 ? stories : [...levels];
+}
+
+/**
  * Lowest building story strictly above `baseElevationMm + minRiseMm`, skipping
  * non-story datums unless no building story exists above. Shared across the
  * viewer and any add-on resolving an implicit upper level.

@@ -155,6 +155,14 @@ describe("WS-2 (#206) close-out: cleanout lint, IPC venting checks, water source
       ],
     });
 
+    // The IPC 2021 (the default) asks for no cleanout at the base of a stack (#1303): the other spots stand.
+    const findingsIpc2021 = runLint(b.head).filter((f) => f.rule === "cleanout-required-missing");
+    expect(findingsIpc2021.some((f) => /base of/i.test(f.message))).toBe(false);
+    expect(findingsIpc2021.some((f) => /45°/.test(f.message))).toBe(true);
+    expect(findingsIpc2021.some((f) => /100'-0"/.test(f.message))).toBe(true);
+
+    // An IPC 2015 project (708.3.4) asks for the stack's base too.
+    b.ok({ type: "save_catalog_entry", entry: { type: "plumbing_settings", name: "Project", sizingMode: "check", codeRules: { codeBasis: "IPC 2015" } } });
     const findingsDefault = runLint(b.head).filter((f) => f.rule === "cleanout-required-missing");
     expect(findingsDefault.length).toBeGreaterThanOrEqual(3);
     expect(findingsDefault.some((f) => /base of/i.test(f.message))).toBe(true);

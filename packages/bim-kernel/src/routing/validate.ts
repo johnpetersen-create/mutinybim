@@ -124,6 +124,21 @@ function linkIssues(elements: Elements, el: BimElement, port: string, link: Port
   }
 }
 
+/**
+ * The first problem validation would raise for one linked port: the far side
+ * gone or not linking back, the two ends apart, a fold back, or (from a run's
+ * side) a domain, system or size that doesn't fit. Null when the link is
+ * sound. A command that joins a port checks it here, so it refuses exactly
+ * what validation would flag, in the same words.
+ */
+export function linkProblem(elements: Elements, el: BimElement, port: string, settings: ModelSettings): RunIssue | null {
+  const here = el.kind === "part" ? el.links?.[port] : el.kind === "run_segment" ? el.links[port as "start" | "end"] : el.kind === "run_fitting" ? el.ports.find((p) => p.id === port)?.link : undefined;
+  if (!here) return null;
+  const issues: RunIssue[] = [];
+  linkIssues(elements, el, port, here, settings.connectorToleranceMm, issues, unitSystemOf(settings));
+  return issues[0] ?? null;
+}
+
 /** A takeoff hosted on another system's run: the takeoff's service branches off the host's (`SERVICE_BRANCH_POINT`). */
 function hostedAcrossSystems(elements: Elements, takeoff: RunSegment | RunFitting, host: RunSegment): boolean {
   const sa = elements[takeoff.systemId];

@@ -659,6 +659,7 @@ export function createLocalDataHost(
 ): EditorDataHost {
   const seedShowcase = Boolean(options?.showcaseSeed)
   return {
+    ...(seedShowcase && { sampleDecisionTemplates: true }),
     firmLibrary: localFirmLibrary(parts),
     ...(drawingSets && { drawingSets }),
     titleBlocks: localTitleBlocks,

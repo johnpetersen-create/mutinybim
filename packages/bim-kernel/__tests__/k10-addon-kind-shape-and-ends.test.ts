@@ -34,7 +34,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { CONNECTOR_END_TYPE_POINT } from "@permitzip/bim-kernel";
 import { PackSet, contribute, definePack, PACK_CONTRACT_VERSION, withPackSet } from "../src/packs";
-import { networkOf } from "../src/network";
+import { networkOf, sameTopology, shareNetwork } from "../src/network";
 import { computeAirflow } from "@permitzip/bim-pack-mechanical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 
@@ -104,6 +104,19 @@ function withCoil(): Spliced {
 }
 
 describe("k10-addon-kind-shape-and-ends", () => {
+  it("adding an add-on kind invalidates topology only when its connector ends are active", () => {
+    const coil = record({ id: asElementId("coil"), kind: "k10hy.coil", position: { x: 0, y: 0 } });
+    const demo = createDemoModel("coil-switch");
+    const after = { ...demo, elements: freezeElements({ ...demo.elements, coil }) };
+    const unchanged = () => sameTopology(demo.elements, after.elements, [coil.id]);
+    expect(withPackSet(BASE_ONLY, unchanged)).toBe(true);
+    expect(withPackSet(WITH_HYDRONIC, unchanged)).toBe(false);
+    // Never carry a cached index from a different add-on set while the kind is inactive.
+    withPackSet(WITH_HYDRONIC, () => networkOf(demo));
+    withPackSet(BASE_ONLY, () => shareNetwork(demo.elements, after.elements, [coil.id]));
+    expect(withPackSet(WITH_HYDRONIC, () => findDisconnected(after))).toContain(coil.id);
+  });
+
   it("the add-on's rows pass conformance, naming an end type Mechanical registers; an unregistered one is refused", () => {
     const endTypes = new Set(BASE_ONLY.items(CONNECTOR_END_TYPE_POINT).map((r) => r.id));
     expect(elementKindRowProblems([COIL, DAMPER], new Set<string>(KERNEL_ELEMENT_KINDS), endTypes)).toEqual([]);

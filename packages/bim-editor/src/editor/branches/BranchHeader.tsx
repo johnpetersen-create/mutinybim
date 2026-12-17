@@ -4,14 +4,18 @@ import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import type { BranchRef } from '@permitzip/bim-kernel'
+import { Archive, GitPullRequest, RefreshCw } from 'lucide-react'
+import { DropdownMenuItem } from '../../ui/dropdown-menu'
+import { useWorkspace } from '../layout/Workspace'
 import { toast } from 'sonner'
 import { withBranch } from '../../contracts/building-model/branch-href'
 import type { VersionEntry } from '../../contracts/building-model/branch-versions'
 import { BranchBanner, type BranchRebaseConflictBanner } from './BranchBanner'
 import { BranchPicker } from './BranchPicker'
-import { useBranches, type BranchChannel } from './useBranches'
+import { branchParent, isOpenBranch, useBranches, type BranchChannel } from './useBranches'
 
 const CloseBranchDialog = dynamic(() => import('./CloseBranchDialog').then((m) => m.CloseBranchDialog), { ssr: false })
+const MergeIntoBranchDialog = dynamic(() => import('./MergeIntoBranchDialog').then((m) => m.MergeIntoBranchDialog), { ssr: false })
 const NewBranchDialog = dynamic(() => import('./NewBranchDialog').then((m) => m.NewBranchDialog), { ssr: false })
 
 export const CANT_START_BRANCHES = 'You can view this model but not start branches. Ask a project admin for model editing access.'
@@ -24,6 +28,8 @@ export interface BranchHeaderProps {
   readonly canEdit: boolean
   /** The open session's revision (unmerged work = a branch past its base). */
   readonly revision: number | null
+  readonly versionError?: string
+  readonly retryVersions?: () => void
   /** Versions to start from, for the New branch dialog (null while loading). */
   readonly versions: readonly VersionEntry[] | null
   /** Set by Versions › New branch from this version: opens the dialog at that version. */
@@ -38,6 +44,7 @@ export interface BranchHeaderProps {
   readonly trailing?: ReactNode
   /** Optional direct callback to propose merging the active branch into Main (used when `trailing` is not provided). */
   readonly onProposeMerge?: () => void
+  readonly mergeBlocked?: string | null
   /** Width of the browser under this band, so the picker lines up with it. Omit while that browser is collapsed to a strip. */
   readonly projectName?: string
   readonly railWidth?: number
@@ -56,24 +63,32 @@ export function addressHere(pathname: string, search: URLSearchParams): string {
 }
 
 /**
- * The header's branch controls: Branch: Main ▾, the always-visible banner on a
- * branch with Back to Main, New branch… and Close branch (confirmed). Opening
+ * Standalone keeps routine branch actions in the picker. Conflicts and
+ * ended branches always get a visible banner, even on narrow screens. Opening
  * a branch writes `?branch=` into the page address, which the Building Model
  * reads to connect, and which the thread's workspace bookmark keeps for its agent.
  */
-export function BranchHeader({ channel, connected, canEdit, revision, versions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, projectName, railWidth, children }: BranchHeaderProps) {
+export function BranchHeader({ channel, connected, canEdit, revision, versions, versionError, retryVersions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, mergeBlocked, projectName, railWidth, children }: BranchHeaderProps) {
   const { router, pathname, searchParams: search } = useEditorNavigation()
-  const { state, reload, create, close, rebaseFromMain } = useBranches(channel, connected)
+  const { state, reload, create, close, rebaseFromMain, mergeInto, canMergeInto } = useBranches(channel, connected)
+  const [mergingFrom, setMergingFrom] = useState<BranchRef | null>(null)
   useEffect(() => {
     if (state.status === 'ready') onBranchesLoaded?.(state.branches)
   }, [state, onBranchesLoaded])
-  const current = channel?.branch() ?? null
+  const welcomed = channel?.branch() ?? null
+  // The listed record carries the parent (#1339); the session's own record may not.
+  const current = welcomed && state.status === 'ready' ? (state.branches.find((b) => b.branchId === welcomed.branchId) ?? welcomed) : welcomed
+  const listed = state.status === 'ready' ? state.branches : []
+  const parent = branchParent(current, listed)
   const [newOpen, setNewOpen] = useState(false)
   const [fromKey, setFromKey] = useState<string | undefined>(undefined)
   const [closing, setClosing] = useState<BranchRef | null>(null)
   const [seenStart, setSeenStart] = useState<number | null>(null)
   const [updatingFromMain, setUpdatingFromMain] = useState(false)
   const [rebaseConflict, setRebaseConflict] = useState<BranchRebaseConflictBanner | null>(null)
+
+  const studio = !!useWorkspace()
+  const compact = studio && current && isOpenBranch(current) && !rebaseConflict && state.status !== 'unavailable'
 
   useEffect(() => {
     setRebaseConflict(null)
@@ -108,19 +123,44 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
         toast.error(reply.message)
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Couldn't update branch from Main.")
+      toast.error(err instanceof Error ? err.message : `Couldn't update branch from ${parent.name}.`)
     } finally {
       setUpdatingFromMain(false)
     }
-  }, [rebaseFromMain])
+  }, [rebaseFromMain, parent.name])
 
   return (
     <div className="flex shrink-0 flex-col border-b border-border bg-(--mutiny-panel)" data-testid="building-model-branches">
-      <div className="flex h-10 min-w-0 items-center">
-        <div className="flex h-full max-w-[30%] shrink-0 items-center justify-between gap-1 border-r border-border px-2" style={railWidth === undefined ? undefined : { width: railWidth }}>
-          {railWidth && projectName ? <span className="hidden min-w-0 truncate pl-2 text-[13px] font-semibold sm:block" title={projectName}>{projectName}</span> : null}
+      <div className="flex h-12 min-w-0 items-center">
+        <div className="flex h-full max-w-[35%] shrink-0 items-center justify-between gap-1 border-r border-border px-2 max-sm:max-w-12 max-sm:px-0" style={railWidth === undefined ? undefined : { width: railWidth }}>
+          {railWidth && projectName ? <span className="hidden max-w-[55%] shrink-0 truncate pl-2 text-[13px] font-semibold lg:block" title={projectName}>{projectName}</span> : null}
           <BranchPicker
             current={current}
+            currentActions={compact ? (
+              <>
+                {canEdit && connected && (
+                  <DropdownMenuItem disabled={updatingFromMain} onSelect={handleUpdateFromMain} data-testid="branch-update-from-main">
+                    <RefreshCw />{updatingFromMain ? `Updating from ${parent.name}…` : `Update from ${parent.name}`}
+                  </DropdownMenuItem>
+                )}
+                {onProposeMerge && (
+                  <DropdownMenuItem disabled={!!mergeBlocked} onSelect={onProposeMerge} data-testid="propose-merge-open">
+                    <GitPullRequest />
+                    <span className="whitespace-normal [overflow-wrap:anywhere]">Propose merge to {parent.name}{mergeBlocked && <span className="block text-xs">{mergeBlocked}</span>}</span>
+                  </DropdownMenuItem>
+                )}
+                {canEdit && canMergeInto && (
+                  <DropdownMenuItem onSelect={() => setMergingFrom(current)}>
+                    <GitPullRequest />Merge into branch…
+                  </DropdownMenuItem>
+                )}
+                {canEdit && (
+                  <DropdownMenuItem onSelect={() => setClosing(current)}>
+                    <Archive />Close branch…
+                  </DropdownMenuItem>
+                )}
+              </>
+            ) : null}
             state={state}
             onOpen={open}
             onRetry={reload}
@@ -132,12 +172,13 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
           />
         </div>
         {children}
-        {actions ? <div className="ml-auto flex shrink-0 items-center gap-1 px-2">{actions}</div> : null}
+        {actions ? <div className="ml-auto flex min-w-0 max-w-[50%] shrink-0 items-center gap-1 overflow-x-auto px-2 max-sm:max-w-[40%] max-sm:gap-0 max-sm:px-0 [scrollbar-width:none]">{actions}</div> : null}
       </div>
-      {current ? (
+      {current && !compact ? (
         <div className="border-t border-border px-3 py-1.5">
           <BranchBanner
             branch={current}
+            parentName={parent.name}
             onBackToMain={() => open(null)}
             {...(canEdit ? { onClose: () => setClosing(current) } : {})}
             {...(canEdit && connected ? { onUpdateFromMain: handleUpdateFromMain, updatingFromMain } : {})}
@@ -145,6 +186,7 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
             {...(onProposeMerge ? { onProposeMerge } : {})}
             rebaseConflict={rebaseConflict}
             onDismissConflict={() => setRebaseConflict(null)}
+            {...(canEdit && canMergeInto ? { onMergeIntoBranch: () => setMergingFrom(current) } : {})}
           />
         </div>
       ) : null}
@@ -152,12 +194,23 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
         open={newOpen}
         onOpenChange={setNewOpen}
         versions={versions}
+        versionError={versionError}
+        retryVersions={retryVersions}
         {...(fromKey ? { fromKey } : {})}
         onCreate={async (name, fromRevision) => {
           const branch = await create(name, fromRevision)
           toast.success(`Started branch “${branch.name}”. Main is not changed.`)
           open(branch)
         }}
+      />
+      <MergeIntoBranchDialog
+        source={canEdit && canMergeInto && current?.modelId === mergingFrom?.modelId ? mergingFrom : null}
+        branches={listed}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setMergingFrom(null)
+        }}
+        onMerge={mergeInto}
+        onMerged={(reply) => toast.success(reply.message)}
       />
       <CloseBranchDialog
         branch={closing}

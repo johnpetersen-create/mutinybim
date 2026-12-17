@@ -320,12 +320,38 @@ export function elementIntegrityIssues(elements: Elements, el: BimElement, near:
   return out;
 }
 
+/** Candidate lookup for open ports in one coordinate frame. Callers still
+ * check the exact distance, link state and compatibility before using a hit. */
+export function openPortIndex(radius: number, frame: "absolute" | "position") {
+  const cell = Math.max(radius * 4, 1);
+  const open = new Map<string, IntegrityPort[]>();
+  const cellOf = (p: RunPoint) => [Math.floor(p.x / cell), Math.floor(p.y / cell), Math.floor(p.z / cell)] as const;
+  return {
+    add(port: IntegrityPort) {
+      if (port.link) return;
+      const key = cellOf(port[frame]).join(",");
+      const list = open.get(key);
+      if (list) list.push(port);
+      else open.set(key, [port]);
+    },
+    near(position: RunPoint): IntegrityPort[] {
+      const [cx, cy, cz] = cellOf(position);
+      const result: IntegrityPort[] = [];
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dz = -1; dz <= 1; dz++) {
+            const list = open.get(`${cx + dx},${cy + dy},${cz + dz}`);
+            if (list) for (const port of list) result.push(port);
+          }
+      return result;
+    },
+  };
+}
+
 /** Every integrity finding in a model, each pair once (a spatial hash of open ends; linked pairs from their lower end). */
 export function modelIntegrityIssues(elements: Elements, set?: PackSet): ConnectorIntegrityIssue[] {
   const out: ConnectorIntegrityIssue[] = [];
-  const cell = TOUCHING_MM * 4;
-  const open = new Map<string, IntegrityPort[]>();
-  const cellOf = (p: RunPoint) => [Math.floor(p.x / cell), Math.floor(p.y / cell), Math.floor(p.z / cell)] as const;
+  const open = openPortIndex(TOUCHING_MM, "absolute");
   const all: IntegrityPort[] = [];
   const byElement = new Map<string, readonly IntegrityPort[]>();
   // Only parts, runs and fittings have ends: read them through the kernel's kind index, not a pass over every record.
@@ -335,12 +361,7 @@ export function modelIntegrityIssues(elements: Elements, set?: PackSet): Connect
     byElement.set(el.id, ports);
     for (const port of ports) {
       all.push(port);
-      if (port.link) continue;
-      const [cx, cy, cz] = cellOf(port.absolute);
-      const key = `${cx},${cy},${cz}`;
-      const list = open.get(key);
-      if (list) list.push(port);
-      else open.set(key, [port]);
+      open.add(port);
     }
   }
   for (const port of all) {
@@ -351,16 +372,11 @@ export function modelIntegrityIssues(elements: Elements, set?: PackSet): Connect
       if (other && other.link?.elementId === port.ref.elementId && other.link.port === port.ref.port) out.push(...jointIntegrityIssues(port, other, set));
       continue;
     }
-    const [cx, cy, cz] = cellOf(port.absolute);
-    for (let dx = -1; dx <= 1; dx++)
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dz = -1; dz <= 1; dz++) {
-          for (const other of open.get(`${cx + dx},${cy + dy},${cz + dz}`) ?? []) {
-            if (portKey(other.ref) <= portKey(port.ref)) continue;
-            const found = touchingIssue(port, other);
-            if (found) out.push(found);
-          }
-        }
+    for (const other of open.near(port.absolute)) {
+      if (portKey(other.ref) <= portKey(port.ref)) continue;
+      const found = touchingIssue(port, other);
+      if (found) out.push(found);
+    }
   }
   return out;
 }

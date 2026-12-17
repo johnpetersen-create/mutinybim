@@ -50,7 +50,7 @@ const count = (words: readonly string[], w: string) => words.filter((x) => x ===
 describe("Sample Market (7492) risers from the model", () => {
   it("P2 sanitary riser: the main falls right to the sewer at 20 → 26 → 59 → 88 DFU, every fixture on its branch, the vent dashed through the roof", () => {
     const b = sampleMarketModel();
-    const ev = evaluateDiagram(b.head.elements, view(b, "v-san"));
+    const ev = evaluateDiagram(b.head.elements, view(b, "v-san"), "imperial");
     const words = texts(ev);
     for (const leg of SAN_LEGS) for (const mark of leg) expect(words).toContain(mark);
     expect(words).toEqual(expect.arrayContaining(["20 DFU", "26 DFU", "59 DFU", "88 DFU", "TO SEWER", '4"', '2"', '1/8"/FT', "THRU ROOF", "VENT"]));
@@ -71,7 +71,7 @@ describe("Sample Market (7492) risers from the model", () => {
 
   it("P3 domestic cold water riser: meter, shut-off, 2\" main at 37 WFU, a drop per cold fixture, the water heater, capped", () => {
     const b = sampleMarketModel();
-    const ev = evaluateDiagram(b.head.elements, view(b, "v-dcw"));
+    const ev = evaluateDiagram(b.head.elements, view(b, "v-dcw"), "imperial");
     const words = texts(ev);
     expect(words).toEqual(expect.arrayContaining(["WM-1", "DOMESTIC COLD WATER", '2" CW · 37 WFU', "SOV", "GWH", "CAP", '½"', '1½" CW']));
     const cold = sampleMarketMarks().filter(({ row }) => row.cold > 0 || (row.total > 0 && row.hot === 0) || (row.cold === 0 && row.hot === 0 && row.total === 0 && row.dfu === 0));
@@ -82,7 +82,7 @@ describe("Sample Market (7492) risers from the model", () => {
 
   it("P3 domestic water riser: hot water leaves the water heater on the cold line, 15.75 WFU, to every hot fixture (shared fixtures drawn once with CW solid + HW dashed)", () => {
     const b = sampleMarketModel();
-    const ev = evaluateDiagram(b.head.elements, view(b, "v-dhw"));
+    const ev = evaluateDiagram(b.head.elements, view(b, "v-dhw"), "imperial");
     const words = texts(ev);
     expect(words.join(" ")).toContain("37 WFU");
     expect(words.join(" ")).toContain("15.75 WFU");
@@ -103,7 +103,7 @@ describe("Sample Market (7492) risers from the model", () => {
 
   it("GR gas riser: the main from the entry with each appliance's drop and shut-off, size and length on every piece", () => {
     const b = sampleMarketModel();
-    const ev = evaluateDiagram(b.head.elements, view(b, "v-gas"));
+    const ev = evaluateDiagram(b.head.elements, view(b, "v-gas"), "imperial");
     const words = texts(ev);
     expect(words).toEqual(expect.arrayContaining(["GAS ENTRY", "K07", "K08", "K09-1", "K09-2", "GWH", "DOAS-1", "90 MBH", "220 MBH", "120 MBH", '1"', '¾"', '½"', "CAP"]));
     expect(count(words, "SOV")).toBe(6);
@@ -121,7 +121,7 @@ describe("Sample Market (7492) risers from the model", () => {
 describe("two-way selection between the riser and the model", () => {
   it("every drawn piece of pipe is a target that stands for the model pipe, and a model selection lights the pieces it is part of", () => {
     const b = sampleMarketModel();
-    const ev = evaluateDiagram(b.head.elements, view(b, "v-san"));
+    const ev = evaluateDiagram(b.head.elements, view(b, "v-san"), "imperial");
     if (!ev) throw new Error("no riser");
     // Leg 3 of the main (san-s3) is drawn as several pieces between its branches; selecting it lights all of them.
     const lit = diagramBoxesFor(ev, ["san-s3"]);
@@ -136,7 +136,7 @@ describe("two-way selection between the riser and the model", () => {
     expect(diagramBoxesFor(ev, ["san-P01-1-s1"]).length).toBeGreaterThan(0);
     expect(ev.boxes.some((x) => x.elementId === "san-p01-1" && !x.pipe)).toBe(true);
     // Gas: the drop to K08 lights from its pipe and from its shut-off.
-    const gas = evaluateDiagram(b.head.elements, view(b, "v-gas"));
+    const gas = evaluateDiagram(b.head.elements, view(b, "v-gas"), "imperial");
     if (!gas) throw new Error("no gas riser");
     expect(diagramBoxesFor(gas, ["gas-k08-s1"]).length).toBeGreaterThan(0);
     expect(gas.boxes.some((x) => x.elementId === "gas-k08-cock")).toBe(true);
@@ -149,8 +149,8 @@ describe("live and deterministic", () => {
     const b = sampleMarketModel();
     const reversed = Object.fromEntries(Object.entries(b.head.elements).reverse());
     for (const id of ["v-san", "v-dcw", "v-dhw", "v-gas"]) {
-      const one = evaluateDiagram(a.head.elements, view(a, id));
-      const two = evaluateDiagram(reversed, view(b, id));
+      const one = evaluateDiagram(a.head.elements, view(a, id), "imperial");
+      const two = evaluateDiagram(reversed, view(b, id), "imperial");
       expect(JSON.stringify(two?.items)).toBe(JSON.stringify(one?.items));
       expect(JSON.stringify(two?.boxes)).toBe(JSON.stringify(one?.boxes));
     }
@@ -160,7 +160,7 @@ describe("live and deterministic", () => {
     const b = sampleMarketModel();
     b.ok({ type: "route_run", idPrefix: "san-FD5", levelId: "lvl-1", domain: "pipe", size: { shape: "pipe", nominalMm: 2 * IN, material: "pvc" }, system: SAN, points: [{ x: 26 * FT, y: -9 * FT }, { x: 20 * FT, y: -9 * FT }], to: { kind: "run_branch", segmentId: "san-s2" } });
     attach(b, "san-FD5-s1", "start", "san-fd5-1", "t-fd5", partType("Floor drain", "plumbing_fixture", [{ id: "c", kind: "sanitary", flow: 5 }]), "FD5-1");
-    const words = texts(evaluateDiagram(b.head.elements, view(b, "v-san")));
+    const words = texts(evaluateDiagram(b.head.elements, view(b, "v-san"), "imperial"));
     expect(words).toEqual(expect.arrayContaining(["FD5-1", "20 DFU", "31 DFU", "64 DFU", "93 DFU"]));
     expect(words).not.toContain("88 DFU");
   });
@@ -168,7 +168,7 @@ describe("live and deterministic", () => {
   it("hidden fixtures and systems drop out; the drawing is never stored on the view", () => {
     const b = sampleMarketModel();
     b.ok({ type: "set_view_properties", viewId: "v-san", props: { diagram: { kind: "plumbing_riser", hints: { systemKinds: ["sanitary", "vent"], hidden: ["san-fd2-1", "sys-vent"] } } } });
-    const words = texts(evaluateDiagram(b.head.elements, view(b, "v-san")));
+    const words = texts(evaluateDiagram(b.head.elements, view(b, "v-san"), "imperial"));
     expect(words).not.toContain("FD2-1");
     expect(words).not.toContain("THRU ROOF");
     expect(Object.values(b.head.elements).filter((el) => el.kind === "drawing_item" && el.ownerId === "v-san")).toEqual([]);
@@ -200,7 +200,7 @@ describe("three-storey stack: floors, the stack and the isometric", () => {
 
   it("each floor's fixtures on its own band, each floor branch 10 DFU into the stack, 30 at the base", () => {
     const s = stack();
-    const ev = evaluateDiagram(s.head.elements, view(s, "v-stack-san"));
+    const ev = evaluateDiagram(s.head.elements, view(s, "v-stack-san"), "imperial");
     const words = texts(ev);
     // Three floor branches, and the stack piece below Level 3 (the stack is split at each floor and labelled where its load changes: 10, 20, 30).
     expect(count(words, `${STACK_RISER_TOTALS.dfuPerFloor} DFU`)).toBe(4);
@@ -210,14 +210,14 @@ describe("three-storey stack: floors, the stack and the isometric", () => {
     expect(y("san-wc-3-1")).toBeGreaterThan(y("san-wc-2-1"));
     expect(y("san-wc-2-1")).toBeGreaterThan(y("san-wc-1-1"));
     golden("riser-stack-sanitary.svg", svgOf(s, "v-stack-san"));
-    const water = texts(evaluateDiagram(s.head.elements, view(s, "v-stack-water"))).join(" ");
+    const water = texts(evaluateDiagram(s.head.elements, view(s, "v-stack-water"), "imperial")).join(" ");
     expect(water).toContain(`${STACK_RISER_TOTALS.cwService} WFU`);
     expect(water).toContain("13 WFU");
   });
 
   it("the isometric projects every pipe from the model: risers stand vertical, each fixture named where it is", () => {
     const s = stack();
-    const ev = evaluateDiagram(s.head.elements, view(s, "v-iso"));
+    const ev = evaluateDiagram(s.head.elements, view(s, "v-iso"), "imperial");
     if (!ev) throw new Error("no isometric");
     const words = texts(ev);
     for (const f of [1, 2, 3]) for (const m of ["WC", "LAV"]) expect(words).toContain(`${m}-${f}-1`);

@@ -54,6 +54,9 @@ export interface PipeProduct {
   readonly services: readonly string[];
   /** Sizes made, ascending. */
   readonly sizes: readonly PipeProductSize[];
+  /** Metric drawing designation for a listed size. Omit to keep the stored nominal.
+   * "label" uses the catalogue row's own designation, such as a metric outside diameter. */
+  readonly metricNominal?: "dn" | "label";
   /** Absolute roughness, mm (new pipe). */
   readonly roughnessMm: number;
   readonly hazenWilliamsC: number;
