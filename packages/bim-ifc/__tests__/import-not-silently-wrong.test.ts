@@ -277,10 +277,10 @@ describe("a building element proxy that isn't a box", () => {
     return importIfc(t.text(), opts);
   };
 
-  it("a round post stays linked", () => {
+  it("a round post comes in as an upright cylinder, not as the square around it", () => {
     const plan = proxy((t) => t.body([t.extrude(t.circle(150), 1000)]));
-    expect(ofKind(plan.records, "part")).toHaveLength(0);
-    expect(Object.keys(linked(plan)).join()).toMatch(/isn't a rectangular solid/);
+    expect(ofKind(plan.records, "part").map((p) => [p.position.x, p.position.y, p.offsetMm])).toEqual([[1000, 1000, 0]]);
+    expect(ofKind(plan.records, "part_type")[0]?.definition.geometry).toEqual([{ kind: "cylinder", center: [0, 0, 500], radius: 150, height: 1000, axis: "z" }]);
   });
 
   it("a thin bar drawn on the diagonal of its placement comes in as itself, turned, not as the box around it", () => {
@@ -295,9 +295,11 @@ describe("a building element proxy that isn't a box", () => {
     expect(box).toEqual({ kind: "box", center: [0, 0, 50], size: [4000, 50, 100] });
   });
 
-  it("an L-shaped piece stays linked", () => {
+  it("an L-shaped piece comes in as its own outline, not as the square around it", () => {
     const plan = proxy((t) => t.body([t.extrude(t.polygon([[0, 0], [1000, 0], [1000, 200], [200, 200], [200, 1000], [0, 1000]]), 500)]));
-    expect(ofKind(plan.records, "part")).toHaveLength(0);
+    // Its point the middle of its plan box: the L from there.
+    expect(ofKind(plan.records, "part").map((p) => [p.position.x, p.position.y])).toEqual([[1500, 1500]]);
+    expect(ofKind(plan.records, "part_type")[0]?.definition.geometry).toEqual([{ kind: "extrusion", z: 0, height: 500, profile: [[-500, -500], [500, -500], [500, -300], [-300, -300], [-300, 500], [-500, 500]] }]);
   });
 
   /** A 600 x 400 x 900 mm box as a face set whose bottom is split into four triangles. */
@@ -321,11 +323,10 @@ describe("a building element proxy that isn't a box", () => {
     expect(ofKind(proxy(meshBox(".T.", change)).records, "part")).toHaveLength(0);
   });
 
-  it("does not fill a 500 mm deep notch even when the solid fills 99% of its box", () => {
-    const plan = proxy((t) => t.body([t.extrude(t.polygon([
-      [0, 0], [1000, 0], [1000, 1000], [510, 1000], [510, 500], [490, 500], [490, 1000], [0, 1000],
-    ]), 1000)]));
-    expect(ofKind(plan.records, "part")).toHaveLength(0);
+  it("keeps a 500 mm deep notch even when the solid fills 99% of its box: it comes in as the notched outline", () => {
+    const notched: [number, number][] = [[0, 0], [1000, 0], [1000, 1000], [510, 1000], [510, 500], [490, 500], [490, 1000], [0, 1000]];
+    const plan = proxy((t) => t.body([t.extrude(t.polygon(notched), 1000)]));
+    expect(ofKind(plan.records, "part_type")[0]?.definition.geometry).toEqual([{ kind: "extrusion", z: 0, height: 1000, profile: notched.map(([x, y]) => [x - 500, y - 500]) }]);
   });
 
   it("does not prove a proxy by its extrusion before a separate through cut", () => {
@@ -345,7 +346,7 @@ describe("a building element proxy that isn't a box", () => {
   it("the same mesh the file doesn't say is closed stays linked", () => {
     const plan = proxy(meshBox(".F."));
     expect(ofKind(plan.records, "part")).toHaveLength(0);
-    expect(Object.keys(linked(plan))).toEqual(["its shape is a mesh, and a generic model here is the box around it"]);
+    expect(Object.keys(linked(plan))).toEqual(["its shape is a mesh, and a generic model here can only be a box, upright prism or cylinder"]);
   });
 
   it("keeps all three scales on a mapped box, but refuses an invalid axis", () => {

@@ -710,7 +710,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const boxCount = [...boxes.values()].reduce((sum, n) => sum + n, 0);
   const boxKindsShown = boxKinds.length > GROUP_NAMES_SHOWN ? [...boxKinds.slice(0, GROUP_NAMES_SHOWN), `${boxKinds.length - GROUP_NAMES_SHOWN} more kinds`] : boxKinds;
   const boxNotes = boxCount === 0 ? [] : [
-    `${boxCount} ${boxCount === 1 ? "rectangular solid came in as a generic model" : "rectangular solids came in as generic models"}. IFC export keeps the original classes (${list(boxKindsShown)})`,
+    `${boxCount} ${boxCount === 1 ? "solid came in as a generic model" : "solids came in as generic models"}. IFC export keeps the original classes (${list(boxKindsShown)})`,
   ];
 
   const classes: ImportClassLine[] = [...lines.values()]

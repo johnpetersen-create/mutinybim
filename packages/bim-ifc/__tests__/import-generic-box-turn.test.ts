@@ -15,8 +15,10 @@ const project = { id: "p", name: "Turned boxes" };
 const timeStamp = "2026-12-16T00:00:00";
 
 const ofKind = <K extends BimElement["kind"]>(els: readonly BimElement[], kind: K) => els.filter((e): e is Extract<BimElement, { kind: K }> => e.kind === kind);
-const UNSURE = "the importer could not verify a matching rectangular solid";
+const UNSURE = "the importer could not verify a matching box, upright prism or cylinder";
 const TILTED = "it is a box tilted out of level, and a generic model here only turns about the vertical";
+const LYING = "it is a prism or cylinder lying on its side, and a generic model here only stands upright";
+const LEANING = "it is a prism or cylinder tilted out of plumb, and a generic model here only stands upright";
 
 type V = readonly [number, number, number];
 
@@ -203,24 +205,26 @@ describe("importIfc: what isn't exactly a level box still stays linked", () => {
     placed(t, "IFCMEMBER", [9000, 1000, 2000], [1, 0, 1], [0, 1, 0], body, ".MULLION.");
     const plan = importIfc(t.text(), opts);
     expect(ofKind(plan.records, "part")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual([{ reason: UNSURE, count: 1 }]);
+    // A prism leaning out of plumb, which is what it is.
+    expect(linkedReasons(plan)).toEqual([{ reason: LEANING, count: 1 }]);
   });
 
-  it.each<[string, (t: IfcText) => number]>([
-    ["a notched outline", (t) => t.extrude(t.polygon([[0, 0], [200, 0], [200, 90], [190, 90], [190, 100], [0, 100]]), 3000)],
-    ["a hollow section", (t) => t.extrude(t.add("IFCRECTANGLEHOLLOWPROFILEDEF", ".AREA.,$,$,100.,100.,5.,$,$"), 3000)],
+  it.each<[string, (t: IfcText) => number, string]>([
+    // Exact prisms, but lying down: a part's extrusion only stands upright.
+    ["a notched outline", (t) => t.extrude(t.polygon([[0, 0], [200, 0], [200, 90], [190, 90], [190, 100], [0, 100]]), 3000), LYING],
+    ["a hollow section", (t) => t.extrude(t.add("IFCRECTANGLEHOLLOWPROFILEDEF", ".AREA.,$,$,100.,100.,5.,$,$"), 3000), UNSURE],
     ["an outline with a hole", (t) => {
       const loop = (d: number) => t.add("IFCPOLYLINE", `(#${t.pt(-d, -d)},#${t.pt(d, -d)},#${t.pt(d, d)},#${t.pt(-d, d)},#${t.pt(-d, -d)})`);
       return t.extrude(t.add("IFCARBITRARYPROFILEDEFWITHVOIDS", `.AREA.,$,#${loop(100)},(#${loop(10)})`), 3000);
-    }],
-    ["a skewed push", (t) => t.extrude(t.rect(100, 100), 3000, null, [0.01, 0, 1])],
-    ["a parallelogram outline", (t) => t.extrude(t.polygon([[0, 0], [200, 0], [210, 100], [10, 100]]), 3000)],
-  ])("%s on its side stays linked", (_what, make) => {
+    }, UNSURE],
+    ["a skewed push", (t) => t.extrude(t.rect(100, 100), 3000, null, [0.01, 0, 1]), LEANING],
+    ["a parallelogram outline", (t) => t.extrude(t.polygon([[0, 0], [200, 0], [210, 100], [10, 100]]), 3000), LYING],
+  ])("%s on its side stays linked", (_what, make, reason) => {
     const t = start();
     placed(t, "IFCMEMBER", [0, 0, 1000], [1, 0, 0], [0, 0, 1], t.body([make(t)]), ".MULLION.");
     const plan = importIfc(t.text(), opts);
     expect(ofKind(plan.records, "part")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual([{ reason: UNSURE, count: 1 }]);
+    expect(linkedReasons(plan)).toEqual([{ reason, count: 1 }]);
   });
 
   /** A brep block on its side; `fault` breaks it. */
