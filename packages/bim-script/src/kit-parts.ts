@@ -333,8 +333,14 @@ export interface ConnectorOnFace {
   readonly openAsDesigned?: boolean;
   /** How the opening joins the next piece: an end type an add-on declares (`<pack>.<name>`). */
   readonly endType?: string;
-  /** Electrical: voltage and poles of the supply or circuit. */
-  readonly voltage?: number;
+  /**
+   * Electrical: the nameplate voltage. A list (`[208, 230]`) rates the device
+   * at each: a 208/230 V unit is served by a 120/208 V or a 120/240 V source,
+   * and schedules print "208/230 V". Stored as the highest in `voltage` plus
+   * the list in the connector value `electrical.rated_voltages`.
+   */
+  readonly voltage?: number | readonly number[];
+  /** Electrical: poles of the supply or circuit. */
   readonly poles?: 1 | 2 | 3;
 }
 
@@ -659,6 +665,22 @@ const PART_CONNECTOR_AT_OPTIONS = knownOptionKeys<ConnectorAtSpec>({
   voltage: true,
   poles: true,
 });
+
+/** Connector value listing every voltage a dual-rated electrical connector is rated at (read by the electrical add-on). */
+const RATED_VOLTAGES_KEY = "electrical.rated_voltages";
+
+/** A connector's `voltage`: one number as given; a list stores its highest as `voltage` and every rating as text ("208/230"). */
+function connectorVoltage(voltage: number | readonly number[] | undefined, label: string): Pick<PartConnector, "voltage" | "values"> {
+  if (voltage === undefined) return {};
+  if (typeof voltage === "number") return { voltage };
+  if (!Array.isArray(voltage) || voltage.length === 0) throw new Error(`${label}: voltage is a number of volts, or a list of them for a dual-rated device ([208, 230])`);
+  const badIndex = voltage.findIndex((v) => typeof v !== "number" || !Number.isFinite(v) || v <= 0);
+  if (badIndex >= 0) throw new Error(`${label}: voltage ${String(voltage[badIndex])} isn't a number of volts above 0`);
+  const ratings = [...new Set(voltage)].sort((a, b) => a - b);
+  const highest = ratings[ratings.length - 1] as number;
+  if (ratings.length === 1) return { voltage: highest };
+  return { voltage: highest, values: { [RATED_VOLTAGES_KEY]: ratings.join("/") } };
+}
 
 export class PartBuilder {
   private readonly typeParams: ParamDef[] = [];
@@ -1341,7 +1363,7 @@ export class PartBuilder {
       ...(height !== undefined ? { height } : {}),
       ...(diameter !== undefined ? { diameter } : {}),
       ...(c.flow !== undefined ? { flow: c.flow } : {}),
-      ...(c.voltage !== undefined ? { voltage: c.voltage } : {}),
+      ...connectorVoltage(c.voltage, c.label),
       ...(c.poles !== undefined ? { poles: c.poles } : {}),
       ...(c.flowDirection ? { flowDirection: c.flowDirection } : {}),
       ...(c.role ? { role: c.role } : {}),

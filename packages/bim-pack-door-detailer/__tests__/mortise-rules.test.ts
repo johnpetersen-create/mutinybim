@@ -17,6 +17,7 @@ const OURS = new Set<string>(Object.values(RULE_IDS));
 const E = RULE_IDS.egressModel;
 const F = RULE_IDS.fireReentry;
 const N = RULE_IDS.modelNotChecked;
+const A = RULE_IDS.forcedDoorAlarm;
 
 type Fields = Record<string, unknown>;
 interface Build {
@@ -83,7 +84,7 @@ describe.each(Object.keys(DESIGN) as (keyof typeof DESIGN)[])("%s through the ru
 
 describe("each fault a field can reach is named by the rule that owns it, with its shortest steps", () => {
   it.each([
-    ["MOR-1", "wrong-rex-input", { detailing: { exitSwitchInput: "other_input" } }, [[E, "D-1: MOR-1 model fails NoFalseForcedDoorAlarm (forced-door alarm on a normal exit) in 1 step: inside exit; set HW-1."]]],
+    ["MOR-1", "wrong-rex-input", { detailing: { exitSwitchInput: "other_input" } }, [[A, "D-1: MOR-1 model fails NoFalseForcedDoorAlarm (forced-door alarm on a normal exit) in 1 step: inside exit; set HW-1."]]],
     ["MOR-1", "both-levers-controlled", { set: { egressSide: "held_when_locked" } }, [[E, "D-1: MOR-1 model fails FreeEgress (no free exit from inside) in its starting state; set HW-1 (+1 more)."]]],
     ["STA-1", "fire-wrong-side", { detailing: { fireRelayCuts: "controller_input" } }, [[F, "D-1: STA-1 model fails FireReentry (stair side stays locked in a fire alarm) in 1 step: fire alarm; set HW-1."]]],
     [
@@ -108,7 +109,8 @@ describe("each fault a field can reach is named by the rule that owns it, with i
   ] as const)("%s %s", (id, _, build, expected) => {
     const out = ours(model(id, build as Build));
     expect(out.map((f) => [f.rule, f.message])).toEqual(expected);
-    expect(out.every((f) => f.severity === "error" && f.elementIds.join() === "D-1")).toBe(true);
+    // The forced-door alarm is a nuisance alarm: a warning (#338). Every other model finding is an error.
+    expect(out.every((f) => f.severity === (f.rule === A ? "warning" : "error") && f.elementIds.join() === "D-1")).toBe(true);
   });
 
   it("flipping one wiring field on the saved detailing turns the door red, and flipping it back clears it", () => {

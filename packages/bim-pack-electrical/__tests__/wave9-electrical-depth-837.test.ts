@@ -246,7 +246,7 @@ describe("Wave 9 #837 — compact & multi-sheet SLD for 55-node multifamily serv
         },
       },
     };
-    const evaluated = withPackSet(ALL, () => evaluateDiagram(model.elements, view));
+    const evaluated = withPackSet(ALL, () => evaluateDiagram(model.elements, view, "imperial"));
     expect(evaluated).not.toBeNull();
     const hasHeavyHorizontalBus = evaluated!.items.some(
       (it) => it.shape === "line" && it.lineStyle?.weight === "heavy" && it.points.length === 2 && Math.abs(it.points[0]!.y - it.points[1]!.y) < 0.2,

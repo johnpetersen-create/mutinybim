@@ -83,7 +83,7 @@ describe("Hydraulic charts & Hunter curve unification (kernel, plumbing pack, bi
         },
       },
     };
-    const evaluated = evaluateDiagram(model.elements, withCapacity);
+    const evaluated = evaluateDiagram(model.elements, withCapacity, "imperial");
     expect(evaluated).not.toBeNull();
     const texts = evaluated!.items
       .filter((i) => i.shape === "text")

@@ -139,12 +139,27 @@ export interface ScriptBranchRebaseResolution {
 
 /** A hosted branch lifecycle action requested by a script (`branches.create`, `branches.checkout`, `branches.proposeMerge`, `branches.rebaseFromMain`, `branches.close`). */
 export type ScriptBranchAction =
-  | { readonly action: "create"; readonly name: string; readonly fromRevision?: number }
+  /** `from` (#1339): the branch to start from (id or exact name), or "main"; absent: the thread's current branch (Main when on Main). */
+  | { readonly action: "create"; readonly name: string; readonly fromRevision?: number; readonly from?: string }
   | { readonly action: "checkout"; readonly target: string }
   | { readonly action: "propose_merge"; readonly summary?: string }
   | { readonly action: "rebase_from_main"; readonly summary?: string; readonly resolutions?: readonly ScriptBranchRebaseResolution[] }
   /** Close a branch (by id, composite `<model>~<id>` or exact name): it keeps its history and becomes read-only. Never a delete. */
-  | { readonly action: "close"; readonly target: string; readonly reason?: string };
+  | { readonly action: "close"; readonly target: string; readonly reason?: string }
+  /** #1339: pull the parent's (or Main's) latest changes into the current branch. `onto` absent: the parent. */
+  | { readonly action: "rebase"; readonly onto?: "parent" | "main"; readonly summary?: string; readonly resolutions?: readonly ScriptBranchRebaseResolution[] }
+  /**
+   * #1339: merge branch `source` (absent: the current branch) into branch `target` (ids or exact names). Never Main:
+   * Main only changes through `branches.proposeMerge`. `ours` = target, `theirs` = source. A person approves every merge.
+   */
+  | {
+      readonly action: "merge_into";
+      readonly source?: string;
+      readonly target: string;
+      readonly summary?: string;
+      readonly resolutions?: readonly ScriptBranchRebaseResolution[];
+      readonly closeSource?: boolean;
+    };
 
 export type ScriptOutput =
   | {
@@ -298,7 +313,7 @@ export const scriptBranchRebaseResolutionSchema = z
   .strict();
 
 export const scriptBranchActionSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("create"), name: branchLabelText, fromRevision: z.number().int().min(0).optional() }).strict(),
+  z.object({ action: z.literal("create"), name: branchLabelText, fromRevision: z.number().int().min(0).optional(), from: branchLabelText.optional() }).strict(),
   z.object({ action: z.literal("checkout"), target: branchLabelText }).strict(),
   z.object({ action: z.literal("propose_merge"), summary: branchSummaryText }).strict(),
   z
@@ -306,6 +321,24 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
       action: z.literal("rebase_from_main"),
       summary: branchSummaryText,
       resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("rebase"),
+      onto: z.enum(["parent", "main"]).optional(),
+      summary: branchSummaryText,
+      resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("merge_into"),
+      source: branchLabelText.optional(),
+      target: branchLabelText.refine((v) => v.toLowerCase() !== "main", "Main only changes through branches.proposeMerge; name a branch"),
+      summary: branchSummaryText,
+      resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+      closeSource: z.boolean().optional(),
     })
     .strict(),
   z

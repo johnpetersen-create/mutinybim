@@ -670,7 +670,7 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
       const evalFull = evaluateDiagram(elements, {
         id: asElementId("view-hydro"),
         props: { diagram: { kind: HYDRONIC_SCHEMATIC_KIND, hints: { showInternalSections: true, showControls: true } } },
-      });
+      }, "imperial");
       expect(evalFull).not.toBeNull();
       expect(evalFull!.items.length).toBeGreaterThan(20);
       expect(evalFull!.boxes.some((b) => b.elementId === ch.id)).toBe(true);
@@ -682,7 +682,7 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
       const evalCompact = evaluateDiagram(elements, {
         id: asElementId("view-hydro-compact"),
         props: { diagram: { kind: HYDRONIC_SCHEMATIC_KIND, hints: { showInternalSections: false, showControls: false } } },
-      });
+      }, "imperial");
       expect(evalCompact).not.toBeNull();
       expect(evalCompact!.items.length).toBeLessThan(evalFull!.items.length);
       expect(evalCompact!.equipment).not.toContain(ddc.id);
@@ -698,7 +698,7 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
         {
           id: asElementId("view-hydro"),
           props: { diagram: { kind: HYDRONIC_SCHEMATIC_KIND, hints: { showInternalSections: true, showControls: true } } },
-        },
+        }, "imperial"
       );
       expect(evalAgain!.items).toEqual(evalFull!.items);
     });
@@ -765,7 +765,7 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
       const evaluated = evaluateDiagram(elements, {
         id: asElementId("view-hvac"),
         props: { diagram: { kind: HVAC_SYSTEM_SCHEMATIC_KIND, hints: { title: "HVAC System Schematic" } } },
-      });
+      }, "imperial");
       expect(evaluated).not.toBeNull();
       expect(evaluated!.boxes.some((b) => b.elementId === ahu.id)).toBe(true);
       expect(evaluated!.boxes.some((b) => b.pipe?.elementIds.includes(ductMain.id))).toBe(true);

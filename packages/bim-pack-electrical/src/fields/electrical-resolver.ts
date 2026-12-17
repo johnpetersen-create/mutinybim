@@ -12,6 +12,7 @@ import {
   hotConductors,
   phaseOfSlot,
   PHASE_NAMES,
+  ratedVoltageText,
   ratingKva,
   voltageSystemLabel,
   type DistributionInfo,
@@ -643,7 +644,7 @@ function loadField(elements: Elements, part: PartInstance, field: string): Field
       return demand ? numbered(String(demand.poles), demand.poles) : null;
     case "voltage_phase": {
       if (!demand) return null;
-      return { text: `${n0(demand.voltage)} V ${demand.poles >= 3 ? "3PH" : "1PH"}` };
+      return { text: `${demand.ratings ? ratedVoltageText(demand) : n0(demand.voltage)} V ${demand.poles >= 3 ? "3PH" : "1PH"}` };
     }
     default:
       return null;

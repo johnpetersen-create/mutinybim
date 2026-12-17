@@ -1,4 +1,4 @@
-import { DEFAULT_UNIT_SYSTEM, type UnitSystem } from "../display-units";
+import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
 import { inPerFtLabel } from "../routing/pipe/design";
 import { segmentLength3 } from "../routing/geometry";
 import { slopeInPerFt } from "../routing/pipe/gravity";
@@ -50,6 +50,20 @@ export function slopeText(inPerFt: number, units: UnitSystem = DEFAULT_UNIT_SYST
   if (units === "metric") return inPerFtLabel(inPerFt, units);
   for (const [v, t] of SLOPE_TEXT) if (Math.abs(inPerFt - v) < 0.004) return t;
   return `${Math.round(inPerFt * 1000) / 1000}"/FT`;
+}
+
+/**
+ * A piece of run's developed length as a diagram prints it beside the size: whole linear
+ * feet (`13 LF`, at least 1) or metres to one place (`4.1 m`, at least 0.1).
+ */
+export function runLengthText(lengthMm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  if (units === "metric") return `${Math.max(0.1, Math.round(lengthMm / 100) / 10)} m`;
+  return `${Math.max(1, Math.round(lengthMm / FT))} LF`;
+}
+
+/** An invert or other height above the project's zero, with its sign: `-2.17'` in feet, `-662 mm` in metric. */
+export function heightText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  return units === "metric" ? lengthText(mm, units) : feetText(mm / FT);
 }
 
 /** Feet to two places, with the sign: `-2.17'`. */

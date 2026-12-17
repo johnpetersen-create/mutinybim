@@ -13,6 +13,10 @@
  * - "MEP test branch (carried into unified set)" is a finished test branch
  *   whose change was carried into the unified set. Sheet G-707 closes it with
  *   `branches.close` (#1244): it keeps its history and becomes read-only.
+ * - "Unified construction set" is a branch of Main, and "Plumbing (condensate
+ *   interface)" a branch started from it (#1339). Sheet G-708 merges the
+ *   plumbing branch into the unified set with `branches.mergeInto`; Main only
+ *   changes through the reviewed merge.
  *
  * Every copy pins its parent's revision. Notes, privacy and access rules are
  * the same as on a hosted model: the copies carry the Campus's party-scoped
@@ -21,13 +25,15 @@
 import { forkLineage, lineageModelId, ROOT_LINEAGE_ID, type LineageRoleId } from "@permitzip/bim-kernel/lineages";
 import { asRevision, type Command } from "@permitzip/bim-kernel";
 import type { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { SHOWCASE_CLOSABLE_BRANCH } from "@permitzip/bim-first-party/seed";
+import { SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
 
 export interface ShowcaseCopy {
   readonly name: string;
   readonly role: LineageRoleId;
   readonly party: string;
   readonly edits: readonly Command[];
+  /** The copy it starts from, by name (absent: Main). Listed earlier in SHOWCASE_COPIES. */
+  readonly parent?: string;
 }
 
 export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
@@ -64,6 +70,19 @@ export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
     party: "firm:mep-eor",
     edits: [{ type: "set_parameters", id: "dc-crah-1", scope: "instance", values: { serves: "Data Hall 01 (test: carried into the unified set)" } } as Command],
   },
+  {
+    name: SHOWCASE_UNIFIED_BRANCH,
+    role: "proposal",
+    party: "firm:mep-eor",
+    edits: [{ type: "set_parameters", id: "dc-crah-1", scope: "instance", values: { serves: "Data Hall 01 (unified construction set)" } } as Command],
+  },
+  {
+    name: SHOWCASE_TRADE_BRANCH,
+    role: "proposal",
+    party: "firm:mep-eor",
+    parent: SHOWCASE_UNIFIED_BRANCH,
+    edits: [{ type: "set_parameters", id: "dc-crah-1", scope: "instance", values: { chw_loop: "Primary CHW (condensate to floor sink, plumbing)" } } as Command],
+  },
 ];
 
 /** Creates the Showcase copies once. Returns each copy's model id (for logs and tests). */
@@ -87,8 +106,12 @@ export async function seedShowcaseCopies(host: InMemoryBranchHost, now: () => st
   for (const spec of SHOWCASE_COPIES) {
     if (rows.some((r) => r.lineage.name === spec.name)) continue;
     const createdBy = { provider: "showcase", subject: spec.party, kind: "person" as const, displayName: spec.party };
+    const parentRow = spec.parent ? (await host.registry.rows(base)).find((r) => r.lineage.name === spec.parent) : undefined;
+    if (spec.parent && !parentRow) throw new Error(`showcase copies: ${spec.name}'s parent ${spec.parent} is missing`);
+    const parent = parentRow?.lineage ?? root;
+    const parentRevision = parentRow ? (await (await host.open(lineageModelId(base, parentRow.lineage)))!.sequencer.head()).revision : head.revision;
     const { id: _pending, ...lineage } = forkLineage({
-      id: "pending", parent: root, revision: head.revision, parentHead: head.revision,
+      id: "pending", parent, revision: parentRevision, parentHead: parentRevision,
       role: spec.role, name: spec.name, createdBy, createdAt: now(),
       owner: { party: spec.party },
     });

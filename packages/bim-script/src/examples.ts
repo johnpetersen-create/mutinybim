@@ -70,6 +70,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "move-stack-legs", title: "Move stack with a multi-leg lateral",
     builds: "Draws a four-storey 1 in. PVC condensate stack on a lateral that leaves a sloped drain on a combination wye, runs north, then east, then up into the stack, and moves the stack diagonally with plumbing.moveStack. Each leg that runs the way the stack moves stretches on its own slope, the wye stays, and the vertical piece at the foot takes up the height.",
     topics: ["plumbing", "condensate", "move stack", "stack", "riser", "lateral", "multi-leg lateral", "two legs", "stretch leg", "shrink leg", "change length", "combination wye", "sloped drain", "move_elements", "redline"] },
+  { name: "cap-open-duct-riser", title: "Cap an open duct riser end",
+    builds: "Draws three 8\"x8\" outside air risers, each with an 8\"x3\" tap 3 ft up and an open foot below it. Caps riser A's foot where it is with routes.capEnd; trims riser B's dead leg back to the tap's end clearance and caps it there (routes.trimExtend with toFitting and closeWith \"cap\"); trims riser C's leg to a chosen height and caps it in the same step (toHeight with cap: true). checks.openEnds then lists none of the three feet.",
+    topics: ["cap", "cap end", "capEnd", "cap in place", "open end", "open riser", "duct riser", "dead leg", "closeWith", "cap: true", "end clearance", "tapEndClearanceMm", "outside air", "routes.capEnd", "routes.trimExtend", "checks.openEnds"] },
   { name: "vent-dead-leg-trim", title: "Vent dead leg trim",
     builds: "Draws a 3 in. PVC vent-through-roof riser with a header tee and a capped dead leg below it, trims the leg back to the tee along the riser's own axis (the tee becomes a 90 degree elbow and the cap goes), then raises the terminal 12 in. above the roof.",
     topics: ["vent", "VTR", "vent through roof", "riser", "dead leg", "trim", "extend", "vertical run", "trim back to tee", "tee to elbow", "IPC 905.2", "axis", "routes.trimExtend"] },
@@ -329,6 +332,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["branch", "branches", "close branch", "finish branch", "abandon branch", "read-only branch", "hosted branch", "history"],
   },
   {
+    name: "branch-merge-into",
+    title: "Merge one branch into another",
+    builds: "Lists hosted branches with their parents, then starts a trade branch from a shared branch (step \"fork\"), merges a branch into another branch (step \"merge\", previewed with creates, edits, deletes and conflicts, then approved by a person and landed as one revision on the target), or pulls the parent's changes into a branch (step \"rebase\"). Main is never a target: it only changes through proposeMerge.",
+    topics: ["branch", "branches", "merge into", "branch to branch", "merge branch into branch", "branch from branch", "parent branch", "rebase", "integrate trades", "conflicts", "resolutions", "hosted branch"],
+  },
+  {
     name: "grouped-lengths",
     title: "Grouped lengths",
     builds: "Create a window using a metric width or read W101 on the metric Showcase Window Schedule. Check the grouped feet and inches from a site measurement too.",
@@ -394,6 +403,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Demand profile",
     builds: "One panel's load worked three ways: the code's standard method, a project profile derived from it with one line changed and the engineer's reason on that line, and a whole project profile whose formula rule reads the floor area as a fact. Then the derived profile is saved in the project as a demand_profile catalog record, read by name, and the panel schedule is printed under it. Last, the panel names the profile as its own with a reason, so its schedule and reads follow it.",
     topics: ["demand profile", "demand factors", "load calculation", "electrical.loads", "panel loads", "override", "formula", "facts", "diversity", "firm standard", "save demand profile", "demand_profile", "project profile"],
+  },
+  {
+    name: "dual-rated-voltage",
+    title: "Dual-rated (208/230 V) equipment",
+    builds: "A 208/230 V air handler whose power connector lists both ratings (`voltage: [208, 230]`), circuited with create_service_link from a 120/208 V single-phase unit panel that refuses 230 V-only equipment. electrical.loads reads its 20 A MCA at the 208 V the panel supplies: 4,160 VA, 20 A on the circuit.",
+    topics: ["dual-rated", "dual rated", "208/230", "208-230", "rated voltages", "voltage", "air handler", "heat pump", "split system", "create_service_link", "electrical.loads", "profile_incompatible", "can't serve it", "120/208 V single-phase"],
   },
   {
     name: "change-equipment-type",

@@ -306,12 +306,24 @@ export interface TrimExtendRunsOptions {
   readonly toFitting?: string;
   /** `axis` with `toFitting`: `elbow` (the takeoff becomes an elbow, with a reducer on a smaller branch), `cap` (keep it, plug the run just past it), or `auto` (default: an elbow where one fits; for a smaller branch only on drainage and vent systems; else the cap). */
   readonly closeWith?: "auto" | "elbow" | "cap";
+  /** `axis` with `toHeight` or `by`: cap the moved end when it is open (a cap already there moves with it). `by: 0` caps it where it is. */
+  readonly cap?: boolean;
   readonly id?: string;
 }
 
 const TRIM_EXTEND_OPTIONS = knownOptionKeys<TrimExtendRunsOptions>({
-  mode: true, primaryId: true, targetIds: true, keepSide: true, end: true, toHeight: true, by: true, toFitting: true, closeWith: true, id: true,
+  mode: true, primaryId: true, targetIds: true, keepSide: true, end: true, toHeight: true, by: true, toFitting: true, closeWith: true, cap: true, id: true,
 });
+
+export interface CapEndOptions {
+  /** The open end to cap: `routes.atRunEnd(pieceId, "start" | "end" | "top" | "bottom")`. */
+  readonly at: Endpoint;
+  /** Id prefix for the new cap. */
+  readonly id?: string;
+}
+
+const CAP_END_OPTIONS = knownOptionKeys<CapEndOptions>({ at: true, id: true });
+const CAP_END_PORTS: ReadonlySet<string> = new Set(["start", "end", "top", "bottom"]);
 
 export interface ResizeRunsOptions {
   /** The straight pieces that take the new size (a run's `segment(n)` ids). */
@@ -615,7 +627,9 @@ export const routes = {
    *   the leg and its cap go and the tee becomes an elbow. A smaller branch gets an elbow at the run's size
    *   and a reducer on the branch just past it (or one reducing elbow from the library), in the same undo step:
    *   always with `closeWith: "elbow"`, and with `auto` on drainage and vent systems. With `closeWith: "cap"`
-   *   (or `auto` elsewhere, or when no elbow fits) the tee stays and the run is capped just past it.
+   *   (or `auto` elsewhere, or when no elbow fits) the tee stays and the run is capped just past it: past the
+   *   takeoff's body and, on duct and conduit, at the takeoff's end clearance.
+   *   `cap: true` with `toHeight` or `by` caps the moved end when it is open (shorten a dead leg and close it).
    */
   trimExtend(ctx: ScriptContext, opts: TrimExtendRunsOptions): void {
     assertKnownOptions(opts, TRIM_EXTEND_OPTIONS, "routes.trimExtend");
@@ -631,11 +645,12 @@ export const routes = {
         ...(opts.by !== undefined ? { byMm: mm(opts.by, "by") } : {}),
         ...(opts.toFitting !== undefined ? { toFittingId: opts.toFitting } : {}),
         ...(opts.closeWith !== undefined ? { closeWith: opts.closeWith } : {}),
+        ...(opts.cap !== undefined ? { cap: opts.cap } : {}),
         idPrefix: opts.id ?? ctx.id("trim"),
       });
       return;
     }
-    for (const key of ["end", "toHeight", "by", "toFitting", "closeWith"] as const) {
+    for (const key of ["end", "toHeight", "by", "toFitting", "closeWith", "cap"] as const) {
       if (opts[key] !== undefined) throw new ScriptRunError(`routes.trimExtend: \`${key}\` applies only to mode "axis".`);
     }
     if (!opts.targetIds || opts.targetIds.length === 0) throw new ScriptRunError(`routes.trimExtend mode "${opts.mode}" needs targetIds.`);
@@ -646,6 +661,30 @@ export const routes = {
       targetIds: [...opts.targetIds],
       ...(opts.keepSide !== undefined ? { keepSide: opts.keepSide } : {}),
       idPrefix: opts.id ?? ctx.id("trim"),
+    });
+  },
+
+  /**
+   * Cap an open end of a straight piece already in the model, where it is: a duct or pipe riser's foot
+   * left open after its branch was rerouted, say. The piece keeps its length and its takeoffs; the
+   * system's cap fitting closes the end, so `checks.openEnds` stops listing it. One undo step.
+   * `at` is `routes.atRunEnd(pieceId, "start" | "end" | "top" | "bottom")`. An end that is already
+   * capped is left as it is; an end joined to a fitting or a part refuses (that end isn't open).
+   * To shorten the dead leg as well, use `routes.trimExtend({ mode: "axis", …, toHeight, cap: true })`.
+   */
+  capEnd(ctx: ScriptContext, opts: CapEndOptions): void {
+    assertKnownOptions(opts, CAP_END_OPTIONS, "routes.capEnd");
+    const at = opts.at;
+    if (at?.kind !== "run_end") throw new ScriptRunError('routes.capEnd caps the end of a straight piece: pass at: routes.atRunEnd(pieceId, "end").');
+    if (!CAP_END_PORTS.has(at.port)) throw new ScriptRunError(`routes.capEnd: "${at.port}" isn't an end of a straight piece; say "start", "end", "top" or "bottom".`);
+    ctx.edit({
+      type: "trim_extend_runs",
+      mode: "axis",
+      primaryId: at.elementId,
+      end: at.port as "start" | "end" | "top" | "bottom",
+      byMm: 0,
+      cap: true,
+      idPrefix: opts.id ?? ctx.id("cap"),
     });
   },
 

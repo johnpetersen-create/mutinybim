@@ -35,6 +35,13 @@ export function nominalDn(nominalMm: number): number {
   return Math.round(nominalMm);
 }
 
+/** The inch nominal a DN names (DN80 is 3"), from the same table; null when DN is no inch size's. */
+export function inchesOfDn(dn: number): number | null {
+  const listed = DN_BELOW_4_IN.find(([, d]) => d === dn);
+  if (listed) return listed[0];
+  return dn >= 100 && dn % 25 === 0 ? dn / 25 : null;
+}
+
 /** A nominal size as a metric drawing prints it (`DN80`). */
 export function nominalDnText(nominalMm: number): string {
   return `DN${nominalDn(nominalMm)}`;

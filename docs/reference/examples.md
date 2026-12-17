@@ -1372,6 +1372,99 @@ export default defineScript({
 });
 ```
 
+## Cap an open duct riser end
+
+Draws three 8"x8" outside air risers, each with an 8"x3" tap 3 ft up and an open foot below it. Caps riser A's foot where it is with routes.capEnd; trims riser B's dead leg back to the tap's end clearance and caps it there (routes.trimExtend with toFitting and closeWith "cap"); trims riser C's leg to a chosen height and caps it in the same step (toHeight with cap: true). checks.openEnds then lists none of the three feet.
+
+Run it: `npm run example -- cap-open-duct-riser`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cap-open-duct-riser.ts`](../../packages/bim-script/examples/cap-open-duct-riser.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Cap a duct riser's open end in place, and cap a dead leg at its tap's
+ * end clearance (#1345).
+ *
+ * Three 8"x8" outside air risers each feed a side branch through a straight
+ * 8"x3" tap 3 ft up. Each riser's foot was left open below the tap when its
+ * branches were rerouted, so `checks.openEnds` lists it.
+ *
+ * - Riser A: `routes.capEnd` caps the open foot where it is. Nothing moves:
+ *   the riser keeps its length and its tap. The system's cap fitting
+ *   (duct.cap.flat) closes the end.
+ * - Riser B: `routes.trimExtend` with `mode: "axis"`, `toFitting` (the tap)
+ *   and `closeWith: "cap"` shortens the dead leg as far as the tap allows.
+ *   That is the tap's end clearance (Model settings › tap end clearance,
+ *   0'-11 13/16" by default) or just past the tap's body, whichever is
+ *   further. The cap goes there.
+ * - Riser C: `routes.trimExtend` with `toHeight` and `cap: true` shortens the
+ *   leg to a height you choose and caps it in the same step. A height inside
+ *   the tap's clearance is refused, and the refusal says how far to stop.
+ *
+ * After the edits `checks.openEnds` lists none of the three feet. Each edit
+ * is one undo step.
+ *
+ * The script draws its own synthetic risers first, outside the building in
+ * the Showcase demo, so it runs on any model. To cap a riser already in
+ * your model, keep only the `routes.capEnd` / `routes.trimExtend` calls. Give
+ * them the riser piece's id, and the tap's id for `toFitting`.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- cap-open-duct-riser`.
+ */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    footC: { type: "quantity", kind: "length", unit: "ft", label: "Riser C: height to trim its foot to (at least 0'-11 13/16\" below the 3 ft tap)", default: ft(2) },
+  },
+  run(ctx, v) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    // Outside the building in the Showcase demo, on its own synthetic system.
+    const at = (x: number, y: number) => ({ x: units.mm(400000 + x * 304.8), y: units.mm(250000 + y * 304.8) });
+    const oa = { id: ctx.id("oa-riser-demo"), kind: "outside_air" as const, name: "Outside air (riser cap demo)" };
+    const base = { level, domain: "duct" as const, system: oa };
+
+    /** An 8"x8" riser drawn top-down from 11 ft to an open foot at 1 ft, with an 8"x3" tap 3 ft up feeding a branch east. */
+    const riser = (name: string, x: number) => {
+      const r = routes.along(ctx, { ...base, id: `demo-oa-${name}`, size: routes.rect(inch(8), inch(8)), height: ft(11), points: [{ ...at(x, 0), height: ft(11) }, { ...at(x, 0), height: ft(1) }] });
+      routes.branch(ctx, { ...base, id: `demo-oa-${name}-tap`, trunk: r.segment(1), size: routes.rect(inch(8), inch(3)), height: ft(3), points: [at(x, 0), at(x + 6, 0)], capEnd: true });
+      const piece = r.segment(1);
+      const tap = (Reflect.get(ctx.model.get(piece), "branches") as readonly string[])[0];
+      if (!tap) throw new Error(`Riser ${name} has no tap.`);
+      return { piece, tap };
+    };
+    const a = riser("a", 0);
+    const b = riser("b", 10);
+    const c = riser("c", 20);
+    const pieces = [a.piece, b.piece, c.piece];
+    const openFeet = () => checks.openEnds(ctx, { ids: pieces }).runEnds.filter((e) => Reflect.get(ctx.model.get(e.elementId), "kind") === "run_segment" && footPort(e.elementId) === e.port).length;
+    const footPort = (id: string) => {
+      const seg = ctx.model.get(id) as unknown as { start: { z: number }; end: { z: number } };
+      return seg.start.z < seg.end.z ? "start" : "end";
+    };
+    const before = openFeet();
+
+    // A: cap the open foot where it is.
+    routes.capEnd(ctx, { at: routes.atRunEnd(a.piece, "bottom"), id: "demo-oa-a-cap" });
+    // B: trim the dead leg back to the tap's end clearance and cap it there.
+    routes.trimExtend(ctx, { mode: "axis", primaryId: b.piece, end: "bottom", toFitting: b.tap, closeWith: "cap", id: "demo-oa-b-trim" });
+    // C: trim the dead leg to a chosen height and cap it in the same step.
+    routes.trimExtend(ctx, { mode: "axis", primaryId: c.piece, end: "bottom", toHeight: v.footC, cap: true, id: "demo-oa-c-trim" });
+
+    const after = openFeet();
+    const footOf = (piece: string) => Math.round((Reflect.get(ctx.model.get(piece), footPort(piece)) as { z: number }).z);
+    ctx.report("capped", { openFeetBefore: before, openFeetAfter: after, footMm: { a: footOf(a.piece), b: footOf(b.piece), c: footOf(c.piece) } });
+    ctx.note({ publicNote: "Cap three open duct riser feet: one in place, one at its tap's end clearance, one at a chosen height." });
+    ctx.label(`Capped ${before - after} open riser feet: A in place, B at its tap's end clearance, C at the height given`);
+  },
+});
+```
+
 ## Vent dead leg trim
 
 Draws a 3 in. PVC vent-through-roof riser with a header tee and a capped dead leg below it, trims the leg back to the tee along the riser's own axis (the tee becomes a 90 degree elbow and the cap goes), then raises the terminal 12 in. above the roof.
@@ -3892,6 +3985,100 @@ export default defineScript({
 });
 ```
 
+## Merge one branch into another
+
+Lists hosted branches with their parents, then starts a trade branch from a shared branch (step "fork"), merges a branch into another branch (step "merge", previewed with creates, edits, deletes and conflicts, then approved by a person and landed as one revision on the target), or pulls the parent's changes into a branch (step "rebase"). Main is never a target: it only changes through proposeMerge.
+
+Run it: `npm run example -- branch-merge-into`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-merge-into.ts`](../../packages/bim-script/examples/branch-merge-into.ts).
+
+```ts
+/**
+ * Integrate trade branches on a shared branch before Main (#1339): start a
+ * branch from another branch, merge one branch into another, and pull the
+ * parent's changes into a branch.
+ *
+ * Step "inspect" (the default) reports the branches on this model with their
+ * parents. It changes nothing, so it also runs on a model server without
+ * branches.
+ *
+ * Step "fork" starts `name` from the `target` branch (`branches.create` with
+ * `from`). Step "merge" merges `source` into `target` (`branches.mergeInto`):
+ * the preview lists new, changed and removed records and any conflicts, a
+ * person approves it, and it lands as one revision on the target with the
+ * same element ids. Settle a conflict with `choose` (ours = target, theirs =
+ * source) on `conflictId`. Step "rebase" pulls the parent's latest changes
+ * into the current branch (`branches.rebase`).
+ *
+ * Main is never a target: it only changes through `branches.proposeMerge`,
+ * reviewed by the engineer of record.
+ *
+ * On Showcase (`npm run demo`), sheet G-708 walks through merging
+ * "Plumbing (condensate interface)" into "Unified construction set".
+ *
+ * Read-only start: npm run example -- branch-merge-into
+ */
+import { defineScript, branches } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  notes: { publicNote: "Merge one hosted branch into another; Main only changes through the reviewed merge." },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "List branches and their parents" },
+        { value: "fork", label: "Start a branch from the target branch" },
+        { value: "merge", label: "Merge the source branch into the target branch" },
+        { value: "rebase", label: "Pull the parent's changes into the current branch" },
+      ],
+    },
+    source: { type: "text", label: "Source branch (id or exact name; blank: current)", default: "Plumbing (condensate interface)", maxLength: 80 },
+    target: { type: "text", label: "Target branch (id or exact name)", default: "Unified construction set", maxLength: 80 },
+    name: { type: "text", label: "New branch name (fork)", default: "Mechanical (condensate interface)", maxLength: 80 },
+    conflictId: { type: "text", label: "Conflicting element id to settle (optional)", default: "", maxLength: 200 },
+    choose: {
+      type: "choice", label: "Settle it with", default: "theirs",
+      choices: [
+        { value: "theirs", label: "The source's value" },
+        { value: "ours", label: "The target's value" },
+      ],
+    },
+  },
+  run(ctx, { step, source, target, name, conflictId, choose }) {
+    const all = branches.list(ctx);
+    const nameOf = (id: string | null | undefined) => (id ? (all.find((b) => b.id === id)?.name ?? id) : "Main");
+    if (step === "fork") {
+      branches.create(ctx, { name, from: target });
+      ctx.label(`Start "${name.trim()}" from "${target.trim()}"`);
+      return;
+    }
+    if (step === "merge") {
+      if (target.trim().toLowerCase() === "main") throw new Error("Main only changes through branches.proposeMerge; pick a branch as the target.");
+      branches.mergeInto(ctx, {
+        target,
+        ...(source.trim() ? { source } : {}),
+        summary: "Integrate before Main",
+        ...(conflictId.trim() ? { resolutions: [{ elementId: conflictId.trim(), choose: choose === "ours" ? "ours" : "theirs" }] } : {}),
+      });
+      ctx.label(`Merge "${source.trim() || "current branch"}" into "${target.trim()}"`);
+      return;
+    }
+    if (step === "rebase") {
+      branches.rebase(ctx, { summary: "Pick up the parent's latest changes" });
+      ctx.label("Rebase this branch onto its parent");
+      return;
+    }
+    if (step !== "inspect") throw new Error("Choose inspect, fork, merge or rebase.");
+    ctx.report("Branches", {
+      current: branches.current(ctx),
+      branches: all.map((b) => ({ id: b.id, name: b.name, state: b.state, parent: nameOf(b.parentId), baseRevision: b.baseRevision })),
+      note: all.length === 0 ? "No hosted branches on this model (or this server edits Main only)." : 'Run again with step "merge" to merge source into target.',
+    });
+  },
+});
+```
+
 ## Grouped lengths
 
 Create a window using a metric width or read W101 on the metric Showcase Window Schedule. Check the grouped feet and inches from a site measurement too.
@@ -4669,6 +4856,72 @@ export default defineScript({
     const row = (r: Loads) => ({ rules: r.rules.label, connectedVa: Math.round(r.connectedVa), demandVa: Math.round(r.demand.demandVa), lines: r.demand.lines.map((l) => `${l.key}: ${Math.round(l.demandVa)} VA (${l.basis}) [${l.cite[0] ?? "no citation"}]`), notes: r.demand.notes });
     ctx.report("Panel LP-1 under three demand profiles", { standard: row(standard), derived: row(derived), byArea: row(byArea), savedByName: row(saved), setOnPanel: row(onPanel), loadClasses: classes.map((c) => `${c.id}: ${c.label}`) });
     ctx.label(`LP-1 ${Math.round(standard.connectedVa)} VA connected: ${Math.round(standard.demand.demandVa)} VA standard, ${Math.round(derived.demand.demandVa)} VA lab benches, ${Math.round(byArea.demand.demandVa)} VA by area`);
+  },
+});
+```
+
+## Dual-rated (208/230 V) equipment
+
+A 208/230 V air handler whose power connector lists both ratings (`voltage: [208, 230]`), circuited with create_service_link from a 120/208 V single-phase unit panel that refuses 230 V-only equipment. electrical.loads reads its 20 A MCA at the 208 V the panel supplies: 4,160 VA, 20 A on the circuit.
+
+Run it: `npm run example -- dual-rated-voltage`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/dual-rated-voltage.ts`](../../packages/bim-script/examples/dual-rated-voltage.ts).
+
+```ts
+/**
+ * Dual-rated voltage: a 208/230 V air handler on a 120/208 V unit panel.
+ *
+ * Most residential split systems, air handlers and heat pumps are rated
+ * 208/230 V: they run on a 208 V or a 240 V system. Their power connector
+ * lists both ratings, `voltage: [208, 230]`, so a 120/208 V single-phase
+ * panel can serve them (a 230 V-only unit is refused there). The load is
+ * read at the voltage the panel supplies: the nameplate MCA of 20 A is
+ * 20 A x 208 V = 4,160 VA on this panel, so the circuit carries 20 A, not
+ * 20 x 230 / 208. Tags and schedules print "208/230 V 1PH".
+ *
+ * The MCA and MOCP are made up for the example, not taken from a catalog.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- dual-rated-voltage`.
+ */
+import { defineScript, units, building, equipment, parts } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+const NEC = "2023";
+
+interface Loads {
+  readonly connectedVa: number;
+  readonly links: readonly { readonly linkId: string; readonly members: readonly { readonly name: string; readonly va: number; readonly from: string }[] }[];
+}
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // A dwelling unit's 120/208 V single-phase, 3-wire panel (fed from a 208Y/120 V building service).
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(2, 0), mark: "LP-1A" });
+
+    // The air handler's part type: one 2-pole power connector rated at both voltages.
+    const ah = parts.part("Air handler", { type: "2 ton, 208/230 V", category: "mechanical_equipment" });
+    ah.box({ length: units.in(21), width: units.in(21), height: units.in(45) });
+    ah.param("mca", { label: "MCA", value: 20, unit: "a" });
+    ah.param("mocp", { label: "MOCP", value: 30, unit: "a" });
+    ah.connector("top", { id: "power", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage: [208, 230], poles: 2, role: "load" });
+    ctx.edit({ type: "save_part_types", label: "Air handler, 208/230 V", types: [{ typeId: "example.air-handler.208-230", definition: ah.build() }] });
+    const unit = equipment.place(ctx, { level, type: "example.air-handler.208-230", at: at(10, 4), mark: "1A-AH" });
+
+    // Circuit it from the 120/208 V panel: two poles, breaker at the nameplate MOCP.
+    ctx.edit({ type: "create_service_link", linkId: "ckt-1a-ah", sourceId: panel.id, members: [{ elementId: unit.id, connector: "power" }], electrical: { ratingA: 30 } });
+
+    // Its load on the panel: MCA x the 208 V the panel supplies.
+    const loads = ctx.read<Loads>("electrical.loads", { panel: "LP-1A", nec_edition: NEC });
+    const member = loads.links.find((l) => l.linkId === "ckt-1a-ah")?.members[0];
+    const va = member?.va ?? 0;
+    ctx.report("1A-AH on LP-1A", { va: Math.round(va), amps: Math.round((va / 208) * 10) / 10, from: member?.from ?? "none" });
+    ctx.label(`1A-AH (208/230 V) on LP-1A (120/208 V): ${Math.round(va)} VA, ${Math.round((va / 208) * 10) / 10} A`);
   },
 });
 ```

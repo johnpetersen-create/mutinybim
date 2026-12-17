@@ -93,7 +93,7 @@ import { derivedIfcGuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGui
 import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./mapping";
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
-import { ParameterHomes, PropertyBag, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
+import { CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
 import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
@@ -1825,6 +1825,22 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const nests = new Map<string, { readonly host: Product; readonly items: StepRef[] }>();
   // Size and flow go in the IFC 4.3 standard port sets, by the port's kind. Ports with the same values share one set.
   const portSets = new Map<string, { readonly ref: StepRef; readonly guid: string; readonly ports: StepRef[] }>();
+  const sharePortSet = (port: StepRef, setName: string, props: readonly PropertyInput[]) => {
+    if (props.length === 0) return;
+    // To a millionth, so 3 in computed two ways (76.2 and 76.19999999999999) is one size.
+    const key = `${setName}|${props.map((p) => `${p.name}=${p.kind === "number" ? Math.round(p.value * 1e6) / 1e6 : p.kind === "enum" ? p.values.join("+") : String(p.value)}`).join("|")}`;
+    let shared = portSets.get(key);
+    if (!shared) {
+      const bag = new PropertyBag();
+      for (const p of props) bag.set(setName, p);
+      const guid = guids.derived(`port-set:${key}`);
+      const written = writeSets(g, units, bag, () => guid)[0];
+      if (!written) return;
+      portSets.set(key, (shared = { ref: written.ref, guid, ports: [] }));
+      counts.propertySets++;
+    }
+    shared.ports.push(port);
+  };
   const describePort = (port: StepRef, kind: string | undefined, facts: PortFacts) => {
     const props: PropertyInput[] = [];
     const length = (name: string, value: number | undefined, measure: "IFCPOSITIVELENGTHMEASURE" | "IFCNONNEGATIVELENGTHMEASURE") => {
@@ -1855,20 +1871,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         props.push({ kind: "enum", name: "ConductorFunction", values: POLE_CONDUCTORS.slice(0, poles) });
       }
     } else return;
-    if (props.length === 0) return;
-    // To a millionth, so 3 in computed two ways (76.2 and 76.19999999999999) is one size.
-    const key = `${setName}|${props.map((p) => `${p.name}=${p.kind === "number" ? Math.round(p.value * 1e6) / 1e6 : p.kind === "enum" ? p.values.join("+") : String(p.value)}`).join("|")}`;
-    let shared = portSets.get(key);
-    if (!shared) {
-      const bag = new PropertyBag();
-      for (const p of props) bag.set(setName, p);
-      const guid = guids.derived(`port-set:${key}`);
-      const written = writeSets(g, units, bag, () => guid)[0];
-      if (!written) return;
-      portSets.set(key, (shared = { ref: written.ref, guid, ports: [] }));
-      counts.propertySets++;
-    }
-    shared.ports.push(port);
+    sharePortSet(port, setName, props);
   };
   const writePort = (
     hostId: string,
@@ -1970,7 +1973,13 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const across = def?.widthAxis ? mountPoint(el.mount, def.widthAxis) : null;
         const placement = host.placement ? geo.placement(host.placement, geo.facing({ x, y, z }, { x: dx, y: dy, z: dz }, across ? { x: across[0], y: across[1], z: across[2] } : undefined)) : null;
         const facts: PortFacts = c.shape === "rect" ? { width: c.width, height: c.height, flow: c.flow, voltage: c.voltage, poles: c.poles } : { diameter: c.diameter, flow: c.flow, voltage: c.voltage, poles: c.poles };
-        writePort(el.id, c.id, c.label, def?.flowDirection, c.domain, c.systemKind, placement, facts);
+        const port = writePort(el.id, c.id, c.label, def?.flowDirection, c.domain, c.systemKind, placement, facts);
+        // Keep the standard single Voltage. Discrete nameplate ratings belong only to this port,
+        // never the shared cable set reused by other connectors with the same voltage and poles.
+        const ratings = c.values?.[RATED_VOLTAGES];
+        if (port && c.domain === "electrical" && typeof ratings === "string" && ratings.trim()) {
+          sharePortSet(port, CONNECTOR_SET, [{ kind: "text", name: RATED_VOLTAGES, value: ratings }]);
+        }
       }
       for (const [connector, link] of Object.entries(el.links ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) connections.push([`${el.id}|${connector}`, `${link.elementId}|${link.port}`]);
     } else if (el.kind === "run_segment") {

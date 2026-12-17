@@ -95,12 +95,12 @@ describe("electrical demo model wall-face hosting, schedules, diagrams, and mult
     expect(sldView?.kind).toBe("view");
     expect(ctrlDiagView?.kind).toBe("view");
     if (sldView?.kind === "view") {
-      const sld = evaluateDiagram(demo.elements, sldView);
+      const sld = evaluateDiagram(demo.elements, sldView, "imperial");
       expect(sld?.items.length).toBeGreaterThan(10);
       expect(sld?.equipment.length).toBeGreaterThanOrEqual(4);
     }
     if (ctrlDiagView?.kind === "view") {
-      const cdiag = evaluateDiagram(demo.elements, ctrlDiagView);
+      const cdiag = evaluateDiagram(demo.elements, ctrlDiagView, "imperial");
       expect(cdiag?.items.length).toBeGreaterThan(20);
       expect(cdiag?.boxes.length).toBeGreaterThanOrEqual(5);
     }

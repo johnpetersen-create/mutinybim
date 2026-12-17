@@ -1013,8 +1013,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     if (steps.length > 0 || types.length > 0) throw withReports(new ScriptBuildError(BRANCH_MIXED_ERROR), reports);
     const chosen: ScriptBranchAction = pendingBranch;
     const defaultBranchLabel =
-      chosen.action === "create"
-        ? `Create branch "${chosen.name}"${chosen.fromRevision !== undefined ? ` from Rev ${chosen.fromRevision}` : ""}`
+      chosen.action === "merge_into"
+        ? `Merge ${chosen.source ? `branch "${chosen.source}"` : "the current branch"} into branch "${chosen.target}"${chosen.summary ? `: ${chosen.summary}` : ""}`
+        : chosen.action === "rebase"
+          ? `Rebase current branch onto ${chosen.onto === "main" ? "Main" : "its parent"}${chosen.summary ? `: ${chosen.summary}` : ""}`
+        : chosen.action === "create"
+        ? `Create branch "${chosen.name}"${chosen.from !== undefined ? ` from "${chosen.from}"${chosen.fromRevision !== undefined ? ` at Rev ${chosen.fromRevision}` : ""}` : chosen.fromRevision !== undefined ? ` from Rev ${chosen.fromRevision}` : ""}`
         : chosen.action === "checkout"
           ? chosen.target.toLowerCase() === "main"
             ? "Switch to Main"

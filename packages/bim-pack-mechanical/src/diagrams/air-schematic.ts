@@ -1,5 +1,5 @@
 import { asRevision, DEFAULT_SETTINGS, elementsOfKind, isSourceNode, loadOf, oneLineItemsExtent, paramValue, partLabelOf, runLabel, runNeighbours, sizeLabel } from "@permitzip/bim-kernel";
-import type { BimElement, DiagramEdge, DiagramGraph, DiagramGraphDef, DiagramGraphLayoutInput, DiagramGraphLayoutResult, DiagramHints, DiagramLayoutNode, DiagramLayoutRow, DiagramNode, DiagramPieceRef, DiagramPipeRole, ElementId, MepSystem, ModelState, OneLineItem, RunGraphNode, RunSegment, Vec2 } from "@permitzip/bim-kernel";
+import type { BimElement, DiagramBuildContext, DiagramEdge, DiagramGraph, DiagramGraphDef, DiagramGraphLayoutInput, DiagramGraphLayoutResult, DiagramHints, DiagramLayoutNode, DiagramLayoutRow, DiagramNode, DiagramPieceRef, DiagramPipeRole, ElementId, MepSystem, ModelState, OneLineItem, RunGraphNode, RunSegment, UnitSystem, Vec2 } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
 import { systemPressure, type SystemPressureReport } from "../routing/pressure";
 import { AIR_SCHEMATIC_KIND } from "../ui";
@@ -32,7 +32,7 @@ export function airSystems(elements: Elements, kinds?: readonly string[]): MepSy
 }
 
 /** All disconnected routed components of a system (e.g., an exhaust fan's intake leg AND its roof discharge leg). */
-function systemComponents(elements: Elements, system: MepSystem): Walk[] {
+function systemComponents(elements: Elements, system: MepSystem, units: UnitSystem): Walk[] {
   const members: ElementId[] = [];
   if (system.entryId) {
     const entry = elements[system.entryId];
@@ -47,7 +47,7 @@ function systemComponents(elements: Elements, system: MepSystem): Walk[] {
   const walks: Walk[] = [];
   for (const m of members) {
     if (seen.has(m)) continue;
-    const w = walk(elements, m);
+    const w = walk(elements, m, units);
     for (const n of w.nodes) seen.add(n);
     walks.push(w);
   }
@@ -61,9 +61,11 @@ interface Walk {
   readonly children: ReadonlyMap<RunGraphNode, readonly RunGraphNode[]>;
   readonly load: ReadonlyMap<RunGraphNode, number>;
   readonly nodes: readonly RunGraphNode[];
+  /** The units the walk's labels print in (the model's). */
+  readonly units: UnitSystem;
 }
 
-function walk(elements: Elements, start: RunGraphNode): Walk {
+function walk(elements: Elements, start: RunGraphNode, units: UnitSystem): Walk {
   const seen = new Set<RunGraphNode>([start]);
   const stack = [start];
   const nodes: RunGraphNode[] = [];
@@ -104,7 +106,7 @@ function walk(elements: Elements, start: RunGraphNode): Walk {
     for (const c of children.get(n) ?? []) sum += load.get(c) ?? 0;
     load.set(n, sum);
   }
-  return { root, children, load, nodes };
+  return { root, children, load, nodes, units };
 }
 
 /** A node is a station (drawn on its own) when it is the root, a part, or where the duct splits or ends. */
@@ -177,7 +179,9 @@ function runToStation(elements: Elements, w: Walk, from: RunGraphNode): { readon
 function edgeFor(w: Walk, ids: readonly ElementId[], segments: readonly RunSegment[], end: RunGraphNode, fallbackCfm = 0): DiagramEdge {
   const first = segments[0];
   const last = segments[segments.length - 1];
-  const size = first && last ? (sizeLabel(first.size) === sizeLabel(last.size) ? sizeLabel(first.size) : `${sizeLabel(first.size)} to ${sizeLabel(last.size)}`) : "";
+  const a = first ? sizeLabel(first.size, w.units) : "";
+  const b = last ? sizeLabel(last.size, w.units) : "";
+  const size = first && last ? (a === b ? a : `${a} to ${b}`) : "";
   const selects = drawnRunSelects(segments);
   const cfm = w.load.get(end) ?? 0;
   return { linkId: null, device: "duct", label: size, elementIds: ids, ...(selects ? { selects } : {}), load: cfmText(cfm > 0 ? cfm : fallbackCfm) };
@@ -308,7 +312,7 @@ function computeAirPressureSummary(elements: Elements, systems: readonly MepSyst
 }
 
 /** The air schematic's graph: one tree per unit (combining Supply + Return trunks or Exhaust Intake + Roof Discharge off the same unit), or per duct system when no unit is attached yet. */
-export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}): DiagramGraph {
+export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}, context: DiagramBuildContext = { units: "imperial" }): DiagramGraph {
   const hidden = new Set<string>(hints.hidden ?? []);
   const reads = new Set<ElementId>();
   const roots: DiagramNode[] = [];
@@ -321,7 +325,7 @@ export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}):
 
   for (const system of systems) {
     reads.add(system.id);
-    const comps = systemComponents(elements, system);
+    const comps = systemComponents(elements, system, context.units);
     for (const w of comps) {
       if (!explicitKinds && isCombustionVentComponent(elements, w)) continue;
       for (const n of w.nodes) {
@@ -761,7 +765,7 @@ export const AIR_SCHEMATIC_GRAPH_ROW: DiagramGraphDef = {
     schematicHints: true,
     emptyMessage: "nothing to draw yet. Place HVAC equipment and route ducts or hydronic piping from the Mechanical tab.",
   },
-  build: (elements, hints) => airSchematicGraph(elements, hints),
+  build: (elements, hints, context) => airSchematicGraph(elements, hints, context),
 };
 
 export const AIR_SCHEMATIC_LAYOUT_ROW: DiagramLayoutRow = {

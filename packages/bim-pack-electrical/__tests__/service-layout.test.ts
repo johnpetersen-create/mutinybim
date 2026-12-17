@@ -33,7 +33,7 @@ function byName(b: Building, name: string): string {
 function oneLineTexts(b: Building): { texts: string[]; warnings: string[] } {
   b.ok({ type: "create_view", viewId: "v-ol", name: "One-line diagram", viewType: "detail", props: { diagram: { kind: "one_line", hints: {} } } });
   const view = b.head.elements["v-ol"] as ViewElement;
-  const ev = evaluateDiagram(b.head.elements, view);
+  const ev = evaluateDiagram(b.head.elements, view, "imperial");
   const texts = (ev?.items ?? []).flatMap((i) => (i.shape === "text" ? (i.note?.paragraphs ?? []).map((p) => p.runs.map((r) => r.text).join("")) : []));
   return { texts, warnings: (ev?.warnings ?? []).map((w) => w.kind) };
 }

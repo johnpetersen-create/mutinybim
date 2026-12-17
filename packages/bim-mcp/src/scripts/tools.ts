@@ -62,13 +62,17 @@ import {
   type ScriptRunResult,
   type SelfClashReport,
 } from "@permitzip/bim-script";
-import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
+import { PROTOCOL_FEATURES, type AgentSession } from "@permitzip/bim-sync";
 import { CHANGING_TOOL, READ_ONLY_TOOL } from "../annotations";
 import { elicitationApproval, type ApprovalIo, type ApprovalProposal } from "../approvals";
 import {
   NO_BRANCHES_MESSAGE,
   closeBranchSession,
   listSessionBranches,
+  mergeIntoBranchSession,
+  resolveMergeIntoTargets,
+  REBASE_ONTO_MAIN_NESTED_WORDS,
+  type AgentBranchResult,
   validateBranchModelArgs,
   rebaseBranchSession,
   resolveBranchTarget,
@@ -82,7 +86,7 @@ import type { LibrarySaveResult, ModelAccess, ModelArgs, ScriptAnalysisResult, S
 import { confirmedExportModel, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, scriptExportManifest, writeScriptExports } from "./deferred-export";
 import { actionReceipt, reviewInput, withActionResult } from "./action-receipt";
 import { BRANCH_ARG, PROJECT_SCHEMAS, type CoreSchemas } from "../schemas";
-import { BRANCH_CLOSE_APPROVAL_REASON, branchActionChange, editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport, type ScriptEditChangeReport } from "./change-summary";
+import { BRANCH_CLOSE_APPROVAL_REASON, BRANCH_MERGE_INTO_APPROVAL_REASON, branchActionChange, editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport, type ScriptEditChangeReport } from "./change-summary";
 import { KEPT_SCRIPT_KEEP_MS, SCRIPT_EXPIRED_WORDS, applyReplacements, keepScript, keptScriptId, notePreview, previewOf, readKeptScript, type KeptPreview, type KeptScript, type ScriptPreviewStore } from "./previews";
 import { compactGovernance } from "./governance-summary";
 import { buildLineExcerpt, buildReplaceFailedExcerpt, extractErrorLineNumber, grepScriptSource, sliceScriptSource, type ScriptSourceRange } from "./source-inspect";
@@ -921,7 +925,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     const slice = await scriptReadSlice(head, (model, arrivalLevelReaders) =>
       sliceModel(model, script.reads, pin?.element_ids ?? args.selection ?? [], features, library, {
         includePrivateNotes, arrivalLevelReaders,
-        ...(branchesAvailable ? { branch: branchRef ? toSliceBranchInfo(branchRef) : null, branches: liveBranches.map(toSliceBranchInfo) } : {}),
+        ...(branchesAvailable ? { branch: branchRef ? toSliceBranchInfo(liveBranches.find((b) => b.branchId === branchRef.branchId) ?? branchRef) : null, branches: liveBranches.map(toSliceBranchInfo) } : {}),
         ...(args.seedRevision !== undefined ? { seedRevision: args.seedRevision } : {}),
         ...(linkedSources ? { linkedSources } : {}),
       }), readSurfaces, script);
@@ -1286,6 +1290,18 @@ function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, c
     return null;
   }
   if (action.action === "close") return closeTarget?.ok ? null : closeTarget?.message ?? NO_BRANCHES_MESSAGE;
+  if (action.action === "merge_into") {
+    const resolved = resolveMergeIntoTargets(known, run.branchRef ?? null, action.source, action.target);
+    return resolved.ok ? null : resolved.message;
+  }
+  if (action.action === "rebase") {
+    const current = run.branchRef ?? null;
+    if (!current) return "Main has no parent to rebase onto. Create or switch to an open hosted branch first.";
+    if (!branchAcceptsEdits(current.state)) return `Branch "${current.name}" (${current.branchId}) is ${current.state} and cannot be rebased.`;
+    const listed = known.find((b) => b.branchId === current.branchId) ?? current;
+    if (action.onto === "main" && listed.parentBranchId !== undefined) return REBASE_ONTO_MAIN_NESTED_WORDS;
+    return null;
+  }
   if (action.action === "rebase_from_main") {
     const current = run.branchRef ?? null;
     if (!current) {
@@ -1306,9 +1322,17 @@ function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, c
   return null;
 }
 
-function branchActionApprovalSummary(modelId: string, action: ScriptBranchAction, current: BranchRef | null, closing?: BranchRef): string {
+function branchActionApprovalSummary(modelId: string, action: ScriptBranchAction, current: BranchRef | null, closing?: BranchRef, extra?: string): string {
+  if (action.action === "merge_into") {
+    return `merge branch ${action.source ? `"${action.source}"` : current ? `"${current.name}" (${current.branchId})` : "(current)"} into branch "${action.target}" on model ${modelId} as one revision on that branch (Main is not changed)${extra ? `: ${extra}` : ""}${action.summary ? `. Note: ${action.summary}` : ""}`;
+  }
   if (action.action === "create") {
-    return `create hosted branch "${action.name}" on model ${modelId}${action.fromRevision !== undefined ? ` from Rev ${action.fromRevision}` : ""}`;
+    return `create hosted branch "${action.name}" on model ${modelId}${action.from !== undefined ? ` from ${action.from.toLowerCase() === "main" ? "Main" : `branch "${action.from}"`}` : ""}${action.fromRevision !== undefined ? ` at Rev ${action.fromRevision}` : ""}`;
+  }
+  if (action.action === "rebase") {
+    const resCount = action.resolutions?.length ?? 0;
+    const name = current ? `"${current.name}" (${current.branchId})` : "current branch";
+    return `pull the ${action.onto === "main" ? "Main" : "parent's"} latest changes into branch ${name} on model ${modelId}${resCount > 0 ? ` with ${resCount} conflict resolution${resCount === 1 ? "" : "s"}` : ""}${action.summary ? `: ${action.summary}` : ""}`;
   }
   if (action.action === "checkout") {
     return action.target.toLowerCase() === "main"
@@ -1324,7 +1348,47 @@ function branchActionApprovalSummary(modelId: string, action: ScriptBranchAction
     const resNote = resCount > 0 ? ` with ${resCount} conflict resolution${resCount === 1 ? "" : "s"}` : "";
     return `pull/rebase latest Main updates into branch ${name} on model ${modelId}${resNote}${action.summary ? `: ${action.summary}` : ""}`;
   }
-  return `propose merging branch ${name} into Main on model ${modelId}${action.summary ? `: ${action.summary}` : ""}`;
+  return `propose merging branch ${name} into Main on model ${modelId}${extra ? ` (${extra})` : ""}${action.summary ? `: ${action.summary}` : ""}`;
+}
+
+/** Plain words for a branch-to-branch merge preview: what lands and what stops it. */
+function mergeIntoWords(r: Extract<AgentBranchResult, { status: "merge_into" }>["result"]): string {
+  return `${r.creates.length} new, ${r.edits.length} changed, ${r.deletes.length} removed${r.conflicts.length > 0 ? `, ${r.conflicts.length} conflict${r.conflicts.length === 1 ? "" : "s"}` : ""} (from ${r.base.kind === "fork" ? "the fork point" : "the last merge"}, source Rev ${r.sourceHead}, target Rev ${r.targetHead})`;
+}
+
+/** The merge preview body fields an agent and a person read. */
+function mergeIntoFields(r: Extract<AgentBranchResult, { status: "merge_into" }>["result"]) {
+  return {
+    merge_into: {
+      status: r.status,
+      source: { id: r.source.branchId, name: r.source.name, state: r.source.state },
+      target: { id: r.target.branchId, name: r.target.name, state: r.target.state },
+      base: r.base,
+      source_head: r.sourceHead,
+      target_head: r.targetHead,
+      creates: r.creates,
+      edits: r.edits,
+      deletes: r.deletes,
+      auto_merged_ids: r.autoMergedIds,
+      conflicts: r.conflicts,
+      ...(r.revision !== undefined ? { revision: r.revision } : {}),
+      ...(r.sourceClosed ? { source_closed: true } : {}),
+    },
+  };
+}
+
+/** Branches whose work a branch carries (merged into it, recorded on its own history), for the proposeMerge approval. */
+async function carriedBranchNames(session: { request: AgentSession["request"]; branch(): BranchRef | null; branchesAvailable(): boolean }): Promise<string[]> {
+  const current = session.branch();
+  if (!current || !session.branchesAvailable()) return [];
+  try {
+    const [log, list] = await Promise.all([session.request({ type: "history_log", limit: 200, includeBranches: true }), listSessionBranches(session as never)]);
+    if (log.type !== "history_log_result") return [];
+    const ids = new Set((log.branchCommits[current.branchId] ?? []).map((c) => c.mergedFromBranchId).filter((id): id is string => id !== undefined && id !== current.branchId));
+    return [...ids].map((id) => list.find((b) => b.branchId === id)?.name ?? id);
+  } catch {
+    return [];
+  }
 }
 
 const STALE_BASE_GUIDANCE =
@@ -2816,7 +2880,22 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           const liveProblem = !effectiveModelId
             ? "Branch actions require model_id."
             : validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers.branchWriteRefusal);
-          const ok = got.check.ok && liveProblem === null;
+          // #1339: a branch-to-branch merge previews on the model server: what lands, and what conflicts.
+          let mergePreview: Extract<AgentBranchResult, { status: "merge_into" }> | null = null;
+          let mergeProblem: string | null = null;
+          if (got.check.ok && liveProblem === null && effectiveModelId && got.output.branchAction.action === "merge_into") {
+            const act = got.output.branchAction;
+            const previewed = await helpers.withModel(
+              extra,
+              { project_id: args.project_id, model_id: effectiveModelId, ...(effectiveBranch ? { branch: effectiveBranch } : {}) },
+              async (session) => mergeIntoBranchSession({ session, target: act.target, preview: true, ...(act.source !== undefined ? { source: act.source } : {}), ...(act.resolutions ? { resolutions: act.resolutions } : {}) }),
+            );
+            if (previewed.status === "merge_into") {
+              mergePreview = previewed;
+              if (previewed.result.status === "conflict" || previewed.result.status === "up_to_date") mergeProblem = previewed.message;
+            } else mergeProblem = previewed.message;
+          }
+          const ok = got.check.ok && liveProblem === null && mergeProblem === null;
           const ownerWarning = ok && !args.level && !args.zone && got.output.branchAction.action === "rebase_from_main"
             ? await rebaseMarkupWarning(helpers, extra, args.project_id, run)
             : undefined;
@@ -2827,12 +2906,13 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             branch_action: got.output.branchAction,
             ...(got.closeTarget?.ok ? { close_target: { id: got.closeTarget.branch.branchId, name: got.closeTarget.branch.name, model_id: got.closeTarget.branch.modelId } } : {}),
             ...(ownerWarning ? { markup_warning: ownerWarning } : {}),
+            ...(mergePreview ? mergeIntoFields(mergePreview.result) : {}),
             ...branchMeta,
             checks: checkLines(got.check),
             ...report,
             approval,
             ...(approval === "ask_every_time" && tier.tier === "ask_every_time" ? { approval_reasons: tier.reasons } : {}),
-            ...(liveProblem ? { message: liveProblem } : !got.check.ok && got.check.kind === "branch_action" ? { message: got.check.problems.join(" ") } : {}),
+            ...(liveProblem ? { message: liveProblem } : mergeProblem ? { message: mergeProblem } : mergePreview ? { message: `${mergePreview.message} Base: ${mergePreview.result.base.kind === "fork" ? "the fork point" : "the last merge"} (source Rev ${mergePreview.result.sourceHead}, target Rev ${mergePreview.result.targetHead}).` } : !got.check.ok && got.check.kind === "branch_action" ? { message: got.check.problems.join(" ") } : {}),
             ...idPart(sid, !ok),
             nothing_changed: true,
             ms: run.result.ok ? run.result.ms : 0,
@@ -2853,7 +2933,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                 output_hash: boundHash,
                 label: got.output.label,
                 steps: 1,
-                changes: { creates: 0, edits: 0, deletes: 0 },
+                changes: mergePreview ? { creates: mergePreview.result.creates.length, edits: mergePreview.result.edits.length, deletes: mergePreview.result.deletes.length } : { creates: 0, edits: 0, deletes: 0 },
                 approval,
               },
             },
@@ -3070,15 +3150,35 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             action: branchAction,
             branch: normArgs.branch ?? null,
           });
+          const sessionArgs = { project_id: normArgs.project_id, model_id: normArgs.model_id, ...(normArgs.branch !== undefined ? { branch: normArgs.branch } : {}) };
+          // #1339: the person approves the merge as it stands now (re-previewed), and the apply carries those heads.
+          let approvedMerge: Extract<AgentBranchResult, { status: "merge_into" }>["result"] | null = null;
+          let approvalExtra: string | undefined;
+          if (branchAction.action === "merge_into") {
+            const act = branchAction;
+            const previewed = await helpers.withModel(extra, sessionArgs, async (session) =>
+              mergeIntoBranchSession({ session, target: act.target, preview: true, ...(act.source !== undefined ? { source: act.source } : {}), ...(act.resolutions ? { resolutions: act.resolutions } : {}) }),
+            );
+            if (previewed.status !== "merge_into") return json({ status: "refused", kind: "branch_action", action: "merge_into", message: previewed.message, nothing_changed: true });
+            if (previewed.result.status !== "preview") {
+              return json({ status: previewed.result.status === "conflict" ? "conflict" : "refused", kind: "branch_action", action: "merge_into", ...mergeIntoFields(previewed.result), message: previewed.message, nothing_changed: true });
+            }
+            approvedMerge = previewed.result;
+            approvalExtra = mergeIntoWords(previewed.result);
+          } else if (branchAction.action === "propose_merge") {
+            const carried = await helpers.withModel(extra, sessionArgs, async (session) => carriedBranchNames(session));
+            if (carried.length > 0) approvalExtra = `it carries work merged from ${carried.map((n) => `"${n}"`).join(", ")}`;
+          }
           const declined = await gate(helpers, server, extra, {
             tool: SCRIPT_APPLY_TOOL,
             projectId: normArgs.project_id,
             modelId: normArgs.model_id,
-            summary: branchActionApprovalSummary(normArgs.model_id, branchAction, run.branchRef ?? null, got.closeTarget?.branch),
-            tier: branchAction.action === "propose_merge" || branchAction.action === "close" ? "ask_every_time" : "session_allowed",
+            summary: branchActionApprovalSummary(normArgs.model_id, branchAction, run.branchRef ?? null, got.closeTarget?.branch, approvalExtra),
+            tier: branchAction.action === "propose_merge" || branchAction.action === "close" || branchAction.action === "merge_into" ? "ask_every_time" : "session_allowed",
             outputEvidence: { baseRevision: run.slice.revision, previewHash, outputHash: args.output_hash },
             ...(branchAction.action === "propose_merge" ? { reasons: ["Proposing a merge to Main requires approval each time."] } : {}),
             ...(branchAction.action === "close" ? { reasons: [BRANCH_CLOSE_APPROVAL_REASON] } : {}),
+            ...(branchAction.action === "merge_into" ? { reasons: [BRANCH_MERGE_INTO_APPROVAL_REASON] } : {}),
           });
           if (declined) return declined;
           const branchActions = await (helpers.branches ?? fallbackBranchActions)(extra as never, normArgs.project_id);
@@ -3091,6 +3191,29 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                   session,
                   name: branchAction.name,
                   ...(branchAction.fromRevision !== undefined ? { fromVersion: branchAction.fromRevision } : {}),
+                  ...(branchAction.from !== undefined ? { from: branchAction.from } : {}),
+                });
+              }
+              if (branchAction.action === "merge_into") {
+                const mergeFn = branchActions.mergeInto ?? mergeIntoBranchSession;
+                return mergeFn({
+                  session,
+                  target: approvedMerge?.target.branchId ?? branchAction.target,
+                  source: approvedMerge?.source.branchId ?? branchAction.source,
+                  preview: false,
+                  ...(approvedMerge ? { expect: { sourceHead: approvedMerge.sourceHead, targetHead: approvedMerge.targetHead } } : {}),
+                  ...(branchAction.summary ? { summary: branchAction.summary } : {}),
+                  ...(branchAction.resolutions && branchAction.resolutions.length > 0 ? { resolutions: branchAction.resolutions } : {}),
+                  ...(branchAction.closeSource ? { closeSource: true } : {}),
+                });
+              }
+              if (branchAction.action === "rebase") {
+                const rebaseFn = branchActions.rebaseFromMain ?? rebaseBranchSession;
+                return rebaseFn({
+                  session,
+                  ...(branchAction.onto !== undefined ? { onto: branchAction.onto } : {}),
+                  ...(branchAction.summary ? { summary: branchAction.summary } : {}),
+                  ...(branchAction.resolutions && branchAction.resolutions.length > 0 ? { resolutions: branchAction.resolutions } : {}),
                 });
               }
               if (branchAction.action === "checkout") {
@@ -3121,6 +3244,18 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           );
           if (branchResult.status === "refused") {
             return json({ status: "refused", kind: "branch_action", action: branchAction.action, message: branchResult.message, nothing_changed: true });
+          }
+          if (branchResult.status === "merge_into") {
+            const r = branchResult.result;
+            return json({
+              status: r.status === "merged" ? "saved" : r.status === "conflict" ? "conflict" : "refused",
+              kind: "branch_action",
+              action: branchAction.action,
+              branch_result: r.status,
+              ...mergeIntoFields(r),
+              message: branchResult.message,
+              ...(r.status !== "merged" ? { nothing_changed: true } : {}),
+            });
           }
           if (branchResult.status === "conflict") {
             return json({

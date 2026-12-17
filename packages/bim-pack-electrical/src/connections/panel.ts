@@ -270,6 +270,8 @@ export interface ElectricalConnection {
   /** "load" for a device's power connector, "input" for distribution equipment's feeder connector. */
   readonly role: "load" | "input";
   readonly voltage: number | null;
+  /** Every nameplate voltage of a dual-rated device (208/230 V), lowest first; absent for a single rating. */
+  readonly ratedVoltages?: readonly number[];
   readonly poles: number | null;
   readonly loadVa: number | null;
   readonly circuit: { readonly linkId: string; readonly name: string; readonly sourceId: string; readonly sourceName: string } | null;
@@ -289,6 +291,7 @@ export function electricalConnections(elements: Elements, partId: string): Elect
       connector,
       role: d ? "input" : "load",
       voltage: demand?.voltage ?? null,
+      ...(demand?.ratings ? { ratedVoltages: demand.ratings } : {}),
       poles: demand?.poles ?? null,
       loadVa: d ? null : connectorLoadVa(elements, part, connector),
       circuit: link ? { linkId: link.id, name: serviceLinkName(elements, link), sourceId: link.source.elementId, sourceName: src ? electricalName(elements, src) : link.source.elementId } : null,

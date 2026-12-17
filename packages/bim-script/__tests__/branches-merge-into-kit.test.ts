@@ -1,0 +1,89 @@
+/**
+ * #1339: the kit's branch-to-branch functions. `branches.create({ from })`,
+ * `branches.mergeInto` and `branches.rebase({ onto })` emit one branch action
+ * each, parse and check; a merge into Main is refused before anything is sent;
+ * parentId reads through the slice; `rebaseFromMain` keeps working.
+ */
+import { DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
+import {
+  MERGE_INTO_MAIN_SCRIPT_ERROR,
+  branches,
+  checkScriptOutput,
+  defineScript,
+  parseScriptOutput,
+  runScript,
+  sliceModel,
+  type ScriptContext,
+  type SliceBranchInfo,
+} from "../src/index";
+
+function baseModel(): ModelState {
+  return { modelId: "demo", revision: 7 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+}
+
+const KNOWN: readonly SliceBranchInfo[] = [
+  { id: "br-unified", name: "Unified set", state: "open", baseRevision: 3, parentId: null },
+  { id: "br-plumb", name: "Plumbing", state: "open", baseRevision: 5, parentId: "br-unified" },
+];
+
+async function run(body: (ctx: ScriptContext) => void, branch: SliceBranchInfo | null = KNOWN[1]!) {
+  return runScript(defineScript({ kind: "layout", reads: {}, parameters: {}, run: body }), {
+    slice: sliceModel(baseModel(), {}, [], [], {}, { branch, branches: KNOWN }),
+    values: {},
+    scriptHash: "sha256:merge-into-kit",
+  });
+}
+
+describe("branches kit: branch to branch (#1339)", () => {
+  it("reads parentId through the slice", async () => {
+    const out = await run((ctx) => {
+      ctx.report("current", branches.current(ctx));
+      ctx.report("list", branches.list(ctx));
+    });
+    expect(out.report).toEqual([
+      { label: "current", value: KNOWN[1] },
+      { label: "list", value: KNOWN },
+    ]);
+  });
+
+  it("emits merge_into with resolutions and closeSource; it parses and checks", async () => {
+    const out = await run((ctx) =>
+      branches.mergeInto(ctx, { target: " Unified set ", summary: "Condensate interface", resolutions: [{ elementId: "lvl-1", field: "name", choose: "theirs" }], closeSource: true }),
+    );
+    expect(out).toMatchObject({
+      kind: "branch_action",
+      label: 'Merge the current branch into branch "Unified set": Condensate interface',
+      branchAction: { action: "merge_into", target: "Unified set", summary: "Condensate interface", resolutions: [{ elementId: "lvl-1", field: "name", choose: "theirs" }], closeSource: true },
+    });
+    expect(parseScriptOutput(JSON.parse(JSON.stringify(out)))).toMatchObject({ kind: "branch_action", branchAction: { action: "merge_into" } });
+    expect(checkScriptOutput(baseModel(), JSON.parse(JSON.stringify(out)))).toMatchObject({ kind: "branch_action", ok: true });
+  });
+
+  it("refuses Main as a target (any case), Main as a source and a branch into itself, before sending anything", async () => {
+    await expect(run((ctx) => branches.mergeInto(ctx, { target: "MAIN" }))).rejects.toThrow(MERGE_INTO_MAIN_SCRIPT_ERROR);
+    await expect(run((ctx) => branches.mergeInto(ctx, { source: "main", target: "Unified set" }))).rejects.toThrow(/Main isn't merged into a branch/);
+    await expect(run((ctx) => branches.mergeInto(ctx, { source: "Plumbing", target: "Plumbing" }))).rejects.toThrow(/into itself/);
+    // A raw output can't name Main either.
+    expect(() => parseScriptOutput({ kind: "branch_action", label: "x", branchAction: { action: "merge_into", target: "Main" } })).toThrow(/proposeMerge/);
+  });
+
+  it("emits create with from, rebase with onto, and keeps rebaseFromMain", async () => {
+    expect(await run((ctx) => branches.create(ctx, { name: "Mechanical", from: "Unified set" }), null)).toMatchObject({
+      label: 'Create branch "Mechanical" from "Unified set"',
+      branchAction: { action: "create", name: "Mechanical", from: "Unified set" },
+    });
+    expect(await run((ctx) => branches.rebase(ctx))).toMatchObject({ label: "Rebase current branch onto its parent", branchAction: { action: "rebase" } });
+    expect(await run((ctx) => branches.rebase(ctx, { onto: "main", summary: "Pick up Main" }))).toMatchObject({ branchAction: { action: "rebase", onto: "main", summary: "Pick up Main" } });
+    await expect(run((ctx) => branches.rebase(ctx, { onto: "sideways" as never }))).rejects.toThrow(/onto must be/);
+    expect(await run((ctx) => branches.rebaseFromMain(ctx))).toMatchObject({ branchAction: { action: "rebase_from_main" } });
+  });
+
+  it("refuses mixing a merge with model edits", async () => {
+    await expect(
+      run((ctx) => {
+        ctx.edit({ type: "create_level", levelId: "L9", name: "L9", elevationMm: 0 });
+        branches.mergeInto(ctx, { target: "Unified set" });
+      }),
+    ).rejects.toThrow(/own script/);
+  });
+});

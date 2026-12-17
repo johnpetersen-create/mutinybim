@@ -901,7 +901,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
 
     const diagView = after.elements["v-ctrl-diag"] as ViewElement;
     expect(diagView.props?.diagram?.kind).toBe("controls_diagram");
-    const diagEval = evaluateDiagram(after.elements, diagView);
+    const diagEval = evaluateDiagram(after.elements, diagView, "imperial");
     expect(diagEval?.items.length).toBeGreaterThan(10);
     expect(diagEval?.boxes.length).toBeGreaterThanOrEqual(2);
     expect(buildViewScene(after, "v-ctrl-diag").scene.primitives.length).toBeGreaterThan(0);

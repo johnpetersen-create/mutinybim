@@ -132,7 +132,7 @@ describe("WS-3.1 Dedicated ASPE Fuel Gas Riser", () => {
       cropMax: { x: 1000, y: 1000 },
       props: { diagram: { kind: "plumbing_riser", hints: { systemKinds: ["natural_gas"] } } },
     };
-    const ev = evaluateDiagram(m.elements, view);
+    const ev = evaluateDiagram(m.elements, view, "imperial");
     expect(ev).not.toBeNull();
     const words = evalTexts(ev);
 
@@ -698,10 +698,10 @@ describe("WS-3.4 Isometric Layout: Labeled Devices, Configurable Azimuths & Floo
       props: { diagram: { kind: "plumbing_isometric", hints: hints as DiagramHints } },
     });
 
-    const swEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-sw", { azimuth: "sw" }))!;
-    const seEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-se", { azimuth: "se" }))!;
-    const nwEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-nw", { azimuth: "nw" }))!;
-    const neEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-ne", { azimuth: "ne" }))!;
+    const swEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-sw", { azimuth: "sw" }), "imperial")!;
+    const seEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-se", { azimuth: "se" }), "imperial")!;
+    const nwEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-nw", { azimuth: "nw" }), "imperial")!;
+    const neEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-ne", { azimuth: "ne" }), "imperial")!;
 
     // All four azimuths render valid piping AND produce distinct projected coordinates for non-origin fixtures
     const boxPos = (ev: DiagramEvaluation, id: string) => {
@@ -721,7 +721,7 @@ describe("WS-3.4 Isometric Layout: Labeled Devices, Configurable Azimuths & Floo
     }
 
     // Optional light floor datum reference lines & elevations
-    const datumEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-datums", { azimuth: "se", showFloorDatums: true }))!;
+    const datumEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-datums", { azimuth: "se", showFloorDatums: true }), "imperial")!;
     const datumWords = evalTexts(datumEv);
     expect(datumWords.some((w) => w.includes("LEVEL 1") && w.includes("0'-0\""))).toBe(true);
     expect(datumWords.some((w) => w.includes("LEVEL 2") && w.includes("12'-0\""))).toBe(true);
@@ -1065,7 +1065,7 @@ describe("WS-8 Batch 2 Showcase Riser Overhaul (Gas, Water & DWV)", () => {
 
     // Moving WC-1 via evaluateDiagram pins moves WC-1 and does NOT move RPZ-1!
     const baseView = m.elements["view-plumb-riser-water"] as ViewElement;
-    const evBase = evaluateDiagram(m.elements, baseView)!;
+    const evBase = evaluateDiagram(m.elements, baseView, "imperial")!;
     const pinnedView: ViewElement = {
       ...baseView,
       props: {
@@ -1079,7 +1079,7 @@ describe("WS-8 Batch 2 Showcase Riser Overhaul (Gas, Water & DWV)", () => {
         },
       },
     };
-    const evMovedWc1 = evaluateDiagram(m.elements, pinnedView)!;
+    const evMovedWc1 = evaluateDiagram(m.elements, pinnedView, "imperial")!;
     const wc1BoxBase = evBase.boxes.find((b) => b.elementId === wc1!.id && !b.pipe)!;
     const wc1BoxMoved = evMovedWc1.boxes.find((b) => b.elementId === wc1!.id && !b.pipe)!;
     const rpzBoxBase = evBase.boxes.find((b) => b.elementId === rpz!.id && !b.pipe)!;

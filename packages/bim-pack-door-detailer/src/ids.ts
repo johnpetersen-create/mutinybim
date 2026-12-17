@@ -3,7 +3,7 @@
  */
 
 export const PACK_ID = "door_detailer";
-export const PACK_VERSION = "0.3.0";
+export const PACK_VERSION = "0.4.0";
 
 /** The Openings add-on this one reads (its hardware sets), and the version range it was built against. */
 export const OPENINGS_PACK_ID = "openings";
@@ -27,6 +27,11 @@ export const RULE_IDS = {
    * onto the floor. Its own claim, apart from egress_model: re-entry is a different duty from free egress.
    */
   fireReentry: "door_detailer.fire_reentry",
+  /**
+   * STR-1 and MOR-1: a normal exit raises the controller's forced-door alarm (NoFalseForcedDoorAlarm). A warning, apart
+   * from egress_model's errors: the person still gets out, but the nuisance alarm trains staff to ignore real ones (#338).
+   */
+  forcedDoorAlarm: "door_detailer.forced_door_alarm",
 } as const;
 
 export type DoorDetailerRuleId = (typeof RULE_IDS)[keyof typeof RULE_IDS];

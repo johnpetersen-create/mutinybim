@@ -6,17 +6,19 @@ Hosted model branches: inspect the active branch and branch list, create an isol
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision }`), or `null` when running on Main.
-- [`branches.list`](#brancheslist): Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`).
-- [`branches.create`](#branchescreate): Requests creating a new hosted branch (optionally from `fromRevision`) and switching this thread onto it.
+- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.
+- [`branches.list`](#brancheslist): Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent.
+- [`branches.create`](#branchescreate): Requests creating a new hosted branch and switching this thread onto it. `from` starts it from another branch (id or exact name) or `"main"`; absent, it starts from the current branch (Main when on Main).
 - [`branches.checkout`](#branchescheckout): Requests switching this thread onto an existing open branch (by branch id or exact name), or `"main"` to return to Main.
 - [`branches.proposeMerge`](#branchesproposemerge): Requests proposing a merge of the current hosted branch into Main (a person approves the merge).
 - [`branches.rebaseFromMain`](#branchesrebasefrommain): Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge.
+- [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them).
+- [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main).
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
 
 ## branches.current
 
-Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision }`), or `null` when running on Main.
+Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.
 
 ```ts
 current(ctx: ScriptContext): SliceBranchInfo | null
@@ -42,7 +44,7 @@ export default defineScript({
 
 ## branches.list
 
-Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`).
+Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent.
 
 ```ts
 list(ctx: ScriptContext): readonly SliceBranchInfo[]
@@ -68,13 +70,15 @@ export default defineScript({
 
 ## branches.create
 
-Requests creating a new hosted branch (optionally from `fromRevision`) and switching this thread onto it. Run in its own script without model edits.
+Requests creating a new hosted branch and switching this thread onto it. `from` starts it from another branch (id or exact name) or `"main"`; absent, it starts from the current branch (Main when on Main). The new branch records its parent and `baseRevision` on it. Optionally `fromRevision`. Run in its own script without model edits.
 
 ```ts
 create(ctx: ScriptContext, spec: BranchCreateSpec): void
 ```
 
-Topics: branch, branches, create branch, start branch, fork, hosted branch
+Topics: branch, branches, create branch, start branch, fork, hosted branch, parent branch
+
+Search phrases: branch from a branch, fork a branch from another branch, child branch, start branch from branch, sub branch
 
 <details><summary>Example script</summary>
 
@@ -85,8 +89,8 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    branches.create(ctx, { name: "Design Option B" });
-    ctx.label("Create Design Option B branch");
+    branches.create(ctx, { name: "Plumbing", from: "Unified construction set" });
+    ctx.label("Start a Plumbing branch from the unified construction set");
   },
 });
 ```
@@ -174,6 +178,70 @@ export default defineScript({
       // resolutions: [{ elementId: "part-1", choose: "ours" }],
     });
     ctx.label("Rebase current branch from Main");
+  },
+});
+```
+
+</details>
+
+## branches.mergeInto
+
+Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. `closeSource: true` closes the source afterwards. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.
+
+```ts
+mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void
+```
+
+Topics: into another branch, branch to branch, integrate, coordination, parent branch, resolutions, conflicts
+
+Search phrases: into another branch, merge into another branch, merge branch into branch, combine branches, integrate trade branches, trade branch into unified branch
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    branches.mergeInto(ctx, {
+      source: "Plumbing",
+      target: "Unified construction set",
+      summary: "Condensate interface",
+      // Settle a conflict (ours = target, theirs = source):
+      // resolutions: [{ elementId: "sd-1", choose: "theirs" }],
+    });
+    ctx.label("Merge Plumbing into the unified construction set");
+  },
+});
+```
+
+</details>
+
+## branches.rebase
+
+Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main). Optional `resolutions` (`ours` = the line rebased onto, `theirs` = this branch). `branches.rebaseFromMain` is the older name. Run in its own script without model edits.
+
+```ts
+rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void
+```
+
+Topics: branch, branches, rebase, parent branch, pull, update, hosted branch, resolutions, conflicts
+
+Search phrases: rebase onto parent, pull parent changes, update from parent branch, rebase branch
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    branches.rebase(ctx, { summary: "Pick up the unified set's latest changes" });
+    ctx.label("Rebase this branch onto its parent");
   },
 });
 ```

@@ -1,5 +1,6 @@
 import type { OneLineDevice, OneLineKind, OneLineTextLine } from "../layout/one-line";
 import { defineExtensionPoint } from "../packs/contract";
+import type { UnitSystem } from "../display-units";
 import type { BimElement, ElementId } from "../types";
 import type { DiagramHints, DiagramLabelKind } from "./definition";
 
@@ -34,6 +35,14 @@ export interface DiagramEdge {
   readonly invert?: string;
   /** Piping: the piece rises or falls more than it runs (a stack or riser). */
   readonly vertical?: boolean;
+  /**
+   * Piping, additive: the numbers the printed `label`, `slope` and length stand for, so a
+   * layout reads a size or slope as a number (a capacity check) and prints a length in the
+   * drawing's units, never parsing text. Nominal size in mm as stored (3" is 76.2).
+   */
+  readonly nominalMm?: number;
+  readonly slopeInPerFt?: number;
+  readonly lengthMm?: number;
 }
 
 /** Piping: what a node is on its line. A branch starts a line of its own; a device sits on the line; a terminal ends it. */
@@ -165,13 +174,22 @@ export interface DiagramGraphUi {
  * that owns the kind. `roots` decorates the graph's roots before layout (a
  * utility node above each service); absent, the roots are drawn as built.
  */
+/**
+ * What a diagram's graph is built for, beside the model and the hints: the
+ * units its printed text uses (the model's unit system). Contract 1.x,
+ * additive: a builder that ignores it prints imperial text as before.
+ */
+export interface DiagramBuildContext {
+  readonly units: UnitSystem;
+}
+
 export interface DiagramGraphDef {
   /** The stored diagram kind (`DiagramDefinition.kind`). */
   readonly kind: string;
   /** Optional editor UI capabilities contributed by the owning add-on. */
   readonly ui?: DiagramGraphUi;
-  build(elements: Readonly<Record<string, BimElement>>, hints: DiagramHints): DiagramGraph;
-  roots?(elements: Readonly<Record<string, BimElement>>, graph: DiagramGraph, hints: DiagramHints): readonly DiagramNode[];
+  build(elements: Readonly<Record<string, BimElement>>, hints: DiagramHints, context: DiagramBuildContext): DiagramGraph;
+  roots?(elements: Readonly<Record<string, BimElement>>, graph: DiagramGraph, hints: DiagramHints, context: DiagramBuildContext): readonly DiagramNode[];
 }
 
 /** Diagram graph builders, by stored diagram kind (bare: kinds are stored). */

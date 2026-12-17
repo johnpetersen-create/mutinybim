@@ -86,7 +86,7 @@ function headline(model: ModelState): PrintCounts {
  * title block print a metric model's scale as a ratio (1:48), not 1/4" = 1'-0".
  */
 const IMPERIAL: Headline = { collisions: 1337, collisionsOutsideDenseViews: 131, crowdedLabels: 967, crowdedLabelsOutsideDenseViews: 234, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 0 };
-const METRIC: Headline = { collisions: 1406, collisionsOutsideDenseViews: 133, crowdedLabels: 982, crowdedLabelsOutsideDenseViews: 237, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 427 };
+const METRIC: Headline = { collisions: 1406, collisionsOutsideDenseViews: 133, crowdedLabels: 982, crowdedLabelsOutsideDenseViews: 237, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 357 };
 
 /** Every number over its ceiling, as "name: got > ceiling". Empty when the sheets print no new lie. */
 function over(got: PrintCounts, baseline: Headline): string[] {

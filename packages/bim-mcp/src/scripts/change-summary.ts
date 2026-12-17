@@ -38,6 +38,9 @@ export function partTypesChange(output: Extract<ScriptOutput, { kind: "part_type
 /** Why every branch close asks the person: a closed branch becomes read-only and a script can't reopen it. */
 export const BRANCH_CLOSE_APPROVAL_REASON = "Closing a branch makes it read-only for everyone and a script can't reopen it, so it requires approval each time. Its history is kept.";
 
+/** #1339: every branch-to-branch merge is approved by a person, each time. */
+export const BRANCH_MERGE_INTO_APPROVAL_REASON = "Merging one branch into another requires approval each time.";
+
 export function branchActionChange(output: Extract<ScriptOutput, { kind: "branch_action" }>): ScriptChangeReport {
   const summary: ScriptChangeSummary = { creates: 0, edits: 0, deletes: 0, crossSystem: false, touchesSignoffs: false, insidePreviewedScope: true };
   const tier: ScriptApprovalTier =
@@ -45,7 +48,9 @@ export function branchActionChange(output: Extract<ScriptOutput, { kind: "branch
       ? { tier: "ask_every_time", reasons: ["Proposing a merge to Main requires approval each time."] }
       : output.branchAction.action === "close"
         ? { tier: "ask_every_time", reasons: [BRANCH_CLOSE_APPROVAL_REASON] }
-        : { tier: "session_allowed" };
+        : output.branchAction.action === "merge_into"
+          ? { tier: "ask_every_time", reasons: [BRANCH_MERGE_INTO_APPROVAL_REASON] }
+          : { tier: "session_allowed" };
   return { summary, tier, changedIds: [] };
 }
 

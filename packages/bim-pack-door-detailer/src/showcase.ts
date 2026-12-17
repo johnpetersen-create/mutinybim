@@ -8,7 +8,7 @@
  *   inside exit (egress_model: AuthorizedRelease).
  * - DD-2: the same hardware wired as designed: no finding (the near miss).
  * - DD-3: the inside exit switch on the wrong input, so a normal exit raises a forced-door alarm
- *   (egress_model: NoFalseForcedDoorAlarm).
+ *   (forced_door_alarm, a warning: NoFalseForcedDoorAlarm).
  * And two CLS-1 classroom doors (#333) in a second wall, 3 m further south:
  * - DD-4: an ordinary card still unlocks the door during lockdown (egress_model: LockdownBlocksElectricalEntry).
  * - DD-5: the same door with the card refused in lockdown: no finding (the near miss).
@@ -30,7 +30,7 @@ export interface DetailerShowcaseOptions {
 export const DETAILER_SHOWCASE_DOORS = {
   "DD-1": "an outside plate on the exit-request input: the strike releases without a card (egress_model)",
   "DD-2": "the same opening wired as designed: no finding",
-  "DD-3": "the inside exit switch on the wrong input: a forced-door alarm on a normal exit (egress_model)",
+  "DD-3": "the inside exit switch on the wrong input: a forced-door alarm on a normal exit (forced_door_alarm, a warning)",
   "DD-4": "a classroom door whose card still unlocks it in lockdown (egress_model)",
   "DD-5": "the same classroom door with the card refused in lockdown: no finding",
   "DD-6": "the MAG-1 door that fails FireRelease (egress_model)",

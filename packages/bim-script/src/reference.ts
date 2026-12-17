@@ -1480,8 +1480,12 @@ function tiedHitOrder(a: ReferenceHit, b: ReferenceHit): number {
   return aRead ? codePointOrder(a.name, b.name) : a.name.localeCompare(b.name);
 }
 
+/** Most functions a bare namespace word ("branch") lists in full by default; bigger families keep the short default. */
+const SMALL_NAMESPACE_FAMILY = 12;
+
 /** What the reference has on a topic ("how do I make a rooftop unit"), best first: recipes, kit functions and commands. */
-export function searchReference(query: string, limit = 8): readonly ReferenceHit[] {
+export function searchReference(query: string, requestedLimit?: number): readonly ReferenceHit[] {
+  const limit = requestedLimit ?? 8;
   const q = words(query);
   const phrase = normalizeSearchPhrase(query);
   const explicitPrefix = namespacePrefixOf(query);
@@ -1532,7 +1536,8 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
       score: s,
     });
   }
-  const effectiveLimit = explicitPrefix && nsMatches > limit ? nsMatches : limit;
+  // An explicit "branches.*" lists the whole family; a bare namespace word with no limit asked does too while the family is small.
+  const effectiveLimit = nsPrefix && nsMatches > limit && (explicitPrefix || (requestedLimit === undefined && nsMatches <= SMALL_NAMESPACE_FAMILY)) ? nsMatches : limit;
   return hits
     .sort((a, b) => b.score - a.score || tiedHitOrder(a.hit, b.hit))
     .slice(0, effectiveLimit)
@@ -1612,12 +1617,18 @@ export interface SourceDocumentPin { readonly id: string; readonly revision: str
 export interface MoneyAmount { readonly minor: number; readonly currency: string }
 export interface CostReportScope { readonly projectId: string; readonly scopeId: string; readonly basis: string; readonly currency: string }
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
-export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number }
-export interface BranchCreateSpec { readonly name: string; readonly fromRevision?: number }
+/** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). */
+export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null }
+/** from: "main", or the id or exact name of the branch to start from (absent: the current branch, Main when on Main). */
+export interface BranchCreateSpec { readonly name: string; readonly from?: string; readonly fromRevision?: number }
 export interface BranchCheckoutSpec { readonly target: string }
 export interface BranchProposeMergeSpec { readonly summary?: string }
 export interface BranchRebaseResolution { readonly elementId: string; readonly field?: string; readonly choose: "ours" | "theirs" | "custom"; readonly value?: unknown }
 export interface BranchRebaseFromMainSpec { readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
+/** onto: "parent" (default, the branch it was started from) or "main" (only for a branch started from Main). ours = the line rebased onto, theirs = this branch. */
+export interface BranchRebaseSpec { readonly onto?: "parent" | "main"; readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
+/** branches.mergeInto: source (default: current branch) into target, by id or exact name. target is never "main" (use branches.proposeMerge). ours = target, theirs = source. */
+export interface BranchMergeIntoSpec { readonly source?: string; readonly target: string; readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[]; readonly closeSource?: boolean }
 /** branches.close target: a branch id, composite <model>~<branch id>, or exact name (never "main"), and an optional reason shown on the approval. */
 export interface BranchCloseSpec { readonly target: string; readonly reason?: string }
 export interface CostReportLine { readonly category: string; readonly line: string; readonly sourceLine: string; readonly amount: MoneyAmount; readonly objectIds?: readonly string[]; readonly evidence?: DocumentEvidenceAnchor }
@@ -2075,7 +2086,7 @@ export interface ImportedBodyRef { fileId: string; format: string; contentHash: 
 export type ConnectorRole = "source" | "load" | "passthrough";
 export type ConnectorDispositionStatus = "open_as_designed" | "capped" | "future";
 export interface ConnectorDisposition { readonly status: ConnectorDispositionStatus; readonly reason?: string }
-export interface ConnectorSpec { readonly id: string; readonly label: string; readonly domain: string; readonly systemKind: string; readonly shape: "rect" | "round" | "none"; readonly width?: Length; readonly height?: Length; readonly diameter?: Length; readonly flow?: number | Dim; readonly flowDirection?: "in" | "out" | "bidirectional"; readonly role?: ConnectorRole; readonly openAsDesigned?: boolean; readonly endType?: string; readonly voltage?: number; readonly poles?: 1 | 2 | 3 }
+export interface ConnectorSpec { readonly id: string; readonly label: string; readonly domain: string; readonly systemKind: string; readonly shape: "rect" | "round" | "none"; readonly width?: Length; readonly height?: Length; readonly diameter?: Length; readonly flow?: number | Dim; readonly flowDirection?: "in" | "out" | "bidirectional"; readonly role?: ConnectorRole; readonly openAsDesigned?: boolean; readonly endType?: string; readonly voltage?: number | readonly number[]; readonly poles?: 1 | 2 | 3 }
 export interface ConnectorOnFace extends ConnectorSpec { readonly offset?: readonly [Length, Length] }
 export interface ConnectorAtSpec extends ConnectorSpec { readonly at: readonly [Length, Length, Length]; readonly facing: Face }
 export type RunSize = Extract<EditCommand, { type: "route_run" }>["size"];
@@ -2463,8 +2474,12 @@ export interface TrimExtendRunsOptions {
   readonly by?: Measure;
   readonly toFitting?: string;
   readonly closeWith?: "auto" | "elbow" | "cap";
+  /** \`axis\` with \`toHeight\` or \`by\`: cap the moved end when it is open. \`by: 0\` caps it where it is. */
+  readonly cap?: boolean;
   readonly id?: string;
 }
+/** routes.capEnd: the open end of a straight piece to cap where it is (\`routes.atRunEnd(pieceId, "start" | "end" | "top" | "bottom")\`). */
+export interface CapEndOptions { readonly at: RouteEnd; readonly id?: string }
 export interface ResizeRunsOptions {
   readonly segments: readonly string[];
   readonly size: RunSize;

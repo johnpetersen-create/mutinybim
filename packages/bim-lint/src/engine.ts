@@ -588,7 +588,7 @@ export class LintEngine {
       for (const el of elementValues(model.elements)) {
         if (el.kind !== "view" || el.deleted || !el.props?.diagram) continue;
         try {
-          const ev = evaluateDiagram(model.elements, el);
+          const ev = evaluateDiagram(model.elements, el, unitSystemOf(model));
           if (ev?.reads.some((r) => changed.has(r))) targets.add(el.id);
         } catch (err) {
           console.error("[bim-lint] a diagram could not be evaluated for scope", { viewId: el.id, err });

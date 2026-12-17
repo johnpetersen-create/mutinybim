@@ -80,7 +80,7 @@ const distributionRules: readonly RuleDef[] = [
       let expected = 0;
       const unfed: string[] = [];
       try {
-        const evaluation = evaluateDiagram(ctx.model.elements, el);
+        const evaluation = evaluateDiagram(ctx.model.elements, el, unitSystemOf(ctx.model));
         if (!evaluation) return;
         const textOf = (i: (typeof evaluation.items)[number]) => i.text ?? (i.note?.paragraphs ?? []).map((p) => p.runs.map((r) => r.text).join("")).join("\n");
         drawn = evaluation.items.filter((i) => i.shape === "text" && /^UTILITY( \(|\n|$)/.test(textOf(i).trim())).length;

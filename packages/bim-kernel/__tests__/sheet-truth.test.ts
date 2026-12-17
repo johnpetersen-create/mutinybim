@@ -207,7 +207,7 @@ describe("typed Fed from against the feeder link (#29)", () => {
 
   it("warns on the one-line and in the panel's findings when the text names other equipment", () => {
     const b = linkedWithText("MSB");
-    const ev = evaluateDiagram(b.head.elements, view(b));
+    const ev = evaluateDiagram(b.head.elements, view(b), "imperial");
     const w = ev?.warnings.find((x) => x.kind === "fed_from_text_mismatch");
     expect(w?.elementId).toBe("h1");
     expect(w?.message).toBe('H1\'s typed Fed from says "MSB", but its feeder comes from MDP. Schedules and this diagram show MDP; clear the typed text or re-feed H1.');
@@ -218,7 +218,7 @@ describe("typed Fed from against the feeder link (#29)", () => {
   it("stays quiet when the text names the feeder's source", () => {
     for (const ok of ["MDP", "mdp via 225A/3P", "MDP-1,3,5"]) {
       const b = linkedWithText(ok);
-      expect(evaluateDiagram(b.head.elements, view(b))?.warnings.some((x) => x.kind === "fed_from_text_mismatch")).toBe(false);
+      expect(evaluateDiagram(b.head.elements, view(b), "imperial")?.warnings.some((x) => x.kind === "fed_from_text_mismatch")).toBe(false);
     }
   });
 });

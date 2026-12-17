@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { EyeOff, RotateCcw } from 'lucide-react'
-import { DIAGRAM_KIND_LABELS, diagramNodes, evaluateDiagram, resolveField, type ModelState, type PipeLabel, type ViewElement } from '@permitzip/bim-kernel'
+import { DIAGRAM_KIND_LABELS, diagramNodes, evaluateDiagram, unitSystemOf, resolveField, type ModelState, type PipeLabel, type ViewElement } from '@permitzip/bim-kernel'
 import { defaultPipeLabels, plumbingDiagramGraph } from '@permitzip/bim-pack-plumbing'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
@@ -30,7 +30,8 @@ interface Props {
 export function PipingDiagramProperties({ model, view, selectedIds, canEdit, blockedReason, submit }: Props) {
   const [error, setError] = useState<string | null>(null)
   const def = view.props?.diagram
-  const evaluation = useMemo(() => evaluateDiagram(model.elements, view), [model.elements, view])
+  const units = unitSystemOf(model)
+  const evaluation = useMemo(() => evaluateDiagram(model.elements, view, units), [model.elements, view, units])
   const graph = useMemo(() => (def ? plumbingDiagramGraph(model.elements, def.hints) : null), [model.elements, def])
   if (!def || !evaluation || !graph) return null
   const hints = def.hints ?? {}
