@@ -41,7 +41,7 @@ function simpleTarget(geo: GeometryReader, ref: StepToken | undefined): boolean 
  * solid circle. Only small, direct meshes need additional data. The kernel checks the actual faces
  * and orientation against the box, prism or cylinder it would store.
  */
-export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, shape: StepToken | undefined, maps: StepToken | undefined): ImportProduct["geometry"]["boxEvidence"] {
+export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, shape: StepToken | undefined, maps: StepToken | undefined, precisionMm?: number): ImportProduct["geometry"]["boxEvidence"] {
   const fromType = shape?.kind === "null";
   const ref = fromType ? mapItem(geo, single(list(maps))) : single(geo.bodyItems(shape));
   const item = geo.entity(ref);
@@ -54,7 +54,24 @@ export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, sh
   if (fromType) return;
   const faces = item.type === "IFCTRIANGULATEDFACESET" || item.type === "IFCPOLYGONALFACESET"
     ? faceSet(geo, frame, scale, item) : shell(geo, frame, item);
-  return faces ? { faces } : undefined;
+  return faces ? { faces, ...(precisionMm !== undefined ? { precisionMm } : {}) } : undefined;
+}
+
+/**
+ * The precision the file states for its 3D model (`IfcGeometricRepresentationContext` of type Model, in its length
+ * unit), in mm: the finest when it states several. Undefined when it states none that is a positive number. The kernel
+ * decides how much of it to trust.
+ */
+export function modelPrecisionMm(contexts: readonly ReadEntity[], scale: number): number | undefined {
+  let best: number | undefined;
+  for (const c of contexts) {
+    const type = c.args[1]?.kind === "string" ? c.args[1].value.toUpperCase() : null;
+    const precision = c.args[3];
+    if (type !== "MODEL" || precision?.kind !== "number" || !Number.isFinite(precision.value) || !(precision.value > 0)) continue;
+    const mm = precision.value * scale;
+    if (Number.isFinite(mm) && (best === undefined || mm < best)) best = mm;
+  }
+  return best;
 }
 
 /** Read one simple oriented loop per face, with no inner boundaries or missing coordinates. */

@@ -12,7 +12,7 @@ import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../u
 import { ifcEntityName, isInstantiableEntity, ownAttributes, type StatedEnumAttribute } from "../schema-ifc4x3";
 import { specificEntityOf } from "./legacy-entities";
 import { GeometryReader, apply, boundsIn, boundsOf, compose, hostFrame, type Frame } from "./geometry";
-import { boxEvidence } from "./box-evidence";
+import { boxEvidence, modelPrecisionMm } from "./box-evidence";
 import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
 
 /**
@@ -447,6 +447,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     byType.set(e.type, list);
   }
   const all = (type: string): readonly ReadEntity[] => byType.get(type) ?? [];
+  const precisionMm = modelPrecisionMm(all("IFCGEOMETRICREPRESENTATIONCONTEXT"), scale);
   // A federated file can name several applications. Prefer the occurrence's authoring application.
   const applications = all("IFCAPPLICATION");
   const revitOnly = applications.length > 0 && applications.every(fromRevit);
@@ -1314,7 +1315,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     if (physical && parent.has(e.id)) layers.set(products.length, e.id);
     // A separate IfcRelVoidsElement removes material even when the body alone is rectangular.
     const evidence = physical && !openings && geo.readsLocalPlacement(placementRef)
-      ? boxEvidence(geo, frame, scale, e.args[6], type?.args[6]) : undefined;
+      ? boxEvidence(geo, frame, scale, e.args[6], type?.args[6], precisionMm) : undefined;
     const partExportClass = evidence && boxSchema && !uncertainType.has(e.id) ? partClassOf(e, entity, type, boxSchema) : undefined;
     const typeFamily = type?.type.endsWith("TYPE") ? str(type.args[TYPE_OWN_START - 1])?.trim() : null;
     products.push({
