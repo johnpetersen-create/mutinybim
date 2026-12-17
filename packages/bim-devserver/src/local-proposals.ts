@@ -55,6 +55,7 @@ type RunStatus = "converting" | "landing" | "done" | "failed" | "cancelled";
 /** Reads `ifcPath` into what lands on the branch; stoppable. Swapped out in tests. */
 export type LinkedReader = (input: {
   readonly ifcPath: string;
+  readonly expectedSha256: string;
   readonly read: { readonly sourceId: string; readonly label: string; readonly disciplines: readonly string[]; readonly collectObjectEvidence: boolean;
     readonly placement?: { readonly dx: number; readonly dy: number; readonly dz: number; readonly rotationDeg: number } };
 }) => { readonly result: Promise<ImportSource>; cancel(): void };
@@ -155,6 +156,7 @@ interface Run {
 }
 
 const NOT_FOUND = "That proposal isn't on this local server (it may have restarted). Start Propose changes again.";
+const CHANGED = "The agreement or linked model changed. Close this and open Propose changes again.";
 const STOPPED = "Stopped. Nothing was converted and Main didn't change.";
 
 const projectIdSchema = z.string().min(1).max(200);
@@ -172,6 +174,7 @@ const stopSchema = z.object({ projectId: projectIdSchema, runId: z.string().rege
 
 export class LocalProposals {
   private readonly runs = new Map<string, Run>();
+  private readonly sessionId = randomUUID();
   /** When each person accepted the agreement's current version, on this server. */
   private readonly accepted = new Map<string, { readonly version: string; readonly at: string }>();
   private readonly read: LinkedReader;
@@ -198,13 +201,26 @@ export class LocalProposals {
     for (const run of finished.slice(0, Math.max(0, finished.length - keep + 1))) this.runs.delete(run.id);
   }
 
+  // Acceptance covers the disclosure once per person on this server. The
+  // editor echoes the version string on Start, so also bind that round trip
+  // to the source and placement it displayed, without another checkbox.
+  private proposalVersion(projectId: string, userId: string, source: LinkedProposalSource): string {
+    const { x, y, z, rotationDeg } = source.adjustment;
+    const context = [
+      this.sessionId, AGREEMENT.version, AGREEMENT.sha256, projectId, userId, source.referenceId,
+      source.version?.id, source.version?.sha256, source.label, source.disciplines, source.contributor,
+      x, y, z, rotationDeg,
+    ];
+    return createHash("sha256").update(JSON.stringify(context)).digest("base64url").slice(0, 40);
+  }
+
   async state(projectId: string, referenceId: string, userId: string): Promise<{ status: number; body: unknown }> {
     const source = await this.options.source(projectId, referenceId);
     if (!source) return { status: 404, body: { error: "This linked model isn't in this project any more. Reload the page." } };
     return {
       status: 200,
       body: {
-        agreement: { ...AGREEMENT, acceptedAt: this.accepted.get(userId)?.version === AGREEMENT.version ? this.accepted.get(userId)?.at ?? null : null },
+        agreement: { ...AGREEMENT, version: this.proposalVersion(projectId, userId, source), acceptedAt: this.accepted.get(userId)?.version === AGREEMENT.version ? this.accepted.get(userId)?.at ?? null : null },
         reference: { id: source.referenceId, label: source.label, disciplines: [...source.disciplines], contributor: source.contributor },
         blocked: this.blockedReason(source),
         defaultName: `Proposal: ${source.label}`.slice(0, 70),
@@ -223,21 +239,29 @@ export class LocalProposals {
   }
 
   async start(input: z.infer<typeof startSchema>): Promise<{ status: number; body: unknown }> {
-    if (input.agreementVersion !== AGREEMENT.version) return { status: 409, body: { error: "The agreement changed since this page read it. Close this and open Propose changes again." } };
     const source = await this.options.source(input.projectId, input.referenceId);
     if (!source) return { status: 404, body: { error: "This linked model isn't in this project any more. Reload the page." } };
     const blocked = this.blockedReason(source);
     if (blocked || !source.ifcPath || !source.version?.sha256) return { status: 409, body: { error: blocked ?? "This linked model can't be read yet." } };
+    const userId = input.userId || "local-user";
+    if (input.agreementVersion !== this.proposalVersion(input.projectId, userId, source)) return { status: 409, body: { error: CHANGED } };
     // One read at a time: reading a large file takes much of a laptop's memory.
     if (this.busy()) return { status: 409, body: { error: "Another proposal is still converting on this computer. Wait for it to finish, or stop it, then try again." } };
-    const userId = input.userId || "local-user";
     if (this.accepted.get(userId)?.version !== AGREEMENT.version) this.accepted.set(userId, { version: AGREEMENT.version, at: new Date().toISOString() });
     const run: Run = { id: randomUUID(), projectId: input.projectId, referenceId: input.referenceId, cancelled: false, reading: null, status: "converting", total: 0, landed: 0, branch: null, report: null, error: null };
     this.forgetOldRuns();
     this.runs.set(run.id, run);
     console.log("[bim-devserver/proposals] started", { runId: run.id, referenceId: run.referenceId, versionId: source.version.id });
     const actor: Actor = { id: userId, name: input.personName || "You", kind: "human" };
-    void this.run(run, source, source.ifcPath, source.version.id, input.name, actor).catch((err: unknown) => {
+    const a = source.adjustment;
+    const moved = a.x !== 0 || a.y !== 0 || a.z !== 0 || a.rotationDeg !== 0;
+    const request = {
+      ifcPath: source.ifcPath, expectedSha256: source.version.sha256,
+      // Where the 3D view puts the file (metres there, millimetres here).
+      read: { sourceId: source.version.id, label: source.label, disciplines: [...source.disciplines], collectObjectEvidence: true,
+        ...(moved ? { placement: { dx: a.x * 1000, dy: a.y * 1000, dz: a.z * 1000, rotationDeg: a.rotationDeg } } : {}) },
+    };
+    void this.run(run, request, input.agreementVersion, input.name, actor).catch((err: unknown) => {
       console.error("[bim-devserver/proposals] the run failed", { runId: run.id, err });
       run.status = "failed";
       run.error = "The branch couldn't be made on this local server. Try again; the dev server's log says why.";
@@ -245,21 +269,15 @@ export class LocalProposals {
     return { status: 202, body: { jobId: run.id, runId: run.id, modelId: input.projectId } };
   }
 
-  private async run(run: Run, source: LinkedProposalSource, ifcPath: string, versionId: string, branchName: string, actor: Actor): Promise<void> {
+  private async run(run: Run, request: Parameters<LinkedReader>[0], proposalVersion: string, branchName: string, actor: Actor): Promise<void> {
+    const versionId = request.read.sourceId;
     const finish = (patch: Partial<Pick<Run, "status" | "report" | "error">>) => {
       Object.assign(run, patch);
       console.log("[bim-devserver/proposals] finished", { runId: run.id, status: run.status, landed: run.landed, total: run.total, branch: run.branch?.modelId ?? null });
     };
-    const a = source.adjustment;
-    const moved = a.x !== 0 || a.y !== 0 || a.z !== 0 || a.rotationDeg !== 0;
     let imported: ImportSource;
     try {
-      const reading = this.read({
-        ifcPath,
-        // Where the 3D view puts the file (metres there, millimetres here), so the branch's elements sit on the linked ones.
-        read: { sourceId: versionId, label: source.label, disciplines: [...source.disciplines], collectObjectEvidence: true,
-          ...(moved ? { placement: { dx: a.x * 1000, dy: a.y * 1000, dz: a.z * 1000, rotationDeg: a.rotationDeg } } : {}) },
-      });
+      const reading = this.read(request);
       run.reading = reading;
       if (run.cancelled) reading.cancel();
       imported = await reading.result;
@@ -274,6 +292,13 @@ export class LocalProposals {
     run.status = "landing";
     try {
       const main = await this.options.mainHead(run.projectId);
+      // Conversion can take minutes. Do not attach a previous file or placement to the current link.
+      const current = await this.options.source(run.projectId, run.referenceId);
+      if (run.cancelled) return finish({ status: "cancelled", error: STOPPED });
+      if (main.modelId !== run.projectId || imported.id !== versionId || !current || this.blockedReason(current) ||
+        this.proposalVersion(run.projectId, actor.id, current) !== proposalVersion) {
+        return finish({ status: "failed", error: CHANGED });
+      }
       const base = this.options.landDeps(run.projectId);
       const deps: ImportLandDeps = {
         ...base,
@@ -344,7 +369,7 @@ export class LocalProposals {
         const referenceId = url.searchParams.get("referenceId") ?? "";
         if (!projectOk(projectId)) return send(res, 404, { error: "This local server doesn't serve that project." });
         if (!ID_RE.test(referenceId)) return send(res, 400, { error: "That request is missing the linked model." });
-        const r = await this.state(projectId, referenceId, (url.searchParams.get("userId") ?? "").slice(0, 120) || "local-user");
+        const r = await this.state(projectId, referenceId, (url.searchParams.get("userId") ?? "").slice(0, 120).trim() || "local-user");
         return send(res, r.status, r.body);
       }
       const runMatch = action.match(/^run\/([0-9a-f-]{36})$/);
