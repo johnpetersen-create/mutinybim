@@ -142,7 +142,7 @@ describe("a space drawn as faces that close round one upright prism", () => {
   it("a shaft cut right through it comes back as the room's hole, and its area stays net", () => {
     const f = start();
     const holes = new Map([[0, [[...SHAFT].reverse().map(([x, y]): P3 => [x, y, 0])]], [1, [SHAFT.map(([x, y]): P3 => [x, y, H])]]]);
-    space(f, "1", brep(f, [...prismFaces(L), ...sideFaces(SHAFT, 0, H)], holes));
+    space(f, "1", brep(f, [...prismFaces(L), ...sideFaces([...SHAFT].reverse(), 0, H)], holes));
     const plan = importIfc(f.text(), opts);
     expect(linkedReasons(plan)).toEqual([]);
     const [room] = rooms(plan);
@@ -226,7 +226,7 @@ describe("a space drawn as faces that aren't one upright prism stays linked and 
     const f = start();
     // The L room, 2.5 m tall, and a 1 m square pocket rising 300 mm above its ceiling.
     const [bottom, top, ...sides] = prismFaces(L) as [P3[], P3[], ...P3[][]];
-    const pocket = [SHAFT.map(([x, y]): P3 => [x, y, H + 300]), ...sideFaces(SHAFT, H, 300).map((face) => [...face].reverse())];
+    const pocket = [SHAFT.map(([x, y]): P3 => [x, y, H + 300]), ...sideFaces(SHAFT, H, 300)];
     const holes = new Map([[1, [[...SHAFT].reverse().map(([x, y]): P3 => [x, y, H])]]]);
     space(f, "hall", brep(f, [bottom, top, ...sides, ...pocket], holes));
     const plan = importIfc(f.text(), opts);
@@ -286,4 +286,107 @@ it("a room drawn as faces matches the same room extruded, all it keeps", () => {
   const [room] = rooms(importIfc(f.text(), opts));
   const want = extruded(L);
   expect({ ...shapeOf(room), outline: corners(room?.outline ?? []) }).toEqual({ ...shapeOf(want), outline: corners(want?.outline ?? []) });
+});
+
+/** A 4 m x 3 m room. */
+const SQ: P2[] = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]];
+const ROOM_RULE = ", and a room here is one floor outline with upright sides to a flat ceiling";
+
+/** The one room `faces` make, in each way a file writes faces, or why it stayed linked. */
+function each(faces: readonly (readonly P3[])[], kinds: readonly ("Brep" | "SurfaceModel" | "Tessellation")[] = ["Brep", "SurfaceModel", "Tessellation"]) {
+  return kinds.map((kind) => {
+    const f = start();
+    space(f, "1", kind === "Brep" ? brep(f, faces) : kind === "SurfaceModel" ? surfaceModel(f, faces) : triangles(f, faces), [0, 0, 0], kind);
+    const plan = importIfc(f.text(), opts);
+    return { kind, areas: rooms(plan).map((r) => r.areaSqM), linked: linkedReasons(plan) };
+  });
+}
+
+describe("a room's faces must prove one solid of its volume", () => {
+  it("a box inside another in one body is two solids, not a room with a hole", () => {
+    const inner: P2[] = [[1000, 1000], [2000, 1000], [2000, 2000], [1000, 2000]];
+    for (const got of each([...prismFaces(SQ), ...prismFaces(inner)], ["Brep", "Tessellation"])) {
+      expect(got).toEqual({ kind: got.kind, areas: [], linked: [`its shape is faces that make more than one closed solid (a cavity inside it, or one solid inside or beside another)${ROOM_RULE}`] });
+    }
+  });
+
+  it("a face turned the wrong way encloses the wrong volume, and says so", () => {
+    const faces = prismFaces(SQ);
+    faces[3] = [...(faces[3] as P3[])].reverse();
+    for (const got of each(faces, ["Brep"])) {
+      expect(got).toEqual({ kind: got.kind, areas: [], linked: [`its shape is faces that don't all face the same way (some point into the room)${ROOM_RULE}`] });
+    }
+  });
+
+  it("a side split across or along, its edges meeting in a T, is still the room", () => {
+    const [bottom, top, side, ...rest] = prismFaces(SQ) as [P3[], P3[], P3[], ...P3[][]];
+    const across: P3[][] = [[[0, 0, 0], [4000, 0, 0], [4000, 0, 1000], [0, 0, 1000]], [[0, 0, 1000], [4000, 0, 1000], [4000, 0, H], [0, 0, H]]];
+    const along: P3[][] = [[[0, 0, 0], [1500, 0, 0], [1500, 0, H], [0, 0, H]], [[1500, 0, 0], [4000, 0, 0], [4000, 0, H], [1500, 0, H]]];
+    expect(side[0]).toEqual([0, 0, 0]);
+    for (const split of [across, along]) {
+      for (const got of each([bottom, top, ...split, ...rest])) expect(got).toEqual({ kind: got.kind, areas: [12], linked: [] });
+    }
+  });
+});
+
+describe("a room's faces that aren't one prism say what is wrong", () => {
+  const why = (faces: readonly (readonly P3[])[]) => each(faces, ["Brep"])[0]?.linked;
+
+  it("a ceiling tilted 3 mm across the room slopes", () => {
+    const tilt = (x: number, y: number): P3 => [x, y, H + (3 * y) / 3000];
+    const sides = SQ.map(([x, y], i): P3[] => {
+      const [nx, ny] = SQ[(i + 1) % 4] as P2;
+      return [[x, y, 0], [nx, ny, 0], tilt(nx, ny), tilt(x, y)];
+    });
+    expect(why([[...SQ].reverse().map(([x, y]): P3 => [x, y, 0]), SQ.map(([x, y]) => tilt(x, y)), ...sides])).toEqual([SLOPED]);
+  });
+
+  it("a 0.3 mm jog in the outline", () => {
+    expect(why(prismFaces([[0, 0], [2000, 0], [2000, 0.3], [4000, 0.3], [4000, 3000], [0, 3000]]))).toEqual([`its shape is faces with a jog or sliver in the outline narrower than 0.5 mm${ROOM_RULE}`]);
+  });
+
+  it("a closed cavity floating inside it", () => {
+    const inner: P2[] = [[1000, 1000], [2000, 1000], [2000, 2000], [1000, 2000]];
+    expect(why([...prismFaces(SQ), ...prismFaces(inner, 500, 1000).map((face) => [...face].reverse())])).toEqual([`its shape is faces that make more than one closed solid (a cavity inside it, or one solid inside or beside another)${ROOM_RULE}`]);
+  });
+
+  it("a face written twice", () => {
+    const faces = prismFaces(SQ);
+    expect(why([...faces, faces[3] as P3[]])).toEqual([`its shape is faces with one face written twice${ROOM_RULE}`]);
+  });
+
+  it("an outline that touches itself at a corner", () => {
+    expect(why(prismFaces([[0, 0], [2000, 0], [2000, 2000], [4000, 2000], [4000, 4000], [2000, 4000], [2000, 2000], [0, 2000]]))).toEqual([`its shape is faces that meet more than twice along one edge (an outline that touches itself, say)${ROOM_RULE}`]);
+  });
+});
+
+describe("what a room keeps of the file", () => {
+  const BOW_TIE: P2[] = [[0, 0], [4000, 3000], [4000, 0], [0, 3000]];
+
+  it("an outline that crosses itself stays linked, drawn as faces or extruded", () => {
+    const f = start();
+    space(f, "1", brep(f, prismFaces(BOW_TIE)));
+    space(f, "2", f.extrude(f.polygon(BOW_TIE), H), [10000, 0, 0], "SweptSolid");
+    const plan = importIfc(f.text(), opts);
+    expect(rooms(plan)).toEqual([]);
+    expect(linkedReasons(plan)).toEqual(["its outline crosses itself", "its outline crosses itself"]);
+  });
+
+  it("a floor 1.2 m above its level comes in on the level, with a note", () => {
+    const f = start();
+    space(f, "M1", brep(f, prismFaces(SQ, 1200, 2000)));
+    const plan = importIfc(f.text(), opts);
+    expect(rooms(plan).map((r) => r.areaSqM)).toEqual([12]);
+    expect(plan.report.notes.filter((n) => n.startsWith("M1:"))).toEqual([expect.stringMatching(/^M1: its floor is .+ above its level in the file, and a room here sits on its level$/)]);
+  });
+
+  it("an opening the file cuts out of it comes in with a note, its area whole", () => {
+    const f = start();
+    const s = space(f, "O1", brep(f, prismFaces(SQ)));
+    const o = f.add("IFCOPENINGELEMENT", `${f.guid()},$,'O',$,$,#${f.place(f.storeyPlacements.get("Level 1") ?? null, f.axis3([1000, 1000, 0]))},#${f.body([f.extrude(f.rect(1000, 1000), H)])},$,.OPENING.`);
+    f.add("IFCRELVOIDSELEMENT", `${f.guid()},$,$,$,#${s},#${o}`);
+    const plan = importIfc(f.text(), opts);
+    expect(rooms(plan).map((r) => r.areaSqM)).toEqual([12]);
+    expect(plan.report.notes).toContain("O1: the file cuts 1 opening out of it, and a room here keeps none, so its area doesn't take it off");
+  });
 });

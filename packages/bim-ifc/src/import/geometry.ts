@@ -1,7 +1,7 @@
 import { OUTLINE_WITH_HOLES, polygonAreaAndCentroid, type ImportExtrusion, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { closedMesh, mergeCoplanar, type MeshFace } from "./mesh-faces";
-import { ROOM_SEPARATE_SOLIDS, closedFaces, roomFacesWhy } from "./room-faces";
+import { ROOM_SEPARATE_SOLIDS, closedRoomFaces, roomFacesWhy, roomPrismProblem } from "./room-faces";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
 import { trimmedBox } from "./box-trims";
 import { cappedPrism, clipFootCut, clipTopCut, withFootCut, withTopCut } from "./top-cuts";
@@ -734,8 +734,8 @@ export class GeometryReader {
           const again = this.fitFaces(this.shellFaces(e.args[0], frame), opts);
           if (again && typeof again !== "string") prism = again;
         } else if (prism && opts.memberSections) prism = roundMemberPrism(prism);
-        // A brep says its shell is closed; a room's faces must show it (a missing face proves no prism).
-        if (prism && typeof prism !== "string" && opts.explainFaces && !closedFaces(this.shellFaces(e.args[0], frame))) prism = "faces that don't close round a solid";
+        // A brep says its shell is closed; a room's faces must show it, and enclose the prism's volume (`roomPrismProblem`).
+        if (prism && typeof prism !== "string" && opts.explainFaces) prism = roomPrismProblem(this.shellFaces(e.args[0], frame), prism) ?? prism;
         if (prism && typeof prism !== "string") {
           this.pushPrism(prism, out);
           return;
@@ -1054,7 +1054,8 @@ export class GeometryReader {
     if (!opts.meshPrisms && !opts.meshPrismsAlong) return null;
     if (typeof faces === "string") return faces;
     if (faces.reduce((n, f) => n + f.loops.reduce((m, loop) => m + loop.length, 0), 0) > MESH_MAX_CORNERS) return "too many faces";
-    if (!closedMesh(faces)) return "faces that don't close round a solid";
+    // A room's side may be split across or along, its edges meeting in a T: it still closes (`closedRoomFaces`).
+    if (!(opts.explainFaces ? closedRoomFaces(faces) : closedMesh(faces))) return "faces that don't close round a solid";
     const fit = (set: readonly MeshFace[]) => (opts.meshPrisms ? GeometryReader.meshPrismOf(set) : meshPrismAlongOf(set));
     let prism = fit(faces);
     // Surface models do not promise closure. Only try the extra cuts once every edge has a mate.
@@ -1072,6 +1073,8 @@ export class GeometryReader {
         }
       }
     }
+    // A room's faces must also enclose the prism's volume: two solids in one shell read as a room with a hole otherwise.
+    if (typeof prism !== "string" && opts.explainFaces) return roomPrismProblem(faces, prism) ?? prism;
     return typeof prism !== "string" && opts.memberSections ? roundMemberPrism(prism) : prism;
   }
 
