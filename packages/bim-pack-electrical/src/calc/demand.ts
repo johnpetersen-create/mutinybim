@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { continuousClassRule, necCite, type NecClause, type NecEdition, type DemandStep, type LightingOccupancy, type CalcIssue, type CalcOutput, type CalcStep, type CalcValue, type Citation, ampsFromVa, q, round } from "@permitzip/bim-calc";
 import { nextStandardRating } from "./nec";
+import { loadClassSchema } from "../catalog/load-classes";
 
 /**
  * NEC Article 220 demand at one node (a panel, a switchboard, a service):
@@ -12,15 +13,25 @@ import { nextStandardRating } from "./nec";
  * children's demands: a quantity-based factor (220.56 kitchen equipment) is
  * applied to the count at this node, so the MDP and the panel that serves the
  * kitchen get different factors for the same equipment.
+ *
+ * The class of a load is open: any class registered with the Electrical
+ * add-on (`loadClasses()`). `LOAD_CLASSES` are the eight these rules have a
+ * row for. A class outside them has no rule here, so it is counted at 100% on
+ * its own line and the result says so; it is never dropped. A reduced factor
+ * for such a class is a firm's or a project's decision, in a demand profile.
  */
 
+/** The classes the standard method here has its own row for. Loads take any registered class (`loadClasses()`). */
 export const LOAD_CLASSES = ["lighting", "receptacle", "kitchen", "motor", "hvac", "heating", "cooling", "other"] as const;
 export type LoadClass = (typeof LOAD_CLASSES)[number];
+const LISTED: ReadonlySet<string> = new Set(LOAD_CLASSES);
+/** The line a class with no rule is counted on: the same key and words as the NEC demand profile's `unlisted` rule (`necDemandProfile`). */
+export const UNLISTED_DEMAND_ROW = { key: "unlisted", label: "Other (no rule in this profile)" } as const;
 
 const LOAD = z
   .object({
     label: z.string().trim().min(1).max(120).optional(),
-    class: z.enum(LOAD_CLASSES).describe("lighting (general lighting), receptacle (non-dwelling receptacles, 180 VA each per 220.14), kitchen (commercial kitchen equipment, 220.56), motor, hvac (motor-driven equipment at 100%, eligible as the largest motor), heating and cooling (noncoincident: the larger set counts, 220.60), other (100%)."),
+    class: loadClassSchema().describe("lighting (general lighting), receptacle (non-dwelling receptacles, 180 VA each per 220.14), kitchen (commercial kitchen equipment, 220.56), motor, hvac (motor-driven equipment at 100%, eligible as the largest motor), heating and cooling (noncoincident: the larger set counts, 220.60), other (100%). Any other registered load class (electrical.catalog lists them) has no rule in this method and is counted at 100% on the line \"Other (no rule in this profile)\"."),
     va: z.number().positive().max(10_000_000).describe("Apparent power of ONE unit, VA. For a motor give V x FLA (x √3 three-phase)."),
     quantity: z.number().int().min(1).max(10_000).default(1),
     continuous: z.boolean().optional().describe("Runs 3 hours or more. Default from the code pack: lighting, and heating (fixed electric space heating, 424.4(B)); false otherwise."),
@@ -100,7 +111,7 @@ export interface DemandOptions {
 export function demandLoad(nec: NecEdition, input: DemandInput, options: DemandOptions = {}): CalcOutput<DemandDetail> {
   const issues: CalcIssue[] = [];
   const steps: CalcStep[] = [];
-  const units = new Map<LoadClass, Unit[]>();
+  const units = new Map<string, Unit[]>();
   for (const [i, l] of input.loads.entries()) {
     const list = units.get(l.class) ?? [];
     if (l.quantity > 0) list.push({ va: l.va, continuous: l.continuous ?? continuousClassRule(nec, l.class) !== null, label: l.label ?? `${l.class} ${i + 1}`, quantity: l.quantity });
@@ -184,6 +195,14 @@ export function demandLoad(nec: NecEdition, input: DemandInput, options: DemandO
 
   const other = units.get("other") ?? [];
   if (other.length > 0) row("other", "Other", other, sum(other), "100%", [atFull]);
+
+  // A registered class this method has no rule for: counted in full on its own line, never dropped.
+  const unlisted = [...units.keys()].filter((c) => !LISTED.has(c)).sort();
+  const unlistedUnits = unlisted.flatMap((c) => units.get(c) ?? []);
+  if (unlistedUnits.length > 0) {
+    row(UNLISTED_DEMAND_ROW.key, UNLISTED_DEMAND_ROW.label, unlistedUnits, sum(unlistedUnits), "100%", [atFull]);
+    issues.push({ severity: "info", message: `NEC ${nec.edition} Article 220${input.occupancy === "other" ? "" : ` (${input.occupancy} lighting)`} has no rule for ${unlisted.join(", ")}; counted at 100%.`, cite: [atFull] });
+  }
 
   const connectedVa = rows.reduce((a, r) => a + r.connectedVa, 0) + (omitted ? sum(omitted === "cooling" ? cooling : heating) : 0);
   const demandVa = rows.reduce((a, r) => a + r.demandVa, 0);

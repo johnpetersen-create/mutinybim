@@ -1,5 +1,6 @@
 import { catalogElementId, linkAdapterId, type BimElement, type ConductorSet, type MeasureRuleDef, type PartInstance, type ServiceLink } from "@permitzip/bim-kernel";
-import { necRuleSets } from "./calc/aggregation-rules";
+import { NEC_EDITIONS } from "@permitzip/bim-calc";
+import { necRulesFor } from "./calc/aggregation-rules";
 import { linkConstruction } from "./catalog/feeder-types";
 import { electricalConnectorOf } from "./connections/systems";
 
@@ -129,9 +130,8 @@ function effectiveConductors(elements: Elements, link: ServiceLink): ConductorSe
   if (link.role !== "branch") return null;
   const ratingA = link.electrical?.ratingA;
   if (ratingA === undefined || !Number.isFinite(ratingA) || ratingA <= 0) return null;
-  const ruleSets = necRuleSets();
-  const rules = ruleSets[ruleSets.length - 1];
-  const min = rules?.conductorsFor?.(ratingA, "cu");
+  // The newest edition's standard rules, by id: the list also holds occupancy variants and profiles.
+  const min = necRulesFor(NEC_EDITIONS[NEC_EDITIONS.length - 1]!).conductorsFor?.(ratingA, "cu");
   if (!min) return null;
   const poles = hots(elements, link);
   return {

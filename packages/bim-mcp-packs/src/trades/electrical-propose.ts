@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { schemaOnce, schemaOnce2, schemaOnce3 } from "../support/edit-schemas";
 import { resolveNecEdition, type NecEditionYear } from "@permitzip/bim-calc";
-import { readEquipmentList, serviceSize, type LoadClass, acceptProposalCommand, buildProposal, type ProposeArgs, type ReceptacleProposal, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, EQUIPMENT_LIST_ARGS, PROPOSE_ARGS } from "@permitzip/bim-pack-electrical";
+import { readEquipmentList, serviceSize, acceptProposalCommand, buildProposal, type ProposeArgs, type ReceptacleProposal, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, EQUIPMENT_LIST_ARGS, PROPOSE_ARGS } from "@permitzip/bim-pack-electrical";
 import { MARK_MAX_LENGTH, traceRoomsCommand, type ModelState } from "@permitzip/bim-kernel";
 import { tradeBaseRevision as baseRevision, explain, failure, runEdit, tradeTarget as target, text, withSession, type Extra, type ResolveBimCaller } from "../runtime";
 import type { ProjectAdoptionLookup } from "../calc/capabilities";
@@ -184,7 +184,7 @@ export function registerBimElectricalProposeTools(server: McpServer, caller: Res
           const named = stray.map((c) => (c.line === headerLine ? `line ${c.line} (the header row)` : `line ${c.line}`)).join(", ");
           return failure(`classes names ${named}, which has no equipment row. Lines count the pasted text's non-blank lines from 1, header included${headerLine ? ` (the header is line ${headerLine})` : ""}; equipment rows are on ${lineRanges(dataLines)}. Send classes by those line numbers.`);
         }
-        const confirmed = new Map<number, LoadClass>((args.classes ?? []).map((c) => [c.line, c.class]));
+        const confirmed = new Map<number, string>((args.classes ?? []).map((c) => [c.line, c.class]));
         const usable = rows.filter((r) => r.va !== null && r.va > 0);
         const out = usable.length > 0 ? serviceSize(nec.edition, { voltage_v: args.voltage_v, phases: args.phases, occupancy: args.occupancy, spare_pct: args.spare_pct, items: usable.map((r) => ({ label: [r.tag, r.description].filter(Boolean).join(" "), class: confirmed.get(r.line) ?? r.suggestedClass, va: r.va ?? 0, quantity: r.quantity })) }) : null;
         return text({

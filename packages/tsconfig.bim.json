@@ -107,5 +107,5 @@
       "@permitzip/bim-editor/*": ["./bim-editor/src/*"]
     }
   },
-  "include": ["bim-*/src/**/*.ts", "bim-*/src/**/*.tsx", "bim-*/__tests__/**/*.ts", "bim-*/__tests__/**/*.tsx", "bim-*/scripts/**/*.ts"]
+  "include": ["bim-*/src/**/*.ts", "bim-*/src/**/*.tsx", "bim-*/__tests__/**/*.ts", "bim-*/__tests__/**/*.tsx", "bim-*/scripts/**/*.ts", "../scripts/bim/check-ifc-ids.mts", "../scripts/bim/__tests__/**/*.ts"]
 }

@@ -36,6 +36,7 @@ export * from "./connections/balance";
 export * from "./connections/check";
 export * from "./connections/dedicated-circuits";
 export * from "./connections/engine";
+export * from "./connections/demand-area";
 export * from "./connections/equipment";
 export * from "./connections/equipment-connection";
 export * from "./connections/estimates";

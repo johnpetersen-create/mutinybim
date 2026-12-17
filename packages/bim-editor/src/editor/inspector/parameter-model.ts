@@ -1,6 +1,7 @@
 import { BASELINE_KIND_FACETS, EQUIPMENT_DEFAULT_COLUMNS } from '@permitzip/bim-library'
 import { BUILTIN_FACET_REGISTRY, builtinRegistry, groupParametersByFacet, partParameters, recognizes, withPackParameters, type FacetRegistry, type FieldDef, type ModelState, type ParamDef, type ParameterDef, type ParamValue, type PartInstance, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { convert, displayUnit, type DisplayProfile, type Kind, type UnitCode } from '@permitzip/bim-units'
+import { NODE_DEMAND_AREA_KEY, NODE_DEMAND_FACTS_KEY, NODE_DEMAND_PROFILE_KEY, NODE_DEMAND_REASON_KEY, NODE_DEMAND_ZONE_KEY, distributionOf } from '@permitzip/bim-pack-electrical'
 import { parseParameterText, type EquipmentParameter, type ParameterSource } from '../equipment-list/parameters'
 
 /**
@@ -267,4 +268,21 @@ export function planParameterEdit(
     values[p.name] = read.value
   }
   return { values, packValues, declare }
+}
+
+/** The disconnect values the unified disconnect card edits. */
+const UNIFIED_DISCONNECT_KEYS: readonly string[] = ['electrical.disconnect_required', 'electrical.local_disconnect', 'electrical.disconnect_note']
+/** The demand values the panel's Demand profile form edits, with its reason guard and area check. */
+export const PANEL_DEMAND_FORM_KEYS: readonly string[] = [NODE_DEMAND_PROFILE_KEY, NODE_DEMAND_REASON_KEY, NODE_DEMAND_ZONE_KEY, NODE_DEMAND_AREA_KEY, NODE_DEMAND_FACTS_KEY]
+
+/**
+ * Instance values a dedicated control edits, so the generic parameter list
+ * leaves them out and no value has two controls: the disconnect card's, and
+ * on distribution equipment (a panel, switchboard or transformer) the
+ * Demand profile form's.
+ */
+export function keysEditedElsewhere(part: PartInstance, elements: ModelState['elements'] | undefined, options: { readonly unifiedDisconnectCard: boolean }): ReadonlySet<string> {
+  const keys = new Set<string>(options.unifiedDisconnectCard ? UNIFIED_DISCONNECT_KEYS : [])
+  if (elements && distributionOf(elements, part)) for (const key of PANEL_DEMAND_FORM_KEYS) keys.add(key)
+  return keys
 }

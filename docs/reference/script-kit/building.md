@@ -133,13 +133,13 @@ export default defineScript({
 
 ## building.floor
 
-A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
+A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id. A sloped floor (a parking ramp, a topping over sloped double tees) takes `slope: { directionDeg, pitch }`: it rises `pitch` (0.05 is 5%) toward `directionDeg` from its low edge, where `baseOffset` is measured; its thickness stays plumb.
 
 ```ts
-floor(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly holes?: readonly (readonly PlanPoint[])[]; readonly spanDirectionDeg?: number; readonly baseOffset?: Measure; readonly classId?: string; readonly occupancy?: string; readonly mark?: string }): string
+floor(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly holes?: readonly (readonly PlanPoint[])[]; readonly spanDirectionDeg?: number; readonly baseOffset?: Measure; readonly slope?: { readonly directionDeg: number; readonly pitch: number }; readonly classId?: string; readonly occupancy?: string; readonly mark?: string }): string
 ```
 
-Topics: floor, slab, roof deck, floor deck, span direction, holes, stairwell, material, structure
+Topics: floor, slab, roof deck, floor deck, span direction, holes, stairwell, material, structure, sloped floor, ramp, parking ramp, slope, topping
 
 <details><summary>Example script</summary>
 
@@ -151,6 +151,8 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.floor(ctx, { level: "L2", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(6), classId: "struct.floor_deck", spanDirectionDeg: 90, occupancy: "office_space", material: "architecture.concrete_slab" });
+    // A 5% parking ramp rising toward east from Level 1, 20 ft long: its top is 1 ft higher at the far end.
+    building.floor(ctx, { level: "L1", points: [{ x: units.ft(40), y: units.ft(0) }, { x: units.ft(60), y: units.ft(0) }, { x: units.ft(60), y: units.ft(20) }, { x: units.ft(40), y: units.ft(20) }], thickness: units.in(8), slope: { directionDeg: 0, pitch: 0.05 } });
   },
 });
 ```
@@ -527,13 +529,13 @@ export default defineScript({
 
 ## building.beam
 
-A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth` or AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id.
+A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth` or AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. A sloped beam (a parking ramp's double tee or inverted tee) takes `startOffset` and `endOffset`, each end's top above the level; its ends stay plumb and its depth vertical, up to 45°. Quantities measure it along its slope.
 
 ```ts
-beam(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly section?: string; readonly grade?: string; readonly elasticModulus?: Measure; readonly camber?: Measure; readonly mark?: string; readonly baseOffset?: Measure; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
+beam(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly section?: string; readonly grade?: string; readonly elasticModulus?: Measure; readonly camber?: Measure; readonly mark?: string; readonly baseOffset?: Measure; readonly startOffset?: Measure; readonly endOffset?: Measure; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
 ```
 
-Topics: beam, framing, steel, concrete, wide flange, structure, width, depth, deflection, elastic modulus
+Topics: beam, framing, steel, concrete, wide flange, structure, width, depth, deflection, elastic modulus, sloped beam, ramp, parking ramp, double tee, precast, start offset, end offset
 
 <details><summary>Example script</summary>
 
@@ -545,6 +547,8 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.beam(ctx, { level: "L2", from: { x: units.ft(0), y: units.ft(14) }, to: { x: units.ft(18), y: units.ft(14) }, section: "W16X26", grade: "A992", elasticModulus: units.of("stress", 29000, "ksi"), mark: "B1" });
+    // A sloped precast double tee on a 5% ramp: 59.5 ft long, its top rising 2.975 ft from start to end.
+    building.beam(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(30) }, to: { x: units.ft(59.5), y: units.ft(30) }, width: units.ft(12), depth: units.in(30), startOffset: units.ft(0), endOffset: units.ft(2.975), mark: "DT-R1" });
   },
 });
 ```

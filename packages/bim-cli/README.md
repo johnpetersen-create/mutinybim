@@ -79,6 +79,30 @@ schedule's native items and visible quantity columns, not all quantities on the
 sheet. Schedules that include linked model rows and sheets requiring
 host-supplied image bytes aren't supported by this command.
 
+To pair drawing PDFs and workbooks for several explicitly selected sheets
+from the same saved revision, use `--selection pairs.json` instead of
+`--sheet` and `--schedule`. The selection file is ordered and names one
+schedule per sheet by exact sheet ID or unique number.
+Give each pair exactly one `sheet` and one `schedule` field. Repeating either
+field refuses the whole selection.
+
+```json
+[
+  { "sheet": "Q-101", "schedule": "lower-wall-quantities" },
+  { "sheet": "Q-102", "schedule": "upper-wall-quantities" }
+]
+```
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs export quantities saved.model.json --selection pairs.json --revision 1 --out selected-handoff.zip
+```
+
+Each selected pair keeps its own workbook, full drawing PDF and report in
+`sheets/01/`, `sheets/02/`, and so on. The top-level receipt records the
+common model digest, each sheet and schedule identity, and each artifact's
+exact byte count and hash. One invalid pair refuses the archive. There is no
+combined quantity total or issue publication.
+
 To try it with synthetic data:
 
 ```sh

@@ -10,6 +10,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.powerScenario`](#electricalpowerscenario): Review declared PV, inverter, storage, generator, transfer, grid and load interfaces with saved source pins.
 - [`electrical.luminaireSourceEvidence`](#electricalluminairesourceevidence): Review saved native fixture IDs, effective LM-63 distribution hashes, representative fallback, ratings, and aiming without emitting IES text.
 - [`electrical.setLuminaireIes`](#electricalsetluminaireies): Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata, to one or more placed luminaires or all instances of a luminaire part type.
+- [`electrical.saveDemandProfile`](#electricalsavedemandprofile): Keeps a demand profile with the project as a demand_profile catalog record named by the profile's id, and returns the id.
+- [`electrical.applyLibraryDemandProfile`](#electricalapplylibrarydemandprofile): Saves a copy of a firm library's demand profile item (type demand_profile) in this project, recording the library item id and revision it came from.
+- [`electrical.setDemandProfile`](#electricalsetdemandprofile): Makes a panel, switchboard or transformer name its own demand profile (a rules id or a saved name), with the required reason and optionally the facts the profile reads; profile: null clears it.
 - [`electrical.runPhotometrics`](#electricalrunphotometrics): Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model.
 - [`electrical.runDaylightAnalysis`](#electricalrundaylightanalysis): Runs a CIE Sky Dome + direct solar beam daylighting and Daylight Factor (DF%) study across active spaces/rooms with 4-bounce diffuse patch radiosity, glazing visible transmittance (T_vis), and 3D wall/ceiling/roof/furniture occlusion (skyModel: "cie_overcast" | "cie_clear" | "cie_intermediate").
 - [`electrical.exportRadiance`](#electricalexportradiance): Exports the live working model into standard LBNL Radiance scene text files (`materialsRad`, `geometryRad`, `luminairesRad`, `skyRad`, `sensorGridPts`, `iesFiles`, and `oconv`/`rtrace`/`rpict`/`evalglare` commands) using exact kernel.material LRV/T_vis and luminaire IES webs — zero runtime Radiance dependency.
@@ -152,6 +155,88 @@ export default defineScript({
   run(ctx) {
     const lt = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led@1", at: { x: units.ft(8), y: units.ft(8) }, height: units.ft(9), mark: "F1" });
     electrical.setLuminaireIes(ctx, lt, { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true, lld: 0.9, ldd: 0.92 });
+  },
+});
+```
+
+</details>
+
+## electrical.saveDemandProfile
+
+Keeps a demand profile with the project as a demand_profile catalog record named by the profile's id, and returns the id. A profile is derived from a registered one (`{ id, label, version, base: "nec-2023", overrides: [{ line: "receptacle", rule: { kind: "full" }, reason: "why", by: "who" }] }`; every override needs a reason, printed as that line's citation) or whole (schema 2: `loadUnit: { kind: "power_apparent", unit: "VA" }`, `lines` of pooled load classes, each with a `rule` and a `cite`, and `unlisted`). Rules: `full`, `factor`, `stepped`, `by_count`, `value_by_count`, `ranked`, `curve`, `larger_of`, `smaller_of`, and `formula` (`{ kind: "formula", expression: "{total} * 0.5 + {fact.floor_area} * 10 VA/m2" }`, unit-checked before it runs). `facts` saved with it give the values it declares, each in its declared unit; a negative one is refused. A whole profile is checked when saved, a derived one against its base when used. A schedule stores the id as its rules (`documents.formSchedule(ctx, { kind: "panel", element, rules: id })`), `ctx.read("electrical.loads", { profile: id })` reads under it (with no `nec_edition` and no recorded code, under its saved edition), the editor's Demand figures menu lists it, and `ctx.read("electrical.catalog", { kind: "demand_profiles" })` lists the saved ones. A registered rule set keeps its id: a record named like one, in any spelling, is refused. A saved profile that can no longer be evaluated prints why on the schedule and shows connected loads only. Load classes are open: Electrical registers the eight the NEC standard method has a row for (`lighting`, `receptacle`, `kitchen`, `motor`, `hvac`, `heating`, `cooling`, `other`), another add-on can register more (a range, a dryer, EV charging), and `ctx.read("electrical.catalog", { kind: "load_classes" })` lists them as `load_classes: [{ id, label }]`. A connection type's `loadClass`, a connector's and a part's `load_class` take any of them, and a profile line names them in `classes`. The registered NEC methods count a class they have no rule for at 100% on the line `unlisted` and a note names it; a reduced factor for it is a firm's or project's decision, a line in a derived or whole profile. A profile that can't be evaluated, or has no rule for a class on the panel, is refused in words.
+
+```ts
+saveDemandProfile(ctx: ScriptContext, spec: DemandProfileSaveSpec): string
+```
+
+Topics: demand profile, demand factor, load calculation, nec 220, project profile, save profile, diversity, formula rule, load class, load classes, load_classes, unlisted, EV charging
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const id = electrical.saveDemandProfile(ctx, { edition: "2023", description: "Example figure, a firm decision", profile: { id: "project.benches", label: "Project profile: bench receptacles at 100%", version: "1", base: "nec-2023", overrides: [{ line: "receptacle", rule: { kind: "full" }, reason: "Bench circuits run together (example)" }] } });
+    ctx.label("Saved demand profile " + id);
+  },
+});
+```
+
+</details>
+
+## electrical.applyLibraryDemandProfile
+
+Saves a copy of a firm library's demand profile item (type demand_profile) in this project, recording the library item id and revision it came from. The model keeps its copy when the library changes; apply the newer item to take the change. Returns the profile id.
+
+```ts
+applyLibraryDemandProfile(ctx: ScriptContext, item: DemandProfileItem, spec?: { edition?: string; description?: string }): string
+```
+
+Topics: demand profile, firm library, library item, reuse, firm standard, load calculation
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const item = { id: "firm:demand:benches", revision: 1, key: "firm.benches", name: "Firm bench receptacles", trade: "electrical", edition: "2023", profile: { id: "firm.benches", label: "Project profile: bench receptacles at 100%", version: "1", base: "nec-2023", overrides: [{ line: "receptacle", rule: { kind: "full" }, reason: "Bench circuits run together (example)" }] } };
+    const id = electrical.applyLibraryDemandProfile(ctx, item);
+    ctx.label("Applied firm demand profile " + id);
+  },
+});
+```
+
+</details>
+
+## electrical.setDemandProfile
+
+Makes a panel, switchboard or transformer name its own demand profile (a rules id or a saved name), with the required reason and optionally the facts the profile reads; profile: null clears it. It sets `electrical.demand_profile`, `electrical.demand_profile_reason` and `electrical.demand_facts` (text, each fact in the profile's unit: `"floor_area=120; small_appliance_circuits=2; laundry_circuits=1"`). Its schedule, tags and the electrical reads that ask for no occupancy, method or profile then work that node under it and print `Set on <mark>: <reason>`; the answer carries `override: { profile, reason, used }`. A missing reason or unknown profile leaves the default rules in effect and the schedule says why. If the profile exists but its base or facts fail, the schedule keeps connected loads and shows the refusal, and the load and feeder reads refuse the calculation. Each board upstream uses its own rules for spare capacity, and `electrical.check` with no occupancy, method or profile checks each node under its own. Facts: nearest wins, the read's `facts`, then the node's, then those saved with the profile; the notes say which were set on the node and which it could not read. For 220.82 give a positive area in m² for one dwelling: a manual `electrical.demand_floor_area_m2` (e.g. 120) or a zone id in `electrical.demand_area_zone` (`ctx.edit({ type: "create_zone", zoneId: "unit-a", name: "Unit A", purpose: "electrical_load_region", spaceIds: [kitchenId, livingId] })`). A zone takes priority over a manual value and a broken link refuses the calculation. A single-panel read's `facts.floor_area` is a what-if for that read alone and leaves the schedule unchanged; `electrical.check` takes each served area from its node. A library default cannot establish area. Review `demand.areaBasis` (source, selected spaces, use categories) and check gross versus net area and exclusions before issue.
+
+```ts
+setDemandProfile(ctx: ScriptContext, node: string | PlacedPart, spec: NodeDemandProfileSpec): void
+```
+
+Topics: demand profile, panel override, node override, override demand, demand facts, floor area, reason, load calculation, electrical.demand_profile, demand_profile_reason, electrical.demand_facts, electrical.demand_area_zone, electrical.demand_floor_area_m2
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const lp = equipment.place(ctx, { level: "L1", type: "builtin:panelboard-225-480@1", at: { x: units.ft(2), y: units.ft(2) }, mark: "LP-1" });
+    electrical.setDemandProfile(ctx, lp, { profile: "nec-2023-hospital", reason: "Patient-care wing (example)", facts: { floor_area: 120 } });
   },
 });
 ```

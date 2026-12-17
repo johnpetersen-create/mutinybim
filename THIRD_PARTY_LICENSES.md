@@ -20,19 +20,12 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | @floating-ui/dom | 1.8.0 | MIT | https://github.com/floating-ui/floating-ui |
 | @floating-ui/react-dom | 2.1.9 | MIT | https://github.com/floating-ui/floating-ui |
 | @floating-ui/utils | 0.2.12 | MIT | https://github.com/floating-ui/floating-ui |
-| @gltf-transform/core | 4.5.1 | MIT | https://github.com/donmccurdy/glTF-Transform |
-| @gltf-transform/extensions | 4.5.1 | MIT | https://github.com/donmccurdy/glTF-Transform |
-| @gltf-transform/functions | 4.5.1 | MIT | https://github.com/donmccurdy/glTF-Transform |
 | @hono/node-server | 2.1.11 | MIT | https://github.com/honojs/node-server |
-| @img/colour | 1.1.0 | MIT | https://github.com/lovell/colour |
-| @img/sharp-darwin-arm64 | 0.35.6 | Apache-2.0 | https://github.com/lovell/sharp |
-| @img/sharp-libvips-darwin-arm64 | 1.3.5 | LGPL-3.0-or-later | https://github.com/lovell/sharp-libvips |
 | @jridgewell/gen-mapping | 0.3.13 | MIT | https://github.com/jridgewell/sourcemaps |
 | @jridgewell/remapping | 2.3.5 | MIT | https://github.com/jridgewell/sourcemaps |
 | @jridgewell/resolve-uri | 3.1.3 | MIT | https://github.com/jridgewell/resolve-uri |
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT | https://github.com/jridgewell/sourcemaps |
 | @jridgewell/trace-mapping | 0.3.31 | MIT | https://github.com/jridgewell/sourcemaps |
-| @jscadui/3mf-export | 0.5.0 | MIT | https://www.npmjs.com/package/@jscadui/3mf-export |
 | @modelcontextprotocol/sdk | 1.32.2 | MIT | https://github.com/modelcontextprotocol/typescript-sdk |
 | @napi-rs/canvas | 1.2.1 | MIT | https://github.com/Brooooooklyn/canvas |
 | @napi-rs/canvas-darwin-arm64 | 1.2.1 | MIT | https://github.com/Brooooooklyn/canvas |
@@ -157,7 +150,6 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | @types/d3-shape | 3.2.0 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | @types/d3-time | 3.0.4 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | @types/d3-timer | 3.0.2 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
-| @types/ndarray | 1.1.0 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | @types/react | 19.3.3 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | @types/react-dom | 19.3.0 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | @types/use-sync-external-store | 0.0.6 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
@@ -174,20 +166,17 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | class-variance-authority | 0.7.1 | Apache-2.0 | https://github.com/joe-bell/cva |
 | clsx | 2.1.1 | MIT | https://github.com/lukeed/clsx |
 | cmdk | 1.1.1 | MIT | https://github.com/pacocoursey/cmdk |
-| commander | 13.1.0 | MIT | https://github.com/tj/commander.js |
 | content-disposition | 2.0.1 | MIT | https://github.com/jshttp/content-disposition |
 | content-type | 1.0.5 | MIT | https://github.com/jshttp/content-type |
 | content-type | 2.1.0 | MIT | https://github.com/jshttp/content-type |
 | content-type | 2.1.0 | MIT | https://github.com/jshttp/content-type |
 | content-type | 2.1.0 | MIT | https://github.com/jshttp/content-type |
 | content-type | 2.1.0 | MIT | https://github.com/jshttp/content-type |
-| convert-source-map | 2.0.0 | MIT | https://github.com/thlorenz/convert-source-map |
 | cookie | 0.7.2 | MIT | https://github.com/jshttp/cookie |
 | cookie-signature | 1.2.2 | MIT | https://github.com/visionmedia/node-cookie-signature |
 | cors | 2.8.6 | MIT | https://github.com/expressjs/cors |
 | cross-spawn | 7.1.2 | MIT | https://github.com/moxystudio/node-cross-spawn |
 | csstype | 3.2.4 | MIT | https://github.com/frenic/csstype |
-| cwise-compiler | 1.1.3 | MIT | https://github.com/scijs/cwise-compiler |
 | d3-array | 3.2.5 | ISC | https://github.com/d3/d3-array |
 | d3-color | 3.1.1 | ISC | https://github.com/d3/d3-color |
 | d3-ease | 3.0.2 | BSD-3-Clause | https://github.com/d3/d3-ease |
@@ -216,7 +205,6 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | es-object-atoms | 1.1.2 | MIT | https://github.com/ljharb/es-object-atoms |
 | es-toolkit | 1.53.2 | MIT | https://github.com/toss/es-toolkit |
 | esbuild | 0.28.2 | MIT | https://github.com/evanw/esbuild |
-| esbuild-wasm | 0.27.7 | MIT | https://github.com/evanw/esbuild |
 | escape-html | 1.0.3 | MIT | https://github.com/component/escape-html |
 | etag | 1.8.1 | MIT | https://github.com/jshttp/etag |
 | eventemitter3 | 5.0.4 | MIT | https://github.com/primus/eventemitter3 |
@@ -249,10 +237,8 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | immer | 11.2.14 | MIT | https://github.com/immerjs/immer |
 | inherits | 2.0.4 | ISC | https://github.com/isaacs/inherits |
 | internmap | 2.0.3 | ISC | https://github.com/mbostock/internmap |
-| iota-array | 1.0.0 | MIT | https://github.com/mikolalysenko/iota-array |
 | ip-address | 10.7.7 | MIT | https://github.com/beaugunderson/ip-address |
 | ipaddr.js | 1.9.1 | MIT | https://github.com/whitequark/ipaddr.js |
-| is-buffer | 1.1.6 | MIT | https://github.com/feross/is-buffer |
 | is-promise | 4.0.0 | MIT | https://github.com/then/is-promise |
 | is-unsafe | 2.0.3 | MIT | https://github.com/NaturalIntelligence/is-unsafe |
 | isexe | 2.0.0 | ISC | https://github.com/isaacs/isexe |
@@ -262,18 +248,16 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | js-tokens | 4.0.0 | MIT | https://github.com/lydell/js-tokens |
 | json-schema-traverse | 1.0.0 | MIT | https://github.com/epoberezkin/json-schema-traverse |
 | json-schema-typed | 8.0.2 | BSD-2-Clause | https://github.com/RemyRylan/json-schema-typed |
-| ktx-parse | 1.1.0 | MIT | https://github.com/donmccurdy/ktx-parse |
 | lightningcss | 1.33.0 | MPL-2.0 | https://github.com/parcel-bundler/lightningcss |
 | lightningcss-darwin-arm64 | 1.33.0 | MPL-2.0 | https://github.com/parcel-bundler/lightningcss |
 | linkifyjs | 4.4.0 | MIT | https://github.com/nfrasser/linkifyjs |
 | loose-envify | 1.4.0 | MIT | https://github.com/zertosh/loose-envify |
 | lru-cache | 11.1.0 | ISC | https://github.com/isaacs/node-lru-cache |
 | lucide-react | 1.84.0 | ISC | https://github.com/lucide-icons/lucide |
-| magic-string | 0.30.21 | MIT | https://github.com/Rich-Harris/magic-string |
 | magic-string | 1.4.5 | MIT | https://github.com/Rich-Harris/magic-string |
 | make-cancellable-promise | 2.0.0 | MIT | https://github.com/wojtekmaj/make-cancellable-promise |
 | make-event-props | 2.0.0 | MIT | https://github.com/wojtekmaj/make-event-props |
-| manifold-3d | 3.5.5 | Apache-2.0 | https://github.com/elalish/manifold |
+| manifold-3d | 4.0.0 | Apache-2.0 | https://github.com/elalish/manifold |
 | math-intrinsics | 1.1.0 | MIT | https://github.com/es-shims/math-intrinsics |
 | media-typer | 1.1.1 | MIT | https://github.com/jshttp/media-typer |
 | merge-descriptors | 2.0.0 | MIT | https://github.com/sindresorhus/merge-descriptors |
@@ -282,10 +266,6 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | mime-types | 3.0.2 | MIT | https://github.com/jshttp/mime-types |
 | ms | 2.1.3 | MIT | https://github.com/vercel/ms |
 | nanoid | 3.3.20 | MIT | https://github.com/ai/nanoid |
-| ndarray | 1.1.1 | MIT | https://github.com/mikolalysenko/ndarray |
-| ndarray-lanczos | 0.3.0 | MIT | https://github.com/donmccurdy/ndarray-lanczos |
-| ndarray-ops | 1.2.2 | MIT | https://github.com/mikolalysenko/ndarray-ops |
-| ndarray-pixels | 5.2.0 | MIT | https://github.com/donmccurdy/ndarray-pixels |
 | negotiator | 1.1.0 | MIT | https://github.com/jshttp/negotiator |
 | object-assign | 4.1.1 | MIT | https://github.com/sindresorhus/object-assign |
 | object-inspect | 1.14.0 | MIT | ssh://github.com/inspect-js/object-inspect |
@@ -304,7 +284,6 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | pkce-challenge | 5.0.2 | MIT | https://github.com/crouchcd/pkce-challenge |
 | postcss | 8.5.34 | MIT | https://github.com/postcss/postcss |
 | postgres | 3.4.10 | Unlicense | https://github.com/porsager/postgres |
-| property-graph | 4.1.0 | MIT | https://github.com/donmccurdy/property-graph |
 | prosemirror-changeset | 2.4.6 | MIT | https://code.haverbeke.berlin/prosemirror/prosemirror-changeset |
 | prosemirror-commands | 1.7.2 | MIT | https://code.haverbeke.berlin/prosemirror/prosemirror-commands |
 | prosemirror-dropcursor | 1.8.4 | MIT | https://code.haverbeke.berlin/prosemirror/prosemirror-dropcursor |
@@ -341,11 +320,9 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | router | 2.3.0 | MIT | https://github.com/pillarjs/router |
 | safer-buffer | 2.1.2 | MIT | https://github.com/ChALkeR/safer-buffer |
 | scheduler | 0.28.0 | MIT | https://github.com/react/react |
-| semver | 7.8.6 | ISC | https://github.com/npm/node-semver |
 | send | 1.2.1 | MIT | https://github.com/pillarjs/send |
 | serve-static | 2.2.1 | MIT | https://github.com/expressjs/serve-static |
 | setprototypeof | 1.2.0 | ISC | https://github.com/wesleytodd/setprototypeof |
-| sharp | 0.35.6 | Apache-2.0 | https://github.com/lovell/sharp |
 | shebang-command | 2.0.0 | MIT | https://github.com/kevva/shebang-command |
 | shebang-regex | 3.0.0 | MIT | https://github.com/sindresorhus/shebang-regex |
 | side-channel | 1.1.1 | MIT | https://github.com/ljharb/side-channel |
@@ -368,7 +345,6 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | tsx | 4.23.15 | MIT | https://github.com/privatenumber/tsx |
 | tw-animate-css | 1.4.0 | MIT | https://github.com/Wombosvideo/tw-animate-css |
 | type-is | 2.1.0 | MIT | https://github.com/jshttp/type-is |
-| uniq | 1.0.1 | MIT | https://github.com/mikolalysenko/uniq |
 | unpipe | 1.0.0 | MIT | https://github.com/stream-utils/unpipe |
 | use-callback-ref | 1.3.3 | MIT | https://github.com/theKashey/use-callback-ref/ |
 | use-sidecar | 1.1.3 | MIT | https://github.com/theKashey/use-sidecar |
@@ -385,10 +361,6 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | xxhash-wasm | 1.1.0 | MIT | https://github.com/jungomi/xxhash-wasm |
 | zod | 4.6.7 | MIT | https://github.com/colinhacks/zod |
 | zod-to-json-schema | 3.25.2 | ISC | https://github.com/StefanTerdell/zod-to-json-schema |
-
-## Reviewed exceptions
-
-- @img/sharp-libvips-darwin-arm64 1.3.5 (LGPL-3.0-or-later): sharp's prebuilt libvips binary, installed only because manifold-3d declares its glTF command-line tools' dependencies (manifold-3d > @gltf-transform/functions > ndarray-pixels > sharp). MutinyBIM loads only manifold-3d's WASM core and never loads sharp; the binary is unmodified, dynamically linked and not redistributed in this repository.
 
 ## Development tooling
 
@@ -667,6 +639,7 @@ Used to test, lint and typecheck; not needed to run MutinyBIM.
 | collect-v8-coverage | 1.0.3 | MIT | https://github.com/SimenB/collect-v8-coverage |
 | color-convert | 2.0.1 | MIT | https://github.com/Qix-/color-convert |
 | color-name | 1.1.4 | MIT | https://github.com/colorjs/color-name |
+| convert-source-map | 2.0.0 | MIT | https://github.com/thlorenz/convert-source-map |
 | css.escape | 1.5.1 | MIT | https://github.com/mathiasbynens/CSS.escape |
 | cssstyle | 4.6.0 | MIT | https://github.com/jsdom/cssstyle |
 | data-urls | 5.0.0 | MIT | https://github.com/jsdom/data-urls |
@@ -866,6 +839,7 @@ Used to test, lint and typecheck; not needed to run MutinyBIM.
 | semver | 6.3.2 | ISC | https://github.com/npm/node-semver |
 | semver | 6.3.2 | ISC | https://github.com/npm/node-semver |
 | semver | 6.3.2 | ISC | https://github.com/npm/node-semver |
+| semver | 7.8.6 | ISC | https://github.com/npm/node-semver |
 | signal-exit | 3.0.7 | ISC | https://github.com/tapjs/signal-exit |
 | signal-exit | 4.1.0 | ISC | https://github.com/tapjs/signal-exit |
 | slash | 3.0.0 | MIT | https://github.com/sindresorhus/slash |

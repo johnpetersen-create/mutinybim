@@ -12,6 +12,7 @@ export * from "./space-fingerprint";
 export * from "./floor-coverage";
 export * from "./zone-servers";
 export * from "./zone-bounds";
+export * from "./zone-space-areas";
 export * from "./derived-zones";
 export * from "./outdoor-air-reader";
 export * from "./detect";

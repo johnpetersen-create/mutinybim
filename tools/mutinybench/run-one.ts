@@ -3,9 +3,10 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renam
 import path from "node:path";
 import { runAgent, type AgentExit } from "./agent-process";
 import { agentServiceFault, attributionOf, environmentFault, type Attribution, type EnvironmentFault } from "./attribution";
+import { artifactExpectations, collectArtifacts, type ArtifactEvidence } from "./artifacts";
 import { agentEnv, readAgentReport, renderCommand, renderPrompt, type AgentUsage, type AgentVars } from "./command";
 import { diffFingerprints, fingerprintModel, type ModelDiff } from "./fingerprint";
-import type { BenchRequest } from "./plan";
+import { summaryRequest, type BenchRequest } from "./plan";
 import { requiredCheckIds } from "./reps";
 import { startSession, type Session } from "./session";
 import { WireRecorder, type ToolCallRecord, type TraceEvent } from "./wire";
@@ -36,7 +37,7 @@ export interface RunSummary {
   readonly request_id: string;
   readonly rep: number;
   readonly agent: { readonly name: string; readonly command: string };
-  readonly request: { readonly id: string; readonly task: string; readonly discipline: string; readonly clarity: string; readonly model: string; readonly setup_script: string | null; readonly text: string };
+  readonly request: ReturnType<typeof summaryRequest>;
   readonly started_at: string;
   readonly ended_at: string;
   readonly wall_ms: number;
@@ -82,6 +83,7 @@ export interface RunSummary {
     /** null when the model couldn't be read at the end. */
     readonly diff: ModelDiff | null;
   };
+  readonly artifacts?: readonly ArtifactEvidence[];
   /** Plain facts for filtering in the reader. None of them says the run was right or wrong. */
   readonly flags: {
     readonly connected: boolean;
@@ -286,6 +288,10 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
     }
   }
 
+  const expectedArtifacts = artifactExpectations(request.artifact_expectations);
+  const artifacts = expectedArtifacts.length ? await collectArtifacts(dir, expectedArtifacts) : undefined;
+  if (artifacts) emit({ type: "artifacts_captured", t_ms: now(), artifacts });
+
   const stats = recorder.stats();
   const report = readAgentReport({ stdout: exit?.stdout ?? "", replyFile: readIfThere(path.join(io, "reply.txt")), usageFile: readIfThere(path.join(io, "usage.json")) });
   const applyCalls = stats.calls.filter((c) => APPLY_TOOLS.includes(c.name));
@@ -304,7 +310,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
     request_id: request.id,
     rep,
     agent: { name: options.agentName, command },
-    request: { id: request.id, task: request.task, discipline: String(request.discipline ?? ""), clarity: String(request.clarity ?? ""), model: request.model, setup_script: request.setup_script, text: request.request },
+    request: summaryRequest(request),
     started_at: startedAt.toISOString(),
     ended_at: endedAt.toISOString(),
     wall_ms: now(),
@@ -328,6 +334,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
     },
     applied: { apply_calls: applyCalls.length, saved, revision_before: before?.revision ?? 0, revision_after: after?.revision ?? null },
     model: { id: before?.modelId ?? request.model, before_fp: beforeFp?.model_fp ?? "", after_fp: afterFp, diff },
+    ...(artifacts ? { artifacts } : {}),
     flags: {
       connected: stats.sessions > 0,
       called_tools: stats.calls.length > 0,

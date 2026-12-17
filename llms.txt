@@ -2,7 +2,7 @@
 
 > Open-source, browser-based building information modeling (BIM) engine for every trade, built for many people and AI agents editing one model at once. Agents work by writing scripts with the kit (@permitzip/bim-script), checking and previewing them, and applying them after a person approves.
 
-The core MCP server (`/mcp`) lists at most 10 tools by default; all other single-purpose MCP servers and legacy tool families (168 tools total, opt-in via `--packs` / `/packs/<family>/mcp`) are deprecated in favor of `@permitzip/bim-script`. Write a script rather than looking for a tool. Start from an example script, check it, preview it, apply it.
+The core MCP server (`/mcp`) lists at most 10 tools by default; all other single-purpose MCP servers and legacy tool families (opt-in via `--packs` / `/packs/<family>/mcp`) are deprecated in favor of `@permitzip/bim-script`. Write a script rather than looking for a tool. Start from an example script, check it, preview it, apply it.
 
 ## Start here
 

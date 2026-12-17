@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ChangeEvent } from 'react'
 import { CircleAlert, Gauge, ListRestart, Network } from 'lucide-react'
-import { LOAD_CLASSES, modelLoadListText, modelLoadRows, parseEquipmentList, serviceCushionReading, serviceSize, type LoadClass, type ParsedEquipment } from '@permitzip/bim-pack-electrical'
+import { loadClasses, modelLoadListText, modelLoadRows, parseEquipmentList, serviceCushionReading, serviceSize, type ParsedEquipment } from '@permitzip/bim-pack-electrical'
 import type { ModelState } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
@@ -26,7 +26,8 @@ type SystemKey = keyof typeof SYSTEMS
 const SYSTEM_KEYS: readonly SystemKey[] = ['208-3', '480-3', '240-1']
 const isSystem = (v: string): v is SystemKey => SYSTEM_KEYS.some((k) => k === v)
 
-const CLASS_WORD: Record<LoadClass, string> = { lighting: 'Lighting', receptacle: 'Receptacles', kitchen: 'Kitchen (220.56)', motor: 'Motor', hvac: 'HVAC', heating: 'Heating', cooling: 'Cooling', other: 'Other (100%)' }
+/** This dialog's words for the classes the standard method has a row for; any other registered class prints its own label. */
+const CLASS_WORD: Readonly<Record<string, string>> = { lighting: 'Lighting', receptacle: 'Receptacles', kitchen: 'Kitchen (220.56)', motor: 'Motor', hvac: 'HVAC', heating: 'Heating', cooling: 'Cooling', other: 'Other (100%)' }
 
 /**
  * Electrical › Service size: before any layout, paste the kitchen
@@ -46,7 +47,7 @@ export function ServiceSizeDialog({ nec, model, onClose, onStartLayout, capacity
   const [textIn, setTextIn] = useState('')
   const [system, setSystem] = useState<SystemKey>('208-3')
   const [spare, setSpare] = useState('0')
-  const [classes, setClasses] = useState<ReadonlyMap<number, LoadClass>>(new Map())
+  const [classes, setClasses] = useState<ReadonlyMap<number, string>>(new Map())
   const [fileError, setFileError] = useState<string | null>(null)
   const [fillNote, setFillNote] = useState<string | null>(null)
   const sys = SYSTEMS[system]
@@ -168,15 +169,15 @@ export function ServiceSizeDialog({ nec, model, onClose, onStartLayout, capacity
                       <span className="block text-muted-foreground">{r.vaBasis}</span>
                     </TableCell>
                     <TableCell className="text-xs">
-                      <Select value={classes.get(r.line) ?? r.suggestedClass} onValueChange={(v) => { const c = LOAD_CLASSES.find((x) => x === v); if (c) setClasses(new Map([...classes, [r.line, c]])) }}>
+                      <Select value={classes.get(r.line) ?? r.suggestedClass} onValueChange={(v) => { const c = loadClasses().find((x) => x.id === v); if (c) setClasses(new Map([...classes, [r.line, c.id]])) }}>
                         <SelectTrigger size="sm" aria-label={`Load class of ${r.tag || r.description}`} data-testid={`service-class-${r.line}`}>
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
-                            {LOAD_CLASSES.map((c) => (
-                              <SelectItem key={c} value={c}>
-                                {CLASS_WORD[c]}
+                            {loadClasses().map((c) => (
+                              <SelectItem key={c.id} value={c.id}>
+                                {CLASS_WORD[c.id] ?? c.label}
                               </SelectItem>
                             ))}
                           </SelectGroup>

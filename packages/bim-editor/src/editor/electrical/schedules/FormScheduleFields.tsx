@@ -9,7 +9,7 @@ import { Field, FieldDescription, FieldLabel } from '../../../ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../../../ui/select'
 import type { NecRules } from '../use-nec-rules'
 import type { FormScheduleReady, NewScheduleFormFieldsProps, NewScheduleFormSlot } from '../../schedules/new-schedule-plan'
-import { RULE_CHOICES, boundKindFor, isBoundKind, nextScheduleSheetNumber, scheduleChoiceLabel, uniqueScheduleName, withRules, type RuleChoice } from './schedule-plan'
+import { ruleChoices, boundKindFor, isBoundKind, nextScheduleSheetNumber, scheduleChoiceLabel, uniqueScheduleName, withRules, type RuleChoice } from './schedule-plan'
 import type { ScheduleTemplates } from './use-schedule-templates'
 
 const BUILTIN = 'builtin'
@@ -115,13 +115,13 @@ function FormScheduleFields({ model, kind, onReady, nec, templates, initialPanel
       )}
       <Field>
         <FieldLabel htmlFor="bm-schedule-rules">Demand figures</FieldLabel>
-        <Select value={rule} onValueChange={(v) => setRule(RULE_CHOICES.find((r) => r.value === v)?.value ?? 'none')}>
+        <Select value={rule} onValueChange={(v) => setRule(ruleChoices(model).find((r) => r.value === v)?.value ?? 'none')}>
           <SelectTrigger id="bm-schedule-rules" data-testid="schedule-rules-select">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
-              {RULE_CHOICES.map((r) => (
+              {ruleChoices(model).map((r) => (
                 <SelectItem key={r.value} value={r.value}>
                   {r.label}
                 </SelectItem>

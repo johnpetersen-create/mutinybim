@@ -149,6 +149,7 @@ function emptyHeader(scope: LibraryScope): LibraryBundle {
     materials: [],
     performanceCurves: [],
     operatingSchedules: [],
+    demandProfiles: [],
   };
 }
 

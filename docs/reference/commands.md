@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 240 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -514,7 +514,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - elementId: string
 - levelId: string
-- placement: { kind: "point"; position: { x: number; y: number }; rotationDeg?: number } | { kind: "line"; start: { x: number; y: number }; end: { x: number; y: number } } | { kind: "area"; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; spanDirectionDeg?: number }
+- placement: { kind: "point"; position: { x: number; y: number }; rotationDeg?: number } | { kind: "line"; start: { x: number; y: number }; end: { x: number; y: number } } | { kind: "area"; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; spanDirectionDeg?: number; slope?: { directionDeg: number; rise: number } }
 - kind: string
 - classId?: string
 - typeId?: string
@@ -528,6 +528,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - topSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseOffsetMm?: number
+- endOffsetMm?: number
 
 ## create_element_type
 
@@ -557,6 +558,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - topSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseOffsetMm?: number
+- endOffsetMm?: number
 
 ## create_group
 

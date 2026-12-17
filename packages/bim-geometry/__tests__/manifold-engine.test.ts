@@ -78,6 +78,18 @@ describe("manifold engine", () => {
     expect(volume(left)).toBeCloseTo(volume(tube), -1);
   });
 
+  it("gives a quarter-turn eight divisions at 32 segments per circle", () => {
+    const mesh = engine.evaluate({
+      circularSegments: 32,
+      steps: [{
+        id: "arc", operation: "join",
+        op: { kind: "revolve", frame: XY, loops: [rect(45, 50, 10, 100)], axisPoint: [0, 0], axisDirection: [0, 1], startDeg: 0, endDeg: 90 },
+      }],
+    });
+    // Eight annular wedges, each spanning 11.25 degrees, extruded through 100 mm.
+    expect(volume(mesh)).toBeCloseTo(8 * (50 ** 2 - 40 ** 2) * Math.sin(Math.PI / 16) / 2 * 100, 1);
+  });
+
   it("refuses a profile crossing the revolve axis, naming the step", () => {
     const front: Frame = { origin: [0, 0, 0], uAxis: [1, 0, 0], vAxis: [0, 0, 1], normal: [0, -1, 0] };
     expect(() => engine.evaluate({ steps: [{ id: "bad", operation: "join", op: { kind: "revolve", frame: front, loops: [rect(0, 50, 20, 20)], axisPoint: [0, 0], axisDirection: [0, 1], startDeg: 0, endDeg: 360 } }], circularSegments: 32 })).toThrow(

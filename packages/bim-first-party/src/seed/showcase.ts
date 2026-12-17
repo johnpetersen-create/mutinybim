@@ -4246,6 +4246,68 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-e201", number: "E-201", name: "ELECTRICAL ONE-LINE DIAGRAM", discipline: "electrical", group: "Electrical", sortOrder: 503 },
     { type: "place_viewport", viewportId: "vp-oneline", sheetId: "sheet-e201", viewId: "view-oneline", center: { x: 420, y: 295 } },
 
+    // ---- Sheet E-204: one panel under two registered demand rule sets (#1098) ----
+    // The same panel, the same connected loads, two sets of rules a schedule can store by id. Each schedule prints the rules it used.
+    { type: "create_view", viewId: "view-sched-hp1-demand-standard", name: "Panel HP-1 Demand: NEC 2023 Standard Method", viewType: "schedule", props: { discipline: "electrical", formSchedule: { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel"), rules: "nec-2023" } } },
+    { type: "create_view", viewId: "view-sched-hp1-demand-hospital", name: "Panel HP-1 Demand: NEC 2023 Hospital Lighting", viewType: "schedule", props: { discipline: "electrical", formSchedule: { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel"), rules: "nec-2023-hospital" } } },
+    // A profile saved in the project: the standard method with one line changed and the reason for it. A schedule names it like any registered rule set.
+    {
+      type: "save_catalog_entry",
+      entry: {
+        type: "demand_profile",
+        name: "showcase.hp1-lighting-controls",
+        description: "Showcase example of a project demand profile. The figure is made up, not a code value.",
+        edition: "2023",
+        profile: {
+          id: "showcase.hp1-lighting-controls",
+          label: "Showcase project profile: lighting controls",
+          version: "1",
+          base: "nec-2023",
+          overrides: [{ line: "lighting", rule: { kind: "factor", factor: 0.9 }, reason: "Showcase example: a made-up figure standing in for the engineer's decision, not a code value", by: "MutinyBIM Showcase" }],
+        },
+      },
+    },
+    // A panel can name its own profile, with the reason. LP-1's schedule on E-101 prints it. The figure changes nothing today
+    // (LP-1's receptacles are under 10 kVA); it is here to show the mechanism, and says it is not a code value.
+    {
+      type: "save_catalog_entry",
+      entry: {
+        type: "demand_profile",
+        name: "showcase.lp1-receptacles",
+        description: "Showcase example of a profile a panel names for itself. Not a code value.",
+        edition: "2023",
+        profile: {
+          id: "showcase.lp1-receptacles",
+          label: "Showcase project profile: receptacles at 100%",
+          version: "1",
+          base: "nec-2023",
+          overrides: [{ line: "receptacle", rule: { kind: "full" }, reason: "Showcase example: every receptacle counted at 100%, a made-up project decision, not a code value", by: "MutinyBIM Showcase" }],
+        },
+      },
+    },
+    { type: "set_element_values", elementIds: ["lp-1"], values: { "electrical.demand_profile": "showcase.lp1-receptacles", "electrical.demand_profile_reason": "Showcase example: studio bench receptacles run together" } },
+    { type: "create_view", viewId: "view-sched-hp1-demand-project", name: "Panel HP-1 Demand: Project Profile", viewType: "schedule", props: { discipline: "electrical", formSchedule: { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel"), rules: "showcase.hp1-lighting-controls" } } },
+    { type: "create_sheet", sheetId: "sheet-e204", number: "E-204", name: "DEMAND PROFILES: PANEL HP-1 COMPARED", discipline: "electrical", group: "Electrical", sortOrder: 507 },
+    { type: "place_viewport", viewportId: "vp-sched-hp1-demand-standard", sheetId: "sheet-e204", viewId: "view-sched-hp1-demand-standard", center: { x: 225, y: 250 } },
+    { type: "place_viewport", viewportId: "vp-sched-hp1-demand-hospital", sheetId: "sheet-e204", viewId: "view-sched-hp1-demand-hospital", center: { x: 615, y: 250 } },
+    { type: "place_viewport", viewportId: "vp-sched-hp1-demand-project", sheetId: "sheet-e204", viewId: "view-sched-hp1-demand-project", center: { x: 225, y: 455 } },
+    {
+      type: "create_text_note",
+      itemId: "note-e204-demand-profiles",
+      ownerId: "sheet-e204",
+      at: { x: 60, y: 90 },
+      width: 700,
+      paragraphs: [
+        { runs: [{ text: "DEMAND PROFILES", bold: true }] },
+        { runs: [{ text: "A demand profile is the set of rules that turns everything connected below a panel into its calculated load. All three schedules read panel HP-1; only the rules differ. Each schedule names the rules it used." }] },
+        { runs: [{ text: "Left: the NEC 2023 standard method. Right: the same method with the hospital lighting demand steps, so only the lighting line and the total change. Below: a profile saved in this project (the standard method with the lighting line changed, and the reason kept with it). A schedule's Demand figures setting lists every registered rule set and every profile saved in the project." }] },
+        { runs: [{ text: "SHOWCASE EXERCISE: A PROJECT PROFILE", bold: true }] },
+        { runs: [{ text: "Run the demand-profile example, or read HP-1 with ctx.read(\"electrical.loads\", { panel: \"HP-1\", nec_edition: \"2023\", profile }). Give a profile derived from nec-2023 with one line changed and a reason; the reason prints as that line's citation. Nothing is saved by the read. To keep one, save it as a demand_profile catalog record: its name is what a schedule stores." }] },
+        { runs: [{ text: "A panel can also name its own profile with a reason (select the panel; in its Electrical properties, the Demand profile control takes the profile and its reason). Panel LP-1 does: its schedule on E-101 prints the profile and the reason. Without a reason the profile is not used, and the schedule says so. Demand facts typed on a panel feed a profile that reads them. They are written like floor_area=120; laundry_circuits=1 (made-up example values; no Showcase panel sets any)." }] },
+        { runs: [{ text: "The figures in a project profile are the engineer's decision, not code values. A profile whose values are not yet checked against its source says UNVERIFIED on every schedule that uses it." }] },
+      ],
+    },
+
     { type: "create_sheet", sheetId: "sheet-e202", number: "E-202", name: "LIGHTING CONTROLS & FIXTURE SCHEDULES", discipline: "electrical", group: "Electrical", sortOrder: 504 },
     { type: "place_viewport", viewportId: "vp-controls", sheetId: "sheet-e202", viewId: "view-controls", center: { x: 420, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-lctrl", sheetId: "sheet-e202", viewId: "view-sched-lctrl", center: { x: 225, y: 440 } },
@@ -7535,6 +7597,68 @@ function buildShowcase(modelId: string): ModelState {
       sheetId: "sheet-g026",
       viewId: "sched-mep-systems-summary",
       center: { x: 565, y: 390 },
+    },
+  ]);
+
+  // Sheet S-202 (#1208): a short precast parking ramp east of the parcel. Two 59.5 ft double tees and two
+  // spandrels slope 5% (each end's top offset differs), and a 3 in topping slopes with them (one plane rising
+  // east from its low edge). The plan shows the slope arrow; the section cuts the topping as a sloped band.
+  const RAMP_X0 = 290 * FT;
+  const RAMP_FT = 59.5;
+  const RAMP_RISE = Math.round(RAMP_FT * 0.05 * FT);
+  const rampPt = (xFt: number, yFt: number) => pt(RAMP_X0 + xFt * FT, yFt * FT);
+  const rampBeam = (id: string, yFt: number, mark: string, label: string, widthMm: number, depthMm: number, startMm: number): Command => ({
+    type: "create_element", elementId: id, levelId: "L1", kind: "beam", label,
+    placement: { kind: "line", start: rampPt(0, yFt), end: rampPt(RAMP_FT, yFt) },
+    size: { widthMm, depthMm }, baseOffsetMm: startMm, endOffsetMm: startMm + RAMP_RISE, values: { mark },
+  });
+  m = runCmds(m, [
+    rampBeam("ramp-dt-1", 6, "DT-R1", "12DT30", Math.round(12 * FT), Math.round(30 * IN), 0),
+    rampBeam("ramp-dt-2", 18, "DT-R2", "12DT30", Math.round(12 * FT), Math.round(30 * IN), 0),
+    rampBeam("ramp-sp-s", -0.33, "SP-S", "8x60 SPANDREL", Math.round(8 * IN), Math.round(5 * FT), Math.round(3 * FT)),
+    rampBeam("ramp-sp-n", 24.33, "SP-N", "8x60 SPANDREL", Math.round(8 * IN), Math.round(5 * FT), Math.round(3 * FT)),
+    {
+      type: "create_element", elementId: "ramp-topping", levelId: "L1", kind: "slab",
+      placement: { kind: "area", outline: [rampPt(0, 0), rampPt(RAMP_FT, 0), rampPt(RAMP_FT, 24), rampPt(0, 24)], slope: { directionDeg: 0, rise: 0.05 } },
+      size: { thicknessMm: Math.round(3 * IN) }, baseOffsetMm: Math.round(3 * IN), values: { mark: "RAMP TOPPING" },
+    },
+    {
+      type: "create_view", viewId: "view-ramp-plan", name: "Parking Ramp — Framing Plan", viewType: "floor_plan",
+      crop: { min: rampPt(-6, -6), max: rampPt(RAMP_FT + 6, 30) },
+      props: { level: "Level 1", scale: 96, discipline: "structure" },
+    },
+    {
+      type: "create_view", viewId: "view-ramp-sec", name: "Parking Ramp — Section Along the Ramp", viewType: "section",
+      crop: { min: pt(-1 * FT, -4 * FT), max: pt((RAMP_FT + 6.5) * FT, 9 * FT) },
+      props: {
+        scale: 48,
+        discipline: "structure",
+        section: { start: rampPt(-4, 9), end: rampPt(RAMP_FT + 4, 9), depthMm: Math.round(20 * FT), direction: 1, referencingViewId: "view-ramp-plan", showInDisciplines: ["structure"] },
+      },
+    },
+    {
+      type: "create_view", viewId: "view-ramp-xsec", name: "Parking Ramp — Cross Section Mid-Ramp", viewType: "section",
+      crop: { min: pt(3 * FT, -4 * FT), max: pt(34 * FT, 9 * FT) },
+      props: {
+        scale: 48,
+        discipline: "structure",
+        section: { start: rampPt(30, 30), end: rampPt(30, -6), depthMm: Math.round(10 * FT), direction: 1, referencingViewId: "view-ramp-plan", showInDisciplines: ["structure"] },
+      },
+    },
+    { type: "create_sheet", sheetId: "sheet-s202", number: "S-202", name: "SLOPED PRECAST PARKING RAMP", discipline: "structure", group: "Structural", sortOrder: 355 },
+    { type: "place_viewport", viewportId: "vp-ramp-plan", sheetId: "sheet-s202", viewId: "view-ramp-plan", center: { x: 230, y: 190 } },
+    { type: "place_viewport", viewportId: "vp-ramp-sec", sheetId: "sheet-s202", viewId: "view-ramp-sec", center: { x: 320, y: 430 } },
+    { type: "place_viewport", viewportId: "vp-ramp-xsec", sheetId: "sheet-s202", viewId: "view-ramp-xsec", center: { x: 680, y: 430 } },
+    {
+      type: "create_text_note", itemId: "note-s202-ramp", ownerId: "sheet-s202", at: { x: 470, y: 110 }, width: 250, textSize: 2.3,
+      paragraphs: [
+        { runs: [{ text: "SLOPED RAMP FRAMING", bold: true }] },
+        { runs: [{ text: "1. DOUBLE TEES DT-R1, DT-R2: 12DT30, 59'-6\" LONG, TOP RISING 5% (2'-11 3/4\") FROM LEVEL 1 AT THE WEST END." }] },
+        { runs: [{ text: "2. SPANDRELS SP-S, SP-N: 8\" × 5'-0\", FOLLOWING THE SAME SLOPE, TOP 3'-0\" ABOVE THE TEES." }] },
+        { runs: [{ text: "3. TOPPING: 3\" CAST-IN-PLACE, ONE PLANE RISING 5% EAST, 3\" ABOVE LEVEL 1 ALONG ITS LOW EDGE." }] },
+        { runs: [{ text: "4. QUANTITIES MEASURE MEMBERS ALONG THEIR SLOPE (59.57 FT) AND THE TOPPING'S SURFACE AREA ALONG ITS SLOPE." }] },
+        { runs: [{ text: "SYNTHETIC DEMO FRAMING: NOT FOR CONSTRUCTION.", bold: true }] },
+      ],
     },
   ]);
 

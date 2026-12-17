@@ -33,6 +33,7 @@ import {
   type OperatingScheduleItem,
   type PerformanceCurveItem,
 } from "./items/performance";
+import { demandProfileItemSchema, type DemandProfileItem } from "./items/demand-profile";
 
 export { CONTENT_HASH_PATTERN, ITEM_ID_PATTERN };
 
@@ -295,6 +296,8 @@ export const libraryBundleSchema = z.object({
   performanceCurves: z.array(performanceCurveItemSchema).max(2000).default([]),
   /** Reusable hourly/seasonal operating schedules referenced by part types and simulation runs. */
   operatingSchedules: z.array(operatingScheduleItemSchema).max(1000).default([]),
+  /** A firm's demand profiles: how loads below a node become a calculated load, whole or derived with a reason on each change. */
+  demandProfiles: z.array(demandProfileItemSchema).max(1000).default([]),
 });
 
 export type ViewTemplateItem = z.infer<typeof viewTemplateItemSchema>;
@@ -341,6 +344,7 @@ export const ITEM_SECTIONS = {
   material: "materials",
   performance_curve: "performanceCurves",
   operating_schedule: "operatingSchedules",
+  demand_profile: "demandProfiles",
 } as const satisfies Record<string, keyof LibraryBundle>;
 
 export type LibraryItemType = keyof typeof ITEM_SECTIONS;
@@ -372,6 +376,7 @@ export interface ItemBodyByType {
   readonly material: MaterialItem;
   readonly performance_curve: PerformanceCurveItem;
   readonly operating_schedule: OperatingScheduleItem;
+  readonly demand_profile: DemandProfileItem;
 }
 
 /** One item with its type: what providers return and what pins hold. */
@@ -403,6 +408,7 @@ export const ITEM_TYPE_LABELS: Readonly<Record<LibraryItemType, string>> = {
   material: "PBR material",
   performance_curve: "Performance curve",
   operating_schedule: "Operating schedule",
+  demand_profile: "Demand profile",
 };
 
 const ITEM_SCHEMAS = {
@@ -431,6 +437,7 @@ const ITEM_SCHEMAS = {
   material: materialItemSchema,
   performance_curve: performanceCurveItemSchema,
   operating_schedule: operatingScheduleItemSchema,
+  demand_profile: demandProfileItemSchema,
 } as const;
 
 /** Pairs a body with its type. (TypeScript can't correlate a generic key with the union it indexes, hence the one assertion.) */

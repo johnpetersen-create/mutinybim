@@ -3,7 +3,7 @@ import {
   beamDimensions,
   classSolidsOf,
   columnVerticalSpan,
-  flatSlabTopOffsetMm,
+  slabTop,
   wallBaseAtMm,
   runOuterSize,
   mountedGeometry,
@@ -23,6 +23,7 @@ import {
   sweepWitnessPrisms,
   widthAxisFor,
   type BimElement,
+  type Vec2,
   type ClassSolidPart,
   type ModelState,
   type PartInstance,
@@ -684,22 +685,30 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const outline = el.outline;
       if (outline.length < 3) return null;
       const { floorMm, layer } = placedFloor(elements, el, levelElevationByName);
-      const top = floorMm + flatSlabTopOffsetMm(el);
-      const bottom = top - el.thickness;
+      // A sloped floor (a ramp) is the kernel's one plane, its thickness plumb: each piece lofts from its underside to its top.
+      const plane = slabTop(el);
+      const top = floorMm + plane.topMm;
+      const tilt = plane.tilt;
+      const topAt = (q: Vec2): number => (tilt ? top + tilt.rise.x * (q.x - tilt.at.x) + tilt.rise.y * (q.y - tilt.at.y) : top);
       const holes = el.placement?.kind === "area" ? (el.placement.holes ?? []).filter((h) => h.length >= 3) : [];
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, zLo = Infinity, zHi = -Infinity;
       for (const q of outline) {
         if (q.x < x0) x0 = q.x;
         if (q.y < y0) y0 = q.y;
         if (q.x > x1) x1 = q.x;
         if (q.y > y1) y1 = q.y;
+        const z = topAt(q);
+        if (z < zLo) zLo = z;
+        if (z > zHi) zHi = z;
       }
+      const piece = (ring: readonly Vec2[]): Convex =>
+        tilt ? loftConvex(ring.map((q) => p3(q.x, q.y, topAt(q) - el.thickness)), ring.map((q) => p3(q.x, q.y, topAt(q)))) : prismConvex(ring, top - el.thickness, top);
       return {
         role: "structure",
         ...(layer === null ? {} : { layer }),
-        box: { min: p3(x0, y0, bottom), max: p3(x1, y1, top) },
+        box: { min: p3(x0, y0, zLo - el.thickness), max: p3(x1, y1, zHi) },
         // A footprint with no cut-out and no opening is its own hull: one piece. Any other is split, never hulled (a hull fills the cut-out and the opening).
-        pieces: () => (holes.length === 0 && isConvexRing(outline) ? [prismConvex(convexHull2(outline), bottom, top)] : areaConvexPieces(outline, holes).map((piece) => prismConvex(piece, bottom, top))),
+        pieces: () => (holes.length === 0 && isConvexRing(outline) ? [piece(convexHull2(outline))] : areaConvexPieces(outline, holes).map(piece)),
       };
     }
     default:

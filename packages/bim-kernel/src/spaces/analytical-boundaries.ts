@@ -1377,7 +1377,7 @@ function convexPieces(ccw: readonly Vec2[]): ReadonlyArray<readonly Vec2[]> {
   return triangulateCcwIndices(ccw).map(([ia, ib, ic]) => [ccw[ia] as Vec2, ccw[ib] as Vec2, ccw[ic] as Vec2]);
 }
 
-function polygonOverlapAreaMm2(polyA: readonly Vec2[], polyB: readonly Vec2[]): number {
+export function polygonOverlapAreaMm2(polyA: readonly Vec2[], polyB: readonly Vec2[]): number {
   const ccwA = normalizeCcwOutline(polyA);
   const ccwB = normalizeCcwOutline(polyB);
   if (ccwA.length < 3 || ccwB.length < 3) return 0;

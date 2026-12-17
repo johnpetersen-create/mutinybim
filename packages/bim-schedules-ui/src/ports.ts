@@ -23,7 +23,8 @@ export type LibraryItemType =
   | "discipline"
   | "element_type"
   | "performance_curve"
-  | "operating_schedule";
+  | "operating_schedule"
+  | "demand_profile";
 
 export interface LibraryScope {
   readonly id: string;

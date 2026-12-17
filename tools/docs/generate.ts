@@ -174,7 +174,7 @@ function commandsPage(): string {
   });
   return page(
     "Edit commands (ctx.edit)",
-    `Every single edit a script may send with \`ctx.edit\`, read from the kernel's own schemas and those of the add-ons in force: ${commands.length} commands. The kit functions build these for you; reach for a command directly only when no kit function fits.`,
+    `Every single edit a script may send with \`ctx.edit\`, read from the kernel's own schemas and those of the add-ons in force. The kit functions build these for you; reach for a command directly only when no kit function fits.`,
     [...toc, "", ...body],
   );
 }
@@ -184,7 +184,7 @@ function calcsPage(): string {
   const rows = calcs.map((c) => `| \`${c.id}\` | ${cell(c.title)} | ${c.domain} | ${cell(c.summary)} |`);
   return page(
     "Calcs (ctx.calc)",
-    `The calculations a script runs with \`ctx.calc({ calc: "<id>", inputs })\`: ${calcs.length} calcs. Each returns its values with their units. \`ctx.calcs()\` lists them from inside a script.`,
+    `The calculations a script runs with \`ctx.calc({ calc: "<id>", inputs })\`. Each returns its values with their units. \`ctx.calcs()\` lists them from inside a script.`,
     ["| Calc | Title | Domain | What it does |", "| --- | --- | --- | --- |", ...rows],
   );
 }
@@ -192,7 +192,7 @@ function calcsPage(): string {
 function readsPage(): string {
   const reads = [...activePackSet().items(PACK_READ_POINT)].sort((a, b) => a.id.localeCompare(b.id));
   const rows = reads.map((r) => `| \`${r.id}\` | ${cell(r.label)} |`);
-  return page("Pack reads (ctx.read)", `What the add-ons let a script read with \`ctx.read("<id>", input)\`: ${reads.length} reads. A read never edits.`, ["| Read | What it returns |", "| --- | --- |", ...rows]);
+  return page("Pack reads (ctx.read)", `What the add-ons let a script read with \`ctx.read("<id>", input)\`. A read never edits.`, ["| Read | What it returns |", "| --- | --- |", ...rows]);
 }
 
 /** Every check rule the first-party bundle runs, as shipped: one settings read per ruleset, no model. */
@@ -260,7 +260,7 @@ function checkRulesPage(): string {
     body.push(
       `## ${pack}`,
       "",
-      `${inPack.length} rule${inPack.length === 1 ? "" : "s"}${inPack[0]?.source === "addon" ? ", from an add-on" : ", built in"}.`,
+      inPack[0]?.source === "addon" ? "From an add-on." : "Built in.",
       "",
       "| Rule | Severity | Version | Runs in | Parameters | What it flags |",
       "| --- | --- | --- | --- | --- | --- |",
@@ -283,7 +283,7 @@ function checkRulesPage(): string {
   }
   return page(
     "Check rules",
-    `The default rule set: every check (lint) rule MutinyBIM and the first-party add-ons run, as shipped: ${rules.length} rules in ${packs.length} packs, ${withParams.length} with parameters. Read from the rules themselves, so a new rule or a changed default appears here in the same commit.`,
+    `The default rule set: every check (lint) rule MutinyBIM and the first-party add-ons run, as shipped, by pack, and the parameters each rule declares. Read from the rules themselves, so a new rule or a changed default appears here in the same commit.`,
     body,
   );
 }
@@ -381,45 +381,51 @@ function toolsPage(tools: readonly ListedTool[]): string {
   }
   return page(
     "Tool server (MCP) tools",
-    `What an assistant connected to the tool server can call: ${tools.length} tools. The default list is the core MCP server (\`/mcp\`), at most ${CORE_TOOL_BUDGET} tools; **all other single-purpose MCP servers and legacy tool families (\`/packs/<family>/mcp\`, \`--packs\`, \`packages/bim-mcp-packs\`) are deprecated in favor of the scripting kit ([the kit](script-kit/ctx.md))**. The script API is the product: an assistant works by writing a script, not by calling many tools. \`?\` marks an optional input.`,
+    `What an assistant connected to the tool server can call, by family. The default list is the core MCP server (\`/mcp\`), at most ${CORE_TOOL_BUDGET} tools; **all other single-purpose MCP servers and legacy tool families (\`/packs/<family>/mcp\`, \`--packs\`, \`packages/bim-mcp-packs\`) are deprecated in favor of the scripting kit ([the kit](script-kit/ctx.md))**. The script API is the product: an assistant works by writing a script, not by calling many tools. \`?\` marks an optional input.`,
     body,
   );
 }
 
-function indexPage(tools: readonly ListedTool[]): string {
-  const kitLinks = KIT_PAGES.filter((p) => KIT_ENTRIES.some((e) => nsOf(e) === p.ns)).map((p) => `  - [${p.title}](script-kit/${p.file}.md): ${KIT_ENTRIES.filter((e) => nsOf(e) === p.ns).length} functions`);
+/**
+ * The reference index. It lists sections and links, never counts: every pull
+ * request that adds a kit function or an example would otherwise rewrite the
+ * same count lines here, and any two open ones would conflict on this file.
+ * Each page lists its own items, one per line.
+ */
+function indexPage(): string {
+  const kitLinks = KIT_PAGES.filter((p) => KIT_ENTRIES.some((e) => nsOf(e) === p.ns)).map((p) => `  - [${p.title}](script-kit/${p.file}.md): ${p.about}`);
   return page(
     "MutinyBIM reference",
     "Generated from the code on every change, for people and for agents. For guides and the why behind the design, start at the [docs index](../README.md).",
     [
       "## Writing scripts",
       "",
-      `- [Example scripts](examples.md): ${KIT_EXAMPLES.length} whole scripts to copy`,
-      `- [Recipes](recipes.md): ${allKitRecipes().length} worked tasks`,
-      `- Script kit: ${KIT_ENTRIES.length} functions`,
+      "- [Example scripts](examples.md): whole scripts to copy",
+      "- [Recipes](recipes.md): worked tasks",
+      "- Script kit: every function, by namespace",
       ...kitLinks,
-      `- [Edit commands](commands.md): ${scriptCommands().length} commands \`ctx.edit\` takes`,
-      `- [Calcs](calcs.md): ${builtinCalcRegistry().list().length} calculations \`ctx.calc\` runs`,
-      `- [Pack reads](reads.md): ${activePackSet().items(PACK_READ_POINT).length} reads \`ctx.read\` runs`,
+      "- [Edit commands](commands.md): every command `ctx.edit` takes",
+      "- [Calcs](calcs.md): every calculation `ctx.calc` runs",
+      "- [Pack reads](reads.md): every read `ctx.read` runs",
       "- TypeScript declarations: the whole kit as one `script-kit.d.ts`, for an agent or editor that type-checks scripts. The docs site builds it; `kitDeclarations()` in `@permitzip/bim-script` returns it.",
       "",
       "## The platform",
       "",
-      `- [Add-ons](add-ons.md): ${FIRST_PARTY_ADDONS.length + 3} add-ons and what each contributes`,
-      `- [Check rules](check-rules.md): ${activeLintRules().length} check rules with their default severity and parameters`,
-      `- [Tool server tools](mcp-tools.md): core MCP server (at most ${CORE_TOOL_BUDGET} tools) + ${tools.length} total tools across ${BIM_TOOL_PACKS.length} families (non-core MCP servers/families deprecated in favor of scripting)`,
+      "- [Add-ons](add-ons.md): the add-ons and what each contributes",
+      "- [Check rules](check-rules.md): every check rule with its default severity and parameters",
+      `- [Tool server tools](mcp-tools.md): the core MCP server (at most ${CORE_TOOL_BUDGET} tools) and the deprecated legacy tool families, opt-in only (scripting replaces them)`,
     ],
   );
 }
 
 /** llms.txt (llmstxt.org): a short map of the docs for an agent, links relative to the repository root. */
-function llmsTxt(tools: readonly ListedTool[]): string {
+function llmsTxt(): string {
   return [
     "# MutinyBIM",
     "",
     "> Open-source, browser-based building information modeling (BIM) engine for every trade, built for many people and AI agents editing one model at once. Agents work by writing scripts with the kit (@permitzip/bim-script), checking and previewing them, and applying them after a person approves.",
     "",
-    `The core MCP server (\`/mcp\`) lists at most ${CORE_TOOL_BUDGET} tools by default; all other single-purpose MCP servers and legacy tool families (${tools.length} tools total, opt-in via \`--packs\` / \`/packs/<family>/mcp\`) are deprecated in favor of \`@permitzip/bim-script\`. Write a script rather than looking for a tool. Start from an example script, check it, preview it, apply it.`,
+    `The core MCP server (\`/mcp\`) lists at most ${CORE_TOOL_BUDGET} tools by default; all other single-purpose MCP servers and legacy tool families (opt-in via \`--packs\` / \`/packs/<family>/mcp\`) are deprecated in favor of \`@permitzip/bim-script\`. Write a script rather than looking for a tool. Start from an example script, check it, preview it, apply it.`,
     "",
     "## Start here",
     "",
@@ -455,7 +461,7 @@ export async function docFiles(): Promise<Files> {
   installFirstPartyAddOns();
   const tools = await listAllTools();
   const files: Files = new Map();
-  files.set(`${REFERENCE_DIR}/README.md`, indexPage(tools));
+  files.set(`${REFERENCE_DIR}/README.md`, indexPage());
   kitPages(files);
   files.set(`${REFERENCE_DIR}/recipes.md`, recipesPage());
   files.set(`${REFERENCE_DIR}/examples.md`, examplesPage());
@@ -465,7 +471,7 @@ export async function docFiles(): Promise<Files> {
   files.set(`${REFERENCE_DIR}/add-ons.md`, addOnsPage());
   files.set(`${REFERENCE_DIR}/check-rules.md`, checkRulesPage());
   files.set(`${REFERENCE_DIR}/mcp-tools.md`, toolsPage(tools));
-  files.set("llms.txt", llmsTxt(tools));
+  files.set("llms.txt", llmsTxt());
   return files;
 }
 

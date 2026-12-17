@@ -12,11 +12,11 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { buildSheetSceneFor, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementValues, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementValues, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { decodeFeatureLineRecord } from "@permitzip/bim-pack-civil";
-import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
+import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, ELECTRICAL_SCRIPT_READS, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
@@ -363,13 +363,20 @@ describe("createShowcaseDemoModel", () => {
     const scale = view?.kind === "view" ? view.props?.scale : undefined;
     if (!cut || !scale) throw new Error("the Showcase has no partial section");
     const cutOnPaper = Math.hypot(cut.end.x - cut.start.x, cut.end.y - cut.start.y) / scale;
-    // The Level 1 slab, the Level 2 slab and the west roof deck all lie under the whole cut line.
-    const fullWidthCuts = buildViewScene(model, "view-sec-partial-west").scene.primitives.filter((p) => {
-      if (p.kind !== "fill" || p.grey <= 0 || p.grey >= 1) return false;
+    // The Level 1 slab and the west roof deck lie under the whole cut line. The cut ends inside the Level 2 stair
+    // opening, so the Level 2 slab is cut from the start of the line to the opening's edge and no floor is drawn across the hole.
+    const l2 = model.elements["slab-l2-main"];
+    const stairHole = l2?.kind === "slab" && l2.placement?.kind === "area" ? l2.placement.holes?.find((h) => h.some((q) => q.x > cut.start.x && q.x < cut.end.x) && Math.min(...h.map((q) => q.y)) < cut.start.y && Math.max(...h.map((q) => q.y)) > cut.start.y && h.length === 4) : undefined;
+    if (!stairHole) throw new Error("the Showcase's Level 2 stair opening no longer crosses the partial section");
+    const toOpeningOnPaper = (Math.min(...stairHole.map((q) => q.x)) - cut.start.x) / scale;
+    const widths = buildViewScene(model, "view-sec-partial-west").scene.primitives.flatMap((p) => {
+      if (p.kind !== "fill" || p.grey <= 0 || p.grey >= 1) return [];
       const xs = p.points.map((q) => q.x);
-      return Math.abs(Math.max(...xs) - Math.min(...xs) - cutOnPaper) < 0.5;
+      return [Math.max(...xs) - Math.min(...xs)];
     });
-    expect(fullWidthCuts.length).toBeGreaterThanOrEqual(3);
+    expect(widths.filter((w) => Math.abs(w - cutOnPaper) < 0.5).length).toBeGreaterThanOrEqual(2);
+    expect(widths.filter((w) => Math.abs(w - toOpeningOnPaper) < 0.5).length).toBeGreaterThanOrEqual(1);
+    expect(widths.filter((w) => Math.abs(w - cutOnPaper) < 0.5 || Math.abs(w - toOpeningOnPaper) < 0.5).length).toBeGreaterThanOrEqual(3);
     expect(documentIndex(model).viewportByView.get("view-sec-partial-west")?.sheetId).toBe("sheet-a201");
   });
 
@@ -712,6 +719,61 @@ describe("createShowcaseDemoModel", () => {
     }
   });
 
+  it("E-204 shows panel HP-1 under two registered demand rule sets: same connected load, different demand (#1098)", () => {
+    const rulesOf = (viewId: string) => {
+      const view = model.elements[viewId];
+      return view?.kind === "view" ? (view.props as { formSchedule?: { elementId?: string; rules?: string } }).formSchedule : undefined;
+    };
+    expect(rulesOf("view-sched-hp1-demand-standard")).toMatchObject({ elementId: "hp-1", rules: "nec-2023" });
+    expect(rulesOf("view-sched-hp1-demand-hospital")).toMatchObject({ elementId: "hp-1", rules: "nec-2023-hospital" });
+    const loads = (occupancy?: string) =>
+      ELECTRICAL_SCRIPT_READS.find((entry) => entry.id === "electrical.loads")!.run(model, { panel: "HP-1", nec_edition: "2023", ...(occupancy ? { occupancy } : {}) }) as { rules: { id: string }; demand: { connectedVa: number; demandVa: number } };
+    const standard = loads();
+    const hospital = loads("hospital");
+    expect(standard.rules.id).toBe("nec-2023");
+    expect(hospital.rules.id).toBe("nec-2023-hospital");
+    expect(hospital.demand.connectedVa).toBe(standard.demand.connectedVa);
+    expect(hospital.demand.demandVa).toBeLessThan(standard.demand.demandVa);
+    // The third schedule names a profile saved in the project; its override and reason travel with the model.
+    expect(rulesOf("view-sched-hp1-demand-project")).toMatchObject({ elementId: "hp-1", rules: "showcase.hp1-lighting-controls" });
+    const project = ELECTRICAL_SCRIPT_READS.find((entry) => entry.id === "electrical.loads")!.run(model, { panel: "HP-1", profile: "showcase.hp1-lighting-controls" }) as typeof standard & { demand: { lines: { key: string; cite: string[] }[] } };
+    expect(project.rules.id).toBe("showcase.hp1-lighting-controls");
+    expect(project.demand.connectedVa).toBe(standard.demand.connectedVa);
+    expect(project.demand.demandVa).toBeLessThan(standard.demand.demandVa);
+    expect(project.demand.demandVa).toBeGreaterThan(hospital.demand.demandVa);
+    expect(project.demand.lines.find((l) => l.key === "lighting")!.cite.join(" ")).toContain("not a code value");
+    const printed = evaluateFormSchedule(model, { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel"), rules: "showcase.hp1-lighting-controls" });
+    expect(printed.footer).toBe("Demand: Showcase project profile: lighting controls");
+    // LP-1 names its own profile with a reason: its E-101 schedule (which stores nec-2023) prints both, and the figures are unchanged.
+    const lp1 = evaluateFormSchedule(model, { kind: "panel", elementId: "lp-1", template: builtinFormTemplate("panel"), rules: "nec-2023" });
+    expect(lp1.footer).toBe("Demand: Showcase project profile: receptacles at 100%. Set on LP-1: Showcase example: studio bench receptacles run together");
+    const lp1Loads = ELECTRICAL_SCRIPT_READS.find((entry) => entry.id === "electrical.loads")!.run(model, { panel: "LP-1", nec_edition: "2023" }) as typeof standard;
+    const lp1Standard = ELECTRICAL_SCRIPT_READS.find((entry) => entry.id === "electrical.loads")!.run(model, { panel: "LP-1", nec_edition: "2023", method: "standard" }) as typeof standard;
+    expect(lp1Loads.rules.id).toBe("showcase.lp1-receptacles");
+    expect(lp1Standard.rules.id).toBe("nec-2023");
+    expect(lp1Loads.demand.demandVa).toBeCloseTo(lp1Standard.demand.demandVa, 6);
+    const scene = buildSheetSceneFor(model, "sheet-e204", { projectName: "MutinyBIM Showcase" });
+    expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
+    // What a person reads on the printed sheets: each schedule's Demand line and the note that says there are three.
+    const printedDemandLines = (sheetScene: typeof scene) =>
+      sheetScene.primitives.flatMap((p) => (p.kind === "text" && p.text.startsWith("Demand:") ? [p] : []));
+    const e204Lines = printedDemandLines(scene);
+    expect(e204Lines.map((p) => p.text).sort()).toEqual(["Demand: NEC 2023 Article 220", "Demand: NEC 2023 Article 220 (hospital lighting)", "Demand: Showcase project profile: lighting controls"]);
+    const e101Lines = printedDemandLines(buildSheetSceneFor(model, "sheet-e101", { projectName: "MutinyBIM Showcase" }));
+    expect(e101Lines.map((p) => p.text)).toContain(lp1.footer);
+    for (const line of [...e204Lines, ...e101Lines]) {
+      expect(line.size).toBeGreaterThanOrEqual(1.5);
+      expect(line.at.x).toBeGreaterThan(0);
+      expect(line.at.x).toBeLessThan(scene.paper.x);
+      expect(line.at.y).toBeGreaterThan(0);
+      expect(line.at.y).toBeLessThan(scene.paper.y);
+    }
+    const note = model.elements["note-e204-demand-profiles"];
+    const noteText = JSON.stringify(note);
+    expect(noteText).toContain("All three schedules read panel HP-1");
+    expect(noteText).not.toContain("Both schedules");
+  });
+
   it("renders all expected sheets cleanly with resolved callouts and passing normal + egress photometrics", () => {
     const sheets = active.filter((el): el is Extract<typeof el, { kind: "sheet" }> => el.kind === "sheet");
     expect(sheets.map((s) => s.number).sort()).toEqual([
@@ -743,6 +805,7 @@ describe("createShowcaseDemoModel", () => {
       "E-201",
       "E-202",
       "E-203",
+      "E-204",
       "G-023",
       "G-024",
       "G-025",
@@ -780,6 +843,7 @@ describe("createShowcaseDemoModel", () => {
       "S-102",
       "S-151",
       "S-201",
+      "S-202",
       "S-301",
     ]);
 
@@ -1082,8 +1146,12 @@ describe("createShowcaseDemoModel", () => {
 
     // 2. Full gravity load path: Roof & Floor decks + RTU-1 equipment weight → Beams → Columns → Pad Footings
     const lp = structuralLoadPath(model);
-    expect(lp.unsupportedBeamEnds).toEqual([]);
-    expect(lp.problems).toEqual([]);
+    // The campus frame bears on columns everywhere. The S-202 ramp (#1208) shows sloped framing only: its supports aren't modeled, and the walk says so.
+    expect(lp.unsupportedBeamEnds.filter((u) => !u.beamId.startsWith("ramp-"))).toEqual([]);
+    expect(new Set(lp.unsupportedBeamEnds.map((u) => u.beamId))).toEqual(new Set(["ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n"]));
+    // Precast members have no steel catalogue section, so the walk names the ramp's four and counts no self-weight for them.
+    expect(lp.problems.filter((p) => !/^(DT-R\d|SP-[SN])'s section/.test(p))).toEqual([]);
+    expect(lp.problems).toHaveLength(4);
     expect(lp.beams.length).toBeGreaterThanOrEqual(68);
     expect(lp.columns.length).toBe(48);
     expect(lp.footings.length).toBe(39);

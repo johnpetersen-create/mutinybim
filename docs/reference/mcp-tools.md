@@ -2,7 +2,7 @@
 
 # Tool server (MCP) tools
 
-What an assistant connected to the tool server can call: 168 tools. The default list is the core MCP server (`/mcp`), at most 10 tools; **all other single-purpose MCP servers and legacy tool families (`/packs/<family>/mcp`, `--packs`, `packages/bim-mcp-packs`) are deprecated in favor of the scripting kit ([the kit](script-kit/ctx.md))**. The script API is the product: an assistant works by writing a script, not by calling many tools. `?` marks an optional input.
+What an assistant connected to the tool server can call, by family. The default list is the core MCP server (`/mcp`), at most 10 tools; **all other single-purpose MCP servers and legacy tool families (`/packs/<family>/mcp`, `--packs`, `packages/bim-mcp-packs`) are deprecated in favor of the scripting kit ([the kit](script-kit/ctx.md))**. The script API is the product: an assistant works by writing a script, not by calling many tools. `?` marks an optional input.
 
 ## MutinyBIM core
 

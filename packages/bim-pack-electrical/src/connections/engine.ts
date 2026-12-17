@@ -2,9 +2,10 @@ import { elementsOfKind, type BimElement, type ElementId, type ModelState, type 
 import { branchRefusal, electricalAdapter } from "./adapter";
 import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
 import { acrossFeeder, demandLoads, EMPTY_INVENTORY, inventoryMonoid, memberInventory, scaleInventory, type Inventory } from "./inventory";
-import { electricalLoadOf, type MemberLoad } from "./loads";
+import { electricalLoadOf, isDemolished, type MemberLoad } from "./loads";
 import { estimatesAt, type EstimateShare, type NodeEstimates } from "./estimates";
-import type { DemandResult, ElectricalRules } from "./rules";
+import { resolveLinkedArea, type LinkedDemandArea } from "./demand-area";
+import { NODE_DEMAND_AREA_KEY, NODE_DEMAND_FACTS_KEY, type DemandResult, type ElectricalRules } from "./rules";
 import { equipmentNameplate } from "./equipment";
 import { fedFromTextMismatch } from "./fed-from";
 import { PHASE_UNBALANCE_LIMIT, phaseUnbalance } from "./balance";
@@ -39,6 +40,8 @@ export interface LinkLoad {
   readonly feederType: string | null;
   /** What it carries, at this node, in this node's phases. */
   readonly inventory: Inventory;
+  /** Recorded inventory is a subtotal. An active member, branch or downstream feeder lacks load evidence. */
+  readonly incomplete?: true;
   /** Branch circuits: each member's load. Feeders: none (the fed node has its own report). */
   readonly members: readonly MemberLoad[];
   /** Feeders: the node fed. */
@@ -56,6 +59,10 @@ export interface NodeLoads {
   readonly links: readonly LinkLoad[];
   /** Loads that name this node as their source and are not on a circuit (absent: none). Counted in `inventory`. */
   readonly estimates?: NodeEstimates;
+  /** The node's own demand facts as written on it (absent: none). */
+  readonly facts?: string;
+  readonly linkedArea?: LinkedDemandArea;
+  readonly manualAreaM2?: number;
 }
 
 interface CacheEntry {
@@ -160,7 +167,7 @@ export class ElectricalLoadEngine {
   demand(loads: NodeLoads): DemandResult {
     const known = this.demands.get(loads);
     if (known) return known;
-    const result = this.rules.demand({ node: loads.info.name, system: loads.info.system, loads: demandLoads(loads.inventory) });
+    const result = this.rules.demand({ node: loads.info.name, system: loads.info.system, loads: demandLoads(loads.inventory), ...(loads.facts ? { nodeFacts: loads.facts } : {}), ...(loads.linkedArea ? { linkedArea: loads.linkedArea } : {}), ...(loads.manualAreaM2 !== undefined ? { manualAreaM2: loads.manualAreaM2 } : {}) });
     this.demands.set(loads, result);
     this.stats.demands += 1;
     return result;
@@ -203,7 +210,15 @@ export class ElectricalLoadEngine {
       }
       const estimates = estimatesAt(elements, nodeId, hotConductors(info.system), deps);
       const linked = combineNode(undefined, links.map((l) => l.inventory), inventoryMonoid);
-      const value: NodeLoads = estimates && estimates.va > 0 ? { nodeId: part.id, info, inventory: inventoryMonoid.add(linked, estimates.inventory), links, estimates } : { nodeId: part.id, info, inventory: linked, links };
+      const written = part.values[NODE_DEMAND_FACTS_KEY];
+      const linkedArea = this.rules.areaUpstreamRulesId ? resolveLinkedArea(elements, part, deps) : null;
+      const manual = part.values[NODE_DEMAND_AREA_KEY];
+      const facts = {
+        ...(typeof written === "string" && written.trim() !== "" ? { facts: written } : {}),
+        ...(linkedArea ? { linkedArea } : {}),
+        ...(manual != null ? { manualAreaM2: typeof manual === "number" ? manual : Number.NaN } : {}),
+      };
+      const value: NodeLoads = estimates && estimates.va > 0 ? { nodeId: part.id, info, inventory: inventoryMonoid.add(linked, estimates.inventory), links, estimates, ...facts } : { nodeId: part.id, info, inventory: linked, links, ...facts };
       this.cache.set(nodeId, { deps, children, servedBy, value });
       this.checked.add(nodeId);
       this.stats.computed += 1;
@@ -244,7 +259,13 @@ export class ElectricalLoadEngine {
       const breaker = link.source.positions.length > 0 ? phases : [];
       const rotate = typical.spec !== null && breaker.length > 0 && rotatesPhases(typical.spec, true);
       const carried = !fed ? EMPTY_INVENTORY : rotate ? onRotatedPhases(typical.count, hotConductors(info.system), (step) => acrossFeeder(fed.inventory, rotated(breaker, step, hotConductors(info.system)))) : scaleInventory(acrossFeeder(fed.inventory, breaker), typical.count);
-      return { ...base, phases, inventory: carried, members: [], feeds: m ? m.elementId : null, refusals: why && m ? [{ elementId: m.elementId, message: why }] : [], ...(typical.count > 1 ? { typicalCount: typical.count } : {}) };
+      // An assigned estimate can account for an otherwise empty panel. It cannot
+      // stand in for missing evidence on a circuit that is actually scheduled.
+      // A removed destination with no remaining circuits needs no estimate.
+      // Keep checking any actual downstream members, even on a retired board.
+      const retired = fedPart?.kind === "part" && isDemolished(elements, fedPart);
+      const incomplete = !fed || incompleteLoad(fed, !retired);
+      return { ...base, ...(incomplete ? { incomplete: true } : {}), phases, inventory: carried, members: [], feeds: m ? m.elementId : null, refusals: why && m ? [{ elementId: m.elementId, message: why }] : [], ...(typical.count > 1 ? { typicalCount: typical.count } : {}) };
     }
     const memberLoads: MemberLoad[] = [];
     const parts: Inventory[] = [];
@@ -279,12 +300,23 @@ export class ElectricalLoadEngine {
       if (typical.count > 1) typicalMax = Math.max(typicalMax, typical.count);
       parts.push(typical.spec !== null && rotatesPhases(typical.spec, false) ? onRotatedPhases(typical.count, hotConductors(info.system), (step) => memberInventory(load, rotated(phases, step, hotConductors(info.system)))) : scaleInventory(memberInventory(load, phases), typical.count));
     }
-    return { ...base, phases, inventory: combineNode(undefined, parts, inventoryMonoid), members: memberLoads, feeds: null, refusals, ...(typicalMax > 1 ? { typicalCount: typicalMax } : {}) };
+    // The schedule counts a branch without members as a spare. An assigned
+    // device without load data is different, even when its subtotal is zero.
+    const incomplete = memberLoads.length !== link.members.length || memberLoads.some((m) => !m.demolished && m.from === "none");
+    return { ...base, ...(incomplete ? { incomplete: true } : {}), phases, inventory: combineNode(undefined, parts, inventoryMonoid), members: memberLoads, feeds: null, refusals, ...(typicalMax > 1 ? { typicalCount: typicalMax } : {}) };
   }
 
   /** The panel-schedule numbers at a node, its supply, capacity chain and findings. */
-  report(model: Pick<ModelState, "elements">, nodeId: string): ElectricalNodeReport | null {
-    return buildNodeReport(this, this.reports, model, nodeId, new Set());
+  report(model: Pick<ModelState, "elements">, nodeId: string, upstreamEngine?: (id: string) => ElectricalLoadEngine): ElectricalNodeReport | null {
+    // A panel can use different demand rules from its supply. Resolve at every
+    // hop while keeping one cycle guard and each engine's own report cache.
+    const seen = new Set<string>();
+    const visit = (id: string, engine: ElectricalLoadEngine): ElectricalNodeReport | null => {
+      if (seen.has(id)) return null;
+      seen.add(id);
+      return buildNodeReport(engine, engine.reports, model, id, (source) => visit(source, upstreamEngine?.(source) ?? engine));
+    };
+    return visit(nodeId, this);
   }
 
   /** Every piece of distribution equipment, sources first (each node before the ones it feeds), then by name. */
@@ -436,7 +468,21 @@ export interface CapacityLimit {
   readonly cite: readonly string[];
 }
 
+/** An unpopulated feeder destination needs a recorded load or a circuit.
+ * An empty branch is an actual spare. Missing evidence on a populated
+ * branch cannot be repaired by an unrelated panel estimate. */
+function incompleteLoad(node: Pick<NodeLoads, "links"> & { readonly estimates?: NodeEstimates | readonly EstimateShare[] }, fed: boolean): boolean {
+  return (fed && !node.links.length && !node.estimates) || node.links.some((link) => link.incomplete);
+}
+
+/** A sibling may affect capacity, but its loads are not part of this total. */
+export function hasIncompleteLoad(report: ElectricalNodeReport): boolean {
+  return incompleteLoad(report, report.supplyFrom !== null);
+}
+
 export interface CapacityResult {
+  /** Missing load evidence here or on a supplying board prevents a spare-capacity estimate. */
+  readonly incomplete?: true;
   readonly limitA: number | null;
   readonly limitedBy: CapacityLimit | null;
   readonly limits: readonly CapacityLimit[];
@@ -472,7 +518,7 @@ export interface ElectricalNodeReport {
   readonly capacity: CapacityResult;
   readonly findings: readonly ElectricalFinding[];
   readonly links: readonly LinkLoad[];
-  readonly rules: { readonly id: string; readonly label: string; readonly placeholder: boolean };
+  readonly rules: Pick<ElectricalRules, "id" | "label" | "placeholder" | "unavailableReason">;
   /** Loads naming this node and on no circuit (estimates still uncovered, typed loads): counted in `connectedVa`. Absent: none. */
   readonly estimates?: readonly EstimateShare[];
 }
@@ -602,11 +648,11 @@ function capacityOf(rules: ElectricalRules, part: PartInstance, info: Distributi
   return { limitA: limitedBy?.amps ?? null, limitedBy, limits, loadA, headroomA: limitedBy ? limitedBy.amps - loadA : null, reason };
 }
 
-function findingsOf(elements: Elements, part: PartInstance, info: DistributionInfo, loads: NodeLoads, perPhase: readonly PhaseTotal[], capacity: CapacityResult, s: Supply | null): ElectricalFinding[] {
+function findingsOf(elements: Elements, part: PartInstance, info: DistributionInfo, loads: NodeLoads, perPhase: readonly PhaseTotal[], capacity: CapacityResult | null, s: Supply | null): ElectricalFinding[] {
   const supply = s?.supply ?? null;
   const out: ElectricalFinding[] = [];
   for (const l of loads.links) for (const r of l.refusals) out.push({ kind: "incompatible", severity: "error", message: `${l.name}: ${r.message}`, elementIds: [r.elementId, l.linkId] });
-  if (capacity.limitedBy && capacity.loadA > capacity.limitedBy.amps + 1e-9) {
+  if (capacity?.limitedBy && capacity.loadA > capacity.limitedBy.amps + 1e-9) {
     out.push({ kind: "overloaded", severity: "error", message: `${info.name} is overloaded: it needs ${amps(capacity.loadA)} (the calculated load with continuous loads at 125%) and can carry ${amps(capacity.limitedBy.amps)}, limited by ${capacity.limitedBy.description}`, elementIds: [part.id] });
   }
   for (const l of loads.links) {
@@ -672,7 +718,7 @@ function findingsOf(elements: Elements, part: PartInstance, info: DistributionIn
       out.push({ kind: "equipment_protection", severity: "warning", message: `${info.name}: ${m.name}'s minimum circuit ampacity is ${amps(plate.mcaA)}, more than its ${amps(info.busA)} switch rating; switch rating is below MCA`, elementIds: [part.id, l.linkId, member.id] });
     }
   }
-  const unloaded = loads.links.flatMap((l) => l.members.filter((m) => m.va <= 0 && !m.demolished).map((m) => ({ m, l })));
+  const unloaded = loads.links.flatMap((l) => l.members.filter((m) => m.from === "none" && !m.demolished).map((m) => ({ m, l })));
   if (unloaded.length > 0) {
     out.push({ kind: "no_load", severity: "info", message: `${unloaded.length === 1 ? `${unloaded[0]?.m.name} on ${unloaded[0]?.l.name} has` : `${unloaded.length} loads on ${info.name}'s circuits have`} no load to count: give the connector a design load, or set load_va (or watts, or MCA)`, elementIds: unloaded.map((u) => u.m.elementId as ElementId) });
   }
@@ -689,16 +735,15 @@ interface ReportEntry {
 }
 
 /** Reports by node, re-used while the node's loads, its feeder and the report upstream are the same objects. */
-function buildNodeReport(engine: ElectricalLoadEngine, cache: Map<string, ReportEntry>, model: Pick<ModelState, "elements">, nodeId: string, seen: Set<string>): ElectricalNodeReport | null {
+function buildNodeReport(engine: ElectricalLoadEngine, cache: Map<string, ReportEntry>, model: Pick<ModelState, "elements">, nodeId: string, upstream: (id: string) => ElectricalNodeReport | null): ElectricalNodeReport | null {
   const elements = model.elements;
   const part = elements[nodeId];
   if (part?.kind !== "part") return null;
   const loads = engine.loads(model, nodeId);
   if (!loads) return null;
-  seen.add(nodeId);
   const info = loads.info;
   const s = supplyOf(elements, part, info);
-  const up = s && !seen.has(s.source.id) ? buildNodeReport(engine, cache, model, s.source.id, seen) : null;
+  const up = s ? upstream(s.source.id) : null;
   const prior = cache.get(nodeId);
   const mark = s?.supply.feederType;
   const feederTypeRecord = mark ? elements[catalogElementId("feeder_type", mark)] : undefined;
@@ -706,7 +751,14 @@ function buildNodeReport(engine: ElectricalLoadEngine, cache: Map<string, Report
   const demand = engine.demand(loads);
   const hots = hotConductors(info.system);
   const perPhase = loads.inventory.perPhase.slice(0, hots).map((va, i) => ({ phase: PHASE_NAMES[i] ?? "A", va, amps: phaseAmps(va, info.system) }));
-  const capacity = capacityOf(engine.rules, part, info, demand, s, up);
+  const physical = capacityOf(engine.rules, part, info, demand, s, up);
+  // An upstream unknown can affect siblings without changing their own demand.
+  // Keep physical limits for overload checks but never advertise their spare amps.
+  const incomplete = up?.capacity.incomplete || incompleteLoad(loads, s !== null);
+  const capacity: CapacityResult = incomplete ? {
+    ...physical, incomplete: true, limitA: null, limitedBy: null, headroomA: null,
+    reason: "Verify the missing loads on this board or its supply before using spare capacity",
+  } : physical;
   const supply = s?.supply ?? null;
   const report: ElectricalNodeReport = {
     nodeId: part.id,
@@ -721,9 +773,15 @@ function buildNodeReport(engine: ElectricalLoadEngine, cache: Map<string, Report
     demandA: lineAmps(demand.demandVa, info.system),
     sizingA: lineAmps(demand.sizingVa, info.system),
     capacity,
-    findings: findingsOf(elements, part, info, loads, perPhase, capacity, s),
+    // A rejected profile cannot establish a panel overload. Physical branch checks still apply.
+    findings: findingsOf(elements, part, info, loads, perPhase, engine.rules.unavailableReason === undefined ? physical : null, s),
     links: loads.links,
-    rules: { id: engine.rules.id, label: engine.rules.label, placeholder: engine.rules.placeholder },
+    rules: {
+      id: engine.rules.id,
+      label: engine.rules.label,
+      placeholder: engine.rules.placeholder,
+      ...(engine.rules.unavailableReason !== undefined ? { unavailableReason: engine.rules.unavailableReason } : {}),
+    },
     ...(loads.estimates ? { estimates: loads.estimates.shares } : {}),
   };
   cache.set(nodeId, { loads, supplyLink: s?.link ?? null, feederTypeRecord, up, report });

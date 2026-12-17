@@ -26,7 +26,11 @@ describe("field blocks: rendering", () => {
     const r = renderFieldBlock(b.head, LOAD);
     const first = r.text.split("\n")[0];
     expect(first).toBe("Total connected 72.74 kVA = 87 A at 480Y/277V");
-    expect(r.unresolved).toEqual([]);
+    // With no code edition there is no calculated demand: the demand tokens stay blank and are listed.
+    expect(r.unresolved).toEqual(["service.demand_kva", "service.demand_a"]);
+    const coded = renderFieldBlock(b.head, LOAD, { rules: "nec-2023" });
+    expect(coded.text.split("\n")[1]).toMatch(/^Demand \d[\d.,]* kVA = \d+ A \(/);
+    expect(coded.unresolved).toEqual([]);
   });
 
   it("climbs from a subject to the service that feeds it", () => {

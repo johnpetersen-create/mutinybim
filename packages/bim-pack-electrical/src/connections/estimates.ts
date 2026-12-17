@@ -1,6 +1,7 @@
-import { type BimElement, type ElementId, type Command, elementsOfKind, catalogElementId, devicePartOf, isAreaEstimate, loadAnchorOf, allocate, allocationClassOf, loadValueOf, loadIndexOf, allocationPolicyOf, LOAD_POLICY_NAME, modelSpaceLocator, combineNode, type ElectricalLoadClass, type LoadPointElement } from "@permitzip/bim-kernel";
+import { type BimElement, type ElementId, type Command, elementsOfKind, catalogElementId, devicePartOf, isAreaEstimate, loadAnchorOf, allocate, allocationClassOf, loadValueOf, loadIndexOf, allocationPolicyOf, LOAD_POLICY_NAME, modelSpaceLocator, combineNode, type LoadPointElement } from "@permitzip/bim-kernel";
 import { EMPTY_INVENTORY, inventoryMonoid, memberInventory, type Inventory } from "./inventory";
-import { isDemolished, loadClassLabel, parseLoadClass } from "./loads";
+import { isDemolished } from "./loads";
+import { loadClassLabel, parseLoadClass, type LoadClassId } from "../catalog/load-classes";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -29,7 +30,7 @@ export interface EstimateShare {
   readonly loadIds: readonly ElementId[];
   /** "Lighting estimate", "RTU-1 (load, not circuited)". */
   readonly label: string;
-  readonly loadClass: ElectricalLoadClass;
+  readonly loadClass: LoadClassId;
   readonly va: number;
   readonly kind: "estimate" | "load";
 }
@@ -42,7 +43,7 @@ export interface NodeEstimates {
 
 const POLICY_ID = catalogElementId("load_policy", LOAD_POLICY_NAME);
 
-function classOf(elements: Elements, lp: Parameters<typeof allocationClassOf>[1]): ElectricalLoadClass {
+function classOf(elements: Elements, lp: Parameters<typeof allocationClassOf>[1]): LoadClassId {
   const cls = allocationClassOf(elements, lp);
   return (cls ? parseLoadClass(cls) : null) ?? "other";
 }

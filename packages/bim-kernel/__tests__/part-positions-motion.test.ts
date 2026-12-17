@@ -469,13 +469,28 @@ it("encloses the profile construction error at a near-zero edge on a perpendicul
   if ("refusedAt" in analytic) throw new Error(analytic.why);
   expect(analytic.bounds.byBody["first"]?.max[0]).toBe(0.0002);
   await withPartMeshes(() => {
-    const result = partSweep(def, {}, oneStep, "medium");
-    if ("refusedAt" in result) throw new Error(result.why);
-    expect(result.uncertified).toBeUndefined();
-    const edge = partMesh(def, { fold_q: 0.5 }, "medium").bounds.max[0];
-    expect(edge).toBeGreaterThan(0.0002);
-    expect(result.bounds.byBody["first"]?.max[0]).toBeGreaterThanOrEqual(edge);
-    expect(result.bounds.max[0]).toBeGreaterThanOrEqual(edge);
+    const checkEnclosure = () => {
+      const result = partSweep(def, {}, oneStep, "medium");
+      if ("refusedAt" in result) throw new Error(result.why);
+      expect(result.uncertified).toBeUndefined();
+      const edge = partMesh(def, { fold_q: 0.5 }, "medium").bounds.max[0];
+      const required = Math.max(0.0002, edge);
+      expect(result.bounds.byBody["first"]?.max[0]).toBeGreaterThanOrEqual(required);
+      expect(result.bounds.max[0]).toBeGreaterThanOrEqual(required);
+      return edge;
+    };
+    // Manifold 4 preserves the profile until Float32 storage rounds this edge inward.
+    expect(checkEnclosure()).toBe(Math.fround(0.0002));
+
+    // Replay the outward profile error from Manifold 3 with a real rest mesh. This
+    // exceeds storage rounding alone, so the sweep must consult the represented body.
+    const oldEdge = 0.00020000338554382324;
+    const rest = partMesh(slideLeaf(-99.9998, oldEdge, "y"), { fold_q: 0 }, "medium");
+    setPartMeshProvider({
+      get: () => rest,
+      pieces: () => { throw new Error("pieces are unused by partSweep"); },
+    });
+    expect(checkEnclosure()).toBeGreaterThan(0.0002);
   });
 });
 

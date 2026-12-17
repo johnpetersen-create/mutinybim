@@ -19,6 +19,7 @@
     "type-check": "tsc -p ../tsconfig.bim.json"
   },
   "peerDependencies": {
+    "@permitzip/bim-formula": "*",
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-units": "*",
     "zod": "^4.0.0"

@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { checkReport, checkRunFolder, passKOf } from "../check-run";
 import { parseRunArgs, runKeys, type BenchRequest, type RunOptions } from "../plan";
-import { passK, passKLines, repetitionRecords } from "../reps";
+import { passK, passKLines, repetitionRecords, requiredCheckIds, requiredCoverage } from "../reps";
 import type { RunSummary } from "../run-one";
 
 // --reps k: each request k times, reported as passes out of k and pass^k, per request and per family.
@@ -133,4 +133,11 @@ describe("required checks", () => {
     expect(report.requests[0]).toMatchObject({ k: 2, passes: 1, pass_k: false, incomplete: 1 });
     expect(passKLines(report).join("\n")).toMatch(/QA-01\t1\/2 passed\tpass\^2 incomplete\t\(1 passed with a required check not checked\)/);
   });
+});
+
+it("retains original artifact and unchanged-model requirements when a recheck omits them", () => {
+  const ids = requiredCheckIds({ require_unchanged_model: true, artifact_expectations: [{ path: "a.pdf" }, { path: "b.pdf" }] });
+  expect(ids).toEqual(["model.unchanged", "artifacts[0]", "artifacts[1]"]);
+  expect(requiredCoverage(ids, []).missing).toEqual(ids);
+  expect(requiredCheckIds({ require_unchanged_model: false })).toEqual([]);
 });

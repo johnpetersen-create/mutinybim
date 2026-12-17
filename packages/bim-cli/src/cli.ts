@@ -14,7 +14,7 @@ import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
 import { prepareNativeFederation, reviewNativeFederation } from "./federation-review";
-import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
+import { makeQuantityPackage, makeQuantityPackageSet, QuantityPackageError, readQuantityPackageSelection } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
 import { runProjectIntake } from "./project-intake";
@@ -79,6 +79,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
+  export quantities <file> --selection <pairs.json> --revision <n> --out <file.zip>
+                                                exact sheet/schedule pairs from one saved revision
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
@@ -413,19 +415,26 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   if (format === "quantities") {
     const sheet = p.named.get("sheet");
     const viewId = p.named.get("schedule");
+    const selection = p.named.get("selection");
     const target = p.named.get("out");
     const revision = p.named.get("revision") ?? "";
     const snapshotSha256 = p.named.get("snapshot-sha256");
-    if (!file || !sheet || !viewId || !target || !/\.zip$/i.test(target) || !/^\d+$/.test(revision) ||
+    if (!file || (selection !== undefined ? !selection.trim() || sheet !== undefined || viewId !== undefined : !sheet || !viewId) ||
+        !target || !/\.zip$/i.test(target) || !/^\d+$/.test(revision) ||
         !Number.isSafeInteger(Number(revision)) || (snapshotSha256 !== undefined && !/^[0-9a-f]{64}$/.test(snapshotSha256))) {
-      throw new UsageError("mutiny export quantities <file> --sheet <number | id> --schedule <view id> --revision <n> --out <file.zip> [--snapshot-sha256 <hash>]");
+      throw new UsageError("mutiny export quantities <file> (--sheet <number | id> --schedule <view id> | --selection <pairs.json>) --revision <n> --out <file.zip> [--snapshot-sha256 <hash>]");
     }
     if (!io.writeNewFile) throw new Refusal("This host cannot write a new package without replacing an existing file.");
     if (await io.readFileIfExists(target)) throw new Refusal(`${target} is already there. Choose another filename.`);
     const model = await readModel(io, file);
-    const packed = await makeQuantityPackage(model, { sheet, viewId, revision: Number(revision), ...(snapshotSha256 === undefined ? {} : { snapshotSha256 }) });
+    const snapshot = { revision: Number(revision), ...(snapshotSha256 === undefined ? {} : { snapshotSha256 }) };
+    const picked = selection ? readQuantityPackageSelection(await io.readFile(selection)) : undefined;
+    const packed = picked ? await makeQuantityPackageSet(model, { ...snapshot, selections: picked }) :
+      await makeQuantityPackage(model, { ...snapshot, sheet: sheet!, viewId: viewId! });
     if (!await io.writeNewFile(target, packed.bytes)) throw new Refusal(`${target} is already there. Choose another filename.`);
-    out({ status: "written", file: target, receipt: packed.receipt }, `Wrote ${target}: quantity workbook, drawing and report for ${sheet}, revision ${model.revision}.`);
+    out({ status: "written", file: target, receipt: packed.receipt }, picked
+      ? `Wrote ${target}: ${plural(picked.length, "sheet/schedule pair")} from revision ${model.revision}.`
+      : `Wrote ${target}: quantity workbook, drawing and report for ${sheet}, revision ${model.revision}.`);
     return 0;
   }
   if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, or mutiny export quantities.");

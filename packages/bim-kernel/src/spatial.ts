@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { lengthText, unitSystemOf } from "./display-units";
-import { round, roundVec } from "./geometry";
+import { round, roundVec, tiltedZ } from "./geometry";
 import { viewFloorMm } from "./levels";
+import { inSlabOpening, slabTop } from "./placement/slab-top";
 import { localBounds, paramValue, partSweep, resolveDim, resolveGeometry, resolveSymbol, type PartTypeDefinition } from "./parts";
 import { placeClearance, resolveClearances, resolvePositionEnvelopes, type ClearanceFace, type PlacedClearance, type ResolvedEnvelope } from "./part-model/clearance";
 import type { Dim } from "./part-dim";
@@ -31,7 +32,7 @@ export type HostSurface = (typeof HOST_SURFACES)[number];
 const facePoint = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 
 export const partHostSchema = z.discriminatedUnion("kind", [
-  /** One of our slabs; its top is its level's floor. */
+  /** One of our slabs. Read its face at the part's insertion point. */
   z.object({ kind: z.literal("slab"), elementId: idSchema }).strict(),
   // Snapshot the oriented finish segment so replay and offline moves need no external IFC.
   z.object({
@@ -665,8 +666,8 @@ export function lineHostTopMm(model: ModelState, elementId: string, stationMm: n
   return null;
 }
 
-/** Top of the surface a host names, or null when it is gone. */
-export function hostTopMm(model: ModelState, host: PartHost): number | null {
+/** Top of the named host. A sloping slab needs the insertion point to resolve its height. */
+export function hostTopMm(model: ModelState, host: PartHost, point?: Vec2): number | null {
   if (host.kind === "linked_wall_face") return null;
   if (host.kind === "linked") return host.topMm;
   if (host.kind === "element") return lineHostTopMm(model, host.elementId, host.stationMm);
@@ -678,7 +679,11 @@ export function hostTopMm(model: ModelState, host: PartHost): number | null {
   }
   const slab = model.elements[host.elementId];
   if (slab?.kind !== "slab") return null;
-  return viewFloorMm(model, slab.partition?.level) ?? 0;
+  if (point && inSlabOpening(slab, point)) return null;
+  const plane = slabTop(slab);
+  if (plane.tilt && !point) return null;
+  const levelId = slab.placement?.kind === "area" ? slab.placement.levelId : undefined;
+  return levelElevation(model, levelId, slab.partition?.level) + tiltedZ(plane.topMm, plane.tilt, point ?? plane.at);
 }
 
 export function hostName(model: ModelState, host: PartHost): string {
@@ -709,13 +714,13 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
   if (part.host.kind === "wall_face" || part.host.kind === "linked_wall_face") {
     const wall = part.host.kind === "wall_face" ? model.elements[part.host.elementId] : { ...part.host, kind: "wall" as const, thickness: 0 };
     if (wall?.kind !== "wall") return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
-    const top = hostTopMm(model, part.host);
+    const top = hostTopMm(model, part.host, part.position);
     const expected = wallFaceFrame(wall, part.host.stationMm, part.host.side, part.host.faceOffsetMm ?? 0);
     const gap = round(Math.hypot(part.position.x - expected.position.x, part.position.y - expected.position.y));
     if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} off ${name}`, topMm: top, curbMm, gapMm: gap };
     return { status: "seated", label: `Mounted on ${name}`, topMm: top, curbMm, gapMm: gap };
   }
-  const top = hostTopMm(model, part.host);
+  const top = hostTopMm(model, part.host, part.position);
   if (top === null) return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
   const gap = partBaseMm(model, part) - (top + curbMm);
   const on = `${name}${curbMm > 0 ? ` on a ${len(curbMm)} curb` : ""}`;
@@ -729,7 +734,7 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
  * host's top when it has one, else its level's floor.
  */
 export function partFloorMm(model: ModelState, part: PartInstance): number {
-  const top = part.host ? hostTopMm(model, part.host) : null;
+  const top = part.host ? hostTopMm(model, part.host, part.position) : null;
   if (top !== null) return top;
   const level = model.elements[part.levelId];
   return level?.kind === "level" ? level.elevationMm : 0;
@@ -924,6 +929,10 @@ function insideOutline(p: { readonly x: number; readonly y: number }, poly: read
 export function slabsUnder(model: ModelState, point: { readonly x: number; readonly y: number }): Array<{ readonly id: ElementId; readonly name: string; readonly topMm: number }> {
   return elementsOfKind(model.elements, "slab")
     .filter((s) => s.outline.length >= 3 && insideOutline(point, s.outline))
-    .map((s) => ({ id: s.id, name: hostName(model, { kind: "slab", elementId: s.id }), topMm: viewFloorMm(model, s.partition?.level) ?? 0 }))
+    .flatMap((s) => {
+      const host: PartHost = { kind: "slab", elementId: s.id };
+      const topMm = hostTopMm(model, host, point);
+      return topMm === null ? [] : [{ id: s.id, name: hostName(model, host), topMm }];
+    })
     .sort((a, b) => b.topMm - a.topMm);
 }

@@ -16,7 +16,7 @@ const ID = "parity-detail-line";
 const OWNER = "parity-detail-view";
 const MODEL = "native-drafting-parity";
 const POINTS = [{ x: 4, y: 8 }, { x: 54, y: 24 }];
-const READS = { kinds: ["view"] } as const;
+const READS = { kinds: ["view"] };
 const SOURCE = [
   'import { defineScript, drafting, units } from "@permitzip/bim-script";',
   'export default defineScript({ kind: "layout", reads: { kinds: ["view"] }, parameters: {}, run(ctx) {',

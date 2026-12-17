@@ -13,6 +13,7 @@ import { Separator } from '../../ui/separator'
 import type { SubmitCommand } from '../views-sheets/types'
 import { ConnectionTypePicker } from './ConnectionTypePicker'
 import { DedicatedSpaceForm } from './DedicatedSpaceForm'
+import { PanelDemandForm } from './PanelDemandForm'
 import type { ElectricalTarget } from './selection'
 
 function DisconnectNoteInput({
@@ -87,6 +88,7 @@ export function ElectricalProperties({
   submit,
   editBlocked,
   onManageTypes,
+  onManageProfiles,
 }: {
   readonly model: ModelState
   readonly target: ElectricalTarget
@@ -99,6 +101,7 @@ export function ElectricalProperties({
   readonly submit: SubmitCommand
   readonly editBlocked: string | null
   readonly onManageTypes: () => void
+  readonly onManageProfiles: () => void
 }) {
   const els = model.elements
   const body = (() => {
@@ -155,6 +158,12 @@ export function ElectricalProperties({
               {s.fedBy ? 'Change feeder' : `Feed ${s.name}`}
             </Button>
           </div>
+          {panelPart?.kind === 'part' && (
+            <>
+              <Separator />
+              <PanelDemandForm model={model} part={panelPart} canEdit={editBlocked === null} editBlocked={editBlocked} submit={submit} onManageProfiles={onManageProfiles} />
+            </>
+          )}
           {panelPart?.kind === 'part' && <DedicatedSpaceForm key={panelId} model={model} part={panelPart} canEdit={editBlocked === null} editBlocked={editBlocked} submit={submit} />}
         </>
       )

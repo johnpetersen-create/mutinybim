@@ -27,6 +27,10 @@ export function requiredCheckIds(request: Readonly<Record<string, unknown>>): st
   });
   group(request.check_positive, "positive");
   group(request.check_negative, "negative");
+  if (request.require_unchanged_model === true) ids.push("model.unchanged");
+  if (Array.isArray(request.artifact_expectations)) {
+    request.artifact_expectations.forEach((_, i) => ids.push(`artifacts[${i}]`));
+  }
   if (request.nothing_else_changed && typeof request.nothing_else_changed === "object") {
     ids.push("nothing_else_changed.may_add", "nothing_else_changed.may_remove", "nothing_else_changed.may_change");
   }

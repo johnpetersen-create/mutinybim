@@ -1,5 +1,6 @@
 import { asCeiling, ceilingHeightAtPoint } from "../ceilings/read";
 import { levelOf } from "../fields/providers/level-room";
+import { slabTopAt } from "../placement/slab-top";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
@@ -64,12 +65,13 @@ const SLAB_FACE_ROW: SurfaceFaceRow = {
   label: "Floor",
   role: "structure",
   footprint: (el) => (el.kind === "slab" && el.outline.length >= 3 ? el.outline : null),
-  faceAt(el, elements) {
+  faceAt(el, elements, p) {
     if (el.kind !== "slab") return null;
     const level = elementLevel(elements, el);
     if (!level) return null;
-    // A slab's top is its level's floor; its thickness hangs below.
-    return { top: level.elevationMm, underside: level.elevationMm - el.thickness };
+    // A slab's top is its level's floor raised by its offset, on a sloped floor (a ramp) the one plane at this point; its thickness hangs plumb below.
+    const top = level.elevationMm + slabTopAt(el, p);
+    return { top, underside: top - el.thickness };
   },
 };
 

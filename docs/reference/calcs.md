@@ -2,7 +2,7 @@
 
 # Calcs (ctx.calc)
 
-The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`: 55 calcs. Each returns its values with their units. `ctx.calcs()` lists them from inside a script.
+The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`. Each returns its values with their units. `ctx.calcs()` lists them from inside a script.
 
 | Calc | Title | Domain | What it does |
 | --- | --- | --- | --- |

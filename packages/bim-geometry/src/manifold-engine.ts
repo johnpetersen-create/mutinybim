@@ -50,7 +50,7 @@ class Scope {
 
 function section(wasm: ManifoldToplevel, scope: Scope, loops: Point[][], stepId: string): CrossSection {
   if (loops.length === 0) throw new SolidProgramError("The profile has no closed loop", stepId);
-  const cs = scope.keep(new wasm.CrossSection(asPolygons(loops), "EvenOdd"));
+  const cs = scope.keep(wasm.CrossSection.evenOdd(asPolygons(loops)));
   if (cs.isEmpty()) throw new SolidProgramError("The profile encloses no area", stepId);
   return cs;
 }
@@ -87,7 +87,8 @@ function revolve(wasm: ManifoldToplevel, scope: Scope, op: RevolveOp, circularSe
     .map((l) => l.map((p) => ({ x: Math.max(0, (p[0] - au) * s[0] + (p[1] - av) * s[1]), y: (p[0] - au) * d[0] + (p[1] - av) * d[1] })));
   const cs = section(wasm, scope, contours, stepId);
   const segments = Math.max(3, Math.round((circularSegments * sweep) / 360));
-  const solid = scope.keep(cs.revolve(segments, sweep));
+  // Manifold 4 interprets a numeric quality as a full circle. Preserve the divisions of this arc.
+  const solid = scope.keep(cs.revolve(wasm.forDivisions(segments, sweep), sweep));
   const turned = Math.abs(op.startDeg) > EPS ? scope.keep(solid.rotate(0, 0, op.startDeg)) : solid;
   const sw = frameVector(op.frame, s[0], s[1]);
   const dw = frameVector(op.frame, d[0], d[1]);

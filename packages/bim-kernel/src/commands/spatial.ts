@@ -128,7 +128,7 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
         position = frame.position;
         rotationDeg = frame.rotationDeg;
       } else {
-        const top = hostTopMm(model, host);
+        const top = hostTopMm(model, host, part.position);
         if (top === null) refuse("element_not_found", `${hostName(model, host)} isn't there to stand on`, [part.id]);
         const level = requireKind(reader.get(part.levelId), "level");
         offsetMm = round(top + (curbMm ?? 0) - level.elevationMm);

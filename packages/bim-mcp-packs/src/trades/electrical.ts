@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { schemaOnce, schemaOnce2 } from "../support/edit-schemas";
 import { resolveNecEdition, type NecEdition, type NecEditionYear } from "@permitzip/bim-calc";
-import { necElectricalRules, nextStandardRating, CONNECTED_LOAD_ONLY, ElectricalLoadEngine, PHASE_NAMES, describeCircuit, distributionEquipment, electricalConnections, isCircuitableLoad, panelSchedule, planDedicatedCircuits, type DedicatedCircuitsPlan, type ElectricalNodeReport, type ElectricalRules, type LinkLoad, CIRCUIT_EDIT_ARGS, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, OCCUPANCIES, conductorArgs, faultCurrentOut } from "@permitzip/bim-pack-electrical";
+import { necElectricalRules, nextStandardRating, CONNECTED_LOAD_ONLY, ElectricalLoadEngine, PHASE_NAMES, describeCircuit, distributionEquipment, electricalNodeDisplayReport, electricalConnections, isCircuitableLoad, panelSchedule, planDedicatedCircuits, type DedicatedCircuitsPlan, type ElectricalNodeReport, type ElectricalRules, type LinkLoad, CIRCUIT_EDIT_ARGS, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, OCCUPANCIES, conductorArgs, faultCurrentOut } from "@permitzip/bim-pack-electrical";
 import { plannedPartGroups, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { tradeBaseRevision as baseRevision, explain, failure, runEdit, tradeTarget as target, text, withSession, type Extra, type ResolveBimCaller } from "../runtime";
 import type { ProjectAdoptionLookup } from "../calc/capabilities";
@@ -128,21 +128,34 @@ function nodeOut(r: ElectricalNodeReport, withCircuits: boolean) {
   };
 }
 
-/** What a whole-building or one-panel report says, as the tool returns it. */
+/**
+ * What a whole-building or one-panel report says, as the tool returns it.
+ * Each node goes through the same node-aware path as its printed schedule
+ * (`electricalNodeDisplayReport`): a panel that names its own demand profile
+ * is reported under it, and a refused calculation says why.
+ */
 export function describeElectrical(model: ModelState, rules: ElectricalRules, code: string, panel: string | undefined, withCircuits: boolean | undefined) {
   const engine = new ElectricalLoadEngine(rules);
   const ids = engine.distribution(model);
-  const wanted = panel ? ids.filter((id) => id === panel || engine.report(model, id)?.name.toLowerCase() === panel.toLowerCase()) : ids;
-  if (panel && wanted.length === 0) return { error: `No panel, switchboard or transformer "${panel}" in this model. Distribution equipment here: ${ids.map((id) => engine.report(model, id)?.name ?? id).join(", ") || "none (place a panel with a voltage first)"}.` };
-  const reports = wanted.flatMap((id) => {
-    const r = engine.report(model, id);
-    return r ? [r] : [];
+  const names = new Map(distributionEquipment(model.elements).map((d) => [d.id, d.name]));
+  const nameOf = (id: string) => names.get(id) ?? id;
+  const wanted = panel ? ids.filter((id) => id === panel || nameOf(id).toLowerCase() === panel.toLowerCase()) : ids;
+  if (panel && wanted.length === 0) return { error: `No panel, switchboard or transformer "${panel}" in this model. Distribution equipment here: ${ids.map(nameOf).join(", ") || "none (place a panel with a voltage first)"}.` };
+  const shown = wanted.flatMap((id) => {
+    const { report, override, refused } = electricalNodeDisplayReport(model, id, engine);
+    return report ? [{ report, override, refused }] : [];
   });
   return {
     revision: model.revision,
     code,
     rules_placeholder: rules.placeholder,
-    nodes: reports.map((r) => ({ ...nodeOut(r, withCircuits ?? Boolean(panel)), ...faultCurrentOut(model, r.nodeId) })),
+    nodes: shown.map(({ report, override, refused }) => ({
+      ...nodeOut(report, withCircuits ?? Boolean(panel)),
+      ...(report.rules !== rules ? { rules: report.rules.label } : {}),
+      ...(override ? { demand_profile: { profile: override.profile, reason: override.reason, used: override.used, says: override.says } } : {}),
+      ...(refused ? { demand_refused: refused } : {}),
+      ...faultCurrentOut(model, report.nodeId),
+    })),
   };
 }
 

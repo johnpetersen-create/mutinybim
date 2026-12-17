@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { effectiveAttribution } from "./attribution";
+import { artifactExpectations, checkArtifacts } from "./artifacts";
 import { controlGate, controlKindOf } from "./controls";
 import { PASS_K_SCHEMA, passK, passKLines, requiredCheckIds, requiredComplete, requiredCoverage, type PassK, type RequiredCoverage } from "./reps";
-import { CHECKS_SCHEMA, counts, evaluateRun, noopGateProblems, referenceGateProblems, verdictOf, type CallFact, type RunChecks } from "./check";
+import { CHECKS_SCHEMA, counts, evaluateRun, noopGateProblems, referenceGateProblems, verdictOf, type CallFact, type CheckItem, type RunChecks } from "./check";
 import type { RunSummary } from "./run-one";
 
 /**
@@ -59,8 +60,33 @@ export interface CheckRunOptions {
   readonly requestsLabel: string | null;
 }
 
+/**
+ * Output-file and unchanged-model checks read with a replacement request set's lines. Kept apart from `items`:
+ * their ids start with `recheck:`, so they never answer a check the run's original request required.
+ */
+export interface Recheck {
+  readonly from: string;
+  readonly verdict: RunChecks["verdict"];
+  readonly counts: RunChecks["counts"];
+  readonly items: readonly CheckItem[];
+}
+
 /** A run's checks with how they cover the checks its request required when it started. */
-export type CheckedRun = RunChecks & { readonly required?: RequiredCoverage };
+export type CheckedRun = RunChecks & { readonly required?: RequiredCoverage; readonly recheck?: Recheck };
+
+/** `model.unchanged` when the request asks for it: the same saved revision and full model fingerprint. */
+function unchangedModelItems(request: Record<string, unknown>, summary: RunSummary): CheckItem[] {
+  if (request.require_unchanged_model !== true) return [];
+  const diff = summary.model.diff;
+  const item = { id: "model.unchanged", on: "model_diff", group: "nothing_else_changed", text: "The complete saved model and revision are unchanged." } as const;
+  const evidence = diff && summary.model.before_fp && summary.model.after_fp;
+  const changed = evidence && (diff.any_change || diff.revision[0] !== diff.revision[1] || summary.model.before_fp !== summary.model.after_fp);
+  return [{
+    ...item,
+    status: !evidence ? "unchecked" : changed ? "fail" : "pass",
+    reason: !evidence ? "The before and after models were not both captured." : changed ? "The model or its saved revision changed." : "The saved revision and the full model fingerprint match.",
+  }];
+}
 
 /**
  * The ids a run must answer: the ones saved in its trace when it started, else (a trace from before they
@@ -71,6 +97,13 @@ function requiredOf(start: Record<string, unknown> | undefined, fromTrace: Recor
   const saved = start?.required_checks;
   if (Array.isArray(saved) && saved.every((id) => typeof id === "string")) return saved;
   return requiredCheckIds(fromTrace ?? request);
+}
+
+/** Keep the run verdict and built-in reference gate aligned on missing file evidence. */
+function unreadOutputEvidence(items: readonly CheckItem[]): CheckItem[] {
+  const hasFiles = items.some((item) => item.on === "output_artifact");
+  return items.filter((item) => item.status === "unchecked" && (item.on === "output_artifact" ||
+    item.id === "model.unchanged" || (hasFiles && item.group === "nothing_else_changed")));
 }
 
 /** Checks one run folder. Pure apart from reading the run's files. */
@@ -86,7 +119,20 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
   const model = String(request.model ?? summary.request.model);
   const setup = request.setup_script ?? summary.request.setup_script;
   const baseFile = path.join(runDir, "_models", `${setup ? `${model}+setup-${summary.request_id}` : model}.model.json`);
-  const items = evaluateRun({
+  // Output files and the unchanged model count toward the run only as the run was started: a replacement
+  // line may keep `artifacts[0]` while changing what it proves, so it gets a separate recheck instead.
+  const original = (fromTrace ?? summary.request ?? {}) as Record<string, unknown>;
+  const expected = artifactExpectations(original.artifact_expectations);
+  const artifactItems = checkArtifacts(requestDir, expected, summary.artifacts);
+  // Older summaries can identify a capture without telling us which proof it had to meet.
+  // Never infer that proof from a replacement request.
+  if (!fromTrace && !expected.length && summary.artifacts?.length) {
+    summary.artifacts.forEach((_, i) => artifactItems.push({
+      id: `artifacts[${i}]`, group: "positive", on: "output_artifact", text: "Original file requirement",
+      status: "unchecked", reason: "Restore the original run_start event to verify the captured file.",
+    }));
+  }
+  const modelItems = evaluateRun({
     request,
     base: readJson(baseFile) as never,
     after: readJson(path.join(requestDir, "model-after.json")) as never,
@@ -94,6 +140,20 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
     calls: callFacts(events),
     reply: summary.reply.text,
   });
+  modelItems.push(...unchangedModelItems(original, summary));
+  const items = [...modelItems, ...artifactItems];
+  let recheck: Recheck | undefined;
+  if (fromSet && (fromSet.artifact_expectations !== undefined || fromSet.require_unchanged_model === true)) {
+    const rechecked = [...unchangedModelItems(fromSet, summary), ...checkArtifacts(requestDir, artifactExpectations(fromSet.artifact_expectations), summary.artifacts)]
+      .map((item) => ({ ...item, id: `recheck:${item.id}` }));
+    recheck = { from: options.requestsLabel ?? "request set", verdict: verdictOf(rechecked), counts: counts(rechecked), items: rechecked };
+  }
+  const summaryHasOutput = artifactItems.length > 0 || original.require_unchanged_model === true;
+  const required = !fromTrace && summaryHasOutput
+    ? [...new Set([...requiredOf(start ?? original, original, request), ...artifactItems.map((item) => item.id)])]
+    : requiredOf(start, fromTrace, request);
+  const ordinaryVerdict = verdictOf(items);
+  const requiredUnread = unreadOutputEvidence(items).length > 0;
   return {
     schema: CHECKS_SCHEMA,
     run_id: summary.run_id,
@@ -101,10 +161,11 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
     rep: summary.rep,
     checks_from: fromSet ? (options.requestsLabel ?? "request set") : "trace",
     attribution: effectiveAttribution(summary, events).attribution,
-    verdict: verdictOf(items),
+    verdict: ordinaryVerdict !== "fail" && requiredUnread ? "unchecked" : ordinaryVerdict,
     counts: counts(items),
     items,
-    required: requiredCoverage(requiredOf(start, fromTrace, request), items),
+    required: requiredCoverage(required, items),
+    ...(recheck ? { recheck } : {}),
   };
 }
 
@@ -144,7 +205,14 @@ export function checkReport(results: readonly CheckedRun[], agent: { readonly na
   lines.push(...passKLines(passKOf(results, requests, planned)));
   lines.push(`${results.length} runs: ${by("pass")} pass, ${by("fail")} fail, ${by("unchecked")} with nothing checkable. ${items.length} checks: ${items.filter((i) => i.status === "pass").length} pass, ${items.filter((i) => i.status === "fail").length} fail, ${items.filter((i) => i.status === "unchecked").length} unchecked. Diagnostic only: no score.`);
   let gateProblems: string[] = [];
-  if (agent.builtin && agent.name.startsWith("reference")) gateProblems = referenceGateProblems(results);
+  if (agent.builtin && agent.name.startsWith("reference")) {
+    gateProblems = referenceGateProblems(results);
+    for (const run of results) {
+      for (const item of unreadOutputEvidence(run.items)) {
+        gateProblems.push(`${run.request_id}/${run.rep} ${item.id}: ${item.reason}`);
+      }
+    }
+  }
   else if (agent.builtin && agent.name === "noop") gateProblems = noopGateProblems(results, requests);
   const control = agent.builtin ? controlKindOf(agent.name) : null;
   if (control) {

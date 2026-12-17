@@ -20,7 +20,7 @@ const LEVEL = "level-1";
 const WALL_PREFIX = "parity-wall";
 const WALL = "parity-wall-1";
 const DOOR = "parity-door";
-const READS = { kinds: ["level", "wall", "opening"] } as const;
+const READS = { kinds: ["level", "wall", "opening"] };
 
 const source = (lines: readonly string[]) => [
   'import { defineScript, building, units } from "@permitzip/bim-script";',

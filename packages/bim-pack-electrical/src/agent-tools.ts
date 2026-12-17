@@ -16,7 +16,7 @@ import { SERVICE_SYSTEMS } from "./connections/service-layout";
 import { distributionEquipment, electricalConnections, isCircuitableLoad, memberName, panelSchedule } from "./connections/panel";
 import { proposeLinksFromText } from "./connections/proposals";
 import { NEC_EDITIONS } from "@permitzip/bim-calc";
-import { LOAD_CLASSES } from "./calc/demand";
+import { loadClassSchema } from "./catalog/load-classes";
 import { faultCurrentAt, faultCurrentSummary } from "./calc/fault-current";
 
 /** A read an agent tool runs (`kernel.pack_read` v1). A refusal is `{ refused: "<plain words>" }`. */
@@ -75,7 +75,7 @@ export const CIRCUIT_EDIT_ARGS = {
     description: z.string().trim().max(120).optional().describe('Shown in schedules ("Office 101 receptacles").'),
     breaker_a: z.number().positive().max(10_000).optional(),
     frame_a: z.number().positive().max(10_000).optional(),
-    load_class: z.string().trim().min(1).max(40).optional().describe("Load class for every member, overriding theirs: lighting, receptacle, kitchen, motor, hvac, heating, cooling, other."),
+    load_class: z.string().trim().min(1).max(40).optional().describe("Load class for every member, overriding theirs: lighting, receptacle, kitchen, motor, hvac, heating, cooling, other, or another registered load class."),
     conductors: conductorArgs.optional(),
     length_ft: z.number().positive().max(100_000).optional(),
     feeder_type: z.string().trim().min(1).max(40).optional().describe('Feeder type mark ("F225").'),
@@ -154,7 +154,7 @@ export const EQUIPMENT_LIST_ARGS = {
   text: z.string().min(1).max(200_000).describe("The equipment list: spreadsheet paste, CSV or PDF text."),
   voltage_v: z.number().positive().max(1000).describe("Service voltage (208, 480; 240 for 120/240 V)."),
   phases: z.union([z.literal(1), z.literal(3)]),
-  classes: z.array(z.object({ line: z.number().int().min(1), class: z.enum(LOAD_CLASSES) }).strict()).max(2000).optional().describe("Classes the person confirmed, by each row's line (non-blank lines from 1, the header counted); others keep the suggestion. A line with no equipment row refuses."),
+  classes: z.array(z.object({ line: z.number().int().min(1), class: loadClassSchema() }).strict()).max(2000).optional().describe("Classes the person confirmed, by each row's line (non-blank lines from 1, the header counted); others keep the suggestion. A line with no equipment row refuses."),
   occupancy: z.enum(["dwelling", "hospital", "hotel", "warehouse", "other"]).default("other"),
   spare_pct: z.number().min(0).max(100).default(0),
   nec_edition: z.enum(NEC_EDITIONS).optional(),

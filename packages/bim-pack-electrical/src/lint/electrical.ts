@@ -1,6 +1,7 @@
 import { NEC_IGNITABLE_MATERIAL } from "@permitzip/bim-calc";
 import { faultCurrentAt } from "../calc/fault-current";
 import { fedFromTextMismatch, fedFromTextUnlinked } from "../connections/fed-from";
+import { electricalEngineForNode, electricalNodeDisplayReport, NODE_DEMAND_PROFILE_KEY } from "../fields/rules-registry";
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
 import { containsPoint, evaluateDiagram, lengthText, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
@@ -308,8 +309,72 @@ const disconnectRules: readonly RuleDef[] = [
   },
 ];
 
+/** Report the first missing evidence, once at its source. An ancestor
+ * already carrying the same unknown must not create a second warning. */
+const loadEvidenceReview: RuleDef = {
+  id: "electrical.load_evidence",
+  version: 1,
+  pack: "electrical",
+  severity: "warning",
+  title: "Verify missing device and feeder loads before issue",
+  scope: "element",
+  kinds: ["part"],
+  reads: ["service_link", "part_type", "load_point", "service_catalog"],
+  run: (ctx, el) => {
+    if (el.kind !== "part" || !distributionOf(ctx.model.elements, el)) return;
+    const { engine } = electricalEngineForNode(undefined, ctx.model, el.id);
+    const loads = engine.loads(ctx.model, el.id);
+    if (!loads) return;
+    for (const link of loads.links) {
+      if (!link.incomplete) continue;
+      if (link.feeds && engine.loads(ctx.model, link.feeds)?.links.some((child) => child.incomplete)) continue;
+      const unknown = link.members.filter((m) => !m.demolished && m.from === "none");
+      const reason = link.role === "feeder" ? "verify the downstream load or assign an estimate" : "record the missing device VA or a verified zero";
+      ctx.emit({
+        rule: "electrical.load_evidence",
+        severity: "warning",
+        elementIds: [el.id, link.linkId, ...(link.feeds ? [link.feeds] : unknown.map((m) => m.elementId))],
+        at: atOf(ctx, el.id),
+        message: clip(`${link.name}: ${reason} before issue. Spare capacity is unavailable until the load is verified.`),
+      });
+    }
+  },
+};
+
+/** A schedule can choose a method even if the panel itself has no override.
+ * Report each scope once and leave the area policy to the licensed reviewer. */
+const demandAreaReview: RuleDef = {
+  id: "electrical.demand_area_review",
+  version: 1,
+  pack: "electrical",
+  severity: "warning",
+  title: "Review the floor area used for demand before issue",
+  scope: "element",
+  kinds: ["part", "view"],
+  run: (ctx, el) => {
+    const def = el.kind === "view" ? el.props?.formSchedule : undefined;
+    const id = el.kind === "part" && el.values[NODE_DEMAND_PROFILE_KEY] ? el.id : def?.elementId;
+    if (!id) return;
+    const node = ctx.model.elements[id];
+    if (node?.kind !== "part" || ("deleted" in node && node.deleted)) return;
+    const { engine, override } = electricalEngineForNode(def?.rules, ctx.model, id);
+    if (!engine.rules.areaUpstreamRulesId || (def && override?.used)) return;
+    const { report, refused } = electricalNodeDisplayReport(ctx.model, id, def?.rules);
+    if (!report) return;
+    const area = report.demand.areaBasis;
+    if (!area && !refused) return;
+    ctx.emit({
+      rule: "electrical.demand_area_review",
+      severity: "warning",
+      elementIds: def ? [node.id, el.id] : [node.id],
+      at: atOf(ctx, id),
+      message: clip(`${report.name}: ${refused ? `Check the floor area before issue. ${refused}` : area?.review}`),
+    });
+  },
+};
+
 /** Distribution, then NEC 240.24(D), then fault current, then local equipment disconnects (the order the Coordination panel groups them). */
-export const electricalRules: readonly RuleDef[] = [...distributionRules, ...ignitableMaterialRules, ...faultCurrentRules, ...disconnectRules];
+export const electricalRules: readonly RuleDef[] = [...distributionRules, ...ignitableMaterialRules, ...faultCurrentRules, ...disconnectRules, demandAreaReview, loadEvidenceReview];
 
 export const processRules: readonly RuleDef[] = [
   {

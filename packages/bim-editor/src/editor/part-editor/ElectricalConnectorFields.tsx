@@ -1,7 +1,7 @@
 'use client'
 
-import { ELECTRICAL_LOAD_CLASSES, type ParamDef, type PartConnector } from '@permitzip/bim-kernel'
-import { loadClassLabel, parseLoadClass } from '@permitzip/bim-pack-electrical'
+import type { ParamDef, PartConnector } from '@permitzip/bim-kernel'
+import { loadClasses, parseLoadClass } from '@permitzip/bim-pack-electrical'
 import { Checkbox } from '../../ui/checkbox'
 import { Field, FieldLabel } from '../../ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
@@ -47,9 +47,9 @@ export function ElectricalConnectorFields({ connector, params, disabled, onChang
           <SelectContent>
             <SelectGroup>
               <SelectItem value={FROM_CATEGORY}>From the part&apos;s category</SelectItem>
-              {ELECTRICAL_LOAD_CLASSES.map((c) => (
-                <SelectItem key={c} value={c}>
-                  {loadClassLabel(c)}
+              {loadClasses().map((c) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.label}
                 </SelectItem>
               ))}
             </SelectGroup>

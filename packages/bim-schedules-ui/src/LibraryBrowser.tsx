@@ -18,6 +18,7 @@ const TYPE_LABELS: Readonly<Record<LibraryItemType, { one: string; many: string 
   element_type: { one: "type", many: "Types" },
   performance_curve: { one: "performance curve", many: "Performance curves" },
   operating_schedule: { one: "operating schedule", many: "Operating schedules" },
+  demand_profile: { one: "demand profile", many: "Demand profiles" },
 };
 
 export interface LibraryBrowserProps {

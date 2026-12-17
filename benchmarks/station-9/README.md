@@ -5,7 +5,7 @@ A real building as an answer key. Station 9 is a two-storey, five-bay fire hall 
 The benchmark checks MutinyBIM's outputs two ways:
 
 - **against the input model**: does the result agree with this model? The checks cover the export's digest and element counts, one boundary record per model space with a floor, opening references that are real openings, the bay found by its model id with its scheduled door set, and the bay's closure. A result made for another model, or one with records missing, fails them. They don't recompute geometry, and no file check can tell a copied correct result from a computed one;
-- **against printed schedule values** (`answers.json`): each schedule answer cites its sheet and mark. The gross-area anchor (`bay.exteriorWallGross`) is the engine's own figure, and its entry says so.
+- **against printed schedule values** (`answers.json`): each schedule answer cites its sheet and mark. The gross-area anchor (`bay.exteriorWallGross`) is calculated from the saved bay outline and roof deck elevations.
 
 ```bash
 node node_modules/tsx/dist/cli.mjs benchmarks/station-9/run.mts            # fast tier
@@ -56,7 +56,7 @@ Labels: **ran** means the check runs MutinyBIM code on every run. **read** means
 | `bay.door-sizes` | The bay doors carry the scheduled marks and 4,267 × 4,267 mm nominal size: exactly one opening per mark, one answer row per door, no repeated mark, and as many rows as `bay.doors.count` (5) | A101-R0, 3/A301-R1, spec 08 06 10 door schedule | ran, values read |
 | `bay.doors-in-envelope` | All the bay doors (`bay.doors.count`) reach the bay's exterior wall faces | D1117-A to E | ran (Mac, main at `1aaf6e0a`): 5 of 5. A known gap until #435 |
 | `bay.door-host-placement` | Each of the five doors is on its saved exterior wall, with the right analytical parent and four vertices at the expected opening position, listed round the outline. A same-count swap or shift fails, and so do the right corners in a crossed order. | Pinned model wall axes, opening centres and bay level; published scheduled width and height | ran |
-| `bay.net-wall-area` | Bay exterior net wall area = gross less the five scheduled door areas (91.04 m²). The gross comes from `answers.json` (`bay.exteriorWallGross`, 189.95 m², the engine's own figure at `43d4e911`), not from the result under test; a result whose gross differs from it is invalid | door schedule sizes | ran (Mac, main at `1aaf6e0a`): 98.92 m² = 189.95 − 91.04. A known gap until #435 |
+| `bay.net-wall-area` | Bay exterior net wall area equals the fixed gross in `answers.json` less the five scheduled door areas. The roof deck top is 38 mm above the steel datum and the deck is 38 mm thick. Its underside is 7.734 m above the main floor. | Pinned bay south edge and roof deck, door schedule sizes | ran, 24.682 × 7.734 − 5 × 4.267² = 99.85 m² |
 | `m7.erv-airflow` | ERV-1 and ERV-2 in the model carry M7.1's outdoor airflow (1,600 and 950 cfm) | M7.1-R0, ERV-1, ERV-2 | ran, values read |
 | `m7.erv-leaving-air` | The psychrometrics ERV op gives M7.1's scheduled winter leaving-air temperature (12 °C, ±0.5 °C) from its −40 °C outdoor air and 85 % sensible / 70 % latent efficiency | M7.1-R0, ERV-1, ERV-2, winter performance columns | ran, values read |
 | `m7.load-table` | Zone loads and heat-pump capacities against the M7.1 heat-pump schedule | M7.1-R0, HP-1 to HP-13 | design (`TODO`) |

@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { Cable, CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { type NecEdition } from '@permitzip/bim-calc'
-import { nextStandardRating, CONNECTED_LOAD_ONLY, ElectricalLoadEngine, distributionEquipment, planDedicatedCircuits } from '@permitzip/bim-pack-electrical'
+import { electricalNodeDisplayReport, nextStandardRating, CONNECTED_LOAD_ONLY, ElectricalLoadEngine, distributionEquipment, planDedicatedCircuits } from '@permitzip/bim-pack-electrical'
 import { asElementId, executeCommand, type ModelState } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
@@ -73,7 +73,7 @@ export function CircuitPlannedDialog({
   const after = useMemo(() => {
     if (!plan?.command) return null
     const run = executeCommand(model, plan.command)
-    return run.ok ? engine.report(run.model, asElementId(chosen)) : null
+    return run.ok ? electricalNodeDisplayReport(run.model, asElementId(chosen), engine) : null
   }, [model, plan, engine, chosen])
   const [submitError, setSubmitError] = useState<string | null>(null)
   const panelName = panels.find((p) => p.id === chosen)?.name ?? ''
@@ -176,10 +176,11 @@ export function CircuitPlannedDialog({
                   </AlertDescription>
                 </Alert>
               )}
-              {after && (
+              {after?.report && (
                 <p className="text-sm" data-testid="circuit-planned-after">
-                  {after.name} after this: <span className="font-medium tabular-nums">{kva(after.connectedVa)} kVA = {Math.round(after.connectedA)} A</span>
-                  {after.capacity.limitA !== null ? ` of ${Math.round(after.capacity.limitA)} A` : ''} connected
+                  {after.report.name} after this: <span className="font-medium tabular-nums">{kva(after.report.connectedVa)} kVA = {Math.round(after.report.connectedA)} A</span>
+                  {!after.refused && after.report.capacity.limitA !== null ? ` of ${Math.round(after.report.capacity.limitA)} A` : ''} connected
+                  {after.refused && ` · ${after.refused}`}
                 </p>
               )}
             </>

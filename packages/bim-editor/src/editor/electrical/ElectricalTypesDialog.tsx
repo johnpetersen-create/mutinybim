@@ -1,10 +1,10 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CircleAlert, Pencil, Plus, Ruler, Save, SquareStack, Trash2 } from 'lucide-react'
-import { PERMITZIP_DESIGN_CRITERIA, type NecEdition } from '@permitzip/bim-calc'
-import { electricalLinkDesign, proposeFeederType, distributionEquipment, distributionOf, loadClassLabel, vaPerAmp, TEMPLATE_DEVICE_FILTERS, electricalCatalogEntrySchema, circuitTemplates, feederRowPoles, feederTypeByMark, feederTypeOf, feederTypeText, feederTypes, type CircuitTemplateEntry, type ElectricalLoadEngine, type FeederTypeEntry, type TemplateDeviceFilter } from '@permitzip/bim-pack-electrical'
-import { ELECTRICAL_LOAD_CLASSES, connectionTypeSummary, connectionTypes, type Command, type ConnectionTypeEntry, type ElectricalLoadClass, type ModelState } from '@permitzip/bim-kernel'
+import { NEC_EDITIONS, PERMITZIP_DESIGN_CRITERIA, isDerivedDemandProfile, type NecEdition, type NecEditionYear } from '@permitzip/bim-calc'
+import { electricalLinkDesign, electricalNodeSizingReport, proposeFeederType, distributionEquipment, distributionOf, loadClassLabel, loadClasses, vaPerAmp, TEMPLATE_DEVICE_FILTERS, electricalCatalogEntrySchema, circuitTemplates, demandProfileEntries, demandProfileEntryLabel, feederRowPoles, feederTypeByMark, feederTypeOf, feederTypeText, feederTypes, type CircuitTemplateEntry, type ElectricalLoadEngine, type FeederTypeEntry, type TemplateDeviceFilter } from '@permitzip/bim-pack-electrical'
+import { connectionTypeSummary, connectionTypes, type Command, type ConnectionTypeEntry, type ModelState } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../ui/alert-dialog'
 import { Button } from '../../ui/button'
@@ -17,9 +17,11 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
 import type { SubmitCommand } from '../views-sheets/types'
+import { FirmDemandProfiles } from './FirmDemandProfiles'
 import { DraftingStandardTab } from './DraftingStandardTab'
+import { baseChoices, baseLines, draftOf, entryOfDraft, newDraft, rebase, type LineChange, type LineDraft, type ProfileDraft } from './demand-profile-form'
 
-export type ElectricalTypesTab = 'connection' | 'feeder' | 'template' | 'drafting'
+export type ElectricalTypesTab = 'connection' | 'feeder' | 'template' | 'demand' | 'drafting'
 
 const DEVICE_WORDS: Readonly<Record<TemplateDeviceFilter, string>> = { receptacles: 'Receptacles', lighting: 'Lighting', all: 'Everything powered' }
 
@@ -119,7 +121,7 @@ function DeleteButton({ what, onConfirm, disabled, why }: { what: string; onConf
 
 // ------------------------------------------------------------------ connection types
 
-const EMPTY_CT = { designator: '', description: '', connection: '', loadVa: '', voltage: '120', poles: '1', loadClass: 'other' as ElectricalLoadClass, continuous: false, motorHp: '', comments: '' }
+const EMPTY_CT = { designator: '', description: '', connection: '', loadVa: '', voltage: '120', poles: '1', loadClass: 'other' as string, continuous: false, motorHp: '', comments: '' }
 
 function ConnectionTypesTab({ model, canEdit, editBlocked, submit, selectedDevices }: CommonProps & { readonly selectedDevices: readonly string[] }) {
   const records = useMemo(() => connectionTypes(model), [model])
@@ -193,7 +195,7 @@ function ConnectionTypesTab({ model, canEdit, editBlocked, submit, selectedDevic
         <TextField id="ct-load" label="Load (VA)" value={form.loadVa} onChange={(v) => set({ loadVa: v })} />
         <TextField id="ct-voltage" label="Voltage (V)" value={form.voltage} onChange={(v) => set({ voltage: v })} />
         <Choice id="ct-poles" label="Poles" value={form.poles} options={[{ value: '1', label: '1 pole' }, { value: '2', label: '2 poles' }, { value: '3', label: '3-phase' }]} onChange={(v) => set({ poles: v })} />
-        <Choice id="ct-class" label="Load class" value={form.loadClass} options={ELECTRICAL_LOAD_CLASSES.map((c) => ({ value: c, label: loadClassLabel(c) }))} onChange={(v) => set({ loadClass: v })} />
+        <Choice id="ct-class" label="Load class" value={form.loadClass} options={loadClasses().map((c) => ({ value: c.id, label: c.label }))} onChange={(v) => set({ loadClass: v })} />
         <TextField id="ct-hp" label="Motor (hp)" value={form.motorHp} hint="For a motor with no VA: from the code's tables" onChange={(v) => set({ motorHp: v })} />
         <Field orientation="horizontal" className="col-span-2 items-center">
           <Checkbox id="ct-continuous" checked={form.continuous} onCheckedChange={(v) => set({ continuous: v === true })} aria-label="Continuous load" />
@@ -302,7 +304,8 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition, 
   const sizeIt = () => {
     const part = model.elements[sizeFor]
     const info = part?.kind === 'part' ? distributionOf(model.elements, part) : null
-    const report = engine.report(model, sizeFor)
+    const { report, refused } = electricalNodeSizingReport(model, sizeFor, engine)
+    if (refused) return setSizing(refused)
     if (!edition || !info || !report) return
     const per = vaPerAmp(info.supply)
     const s = proposeFeederType(edition, PERMITZIP_DESIGN_CRITERIA, { system: info.supply, continuousA: report.demand.continuousVa / per, noncontinuousA: Math.max(0, report.demand.demandVa - report.demand.continuousVa) / per, ...(numOrNull(lengthFt) ? { lengthFt: numOrNull(lengthFt) as number } : {}) })
@@ -503,6 +506,172 @@ function TemplatesTab({ model, canEdit, editBlocked, submit, onApply }: CommonPr
   )
 }
 
+// ------------------------------------------------------------------ demand profiles
+
+const CLASS_CHANGES: readonly { value: LineChange; label: string }[] = [
+  { value: 'keep', label: 'As the base profile' },
+  { value: 'full', label: 'At 100%' },
+  { value: 'percent', label: 'At a percent' },
+]
+const ADDER_CHANGES: readonly { value: LineChange; label: string }[] = [
+  { value: 'keep', label: 'As the base profile' },
+  { value: 'percent', label: 'At a percent of the largest' },
+]
+const CUSTOM_CHANGE = { value: 'custom' as LineChange, label: 'A rule written by a script (kept)' }
+
+function DemandProfilesTab({ model, canEdit, editBlocked, submit, edition }: CommonProps & { readonly edition: NecEdition | null }) {
+  const records = useMemo(() => demandProfileEntries(model), [model])
+  const projectEdition: NecEditionYear = edition?.edition ?? '2023'
+  const [draft, setDraft] = useState<ProfileDraft>(() => newDraft(model, projectEdition))
+  const [editing, setEditing] = useState<string | null>(null)
+  const { error, setError, send } = useSend(submit)
+  const errorRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
+  const set = (patch: Partial<ProfileDraft>) => setDraft({ ...draft, ...patch })
+  const setLine = (key: string, patch: Partial<LineDraft>) => set({ lines: draft.lines.map((l) => (l.key === key ? { ...l, ...patch } : l)) })
+  const bases = baseChoices(model, draft.edition, editing ?? undefined)
+  const baseProblem = baseLines(model, draft.edition, draft.base, editing ?? undefined)
+  const entry = entryOfDraft(model, draft, editing)
+  const saveBlocked = editBlocked ?? (typeof entry === 'string' ? entry : null)
+  const startNew = () => {
+    setEditing(null)
+    setError(null)
+    setDraft(newDraft(model, projectEdition))
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <FieldDescription>
+        Start from a registered profile, change the lines you need, and give a reason for each change. The calculation cites each reason. Schedules and panels pick a profile by its name.
+      </FieldDescription>
+      {canEdit && !editBlocked && <FirmDemandProfiles model={model} copy={(profile) => send(saveCommand(profile, null), `copy demand profile ${profile.name}`)} />}
+      {records.length === 0 ? (
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyTitle>No project demand profiles</EmptyTitle>
+            <EmptyDescription>Schedules use the code method for the project&apos;s edition until you save one here.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <Table data-testid="demand-profiles-table">
+          <TableCaption className="sr-only">Project demand profiles</TableCaption>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Label</TableHead>
+              <TableHead>Starts from</TableHead>
+              <TableHead>Edition</TableHead>
+              <TableHead className="w-20" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {records.map(({ entry: e }) => {
+              const derived = isDerivedDemandProfile(e.profile)
+              const blocked = !canEdit ? editBlocked : derived ? null : 'A script wrote this whole profile. Change it with a script.'
+              return (
+                <TableRow key={e.name}>
+                  <TableCell className="font-medium">{e.name}</TableCell>
+                  <TableCell>{demandProfileEntryLabel(e)}</TableCell>
+                  <TableCell>{isDerivedDemandProfile(e.profile) ? e.profile.base : 'A whole profile'}</TableCell>
+                  <TableCell>NEC {e.edition}</TableCell>
+                  <TableCell className="flex gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Edit ${e.name}`}
+                      disabled={blocked !== null}
+                      title={blocked ?? undefined}
+                      onClick={() => {
+                        const d = draftOf(model, e, setError)
+                        if (!d) return
+                        setEditing(e.name)
+                        setError(null)
+                        setDraft(d)
+                      }}
+                    >
+                      <Pencil />
+                    </Button>
+                    <DeleteButton what={`demand profile ${e.name}`} disabled={!canEdit} why={editBlocked} onConfirm={() => send({ type: 'delete_catalog_entry', entryType: 'demand_profile', name: e.name }, `delete demand profile ${e.name}`)} />
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
+      )}
+      {error && (
+        <FieldDescription ref={errorRef} className="text-danger-600" role="alert">
+          {error}
+        </FieldDescription>
+      )}
+      <FieldGroup className="grid grid-cols-3 gap-2">
+        <TextField id="dp-name" label="Name" value={draft.id} placeholder="project.lab-benches" onChange={(v) => set({ id: v })} />
+        <TextField id="dp-label" label="Label on schedules" value={draft.label} placeholder="Project profile: lab benches at 100%" onChange={(v) => set({ label: v })} />
+        <TextField id="dp-by" label="Decided by" value={draft.by} placeholder="J. Rivera, PE" onChange={(v) => set({ by: v })} />
+        <Choice id="dp-edition" label="Code edition" value={draft.edition} options={NEC_EDITIONS.map((y) => ({ value: y, label: `NEC ${y}` }))} onChange={(v) => setDraft(rebase(model, draft, { edition: v }, editing ?? undefined))} />
+        <Choice id="dp-base" label="Starts from" value={draft.base} options={bases.some((b) => b.value === draft.base) ? bases : [...bases, { value: draft.base, label: draft.base }]} onChange={(v) => setDraft(rebase(model, draft, { base: v }, editing ?? undefined))} />
+        <TextField id="dp-description" label="Description" value={draft.description} onChange={(v) => set({ description: v })} />
+      </FieldGroup>
+      {typeof baseProblem === 'string' ? (
+        <FieldDescription className="text-danger-600" role="alert">
+          {baseProblem}
+        </FieldDescription>
+      ) : (
+        <div className="flex flex-col gap-1" data-testid="demand-profile-lines">
+          {draft.lines.map((line, i) => (
+            <div key={line.key} className="grid grid-cols-[2fr_2fr_1fr_3fr] items-end gap-2">
+              <Field>
+                {i === 0 && <FieldLabel className="text-xs">Line</FieldLabel>}
+                <span className="text-xs">{line.label}</span>
+              </Field>
+              {line.kind === 'fixed' ? (
+                <span className="text-muted-foreground col-span-3 text-xs">The larger of these counts. It can&apos;t be changed here.</span>
+              ) : (
+                <>
+                  <Choice
+                    id={`dp-change-${line.key}`}
+                    label={i === 0 ? 'Counted' : ''}
+                    value={line.change}
+                    options={[...(line.kind === 'adder' ? ADDER_CHANGES : CLASS_CHANGES), ...(line.change === 'custom' ? [CUSTOM_CHANGE] : [])]}
+                    onChange={(v) => setLine(line.key, { change: v })}
+                  />
+                  <TextField id={`dp-percent-${line.key}`} label={i === 0 ? 'Percent' : ''} value={line.change === 'percent' ? line.percent : ''} placeholder={line.change === 'percent' ? '75' : ''} onChange={(v) => setLine(line.key, { percent: v, change: 'percent' })} />
+                  <TextField id={`dp-reason-${line.key}`} label={i === 0 ? 'Reason for change' : ''} value={line.reason} placeholder={line.change === 'keep' ? '' : 'Why this project departs here'} onChange={(v) => setLine(line.key, { reason: v })} />
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="flex justify-between">
+        <Button variant="ghost" size="sm" onClick={startNew}>
+          <Plus data-icon="inline-start" />
+          New profile
+        </Button>
+        <Button
+          size="sm"
+          disabled={saveBlocked !== null}
+          title={saveBlocked ?? undefined}
+          data-testid="dp-save"
+          onClick={() => {
+            if (typeof entry === 'string') return
+            if (send(saveCommand(entry, editing), `save demand profile ${entry.name}`)) setEditing(entry.name)
+          }}
+        >
+          <Save data-icon="inline-start" />
+          {editing ? `Save ${editing}` : 'Save profile'}
+        </Button>
+      </div>
+      {saveBlocked && canEdit && (draft.id.trim() !== '' || draft.label.trim() !== '') && (
+        <FieldDescription className="text-xs" data-testid="dp-blocked">
+          {saveBlocked}
+        </FieldDescription>
+      )}
+    </div>
+  )
+}
+
 /**
  * Electrical › Electrical types: the project's connection types, feeder types
  * and room templates. Everything here is model data (it syncs and undoes
@@ -537,7 +706,7 @@ export function ElectricalTypesDialog({
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl" data-testid="electrical-types-dialog">
         <DialogHeader>
           <DialogTitle>Electrical types</DialogTitle>
-          <DialogDescription>Records the model refers to by name: connection types on devices, feeder types on feeders, room templates for circuiting units, and how plans label repeated typicals.</DialogDescription>
+          <DialogDescription>Records the model refers to by name: connection types on devices, feeder types on feeders, room templates for circuiting units, the project's demand profiles, and how plans label repeated typicals.</DialogDescription>
         </DialogHeader>
         {!canEdit && editBlocked && (
           <Alert>
@@ -551,6 +720,7 @@ export function ElectricalTypesDialog({
             <TabsTrigger value="connection">Connection types</TabsTrigger>
             <TabsTrigger value="feeder">Feeder types</TabsTrigger>
             <TabsTrigger value="template">Room templates</TabsTrigger>
+            <TabsTrigger value="demand">Demand profiles</TabsTrigger>
             <TabsTrigger value="drafting">Drafting</TabsTrigger>
           </TabsList>
           <TabsContent value="connection">
@@ -561,6 +731,9 @@ export function ElectricalTypesDialog({
           </TabsContent>
           <TabsContent value="template">
             <TemplatesTab model={model} canEdit={canEdit} editBlocked={editBlocked} submit={submit} onApply={onApplyTemplate} />
+          </TabsContent>
+          <TabsContent value="demand">
+            <DemandProfilesTab model={model} canEdit={canEdit} editBlocked={editBlocked} submit={submit} edition={edition} />
           </TabsContent>
           <TabsContent value="drafting">
             <DraftingStandardTab model={model} canEdit={canEdit} editBlocked={editBlocked} submit={submit} />

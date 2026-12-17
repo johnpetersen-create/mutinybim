@@ -31,7 +31,7 @@
     "@tailwindcss/postcss": "^4.3.3",
     "@thatopen/fragments": "^3.4.8",
     "esbuild": "*",
-    "manifold-3d": "^3.5.4",
+    "manifold-3d": "^4.0.0",
     "pdfjs-dist": "6.5.438",
     "postcss": "^8.5.18",
     "react": "^19.0.0",

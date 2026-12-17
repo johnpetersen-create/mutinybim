@@ -2,7 +2,7 @@
 
 # Pack reads (ctx.read)
 
-What the add-ons let a script read with `ctx.read("<id>", input)`: 30 reads. A read never edits.
+What the add-ons let a script read with `ctx.read("<id>", input)`. A read never edits.
 
 | Read | What it returns |
 | --- | --- |
@@ -29,6 +29,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`: 30 reads. A r
 | `electrical.element_row_facts` | A circuit's panel, slots and load; the circuit a device is on |
 | `electrical.export_radiance` | Export LBNL Radiance .rad, .ies, and .pts scene files from the model |
 | `electrical.feeder_proposal` | The feeder a panel's demand load needs |
+| `electrical.load_inventory` | Recorded panel VA and missing circuit data, without sizing |
 | `electrical.loads` | A panel's connected and demand loads, per phase |
 | `electrical.luminaire_source_evidence` | The distribution and aiming used by selected native luminaires |
 | `electrical.planned_row_facts` | A planned part's circuit |

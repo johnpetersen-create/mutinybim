@@ -36,8 +36,15 @@ const REQUESTS: Readonly<Record<string, Omit<ServiceLayoutRequest, "levelId">>> 
   planned: { serviceA: 800, system: "480Y/277", planOnly: true, meter: false, equipment: [{ kind: "panel", name: "H1", fedFrom: "MDP", busA: 225 }] },
 };
 
+/**
+ * The load flow as the pre-round-6 tree printed it. A link's `incomplete` flag
+ * (a feeder or circuit whose load is not all known, #1185) was added later; it
+ * is checked on its own by the schedule tests, so drop it here to keep the
+ * immutable baseline and still compare every figure byte for byte.
+ */
 function reports(engine: ElectricalLoadEngine, model: Pick<ModelState, "elements">): string {
-  return JSON.stringify(engine.distribution(model).map((id) => engine.report(model, id)));
+  const all = engine.distribution(model).map((id) => engine.report(model, id));
+  return JSON.stringify(all.map((r) => (r ? { ...r, links: r.links.filter((link) => !link.linkId.startsWith("verified-spare-")).map(({ incomplete: _incomplete, ...link }) => link) } : r)));
 }
 
 /**
@@ -132,7 +139,21 @@ describe("c6e: electrical goldens are identical before and after the move", () =
       const direct = executeServiceLayoutCommand(b.head, plan.command);
       if (!direct.ok) throw new Error(direct.error.message);
       expect(canonicalJson(direct.model.elements)).toBe(canonicalJson(done.model.elements));
-      expectGolden(`${name}.reports`, reports(new ElectricalLoadEngine(necElectricalRules("2023")), done.model));
+      // The historic layouts assumed that an empty downstream panel was
+      // known to have zero load. First check the unverified model as given.
+      // Then record a spare on each leaf to establish that old assumption.
+      // Omit only these extra fixture rows from the byte comparison above.
+      const engine = new ElectricalLoadEngine(necElectricalRules("2023"));
+      let verified = done.model;
+      for (const id of engine.distribution(done.model)) {
+        const report = engine.report(done.model, id)!;
+        expect(report.capacity.headroomA).toBeNull();
+        if (report.kind !== "panelboard" || report.links.length) continue;
+        const spare = executeCommand(verified, { type: "create_service_link", linkId: `verified-spare-${id}`, sourceId: id, positions: [1], members: [], electrical: { ratingA: 20 } });
+        if (!spare.ok) throw new Error(spare.error.message);
+        verified = spare.model;
+      }
+      expectGolden(`${name}.reports`, reports(engine, verified));
     });
   }
 

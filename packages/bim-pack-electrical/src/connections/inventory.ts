@@ -1,10 +1,11 @@
-import { type Monoid, ELECTRICAL_LOAD_CLASSES, type ElectricalLoadClass } from "@permitzip/bim-kernel";
-import { loadClassLabel, type MemberLoad } from "./loads";
+import type { Monoid } from "@permitzip/bim-kernel";
+import { compareLoadClasses, loadClassLabel, type LoadClassId } from "../catalog/load-classes";
+import type { MemberLoad } from "./loads";
 import type { DemandLoad } from "./rules";
 
 /**
- * The raw connected inventory below a node, kept exactly enough for any
- * demand rule: per load class and continuity, the number of loads, their
+ * The raw connected inventory below a node, summarized for the supported
+ * panel demand rules: per load class and continuity, the number of loads, their
  * total VA and the two largest (220.56's floor is the two largest kitchen
  * loads; the motor adder is the largest motor). Adding two inventories is
  * exact, so a node's inventory is its own loads plus its children's
@@ -12,13 +13,16 @@ import type { DemandLoad } from "./rules";
  * children's demands.
  */
 
+/** Exact upper tail retained per class and continuity. Smaller loads are represented by their mean. */
+export const INVENTORY_LARGEST_COUNT = 2;
+
 export interface Largest {
   readonly va: number;
   readonly label: string;
 }
 
 export interface Bucket {
-  readonly loadClass: ElectricalLoadClass;
+  readonly loadClass: LoadClassId;
   readonly continuous: boolean;
   readonly count: number;
   readonly va: number;
@@ -45,17 +49,17 @@ function before(a: Largest, b: Largest): boolean {
   return a.va > b.va || (a.va === b.va && a.label < b.label);
 }
 
-function topTwo(a: readonly Largest[], b: readonly Largest[]): Largest[] {
+function topLoads(a: readonly Largest[], b: readonly Largest[]): Largest[] {
   const all = [...a, ...b];
   all.sort((x, y) => (before(x, y) ? -1 : before(y, x) ? 1 : 0));
-  return all.slice(0, 2);
+  return all.slice(0, INVENTORY_LARGEST_COUNT);
 }
 
 function addBuckets(a: ReadonlyMap<string, Bucket>, b: ReadonlyMap<string, Bucket>): Map<string, Bucket> {
   const out = new Map(a);
   for (const [key, t] of b) {
     const prev = out.get(key);
-    out.set(key, prev ? { ...prev, count: prev.count + t.count, va: prev.va + t.va, largest: topTwo(prev.largest, t.largest) } : t);
+    out.set(key, prev ? { ...prev, count: prev.count + t.count, va: prev.va + t.va, largest: topLoads(prev.largest, t.largest) } : t);
   }
   return out;
 }
@@ -97,8 +101,8 @@ export function scaleInventory(inv: Inventory, n: number): Inventory {
   if (n === 1 || inv === EMPTY_INVENTORY) return inv;
   const buckets = new Map<string, Bucket>();
   for (const [key, b] of inv.buckets) {
-    const copies = Array.from({ length: Math.min(n, 2) }, () => b.largest).flat();
-    buckets.set(key, { ...b, count: b.count * n, va: b.va * n, largest: topTwo(copies, []) });
+    const copies = Array.from({ length: Math.min(n, INVENTORY_LARGEST_COUNT) }, () => b.largest).flat();
+    buckets.set(key, { ...b, count: b.count * n, va: b.va * n, largest: topLoads(copies, []) });
   }
   return {
     buckets,
@@ -120,19 +124,15 @@ export function acrossFeeder(inv: Inventory, phases: readonly number[]): Invento
   return { ...inv, perPhase };
 }
 
-function classOrder(c: ElectricalLoadClass): number {
-  return ELECTRICAL_LOAD_CLASSES.indexOf(c);
-}
-
 /**
  * The inventory as demand-rule input: the two largest of each bucket as
  * themselves, the rest as identical units of their average VA. The count,
- * the total and the largest loads are exact, which is everything the demand
- * rules read.
+ * the total and the two largest loads are exact. Profile adapters must
+ * refuse rules that depend on the individual sizes of the remaining loads.
  */
 export function demandLoads(inv: Inventory): DemandLoad[] {
   const out: DemandLoad[] = [];
-  const buckets = [...inv.buckets.values()].sort((a, b) => classOrder(a.loadClass) - classOrder(b.loadClass) || Number(b.continuous) - Number(a.continuous));
+  const buckets = [...inv.buckets.values()].sort((a, b) => compareLoadClasses(a.loadClass, b.loadClass) || Number(b.continuous) - Number(a.continuous));
   for (const b of buckets) {
     let restVa = b.va;
     for (const l of b.largest) {

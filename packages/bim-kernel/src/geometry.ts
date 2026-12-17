@@ -38,22 +38,28 @@ export const perp = (a: Vec2): Vec2 => ({ x: -a.y, y: a.x });
  * distances along it from a. Read off the whole line through a and b and then
  * trimmed to the segment, so a segment that starts or ends inside the outline
  * keeps its stretch. A corner on the line counts once: an edge crosses when it
- * goes from on-or-below the line to above it.
+ * goes from on-or-below the line to above it. Include the crossings of
+ * disjoint interior holes in the same parity sweep, regardless of winding.
  */
-export function segmentSpansInOutline(outline: readonly Vec2[], a: Vec2, b: Vec2): Array<[number, number]> {
+export function segmentSpansInOutline(outline: readonly Vec2[], a: Vec2, b: Vec2, holes: readonly (readonly Vec2[])[] = []): Array<[number, number]> {
   const len = distance(a, b);
   if (len < 1e-6 || outline.length < 3) return [];
   const along = scale(sub(b, a), 1 / len);
   const side = perp(along);
   const hits: number[] = [];
-  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
-    const c = outline[j];
-    const d = outline[i];
-    if (!c || !d) continue;
-    const dc = dot(sub(c, a), side);
-    const dd = dot(sub(d, a), side);
-    if ((dc <= 0 && dd > 0) || (dd <= 0 && dc > 0)) hits.push(dot(sub(add(c, scale(sub(d, c), dc / (dc - dd))), a), along));
-  }
+  const collect = (ring: readonly Vec2[]) => {
+    if (ring.length < 3) return;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const c = ring[j];
+      const d = ring[i];
+      if (!c || !d) continue;
+      const dc = dot(sub(c, a), side);
+      const dd = dot(sub(d, a), side);
+      if ((dc <= 0 && dd > 0) || (dd <= 0 && dc > 0)) hits.push(dot(sub(add(c, scale(sub(d, c), dc / (dc - dd))), a), along));
+    }
+  };
+  collect(outline);
+  for (const hole of holes) collect(hole);
   hits.sort((x, y) => x - y);
   const out: Array<[number, number]> = [];
   for (let i = 0; i + 1 < hits.length; i += 2) {

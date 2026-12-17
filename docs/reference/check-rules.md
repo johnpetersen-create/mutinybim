@@ -2,7 +2,7 @@
 
 # Check rules
 
-The default rule set: every check (lint) rule MutinyBIM and the first-party add-ons run, as shipped: 139 rules in 10 packs, 2 with parameters. Read from the rules themselves, so a new rule or a changed default appears here in the same commit.
+The default rule set: every check (lint) rule MutinyBIM and the first-party add-ons run, as shipped, by pack, and the parameters each rule declares. Read from the rules themselves, so a new rule or a changed default appears here in the same commit.
 
 ## Rulesets
 
@@ -29,7 +29,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## architecture
 
-1 rule, from an add-on.
+From an add-on.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## civil
 
-25 rules, from an add-on.
+From an add-on.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## clearance
 
-4 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## coordination
 
-18 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -105,7 +105,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## documents
 
-10 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -122,7 +122,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## electrical
 
-14 rules, from an add-on.
+From an add-on.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -132,6 +132,8 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 | `ocpd-ignitable-material` | error | 1 | `default`, `issue` | none | A panel or other overcurrent device in or next to a clothes closet or laundry (NEC 240.24(D)) |
 | `aic-below-available` | error | 1 | `default`, `issue` | none | A panel whose interrupting rating is below the fault current available at it (NEC 110.9) |
 | `equipment-missing-disconnect` | warning | 1 | `default`, `issue` | none | Remote HVAC / motor equipment fed without a local disconnect within sight (NEC 440.14 / 430.102) |
+| `electrical.demand_area_review` | warning | 1 | `default`, `issue` | none | Review the floor area used for demand before issue |
+| `electrical.load_evidence` | warning | 1 | `default`, `issue` | none | Verify missing device and feeder loads before issue |
 | `conduit-bend-radius` | error | 1 | `default`, `issue` | none | Conduit or SE cable bend radius below minimum or unverifiable |
 | `conduit-size-unlisted` | warning | 1 | `default`, `issue` | none | Conduit or SE cable segment uses an unlisted trade size |
 | `conduit-fill` | warning | 1 | `default`, `issue` | none | Assigned conduit exceeds its fill limit or cannot be verified |
@@ -143,7 +145,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## placement
 
-4 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -154,7 +156,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## process
 
-3 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -164,7 +166,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## struct
 
-1 rule, from an add-on.
+From an add-on.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -172,7 +174,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## systems
 
-59 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |

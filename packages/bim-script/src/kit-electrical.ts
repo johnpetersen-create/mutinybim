@@ -1,6 +1,8 @@
 import { builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
-import type { ScriptContext } from "./context";
+import { DEMAND_FACT_NAME } from "@permitzip/bim-calc";
+import type { DemandProfileItem } from "@permitzip/bim-library";
+import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
 import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { powerScenario } from "./kit-power-scenario";
@@ -273,6 +275,28 @@ function resolveLuminaireIds(
   return [...ids];
 }
 
+/** A demand profile as it is saved: whole (schema 2) or derived (`base` and `overrides`, a reason on each). */
+export type DemandProfileData = { readonly id: string } & Readonly<Record<string, unknown>>;
+
+export interface DemandProfileSaveSpec {
+  /** The profile. Its id is the name schedules, panels and reads use for it. */
+  readonly profile: DemandProfileData;
+  /** The code edition whose conductor and device tables go with it ("2020", "2023"). */
+  readonly edition: string;
+  readonly description?: string;
+  /** Values for the facts the profile declares, each in its declared unit. */
+  readonly facts?: Readonly<Record<string, number>>;
+}
+
+export interface NodeDemandProfileSpec {
+  /** The id of a registered rule set or of a profile saved in the model. `null` clears the node's own profile. */
+  readonly profile: string | null;
+  /** Why this node departs from the schedule's rules. Required with a profile; it prints under the node's schedule. */
+  readonly reason?: string;
+  /** Facts the profile reads about this node (`{ floor_area: 120 }`). `null` clears them; absent leaves them as they are. */
+  readonly facts?: Readonly<Record<string, number>> | null;
+}
+
 export const electrical = {
   powerScenario,
   comparePowerVariants,
@@ -292,6 +316,59 @@ export const electrical = {
   },
 
 
+  /**
+   * Keeps a demand profile with the project (a `demand_profile` catalog record
+   * named by the profile's id). A schedule stores the id as its rules, a panel
+   * can name it as its own, and `ctx.read("electrical.loads", { profile: id })`
+   * calculates under it. Saving the same id again changes every schedule that names it.
+   */
+  saveDemandProfile(ctx: ScriptContext, spec: DemandProfileSaveSpec): string {
+    const id = typeof spec.profile?.id === "string" ? spec.profile.id.trim() : "";
+    if (!id) throw new ScriptRunError("electrical.saveDemandProfile: the profile needs an id. Schedules and panels use it to pick the profile.");
+    ctx.edit({ type: "save_catalog_entry", entry: { type: "demand_profile", name: id, description: spec.description ?? "", edition: spec.edition, profile: spec.profile, ...(spec.facts ? { facts: spec.facts } : {}) } });
+    return id;
+  },
+  /**
+   * Saves a copy of a firm library's demand profile (`DemandProfileItem`) in
+   * this project, naming the library item and revision it came from. The
+   * model keeps its copy when the library moves on; apply the newer item to
+   * take the change.
+   */
+  applyLibraryDemandProfile(ctx: ScriptContext, item: DemandProfileItem, spec: { readonly edition?: string; readonly description?: string } = {}): string {
+    if (item.trade.trim().toLowerCase() !== "electrical") throw new ScriptRunError(`electrical.applyLibraryDemandProfile: ${item.name} is a ${item.trade} demand profile, not an electrical one.`);
+    const edition = spec.edition ?? item.edition;
+    if (!edition) throw new ScriptRunError(`electrical.applyLibraryDemandProfile: ${item.name} names no code edition. Give { edition: "2023" }.`);
+    ctx.edit({
+      type: "save_catalog_entry",
+      entry: {
+        type: "demand_profile",
+        name: item.key,
+        description: (spec.description ?? item.description ?? item.name).slice(0, 200),
+        edition,
+        profile: item.profile,
+        ...(item.facts ? { facts: item.facts } : {}),
+        library: { id: item.id, revision: item.revision, ...(item.contentHash ? { contentHash: item.contentHash } : {}) },
+      },
+    });
+    return item.key;
+  },
+  /**
+   * Makes a panel, switchboard or transformer name its own demand profile,
+   * with the reason, and optionally the facts the profile reads about it.
+   * Its schedule, tags and the electrical reads then use that profile for
+   * that node; nodes upstream keep their own rules.
+   */
+  setDemandProfile(ctx: ScriptContext, node: string | PlacedPart, spec: NodeDemandProfileSpec): void {
+    const id = typeof node === "string" ? node : node.id;
+    if (spec.profile !== null && !(spec.reason ?? "").trim()) throw new ScriptRunError("electrical.setDemandProfile: give the reason. A node's profile is not used without one, and the reason prints under its schedule.");
+    const values: Record<string, ParamValue | null> = { "electrical.demand_profile": spec.profile, "electrical.demand_profile_reason": spec.profile === null ? null : (spec.reason ?? "").trim() };
+    if (spec.facts !== undefined) {
+      const pairs = Object.entries(spec.facts ?? {});
+      for (const [name, value] of pairs) if (!DEMAND_FACT_NAME.test(name) || !Number.isFinite(value)) throw new ScriptRunError(`electrical.setDemandProfile: fact ${name} must be a name of letters, digits and underscores starting with a letter (floor_area), with a number.`);
+      values["electrical.demand_facts"] = pairs.length > 0 ? pairs.map(([name, value]) => `${name}=${value}`).join("; ") : null;
+    }
+    ctx.edit({ type: "set_element_values", elementIds: [id], values });
+  },
   /**
    * Attaches a built-in IES profile id or custom IES LM-63 text (optionally saved as a
    * deduplicated model `photometric_profile` catalog entry) and emergency/LLF metadata to

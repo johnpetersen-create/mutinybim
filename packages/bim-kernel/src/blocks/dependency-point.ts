@@ -11,7 +11,8 @@ import type { BimElement, ElementId } from "../types";
  */
 export interface BlockDependencyDef {
   readonly id: string;
-  collect(elements: Readonly<Record<string, BimElement>>, id: ElementId, out: Set<ElementId>): boolean;
+  /** `opts.rules`: the rules id the block renders under, when it names one (a record it names may be saved later). */
+  collect(elements: Readonly<Record<string, BimElement>>, id: ElementId, out: Set<ElementId>, opts?: { readonly rules?: string | null }): boolean;
 }
 
 export const BLOCK_DEPENDENCY_POINT = defineExtensionPoint<BlockDependencyDef>({ id: "kernel.block_dependency", version: 1, label: "Block dependencies", idOf: (d) => d.id });

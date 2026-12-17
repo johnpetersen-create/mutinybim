@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { necCite, type NecEdition, type CalcIssue, type CalcOutput, type CalcStep, type CalcValue, type Citation, SQRT3, round } from "@permitzip/bim-calc";
-import { LOAD_CLASSES, demandLoad, type DemandDetail } from "./demand";
+import { demandLoad, type DemandDetail } from "./demand";
+import { loadClassSchema } from "../catalog/load-classes";
 
 /**
  * Early service sizing (V4@0:00): before any layout, from the kitchen
@@ -27,7 +28,7 @@ export const serviceSizeInput = z
         z
           .object({
             label: z.string().trim().min(1).max(160),
-            class: z.enum(LOAD_CLASSES).describe("The class the engineer confirmed."),
+            class: loadClassSchema().describe("The class the engineer confirmed: a registered load class (electrical.catalog lists them). One the standard method has no rule for is counted at 100%."),
             va: z.number().positive().max(10_000_000).describe("Load of one unit, VA."),
             quantity: z.number().int().min(1).max(10_000).default(1),
             continuous: z.boolean().optional().describe("Runs 3 hours or more. Default from the code pack: lighting, and heating (424.4(B))."),

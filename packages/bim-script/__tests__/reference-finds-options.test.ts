@@ -20,6 +20,12 @@ const optionsOf =(hits: readonly ReferenceHit[], name: string) => {
 describe("reference-finds-options", () => {
   beforeAll(() => installFirstPartyAddOns());
 
+  it.each(["E-204", "HP-1", "hospital lighting"])("finds the Showcase demand comparison from %s", (query) => {
+    const read = searchReference(query, 3).find((hit) => hit.name === "ctx.read");
+    expect(summaryOf(read)).toContain('ctx.read("electrical.loads", { panel: "HP-1", nec_edition: "2023" })');
+    expect(summaryOf(read)).toContain('occupancy: "hospital"');
+  });
+
   it.each(["manufacturer ratings", "design comparison", "catalog evidence", "sample pressure"])(
     "finds the component comparison by %s",
     (query) => {

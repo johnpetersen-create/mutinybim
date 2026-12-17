@@ -10,7 +10,7 @@ import { asRevision, type ModelState } from "@permitzip/bim-kernel";
 import { runExample } from "@permitzip/bim-mcp/examples";
 import { runMutiny, type MutinyIo } from "../src/cli";
 import { modelFileText } from "../src/model-file";
-import { makeQuantityPackage } from "../src/quantity-package";
+import { makeQuantityPackage, makeQuantityPackageSet, readQuantityPackageSelection } from "../src/quantity-package";
 import { staticWorkbook } from "../src/workbook";
 
 const repoRoot = path.resolve(__dirname, "../../..");
@@ -27,13 +27,18 @@ const required = (files: Record<string, Uint8Array>, name: string) => {
 };
 const json = (files: Record<string, Uint8Array>, name: string) => JSON.parse(strFromU8(required(files, name)));
 
-async function cli(extra: Partial<MutinyIo> = {}, argv = args) {
+async function cli(extra: Partial<MutinyIo> = {}, argv = args, selections?: unknown) {
   const source = new TextEncoder().encode(modelFileText(model));
   const files = new Map<string, Uint8Array>([["model.json", source]]);
+  if (selections !== undefined) files.set("pairs.json", new TextEncoder().encode(JSON.stringify(selections)));
   const output: string[] = [];
   const errors: string[] = [];
   const code = await runMutiny(argv, {
-    repoRoot, readFile: async () => source, readFileIfExists: async (name) => files.get(name) ?? null,
+    repoRoot, readFile: async (name) => {
+      const file = files.get(name);
+      if (!file) throw new Error(`Fixture not found: ${name}`);
+      return file;
+    }, readFileIfExists: async (name) => files.get(name) ?? null,
     writeFile: async () => { throw new Error("Quantity export must not replace files."); },
     writeNewFile: async (name, bytes) => {
       if (files.has(name)) return false;
@@ -117,6 +122,103 @@ test("the old snapshot hash refuses an amended model even at the same revision",
   expect(json(unzipSync(old.bytes), "report.json").lines[1].value).toBe(5.432);
 });
 
+const setArgs = ["export", "quantities", "model.json", "--selection", "pairs.json", "--revision", "1", "--out", "handoff.zip", "--json"];
+const selected = [
+  { sheet: "Q-101", schedule: "lower-wall-quantities" },
+  { sheet: "qto-upper", schedule: "upper-wall-quantities" },
+];
+
+test("paired quantities and drawings from two explicit sheets reopen independently against one exact snapshot", async () => {
+  const result = await cli({}, setArgs, selected);
+  expect(result.errors).toEqual([]);
+  expect(result.code).toBe(0);
+  expect(result.files.get("model.json")).toEqual(result.source);
+  const zip = result.files.get("handoff.zip")!;
+  const files = unzipSync(zip);
+  expect(Object.keys(files).sort()).toEqual([
+    "receipt.json", "sheets/01/drawing.pdf", "sheets/01/quantities.xlsx", "sheets/01/report.json",
+    "sheets/02/drawing.pdf", "sheets/02/quantities.xlsx", "sheets/02/report.json",
+  ]);
+  const receipt = json(files, "receipt.json");
+  expect(receipt).toMatchObject({
+    schema: "mutiny.quantity-package-set-receipt/1",
+    identity: { modelId: "wall-handoff", revision: 1, snapshotSha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    scope: [
+      { folder: "sheets/01", sheetNumber: "Q-101", viewId: "lower-wall-quantities" },
+      { folder: "sheets/02", sheetNumber: "Q-102", viewId: "upper-wall-quantities" },
+    ],
+  });
+  expect(receipt.outputs).toHaveLength(6);
+  expect(receipt.scope[0].measuredElementIds).not.toEqual(receipt.scope[1].measuredElementIds);
+  expect(JSON.stringify(receipt)).not.toContain("Q-103");
+  for (const [i, expectedLength] of [5.432, 10].entries()) {
+    const folder = `sheets/0${i + 1}`;
+    const report = json(files, `${folder}/report.json`);
+    const pdf = await PDFDocument.load(required(files, `${folder}/drawing.pdf`));
+    const workbook = unzipSync(required(files, `${folder}/quantities.xlsx`));
+    expect(report.identity).toEqual(receipt.identity);
+    expect(report.lines.find((line: { measure: string }) => line.measure === "qto.length")).toMatchObject({ value: expectedLength, unit: "m" });
+    expect(pdf.getPageCount()).toBe(1);
+    expect(pdf.getTitle()).toContain(receipt.scope[i].sheetNumber);
+    expect(pdf.getKeywords()).toContain(receipt.identity.snapshotSha256);
+    expect(strFromU8(required(workbook, "xl/worksheets/sheet2.xml"))).toContain(i === 0 ? "CENTRELINE M" : "UPPER CENTRELINE M");
+    const amounts = strFromU8(required(workbook, "xl/worksheets/sheet3.xml"));
+    expect(amounts).toContain(`<v>${expectedLength}</v>`);
+    expect(amounts.toLowerCase()).not.toMatch(/unit price|rate|extended cost/);
+  }
+  for (const output of receipt.outputs) {
+    const bytes = required(files, output.name);
+    expect(output.length).toBe(bytes.length);
+    expect(output.sha256).toBe(createHash("sha256").update(bytes).digest("hex"));
+  }
+  const selections = readQuantityPackageSelection(new TextEncoder().encode(JSON.stringify(selected)));
+  expect((await makeQuantityPackageSet(model, { revision: 1, selections })).bytes).toEqual(zip);
+  const wall = Object.values(model.elements).find((element) => element.kind === "wall" && element.end.x === 10000);
+  if (wall?.kind !== "wall") throw new Error("Missing upper wall");
+  const edited = { ...model, elements: { ...model.elements, [wall.id]: { ...wall, end: { ...wall.end, x: 12000 } } } };
+  await expect(makeQuantityPackageSet(edited, { revision: 1, selections, snapshotSha256: receipt.identity.snapshotSha256 })).rejects.toThrow("snapshot hash");
+  const newBundle = unzipSync((await makeQuantityPackageSet({ ...edited, revision: asRevision(2) }, { revision: 2, selections })).bytes);
+  expect(json(newBundle, "sheets/02/report.json").lines[0].value).toBe(12);
+  expect(json(unzipSync(zip), "sheets/02/report.json").lines[0].value).toBe(10);
+}, 60_000);
+
+test("a repeated JSON field cannot silently replace a selected sheet or schedule", async () => {
+  // Supply the original file bytes. Re-serializing an object would already have discarded the first key.
+  for (const source of [
+    '[{"sheet":"Q-103","sheet":"Q-101","schedule":"lower-wall-quantities"}]',
+    String.raw`[{"sheet":"Q-101","schedule":"lower-wall-quantities"},{"sheet":"Q-102","schedule":"missing","sched\u0075le":"upper-wall-quantities"}]`,
+  ]) {
+    const result = await cli({ readFile: async () => new TextEncoder().encode(source) }, setArgs);
+    expect(result.code).toBe(1);
+    expect(result.errors.join(" ")).toContain("exactly once");
+    expect(result.files.has("handoff.zip")).toBe(false);
+    expect(result.files.get("model.json")).toEqual(result.source);
+  }
+}, 60_000);
+
+test("selection field names may be escaped and punctuation inside values stays literal", () => {
+  const source = String.raw`[{"sched\u0075le":"view:\"upper\"\\north","sheet":"Q:101"}]`;
+  expect(readQuantityPackageSelection(new TextEncoder().encode(source))).toEqual([
+    { sheet: "Q:101", viewId: 'view:"upper"\\north' },
+  ]);
+});
+
+test("an invalid second pair, duplicate sheet alias, or mixed selection mode never reserves a package", async () => {
+  for (const [selection, message] of [
+    [[selected[0], { sheet: "Q-102", schedule: "lower-wall-quantities" }], "Selection 2 (Q-102)"],
+    [[selected[0], { sheet: "qto-sheet", schedule: "lower-wall-quantities" }], "Select each saved sheet only once"],
+    [[selected[0], { sheet: "Q-102" }], "1 to 12 explicit"],
+  ] as const) {
+    const result = await cli({}, setArgs, selection);
+    expect(result.code).toBe(1);
+    expect(result.errors.join(" ")).toContain(message);
+    expect(result.files.has("handoff.zip")).toBe(false);
+  }
+  const mixed = await cli({}, [...setArgs, "--sheet", "Q-101"], selected);
+  expect(mixed.errors.join(" ")).toContain("--selection");
+  expect(mixed.files.has("handoff.zip")).toBe(false);
+});
+
 test("formula-like or XML-looking drawing data stays in text cells", () => {
   const xlsx = staticWorkbook([{ name: "Text", cells: [["=1+1", '<>&"\'', "_xABCD_"], [1]] }]);
   const sheet = strFromU8(required(unzipSync(xlsx), "xl/worksheets/sheet1.xml"));
@@ -138,3 +240,10 @@ test("a cold process can read takeoff fields after first-party class installatio
   expect(result.error).toBeUndefined();
   expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
 }, 60_000);
+
+test("an empty selection cannot silently fall back to a single sheet", async () => {
+  const result = await cli({}, [...args, "--selection", ""]);
+  expect(result.code).toBe(2);
+  expect(result.errors.join(" ")).toContain("--selection");
+  expect(result.files.has("handoff.zip")).toBe(false);
+});

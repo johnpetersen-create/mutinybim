@@ -6,38 +6,38 @@ Generated from the code on every change, for people and for agents. For guides a
 
 ## Writing scripts
 
-- [Example scripts](examples.md): 82 whole scripts to copy
-- [Recipes](recipes.md): 62 worked tasks
-- Script kit: 532 functions
-  - [ctx: the script context](script-kit/ctx.md): 33 functions
-  - [units](script-kit/units.md): 11 functions
-  - [building](script-kit/building.md): 65 functions
-  - [routes](script-kit/routes.md): 33 functions
-  - [equipment](script-kit/equipment.md): 8 functions
-  - [parts](script-kit/parts.md): 12 functions
-  - [PartBuilder](script-kit/part-builder.md): 25 functions
-  - [documents](script-kit/documents.md): 146 functions
-  - [markups](script-kit/markups.md): 18 functions
-  - [drafting](script-kit/drafting.md): 25 functions
-  - [checks](script-kit/checks.md): 13 functions
-  - [cost](script-kit/cost.md): 18 functions
-  - [schedule](script-kit/schedule.md): 8 functions
-  - [electrical](script-kit/electrical.md): 13 functions
-  - [plumbing](script-kit/plumbing.md): 13 functions
-  - [mechanical](script-kit/mechanical.md): 14 functions
-  - [acoustics](script-kit/acoustics.md): 3 functions
-  - [thermal](script-kit/thermal.md): 10 functions
-  - [civil](script-kit/civil.md): 31 functions
-  - [rendering](script-kit/rendering.md): 25 functions
-  - [branches](script-kit/branches.md): 6 functions
-  - [defineScript](script-kit/define-script.md): 2 functions
-- [Edit commands](commands.md): 240 commands `ctx.edit` takes
-- [Calcs](calcs.md): 55 calculations `ctx.calc` runs
-- [Pack reads](reads.md): 30 reads `ctx.read` runs
+- [Example scripts](examples.md): whole scripts to copy
+- [Recipes](recipes.md): worked tasks
+- Script kit: every function, by namespace
+  - [ctx: the script context](script-kit/ctx.md): What a script's `run(ctx)` gets: reading the model slice it declared, sending edits, running calcs and reads, proposals, labels and reports.
+  - [units](script-kit/units.md): Typed lengths and other measures. Every length a kit function takes is a `units.*` value, never a bare number.
+  - [building](script-kit/building.md): Levels, grids, walls, doors, windows, floors, ceilings, roofs, stairs, rooms and spaces.
+  - [routes](script-kit/routes.md): Duct, pipe and conduit runs: sizes, systems, slopes, where a run starts and ends, and connecting into a run.
+  - [equipment](script-kit/equipment.md): Placing parts (equipment, fixtures, devices) by type, and their connectors.
+  - [parts](script-kit/parts.md): Making part types: a part's bodies, connectors and parameters.
+  - [PartBuilder](script-kit/part-builder.md): The builder `parts.part()` returns: boxes, extrusions, sweeps, connectors and parameters on one part type.
+  - [documents](script-kit/documents.md): Views, sheets, schedules, tags, notes, dimensions and the rest of a drawing set.
+  - [markups](script-kit/markups.md): Sheet review markups: list marked sheets, render full sheets or tight markup crops with vivid redlines over monochrome linework, add strokes, and yellow-line (mark addressed), resolve or clear review markups.
+  - [drafting](script-kit/drafting.md): Full CAD drafting-view authoring: detail views, linework, curves, hatched/halftone/screened/masking regions, 2D components, repeating details, batt insulation, masked notes with filled NCS leaders, margin-aligned callout stacks, dimensions, modify operations, auto-crop, and layout QA.
+  - [checks](script-kit/checks.md): Checks a script runs on its own output before a person sees it.
+  - [cost](script-kit/cost.md): 5D live quantity takeoffs, party-scoped pricing, contractor bid leveling, pricing integrity drift lint, budget reconciliation, and pinned FX conversion. Prices stay strictly outside the model.
+  - [schedule](script-kit/schedule.md): 4D construction stages, zero-duration milestones, FS/SS/FF/SF dependencies with lag/lead, split work segments, baseline slippage, WBS phase rollups, CPM critical path, and cascading date shifts.
+  - [electrical](script-kit/electrical.md): IES LM-63 photometrics, normal illuminance, NFPA 101 / IBC emergency egress checks, and 2D plan overlays.
+  - [plumbing](script-kit/plumbing.md): Pack-decoupled plumbing & fuel-gas design, sizing, reports, cleanouts, vertical stacks, combustion vents, schedules, risers, and calc sheets.
+  - [mechanical](script-kit/mechanical.md): Pack-decoupled HVAC & mechanical design, duct/hydronic sizing, dampers, diffusers, balance reports, and mechanical schedules.
+  - [acoustics](script-kit/acoustics.md): Mount acoustic treatment, schedule panels and compare cut sizes with source applicability.
+  - [thermal](script-kit/thermal.md): Script-first EnergyPlus 26.1 epJSON compilation, `.epjson` file export, and host-executed native thermal simulation with approval-gated per-space load writeback.
+  - [civil](script-kit/civil.md): Pack-decoupled civil site engineering: LandXML TIN import, feature lines, Constrained Delaunay TIN building, topsoil/shrink-swell earthwork, Kirpich/TR-55 hydrology, FHWA HEC-22 HGL/EGL backwater, inlet capacity & curves, and Modified Puls detention routing.
+  - [rendering](script-kit/rendering.md): Photorealistic PBR material inspection and multi-face finish assignment, glTF/GLB visual asset attachment on part types, realistic 3D presentation views, room-centered eye-level walkthrough presets, and GLB export summaries.
+  - [branches](script-kit/branches.md): Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, and propose merges back to Main.
+  - [defineScript](script-kit/define-script.md): The one top-level function: a script's kind, what it reads, its parameters and its `run`.
+- [Edit commands](commands.md): every command `ctx.edit` takes
+- [Calcs](calcs.md): every calculation `ctx.calc` runs
+- [Pack reads](reads.md): every read `ctx.read` runs
 - TypeScript declarations: the whole kit as one `script-kit.d.ts`, for an agent or editor that type-checks scripts. The docs site builds it; `kitDeclarations()` in `@permitzip/bim-script` returns it.
 
 ## The platform
 
-- [Add-ons](add-ons.md): 10 add-ons and what each contributes
-- [Check rules](check-rules.md): 139 check rules with their default severity and parameters
-- [Tool server tools](mcp-tools.md): core MCP server (at most 10 tools) + 168 total tools across 12 families (non-core MCP servers/families deprecated in favor of scripting)
+- [Add-ons](add-ons.md): the add-ons and what each contributes
+- [Check rules](check-rules.md): every check rule with its default severity and parameters
+- [Tool server tools](mcp-tools.md): the core MCP server (at most 10 tools) and the deprecated legacy tool families, opt-in only (scripting replaces them)

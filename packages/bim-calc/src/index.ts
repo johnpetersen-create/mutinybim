@@ -12,6 +12,9 @@ export type { ConduitSize, ConduitType, DemandStep, InsulationType, LightingOccu
 export { CONDUIT_TABLE9_RACEWAY, INSULATION_TEMP_C } from "./packs/nec/tables";
 export * from "./packs/jurisdictions";
 export * from "./packs/design-criteria";
+export * from "./demand/profile";
+export * from "./demand/registry";
+export * from "./packs/nec/demand-profiles";
 export * from "./packs/nec/receptacle-placement";
 export * from "./packs/nec/receptacle-rules";
 export * from "./packs/ipc/pack";

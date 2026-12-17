@@ -28,6 +28,18 @@ export default defineScript({
     });
     documents.place(ctx, sheet, schedule, point(550, 265));
 
+    const upperSheet = documents.sheet(ctx, { id: "qto-upper", number: "Q-102", name: "Upper wall estimating handoff" });
+    const upperSchedule = documents.schedule(ctx, {
+      id: "upper-wall-quantities", name: "Upper wall quantities", classes: ["arch.wall"],
+      levels: ["Upper"], totals: true,
+      columns: [
+        "qto.group",
+        { id: "length", kind: "field", path: "qto.length", heading: "UPPER CENTRELINE M", total: true, unit: "m", precision: { kind: "decimals", digits: 3 } },
+      ],
+    });
+    documents.place(ctx, upperSheet, upperSchedule, point(550, 265));
+    documents.sheet(ctx, { id: "other-sheet", number: "Q-103", name: "Unselected coordination sheet" });
+
     // A reference measurement is not a native takeoff line.
     const underlayId = ctx.id("reference");
     const sourceDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

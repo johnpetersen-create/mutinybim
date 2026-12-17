@@ -1,0 +1,1 @@
+{"id":"OUT-01","task":"artifact","discipline":"common","clarity":"well-specified","model":"empty","setup_script":null,"request":"Write one straight datum line as out/overlay.dxf without editing the model.","do_nothing_passes":false,"require_unchanged_model":true,"artifact_expectations":[{"from":"workspace","path":"out/overlay.dxf","format":"dxf","proof":{"entities":{"LINE":1}}}]}

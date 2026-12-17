@@ -96,14 +96,14 @@
     },
     "bay.exteriorWallGross": {
       "value": {
-        "m2": 189.952672
+        "m2": 190.890588
       },
-      "basis": "recorded",
+      "basis": "derived",
       "source": {
-        "sheet": "none: engine output",
-        "mark": "MutinyBIM analytical boundaries at upstream 43d4e911, apparatus bay exteriorWallGrossAreaM2"
+        "sheet": "Pinned model. The source chain (11-arch-complete-b, L1-117) cites A401-R0 sections 2–3 and S104-R1 for the roof datum.",
+        "mark": "s9ac-space-L1-117 south edge, s9s-R-900 deck and its Roof (T/O steel) level"
       },
-      "note": "Not a drawing read. It anchors the net wall area check, so a result can't shift its gross to make net fit. Replace it with a gross read from the elevations when one exists."
+      "note": "Fixed from the saved model. The south edge spans 35,865 − 11,183 = 24,682 mm. The deck underside is 7,734 + 38 top offset − 38 thickness = 7,734 mm above the main floor. Gross area is 24.682 × 7.734 m². The previous engine figure at 43d4e911 omitted the offset."
     },
     "erv.ERV-1": {
       "value": {

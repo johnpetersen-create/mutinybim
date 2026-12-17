@@ -12,7 +12,7 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLE_SOURCES, KIT_RECIPES } from "@permitzip/bim-script";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, type LocalModelServer } from "@permitzip/bim-mcp/local";
@@ -121,6 +121,40 @@ describe("core reads see circuits (#302)", () => {
       expect.objectContaining({ slots: "3", devices: 6, connectedVa: 1080 }),
     ]);
     expect(total).toEqual({ label: "LP-1 connected load, VA", value: 1980 });
+  }, 120_000);
+
+  it("keeps the full-panel warning and total when one circuit's device IDs exceed the report limit", async () => {
+    const recipe = KIT_RECIPES.find((r) => r.name === "What is on each circuit of a panel");
+    const [first, second] = links();
+    const device = first?.kind === "service_link" ? model.elements[first.members[0]?.elementId ?? ""] : null;
+    if (!recipe || first?.kind !== "service_link" || second?.kind !== "service_link" || device?.kind !== "part") throw new Error("Missing circuit fixture");
+    const elements = { ...model.elements };
+    const members = Array.from({ length: 200 }, (_, i) => {
+      const id = asElementId("test-" + "a".repeat(80) + i);
+      elements[id] = { ...device, id };
+      return { elementId: id, connector: first.members[0]!.connector };
+    });
+    elements[first.id] = { ...first, members };
+    // An unused breaker is zero. Attach an unrated device to exercise incomplete inventory.
+    const unrated = asElementId("unrated");
+    const type = elements[device.typeId];
+    if (type?.kind !== "part_type") throw new Error("Missing receptacle type");
+    const typeId = asElementId("unrated-type");
+    elements[typeId] = { ...type, id: typeId, definition: {
+      ...type.definition,
+      instanceParams: type.definition.instanceParams.map((p) => p.name === "load" && p.kind === "number" ? { ...p, default: 0 } : p),
+    } };
+    elements[unrated] = { ...device, id: unrated, typeId, values: {} };
+    elements[second.id] = { ...second, members: [{ elementId: unrated, connector: first.members[0]!.connector }] };
+    const model_id = "long-circuit";
+    await models.seed({ ...model, modelId: model_id, elements });
+    const answer = await call("bim_run_script", { model_id, script: { source: recipe.example, reads: declaredReads(recipe.example) } });
+    const [circuits, total] = answer.report as { label: string; value: unknown }[];
+    expect(circuits?.value).toEqual(expect.arrayContaining([
+      expect.objectContaining({ linkId: first.id, devices: 200, connectedVa: 36_000, members: expect.stringContaining("bim_query_elements") }),
+      expect.objectContaining({ linkId: second.id, connectedVa: null, unquantified_loads: 1 }),
+    ]));
+    expect(total).toEqual({ label: "LP-1 recorded inventory only, VA (incomplete)", value: 36_000 });
   }, 120_000);
 
   it("counts repeated devices and assigned area loads for a panel whose name differs from its mark", async () => {

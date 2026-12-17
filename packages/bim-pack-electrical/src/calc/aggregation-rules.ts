@@ -1,9 +1,10 @@
-import { type ConductorSet } from "@permitzip/bim-kernel";
-import { type AmpacityAnswer, type DemandInput, type DemandLine, type DemandResult, type ElectricalRules, type MinimumConductors } from "../connections/rules";
-import { NEC_EDITIONS, continuousClassRule, necEdition, type NecEdition, type NecEditionYear, CONDUCTOR_SIZES, parseConductorSize, sizeLabel, type LightingOccupancy } from "@permitzip/bim-calc";
+import type { ConductorSet } from "@permitzip/bim-kernel";
+import { INVENTORY_LARGEST_COUNT } from "../connections/inventory";
+import { type AmpacityAnswer, type DemandInput, type DemandAreaBasis, type DemandLine, type DemandResult, type ElectricalRules, type MinimumConductors, NODE_DEMAND_FACTS_KEY, parseNodeDemandFacts } from "../connections/rules";
+import { NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, DemandProfileError, ampsFromVa, assertDemandProfile, createDemandProfileRegistry, demandFormulaNeedsIndividualLoads, demandUnitOf, necDemandProfile, necDemandProfileId, continuousClassRule, evaluateDemandProfile, necDwellingOptionalProfile, necEdition, q, type DemandProfile, type DemandProfileRegistry, type DemandRule, type StoredDemandProfile, type NecEdition, type NecEditionYear, CONDUCTOR_SIZES, parseConductorSize, sizeLabel, type LightingOccupancy } from "@permitzip/bim-calc";
 import { demandLoad, type DemandInput as CalcDemandInput } from "./demand";
 import { motorFullLoad } from "./motor";
-import { conductorAmpacity, defaultTerminalTemp, egcFromTable, protection } from "./nec";
+import { conductorAmpacity, defaultTerminalTemp, egcFromTable, nextStandardRating, protection } from "./nec";
 
 let necRuleSetRows: readonly ElectricalRules[] | null = null;
 
@@ -13,10 +14,93 @@ let necRuleSetRows: readonly ElectricalRules[] | null = null;
  * schedule placed on a sheet names its rules and every process that prints
  * it (browser, PDF printer, agent) computes the same demand for the same
  * model. The same objects on every call.
+ *
+ * Each edition comes first under its plain id, then once per lighting
+ * occupancy ("nec-2023-dwelling"), then the optional dwelling method
+ * ("nec-2023-dwelling-optional", unverified until licensed review, #1098).
  */
 export function necRuleSets(): readonly ElectricalRules[] {
-  necRuleSetRows ??= NEC_EDITIONS.map((year) => necElectricalRules(year));
+  necRuleSetRows ??= [
+    ...NEC_EDITIONS.map((year) => necElectricalRules(year)),
+    ...NEC_EDITIONS.flatMap((year) => NEC_LIGHTING_OCCUPANCIES.filter((o) => o !== "other").map((occupancy) => necElectricalRules(year, { occupancy }))),
+    ...NEC_EDITIONS.map((year) => profileElectricalRules(year, necDwellingOptionalProfile(necEdition(year)))),
+  ];
   return necRuleSetRows;
+}
+
+const builtinProfiles = new Map<string, readonly DemandProfile[]>();
+
+/** The edition's own profiles, the same objects on every call (a profile is checked once per object). */
+function necBuiltinProfiles(nec: NecEdition): readonly DemandProfile[] {
+  let list = builtinProfiles.get(nec.edition);
+  if (!list) {
+    list = [...NEC_LIGHTING_OCCUPANCIES.map((occupancy) => necDemandProfile(nec, occupancy)), necDwellingOptionalProfile(nec)];
+    builtinProfiles.set(nec.edition, list);
+  }
+  return list;
+}
+
+/** Profiles a firm library or a project adds over the edition's own. */
+export interface ElectricalProfileSources {
+  readonly firm?: readonly StoredDemandProfile[];
+  readonly project?: readonly StoredDemandProfile[];
+}
+
+/**
+ * The demand profiles an electrical node can be calculated under: the
+ * edition's own (the standard method per lighting occupancy, the optional
+ * dwelling method), then the firm's, then the project's. A firm or project
+ * profile either stands alone or derives from one below it with a reason on
+ * each line it changes.
+ */
+export function electricalDemandProfiles(edition: NecEdition | NecEditionYear, sources: ElectricalProfileSources = {}): DemandProfileRegistry {
+  const nec = typeof edition === "string" ? necEdition(edition) : edition;
+  const registry = createDemandProfileRegistry();
+  for (const profile of necBuiltinProfiles(nec)) registry.add("builtin", "mutinybim.electrical", profile);
+  for (const stored of sources.firm ?? []) registry.add("firm", "firm", stored);
+  for (const stored of sources.project ?? []) registry.add("project", "project", stored);
+  return registry;
+}
+
+/**
+ * The rules for a profile written or derived for this project: checked,
+ * resolved against the edition's profiles (so `base: "nec-2023"` works), and
+ * refused in words when its loads are not volt-amperes.
+ */
+export function electricalRulesForProfile(edition: NecEdition | NecEditionYear, stored: StoredDemandProfile, options: ProfileRulesOptions & ElectricalProfileSources = {}): ElectricalRules {
+  const nec = typeof edition === "string" ? necEdition(edition) : edition;
+  const registry = electricalDemandProfiles(nec, { ...(options.firm ? { firm: options.firm } : {}), project: [...(options.project ?? []), stored] });
+  return profileElectricalRules(nec, registry.resolve(stored.id), options);
+}
+
+/** The demand methods a caller can ask for by name, beside the standard one. */
+export const NEC_DEMAND_METHODS = ["standard", "dwelling_optional"] as const;
+export type NecDemandMethod = (typeof NEC_DEMAND_METHODS)[number];
+
+interface DemandChoice {
+  readonly occupancy?: LightingOccupancy;
+  readonly method?: NecDemandMethod;
+}
+
+/** The same refusal applies to direct callers and script reads, even before resolving the edition. */
+export function demandChoiceProblem(choice: DemandChoice): string | null {
+  if (choice.method !== undefined && !NEC_DEMAND_METHODS.includes(choice.method)) return "Choose standard or dwelling_optional as the demand method.";
+  if (choice.occupancy !== undefined && !NEC_LIGHTING_OCCUPANCIES.includes(choice.occupancy)) return "Choose a registered lighting occupancy.";
+  if (choice.method === "dwelling_optional" && choice.occupancy && choice.occupancy !== "dwelling") {
+    return `The optional dwelling method applies to a dwelling unit, not to ${choice.occupancy} occupancy. Leave occupancy out, or use method "standard".`;
+  }
+  return null;
+}
+
+/** The registered rule set for an edition, a lighting occupancy and a method. */
+export function necRulesFor(edition: NecEdition | NecEditionYear, choice: DemandChoice = {}): ElectricalRules {
+  const problem = demandChoiceProblem(choice);
+  if (problem) throw new DemandProfileError(problem);
+  const nec = typeof edition === "string" ? necEdition(edition) : edition;
+  const id = choice.method === "dwelling_optional" ? necDwellingOptionalProfile(nec).id : necDemandProfileId(nec, choice.occupancy);
+  const rules = necRuleSets().find((r) => r.id === id);
+  if (!rules) throw new DemandProfileError(`No registered demand rules for ${id}.`);
+  return rules;
 }
 
 /**
@@ -56,6 +140,140 @@ export function necElectricalRules(edition: NecEdition | NecEditionYear, options
     },
     conductorsFor: (deviceA, material) => necMinimumConductors(nec, deviceA, material, options),
     continuousByDefault: (loadClass) => continuousClassRule(nec, loadClass) !== null,
+  };
+}
+
+/** Why a rule can't be worked from a panel's compact inventory, or null when it can. */
+function inventoryLimit(profile: DemandProfile, rule: DemandRule): string | null {
+  switch (rule.kind) {
+    case "by_count":
+      return (rule.floorLargest ?? 0) > INVENTORY_LARGEST_COUNT ? `needs the largest ${rule.floorLargest} loads.` : null;
+    case "ranked": {
+      const ranked = rule.ranks.reduce((a, r) => a + (r.units ?? 0), 0);
+      return ranked > INVENTORY_LARGEST_COUNT ? `ranks the largest ${ranked} loads one by one.` : null;
+    }
+    case "formula":
+      return demandFormulaNeedsIndividualLoads(profile, rule.expression) ? "has a formula that reads the loads one by one." : null;
+    case "larger_of":
+    case "smaller_of":
+      return rule.rules.map((r) => inventoryLimit(profile, r)).find((p) => p !== null) ?? null;
+    default:
+      return null;
+  }
+}
+
+export interface ProfileRulesOptions extends NecRulesOptions {
+  /** Facts about the project the profile reads (`floor_area` in m2, `small_appliance_circuits`); absent: the profile's own fallbacks. */
+  readonly facts?: Readonly<Record<string, number>>;
+  /** Facts saved with the profile's record. The node's own facts (`electrical.demand_facts`) win over these; `facts` wins over both. */
+  readonly savedFacts?: Readonly<Record<string, number>>;
+}
+
+/**
+ * A demand profile as the aggregation engine's rules: the profile decides the
+ * calculated load at each node from the raw inventory below it; conductors,
+ * ampacity and motor loads stay the edition's. A profile that is not yet
+ * checked against its source says so in its label, which every schedule
+ * prints, and in the notes of every result.
+ */
+export function profileElectricalRules(edition: NecEdition | NecEditionYear, profile: DemandProfile, options: ProfileRulesOptions = {}): ElectricalRules {
+  const nec = typeof edition === "string" ? necEdition(edition) : edition;
+  assertDemandProfile(profile);
+  const out = demandUnitOf(profile);
+  if (profile.loadUnit.unit !== "VA" || out.unit !== "VA") {
+    throw new DemandProfileError(`${profile.label} works in ${profile.loadUnit.unit}${out.unit === profile.loadUnit.unit ? "" : ` and gives ${out.unit}`}. An electrical panel's loads and its calculated load are in VA: choose a profile whose load unit is VA.`);
+  }
+  // This limit belongs to the compact panel inventory, which keeps the
+  // largest loads of each class and the rest as their average. The evaluator
+  // itself applies these rules exactly to individual loads.
+  for (const line of profile.lines) {
+    // Every rule line: load classes are open, so any line's classes can come up from a panel's inventory.
+    if (!("rule" in line)) continue;
+    if (line.minUnitValue !== undefined) {
+      throw new DemandProfileError(`${line.key} has a per-unit minimum. Panel inventories average smaller loads. Use evaluateDemandProfile with individual loads.`);
+    }
+    const problem = inventoryLimit(profile, line.rule);
+    if (problem) throw new DemandProfileError(`${line.key} ${problem} Panel inventories keep only the largest ${INVENTORY_LARGEST_COUNT} per class and continuity. Use evaluateDemandProfile with individual loads.`);
+  }
+  const base = necElectricalRules(nec, options);
+  const continuous = new Set(profile.continuous.classes);
+  const usesArea = profile.facts?.some((f) => f.name === "floor_area" && f.kind === "area" && f.unit === "m2");
+  return {
+    ...base,
+    ...(usesArea ? { areaUpstreamRulesId: base.id } : {}),
+    id: profile.id,
+    label: `${profile.label}${profile.verification.status === "unverified" ? " (UNVERIFIED)" : ""}`,
+    placeholder: false,
+    demand: (input) => profileDemand(nec, profile, input, options, !!usesArea),
+    continuousByDefault: (loadClass) => continuous.has(loadClass),
+  };
+}
+
+/** A selected zone is authoritative over stored numbers. Broken links must
+ * remain visible even when an old manual area is still on the equipment. */
+function areaFor(input: DemandInput, read: number | undefined, panel: number | undefined, saved: number | undefined): DemandAreaBasis | undefined {
+  const link = input.linkedArea;
+  const source = read !== undefined ? "read" : link ? "zone" : input.manualAreaM2 !== undefined ? "manual" : panel !== undefined ? "panel" : "profile";
+  if (source === "zone" && (link?.reason || link?.areaM2 === undefined)) {
+    throw new DemandProfileError(`${input.node} needs a valid floor_area from selected spaces. ${link?.reason ?? "Check the linked zone."}`);
+  }
+  const areaM2 = read ?? link?.areaM2 ?? input.manualAreaM2 ?? panel ?? saved;
+  if (areaM2 === undefined) return undefined;
+  if (!Number.isFinite(areaM2) || areaM2 <= 0) throw new DemandProfileError(`${input.node} needs a positive floor_area in m².`);
+  const zone = source === "zone" ? link : undefined;
+  const uncategorized = zone?.spaces.filter((s) => !s.category).length;
+  const origin = zone ? `selected spaces in ${zone.zoneId}` : { read: "this read (what-if only)", manual: "manual entry", panel: "panel facts", profile: "saved profile (default only, verify on this panel)", zone: "zone" }[source];
+  const review = `${areaM2} m² from ${origin}. ${uncategorized ? `${uncategorized} ${uncategorized === 1 ? "space lacks" : "spaces lack"} a use category. ` : ""}Verify gross vs net area and exclusions before issue.`;
+  return { areaM2, source, review, ...(zone ? { zoneId: zone.zoneId, spaces: zone.spaces } : {}) };
+}
+
+function profileDemand(nec: NecEdition, profile: DemandProfile, input: DemandInput, options: Pick<ProfileRulesOptions, "facts" | "savedFacts">, usesArea: boolean): DemandResult {
+  // Nearest wins: what the caller gave, then what the node says about itself, then what was saved with the profile.
+  const declared = new Set((profile.facts ?? []).map((f) => f.name));
+  const own = input.nodeFacts ? parseNodeDemandFacts(input.nodeFacts) : null;
+  const ownNotes: string[] = [];
+  const ownFacts: Record<string, number> = {};
+  if (own) {
+    // A fact the profile reads that can't be read would change the printed
+    // demand silently (its default, or nothing, in its place), so the method
+    // is refused in words. With no name to go by, a profile that reads facts
+    // can't tell it isn't one of them. Anything else stays a note.
+    const refused = own.problems.filter((_, i) => (own.unread[i] === "" ? declared.size > 0 : declared.has(own.unread[i]!)));
+    if (refused.length > 0) throw new DemandProfileError(`${input.node}'s demand facts can't be read: ${refused.join("; ")}. Fix ${NODE_DEMAND_FACTS_KEY} on ${input.node}.`);
+    for (const problem of own.problems) ownNotes.push(`${input.node}'s demand facts: ${problem}, so it is not used.`);
+    for (const [name, value] of Object.entries(own.facts)) {
+      if (declared.has(name)) ownFacts[name] = value;
+      else ownNotes.push(`${input.node} gives ${name}, which ${profile.label} doesn't read.`);
+    }
+  }
+  const areaBasis = usesArea ? areaFor(input, options.facts?.floor_area, ownFacts.floor_area, options.savedFacts?.floor_area) : undefined;
+  if (areaBasis?.source === "profile" && profile.factLoads?.some((load) => load.fact === "floor_area" && load.requiredPositive)) {
+    throw new DemandProfileError(`${input.node} needs a positive floor_area for the space served. Set a panel area or link selected spaces. A saved profile default cannot establish that area.`);
+  }
+  const merged = { ...options.savedFacts, ...ownFacts, ...options.facts, ...(areaBasis ? { floor_area: areaBasis.areaM2 } : {}) };
+  const facts = Object.keys(merged).length > 0 ? merged : undefined;
+  const fromNode = new Set(Object.keys(ownFacts).filter((name) => !(options.facts && name in options.facts)));
+  if (areaBasis) {
+    if (areaBasis.source !== "panel") fromNode.delete("floor_area");
+    ownNotes.push(areaBasis.review);
+  }
+  const loads = input.loads.map((l) => ({ class: l.loadClass, value: l.va, quantity: l.quantity, continuous: l.continuous, label: l.label.slice(0, 120) }));
+  // A profile can supply fixed or fact-derived loads without any modelled devices.
+  const out = evaluateDemandProfile(profile, { loads, ...(facts ? { facts } : {}) });
+  const lines: DemandLine[] = out.rows.map((r) => ({ key: r.key, label: r.label, units: r.units, connectedVa: r.connected, demandVa: r.demand, factor: r.factor, basis: r.basis, cite: r.cite.map((c) => c.text) }));
+  const adder = profile.lines.find((l) => l.kind === "largest_adder");
+  const motor = adder ? out.rows.find((r) => r.key === adder.key) : undefined;
+  const sizingA = ampsFromVa(q(out.sizing, "VA"), q(input.system.lineToLine, "V"), input.system.phases);
+  return {
+    lines,
+    ...(areaBasis ? { areaBasis } : {}),
+    connectedVa: out.connected,
+    demandVa: out.demand,
+    continuousVa: out.continuous,
+    sizingVa: out.sizing,
+    largestMotor: motor && adder && adder.kind === "largest_adder" && adder.factor > 0 ? { label: motor.basis, va: motor.demand / adder.factor, adderVa: motor.demand } : null,
+    minimumDeviceA: out.sizing > 0 ? nextStandardRating(nec, sizingA) : null,
+    notes: [...out.facts.map((f) => `${f.label}: ${f.value} ${f.unit}${f.given ? (fromNode.has(f.name) ? ` (set on ${input.node})` : "") : " (the profile's default)"}.`), ...ownNotes, ...out.notes],
   };
 }
 

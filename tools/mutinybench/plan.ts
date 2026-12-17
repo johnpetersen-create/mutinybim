@@ -4,6 +4,9 @@
  * one, restart an interrupted one from clean). Pure: the caller reads files.
  */
 
+import { artifactExpectations, type ArtifactExpectation } from "./artifacts";
+import { requiredCheckIds } from "./reps";
+
 /** One line of the request set. Fields the runner doesn't read are carried as they are. */
 export interface BenchRequest {
   readonly id: string;
@@ -19,7 +22,20 @@ export interface BenchRequest {
   readonly expected_outcome?: string;
   readonly applies_edit?: boolean;
   readonly notes?: string;
+  readonly artifact_expectations?: readonly ArtifactExpectation[];
+  readonly require_unchanged_model?: boolean;
   readonly [field: string]: unknown;
+}
+
+/** Preserve the original output requirements when the first trace event cannot be read. */
+export function summaryRequest(request: BenchRequest) {
+  return {
+    id: request.id, task: request.task, discipline: String(request.discipline ?? ""), clarity: String(request.clarity ?? ""),
+    model: request.model, setup_script: request.setup_script, text: request.request,
+    ...(request.artifact_expectations !== undefined ? { artifact_expectations: request.artifact_expectations } : {}),
+    ...(request.require_unchanged_model !== undefined ? { require_unchanged_model: request.require_unchanged_model } : {}),
+    ...(request.artifact_expectations?.length || request.require_unchanged_model ? { required_checks: requiredCheckIds(request) } : {}),
+  } as const;
 }
 
 export class RequestSetError extends Error {}
@@ -53,6 +69,11 @@ export function parseRequestSet(text: string): BenchRequest[] {
     const key = id.toLowerCase();
     if (seen.has(key)) throw new RequestSetError(`The id ${id} is in the request set twice.`);
     seen.add(key);
+    try { artifactExpectations(r.artifact_expectations); }
+    catch (error) { throw new RequestSetError(`Line ${i + 1} has invalid artifact expectations: ${error instanceof Error ? error.message : String(error)}`); }
+    if (r.require_unchanged_model !== undefined && typeof r.require_unchanged_model !== "boolean") {
+      throw new RequestSetError(`Line ${i + 1}: require_unchanged_model must be true or false.`);
+    }
     requests.push({ ...r, setup_script: typeof r.setup_script === "string" ? r.setup_script : null } as BenchRequest);
   });
   return requests;

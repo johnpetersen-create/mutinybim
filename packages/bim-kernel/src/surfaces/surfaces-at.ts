@@ -1,10 +1,11 @@
 import { lengthText, unitSystemOf } from "../display-units";
 import { ceilingHeightAt } from "../ceilings/ceiling-index";
 import { asCeiling, ceilingLabel } from "../ceilings/read";
-import { modelLevels, viewFloorMm } from "../levels";
+import { modelLevels } from "../levels";
+import { inSlabOpening } from "../placement/slab-top";
 import { containsPoint } from "../spaces/space-geometry";
 import { spaceAt } from "../spaces/space-index";
-import { partBaseMm } from "../spatial";
+import { hostTopMm, partBaseMm } from "../spatial";
 import { recordsOfKinds } from "../store";
 import type { BimElement, ElementId, Level, ModelState, Vec2 } from "../types";
 import { surfaceFaceKinds, surfaceFaceRow, type SurfaceFaceRow } from "./faces";
@@ -308,8 +309,7 @@ function probeOf(model: ModelState, target: SurfacesTarget): Probe | string {
     let host: Probe["host"] = null;
     if (el.host?.kind === "linked") host = { topMm: el.host.topMm, name: `${el.host.name} (linked)`, surface: el.host.surface ?? null, globalId: el.host.globalId ?? null };
     else if (el.host?.kind === "slab") {
-      const slab = model.elements[el.host.elementId];
-      const top = slab?.kind === "slab" ? viewFloorMm(model, slab.partition?.level) : null;
+      const top = hostTopMm(model, el.host, el.position);
       if (top !== null) host = { topMm: top, name: `slab ${el.host.elementId}`, surface: "slab", globalId: null };
     }
     return { point: { x: el.position.x, y: el.position.y }, z: partBaseMm(model, el), level, host };
@@ -337,6 +337,7 @@ export function surfacesAt(model: ModelState, target: SurfacesTarget, linked: re
   const nativeAbove: Candidate[] = [];
   let nativeRoof: Candidate | null = null;
   for (const f of nativeFaceGrid(model).at(point)) {
+    if (f.el.kind === "slab" && inSlabOpening(f.el, point)) continue;
     const face = f.row.faceAt(f.el, model.elements, point);
     if (!face) continue;
     const source = faceOrigin(f);

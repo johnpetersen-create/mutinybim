@@ -10,7 +10,7 @@ import { Separator } from '../../../ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/tooltip'
 import type { SubmitCommand } from '../../views-sheets/types'
 import { SheetTableGraphicsSection } from '../../views-sheets/SheetTableGraphicsSection'
-import { RULE_CHOICES, boundKindFor, isBoundKind, ruleChoiceOf, withRules } from './schedule-plan'
+import { boundKindFor, isBoundKind, ruleChoiceOf, ruleChoices, withRules } from './schedule-plan'
 import type { ScheduleTemplates } from './use-schedule-templates'
 
 const TEXT_SIZES_MM = [1.5, 2, 2.5, 3] as const
@@ -97,13 +97,13 @@ export function ScheduleProperties({
         )}
         <Field>
           <FieldLabel htmlFor="sp-rules">Demand figures</FieldLabel>
-          <Select value={ruleChoiceOf(def.rules)} disabled={!canEdit} onValueChange={(v) => send(withRules(def, RULE_CHOICES.find((r) => r.value === v)?.value ?? 'none'), `${view.name}: ${RULE_CHOICES.find((r) => r.value === v)?.label ?? 'connected loads only'}`)}>
+          <Select value={ruleChoiceOf(def.rules, model)} disabled={!canEdit} onValueChange={(v) => send(withRules(def, ruleChoices(model).find((r) => r.value === v)?.value ?? 'none'), `${view.name}: ${ruleChoices(model).find((r) => r.value === v)?.label ?? 'connected loads only'}`)}>
             <SelectTrigger id="sp-rules" size="sm" data-testid="schedule-props-rules">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                {RULE_CHOICES.map((r) => (
+                {ruleChoices(model).map((r) => (
                   <SelectItem key={r.value} value={r.value}>
                     {r.label}
                   </SelectItem>

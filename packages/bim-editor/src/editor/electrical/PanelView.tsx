@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { CircleAlert, CircleDot, Info, Pencil, Plus, Scale, TriangleAlert, Unplug, X } from 'lucide-react'
 import { type ModelState } from '@permitzip/bim-kernel'
-import { countEstimatesAtCommand, distributionEquipment, hasPositions, panelSchedule, spareCapacityReading, unassignedElectricalEstimates, type ElectricalNodeReport, type PanelCircuit, type PanelSlot } from '@permitzip/bim-pack-electrical'
+import { countEstimatesAtCommand, electricalNodeDisplayReport, distributionEquipment, hasIncompleteLoad, hasPositions, panelSchedule, spareCapacityReading, unassignedElectricalEstimates, type PanelCircuit, type PanelSlot } from '@permitzip/bim-pack-electrical'
 import { Alert, AlertDescription } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -143,7 +143,6 @@ export function PanelView({
   onClose,
   onEditCircuit,
   onFeed,
-  report,
   nec,
   drop,
   dragLoads,
@@ -152,8 +151,6 @@ export function PanelView({
 }: {
   readonly model: ModelState
   readonly panelId: string
-  /** The aggregation engine's report for this panel (connected, NEC demand, per phase, capacity, findings). */
-  readonly report: ElectricalNodeReport | null
   readonly nec: NecRules
   readonly canEdit: boolean
   readonly editBlocked: string | null
@@ -189,7 +186,9 @@ export function PanelView({
   }
   const rows = s.spaces !== null ? Math.ceil(s.spaces / 2) : 0
   const bySlot = new Map(s.slots.map((x) => [x.slot, x]))
-  const linkVa = new Map(report?.links.map((l) => [l.linkId, l.inventory.va]) ?? [])
+  const panel = electricalNodeDisplayReport(model, panelId, nec.engine)
+  const { report } = panel
+  const linkVa = new Map(report?.links.filter((l) => !l.incomplete).map((l) => [l.linkId, l.inventory.va]) ?? [])
   const saveName = (e: React.FormEvent) => {
     e.preventDefault()
     const v = name.trim()
@@ -371,7 +370,7 @@ export function PanelView({
           )}
         </div>
       )}
-      <PanelTotals report={report} nec={nec} targets={capacityTargets} canEdit={canEdit} />
+      <PanelTotals panel={panel} nec={nec} targets={capacityTargets} canEdit={canEdit} />
     </section>
   )
 }
@@ -380,22 +379,29 @@ const amps = (a: number) => `${Math.round(a)} A`
 const SEVERITY_ICON = { error: CircleAlert, warning: TriangleAlert, info: Info } as const
 
 /** Totals from the aggregation engine: connected and NEC demand, per phase, what the panel can carry and why, and findings. */
-function PanelTotals({ report, nec, targets, canEdit }: { readonly report: ElectricalNodeReport | null; readonly nec: NecRules; readonly targets: CapacityTargets | undefined; readonly canEdit: boolean }) {
+function PanelTotals({ panel, nec, targets, canEdit }: { readonly panel: ReturnType<typeof electricalNodeDisplayReport>; readonly nec: NecRules; readonly targets: CapacityTargets | undefined; readonly canEdit: boolean }) {
+  const { report, override, refused } = panel
   if (!report) return null
+  const incomplete = hasIncompleteLoad(report)
+  const showDemand = !refused && !incomplete
   const d = report.demand
   return (
     <footer className="flex flex-col gap-2 text-xs" data-testid="panel-view-totals">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <span data-testid="panel-view-connected">
-          Connected: <span className="font-medium tabular-nums">{kva(report.connectedVa)} kVA, {amps(report.connectedA)}</span>
+          {incomplete ? 'Recorded only:' : 'Connected:'} <span className="font-medium tabular-nums">{kva(report.connectedVa)} kVA, {amps(report.connectedA)}</span>
         </span>
-        <span data-testid="panel-view-demand">
-          {report.rules.placeholder ? 'Demand (no code)' : 'NEC demand'}: <span className="font-medium tabular-nums">{kva(d.demandVa)} kVA, {amps(report.demandA)}</span>
-        </span>
-        <span>
-          Sized for: <span className="font-medium tabular-nums">{kva(d.sizingVa)} kVA, {amps(report.sizingA)}</span>
-          {d.minimumDeviceA ? ` (at least a ${d.minimumDeviceA} A device)` : ''}
-        </span>
+        {showDemand && (
+          <>
+            <span data-testid="panel-view-demand">
+              {report.rules.placeholder ? 'Demand (no code)' : override?.used ? 'Demand' : 'NEC demand'}: <span className="font-medium tabular-nums">{kva(d.demandVa)} kVA, {amps(report.demandA)}</span>
+            </span>
+            <span>
+              Sized for: <span className="font-medium tabular-nums">{kva(d.sizingVa)} kVA, {amps(report.sizingA)}</span>
+              {d.minimumDeviceA ? ` (at least a ${d.minimumDeviceA} A device)` : ''}
+            </span>
+          </>
+        )}
         {report.perPhase.map((p) => (
           <span key={p.phase} data-testid={`panel-view-phase-${p.phase}`}>
             Phase {p.phase}: <span className="font-medium tabular-nums">{kva(p.va)} kVA, {amps(p.amps)}</span>
@@ -404,7 +410,8 @@ function PanelTotals({ report, nec, targets, canEdit }: { readonly report: Elect
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-muted-foreground" data-testid="panel-view-code">
-          {nec.label}
+          {refused || override?.used ? report.rules.label : nec.label}
+          {override && ` · ${override.says}`}
         </span>
         {nec.source !== 'project' && (
           <Select value={nec.picked ?? 'none'} onValueChange={(v) => nec.pick(v === 'none' ? null : (NEC_EDITIONS.find((e) => e === v) ?? null))}>
@@ -425,13 +432,19 @@ function PanelTotals({ report, nec, targets, canEdit }: { readonly report: Elect
         )}
         {nec.problem && <span className="text-danger-600">{nec.problem}</span>}
       </div>
-      {d.lines.length > 0 && (
+      {incomplete && <p className="text-danger-600" data-testid="panel-view-incomplete">Incomplete loads. Check circuits and feeders before sizing or assessing spare capacity.</p>}
+      {d.areaBasis && <p data-testid="panel-view-demand-area">{d.areaBasis.review}</p>}
+      {showDemand && d.lines.length > 0 && (
         <p className="text-muted-foreground" data-testid="panel-view-demand-lines">
           {d.lines.map((l) => `${l.label}: ${kva(l.connectedVa)} → ${kva(l.demandVa)} kVA (${l.basis})`).join(' · ')}
         </p>
       )}
-      <p data-testid="panel-view-capacity">{report.capacity.reason}</p>
-      <CapacityTargetLine reading={spareCapacityReading(report.capacity, targets?.sources)} targets={targets} canEdit={canEdit} testId="spare-capacity" />
+      {showDemand && (
+        <>
+          <p data-testid="panel-view-capacity">{report.capacity.reason}</p>
+          <CapacityTargetLine reading={spareCapacityReading(report.capacity, targets?.sources)} targets={targets} canEdit={canEdit} testId="spare-capacity" />
+        </>
+      )}
       {report.findings.length > 0 && (
         <div className="flex flex-col gap-1" data-testid="panel-view-findings">
           {report.findings.map((f, i) => {

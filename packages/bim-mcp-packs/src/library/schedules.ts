@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { NEC_EDITIONS, resolveNecEdition } from "@permitzip/bim-calc";
-import { necElectricalRules, distributionEquipment, electricalRulesById } from "@permitzip/bim-pack-electrical";
+import { necElectricalRules, distributionEquipment, electricalNodeDisplayReport, electricalRulesById } from "@permitzip/bim-pack-electrical";
 import { fieldPaths, formScheduleKindLabel, formScheduleKinds, formScheduleRow, isBoundFormKind, builtinFormTemplate, canonicalJson, commandIssueMessage, commandSchema, documentIndex, elementsOfKind, evaluateFormSchedule, executeCommand, fieldProviderRegistry, formScheduleSchema, scheduleEditStepSchema, scheduleV2Form, sheetDrawingArea, viewportFrameSize, withBaseFields, withPackParameters, type Command, type FormScheduleDefinition, type ModelState, type Registry, type ScheduleColumnDef, type ScheduleDefinitionV2, type SchedulePin, type UnitSystem, type Vec2, type ViewCommand, unitSystemOf } from "@permitzip/bim-kernel";
 import { ScheduleDefinitionError, applyScheduleSteps, openSchedule, scheduleProfile, scheduleV1ToV2, type CellValue, type ColumnValues, type RowSet, type RowSetColumn, type ScheduleSession } from "@permitzip/bim-kernel/schedules";
 import {
@@ -88,7 +88,8 @@ export function formScheduleReport(model: ModelState, def: FormScheduleDefinitio
   return {
     kind: def.kind,
     template: def.template.name,
-    rules: electricalRulesById(def.rules).label,
+    // The label the schedule printed under: a panel's own profile, or a refusal, when it has one.
+    rules: (def.elementId ? electricalNodeDisplayReport(model, def.elementId, def.rules).report?.rules.label : undefined) ?? electricalRulesById(def.rules, model).label,
     title: form.title,
     header: form.header,
     headings: form.grid.headings,

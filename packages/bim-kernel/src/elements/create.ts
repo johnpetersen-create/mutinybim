@@ -96,6 +96,8 @@ const drawPlacementSchema = z.discriminatedUnion("kind", [
       outline: z.array(vec2Schema).min(3).max(2000),
       holes: z.array(z.array(vec2Schema).min(3).max(2000)).max(200).optional(),
       spanDirectionDeg: z.number().finite().min(-360).max(360).optional(),
+      /** A sloped floor (a parking ramp): it rises `rise` per unit run toward `directionDeg` (counter-clockwise from east) from its low edge, where `baseOffsetMm` is measured. Floors only. */
+      slope: z.object({ directionDeg: z.number().finite().min(-360).max(360), rise: z.number().finite().min(-10).max(10) }).strict().optional(),
     })
     .strict(),
 ]);
@@ -121,8 +123,10 @@ const common = {
   topSurface: surfaceBindingSchema.optional(),
   /** Line-drawn kinds with a height: the base stands on the floor under the line (or one element's face). */
   baseSurface: surfaceBindingSchema.optional(),
-  /** Elevation offset above the element's level, mm (never beside baseSurface, which carries its own offset). */
+  /** Elevation offset above the element's level, mm (never beside baseSurface, which carries its own offset). A sloped beam: its start's. */
   baseOffsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
+  /** A sloped beam: its end's offset above the level, mm, when it differs from the start's (`baseOffsetMm`). Beams drawn one at a time only. */
+  endOffsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
 };
 
 export const createCommandSchemas = [
@@ -171,7 +175,7 @@ export type CreateCommand = CreateElement | CreateElements | CreateHosted;
 export const CREATE_COMMAND_TYPES: readonly string[] = ["create_element", "create_elements", "create_hosted"];
 
 type DrawPlacement = CreateElement["placement"];
-type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm">;
+type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm" | "endOffsetMm">;
 
 /** How each kernel kind is drawn: on a line, an area or a point. Kinds missing here are made by their own commands. */
 const DRAWN: Readonly<Record<string, "line" | "area" | "point">> = {
@@ -315,7 +319,7 @@ function linePlacement(level: Level, start: Vec2, end: Vec2, top: TopLevel | nul
     start,
     end,
     startOffsetMm: input.baseOffsetMm ?? 0,
-    endOffsetMm: input.baseOffsetMm ?? 0,
+    endOffsetMm: input.endOffsetMm ?? input.baseOffsetMm ?? 0,
     lateral: "center",
     vertical: input.kind === "beam" ? "top" : "bottom",
     ...(top?.stored ? { topLevelId: top.level.id, ...(top.offsetMm ? { topOffsetMm: top.offsetMm } : {}) } : {}),
@@ -372,6 +376,26 @@ function gridLabelFor(d: Draft, given: string | undefined, start: Vec2, end: Vec
 
 const sameVec = (a: Vec2, b: Vec2): boolean => a.x === b.x && a.y === b.y;
 
+/** Steepest slope a drawn beam or floor takes: 45°. A beam's depth and a floor's thickness are plumb, which stops describing the member past that. */
+const MAX_DRAWN_PITCH = 1;
+
+/** Refuses, in words, a beam steeper than 45°: its ends are plumb and its depth vertical, so a steeper member is a brace or a column. */
+function checkBeamSlope(d: Draft, start: Vec2, end: Vec2, startOffsetMm: number, endOffsetMm: number): void {
+  const run = Math.hypot(end.x - start.x, end.y - start.y);
+  const rise = Math.abs(endOffsetMm - startOffsetMm);
+  if (rise <= MAX_DRAWN_PITCH * run) return;
+  const units = unitSystemOf(d.reader.model);
+  refuse("invalid_value", `The beam rises ${lengthText(rise, units)} over ${lengthText(run, units)}, steeper than 45°; a beam is drawn with plumb ends and a vertical depth, so draw a member that steep as a brace or a column`);
+}
+
+/** A floor's slope as stored, or a refusal in words: a floor steeper than 45° (1 in 1) is a wall. */
+function checkedFloorSlope(slope: { readonly directionDeg: number; readonly rise: number }): { readonly directionDeg: number; readonly rise: number } {
+  if (Math.abs(slope.rise) > MAX_DRAWN_PITCH) refuse("invalid_value", `A floor rising ${Math.round(Math.abs(slope.rise) * 1000) / 10}% is steeper than 45° (100%); its thickness is plumb, so draw something that steep as a wall or a roof`);
+  // Stored uphill: a negative rise is the same plane rising the other way.
+  const directionDeg = slope.rise < 0 ? slope.directionDeg + 180 : slope.directionDeg;
+  return { directionDeg: ((directionDeg % 360) + 360) % 360, rise: Math.abs(slope.rise) };
+}
+
 /** One drawn record, built and written. `start`/`end` for line kinds, the placement otherwise. */
 function draw(d: Draft, id: string, level: Level, input: Common, placement: DrawPlacement): BimElement {
   const eid = fresh(d, id);
@@ -389,6 +413,8 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
   const face = DRAWN[input.kind] === undefined ? kindRowOf(input.kind)?.create : undefined;
   if ((input.topSurface || input.baseSurface) && (face || placement.kind !== "line")) refuse("invalid_value", `${article(words(input.kind))} keeps no height of its own here, so its top and base can't follow a surface; leave them out`);
   if (input.baseOffsetMm !== undefined && (face || !OFFSET_KINDS.has(input.kind))) refuse("invalid_value", `${article(words(input.kind))} keeps no height, so its base can't be raised off its level; leave the base offset out`);
+  if (input.endOffsetMm !== undefined && (face || input.kind !== "beam")) refuse("invalid_value", `Only a beam slopes from one end to the other; ${article(words(input.kind)).toLowerCase()} takes no end offset, so leave it out`);
+  if (placement.kind === "area" && placement.slope && (face || input.kind !== "slab")) refuse("invalid_value", `Only a floor takes a slope here; ${article(words(input.kind)).toLowerCase()} is drawn level, so leave the slope out`);
   if (face) {
     if (input.topLevelId !== undefined) refuse("invalid_value", `${article(words(input.kind))}'s top is set by the add-on that defines it, not a top level here; leave the top level out`);
     const made = face.make(
@@ -417,6 +443,8 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
     });
     if (input.topSurface && input.size?.heightMm !== undefined) refuse("invalid_value", "Give either a height or the surface the top runs to, not both");
     if (input.baseOffsetMm !== undefined && input.baseSurface) refuse("invalid_value", "A base on the floor under it carries its own offset; give the offset there, not as a base offset");
+    if (input.endOffsetMm !== undefined && input.baseSurface) refuse("invalid_value", "A base on the floor under it takes its heights from that floor; leave the end offset out");
+    if (input.kind === "beam") checkBeamSlope(d, start, end, input.baseOffsetMm ?? 0, input.endOffsetMm ?? input.baseOffsetMm ?? 0);
     const top = topLevelFor(d, level, input);
     const p = linePlacement(level, start, end, top, input);
     const tiedHeight = top ? tiedHeightMm({ ...p, topLevelId: top.level.id, ...(top.offsetMm ? { topOffsetMm: top.offsetMm } : {}) }, (lid) => (lid === level.id ? level.elevationMm : lid === top.level.id ? top.level.elevationMm : null)) : null;
@@ -464,6 +492,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
       offsetMm: input.baseOffsetMm ?? 0,
       vertical: "top",
       ...(placement.spanDirectionDeg !== undefined ? { spanDirectionDeg: placement.spanDirectionDeg } : {}),
+      ...(placement.slope && placement.slope.rise !== 0 ? { slope: checkedFloorSlope(placement.slope) } : {}),
     };
     if (areaOf(p).planAreaMm2 <= 0) refuse("invalid_value", `${article(words(input.kind))}'s outline, less its holes, has no area; click at least three corners that enclose something`);
     const holeProblem = areaHolesProblem(outline, holes);
@@ -533,6 +562,7 @@ function createChain(d: Draft, c: CreateElements): string {
   const n = c.closed ? corners.length : corners.length - 1;
   if (c.closed && corners.length < 3) refuse("invalid_value", "A closed chain needs at least three corners");
   if (c.closed && corners.length > 0 && sameVec(corners[0] as Vec2, corners[corners.length - 1] as Vec2)) refuse("invalid_value", "The last corner is the first one again; leave it out and close the chain instead");
+  if (c.endOffsetMm !== undefined) refuse("invalid_value", "Beams in a chain share their ends, so one end offset can't slope them all; draw each sloped beam on its own");
   if (c.kind === "grid" && c.label !== undefined) refuse("invalid_value", "Grid lines in a chain take the next labels by themselves; leave the label out, or draw the grid line on its own");
   for (let i = 0; i < n; i++) {
     const start = corners[i] as Vec2;

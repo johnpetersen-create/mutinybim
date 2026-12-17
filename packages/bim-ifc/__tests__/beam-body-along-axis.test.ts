@@ -87,7 +87,9 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
 
   it("lands every showcase beam on import (all 72 campus beams convert cleanly)", () => {
     const model = createShowcaseDemoModel("beam-body-showcase");
-    const level = beams(model);
+    // The campus's steel framing; the sloped precast ramp on S-202 (#1208) is not steel.
+    const steel = (list: readonly Extract<BimElement, { kind: "beam" }>[]) => list.filter((b) => b.classId === "struct.beam_steel");
+    const level = steel(beams(model));
     expect(level).toHaveLength(72);
     const { back, of } = roundTrip(model);
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 72, linked: [] });
@@ -97,6 +99,6 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
       expect(Math.hypot(got.start.x - el.start.x, got.start.y - el.start.y)).toBeLessThan(1);
       expect(Math.hypot(got.end.x - el.end.x, got.end.y - el.end.y)).toBeLessThan(1);
     }
-    expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(72);
+    expect(steel(beams(landImport(emptyModel(), back.records).model))).toHaveLength(72);
   }, 120_000);
 });

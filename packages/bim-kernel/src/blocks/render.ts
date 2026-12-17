@@ -200,7 +200,7 @@ export function renderFieldBlock(model: Pick<ModelState, "elements">, spec: Fiel
   const dependencyRows = activePackSet().items(BLOCK_DEPENDENCY_POINT);
   for (const id of readFrom) {
     deps.add(id);
-    if (!dependencyRows.some((d) => d.collect(elements, id, deps))) {
+    if (!dependencyRows.some((d) => d.collect(elements, id, deps, fieldOpts))) {
       const part = partOf(elements, id);
       if (part) deps.add(part.typeId);
     }
