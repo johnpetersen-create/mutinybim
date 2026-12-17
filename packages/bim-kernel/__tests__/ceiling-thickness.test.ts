@@ -142,8 +142,9 @@ describe("a ceiling's own thickness", () => {
       // Its 20 mm board's top would be 10 mm into Level 2, as it always was: no new warning.
       expect(warnings({ heightMm: 3990 })).toEqual([]);
       expect(warnings({ heightMm: 4020 })).toEqual([]);
+      expect(warnings({ heightMm: 4026 })).toHaveLength(1);
       expect(warnings({ heightMm: 4050 })).toEqual([
-        "Ceiling c reaches 13'-3 7/16\" above its floor, 1 15/16\" higher than the floor of Level 2 at 13'-1 1/2\". Lower the ceiling, or check that level or slab",
+        "Ceiling c reaches 13'-3 7/16\" above its floor, 0'-1 15/16\" higher than the floor of Level 2 at 13'-1 1/2\". Lower the ceiling, or check that level or slab",
       ]);
     });
   });
