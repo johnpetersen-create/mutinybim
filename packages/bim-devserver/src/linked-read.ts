@@ -49,7 +49,7 @@ async function read(request: ReadRequest): Promise<void> {
     return answer({ ok: false, message: MISSING });
   }
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-  if (!/^\s*ISO-10303-21;/.test(text.replace(/^﻿/, ""))) return answer({ ok: false, message: UNREADABLE });
+  if (!/^\s*ISO-10303-21;/.test(text.replace(/^\uFEFF/, ""))) return answer({ ok: false, message: UNREADABLE });
   const source = readIfcSource(text, request.read);
   if (parentGone()) throw new ParentGone();
   await answer({ ok: true, source });
