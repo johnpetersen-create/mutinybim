@@ -236,8 +236,8 @@ describe("placement (bug log #27)", () => {
     m.put(room("r-1", "1", "Office", 0, 0, 20, 40));
     m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT }, 0, "lvl-1");
     const e = engineFor(m.head, [linkedBuilding()]);
-    const use = (include_linked: boolean) => config({ ruleset: "issue", include_linked });
-    const gaps = (include: boolean) => e.check({ config: use(include), onlyRules: ["outside-building"] });
+    const makeConfig = (include_linked: boolean) => config({ ruleset: "issue", include_linked });
+    const gaps = (include: boolean) => e.check({ config: makeConfig(include), onlyRules: ["outside-building"] });
     expect(gaps(true)).toEqual([]);
     const native = gaps(false);
     expect(native).toHaveLength(1);
@@ -247,7 +247,7 @@ describe("placement (bug log #27)", () => {
     });
     expect(native[0]?.linked).toBeUndefined();
     expect(gaps(true)).toEqual([]);
-    expect(e.availability(use(false))).toEqual(engineFor(m.head, []).availability(use(false)));
+    expect(e.availability(makeConfig(false))).toEqual(engineFor(m.head, []).availability(makeConfig(false)));
   });
 
   it("measures a linked corner from the equipment center in model units and respects link exclusion", () => {

@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom'
+import { pickOption } from '../../../__tests__/fixtures/pick-option'
 import { useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { connectorSchema, type PartConnector } from '@permitzip/bim-kernel'
@@ -58,7 +59,7 @@ test('explicit vector entry normalizes input and rejects zero normals and parall
   expect(save).not.toHaveBeenCalled()
   type('Direction Forward','3')
   type('Direction Left','4')
-  fireEvent.click(screen.getByLabelText('Specify width axis'))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Specify width axis' }))
   apply()
   expect(screen.getByRole('alert')).toHaveTextContent('perpendicular')
   expect(save).not.toHaveBeenCalled()
@@ -73,11 +74,11 @@ test('flow is raw CFM or linked to a number parameter, with intake and role inde
   type('Connector label','Fresh air')
   type('Design flow (CFM)','1200')
   expect(current().flow).toBe(1200)
-  type('Link flow','design')
-  type('Network role','load')
-  type('Flow direction','in')
-  type('Weather protection','screen')
-  fireEvent.click(screen.getByLabelText('Leave open by design'))
+  pickOption('Link flow', 'Air volume')
+  pickOption('Network role', 'Load')
+  pickOption('Flow direction', 'Into part')
+  pickOption('Weather protection', 'Screen')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Leave open by design' }))
   expect(current()).toMatchObject({label:'Fresh air',flow:{param:'design'},flowDirection:'in',role:'load',
     intake:'screen',openAsDesigned:true,direction:inlet.direction})
 })
@@ -97,6 +98,8 @@ test('view-only fields cannot edit a connector', () => {
   const {save} = setup(inlet,true)
   expect(screen.getByText('Top')).toBeDisabled()
   expect(screen.getByLabelText('Connector label')).toBeDisabled()
+  expect(screen.getByRole('combobox', { name: 'Link flow' })).toBeDisabled()
+  expect(screen.getByRole('checkbox', { name: 'Leave open by design' })).toBeDisabled()
   fireEvent.click(screen.getByText('Top'))
   expect(save).not.toHaveBeenCalled()
 })

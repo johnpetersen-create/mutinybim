@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom'
+import { pickOption } from '../../../__tests__/fixtures/pick-option'
 import { useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import {
@@ -50,7 +51,7 @@ test('closed-loop controls preserve solved joints and report travel through the 
   const preview = jest.fn()
   const change = jest.fn()
   render(<MotionTools def={def} change={change} preview={preview} />)
-  fireEvent.change(screen.getByLabelText('Moving group'),{target:{value:'second'}})
+  pickOption('Moving group', 'Second leaf')
   expect(screen.getByText(/controls this joint/)).toBeInTheDocument()
   expect(screen.getByRole('button',{name:'Slide'})).toBeDisabled()
   fireEvent.click(screen.getByRole('button',{name:/^Folded at the pivot/}))

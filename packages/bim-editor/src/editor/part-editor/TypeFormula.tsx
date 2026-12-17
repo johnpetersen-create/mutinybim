@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { paramValue, partTypeIssues, type ParamValue, type PartTypeDefinition as Definition } from '@permitzip/bim-kernel'
 import { Input } from '../../ui/input'
 import { Button } from '../../ui/button'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 
 /** A computed value replaces every size override. Unlinking first takes a
  * snapshot of each row so the displayed geometry stays the same. */
@@ -44,23 +45,31 @@ export function TypeFormula({def,change}:{def:Definition; change:(next:Definitio
       warn('')
     } catch (e) { warn(e instanceof Error ? e.message : 'Check your formula.') }
   }
-  return <details className="space-y-2 rounded-md border p-2 text-xs">
+  return <details className="rounded-md border p-2 text-xs">
     <summary className="cursor-pointer font-medium">Calculate a value for every size</summary>
-    <select aria-label="Calculate field" className="h-8 w-full rounded-md border bg-background" value={target.name}
-      onChange={e => { setKey(e.target.value); setText(undefined); warn('') }}>
-      {params.map(p => <option key={p.name} value={p.name}>{p.label}{p.formula ? ' (calculated)' : ''}</option>)}
-    </select>
-    <Input aria-label="Size formula" value={formula} maxLength={400} placeholder="e.g. width / 2"
-      onChange={e => {setText(e.target.value); warn('')}} />
-    <div className="flex flex-wrap gap-1">
-      {params.filter(p => p !== target).map(p =>
-        <Button key={p.name} size="xs" variant="outline" title={p.name} onClick={() => setText(formula+p.name)}>{p.label}</Button>)}
-    </div>
-    <p className="text-muted-foreground">Replaces {target.label} in every size. Use millimetres for lengths and degrees for angles.</p>
-    {error && <p role="alert" className="text-destructive">{error}</p>}
-    <div className="flex flex-wrap gap-1">
-      <Button size="sm" disabled={!formula.trim() || formula === target.formula} onClick={() => apply(formula)}>Apply formula</Button>
-      {target.formula && <Button variant="outline" size="sm" onClick={() => apply('')}>Keep values only</Button>}
+    <div className="mt-2 flex flex-col gap-2">
+      <Select value={target.name} onValueChange={v => { setKey(v); setText(undefined); warn('') }}>
+        <SelectTrigger size="sm" aria-label="Calculate field" className="h-8 w-full bg-background">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {params.map(p => <SelectItem key={p.name} value={p.name}>{p.label}{p.formula ? ' (calculated)' : ''}</SelectItem>)}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Input aria-label="Size formula" value={formula} maxLength={400} placeholder="e.g. width / 2"
+        onChange={e => {setText(e.target.value); warn('')}} />
+      <div className="flex flex-wrap gap-1">
+        {params.filter(p => p !== target).map(p =>
+          <Button key={p.name} type="button" size="xs" variant="outline" title={p.name} onClick={() => setText(formula+p.name)}>{p.label}</Button>)}
+      </div>
+      <p className="text-muted-foreground">Replaces {target.label} in every size. Use millimetres for lengths and degrees for angles.</p>
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      <div className="flex flex-wrap gap-1">
+        <Button type="button" size="sm" disabled={!formula.trim() || formula === target.formula} onClick={() => apply(formula)}>Apply formula</Button>
+        {target.formula && <Button type="button" variant="outline" size="sm" onClick={() => apply('')}>Keep values only</Button>}
+      </div>
     </div>
   </details>
 }

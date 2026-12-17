@@ -4,6 +4,7 @@ import {
   displayResolver,
   elementsOfKind,
   organizationOf,
+  unitSystemOf,
   viewPhaseId,
   type Primitive,
   type Slab,
@@ -19,6 +20,7 @@ import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, standardPlantCategory } from "./s
 import { evaluateSiteStatistics, isZoneOfCivilClass } from "./site-zoning";
 import { evaluateSweptPath } from "./swept-path";
 import { evaluateEscPlan } from "./esc";
+import { siteAreaText, siteDistanceText, siteElevationText } from "./units-text";
 
 /**
  * 2D Civil Site Plan, E&SC, and Landscape Plan Graphics Overlay (`VIEW_GRAPHICS_POINT`).
@@ -616,7 +618,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
             prims.push({
               kind: "text",
               at: labelPos,
-              text: `${leg.course}: ${leg.bearing}  ${leg.distanceFt.toFixed(1)}'`,
+              text: `${leg.course}: ${leg.bearing}  ${siteDistanceText(leg.distanceFt, unitSystemOf(ctx.model))}`,
               size: 1.55,
               anchor: isVertical ? (ox >= 0 ? "start" : "end") : "middle",
               bold: true,
@@ -678,8 +680,9 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
     // 7. Clean building footprint mask hiding interior walls/rooms/MEP
     if (maskBuilding) {
-      const gfa = stats ? `${Math.round(stats.totalGfaSqFt).toLocaleString()} SF GFA` : "COMMERCIAL BUILDING";
-      drawBuildingFootprintMask(prims, ctx, `${gfa}  |  FFE 102.00'`);
+      const units = unitSystemOf(ctx.model);
+      const gfa = stats ? `${siteAreaText(stats.totalGfaSqFt, units)} GFA` : "COMMERCIAL BUILDING";
+      drawBuildingFootprintMask(prims, ctx, `${gfa}  |  FFE ${siteElevationText(102, units)}`);
     }
 
     // 8. Compact Site Plan Legend

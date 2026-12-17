@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command, ModelState } from "@permitzip/bim-kernel";
 import { to } from "@permitzip/bim-units";
-import { PRECAST_SCHEDULE, precastSectionById } from "@permitzip/bim-pack-structural";
+import { doubleTeeOfWidth, PRECAST_SCHEDULE, precastSectionById } from "@permitzip/bim-pack-structural";
 
 /**
  * S-501: one bay of a precast parking structure drawn from the Structural
@@ -40,13 +40,16 @@ export const PRECAST_ELEMENT_IDS: readonly string[] = [
   "s501-lb1", "s501-it1", "s501-dt1", "s501-dt2", "s501-dt3", "s501-sp1", "s501-sp2",
 ];
 
-function precastSize(section: string) {
-  const row = precastSectionById(section);
-  if (!row) throw new Error(`Missing precast catalogue section ${section}`);
+function precastSize(section: string, flangeWidthMm?: number) {
+  const base = precastSectionById(section);
+  if (!base) throw new Error(`Missing precast catalogue section ${section}`);
+  const row = flangeWidthMm === undefined ? base : doubleTeeOfWidth(base, flangeWidthMm);
+  if (typeof row === "string") throw new Error(row);
   return { widthMm: to(row.width, "mm"), depthMm: to(row.depth, "mm") };
 }
 
-export function showcasePrecastBeam(id: string, section: string, mark: string, from: { x: number; y: number }, to: { x: number; y: number }, baseOffsetMm?: number, levelId = "L2", endOffsetMm?: number): Command {
+/** A precast beam as `building.beam` draws it; `flangeWidthMm` sizes a double tee's flange as `width` does there. */
+export function showcasePrecastBeam(id: string, section: string, mark: string, from: { x: number; y: number }, to: { x: number; y: number }, baseOffsetMm?: number, levelId = "L2", endOffsetMm?: number, flangeWidthMm?: number): Command {
   return {
     type: "create_element",
     elementId: id,
@@ -57,8 +60,8 @@ export function showcasePrecastBeam(id: string, section: string, mark: string, f
     placement: { kind: "line", start: from, end: to },
     ...(baseOffsetMm !== undefined ? { baseOffsetMm } : {}),
     ...(endOffsetMm !== undefined ? { endOffsetMm } : {}),
-    size: precastSize(section),
-    values: { "struct.section": section, "material.id": PRECAST, mark },
+    size: precastSize(section, flangeWidthMm),
+    values: { "struct.section": section, ...(flangeWidthMm !== undefined ? { "struct.flange_width": flangeWidthMm } : {}), "material.id": PRECAST, mark },
   };
 }
 

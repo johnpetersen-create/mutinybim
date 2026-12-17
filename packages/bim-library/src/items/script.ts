@@ -196,14 +196,49 @@ export function scriptSourceFindings(source: string): ScriptSourceFinding[] {
   return out.sort((a, b) => a.line - b.line);
 }
 
+/** Locate both keywords without confusing a label or a comment with code.
+ * The checker and runner use these same offsets so a comment or line break
+ * between the tokens neither breaks binding nor moves later diagnostics. */
+export function scriptDefaultExport(source: string): { readonly exportAt: number; readonly defaultAt: number; readonly definesScript: boolean } | null {
+  const code = stripCommentsAndStrings(source, true);
+  const match = /(?:^|;)[ \t]*export\s+default\b/m.exec(code);
+  if (!match) return null;
+  const end = match.index + match[0].length;
+  return {
+    exportAt: match.index + match[0].indexOf("export"),
+    defaultAt: end - "default".length,
+    definesScript: /^\s*defineScript\s*\(/.test(code.slice(end)),
+  };
+}
+
+/** In the export scan, skip a regexp literal where an expression can start.
+ * A slash after an ordinary operand is division. Never scan past the line. */
+function patternEnd(source: string, slash: number, previous: number): number {
+  if (previous >= 0 && !"=([{,:;!?&|~^%*<>".includes(source.charAt(previous))
+    && !/\breturn$/.test(source.slice(Math.max(0, previous - 6), previous + 1))) return slash;
+  let inClass = false;
+  for (let i = slash + 1; i < source.length; i++) {
+    const c = source[i];
+    if (c === "\n" || c === "\r") return i;
+    if (c === "\\" && source[i + 1] !== "\n" && source[i + 1] !== "\r") i++;
+    else if (c === "[") inClass = true;
+    else if (c === "]") inClass = false;
+    else if (c === "/" && !inClass) return i + 1;
+  }
+  // Leave malformed literals to syntax checking without rescanning their contents.
+  return source.length;
+}
+
 /** Source with comments and string bodies blanked, so a word inside a label never trips a rule (an import's module name is read from the raw text). Newlines stay, so lines keep their numbers. */
-function stripCommentsAndStrings(source: string): string {
+function stripCommentsAndStrings(source: string, keepOffsets = false): string {
   let out = "";
   let i = 0;
+  let previous = -1;
   const skip = (to: number) => {
-    for (; i < to && i < source.length; i++) if (source[i] === "\n") out += "\n";
+    for (; i < to && i < source.length; i++) if (!keepOffsets && source[i] === "\n") out += "\n";
   };
   while (i < source.length) {
+    const start = i;
     const c = source[i];
     const next = source[i + 1];
     if (c === "/" && next === "/") {
@@ -213,16 +248,29 @@ function stripCommentsAndStrings(source: string): string {
       skip(end < 0 ? source.length : end + 2);
     } else if (c === '"' || c === "'" || c === "`") {
       const quote = c;
-      out += " ";
+      if (!keepOffsets) out += " ";
       i++;
       while (i < source.length && source[i] !== quote) {
-        if (source[i] === "\n") out += "\n";
+        if (!keepOffsets && source[i] === "\n") out += "\n";
         i += source[i] === "\\" ? 2 : 1;
       }
       i++;
+      previous = i - 1;
     } else {
-      out += c;
-      i++;
+      if (keepOffsets && c === "/") i = patternEnd(source, i, previous);
+      if (i === start) {
+        if (keepOffsets && !/\s/.test(c ?? "")) previous = i;
+        out += c;
+        i++;
+        continue;
+      }
+      previous = i - 1;
+    }
+    if (keepOffsets) {
+      // Comments count as whitespace. A literal is still a value: default "x"
+      // followed by a separate defineScript call must fail the shape check.
+      const blank = source.slice(start, i).replace(/[^\n]/g, " ");
+      out += c === "/" && (next === "/" || next === "*") ? blank : c + blank.slice(1);
     }
   }
   return out;

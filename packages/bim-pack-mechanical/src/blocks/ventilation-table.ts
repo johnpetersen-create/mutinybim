@@ -1,4 +1,4 @@
-import { convert, to, type Quantity } from "@permitzip/bim-units";
+import { convert, to, type Quantity, type UnitCode, type UnitFor } from "@permitzip/bim-units";
 import {
   elementsOfKind,
   registeredVentilationReader,
@@ -10,7 +10,8 @@ import {
   type BimElement,
   type ElementId,
   type GoverningStandard,
-  type ModelState,
+  tableUnits,
+  type BlockTableModel,
   type RenderedBlock,
   type Space,
   type SpaceVentilation,
@@ -131,42 +132,72 @@ export const VENTILATION_TABLE_TITLE = "VENTILATION: OUTDOOR AIR AND EXHAUST";
 export const VENTILATION_TABLE_MAX_ROWS = 60;
 
 const n = (v: number | null, digits = 0): string => (v === null ? "—" : v.toLocaleString("en-US", { maximumFractionDigits: digits }));
-const cfm = (v: Quantity<"flow_air"> | null | undefined): string => (v === null || v === undefined ? "—" : n(to(v, "cfm")));
-const SHORT: Readonly<Record<VentilationStandardId, string>> = { imc: "IMC", ashrae_62_1: "62.1" };
 
-/** One printed line per space: "101 Dining | Restaurant dining rooms | 1,000 ft² | 70 | Rp 7.5 | Ra 0.18 | Vbz 705 | Ez 1 | Voz 705 | Exh — | IMC 705 / 62.1 705". */
-export function ventilationRowText(r: SpaceVentilation): string {
-  const g = r.standards[r.governing.standard];
-  const area = r.areaM2 === null ? null : convert(r.areaM2, "m2", "ft2");
-  const head = `${r.label} | ${r.useName ?? "no use"} | ${n(area)} ft² | ${n(r.occupants)}`;
-  if (g.status === "missing") return `${head} | can't calculate (${g.label}): ${g.reasons.join(" ")}`;
-  const rp = g.rp ? n(to(g.rp.value, "cfm/occ"), 2) : "—";
-  const ra = g.ra ? n(to(g.ra.value, "cfm/ft2"), 2) : "—";
-  const both = VENTILATION_STANDARD_IDS.map((id) => `${SHORT[id]} ${cfm(r.standards[id].voz)}`).join(" / ");
-  return `${head} | Rp ${rp} | Ra ${ra} | Vbz ${cfm(g.vbz)} | Ez ${n(to(g.ez.value, "1"), 2)} | Voz ${cfm(g.voz)} | Exh ${cfm(g.exhaust)} | ${both}`;
-}
-
-export function ventilationZoneText(z: ZoneVentilation): string {
-  const g = z.standards[z.governing.standard];
-  const both = VENTILATION_STANDARD_IDS.map((id) => `${SHORT[id]} ${cfm(z.standards[id].voz)}`).join(" / ");
-  const unit = z.servedBy ? `; ${z.servedBy.mark} outdoor air ${cfm(z.servedBy.outdoorAir)} cfm${z.servedBy.comparison === "meets" ? ", enough" : z.servedBy.comparison === "short" ? ", SHORT" : ""}` : "; no serving unit";
-  const missing = g.missing.length > 0 ? ` (${g.missing.length} space${g.missing.length === 1 ? "" : "s"} can't be calculated)` : "";
-  return `${z.name}: Σ Voz ${cfm(g.voz)} cfm${missing} (${both})${unit}. ${z.systemNote}`;
+/**
+ * The units a ventilation table prints in: cfm, ft², cfm/person and cfm/ft²,
+ * read through the shared pairing rule, so a metric model prints L/s, m²,
+ * L/s/person and L/s·m². `word` is the airflow unit in running text
+ * (`cfm` / `L/s`).
+ */
+export interface VentilationUnits {
+  readonly flow: UnitFor<"flow_air">;
+  readonly area: UnitCode;
+  readonly perPerson: UnitFor<"airflow_per_person">;
+  readonly perArea: UnitFor<"airflow_per_area">;
+  readonly word: string;
+  readonly areaSymbol: string;
+  readonly header: string;
 }
 
 const HEADER = "Space | Use | Area | People | Rp cfm/person | Ra cfm/ft² | Vbz cfm | Ez | Voz cfm | Exhaust cfm | Voz by standard";
 
-/** The table as printed lines (deterministic for the same elements). */
-export function ventilationTableLines(table: VentilationTable): string[] {
+/** The ventilation units for `model`; with none, the US units the table always printed. */
+export function ventilationUnits(model?: BlockTableModel): VentilationUnits {
+  const unitOf = tableUnits(model ?? { elements: {} });
+  const flow = unitOf("cfm", "flow_air", 0);
+  if (flow.same) return { flow: "cfm", area: "ft2", perPerson: "cfm/occ", perArea: "cfm/ft2", word: "cfm", areaSymbol: "ft²", header: HEADER };
+  const area = unitOf("ft2", "area", 0);
+  const perPerson = unitOf("cfm/occ", "airflow_per_person", 2);
+  const perArea = unitOf("cfm/ft2", "airflow_per_area", 2);
+  const header = `Space | Use | Area | People | Rp ${perPerson.symbol} | Ra ${perArea.symbol} | Vbz ${flow.symbol} | Ez | Voz ${flow.symbol} | Exhaust ${flow.symbol} | Voz by standard`;
+  return { flow: flow.unit, area: area.unit, perPerson: perPerson.unit, perArea: perArea.unit, word: flow.symbol, areaSymbol: area.symbol, header };
+}
+
+const US = ventilationUnits();
+const air = (v: Quantity<"flow_air"> | null | undefined, u: VentilationUnits): string => (v === null || v === undefined ? "—" : n(to(v, u.flow)));
+const SHORT: Readonly<Record<VentilationStandardId, string>> = { imc: "IMC", ashrae_62_1: "62.1" };
+
+/** One printed line per space: "101 Dining | Restaurant dining rooms | 1,000 ft² | 70 | Rp 7.5 | Ra 0.18 | Vbz 705 | Ez 1 | Voz 705 | Exh — | IMC 705 / 62.1 705". */
+export function ventilationRowText(r: SpaceVentilation, u: VentilationUnits = US): string {
+  const g = r.standards[r.governing.standard];
+  const area = r.areaM2 === null ? null : convert(r.areaM2, "m2", u.area);
+  const head = `${r.label} | ${r.useName ?? "no use"} | ${n(area, u.area === "ft2" ? 0 : 1)} ${u.areaSymbol} | ${n(r.occupants)}`;
+  if (g.status === "missing") return `${head} | can't calculate (${g.label}): ${g.reasons.join(" ")}`;
+  const rp = g.rp ? n(to(g.rp.value, u.perPerson), 2) : "—";
+  const ra = g.ra ? n(to(g.ra.value, u.perArea), 2) : "—";
+  const both = VENTILATION_STANDARD_IDS.map((id) => `${SHORT[id]} ${air(r.standards[id].voz, u)}`).join(" / ");
+  return `${head} | Rp ${rp} | Ra ${ra} | Vbz ${air(g.vbz, u)} | Ez ${n(to(g.ez.value, "1"), 2)} | Voz ${air(g.voz, u)} | Exh ${air(g.exhaust, u)} | ${both}`;
+}
+
+export function ventilationZoneText(z: ZoneVentilation, u: VentilationUnits = US): string {
+  const g = z.standards[z.governing.standard];
+  const both = VENTILATION_STANDARD_IDS.map((id) => `${SHORT[id]} ${air(z.standards[id].voz, u)}`).join(" / ");
+  const unit = z.servedBy ? `; ${z.servedBy.mark} outdoor air ${air(z.servedBy.outdoorAir, u)} ${u.word}${z.servedBy.comparison === "meets" ? ", enough" : z.servedBy.comparison === "short" ? ", SHORT" : ""}` : "; no serving unit";
+  const missing = g.missing.length > 0 ? ` (${g.missing.length} space${g.missing.length === 1 ? "" : "s"} can't be calculated)` : "";
+  return `${z.name}: Σ Voz ${air(g.voz, u)} ${u.word}${missing} (${both})${unit}. ${z.systemNote}`;
+}
+
+/** The table as printed lines (deterministic for the same elements), in `u` (US units by default). */
+export function ventilationTableLines(table: VentilationTable, u: VentilationUnits = US): string[] {
   if (table.empty) return [table.empty];
-  const lines = [table.governing?.text ?? "", HEADER];
+  const lines = [table.governing?.text ?? "", u.header];
   const shown = table.spaces.slice(0, VENTILATION_TABLE_MAX_ROWS);
-  for (const r of shown) lines.push(ventilationRowText(r));
+  for (const r of shown) lines.push(ventilationRowText(r, u));
   if (table.spaces.length > shown.length) lines.push(`… and ${table.spaces.length - shown.length} more spaces. Use a schedule of spaces for the whole list.`);
-  for (const z of table.zones) lines.push(ventilationZoneText(z));
+  for (const z of table.zones) lines.push(ventilationZoneText(z, u));
   const g = table.governing?.standard ?? "imc";
   const t = table.totals[g];
-  lines.push(t.voz === null ? `Total: ${t.missing} space${t.missing === 1 ? "" : "s"} can't be calculated yet, so there is no total.` : `Total outdoor air ${cfm(t.voz)} cfm; exhaust ${cfm(t.exhaust)} cfm (${table.spaces[0]?.standards[g].label ?? ""}).`);
+  lines.push(t.voz === null ? `Total: ${t.missing} space${t.missing === 1 ? "" : "s"} can't be calculated yet, so there is no total.` : `Total outdoor air ${air(t.voz, u)} ${u.word}; exhaust ${air(t.exhaust, u)} ${u.word} (${table.spaces[0]?.standards[g].label ?? ""}).`);
   lines.push("Rates: IMC 2021 Table 403.3.1.1 and ASHRAE 62.1-2019 Table 6-1 via the space-use library (not verified against a code library record).");
   return lines.filter((l) => l !== "");
 }
@@ -192,10 +223,10 @@ function dependencies(elements: Elements, table: VentilationTable, scope: Ventil
 }
 
 /** The table as a block value: text, what couldn't be calculated, and every element it read. */
-export function renderVentilationTable(model: Pick<ModelState, "elements">, spec: VentilationTableSpec, reader: VentilationReader | null = registeredVentilationReader()): RenderedBlock {
+export function renderVentilationTable(model: BlockTableModel, spec: VentilationTableSpec, reader: VentilationReader | null = registeredVentilationReader()): RenderedBlock {
   const table = ventilationTableOf(model.elements, spec.scope, reader);
   const unresolved = table.empty && !reader ? ["ventilation"] : table.spaces.filter((s) => s.standards[s.governing.standard].status === "missing").map((s) => s.label);
-  return { text: ventilationTableLines(table).join("\n"), unresolved, dependsOn: dependencies(model.elements, table, spec.scope) };
+  return { text: ventilationTableLines(table, ventilationUnits(model)).join("\n"), unresolved, dependsOn: dependencies(model.elements, table, spec.scope) };
 }
 
 /**

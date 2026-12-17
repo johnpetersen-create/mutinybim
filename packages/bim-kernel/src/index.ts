@@ -83,6 +83,7 @@ export * from "./routing/rules";
 export * from "./routing/geometry";
 export { BRANCH_PORT, OPPOSITE_BRANCH_PORT, DOUBLE_STATION_TOL_MM, doubleFamiliesOf, doubleFamilyFor, isDoubleBranch, singleFamilyOf } from "./routing/hosted-double";
 export * from "./routing/topology";
+export { collectHeightChange, type HeightChangeSet } from "./routing/height-change";
 export * from "./routing/commands";
 export { routeFittingSlots, routeFittingSlotsFor } from "./routing/route-fitting-slots";
 export * from "./routing/route-height";

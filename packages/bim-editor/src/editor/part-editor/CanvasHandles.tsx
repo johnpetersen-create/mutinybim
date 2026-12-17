@@ -65,11 +65,11 @@ export function DimensionButton({ handle, mm, unit, draft, edit }: Pick<Props, '
     setWarning('')
   }}>
     <PopoverTrigger asChild>
-      <button type="button" aria-label={'Edit ' + label + ' ' + measure(mm, unit)} data-testid={'pe-measure-' + handle.id}
-        className="pointer-events-auto flex h-7 items-center gap-1 rounded-md border border-blue-500 bg-background px-2 text-xs font-semibold whitespace-nowrap text-foreground shadow-sm tabular-nums hover:bg-muted">
-        {handle.param ? <Link2 size={13} className="text-blue-500" /> : <Pencil size={12} />}
+      <Button type="button" variant="outline" size="sm" aria-label={'Edit ' + label + ' ' + measure(mm, unit)} data-testid={'pe-measure-' + handle.id}
+        className="pointer-events-auto h-7 rounded-md border-info-500 bg-background px-2 text-xs font-semibold whitespace-nowrap text-foreground shadow-sm tabular-nums hover:bg-muted">
+        {handle.param ? <Link2 className="text-info-500" /> : <Pencil />}
         {label} {measure(mm, unit)}
-      </button>
+      </Button>
     </PopoverTrigger>
     <PopoverContent aria-label={'Edit ' + label} onOpenAutoFocus={e => {
       e.preventDefault()
@@ -81,7 +81,7 @@ export function DimensionButton({ handle, mm, unit, draft, edit }: Pick<Props, '
       <div className="flex items-center gap-2">
         <Input id={'pe-value-' + handle.id} value={text} className="h-8" onChange={e => { setText(e.target.value); setWarning('') }}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); apply() } }} />
-        <Button size="sm" onClick={apply}><Check size={15} />Apply</Button>
+        <Button type="button" size="sm" onClick={apply}><Check />Apply</Button>
       </div>
       {warning && <p className="text-xs text-destructive" role="alert">{warning}</p>}
       <DimensionLink draft={draft} handle={handle} unit={unit} edit={next => { edit(next); setOpen(false) }} />
@@ -125,10 +125,10 @@ export function CanvasHandles({ handles, draft, view, targets, center, scale, ed
   return <div className="pointer-events-none absolute inset-0 overflow-hidden select-none" data-testid="pe-stretch">
     <div className="absolute top-1/2 left-1/2">
       {drag?.aligned && (drag.key === 'u'
-        ? <div className="absolute h-[200vh] -translate-y-1/2 border-l-2 border-teal-500" style={{ left: edge('u', drag.side) }} />
-        : <div className="absolute w-[200vw] -translate-x-1/2 border-t-2 border-teal-500" style={{ top: edge('v', drag.side) }} />)}
+        ? <div className="absolute h-[200vh] -translate-y-1/2 border-l-2 border-success-500" style={{ left: edge('u', drag.side) }} />
+        : <div className="absolute w-[200vw] -translate-x-1/2 border-t-2 border-success-500" style={{ top: edge('v', drag.side) }} />)}
       <div style={{ left, top, width: right - left, height: bottom - top, borderRadius: circular ? '50%' : 0 }}
-        className={'absolute border border-blue-500 ' + (drag ? 'bg-blue-500/10' : 'border-dashed')} />
+        className={'absolute border border-info-500 ' + (drag ? 'bg-info-500/10' : 'border-dashed')} />
       {(['u', 'v'] as const).map(key => {
         const h = grips[key]
         if (!h) return null
@@ -137,10 +137,10 @@ export function CanvasHandles({ handles, draft, view, targets, center, scale, ed
           const horizontal = key === 'u'
           const active = drag && drag.side === side && drag.key === key
           const name = 'Stretch ' + h.label + ' ' + (horizontal ? side === 'max' ? 'right' : 'left' : side === 'max' ? 'up' : 'down')
-          return <button key={key + side} type="button" aria-label={name} title={name + ' · Drag or use the arrow keys'}
+          return <Button key={key + side} type="button" variant="ghost" size="icon-sm" aria-label={name} title={name + ' · Drag or use the arrow keys'}
             data-testid={'pe-grip-' + key + '-' + side}
             style={{ left: horizontal ? edge(key, side) : midX, top: horizontal ? midY : edge(key, side) }}
-            className={'pointer-events-auto absolute flex size-7 -translate-1/2 touch-none items-center justify-center rounded-full ' + (horizontal ? 'cursor-ew-resize' : 'cursor-ns-resize')}
+            className={'pointer-events-auto absolute flex size-7 -translate-1/2 touch-none items-center justify-center rounded-full p-0 hover:bg-transparent active:translate-y-0 ' + (horizontal ? 'cursor-ew-resize' : 'cursor-ns-resize')}
             onPointerDown={e => {
               if (e.button !== 0) return
               e.preventDefault()
@@ -166,8 +166,8 @@ export function CanvasHandles({ handles, draft, view, targets, center, scale, ed
               const mm = resizeValue(h, h.mm + direction * step, 0)
               if (mm !== h.mm) edit(h.resize(mm))
             }}>
-            <span className={'size-3.5 rounded-sm border-2 border-white bg-blue-600 shadow-sm ring-1 ring-blue-700 transition-transform hover:scale-125 ' + (active ? 'scale-125' : '')} />
-          </button>
+            <span className={'size-3.5 rounded-sm border-2 border-white bg-info-600 shadow-sm ring-1 ring-info-700 transition-transform hover:scale-125 ' + (active ? 'scale-125' : '')} />
+          </Button>
         })
       })}
     </div>

@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { Crosshair } from 'lucide-react'
 import { parseLengthText, type PartTypeDefinition as Definition } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Input } from '../../ui/input'
 import { connectorFace } from './catalog-surface'
 
 interface Props {
@@ -31,16 +32,16 @@ export function FaceOffsets({ def, index, update }: Props) {
     connectors[index] = next
     update({ connectors })
   }
-  return <section className="space-y-2 rounded-lg border p-3" aria-label="Position on face">
+  return <section className="flex flex-col gap-2 rounded-lg border p-3" aria-label="Position on face">
     <div className="flex items-center justify-between gap-1">
       <h3 className="font-medium">{face.name} · Shape {face.index + 1}</h3>
       <span className="text-muted-foreground">{fmt(face.size[0])} × {fmt(face.size[1])} mm</span>
     </div>
     <div className="grid grid-cols-2 gap-2">
-      {([0, 1] as const).map(i => <label key={i} className="min-w-0 space-y-1">
+      {([0, 1] as const).map(i => <label key={i} className="flex min-w-0 flex-col gap-1">
         <span className="block text-muted-foreground">{face.labels[i]} (mm)</span>
-        <input key={index + ':' + face.index + ':' + face.at[i]} type="text" inputMode="decimal"
-          className="h-8 w-full rounded-md border bg-background px-2 tabular-nums focus:ring-2 focus:ring-ring"
+        <Input key={index + ':' + face.index + ':' + face.at[i]} type="text" inputMode="decimal"
+          className="h-8 w-full rounded-md px-2 text-xs md:text-xs tabular-nums"
           defaultValue={fmt(face.at[i])} onKeyDown={e => {
             if (e.key === 'Escape') {
               e.stopPropagation()

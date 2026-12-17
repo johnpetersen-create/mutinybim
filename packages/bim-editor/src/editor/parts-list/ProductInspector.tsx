@@ -9,6 +9,8 @@ import {
 } from '@permitzip/bim-kernel'
 import { newId } from '../views-sheets/types'
 import { Button } from '../../ui/button'
+import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import type { CatalogEntry } from '../model-session'
 import { voltageText } from '../part-editor/VoltageField'
 import { PartPreview } from './PartPreview'
@@ -104,11 +106,11 @@ export function ProductInspector({ entry, usePlan, canEdit, onPlace, onClose, st
       </>, stage)}
       <div className="flex items-center justify-between gap-1 px-3 pt-2">
         <span className="min-w-0 flex-1 truncate font-semibold">{entry.categoryLabel}</span>
-        <Button variant="ghost" size="icon-sm" aria-label="Rotate left" onClick={() => setAngle(a => (a & 4) + ((a+3)%4))}><RotateCcw /></Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Rotate right" onClick={() => setAngle(a => (a & 4) + ((a+1)%4))}><RotateCw /></Button>
-        <Button variant="ghost" size="icon-sm" aria-label="View opposite side" aria-pressed={angle >= 4} onClick={() => setAngle(a => a ^ 4)}><FlipVertical2 /></Button>
-        <Button variant="ghost" size="icon-sm" className="hidden lg:inline-flex" aria-label={stage ? 'Show results grid' : 'Enlarge preview'} onClick={onExpand}>{stage ? <Minimize2 /> : <Maximize2 />}</Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Close product details" className="lg:hidden" onClick={onClose}><X /></Button>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Rotate left" onClick={() => setAngle(a => (a & 4) + ((a+3)%4))}><RotateCcw /></Button>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Rotate right" onClick={() => setAngle(a => (a & 4) + ((a+1)%4))}><RotateCw /></Button>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="View opposite side" aria-pressed={angle >= 4} onClick={() => setAngle(a => a ^ 4)}><FlipVertical2 /></Button>
+        <Button type="button" variant="ghost" size="icon-sm" className="hidden lg:inline-flex" aria-label={stage ? 'Show results grid' : 'Enlarge preview'} onClick={onExpand}>{stage ? <Minimize2 /> : <Maximize2 />}</Button>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Close product details" className="lg:hidden" onClick={onClose}><X /></Button>
       </div>
       <div className="shrink-0 px-3 py-2">
         <PartPreview definition={definition} angle={angle} port={section === 'Ports' ? activePort : undefined} className={'mx-auto aspect-[1.5] w-full max-w-[36vh]' + (stage ? ' lg:hidden' : '')} />
@@ -116,22 +118,27 @@ export function ProductInspector({ entry, usePlan, canEdit, onPlace, onClose, st
         <div className="mt-1 break-words text-muted-foreground">{initial.typeName}</div>
       </div>
       <div className="flex shrink-0 gap-3 border-b px-3">
-        {(['Overview','Ports','Specs'] as const).map(t => <button type="button" key={t} onClick={() => setSection(t)} aria-pressed={section === t} className="cursor-pointer border-b-2 border-transparent py-2 font-medium text-muted-foreground aria-pressed:border-(--mutiny-selection) aria-pressed:text-foreground">
+        {(['Overview','Ports','Specs'] as const).map(t => <Button type="button" variant="ghost" size="sm" key={t} onClick={() => setSection(t)} aria-pressed={section === t} className="h-auto rounded-none border-b-2 border-transparent px-0 py-2 text-xs font-medium text-muted-foreground hover:bg-transparent aria-pressed:border-(--mutiny-selection) aria-pressed:text-foreground">
           {t}{t === 'Ports' && ' (' + initial.connectors.length + ')'}
-        </button>)}
+        </Button>)}
       </div>
-      <div key={section} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+      <div key={section} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
         {section === 'Overview' && <>
           {preview && <div><div className="mb-1 text-muted-foreground">Model extents · X × Y × Z</div><strong className="tabular-nums">{preview.extent}</strong></div>}
-          {driver && sizes.length > 0 && <label className="block space-y-1">
+          {driver && sizes.length > 0 && <label className="flex flex-col gap-1">
             <span>{driver.label}</span>
-            <select aria-label={driver.label} className="h-8 w-full rounded-md border bg-background px-2" value={nominal} onChange={e => setNominal(Number(e.target.value))}>
-              {sizes.map(mm => <option key={mm} value={mm}>{size(mm)} · {+(mm / 25.4).toFixed(3)} in</option>)}
-            </select>
+            <Select value={String(nominal)} onValueChange={val => setNominal(Number(val))}>
+              <SelectTrigger size="sm" aria-label={driver.label} className="h-8 w-full text-xs tabular-nums">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {sizes.map(mm => <SelectItem key={mm} value={String(mm)}>{size(mm)} · {+(mm / 25.4).toFixed(3)} in</SelectItem>)}
+              </SelectContent>
+            </Select>
           </label>}
-          {allowance && <label className="block space-y-1">
+          {allowance && <label className="flex flex-col gap-1">
             <span>{allowance.label} (mm)</span>
-            <input aria-label="Service allowance in mm" type="number" step="any" min={allowance.min} max={allowance.max} aria-invalid={invalid} className="h-8 w-full rounded-md border px-2 aria-invalid:border-destructive" value={depth} onChange={e => setDepth(e.target.value)} />
+            <Input aria-label="Service allowance in mm" type="number" step="any" min={allowance.min} max={allowance.max} aria-invalid={invalid} className="h-8 w-full rounded-md px-2 text-xs md:text-xs tabular-nums aria-invalid:border-destructive" value={depth} onChange={e => setDepth(e.target.value)} />
           </label>}
           <p className="leading-relaxed text-muted-foreground">{String(v.reference_notes ?? initial.description ?? '')}</p>
           {preview?.materials.map(id => {
@@ -139,29 +146,29 @@ export function ProductInspector({ entry, usePlan, canEdit, onPlace, onClose, st
             return <div className="flex items-center gap-2" key={id}><span className="size-3 shrink-0 rounded-sm border" style={{ backgroundColor: material?.color }} />{material?.name ?? id}</div>
           })}
         </>}
-        {section === 'Ports' && <div className="space-y-1">
-          {preview?.ports.map(c => <button key={c.id} type="button" className="flex w-full cursor-pointer flex-col gap-1 rounded-md border border-transparent p-2 text-left hover:bg-muted aria-pressed:border-(--mutiny-selection) aria-pressed:bg-(--mutiny-accent-subtle)" aria-pressed={activePort === c.id} onClick={() => setPort(c.id)}>
+        {section === 'Ports' && <div className="flex flex-col gap-1">
+          {preview?.ports.map(c => <Button key={c.id} type="button" variant="ghost" size="sm" className="flex h-auto w-full flex-col items-stretch justify-start gap-1 rounded-md border border-transparent p-2 text-left text-xs font-normal whitespace-normal hover:bg-muted aria-pressed:border-(--mutiny-selection) aria-pressed:bg-(--mutiny-accent-subtle)" aria-pressed={activePort === c.id} onClick={() => setPort(c.id)}>
             <span className="flex w-full items-baseline justify-between gap-1"><strong>{c.label}</strong><span className="shrink-0 tabular-nums">{portSize(c)}</span></span>
             <span className="text-muted-foreground">{[serviceLabel(c.systemKind), c.flowDirection, c.endType?.split('.').pop()?.replaceAll('_',' '), c.openAsDesigned && 'Open by design'].filter(Boolean).join(' · ')}</span>
             {activePort === c.id && <span className="tabular-nums">X, Y, Z · {c.position.map(n => +n.toFixed(1)).join(', ')} mm</span>}
-          </button>)}
+          </Button>)}
           {!initial.connectors.length && <p>This part has no ports.</p>}
         </div>}
-        {section === 'Specs' && <dl className="space-y-2">
+        {section === 'Specs' && <dl className="flex flex-col gap-2">
           {definition.typeParams.filter(p => !['reference_type','cut_sheet','reference_notes','size_options_mm','size_parameter','retain_base','connection_types_by_size'].includes(p.name)).map(p => {
             const val = definition.typeValues[p.name] ?? p.default
             return val == null ? null : <div key={p.name} className="flex justify-between gap-2 border-b pb-2"><dt className="text-muted-foreground">{p.label}</dt><dd className="max-w-[55%] text-right break-words">{typeof val === 'number' ? +val.toFixed(3) : String(val)} {p.unit !== 'none' && p.unit}</dd></div>
           })}
         </dl>}
       </div>
-      <div className="shrink-0 space-y-2 border-t p-3">
+      <div className="flex shrink-0 flex-col gap-2 border-t p-3">
         {href && <a href={href} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 font-medium hover:underline">Manufacturer literature <ArrowUpRight className="size-3.5" /></a>}
         {invalid || !preview || preview.warning ? <div role="alert">{invalid ? 'Choose a service allowance between '+allowance?.min+' and '+allowance?.max+' mm.' : preview?.warning ?? 'Check the part geometry before placing.'}</div> :
           definition !== initial && <p>Placing creates a new size in this project.</p>}
         {placementLabel && <div className="truncate text-muted-foreground" title={placementLabel}>Place in <strong>{placementLabel}</strong></div>}
         <div className="flex flex-wrap gap-1.5">
-          {onEdit && <Button variant="outline" className="flex-1" onClick={() => onEdit({ ...entry, definition })}><PencilRuler />Edit a copy</Button>}
-          <Button className="flex-1" disabled={!canEdit || !!invalid || !preview || !!preview.warning} onClick={place}><Box />{usePlan ? 'Place in plan' : 'Place part'}</Button>
+          {onEdit && <Button type="button" variant="outline" className="flex-1" onClick={() => onEdit({ ...entry, definition })}><PencilRuler />Edit a copy</Button>}
+          <Button type="button" className="flex-1" disabled={!canEdit || !!invalid || !preview || !!preview.warning} onClick={place}><Box />{usePlan ? 'Place in plan' : 'Place part'}</Button>
         </div>
       </div>
     </section>

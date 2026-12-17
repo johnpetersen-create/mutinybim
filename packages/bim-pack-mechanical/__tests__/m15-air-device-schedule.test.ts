@@ -8,8 +8,9 @@
  * Fails on round 14: Mechanical contributed no schedule template, so New
  * schedule… had no air device or equipment schedule.
  */
-import { evaluateScheduleV2, fieldProviderRegistry, libraryRowsOf, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { evaluateScheduleV2, fieldProviderRegistry, libraryRowsOf, resolveConnectors, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
+import { fromSI, measureIn } from "@permitzip/bim-units";
 import { DIFFUSER, FT, K15Model } from "../../bim-kernel/__tests__/k15-fixtures";
 import { ADDON_UI, AIR_DEVICE_SCHEDULE, MECHANICAL_SCHEDULE_TEMPLATE_NAMES } from "../src";
 
@@ -49,6 +50,34 @@ describe("mechanical schedule templates", () => {
     expect(body.map((r) => r[at("MARK")])).toEqual(["SD-1", "SD-2", "SD-3"]);
     expect(body.map((r) => r[at("CFM")])).toEqual(["150", "150", "150"].map((v) => expect.stringContaining(v)));
     expect(rows[rows.length - 1]?.[at("CFM")]).toEqual(expect.stringContaining("450"));
+  });
+
+  it("preserves fractional supply airflow from each diffuser connector through the schedule total", () => {
+    const m = office();
+
+    function checkAirflow(sd2Cfm: number, totalCfm: number) {
+      const rows = buildRowSet(m.head, AIR_DEVICE_SCHEDULE, {
+        viewId: "m15", revision: m.head.revision, registry: fieldProviderRegistry(),
+      });
+      const cfm = rows.values.get("cfm");
+      const total = rows.totals?.get("cfm");
+      if (cfm?.type !== "quantity" || !total) throw new Error("Expected numeric CFM rows and grand total");
+
+      for (const [id, expected] of [["sd-1", 150], ["sd-2", sd2Cfm], ["sd-3", 150]] as const) {
+        const supply = resolveConnectors(DIFFUSER.definition, m.part(id).values).find((c) => c.systemKind === "supply_air");
+        expect(supply?.flow).toBe(expected);
+        const row = rows.elementIds.indexOf(id);
+        expect(row).toBeGreaterThanOrEqual(0);
+        expect(fromSI(cfm.values[row]!, "cfm")).toBeCloseTo(expected, 8);
+      }
+      expect(measureIn(total, "cfm")).toBeCloseTo(totalCfm, 8);
+    }
+
+    checkAirflow(150, 450);
+    m.ok({ type: "set_parameters", id: "sd-2", scope: "instance", values: { airflow: 225 } });
+    checkAirflow(225, 525);
+    m.ok({ type: "set_parameters", id: "sd-2", scope: "instance", values: { airflow: 225.5 } });
+    checkAirflow(225.5, 525.5);
   });
 
   it("a diffuser's airflow edit shows in its row (the schedule reads the model, not a copy)", () => {

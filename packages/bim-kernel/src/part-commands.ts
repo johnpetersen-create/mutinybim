@@ -44,6 +44,7 @@ import {
 import type { Changeset } from "./changeset";
 import type { MergeWrite } from "./branches/merge-types";
 import { RunPropagator, carryConnectedRuns } from "./routing/propagate";
+import { refuseShrunkPieces } from "./routing/shrunk-pieces";
 import { applyRunDelete, expandOrphanedFittings, planRunDelete, runDependents, runsReferencing } from "./routing/delete";
 import { runLabel } from "./routing/validate";
 import { organizationUsers } from "./organization/commands";
@@ -109,7 +110,7 @@ export const partCommandSchemas = [
     type: z.literal("move_elements"),
     ids: z.array(idSchema).min(1).max(500),
     delta: vec2Schema,
-    /** Vertical move of parts relative to their level. */
+    /** Vertical move relative to their level: parts change height; selected runs and fittings move up or down with them (no plan move with it), and plumb runs they meet stretch. */
     dzMm: z.number().finite().min(-100_000).max(100_000).optional(),
     /** Leave walls (any joined line) joined to what moves where they are (Revit's Disjoin); absent: their joined ends follow. */
     disjoin: z.boolean().optional(),
@@ -480,8 +481,11 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
     return kind === "run_segment" || kind === "run_fitting";
   });
   if (runIds.length > 0) {
-    if (dz !== 0) refuse("unsupported_geometry", "Runs have no height of their own to change here; use Change height on the run, or move only parts up and down", runIds);
-    const d3 = { x: d.x, y: d.y, z: 0 };
+    // Up or down (#1377): the selected runs, their fittings and the parts with them move together; what they meet outside
+    // the selection follows the usual way (level runs move, plumb runs stretch, fixed parts refuse). A slope is the run's
+    // to give, so a move up or down and across at once stays refused.
+    if (dz !== 0 && (d.x !== 0 || d.y !== 0)) refuse("unsupported_geometry", "Move runs up or down, or across, not both in one move; move them across first, then change their height", runIds);
+    const d3 = { x: d.x, y: d.y, z: dz };
     for (const id of runIds) runs.moveWhole(id, d3);
     for (const id of runIds) runs.pushOutOf(id, d3);
   }
@@ -587,6 +591,8 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
   }
   // Walls (any joined line) carry the ends joined to them, so corners and tees stay closed.
   if ((d.x !== 0 || d.y !== 0) && command.disjoin !== true) carryJoinedEndsOfMove(model, reader, p.working, p.touched, authored, new Map(ids.map((id) => [id as string, d] as const)));
+  // A plumb piece outside the selection that a move up or down shortened must stay at least its shortest straight piece.
+  if (dz !== 0 && runIds.length > 0) refuseShrunkPieces(model, p.working, p.touched, new Set<string>(ids));
   return finish(reader, p.working, p.touched, authored, fieldIntents(authored));
 }
 

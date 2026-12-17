@@ -3,6 +3,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { Color, DirectionalLight, HemisphereLight, Plane, Scene, Vector3, WebGLRenderer } from 'three'
 import { resolveConnectors, type PartTypeDefinition as Definition } from '@permitzip/bim-kernel'
+import { Button } from '../../ui/button'
 import { CatalogGrips } from './CatalogGrips'
 import type { Axis } from './catalog-dimensions'
 import { catalogObjects, fittingHit, homePose, orbit, viewCamera, zoomAt, type CameraPose } from './catalog-view'
@@ -244,11 +245,11 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
         {active && !shifted && <svg className="pointer-events-none absolute left-1/2 top-1/2 size-px overflow-visible">
           <path d="M0 0 H34 m-6 -5 6 5 -6 5" stroke="#2563eb" strokeWidth={2.5} fill="none" transform={'rotate('+Math.atan2(ny-y,nx-x)*180/Math.PI+')'} />
         </svg>}
-        <button type="button" data-testid={'catalog-port-'+i} aria-label={'Move '+c.label} aria-pressed={active}
+        <Button type="button" variant="ghost" size="icon-sm" data-testid={'catalog-port-'+i} aria-label={'Move '+c.label} aria-pressed={active}
           onPointerDown={e => start(e,i)} onClick={() => select('port',i)}
-          className="relative grid size-7 cursor-grab touch-none place-items-center rounded-full active:cursor-grabbing">
-          <span className={'size-4 rounded-full border-2 border-white shadow-md group-hover:scale-125 '+(active ? 'bg-blue-600 ring-4 ring-blue-500/35' : 'bg-slate-600')} />
-        </button>
+          className="relative grid size-7 cursor-grab touch-none place-items-center rounded-full p-0 hover:bg-transparent active:cursor-grabbing">
+          <span className={'size-4 rounded-full border-2 border-white shadow-md group-hover:scale-125 '+(active ? 'bg-info-600 ring-4 ring-info-500/35' : 'bg-slate-600')} />
+        </Button>
         <span className={'pointer-events-none absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-xs font-medium text-white shadow '+(active ? '' : 'hidden group-hover:block group-focus-within:block ')+(ny>y ? 'bottom-full' : 'top-full')}>
           {c.label}{active && preview ? ' · '+preview.label : ''}
         </span>

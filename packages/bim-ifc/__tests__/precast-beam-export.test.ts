@@ -17,9 +17,10 @@ import { ofType, ref, refs, text } from "./a13a-ifc-support";
 const PROJECT = { id: "6c1e9a52-4b7d-4f08-9a3e-d25b8c71f904", name: "Precast export" };
 const FT = 304.8;
 
-function bay(rise: number): ModelState {
+function bay(rise: number, widthIn?: number): ModelState {
   const m = twoLevels("precast-export");
-  m.ok({ type: "create_element", elementId: "dt1", levelId: "L2", kind: "beam", classId: "struct.beam_precast", label: "12DT30", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 60 * FT, y: 0 } }, baseOffsetMm: 0, endOffsetMm: rise, values: { "struct.section": "12DT30", mark: "DT-1" } });
+  const section = widthIn === undefined ? "12DT30" : "12DT34+3";
+  m.ok({ type: "create_element", elementId: "dt1", levelId: "L2", kind: "beam", classId: "struct.beam_precast", label: section, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 60 * FT, y: 0 } }, baseOffsetMm: 0, endOffsetMm: rise, values: { "struct.section": section, ...(widthIn === undefined ? {} : { "struct.flange_width": widthIn * 25.4 }), mark: "DT-1" } });
   return m.head;
 }
 
@@ -39,8 +40,13 @@ function faceSetsOf(file: StepFile, product: ReadEntity): { readonly corners: nu
   });
 }
 
-it.each([0, 900, -900])("preserves a plumb double tee's profile and volume at %i mm rise", (rise) => {
-  const model = bay(rise);
+it.each([
+  { rise: 0 }, { rise: 900 }, { rise: -900 },
+  { rise: 900, widthIn: 114 }, { rise: 0, widthIn: 80.95 }, { rise: -900, widthIn: 151 },
+])("preserves a plumb double tee's profile and volume for %j", (sample) => {
+  const { rise } = sample;
+  const widthIn = "widthIn" in sample ? sample.widthIn : undefined;
+  const model = bay(rise, widthIn);
   const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-16T00:00:00" });
   const file = readStep(out.text);
   const product = ofType(file, "IFCBEAM").find((b) => text(b, 0) === out.report.globalIds["dt1"]);
@@ -51,9 +57,15 @@ it.each([0, 900, -900])("preserves a plumb double tee's profile and volume at %i
   let volume = 0;
   for (const t of tris) {
     const [a, b, c] = t.map((i) => corners[i - 1]!) as [number[], number[], number[]];
+    expect(new Set([a.join(), b.join(), c.join()]).size).toBe(3);
     volume += (a[0]! * (b[1]! * c[2]! - b[2]! * c[1]!) - a[1]! * (b[0]! * c[2]! - b[2]! * c[0]!) + a[2]! * (b[0]! * c[1]! - b[1]! * c[0]!)) / 6;
   }
-  const area = to(precastSectionById("12DT30")!.area, "mm2");
+  // For 12DT34+3 only the two-inch flange and the two tapered stems
+  // contribute, never the three-inch site-cast topping.
+  const area = widthIn === undefined ? to(precastSectionById("12DT30")!.area, "mm2") : (470.4 + 2 * widthIn) * 25.4 ** 2;
+  const ys = corners.map((c) => c[1]!);
+  expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo((widthIn ?? 144) * 25.4, 2);
+  if (widthIn !== undefined) expect(out.text).toContain("FlangeWidth");
   expect(volume / (area * 60 * FT)).toBeCloseTo(1, 4);
   const xs = corners.map((c) => c[0]!);
   expect(Math.min(...xs)).toBeCloseTo(0, 1);
@@ -61,7 +73,7 @@ it.each([0, 900, -900])("preserves a plumb double tee's profile and volume at %i
   for (const [x, top] of [[0, 0], [60 * FT, rise]] as const) {
     const zs = corners.filter((p) => Math.abs(p[0]! - x) < 0.01).map((p) => p[2]!);
     expect(Math.max(...zs)).toBeCloseTo(top, 1);
-    expect(Math.min(...zs)).toBeCloseTo(top - 30 * 25.4, 1);
+    expect(Math.min(...zs)).toBeCloseTo(top - (widthIn === undefined ? 30 : 34) * 25.4, 1);
   }
   // Not the box: no warning that it has no body, and no extruded rectangle.
   expect(out.text).not.toMatch(/IFCRECTANGLEPROFILEDEF/);

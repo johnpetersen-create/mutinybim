@@ -6,7 +6,7 @@
  * so the React surface stays a thin shell; created only after the surface's
  * chunk loads (three.js and That Open never reach first load).
  */
-import { FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
+import { FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
 import type { CommitOutcome, ConnectionStatus, Presence, SaveState, ScheduleClientPort, ServerMessage, SyncClient } from '@permitzip/bim-sync'
@@ -54,6 +54,16 @@ export interface ReferenceInfo {
   readonly source?: 'fixture' | 'linked'
   /** Key for this reference's Revit parameters; absent when it has none to offer. */
   readonly parametersSource?: string
+}
+
+/** Two link placements (row-major, or none) put a reference in the same place. */
+function samePlacement(a: readonly (readonly number[])[] | null, b: readonly (readonly number[])[] | null): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  return a.every((row, i) => {
+    const other = b[i]
+    return !!other && row.length === other.length && row.every((v, j) => v === other[j])
+  })
 }
 
 export interface SessionConfig {
@@ -371,7 +381,7 @@ export { angleLock } from './route-axis'
  * the plan move and the rise. A string is the reason nothing can move.
  */
 export function moveCommandFor(view: { readonly elements: ModelState['elements'] }, ids: readonly string[], delta: Vec2, dzMm = 0): Extract<Command, { type: 'move_elements' }> | string {
-  const movable = ids.filter((id) => {
+  let movable = ids.filter((id) => {
     const k = view.elements[id]?.kind
     return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'component'
   })
@@ -390,7 +400,18 @@ export function moveCommandFor(view: { readonly elements: ModelState['elements']
     }
     return 'Nothing in this selection can be moved directly.'
   }
-  if (movable.length > 500) return `That is ${movable.length} pieces; move at most 500 at once. Select a branch or a smaller box.`
+  // Match routes.changeHeight for a rise alone. Keep other movable kinds in
+  // the same command. Bound the work before and after collecting neighbours.
+  const limit = 500
+  if (movable.length <= limit && dzMm !== 0 && delta.x === 0 && delta.y === 0 && movable.some((id) => {
+    const kind = view.elements[id]?.kind
+    return kind === 'run_segment' || kind === 'run_fitting'
+  })) {
+    const height = collectHeightChange(view.elements, movable)
+    if (height.elementIds.length === 0) return 'Select the level run that meets the vertical piece. The vertical piece stretches to follow it.'
+    movable = [...height.elementIds, ...height.unmovableIds]
+  }
+  if (movable.length > limit) return `That is ${movable.length} pieces; move at most ${limit} at once. Select a branch or a smaller box.`
   return { type: 'move_elements', ids: movable, delta: { x: delta.x, y: delta.y }, ...(dzMm !== 0 ? { dzMm } : {}) }
 }
 
@@ -570,6 +591,7 @@ export class ModelSession {
   private referenceLabels = new Map<string, string>()
   private referenceInfo = new Map<string, ReferenceInfo>()
   private unplaced = new Map<string, Map<string, UnplacedElementView>>()
+  private readonly unplacedReads = new Map<string, AbortController>()
   private revitParametersUrl: string | null = null
   /** Your views/sheets edits, undone and redone client-side by restoring the records. */
   private readonly documentUndoStack: DocumentUndo[] = []
@@ -904,25 +926,27 @@ export class ModelSession {
    * 2D cancels immediately. Live editing is untouched.
    */
   async syncReferences(references: readonly ReferenceInfo[]): Promise<void> {
+    const previous = this.desiredReferences
     this.desiredReferences = references
     const viewer = this.viewer
     const viewerModule = this.viewerModule
     if (!viewer || !viewerModule) return
     if (this.syncingReferences) {
       this.resyncReferencesRequested = true
+      // A replacement must not wait for, or fail with, the obsolete file. Moves keep the download.
+      for (const [id, controller] of this.referenceAborts) {
+        const next = references.find((r) => r.id === id)
+        if (!next || next.url !== previous.find((r) => r.id === id)?.url) controller.abort()
+      }
       return
     }
     this.syncingReferences = true
     try {
+      // A 2D sheet prevents downloads, but already loaded models still need the latest placement.
       do {
         this.resyncReferencesRequested = false
         await this.runSyncReferencesPass(this.desiredReferences, viewer, viewerModule)
-      } while (
-        this.resyncReferencesRequested &&
-        !this.disposed &&
-        !this.referencesSuspended &&
-        !this.is2dDrawingActive
-      )
+      } while (this.resyncReferencesRequested && !this.disposed && !this.referencesSuspended)
     } finally {
       this.syncingReferences = false
     }
@@ -947,11 +971,27 @@ export class ModelSession {
     }
     for (const id of [...this.referenceLabels.keys()]) {
       if (wanted.has(id)) continue
+      await this.forgetReferenceFile(id)
       if (viewer.hasReference(id)) await viewer.removeReference(id)
       this.referenceLabels.delete(id)
-      this.referenceInfo.delete(id)
-      this.unplaced.delete(id)
       this.events.onReferenceRemoved(id)
+    }
+    // A loaded reference whose file changed (a new version) loads again below; one that only
+    // moved (Adjust position) takes its new placement in place, without loading its file again.
+    for (const ref of references) {
+      const shown = this.referenceInfo.get(ref.id)
+      if (!shown) continue
+      if (shown.url !== ref.url) {
+        await this.forgetReferenceFile(ref.id)
+        if (shown.parametersSource && !ref.parametersSource) this.events.onUnplaced?.(ref.id, { status: 'unavailable' })
+        if (viewer.hasReference(ref.id)) await viewer.removeReference(ref.id)
+        continue
+      }
+      if (!viewer.hasReference(ref.id) || samePlacement(shown.ifcPlacement, ref.ifcPlacement)) continue
+      const placement = ref.ifcPlacement && viewerModule.isMat4Rows(ref.ifcPlacement) ? ref.ifcPlacement : undefined
+      if (!(await viewer.setReferencePlacement(ref.id, placement))) continue
+      this.referenceInfo.set(ref.id, ref)
+      this.drawUnplaced(ref)
     }
     if (this.referencesSuspended || this.is2dDrawingActive) return
     const toLoad = references.filter(
@@ -971,6 +1011,7 @@ export class ModelSession {
     let index = 0
     for (const ref of toLoad) {
       if (this.disposed || this.referencesSuspended || this.is2dDrawingActive || sessionAbort.signal.aborted) return
+      if (this.resyncReferencesRequested) break
       if (!this.isReferenceVisible(ref.id) || viewer.hasReference(ref.id) || this.referenceAborts.has(ref.id)) continue
       index += 1
       const refAbort = new AbortController()
@@ -1009,11 +1050,11 @@ export class ModelSession {
           throw err
         }
         if (this.disposed || this.referencesSuspended || sessionAbort.signal.aborted) {
-          if (viewer.hasReference(ref.id)) void viewer.removeReference(ref.id)
+          if (viewer.hasReference(ref.id)) await viewer.removeReference(ref.id)
           return
         }
         if (refAbort.signal.aborted || !this.isReferenceVisible(ref.id)) {
-          if (viewer.hasReference(ref.id)) void viewer.removeReference(ref.id)
+          if (viewer.hasReference(ref.id)) await viewer.removeReference(ref.id)
           continue
         }
         this.referenceLabels.set(ref.id, ref.label)
@@ -1070,6 +1111,31 @@ export class ModelSession {
     return `${this.revitParametersUrl}${path}?${new URLSearchParams({ source: ref.parametersSource, ...query }).toString()}`
   }
 
+  private async forgetReferenceFile(id: string): Promise<void> {
+    this.unplacedReads.get(id)?.abort()
+    this.unplacedReads.delete(id)
+    this.referenceInfo.delete(id)
+    this.unplaced.delete(id)
+    // A replacement may reuse local ids for different objects. Cancel pending property reads too.
+    if (this.viewer?.selectedReferenceId === id) await this.clearSelection()
+  }
+
+  /** Place this reference's unplaced-device markers where its current placement puts them (again after a move). */
+  private drawUnplaced(ref: ReferenceInfo): void {
+    const elements = this.unplaced.get(ref.id)
+    if (!elements || !this.viewer) return
+    const viewerModule = this.viewerModule
+    const placement = ref.ifcPlacement && viewerModule?.isMat4Rows(ref.ifcPlacement) ? ref.ifcPlacement : null
+    this.viewer.setMarkers(
+      ref.id,
+      [...elements.values()].map((e) => ({
+        id: String(e.elementId),
+        position: viewerModule ? viewerModule.ifcFilePointToScene(placement, e.location) : [e.location[0], e.location[2], -e.location[1]],
+        level: e.level,
+      })),
+    )
+  }
+
   /** Draw the devices this reference's IFC left out as symbols at Revit's locations. Never blocks the view. */
   private async loadUnplaced(ref: ReferenceInfo): Promise<void> {
     const url = this.parametersUrl(ref, '/unplaced', {})
@@ -1079,33 +1145,31 @@ export class ModelSession {
       this.events.onUnplaced?.(ref.id, { status: 'unavailable' })
       return
     }
+    this.unplacedReads.get(ref.id)?.abort()
+    const request = new AbortController()
+    this.unplacedReads.set(ref.id, request)
     this.events.onUnplaced?.(ref.id, { status: 'loading' })
     try {
-      const res = await port.read({ url })
+      const res = await port.read({ url }, { signal: request.signal })
       const body: unknown = await res.json()
+      if (request.signal.aborted || this.disposed || !this.viewer) return
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${errorText(body)}`)
       if (!isUnplacedResponse(body)) throw new Error('unexpected answer from the unplaced-devices route')
-      if (this.disposed || !this.viewer || !this.referenceInfo.has(ref.id)) return
       if (!body.available) {
         this.events.onUnplaced?.(ref.id, { status: 'unavailable' })
         return
       }
-      const viewerModule = this.viewerModule
-      const placement = ref.ifcPlacement && viewerModule?.isMat4Rows(ref.ifcPlacement) ? ref.ifcPlacement : null
+      // A move keeps the same file. Draw the reply at its latest placement.
       const byId = new Map(body.elements.map((e) => [String(e.elementId), e]))
       this.unplaced.set(ref.id, byId)
-      this.viewer.setMarkers(
-        ref.id,
-        body.elements.map((e) => ({
-          id: String(e.elementId),
-          position: viewerModule ? viewerModule.ifcFilePointToScene(placement, e.location) : [e.location[0], e.location[2], -e.location[1]],
-          level: e.level,
-        })),
-      )
+      this.drawUnplaced(this.referenceInfo.get(ref.id) ?? ref)
       this.events.onUnplaced?.(ref.id, { status: 'ready', count: body.elements.length })
     } catch (err) {
+      if (request.signal.aborted || this.disposed) return
       console.error('[ModelSession] loading the unplaced devices failed', { referenceId: ref.id, err })
       this.events.onUnplaced?.(ref.id, { status: 'error', message: UNPLACED_LOAD_FAILED })
+    } finally {
+      if (this.unplacedReads.get(ref.id) === request) this.unplacedReads.delete(ref.id)
     }
   }
 
@@ -1733,8 +1797,9 @@ export class ModelSession {
           : selLocks.links
             ? rawPick
             : null
-    await this.viewer.select(pick)
     const token = ++this.selectionToken
+    await this.viewer.select(pick)
+    if (this.disposed || token !== this.selectionToken) return null
     this.selectedId = pick?.source === 'native' ? pick.elementId : null
     if (!pick) {
       this.events.onSelection(null)
@@ -2070,7 +2135,7 @@ export class ModelSession {
     return `${ids.length} selected (${mode === 'window' ? 'fully inside' : 'touching'} the box).`
   }
 
-  /** Move every movable piece of the group by `delta` (plan mm) and `dzMm` up (parts only; runs change height with Change height) in one edit. */
+  /** Move every movable piece of the group by `delta` (plan mm) or `dzMm` up in one edit: parts change height, and selected runs go up or down with them while plumb runs they meet stretch (#1377). */
   moveGroupBy(ids: readonly string[], delta: Vec2, dzMm = 0): string | null {
     const view = this.view
     if (!view) return "Live editing isn't connected, so nothing can be moved."
@@ -5293,6 +5358,8 @@ export class ModelSession {
     if (this.disposed) return
     this.disposed = true
     this.abortInFlightReferences()
+    for (const request of this.unplacedReads.values()) request.abort()
+    this.unplacedReads.clear()
     this.clickHandler = null
     this.container.classList.remove(CLICK_TAKEN_CLASS)
     this.closeLine()

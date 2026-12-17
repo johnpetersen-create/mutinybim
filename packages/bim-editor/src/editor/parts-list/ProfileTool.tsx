@@ -1,5 +1,6 @@
 'use client'
 
+import { localShortcut, pickerOwnsKey } from '../escape-step'
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { ArrowUpFromLine, Check, Link2, PenLine, Redo2, RotateCw, Undo2 } from 'lucide-react'
 import {
@@ -7,6 +8,8 @@ import {
   type PartPrimitive, type PartTypeDefinition as Definition, type Vec2,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { snapCatalogAxis } from './catalog-snap'
 import { extrusion, outlineError, presetPoints, profileTemplates, resizeOutline, round, type Template } from './profile-tool'
 import { shifted } from './catalog-resize'
@@ -24,7 +27,8 @@ const panel = 'var(--mutiny-panel)'
 const roundLabel = (n: number) => +n.toFixed(2) + ' mm'
 const presets = Object.keys(profileTemplates) as Template[]
 const empty = { points: [], closed: false }
-const input = 'h-8 min-w-0 rounded-md border bg-background px-2 text-xs text-foreground tabular-nums'
+const input = 'h-8 min-w-0 rounded-md px-2 text-xs md:text-xs tabular-nums'
+const NONE = '__none__'
 
 function sceneFor(def: Definition) {
   const body = resolveGeometry(def)
@@ -251,7 +255,7 @@ export function ProfileTool({ index, def, snapMm, onAdd, onClose }: Props) {
     // The parent pauses part-level undo while the profile is being drawn.
     // A canvas click can leave the keyboard on the document body.
     const keydown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.altKey || (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable="true"]'))) return
+      if (e.defaultPrevented || e.isComposing || e.altKey || pickerOwnsKey(e.target) || (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable="true"]'))) return
       const key = e.key.toLowerCase()
       if ((e.metaKey || e.ctrlKey) && (key === 'z' || key === 'y')) {
         e.preventDefault()
@@ -273,7 +277,7 @@ export function ProfileTool({ index, def, snapMm, onAdd, onClose }: Props) {
   function amount(label: string, value: number, apply: (n: number) => void, axis?: 'x' | 'y', disabled = false) {
     return <label className="flex min-w-0 flex-1 flex-col gap-1 text-muted-foreground">
       {label}
-      <input key={value} ref={axis === 'x' ? xSize : axis === 'y' ? ySize : undefined} className={input + ' w-full disabled:opacity-60'}
+      <Input key={value} ref={axis === 'x' ? xSize : axis === 'y' ? ySize : undefined} className={input + ' w-full disabled:opacity-60'}
         aria-label={'Extrusion ' + label.toLowerCase()} disabled={disabled} defaultValue={round(value)}
         onFocus={e => e.target.select()} onKeyDown={e => {
           if (e.key === 'Enter') e.currentTarget.blur()
@@ -295,7 +299,7 @@ export function ProfileTool({ index, def, snapMm, onAdd, onClose }: Props) {
       : points.length === 64 ? '64 corners reached. Close the outline or undo a corner.'
         : 'Click the first point to close, or keep drawing.'
   return <section className="flex size-full min-h-0 flex-col bg-(--mutiny-panel) text-xs" aria-label="Draw an extrusion" onKeyDown={e => {
-    if (e.key === 'Escape') { e.stopPropagation(); onClose() }
+    if (e.key === 'Escape' && localShortcut(e)) { e.stopPropagation(); onClose() }
   }}>
     <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b bg-background px-3 py-2">
       <Button type="button" variant="ghost" size="sm" aria-pressed={!closed} className="aria-pressed:bg-(--mutiny-accent-subtle)"
@@ -319,13 +323,13 @@ export function ProfileTool({ index, def, snapMm, onAdd, onClose }: Props) {
         </div>
       </div>
       <aside className="flex max-h-[46%] min-h-0 shrink-0 flex-col border-t bg-background md:max-h-none md:w-72 md:border-t-0 md:border-l">
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
           <div className="flex items-center gap-2">
             <ArrowUpFromLine className="size-4" /><h3 className="flex-1 text-sm font-semibold">Extrude upward</h3>
             <Button type="button" size="icon-xs" variant="ghost" aria-label="Rotate preview" onClick={() => setAngle((angle + 1) % 4)}><RotateCw /></Button>
           </div>
           <PartPreview definition={view} angle={angle} selectedSolid={solid ? index ?? def.geometry.length : undefined} className="hidden aspect-[1.5] w-full border md:flex" />
-          <div className="space-y-2">
+          <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between font-medium">Outline<span className="font-normal text-muted-foreground">{points.length} corners</span></div>
             {solid && <div className="flex gap-2">
               {amount('Length', bounds.maxX - bounds.minX, n => change({ points: resizeOutline(points, 'x', n), closed: true }), 'x')}
@@ -334,7 +338,7 @@ export function ProfileTool({ index, def, snapMm, onAdd, onClose }: Props) {
             {!closed && points.length > 2 && <Button type="button" size="sm" variant="outline" className="w-full" disabled={!!problem}
               onClick={() => change({ closed: true })}>Close outline</Button>}
           </div>
-          <div className="space-y-2 border-t pt-3">
+          <div className="flex flex-col gap-2 border-t pt-3">
             <div className="flex items-center justify-between font-medium">Dimensions<span className="font-normal text-muted-foreground">mm</span></div>
             <div className="flex gap-2">
               {amount('Base', z, n => change({ z: n }))}
@@ -346,13 +350,18 @@ export function ProfileTool({ index, def, snapMm, onAdd, onClose }: Props) {
             </div>
             {lengths.length > 0 && <label className="flex flex-col gap-1.5 pt-2">
               <span className="flex items-center gap-1.5"><Link2 className="size-3.5" />Link height</span>
-              <select className={input} value={link} aria-label="Link height" onChange={e => {
-                const param = e.target.value
+              <Select value={link || NONE} onValueChange={v => {
+                const param = v === NONE ? '' : v
                 change({ link: param, height: param ? resolveDim(def, {}, { param }) : height })
               }}>
-                <option value="">Fixed height</option>
-                {lengths.map(p => <option key={p.name} value={p.name}>{p.label} · {roundLabel(resolveDim(def, {}, { param: p.name }))}</option>)}
-              </select>
+                <SelectTrigger size="sm" aria-label="Link height" className="h-8 w-full text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE}>Fixed height</SelectItem>
+                  {lengths.map(p => <SelectItem key={p.name} value={p.name}>{p.label} · {roundLabel(resolveDim(def, {}, { param: p.name }))}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </label>}
           </div>
           {(message || (points.length >= 3 && problem)) && <p role="alert" className="text-destructive">{message || problem}</p>}

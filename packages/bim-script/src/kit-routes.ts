@@ -17,8 +17,10 @@ import {
   unitSystemOf,
   reviewRouteSelection,
   routeFittingSlotsFor,
+  collectHeightChange,
   type BranchCollection,
   type Command,
+  type HeightChangeSet,
   type ConduitType,
   type ElementId,
   type FittingFamily,
@@ -408,6 +410,28 @@ export interface MovedRiser extends RiserCollection {
 }
 
 const MOVE_RISER_OPTIONS = knownOptionKeys<MoveRiserSpec>({ riser: true, to: true, by: true });
+
+export interface ChangeHeightSpec {
+  /**
+   * The runs to raise or lower (run segment ids; fittings and parts may be named too). Their fittings and taps go
+   * with them, and so do the parts whose every connector joins something that moves.
+   */
+  readonly ids?: readonly string[];
+  /** Also every run segment, run fitting and part the script reads or made whose id starts with one of these (`"sa-3c-"`). */
+  readonly prefixes?: readonly string[];
+  /** How far: positive raises, negative lowers (`units.mm(-250)`, `units.in(-10)`). */
+  readonly by: Measure;
+}
+
+export interface ChangedHeight extends HeightChangeSet {
+  /** The change in height applied, mm (0 when `by` was 0 and nothing moved). */
+  readonly by: number;
+}
+
+const CHANGE_HEIGHT_OPTIONS = knownOptionKeys<ChangeHeightSpec>({ ids: true, prefixes: true, by: true });
+const HEIGHT_KINDS: ReadonlySet<string> = new Set(["run_segment", "run_fitting", "part"]);
+/** `move_elements` takes at most this many ids in one edit. */
+const MAX_HEIGHT_CHANGE_IDS = 500;
 
 function riserSeed(ctx: ScriptContext, ref: RiserRef, helper: string): RiserCollection {
   const collected = onWorking(ctx, helper, (m) => {
@@ -809,6 +833,45 @@ export const routes = {
     if (Math.hypot(delta.x, delta.y) < 0.001) return { ...collected, movedIds: [], delta: { x: 0, y: 0 } };
     ctx.edit({ type: "move_elements", ids: [...collected.elementIds], delta });
     return { ...collected, movedIds: collected.elementIds, delta };
+  },
+
+  /**
+   * Raise or lower a connected duct or pipe network together with its fittings, taps and terminal parts, in one
+   * undo step (#1377): a supply tree dropped under a bulkhead, a copied floor set lower than the one above.
+   * The named runs, the fittings in line at their ends, the taps hosted on them and every part whose connectors
+   * all join something that moves (a register at a branch's end, a bullhead tee part between trunks) move by
+   * `by`. A named plumb piece joined to something outside the set (a riser down to an air handler that stays)
+   * stays and stretches, and so does any plumb piece the set meets outside itself; level runs it meets move
+   * with it. The kernel refuses only when a plumb piece would shrink below its shortest straight piece, naming
+   * that piece, or when the move would pull a fixed part or a tap on a level trunk outside the set.
+   * One `move_elements` with `dzMm`, the same move the editor's Move makes. Reads: `run_segment`, `run_fitting`, `part`.
+   */
+  changeHeight(ctx: ScriptContext, spec: ChangeHeightSpec): ChangedHeight {
+    assertKnownOptions(spec, CHANGE_HEIGHT_OPTIONS, "routes.changeHeight");
+    const by = mm(spec.by, "routes.changeHeight by");
+    const prefixes = (spec.prefixes ?? []).filter((p) => p.length > 0);
+    const picked = prefixes.length === 0 ? [] : onWorking(ctx, "routes.changeHeight", (m) =>
+      Object.values(m.elements).filter((el) => HEIGHT_KINDS.has(el.kind) && prefixes.some((p) => el.id.startsWith(p))).map((el) => el.id as string),
+    );
+    const ids = [...new Set([...(spec.ids ?? []), ...picked])];
+    if (ids.length === 0) {
+      throw new ScriptRunError(prefixes.length > 0
+        ? `routes.changeHeight found nothing starting with ${prefixes.map((p) => `"${p}"`).join(", ")}. Read the kinds to move (reads.kinds: ["run_segment", "run_fitting", "part"]) or give ids.`
+        : "routes.changeHeight needs ids or prefixes: the runs to raise or lower.");
+    }
+    const set = onWorking(ctx, "routes.changeHeight", (m) => collectHeightChange(m.elements, ids));
+    if (set.unmovableIds.length > 0) {
+      throw new ScriptRunError(`routes.changeHeight moves run segments, run fittings and parts; ${set.unmovableIds.map((id) => `"${id}"`).join(", ")} ${set.unmovableIds.length === 1 ? "isn't one (or isn't in reads.kinds)" : "aren't (or aren't in reads.kinds)"}.`);
+    }
+    if (set.elementIds.length === 0) {
+      throw new ScriptRunError(`routes.changeHeight: every piece named is a plumb piece joined to something that stays (${set.stretchIds.join(", ")}), so it stretches rather than moves. Name the level runs it meets.`);
+    }
+    if (set.elementIds.length > MAX_HEIGHT_CHANGE_IDS) {
+      throw new ScriptRunError(`routes.changeHeight would move ${set.elementIds.length} pieces; one edit moves at most ${MAX_HEIGHT_CHANGE_IDS}. Change the height of one branch or floor at a time.`);
+    }
+    if (Math.abs(by) < 0.001) return { ...set, by: 0 };
+    ctx.edit({ type: "move_elements", ids: [...set.elementIds], delta: { x: 0, y: 0 }, dzMm: by });
+    return { ...set, by };
   },
 
   /**

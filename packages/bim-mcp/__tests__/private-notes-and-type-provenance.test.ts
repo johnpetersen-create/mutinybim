@@ -13,7 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { elementsOfKind } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { useShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { createBimToolServer, LOCAL_SCHEMAS } from "../src/index";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer } from "../src/local/index";
 
@@ -47,7 +47,7 @@ ${body}
   };
 }
 
-const freshShowcase = useShowcaseFixture();
+const freshShowcase = withShowcaseFixture();
 
 async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {}) {
   const models = startInMemoryModelServer();
