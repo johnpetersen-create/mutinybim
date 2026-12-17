@@ -66,6 +66,14 @@ async function stoppedBy(body: (ctx: ScriptContext) => void, reads: ScriptReads 
 const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
 
 describe("script-refusal-codes: a step the kernel refuses carries its code and element ids", () => {
+  it.each(["start", "end", "auto"] as const)("refuses keepSide %s before an axis edit can move the wrong end", async (keepSide) => {
+    const got = await stoppedBy((ctx) => routes.trimExtend(ctx, {
+      mode: "axis", primaryId: "riser", by: units.ft(1), keepSide,
+    }));
+    expect(got.err).toBeInstanceOf(ScriptRunError);
+    expect(got.message).toMatch(/end.*axis.*keepSide/);
+  });
+
   it("a duplicate id: already_exists, naming the element that has the id", async () => {
     const got = await stoppedBy((ctx) => {
       ctx.edit({ type: "create_level", levelId: "L1", name: "Again", elevationMm: 3000 });

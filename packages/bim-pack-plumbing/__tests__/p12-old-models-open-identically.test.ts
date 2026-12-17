@@ -66,11 +66,14 @@ const stored = readdirSync(STORED)
   .map((f) => JSON.parse(readFileSync(path.join(STORED, f), "utf8")) as StoredFixture);
 const r9 = JSON.parse(readFileSync(path.join(STORED, "pipe-catalogue-r9.json"), "utf8")) as { readonly familyJoints: Readonly<Record<string, { readonly joints?: readonly string[]; readonly param?: unknown }>> };
 
+/** The double fittings (#1176): new rows after the frozen ones. */
+const DOUBLE_FAMILIES_1176 = ["dwv.double_sanitary_tee", "dwv.double_fixture_fitting", "dwv.double_wye", "dwv.double_combo_wye_eighth", "dwv.double_vent_tee", "pipe.water.cross"];
+
 describe("p12-old-models-open-identically", () => {
   beforeAll(() => installFirstPartyPacks([PLUMBING_GAS_PACK]));
 
   // Families and system kinds added after round 11 (new rows; every round 11 row stays byte for byte, in order).
-  const ADDED_AFTER_R11 = new Set(["dwv.sixth_bend", "pipe.water.elbow_22"]);
+  const ADDED_AFTER_R11 = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", ...DOUBLE_FAMILIES_1176]);
   const ADDED_KINDS_AFTER_R11 = new Set(["compressed_air", "vacuum", "process_water"]);
   const pipeFamilies = (): FittingFamily[] => fittingFamilies().filter((f) => f.domain === "pipe" && !ADDED_AFTER_R11.has(f.id));
   const r11Kinds = SYSTEM_KINDS.filter((k) => !ADDED_KINDS_AFTER_R11.has(k));

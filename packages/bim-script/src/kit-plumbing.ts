@@ -377,6 +377,8 @@ export interface PlumbingCodeRulesSpec {
     readonly trapToVentMaxFtByTrapIn?: Readonly<Record<string, number>>;
     /** IPC 909.2: the most fall between trap and vent, in fixture drain diameters. */
     readonly trapArmMaxFallDiameters?: number;
+    /** IPC 706.3 exception: least horizontal developed length (in.) from each back-to-back water closet to a double sanitary tee (0: no exception). */
+    readonly backToBackWcMinIn?: number;
     /** IPC 1002.1: the most vertical drop (in.) read as a fixture's tailpiece ahead of its trap. */
     readonly fixtureOutletToTrapMaxIn?: number;
     /** IPC 912.2.1: the most wet-vented fixture drains upstream of the dry-vented fixture drain connection. */
@@ -431,6 +433,7 @@ export interface PlumbingCodeRulesResolved {
     readonly stackVentMaxDfu: number | null;
     readonly trapToVentMaxFtByTrapIn: Readonly<Record<string, number>>;
     readonly trapArmMaxFallDiameters: number;
+    readonly backToBackWcMinIn: number;
     readonly fixtureOutletToTrapMaxIn: number;
     readonly wetVentMaxUpstreamFixtures: number;
     readonly dryVentMinRiseAboveFloodRimIn: number;
@@ -866,6 +869,7 @@ const DEFAULT_SCRIPT_CODE_RULES: PlumbingCodeRulesResolved = {
     stackVentMaxDfu: null,
     trapToVentMaxFtByTrapIn: { "1.25": 5, "1.5": 6, "2": 8, "3": 12, "4": 16 },
     trapArmMaxFallDiameters: 1,
+    backToBackWcMinIn: 18,
     fixtureOutletToTrapMaxIn: 24,
     wetVentMaxUpstreamFixtures: 1,
     dryVentMinRiseAboveFloodRimIn: 6,
@@ -893,7 +897,7 @@ const DEFAULT_SCRIPT_CODE_RULES: PlumbingCodeRulesResolved = {
 };
 
 /** The venting limits that are one number or one yes/no each: read from and written to `codeRules.venting` by name. */
-const VENTING_NUMBER_KEYS = ["trapArmMaxFallDiameters", "fixtureOutletToTrapMaxIn", "wetVentMaxUpstreamFixtures", "dryVentMinRiseAboveFloodRimIn", "aavMinAboveDrainIn", "aavStackMinAboveFloodRimIn", "ventUpsizeOverFt"] as const;
+const VENTING_NUMBER_KEYS = ["trapArmMaxFallDiameters", "backToBackWcMinIn", "fixtureOutletToTrapMaxIn", "wetVentMaxUpstreamFixtures", "dryVentMinRiseAboveFloodRimIn", "aavMinAboveDrainIn", "aavStackMinAboveFloodRimIn", "ventUpsizeOverFt"] as const;
 const VENTING_BOOLEAN_KEYS = ["aavRequireSameFloor", "aavRequireOpenAirVent"] as const;
 
 function readProjectPlumbingSettingsEntry(m: ModelState): Record<string, unknown> | null {

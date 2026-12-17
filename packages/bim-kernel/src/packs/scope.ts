@@ -11,7 +11,7 @@
  * Outside any scope the built-in set is in force, which is exactly the
  * behaviour before packs existed.
  */
-import { BUILTIN_PACK_SET, type PackSet } from "./set";
+import { BUILTIN_PACK_SET, packScopeEpoch, type PackSet } from "./set";
 import type { ModelState } from "../types";
 
 let current: PackSet | null = null;
@@ -26,6 +26,7 @@ export function withPackSet<R>(set: PackSet | null | undefined, fn: () => R): R 
   if (!set || set === current) return fn();
   const previous = current;
   current = set;
+  packScopeEpoch.value++;
   try {
     const result = fn();
     if (isThenable(result)) {
@@ -36,6 +37,7 @@ export function withPackSet<R>(set: PackSet | null | undefined, fn: () => R): R 
     return result;
   } finally {
     current = previous;
+    packScopeEpoch.value++;
   }
 }
 

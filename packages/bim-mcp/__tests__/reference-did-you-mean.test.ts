@@ -88,6 +88,21 @@ describe("reference-did-you-mean", () => {
     })]);
   });
 
+  it("lists the vent trim under modeling and identifies the plumbing add-on it needs", async () => {
+    const args = { stage: "model", search: "vent dead leg" };
+    const missing = await reference({ ...args, target_add_ons: ["mechanical"] });
+    expect(missing.recipes).toEqual([expect.objectContaining({
+      name: "Trim a vent dead leg back to its tee",
+      required_add_ons: ["plumbing_gas"],
+      capability: expect.objectContaining({ status: "missing_from_target", missing: ["plumbing_gas"] }),
+    })]);
+    const present = await reference({ ...args, target_add_ons: ["plumbing_gas"] });
+    expect(present.recipes).toEqual([expect.objectContaining({
+      name: "Trim a vent dead leg back to its tee",
+      capability: expect.objectContaining({ status: "runner_ready" }),
+    })]);
+  });
+
   it("distinguishes manual app steps from a missing script runner without affecting saved state", async () => {
     const before = await models.head("demo");
     const answer = await reference({ stage: "exchange" }, false);

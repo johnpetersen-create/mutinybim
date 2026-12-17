@@ -842,7 +842,9 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
     if (!el || hidden.has(el.id)) return [];
     const where = el.kind === "run_fitting" ? abs3(elements, el.levelId, el.position) : el.kind === "run_segment" ? abs3(elements, el.levelId, el.start) : undefined;
     const levelId = el.kind === "run_fitting" || el.kind === "run_segment" || el.kind === "part" ? el.levelId : null;
-    const name = el.kind === "run_fitting" ? el.label : el.kind === "part" ? partName(elements, el.id) : "BRANCH";
+    // A pipe reached straight from a fitting (the second arm of a double sanitary tee or double wye) is named by that fitting.
+    const from = elements[idOf(at)];
+    const name = el.kind === "run_fitting" ? el.label : el.kind === "part" ? partName(elements, el.id) : el.kind === "run_segment" && from?.kind === "run_fitting" ? from.label : "BRANCH";
     if (el.kind === "part") return line(k, at, null);
     if (el.kind === "load_point") {
       // A load point on a run end stands for what is connected there (a typical unit): a terminal at that end, named by its mark.

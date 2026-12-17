@@ -125,7 +125,8 @@ export function teeProportions(
 ): { runHalf: number; branchTakeout: number } {
   const style = pipeBranchStyle(family);
   const sweep = family.pipe?.branch?.sweep ?? false;
-  const combination = family.id === "dwv.combo_wye_eighth" || family.pipe?.branch?.style === "combo_wye";
+  // A long-turn pattern takes the combination's longer body and take-out.
+  const combination = family.id === "dwv.combo_wye_eighth" || family.pipe?.branch?.style === "combo_wye" || family.pipe?.branch?.longTurn === true;
   const isTrueLateralWye = lateral45 && style === "wye";
   const runHalf =
     combination || isTrueLateralWye
@@ -169,8 +170,10 @@ export function hostedHalfLength(elements: Elements, f: RunFitting, rf: Resolved
   if (host?.kind !== "run_segment") return 0;
   const runOd = odOf(host.size);
   if (f.fittingType === "accessory") return layingLength(rf.family, rf.params, runOd) / 2;
-  const branch = f.ports[0];
-  return branch ? teeProportions(rf.family, rf.params, runOd, odOf(branch.size), hasLateralPort(f, rf.family, branch.direction, segmentAxis(host))).runHalf : 0;
+  // A double fitting reaches as far as its longer branch needs.
+  let half = 0;
+  for (const branch of f.ports) half = Math.max(half, teeProportions(rf.family, rf.params, runOd, odOf(branch.size), hasLateralPort(f, rf.family, branch.direction, segmentAxis(host))).runHalf);
+  return half;
 }
 
 // ------------------------------------------------------------------ bodies
@@ -248,9 +251,41 @@ function smoothTubeRings(pts: readonly RunPoint[], tangents: readonly RunPoint[]
 }
 
 function teeBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): FittingBody {
-  const port = f.ports[0];
   const host = hostOf(elements, f);
-  if (!port || !host) return emptyPipeBody(f, rf.family);
+  if (!f.ports[0] || !host) return emptyPipeBody(f, rf.family);
+  // One run body and a branch per opening: a double fitting (`hosted-double.ts`) has two, on opposite sides.
+  const parts = f.ports.map((port) => teeBranch(elements, f, rf, host, port));
+  const runHalf = Math.max(...parts.map((b) => b.runHalf));
+  const u = segmentAxis(host);
+  const runOd = odOf(host.size);
+  const P = f.position;
+  const run: Tube = { rings: [ring(add3(P, scale3(u, -runHalf)), u, runOd * 1.04), ring(add3(P, scale3(u, runHalf)), u, runOd * 1.04)], faceted: true };
+  const faces: Record<string, ConnectorFace> = {};
+  const takeoffs: Record<string, number> = {};
+  for (const b of parts) {
+    faces[b.port.id] = { center: b.end, normal: b.n, size: b.port.size };
+    takeoffs[b.port.id] = b.branchTakeout;
+  }
+  const [first, ...more] = parts;
+  return {
+    family: rf.family,
+    tubes: [
+      run,
+      ...(first ? [first.branch] : []),
+      hubTube(add3(P, scale3(u, runHalf)), u, runOd, rf.params),
+      hubTube(add3(P, scale3(u, -runHalf)), neg3(u), runOd, rf.params),
+      ...(first ? [hubTube(first.end, first.n, odOf(first.port.size), rf.params)] : []),
+      ...more.flatMap((b) => [b.branch, hubTube(b.end, b.n, odOf(b.port.size), rf.params)]),
+    ],
+    plates: [],
+    faces,
+    takeoffs,
+    lengthMm: 2 * runHalf,
+  };
+}
+
+/** One branch of a hosted tee or wye: its barrel, where its hub ends, and how much run it needs. */
+function teeBranch(elements: Elements, f: RunFitting, rf: ResolvedFitting, host: RunSegment, port: RunPort): { port: RunPort; branch: Tube; end: RunPoint; n: RunPoint; runHalf: number; branchTakeout: number } {
   const u = segmentAxis(host);
   const runOd = odOf(host.size);
   const branchOd = odOf(port.size);
@@ -263,7 +298,6 @@ function teeBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
   const has45LateralPort = hasLateralPort(f, rf.family, port.direction, u);
   const { runHalf, branchTakeout } = teeProportions(rf.family, rf.params, runOd, branchOd, has45LateralPort);
   const end = add3(P, scale3(n, branchTakeout));
-  const run: Tube = { rings: [ring(add3(P, scale3(u, -runHalf)), u, runOd * 1.04), ring(add3(P, scale3(u, runHalf)), u, runOd * 1.04)], faceted: true };
   // Orthogonalize `flow` against `n` so swept branch stays cleanly in the (flow, n) plane.
   const flowProj = sub3(flow, scale3(n, dot3(flow, n)));
   const dFlow = len3(flowProj) > 1e-4 ? unit3(flowProj) : axisAcross(n);
@@ -298,14 +332,7 @@ function teeBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
     const throat = add3(P, scale3(n, 0.5 * runOd));
     branch = { rings: [ring(P, n, branchOd), ring(throat, n, branchOd), ring(end, n, branchOd)], faceted: true };
   }
-  return {
-    family: rf.family,
-    tubes: [run, branch, hubTube(add3(P, scale3(u, runHalf)), u, runOd, rf.params), hubTube(add3(P, scale3(u, -runHalf)), neg3(u), runOd, rf.params), hubTube(end, n, branchOd, rf.params)],
-    plates: [],
-    faces: { [port.id]: { center: end, normal: n, size: port.size } },
-    takeoffs: { [port.id]: branchTakeout },
-    lengthMm: 2 * runHalf,
-  };
+  return { port, branch, end, n, runHalf, branchTakeout };
 }
 
 function isSegmentLink(elements: Elements, p: RunPort): boolean {

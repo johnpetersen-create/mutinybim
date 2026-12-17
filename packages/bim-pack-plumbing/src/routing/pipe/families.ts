@@ -259,6 +259,7 @@ export const PIPE_FITTING_FAMILIES: readonly FittingFamily[] = [
   family({ id: "pipe.gas.pe_reducer", name: "PE reducer, fusion", trade: "PE fusion reducer", types: ["transition"], loss: "transition", info: peGas("reducer"), description: "Changes PE size." }),
   family({ id: "pipe.gas.pe_cap", name: "PE cap, fusion", trade: "PE end cap", types: ["cap"], loss: "cap", info: peGas("cap"), description: "Closes an open PE end." }),
   // ------------------------------------------------------------ generic (pipe routed before the library had families)
+  // (The double fittings follow the generic rows: ids and order above are frozen.)
   ...(["elbow", "transition", "tee", "wye", "cap"] as const).map(
     (t): FittingFamily =>
       family({
@@ -279,6 +280,64 @@ export const PIPE_FITTING_FAMILIES: readonly FittingFamily[] = [
         description: "Generic pipe fitting from before the pipe library; swap it for a typed fitting.",
       }),
   ),
+  // ------------------------------------------------------------ double fittings (#1176): two branches from opposite sides at one point
+  // A second branch routed opposite a single one at the same point makes it the
+  // double (`pipe.doubleOf`); the first listed for a single family is the default.
+  family({
+    id: "dwv.double_sanitary_tee",
+    name: "Double sanitary tee",
+    trade: "Double sanitary tee (sanitary cross)",
+    types: ["tee", "wye"],
+    loss: "not_calculated",
+    info: dwv("tee", { branch: { angleDeg: 90, sweep: true }, direction: { hv: true, vh: false, hh: false }, doubleOf: "dwv.sanitary_tee" }),
+    description:
+      "Two branches sweeping down into a stack from opposite sides at one height: back-to-back fixtures on a common vent. Only where horizontal flow enters a vertical stack. Not for back-to-back water closets or fixtures with pumped discharge; use a double fixture fitting there (check the adopted code).",
+  }),
+  family({
+    id: "dwv.double_fixture_fitting",
+    name: "Double fixture fitting",
+    trade: "Double fixture fitting (long-turn double tee-wye)",
+    types: ["tee", "wye"],
+    loss: "not_calculated",
+    info: dwv("tee", { branch: { angleDeg: 90, sweep: true, longTurn: true }, direction: { hv: true, vh: false, hh: false }, doubleOf: "dwv.sanitary_tee" }),
+    description: "A double sanitary tee with a longer turn into the stack, for back-to-back water closets and fixtures a short-pattern double sanitary tee may not take. Horizontal to vertical only.",
+  }),
+  family({
+    id: "dwv.double_wye",
+    name: "Double wye (45°)",
+    trade: "Double wye",
+    types: ["tee", "wye"],
+    loss: "not_calculated",
+    info: dwv("tee", { branch: { angleDeg: 45, sweep: false }, direction: ANY, doubleOf: "dwv.wye" }),
+    description: "Two branches entering at 45° in the direction of flow from opposite sides at one point.",
+  }),
+  family({
+    id: "dwv.double_combo_wye_eighth",
+    name: "Double combination wye & 1/8 bend",
+    trade: "Double combination wye and eighth bend",
+    types: ["tee", "wye"],
+    loss: "not_calculated",
+    info: dwv("tee", { branch: { angleDeg: 90, sweep: true, style: "combo_wye" }, direction: ANY, doubleOf: "dwv.combo_wye_eighth" }),
+    description: "Two combination wye & 1/8 bend branches from opposite sides at one point: each leaves square and joins the flow at 45°. Any change of direction.",
+  }),
+  family({
+    id: "dwv.double_vent_tee",
+    name: "Double vent tee",
+    trade: "Vent cross",
+    types: ["tee", "wye"],
+    loss: "not_calculated",
+    info: dwv("tee", { branch: { angleDeg: 90, sweep: false }, ventOnly: true, doubleOf: "dwv.vent_tee" }),
+    description: "Square cross for dry vent piping, two vents joining from opposite sides; no sweep, so not for drainage.",
+  }),
+  family({
+    id: "pipe.water.cross",
+    name: "Cross",
+    trade: "Cross (straight or reducing)",
+    types: ["tee", "wye"],
+    loss: "pipe_k",
+    info: water("tee", { branch: { angleDeg: 90, sweep: false }, lOverD: { branch: 60, main: 20 }, doubleOf: "pipe.water.tee" }),
+    description: "Two branches leaving opposite sides of a water line at one point.",
+  }),
 ];
 
 // ------------------------------------------------------------------ slot defaults

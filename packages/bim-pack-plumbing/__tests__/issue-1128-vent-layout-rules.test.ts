@@ -81,7 +81,7 @@ describe("the rules as lint sees them", () => {
     expect(ventLayoutRules.map((r) => r.id)).toEqual([...VENT_LAYOUT_RULES]);
     for (const r of ventLayoutRules) {
       expect(r.version).toBe(1);
-      expect(r.title).toMatch(/IPC (Table )?9\d\d/);
+      expect(r.title).toMatch(r.id === "common-vent" ? /IPC 706\.3/ : /IPC (Table )?9\d\d/);
       expect(r.scope).toBe("system");
     }
   });

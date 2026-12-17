@@ -1,7 +1,8 @@
 import { refuse } from "../command-core";
 import type { BimElement } from "../types";
 import { chooseFitting } from "./follow-core";
-import { familyMismatch, fittingFamily } from "./fittings/library";
+import { familyMismatch, fittingFamily, resolveParams } from "./fittings/library";
+import { doubleFamilyFor, isDoubleBranch } from "./hosted-double";
 import { branchLabelOnFace } from "../registry/fitting-family-point";
 import { runLabel } from "./validate";
 import type { MepSystem, RunFitting, RunSize } from "./types";
@@ -35,6 +36,12 @@ export function refitForSize(elements: Readonly<Record<string, BimElement>>, sys
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     refuse("profile_incompatible", `The ${name} can't follow the new size: ${why}, and ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`, [f.id]);
+  }
+  // A double fitting stays double: the system's choice for one branch, as its double (`hosted-double.ts`).
+  if (isDoubleBranch(f) && choice.fields.family) {
+    const double = doubleFamilyFor(choice.fields.family);
+    if (!double) refuse("profile_incompatible", `The ${name} can't follow the new size: ${why}, and no double fitting is made for the system's choice here`, [f.id]);
+    choice = { fields: { family: double.id, params: resolveParams(double, choice.fields.params) }, branchLabel: double.name };
   }
   const next = fittingFamily(choice.fields.family ?? "");
   const { coefficientOverride: _cleared, family: _old, params: _oldParams, ...rest } = f;

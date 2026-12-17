@@ -20,6 +20,13 @@ import { packTrustOf, type InstallReview } from "./trust";
 let firstPartyBase: readonly Pack[] = [];
 let baseRevision = 0;
 
+/**
+ * Bumped whenever the set in force, the first-party base or the read recorder
+ * changes. A cache of a set's table kept outside the set is good while the
+ * epoch it was taken at holds: one read on a hot path instead of three calls.
+ */
+export const packScopeEpoch = { value: 0 };
+
 /** The installed first-party packs, in first-party order. */
 export function installedFirstPartyPacks(): readonly Pack[] {
   return firstPartyBase;
@@ -113,6 +120,7 @@ function installBase(packs: readonly Pack[], asProvisional: boolean): void {
   PackSet.create(ordered);
   firstPartyBase = Object.freeze(ordered);
   baseRevision++;
+  packScopeEpoch.value++;
 }
 
 // ── Read recording (round 9 lane K9) ────────────────────────────────────────
@@ -145,10 +153,15 @@ export interface RecordedPoint {
 
 let readRecorder: PackSetReadRecorder | null = null;
 
+function setReadRecorder(recorder: PackSetReadRecorder | null): void {
+  readRecorder = recorder;
+  packScopeEpoch.value++;
+}
+
 /** Install `recorder` (null: none) and return the one it replaces; the caller puts that back. Synchronous use only. */
 export function swapPackSetReadRecorder(recorder: PackSetReadRecorder | null): PackSetReadRecorder | null {
   const previous = readRecorder;
-  readRecorder = recorder;
+  setReadRecorder(recorder);
   return previous;
 }
 
@@ -167,7 +180,7 @@ export function recordPackSetReads<R>(recorder: PackSetReadRecorder | null, fn: 
   try {
     return fn();
   } finally {
-    readRecorder = previous;
+    setReadRecorder(previous);
   }
 }
 
@@ -193,7 +206,7 @@ export function samePackSetRead(a: PackSet, b: PackSet, kind: PackSetReadKind, i
     if (kind === PACK_SET_READ.pack) return a.pack(id) === b.pack(id);
     return sameRows(a.contributedRows(kind, id), b.contributedRows(kind, id));
   } finally {
-    readRecorder = previous;
+    setReadRecorder(previous);
   }
 }
 
@@ -522,17 +535,17 @@ export class PackSet {
     // Always kept (a table built outside any recording is read inside one later).
     const outer = readRecorder;
     const reads: PackSetRead[] = [];
-    readRecorder = {
+    setReadRecorder({
       note(kind, target) {
         if (!reads.some((r) => r.kind === kind && r.target === target)) reads.push({ kind, target });
         outer?.note(kind, target);
       },
-    };
+    });
     let value: V;
     try {
       value = compute(this);
     } finally {
-      readRecorder = outer;
+      setReadRecorder(outer);
     }
     this.memos.set(key, { value, reads });
     return value;

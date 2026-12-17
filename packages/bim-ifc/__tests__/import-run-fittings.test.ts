@@ -11,7 +11,7 @@
  * model with its reason, and a join that can't be made is listed in the
  * report.
  */
-import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, importChunks, landImport, planIfcImport, validateModel, type BimElement, type IfcImportPlan, type ImportPort, type ImportProduct, type ImportSource, type ModelState, type PortRef, type RunSegment } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, importChunks, isDoubleBranch, landImport, planIfcImport, validateModel, type BimElement, type IfcImportPlan, type ImportPort, type ImportProduct, type ImportSource, type ModelState, type PortRef, type RunSegment } from "@permitzip/bim-kernel";
 import { building, defineScript, equipment, parts, routes, runScript, sliceModel, units, type ScriptDefinition } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { exportIfc, importIfc, readIfcSource } from "../src";
@@ -453,11 +453,139 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
     }
   });
 
+  it("preserves the side of a single imported tap whose only opening is named branch_2", async () => {
+    const { model, tap } = await withBranches();
+    const { text, report } = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
+    const read = readIfcSource(text, READ);
+    const products = read.products.map((p) => p.sourceId !== report.globalIds[tap.id] ? p : {
+      ...p, ports: p.ports.map((port) => port.name === "branch" ? { ...port, name: "branch_2" } : port),
+    });
+    const plan = planIfcImport({ ...read, products }, { model: empty(), ...PLAN });
+    const got = twins(model, report.globalIds, plan).twin(tap.id);
+    if (got?.kind !== "run_fitting") throw new Error("missing imported tap");
+    expect(got.ports.map((p) => p.id)).toEqual(["branch_2"]);
+    expect(isDoubleBranch(got)).toBe(false);
+    const landed = landImport(empty(), plan.records);
+    expect(landed.dropped).toEqual([]);
+    const saved = landed.model.elements[got.id];
+    if (saved?.kind !== "run_fitting") throw new Error("missing saved tap");
+    expect(saved.ports[0]?.direction).toEqual(tap.ports[0]?.direction);
+    expect(saved.ports[0]?.position).toEqual(tap.ports[0]?.position);
+    expectLinksMutual(Object.values(landed.model.elements));
+    expect(runIssues(landed.model)).toEqual([]);
+  });
+
+  it("leaves a fitting linked when two opposed pipes share a single source opening", async () => {
+    const model = (await build(dwvFittingRules, { slide_hosted: true })).head;
+    const tee = ofKind(Object.values(model.elements), "run_fitting").find((f) => f.family === "dwv.double_sanitary_tee");
+    if (!tee) throw new Error("missing double sanitary tee");
+    const { text, report } = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
+    const read = readIfcSource(text, READ);
+    const product = read.products.find((p) => p.sourceId === report.globalIds[tee.id]);
+    const a = product?.ports.find((p) => p.name === "branch");
+    const b = product?.ports.find((p) => p.name === "branch_2");
+    if (!a || !b || a.connectedTo.length !== 1 || b.connectedTo.length !== 1) throw new Error("missing branch connections");
+    const control = planIfcImport(read, { model: empty(), ...PLAN });
+    expect(twins(model, report.globalIds, control).twin(tee.id)).toMatchObject({ family: tee.family });
+
+    // Keep both pipes and all positions. Move the second join onto the first opening at both ends.
+    const products = read.products.map((p) => ({
+      ...p,
+      ports: p.ports.filter((port) => port.id !== b.id).map((port) => ({
+        ...port,
+        connectedTo: port.id === a.id ? [...a.connectedTo, ...b.connectedTo] : port.connectedTo.map((id) => id === b.id ? a.id : id),
+      })),
+    }));
+    const plan = planIfcImport({ ...read, products }, { model: empty(), ...PLAN });
+    const { twin } = twins(model, report.globalIds, plan);
+    expect(twin(tee.id)).toBeUndefined();
+    expect(JSON.stringify(fittingLine(plan))).toContain("one of its openings joins more than one thing");
+    for (const port of tee.ports) {
+      const link = port.link;
+      const leg = link && twin(link.elementId);
+      if (!link || leg?.kind !== "run_segment") throw new Error("missing branch pipe");
+      expect(leg.links[link.port === "start" ? "start" : "end"]).toBeUndefined();
+    }
+    expectLinksMutual(plan.records);
+  });
+
+  it("keeps the fitting linked when only the second arm exceeds the riser size", async () => {
+    const model = (await build(dwvFittingRules, { slide_hosted: true })).head;
+    const tee = ofKind(Object.values(model.elements), "run_fitting").find((f) => f.family === "dwv.double_sanitary_tee");
+    const arm = tee?.ports.find((p) => p.id === "branch_2")?.link;
+    if (!tee || !arm) throw new Error("missing second arm");
+    const { text, report } = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
+    const read = readIfcSource(text, READ);
+    const control = planIfcImport(read, { model: empty(), ...PLAN });
+    expect(twins(model, report.globalIds, control).twin(tee.id)).toMatchObject({ family: tee.family });
+
+    // The riser is 2 inches. Preserve both headings and joins, but specify a 3 inch second arm.
+    const products = read.products.map((p) => p.sourceId === report.globalIds[arm.elementId]
+      ? { ...p, runSizing: { ...p.runSizing, nominalMm: 3 * 25.4 } }
+      : p);
+    const plan = planIfcImport({ ...read, products }, { model: empty(), ...PLAN });
+    const { twin } = twins(model, report.globalIds, plan);
+    expect(twin(arm.elementId)).toMatchObject({ kind: "run_segment", size: { nominalMm: 3 * 25.4 } });
+    expect(twin(tee.id)).toBeUndefined();
+    expect(JSON.stringify(fittingLine(plan))).toContain("second branch is larger");
+    for (const { link } of tee.ports) {
+      const leg = link && twin(link.elementId);
+      if (!link || leg?.kind !== "run_segment") throw new Error("missing branch pipe");
+      expect(leg.links[link.port === "start" ? "start" : "end"]).toBeUndefined();
+    }
+    expectLinksMutual(plan.records);
+  });
+
+  it("leaves perpendicular coincident pipe branches linked instead of inventing an opposite outlet", async () => {
+    const model = (await build(dwvFittingRules, { slide_hosted: true })).head;
+    const fitting = ofKind(Object.values(model.elements), "run_fitting").find((f) => f.family === "dwv.double_sanitary_tee");
+    const ref = fitting?.ports.find((p) => p.id === "branch_2")?.link;
+    const leg = ref && model.elements[ref.elementId];
+    if (!fitting || !ref || leg?.kind !== "run_segment") throw new Error("missing second branch");
+    // Both pipes still start on the riser. The second leaves north instead of west.
+    const [a, b] = ref.port === "start" ? [leg.start, leg.end] : [leg.end, leg.start];
+    const far = { x: a.x, y: a.y + Math.hypot(b.x - a.x, b.y - a.y), z: b.z };
+    const changed = { ...leg, ...(ref.port === "start" ? { end: far } : { start: far }) };
+    const { plan, twin } = roundTrip({ ...model, elements: { ...model.elements, [leg.id]: changed } });
+    expect(twin(leg.id)?.kind).toBe("run_segment");
+    expect(twin(fitting.id)).toBeUndefined();
+    expect(JSON.stringify(fittingLine(plan))).toContain("opposite");
+    expectLinksMutual(plan.records);
+  });
+
+  it("leaves a vent unjoined when the file connects it to the bottom of the stack", async () => {
+    const model = (await build(dwvFittingRules, { slide_hosted: true })).head;
+    const stack = model.elements["demo-dwv-riser-s1"];
+    const vent = model.elements["demo-dwv-vtr-s1"];
+    if (stack?.kind !== "run_segment" || vent?.kind !== "run_segment") throw new Error("missing stack or vent");
+    // Same size, collinear and explicitly linked, but on the wrong end of the drain.
+    const { plan, twin } = roundTrip({ ...model, elements: {
+      ...model.elements,
+      [stack.id]: { ...stack, links: { start: { elementId: vent.id, port: "end" } } },
+      [vent.id]: { ...vent, start: { ...stack.start, z: stack.start.z - FT }, end: stack.start, links: { end: { elementId: stack.id, port: "start" } } },
+    } });
+    for (const id of [stack.id, vent.id]) {
+      const run = twin(id);
+      if (run?.kind !== "run_segment") throw new Error("missing imported pipe");
+      expect(run.links).toEqual({});
+    }
+    expect(joinNotes(plan).join(" ")).toContain("the file puts them in different systems");
+    expectLinksMutual(plan.records);
+  });
+
   it("keeps the 45° lateral and the square branch distinct on the same resized, pitched drain", async () => {
     const model = (await build(dwvFittingRules, { slide_hosted: true })).head;
     const { plan, fittings, twin, twinRef } = roundTrip(model);
     const branches = fittings.filter((f) => f.host);
-    expect(branches.map((f) => f.family).sort()).toEqual(["dwv.combo_wye_eighth", "dwv.wye"]);
+    expect(model.elements["demo-dwv-riser-s1"]).toMatchObject({ links: { end: { elementId: "demo-dwv-vtr-s1", port: "start" } } });
+    expect(model.elements["demo-dwv-vtr-s1"]).toMatchObject({ links: { start: { elementId: "demo-dwv-riser-s1", port: "end" } } });
+    const stack = twin("demo-dwv-riser-s1");
+    const vent = twin("demo-dwv-vtr-s1");
+    if (stack?.kind !== "run_segment" || vent?.kind !== "run_segment") throw new Error("missing imported stack or vent");
+    expect(stack.links.end).toEqual({ elementId: vent.id, port: "start" });
+    expect(vent.links.start).toEqual({ elementId: stack.id, port: "end" });
+    // The example's back-to-back lavatories add a double sanitary tee on their riser (#1176): both openings come back.
+    expect(branches.map((f) => f.family).sort()).toEqual(["dwv.combo_wye_eighth", "dwv.double_sanitary_tee", "dwv.wye"]);
     for (const f of branches) {
       const got = twin(f.id);
       if (!f.host || got?.kind !== "run_fitting") throw new Error(`${f.label} did not come back as a hosted fitting`);
@@ -478,7 +606,8 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
     const model = (await build(dwvFittingRules, { slide_hosted: true })).head;
     const { text, report } = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
     const read = readIfcSource(text, READ);
-    const branches = ofKind(Object.values(model.elements), "run_fitting").filter((fit) => fit.host);
+    // The 45° lateral and the square branch on the sloped drain (the example's riser carries a double sanitary tee as well).
+    const branches = ofKind(Object.values(model.elements), "run_fitting").filter((fit) => fit.host?.segmentId === "demo-dwv-trunk-s1");
     expect(branches).toHaveLength(2);
     for (const f of branches) {
       const trunkPort = read.products.find((p) => p.sourceId === report.globalIds[f.id])?.ports.find((p) => p.name === "Trunk");

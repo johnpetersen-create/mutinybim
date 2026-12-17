@@ -88,6 +88,18 @@ Sanitary or storm piping that falls along its run, pumped discharge lifted to an
 
 Uses: `routes.along`, `routes.connectInto`, `routes.pipe`
 
+## Trim a vent dead leg back to its tee
+
+Task: pipe routing
+
+A riser (a VTR, a stack) with a capped dead leg below a header tee: trim the leg back to the tee so the vent drains back (IPC 905.2), and raise or lower the riser's open top, each along its own axis in one undo step.
+
+1. Read the riser piece and its takeoffs: reads.kinds with run_segment and run_fitting; the tee's id is in the piece's `branches`.
+2. routes.trimExtend({ mode: "axis", primaryId: <riser piece>, toFitting: <tee id> }): the leg and its cap go and the tee becomes an elbow; closeWith: "cap" keeps the tee and plugs the riser just past it.
+3. routes.trimExtend({ mode: "axis", primaryId, end: "top", toHeight }) or by: units.ft(n) to move the open terminal; routes.deleteRun removes a whole run, never part of one.
+
+Uses: `routes.trimExtend`, `routes.branch`, `routes.along`
+
 ## Walls, doors and windows
 
 Task: walls

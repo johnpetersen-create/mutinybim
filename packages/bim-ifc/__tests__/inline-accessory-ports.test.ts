@@ -23,8 +23,8 @@ beforeAll(() => {
 
 describe("inline items on a pipe", () => {
   it("the showcase has the expected inline items this checks, with no ports of their own in the model", () => {
-    // Includes the P-001 air admittance valve detail's stack-base cleanout (#1112).
-    expect(items.length).toBe(12);
+    // Includes one stack-base cleanout on P-001 and two on P-105.
+    expect(items.length).toBe(14);
     for (const item of items) expect({ id: item.id, ports: item.ports.length, hosted: item.host !== undefined }).toEqual({ id: item.id, ports: 0, hosted: true });
   });
 

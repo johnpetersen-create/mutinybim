@@ -1,6 +1,7 @@
 import { resolveConnectors } from "../parts";
 import { angleBetween, connectorAccepts, dist3, sub3, worldConnector, type WorldConnector } from "../routing/geometry";
 import { connectorDomainOf, sameSize } from "../routing/rules";
+import { endJoinsAcrossSystems } from "../routing/service-branch";
 import type { PortRef, RunDomain, RunFitting, RunPoint, RunSegment, RunSize } from "../routing/types";
 import type { BimElement, ElementId, Level, PartInstance, PartTypeElement } from "../types";
 import type { ImportJoin, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
@@ -15,7 +16,8 @@ import type { ImportJoin, ImportPoint, ImportPort, ImportProduct, ImportSource }
  *   those pieces get the link back here, and the run a branch fitting sits
  *   on lists it.
  * - Two straight pieces the file joins end to end are linked to each other
- *   when they run straight on at one size in one system.
+ *   when they run straight on at one size in one system or through an
+ *   allowed service continuation, using the same port rule as validation.
  * - A run's end, or a fitting's opening, on a part is linked to the part's
  *   connector that sits there, and the part to it, when the connector takes
  *   that run (its kind, what it carries, its size), as the model checks.
@@ -225,7 +227,7 @@ function joinSegments(input: JoinRunsInput, aId: ElementId, aProduct: ImportProd
   }
   if (dist3(endPoint(a, aEnd, aFloor), endPoint(b, bEnd, bFloor)) > input.toleranceMm) return "their ends don't meet where the file joins them";
   if (a.links[aEnd] || b.links[bEnd]) return "one of those ends is already joined to something else";
-  if (a.systemId !== b.systemId) return "the file puts them in different systems";
+  if (a.systemId !== b.systemId && !endJoinsAcrossSystems((id) => input.record(id), a, aEnd, b, bEnd)) return "the file puts them in different systems";
   const away = (seg: RunSegment, end: End) => (end === "start" ? sub3(seg.end, seg.start) : sub3(seg.start, seg.end));
   if (180 - angleBetween(away(a, aEnd), away(b, bEnd)) > STRAIGHT_DEG) return "the file joins them where they turn, with no fitting between them";
   if (!sameSize(a.size, b.size)) return "the file joins them where they change size, with no fitting between them";

@@ -51,8 +51,8 @@ function roundTrip(model: ModelState, editSource?: (source: ImportSource) => Imp
 const fittingLine = (plan: IfcImportPlan) => plan.report.classes.find((c) => c.classId === "mep.run_fitting");
 const near = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-// Includes the P-001 air admittance valve detail's stack-base cleanout (#1112).
-const SHOWCASE_INLINE_COUNT = 12;
+// Includes one stack-base cleanout on P-001 and two on P-105.
+const SHOWCASE_INLINE_COUNT = 14;
 const MODELS: ReadonlyArray<readonly [string, () => Promise<ModelState> | ModelState, number]> = [
   ["the showcase", () => createShowcaseDemoModel("inline-accessories"), SHOWCASE_INLINE_COUNT],
   ["domestic-water-recirc-pressure-loss", () => build(waterRecirc), 3],

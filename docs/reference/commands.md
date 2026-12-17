@@ -1936,11 +1936,16 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## trim_extend_runs
 
-- mode: "corner"|"single"|"multiple"
+- mode: "corner"|"single"|"multiple"|"axis"
 - primaryId: string
-- targetIds: string[]
+- targetIds?: string[]
 - keepSide?: "auto"|"start"|"end"
 - idPrefix?: string
+- end?: "start"|"end"|"top"|"bottom"
+- toHeightMm?: number
+- byMm?: number
+- toFittingId?: string
+- closeWith?: "auto"|"elbow"|"cap"
 
 ## undemolish_elements
 

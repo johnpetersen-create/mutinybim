@@ -30,7 +30,20 @@ export interface PipeFamilyInfo {
   /** Bends: centreline radius over the pipe's outside diameter. */
   readonly rOverD?: number;
   /** Branches: the angle the branch meets the run at, whether it sweeps into it, and its style. */
-  readonly branch?: { readonly angleDeg: number; readonly sweep: boolean; readonly style?: PipeBranchStyle };
+  readonly branch?: {
+    readonly angleDeg: number;
+    readonly sweep: boolean;
+    readonly style?: PipeBranchStyle;
+    /** A long-turn branch pattern: the branch sweeps further into the run, so the body is longer. */
+    readonly longTurn?: boolean;
+  };
+  /**
+   * Branches: this family takes two branches from opposite sides at one point
+   * on the run (a double tee, a double wye, a cross), and is the
+   * double of the single-branch family with this id. A second branch routed
+   * opposite an existing one at the same point merges into it as this family.
+   */
+  readonly doubleOf?: string;
   /** Inline items: laying length over the outside diameter. */
   readonly layingOverOd?: number;
   /** Typical equivalent length in diameters, per path. */

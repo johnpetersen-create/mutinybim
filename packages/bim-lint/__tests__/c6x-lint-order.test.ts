@@ -93,7 +93,7 @@ const ADDED_PLUMBING_DWV_VENTS = [
   "vent-takeoff-below-centerline",
 ];
 
-/** Plumbing venting layout rules (#1128: IPC 904.5, 905.2, 905.4, 905.5, 909.1, 909.2, 912.1, 912.2.1, 918), after the WS-2 code rules. */
+/** Plumbing venting layout rules (#1128: IPC 904.5, 905.2, 905.4, 905.5, 909.1, 909.2, 912.1, 912.2.1, 918; #1176: 706.3, 911), after the WS-2 code rules. */
 const ADDED_PLUMBING_VENT_LAYOUT = [
   "trap-arm-length",
   "trap-arm-fall",
@@ -104,6 +104,7 @@ const ADDED_PLUMBING_VENT_LAYOUT = [
   "vent-drain-back",
   "air-admittance-valve-check",
   "vent-header-sizing",
+  "common-vent",
 ];
 
 describe("c6x-lint-order", () => {

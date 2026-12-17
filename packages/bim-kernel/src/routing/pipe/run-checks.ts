@@ -11,6 +11,7 @@ import type { RunIssue } from "../validate";
 import { isGravity } from "./design";
 import { jointIssue } from "./families";
 import { hostedHalfLength } from "./geometry";
+import { doubleFamiliesOf, matchesBranchHeading } from "../hosted-double";
 import { isPumpedRunElement, isVerticalLeg } from "./gravity";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -204,8 +205,31 @@ export function hostedPipeIssues(elements: Elements, seg: RunSegment, issues: Ru
   for (let i = 1; i < spans.length; i++) {
     const a = spans[i - 1];
     const b = spans[i];
-    if (a && b && b.lo < a.hi - SPAN_TOL) issues.push({ code: "tap_spacing", message: `The ${a.name} and the ${b.name} overlap on the ${segName} by ${lengthText(a.hi - b.lo, units)}; move one along`, elementIds: [a.id, b.id] });
+    if (a && b && b.lo < a.hi - SPAN_TOL) {
+      const double = doubleHint(elements, seg, a.id, b.id, units);
+      issues.push({ code: "tap_spacing", message: `The ${a.name} and the ${b.name} overlap on the ${segName} by ${lengthText(a.hi - b.lo, units)}; move one along${double}`, elementIds: [a.id, b.id] });
+    }
   }
+}
+
+/**
+ * Two single branches from opposite sides that overlap: they can share one
+ * double fitting (`hosted-double.ts`) if they join the run at the same point.
+ * Says so, with how far apart they are now; "" otherwise.
+ */
+function doubleHint(elements: Elements, seg: RunSegment, aId: string, bId: string, units: UnitSystem): string {
+  const a = elements[aId];
+  const b = elements[bId];
+  if (a?.kind !== "run_fitting" || b?.kind !== "run_fitting" || !a.host || !b.host || a.host.face || b.host.face) return "";
+  if (a.ports.length !== 1 || b.ports.length !== 1) return "";
+  const riser = Math.hypot(segmentAxis(seg).x, segmentAxis(seg).y) < 1e-6;
+  const opposite = riser ? !!a.host.dir && !!b.host.dir && matchesBranchHeading(a.host.dir, { x: -b.host.dir.x, y: -b.host.dir.y }) : a.host.side !== b.host.side;
+  if (!opposite) return "";
+  const system = systemOf(elements, a);
+  const single = resolveFitting(system, a)?.family;
+  const double = single ? doubleFamiliesOf(single.id)[0] : undefined;
+  if (!double) return "";
+  return `, or bring both branches into it at the same ${riser ? "height" : "point"} (they are ${lengthText(Math.abs(a.host.s - b.host.s), units)} apart) and one ${double.name.toLowerCase()} takes both`;
 }
 
 /** Accessories: on the right kind of pipe (a test tee on a stack, a trap on a level arm) and with a joint that pipe takes. */

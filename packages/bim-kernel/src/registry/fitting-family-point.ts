@@ -1,8 +1,9 @@
 import type { SystemKind } from "../parts";
+import type { BimElement, PartInstance } from "../types";
 import { defineExtensionPoint } from "../packs/contract";
 import { firstPartyStoredOwner } from "../packs/first-party/manifests";
 import { activePackSet } from "../packs/scope";
-import { firstPartyBaseRevision, packNotLoadedMessage, packSetReadsRecorded, type PackSet } from "../packs/set";
+import { packNotLoadedMessage, packScopeEpoch, packSetReadsRecorded, type PackSet } from "../packs/set";
 import type { FittingFamily } from "../routing/fittings/library";
 import type { FittingChoice, FittingSlot, FittingType, RunDomain, RunSize } from "../routing/types";
 
@@ -49,6 +50,15 @@ export interface FittingFamilyRow {
    * be this fitting, in words, or null. Absent: the kernel's checks only.
    */
   readonly mismatch?: (family: FittingFamily, fitting: FittingFitContext) => string | null;
+  /**
+   * Additive, no version bump (#1176): which of this single-branch family's
+   * doubles (`pipe.doubleOf`) a second branch arriving opposite it makes, given
+   * the parts at the far end of each branch (null where a branch doesn't end on
+   * one): an add-on's own choice, such as a long-turn pattern where its code
+   * keeps two of a kind off the short one. Null or absent: the first double in
+   * library order. A double the route names in `fittings` wins over it.
+   */
+  readonly doubleFor?: (single: FittingFamily, ends: readonly (PartInstance | null)[], elements: Readonly<Record<string, BimElement>>) => string | null;
   /** What a placed fitting of this family is called, given its sizes (a reducing tee). Absent: the family's name. */
   readonly label?: (family: FittingFamily, sizes: readonly RunSize[], main: RunSize | undefined) => string;
   /** Contract 1.12.0 (additive): words printed after a hosted branch's name when it leaves its run through `face` ("rise from the top"); null for none. Absent: the name alone. */
@@ -142,15 +152,13 @@ const tableOf = (set: PackSet): FamilyTable => {
 
 const TABLE_KEY = "kernel.fitting_family#table";
 
-/** The last set's table (a family is resolved per fitting on hot paths); a recorded pass goes through `memo` so its reads are noted. */
-let last: { readonly set: PackSet; readonly revision: number; readonly table: FamilyTable } | null = null;
+/** The last set's table (a family is resolved per fitting on hot paths), good while the pack scope's epoch holds; never kept while reads are recorded, so a recorded pass goes through `memo` and its reads are noted. */
+let last: { readonly epoch: number; readonly table: FamilyTable } | null = null;
 
 function familyTable(): FamilyTable {
-  const set = activePackSet();
-  const revision = firstPartyBaseRevision();
-  if (last !== null && last.set === set && last.revision === revision && !packSetReadsRecorded()) return last.table;
-  const table = set.memo(TABLE_KEY, tableOf);
-  last = { set, revision, table };
+  if (last !== null && last.epoch === packScopeEpoch.value) return last.table;
+  const table = activePackSet().memo(TABLE_KEY, tableOf);
+  last = packSetReadsRecorded() ? null : { epoch: packScopeEpoch.value, table };
   return table;
 }
 

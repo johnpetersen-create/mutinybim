@@ -63,7 +63,7 @@ import { backflowDeviceKindOf } from "./backflow";
  *   gas-appliance-venting-check          gas-fired water heater/furnace/boiler with unconnected flue/combustion-air port or missing venting specification (IFGC 501.2 / 304)
  *   water-pressure-prv-required          domestic cold water system with static supply pressure > 80 psi and no PRV (IPC 604.8)
  *   gas-system-sizing-lint               IFGC gas system sizing, pressure-zone regulator, minimum inlet pressure and sediment-trap checks (IFGC 402.4 / 408.4 / 410)
- *   trap-arm-length … vent-header-sizing  where vents connect and how they are laid out (IPC 904.5, 905, 909, 912, 918; `ventLayoutRules`, #1128)
+ *   trap-arm-length … common-vent  where vents connect and how they are laid out (IPC 706.3, 904.5, 905, 909, 911, 912, 918; `ventLayoutRules`, #1128, #1176)
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -915,6 +915,7 @@ export const ventLayoutRules: readonly RuleDef[] = [
   ventLayoutRule({ id: "vent-drain-back", severity: "warning", fixTool: "bim_run_script", title: "Vent pipe that cannot drain back to a drain by gravity, or is joined to no drain (IPC 905.2)" }),
   ventLayoutRule({ id: "air-admittance-valve-check", severity: "error", fixTool: "bim_run_script", title: "Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7). Its listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review: the model does not show them" }),
   ventLayoutRule({ id: "vent-header-sizing", severity: "error", fixTool: "bim_resize_run", title: "Vent header smaller than the summed fixture units of its stacks and the longest developed length need (IPC 904.5 / Table 906.1)" }),
+  ventLayoutRule({ id: "common-vent", severity: "error", fixTool: "bim_run_script", title: "A short-pattern double sanitary tee may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3)" }),
 ];
 
 // ------------------------------------------------------------------ rules

@@ -108,18 +108,20 @@ export function drainageFittingIssue(elements: Elements, f: RunFitting): string 
   }
   if ((f.fittingType === "tee" || f.fittingType === "wye") && f.host) {
     const host = elements[f.host.segmentId];
-    const port = f.ports[0];
-    if (host?.kind !== "run_segment" || !port) return null;
+    if (host?.kind !== "run_segment" || !f.ports[0]) return null;
     // A lateral stores the direction it was cut for, including angles within the fitting tolerance.
     if (f.host.downstreamSign !== undefined && f.host.downstreamSign !== resolveSegmentFlowSign(elements, host)) {
       return `The ${name} would direct flow upstream. Keep the current flow direction or reroute the lateral first.`;
     }
-    const turn = branchOrientation(segmentAxis(host), port.direction);
-    const why = directionIssue(rf.family, turn, inches, design, "branch");
-    if (why) return why;
-    const b = linkedSegment(elements, f, port.id);
-    const t = b ? drainsToward(b.seg, b.end) : null;
-    if (b && t === false) return `The ${runLabel(elements, b.seg)} slopes away from the ${name}, so it can't drain into the run it joins; slope it down towards the ${name}`;
+    // Every branch it takes: a double fitting's two, from opposite sides.
+    for (const port of f.ports) {
+      const turn = branchOrientation(segmentAxis(host), port.direction);
+      const why = directionIssue(rf.family, turn, nominalInOf(port.size), design, "branch");
+      if (why) return why;
+      const b = linkedSegment(elements, f, port.id);
+      const t = b ? drainsToward(b.seg, b.end) : null;
+      if (b && t === false) return `The ${runLabel(elements, b.seg)} slopes away from the ${name}, so it can't drain into the run it joins; slope it down towards the ${name}`;
+    }
     return null;
   }
   if (f.fittingType === "transition") {

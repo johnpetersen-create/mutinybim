@@ -3,6 +3,7 @@ import { asElementId, type BimElement, type ElementId } from "../types";
 import { linksOf, portInfo, withLink } from "./geometry";
 import { systemRules, fittingLabel } from "./rules";
 import { findOrphanedFittingsAfterDelete } from "./topology";
+import { isDoubleBranch, withoutBranch } from "./hosted-double";
 import type { PortRef, RunFitting } from "./types";
 
 /** A link that a delete cuts: `keep` is the port on the element that stays. */
@@ -41,8 +42,13 @@ export function planRunDelete(reader: TrackedReader, removed: ReadonlySet<Elemen
     if (!el) continue;
     for (const [port, link] of linksOf(el)) {
       if (removed.has(link.elementId)) continue;
-      reader.get(link.elementId);
+      const kept = reader.get(link.elementId);
       cuts.push({ keep: link, gone: { elementId: id, port } });
+      // A double fitting that loses one branch halves back to a single one (`applyRunDelete`): its host and its other branch are part of that edit.
+      if (kept?.kind === "run_fitting" && kept.host && isDoubleBranch(kept)) {
+        reader.get(kept.host.segmentId);
+        for (const p of kept.ports) if (p.link && p.id !== link.port) reader.get(p.link.elementId);
+      }
     }
     if (el.kind === "run_fitting" && el.host && !removed.has(el.host.segmentId)) {
       reader.get(el.host.segmentId);
@@ -87,6 +93,25 @@ export function applyRunDelete(working: Record<string, BimElement>, plan: RunDel
   for (const cut of plan.cuts) {
     const keep = working[cut.keep.elementId];
     if (!keep) continue;
+    // Back-to-back branches on one double fitting: taking one off leaves the single fitting the other still needs (#1176).
+    if (keep.kind === "run_fitting" && keep.host && isDoubleBranch(keep)) {
+      const host = working[keep.host.segmentId];
+      const halved = host?.kind === "run_segment" ? withoutBranch(host, keep, cut.keep.port) : null;
+      if (halved) {
+        working[keep.id] = halved.fitting;
+        touched.push(keep.id);
+        const still = halved.fitting.ports[0]?.link;
+        const other = still ? working[still.elementId] : undefined;
+        if (halved.renamed && still && other) {
+          const relinked = withLink(other, still.port, { elementId: keep.id, port: halved.renamed.to });
+          if (relinked) {
+            working[relinked.id] = relinked;
+            touched.push(relinked.id);
+          }
+        }
+        continue;
+      }
+    }
     const next = withLink(keep, cut.keep.port, null);
     if (!next) continue;
     working[next.id] = next;

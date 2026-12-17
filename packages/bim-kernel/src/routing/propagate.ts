@@ -1,7 +1,8 @@
 import { KernelError, type TrackedReader } from "../model";
 import type { BimElement, ElementId, PartInstance } from "../types";
-import { add3, dot3, hostedPoints, len3, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
-import { segmentWidthAxis, straightPiece } from "./fittings/geometry";
+import { add3, dot3, len3, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
+import { hostedPortsAt } from "./hosted-double";
+import { straightPiece } from "./fittings/geometry";
 import { bentFlex } from "./flex";
 import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
 import { partLabelOf, runLabel } from "./validate";
@@ -284,10 +285,12 @@ export class RunPropagator {
         );
       }
       const s = Math.round((f.host.s + along) * 1000) / 1000;
-      const at = hostedPoints(host, s, f.host.side, f.host.dir, f.host.face, f.host.t, f.host.dir ? segmentWidthAxis(this.working, host) : undefined, f.host);
+      const at = hostedPortsAt(this.working, host, { ...f.host, s }, f.ports);
       const was = f.ports[0]?.position;
       this.moved.set(f.id, d);
-      this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: f.ports.map((p) => ({ ...p, position: at.branch, direction: at.outward })) });
+      this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: at.ports });
+      // A double fitting: the branch on the other side slides with it.
+      this.followOtherBranches(f, at.ports, port);
       // A level push along a pitched trunk: the takeoff followed the trunk's fall, so its branch takes that change in height too.
       const fall = was && !onAxis ? Math.round((at.branch.z - was.z - d.z) * 1000) / 1000 : 0;
       if (Math.abs(fall) > EPS) {
@@ -439,9 +442,11 @@ export class RunPropagator {
             );
           }
           const s = Math.round((el.host.s + dot3(r, axis)) * 1000) / 1000;
-          const at = hostedPoints(host, s, el.host.side, el.host.dir, el.host.face, el.host.t, el.host.dir ? segmentWidthAxis(this.working, host) : undefined, el.host);
+          const at = hostedPortsAt(this.working, host, { ...el.host, s }, el.ports);
           wave.set(el.id, dz);
-          this.set({ ...el, host: { ...el.host, s }, position: at.onAxis, ports: el.ports.map((p) => ({ ...p, position: at.branch, direction: at.outward })) });
+          this.set({ ...el, host: { ...el.host, s }, position: at.onAxis, ports: at.ports });
+          // A double fitting: the branch on the other side settles by the same height.
+          for (const p of el.ports) if (p.id !== entering.port && p.link) this.settleInto(p.link, dz, cause, wave);
           return;
         }
         wave.set(el.id, dz);
@@ -459,13 +464,23 @@ export class RunPropagator {
     if (!f.host) throw new KernelError("wrong_kind", `${f.label} isn't on a trunk, so it doesn't slide`, [f.id]);
     const host = this.current(f.host.segmentId);
     if (host.kind !== "run_segment") throw new KernelError("disconnected", `${f.label} isn't on a trunk`, [f.id]);
-    const at = hostedPoints(host, s, f.host.side, f.host.dir, f.host.face, f.host.t, f.host.dir ? segmentWidthAxis(this.working, host) : undefined, f.host);
+    const at = hostedPortsAt(this.working, host, { ...f.host, s }, f.ports);
     const d = round3(sub3(at.branch, f.ports[0]?.position ?? at.branch));
     this.moved.set(host.id, scale3(d, 0));
     this.moved.set(f.id, d);
-    this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: f.ports.map((p) => ({ ...p, position: at.branch, direction: at.outward })) });
-    const branch = f.ports[0]?.link;
-    if (branch) this.translateInto(branch, d);
+    this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: at.ports });
+    this.followOtherBranches(f, at.ports, null);
+  }
+
+  /** Push each branch of a hosted fitting by how far its own opening moved (both branches of a double fitting; `except` came in through one). */
+  private followOtherBranches(was: RunFitting, now: readonly RunFitting["ports"][number][], except: string | null): void {
+    for (const p of was.ports) {
+      if (p.id === except || !p.link) continue;
+      const to = now.find((q) => q.id === p.id);
+      if (!to) continue;
+      const d = round3(sub3(to.position, p.position));
+      if (len3(d) > EPS) this.translateInto(p.link, d);
+    }
   }
 
   /** A host's branch ports move when the host gets wider or narrower: push that into each branch. */
@@ -474,14 +489,13 @@ export class RunPropagator {
     for (const id of host.branches) {
       const b = this.current(id);
       if (b.kind !== "run_fitting" || !b.host) continue;
-      const at = hostedPoints(host, b.host.s, b.host.side, b.host.dir, b.host.face, b.host.t, b.host.dir ? segmentWidthAxis(this.working, host) : undefined, b.host);
+      const at = hostedPortsAt(this.working, host, b.host, b.ports);
       const old = b.ports[0]?.position;
       if (!old) continue;
       const d = round3(sub3(at.branch, old));
       this.moved.set(b.id, d);
-      this.set({ ...b, position: at.onAxis, ports: b.ports.map((p) => ({ ...p, position: at.branch, direction: at.outward })) });
-      const link = b.ports[0]?.link;
-      if (link && len3(d) > EPS) this.translateInto(link, d);
+      this.set({ ...b, position: at.onAxis, ports: at.ports });
+      this.followOtherBranches(b, at.ports, null);
     }
   }
 

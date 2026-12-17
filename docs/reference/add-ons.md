@@ -80,11 +80,11 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Drawn-source checks | 1 |
 | Field providers | 2 |
 | Field resolvers | 4 |
-| Fitting families | 54 |
+| Fitting families | 60 |
 | Form schedules | 3 |
 | Gravity outfalls | 1 |
 | Linked model categories in plans | 2 |
-| Lint rules | 39 |
+| Lint rules | 40 |
 | Load sections | 3 |
 | Materials | 15 |
 | Measure rules | 1 |

@@ -712,6 +712,13 @@ Round 14 wave 0. Every point is trade-neutral.
   non-zero t on a server that doesn't advertise `routing:tap_offset`. `elbow_to_tee` takes `face`
   (`top` / `bottom`): a level leg and a leg that rises or drops from it become a top or bottom tap,
   refused on a server without `routing:tap_faces`.
+- Double fittings (#1176, additive, no version bump: a family or row without them behaves as before):
+  `PipeFamilyInfo.doubleOf` names the single-branch family a family is the double of (two branches
+  from opposite sides at one point, `branch` and `branch_2` on one hosted fitting), and
+  `branch.longTurn` gives it the longer body of a long-turn pattern. `FittingFamilyRow.doubleFor?(single,
+  ends, elements)` on the single family's row picks which of its doubles a second branch makes from the
+  parts each branch ends on; null or absent takes the first double in library order, and a double the
+  route names in `fittings` wins over it.
 - `FittingFamilyRow.faceWords?(face)` (additive): the words a family adds to a fitting's name on a
   face ("rise from the top"); the kernel reads it through `branchLabelOnFace(familyId, label,
   face)` only when it names a new branch fitting or a refit renames one (a stored label is never

@@ -207,6 +207,8 @@ export const plumbingCodeRulesSchema = z
         trapToVentMaxFtByTrapIn: trapLengthTableSchema.optional(),
         /** Trap to vent (IPC 909.2): the most a fixture drain may fall between trap weir and vent, in fixture drain diameters (default 1). */
         trapArmMaxFallDiameters: z.number().finite().positive().max(100).optional(),
+        /** Back-to-back water closets on a double sanitary tee pattern (IPC 706.3 exception, 2018 and 2021): the least horizontal developed length (in.) from each closet outlet to the fitting that lets them share one (default 18). 0: no such exception, as where the adopted code has none. */
+        backToBackWcMinIn: z.number().finite().min(0).max(240).optional(),
         /** Fixture outlet to trap weir (IPC 1002.1): the most vertical drop (in.) read as the fixture's tailpiece ahead of its trap (default 24). */
         fixtureOutletToTrapMaxIn: z.number().finite().min(0).max(240).optional(),
         /** Horizontal wet vent (IPC 912.2.1): the most wet-vented fixture drains upstream of the dry-vented fixture drain connection (default 1). */
@@ -277,6 +279,7 @@ export interface ResolvedPlumbingCodeRules {
     readonly stackVentMaxDfu: number | null;
     readonly trapToVentMaxFtByTrapIn: Readonly<Record<string, number>>;
     readonly trapArmMaxFallDiameters: number;
+    readonly backToBackWcMinIn: number;
     readonly fixtureOutletToTrapMaxIn: number;
     readonly wetVentMaxUpstreamFixtures: number;
     readonly dryVentMinRiseAboveFloodRimIn: number;
@@ -327,6 +330,8 @@ export const DEFAULT_PLUMBING_CODE_RULES: ResolvedPlumbingCodeRules = {
     // IPC Table 909.1 (the same rows as `ipcTables.TABLE_909_1` in bim-calc; a test holds the two together).
     trapToVentMaxFtByTrapIn: { "1.25": 5, "1.5": 6, "2": 8, "3": 12, "4": 16 },
     trapArmMaxFallDiameters: 1,
+    // IPC 706.3 exception (2018, 2021).
+    backToBackWcMinIn: 18,
     fixtureOutletToTrapMaxIn: 24,
     wetVentMaxUpstreamFixtures: 1,
     dryVentMinRiseAboveFloodRimIn: 6,
@@ -439,6 +444,7 @@ export function resolvePlumbingCodeRulesFromEntry(entry: PlumbingSettingsEntry |
       // A project's table replaces the built-in one whole: a jurisdiction that drops a row must not get the IPC row back.
       trapToVentMaxFtByTrapIn: cr?.venting?.trapToVentMaxFtByTrapIn ?? DEFAULT_PLUMBING_CODE_RULES.venting.trapToVentMaxFtByTrapIn,
       trapArmMaxFallDiameters: cr?.venting?.trapArmMaxFallDiameters ?? DEFAULT_PLUMBING_CODE_RULES.venting.trapArmMaxFallDiameters,
+      backToBackWcMinIn: cr?.venting?.backToBackWcMinIn ?? DEFAULT_PLUMBING_CODE_RULES.venting.backToBackWcMinIn,
       fixtureOutletToTrapMaxIn: cr?.venting?.fixtureOutletToTrapMaxIn ?? DEFAULT_PLUMBING_CODE_RULES.venting.fixtureOutletToTrapMaxIn,
       wetVentMaxUpstreamFixtures: cr?.venting?.wetVentMaxUpstreamFixtures ?? DEFAULT_PLUMBING_CODE_RULES.venting.wetVentMaxUpstreamFixtures,
       dryVentMinRiseAboveFloodRimIn: cr?.venting?.dryVentMinRiseAboveFloodRimIn ?? DEFAULT_PLUMBING_CODE_RULES.venting.dryVentMinRiseAboveFloodRimIn,
