@@ -1,5 +1,5 @@
-import { compactTaskHints, REFERENCE_INDEX_LIMIT, withExampleTitles } from "./example-index";
-import { stringifyToolJson } from "../answers";
+import { compactNamespaceHints, compactTaskHints, REFERENCE_INDEX_LIMIT, withExampleTitles } from "./example-index";
+import { cappedElementIds, stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -1303,7 +1303,7 @@ function stoppedBody(
     code: stopped.code,
     message: clip(words),
     ...(excerpt ? { excerpt } : {}),
-    ...(stopped.code === "step_refused" ? { kernel_code: stopped.kernel_code, element_ids: stopped.element_ids } : {}),
+    ...(stopped.code === "step_refused" ? { kernel_code: stopped.kernel_code, ...cappedElementIds(stopped.element_ids) } : {}),
     ...blockingDecisionFields(words, head, includePrivateNotes),
     ...(cap ? { retry: "Change the script or its values first; this exact run will stop the same way and is not run again in this thread." } : {}),
     ...(repeated ? { not_run: true } : {}),
@@ -1471,6 +1471,12 @@ async function carriedBranchNames(session: { request: AgentSession["request"]; b
 const STALE_BASE_GUIDANCE =
   "Use branches.create(name) to isolate concurrent edits on a branch, or refresh the preview with bim_run_script before retrying.";
 
+/** Only shorten the response. The stale-preview decision sees every conflicting id. */
+function conflictFields(ids: readonly string[]) {
+  const { element_ids, ...count } = cappedElementIds(ids);
+  return { conflicting_element_ids: element_ids, ...count };
+}
+
 function staleBaseToolResult(
   expectedRevision: number,
   currentRevision: number,
@@ -1542,7 +1548,7 @@ function checkLines(check: OutputCheck) {
       ...(more > 0 ? [{ more_types: more, message: `${more} more part types aren't listed here; define fewer types in one run to see each one's checks.` }] : []),
     ];
   }
-  return check.batches.map((b) => ({ label: b.label, steps: b.steps, status: b.status, ...(b.status === "refused" ? { message: clip(b.message), kernel_code: b.kernel_code, element_ids: b.element_ids } : {}), reopens: b.reopens.slice(0, 5), quantity_changes: b.quantityChanges.slice(0, 8) }));
+  return check.batches.map((b) => ({ label: b.label, steps: b.steps, status: b.status, ...(b.status === "refused" ? { message: clip(b.message), kernel_code: b.kernel_code, ...cappedElementIds(b.element_ids) } : {}), reopens: b.reopens.slice(0, 5), quantity_changes: b.quantityChanges.slice(0, 8) }));
 }
 
 /** Every part type a part script makes, as the call that saves them names it. */
@@ -1624,12 +1630,6 @@ function sliceSummary(slice: ModelSlice) {
   const kinds: Record<string, number> = {};
   for (const el of elementValues(slice.elements)) kinds[el.kind] = (kinds[el.kind] ?? 0) + 1;
   return { revision: slice.revision, elements: elementCount(slice.elements), kinds, selection: slice.selection.length, add_ons: (slice.addOns ?? []).map((a) => a.id) };
-}
-
-/** Compact one-line namespace summaries derived dynamically from `KIT_ENTRIES` — O(namespaces), never O(all functions). */
-function kitIndexLines(): string[] {
-  // Keep room for every example name. Namespace queries still return the full catalog.
-  return kitNamespaceCatalog(1).map(formatKitNamespaceLine);
 }
 
 const KEPT_HOURS = Math.round(KEPT_SCRIPT_KEEP_MS / 3_600_000);
@@ -1869,14 +1869,14 @@ function optInHint(): { readonly opt_in_add_ons?: string; readonly carried_add_o
   };
 }
 
-const referenceIndex = (keepsScripts: boolean, reads = scriptAddOnReads()) => ({
+const referenceIndex = (keepsScripts: boolean, kit: string[], reads = scriptAddOnReads()) => ({
   start_here: '{example:"<name>"}',
   examples: KIT_EXAMPLES.map(({ name }) => name),
   workflow: "bim_check_output->bim_run_script->bim_apply_output",
   ...(keepsScripts ? { send_once: `script_id:{id}|{id,replace:[{old,new}]}; topic:"${SENDING_SCRIPTS.name}"` } : {}),
   read_more: "stage|namespace(+search)|search|topic|command",
   module: '@permitzip/bim-script: export default defineScript({kind,reads,parameters,run})',
-  kit: kitIndexLines(),
+  kit,
   ...(reads.length ? { addon_reads: reads } : optInHint()),
   tasks: Object.fromEntries(allKitRecipes().map((r) => [r.task, r.name])),
   rules: {
@@ -2428,14 +2428,22 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         }
         const blocked = detail ? null : await machineWords(helpers, extra);
         const ignored = detail && (args.lines !== undefined || args.grep !== undefined || args.context !== undefined) ? inspectIgnoredNote(args) : undefined;
-        const answer = () => referenceDetail(args, ignored) ?? json(withExampleTitles({
-          script_machine: blocked ? { ready: false, message: blocked } : { ready: true },
-          ...referenceIndex(helpers.previews !== undefined),
-        }, KIT_EXAMPLES.map(({ title }) => title), REFERENCE_INDEX_LIMIT, (index) => compactTaskHints({
-          ...index,
-          module: "@permitzip/bim-script: defineScript",
-          ...(index.send_once ? { send_once: `script_id; topic:"${SENDING_SCRIPTS.name}"` } : {}),
-        }, (task) => kitTopic(task.toLowerCase())?.name)));
+        const answer = () => {
+          const result = referenceDetail(args, ignored);
+          if (result) return result;
+          const catalog = kitNamespaceCatalog(1);
+          return json(withExampleTitles({
+            script_machine: blocked ? { ready: false, message: blocked } : { ready: true },
+            ...referenceIndex(helpers.previews !== undefined, catalog.map(formatKitNamespaceLine)),
+          }, KIT_EXAMPLES.map(({ title }) => title), REFERENCE_INDEX_LIMIT, (index) => {
+            const compact = compactTaskHints({
+              ...index,
+              module: "@permitzip/bim-script: defineScript",
+              ...(index.send_once ? { send_once: `script_id; topic:"${SENDING_SCRIPTS.name}"` } : {}),
+            }, (task) => kitTopic(task.toLowerCase())?.name);
+            return compactNamespaceHints(compact, catalog.map((entry) => entry.namespace));
+          }));
+        };
         if (!args.target_add_ons) return answer();
         const scope = targetAddOnSet(args.target_add_ons);
         return "refused" in scope ? failure(scope.refused) : withPackSet(scope.set, answer);
@@ -2547,7 +2555,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               };
               mergeOutputWarnings(outWarnings);
               const refused = refusedBatch(check);
-              if (refused) Object.assign(body, { kernel_code: refused.kernel_code, element_ids: refused.element_ids });
+              if (refused) Object.assign(body, { kernel_code: refused.kernel_code, ...cappedElementIds(refused.element_ids) });
               ok = ok && check.ok;
             }
           });
@@ -2659,7 +2667,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             message: clip(got.refused),
             ...(excerpt ? { excerpt } : {}),
             kernel_code: got.kernel_code,
-            element_ids: got.element_ids,
+            ...cappedElementIds(got.element_ids),
             ...blockingDecisionFields(got.refused, run.head, allowPriv),
             ...idPart(sid, true),
             ...(sid && excerpt ? { fix_hint: inspectHint(sid) } : {}),
@@ -3229,7 +3237,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const got = await checked(helpers, run);
         const allowPriv = run.slice.includePrivateNotes === true;
         if ("stopped" in got) return json({ ...stoppedBody(got.stopped, false, undefined, run.head, allowPriv, resolved.script.source), ...unattempted });
-        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true, ...unattempted });
+        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, ...cappedElementIds(got.element_ids), ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true, ...unattempted });
         if (got.change.resolvedStoreys && !run.slice.features.includes(PROTOCOL_FEATURES.scriptExactReview)) {
           return json({ status: "refused", message: STOREY_PIN_REQUIRED, nothing_changed: true, ...unattempted });
         }
@@ -3237,7 +3245,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           return json({ status: "refused", kind: "branch_action", action: "close", message: got.closeTarget.message, nothing_changed: true });
         }
         const differs = mismatch(pinnedArgs, got, run, strictRevision, resolved.script.reads);
-        if (differs) return json({ ...differs, nothing_changed: true, ...unattempted });
+        if (differs) return json({
+          ...differs,
+          ...(differs.conflicting_element_ids ? conflictFields(differs.conflicting_element_ids) : {}),
+          nothing_changed: true, ...unattempted,
+        });
         const rebasedFrom = !strictRevision && run.slice.revision > args.base_revision ? args.base_revision : undefined;
         if (got.output.kind === "branch_action") {
           const liveProblem = validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers.branchWriteRefusal);
@@ -3677,7 +3689,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             return staleBaseToolResult(activeRevision, retryRun.slice.revision, false, {
               retry_attempted: true,
               ...(retryDiffers ? { retry_reason: retryDiffers.message } : {}),
-              ...(retryDiffers && retryDiffers.conflicting_element_ids ? { conflicting_element_ids: retryDiffers.conflicting_element_ids } : {}),
+              ...(retryDiffers && retryDiffers.conflicting_element_ids ? conflictFields(retryDiffers.conflicting_element_ids) : {}),
             });
           }
           activeRun = retryRun;
@@ -3756,7 +3768,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const got = await checked(helpers, run);
         const allowPriv = run.slice.includePrivateNotes === true;
         if ("stopped" in got) return json(stoppedBody(got.stopped, false, undefined, run.head, allowPriv, resolved.script.source));
-        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true });
+        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, ...cappedElementIds(got.element_ids), ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true });
         if (got.output.kind !== "part_types") return json({ status: "refused", message: "This script makes edits; land them with bim_apply_output.", nothing_changed: true });
         if (got.hash !== args.output_hash) return json({ status: "stale_preview", message: "The script's output now differs from the preview, so nothing was saved.", nothing_changed: true });
         const parts = partRows(got.output);
@@ -4017,7 +4029,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       status: "stale_preview",
       ...("strictPinned" in verdict && verdict.strictPinned ? { code: "stale_base", expected_revision: args.base_revision, current_revision: verdict.currentRevision, next: STALE_BASE_GUIDANCE } : {}),
       message: verdict.stale,
-      ...("conflicting_element_ids" in verdict && verdict.conflicting_element_ids ? { conflicting_element_ids: verdict.conflicting_element_ids } : {}),
+      ...("conflicting_element_ids" in verdict && verdict.conflicting_element_ids ? conflictFields(verdict.conflicting_element_ids) : {}),
       nothing_changed: true,
     });
   }
@@ -4026,9 +4038,9 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     const checks = checkLines(verdict.check);
     const refused = refusedBatch(verdict.check);
     const refusalText = checks.map((c) => ("message" in c && typeof c.message === "string" ? c.message : "")).join("\n");
-    return json({ status: "refused", message: "The kernel refuses this output.", checks, ...(refused ? { kernel_code: refused.kernel_code, element_ids: refused.element_ids } : {}), ...blockingDecisionFields(refusalText, verdict.head), nothing_changed: true });
+    return json({ status: "refused", message: "The kernel refuses this output.", checks, ...(refused ? { kernel_code: refused.kernel_code, ...cappedElementIds(refused.element_ids) } : {}), ...blockingDecisionFields(refusalText, verdict.head), nothing_changed: true });
   }
-  if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, kernel_code: verdict.change.kernel_code, element_ids: verdict.change.element_ids, ...blockingDecisionFields(verdict.change.refused, verdict.head), nothing_changed: true });
+  if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, kernel_code: verdict.change.kernel_code, ...cappedElementIds(verdict.change.element_ids), ...blockingDecisionFields(verdict.change.refused, verdict.head), nothing_changed: true });
   const pinStoreys = verdict.change.resolvedStoreys !== undefined;
   const s = verdict.change.summary;
   const differs = differingFields(args, output.label, output.steps, s);
@@ -4087,7 +4099,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       const currentRev = "stale" in retryVerdict ? (retryVerdict.currentRevision ?? mismatchObserved.currentRevision) : mismatchObserved.currentRevision;
       return staleBaseToolResult(activeRevision, currentRev, "modelChanged" in retryVerdict, {
         retry_attempted: true,
-        ...("stale" in retryVerdict && "conflicting_element_ids" in retryVerdict && retryVerdict.conflicting_element_ids ? { conflicting_element_ids: retryVerdict.conflicting_element_ids } : {}),
+        ...("stale" in retryVerdict && "conflicting_element_ids" in retryVerdict && retryVerdict.conflicting_element_ids ? conflictFields(retryVerdict.conflicting_element_ids) : {}),
       });
     }
     activeHead = retryVerdict.head;

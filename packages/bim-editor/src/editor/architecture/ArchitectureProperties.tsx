@@ -1,6 +1,6 @@
 'use client'
 
-import { boundsRooms, elementsOfKind, elementValueSource, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, unitSystemOf, type BimElement, type ElementTypeElement, type ModelState, type Opening, type ParamValue } from '@permitzip/bim-kernel'
+import { boundsRooms, elementsOfKind, keepsOwnHeight, elementValueSource, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, unitSystemOf, type BimElement, type ElementTypeElement, type ModelState, type Opening, type ParamValue } from '@permitzip/bim-kernel'
 import { GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, resolveDoorOperation } from '@permitzip/bim-pack-architecture'
 import { formatRating, ratingKindRow, ratingOf, ratingSourceOf } from '@permitzip/bim-kernel/rated-routes'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
@@ -19,6 +19,7 @@ import { doorFlipCommand } from './tools/door-flips'
 import { typeDescription } from './tools/tool-types'
 import { WallBaseField, WallTopField } from './WallTopField'
 import { OpeningSillField } from './OpeningSillField'
+import { ComponentHeightField } from './ComponentHeightField'
 import { feetText } from '../placement'
 
 const TYPED_KINDS: ReadonlySet<string> = new Set(['wall', 'opening', 'slab', 'ceiling', 'column', 'beam'])
@@ -62,6 +63,13 @@ export function ArchitectureProperties({ model, selectedIds, submit, editBlocked
   if (!model || !el) return null
   if (ARCH_ADDON_KINDS.has(el.kind)) {
     return <ArchAddonInspector model={model} el={el} submit={submit} editBlocked={editBlocked} notify={notify} />
+  }
+  if (el.kind === 'component' && keepsOwnHeight(el.category)) {
+    return (
+      <FieldGroup data-testid="architecture-properties">
+        <ComponentHeightField key={`height-${el.id}`} model={model} el={el} submit={submit} editBlocked={editBlocked} notify={notify} />
+      </FieldGroup>
+    )
   }
   if (!TYPED_KINDS.has(el.kind)) return null
   const types = elementsOfKind(model.elements, 'element_type').filter((t) => !t.forKinds || t.forKinds.includes(el.kind))

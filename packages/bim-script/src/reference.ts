@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { scriptParameterSchema } from "@permitzip/bim-library";
-import { COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
+import { COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, editDistance, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
 import { PACK_READ_POINT, activePackSet, isFirstPartyPackId } from "@permitzip/bim-kernel/packs";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
 import { OPT_IN_EXAMPLE_SOURCES } from "./examples.generated";
@@ -956,17 +956,6 @@ export function searchCommands(query: string, limit = 6): readonly CommandEntry[
     .sort((a, b) => b.score - a.score || a.entry.type.localeCompare(b.entry.type))
     .slice(0, limit)
     .map((h) => h.entry);
-}
-
-/** Edits (insert, delete, substitute) that turn `a` into `b`. */
-function editDistance(a: string, b: string): number {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i += 1) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j += 1) row.push(Math.min((prev[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)));
-    prev = row;
-  }
-  return prev[b.length] ?? 0;
 }
 
 /** Names a few letters away from `want` (a typo: `rotate_element`), closest first. */
@@ -2122,6 +2111,7 @@ export interface NativeSubsystemAssemblyReceipt {
   readonly boundaries: readonly (NativeSubsystemReceipt["interfaces"][number] & { readonly fromSubsystem: string; readonly toSubsystem: string })[];
   readonly members: NativeSubsystemReceipt["members"];
 }
+/** A point on a sheet: paper mm from the sheet's top-left corner (x right, y down). */
 export interface SheetPoint { readonly x: Measure; readonly y: Measure }
 export type Dim = number | { param: string; scale?: number; add?: number } | { formula: string };
 export type Length = Measure | Dim;
@@ -2604,6 +2594,21 @@ export interface RiserCollection {
 }
 export interface MoveRiserSpec { readonly riser: string | RouteHandle; readonly to?: { readonly x: Measure; readonly y: Measure }; readonly by?: { readonly x: Measure; readonly y: Measure } }
 export interface MovedRiser extends RiserCollection { readonly movedIds: readonly string[]; readonly delta: { readonly x: number; readonly y: number } }
+export interface ChangeHeightSpec {
+  /** The runs to raise or lower (run segment ids; fittings and parts may be named too). */
+  readonly ids?: readonly string[];
+  /** Also every run segment, run fitting and part read or made whose id starts with one of these. */
+  readonly prefixes?: readonly string[];
+  /** Positive raises, negative lowers: units.mm(-250). */
+  readonly by: Measure;
+}
+export interface HeightChangeSet {
+  /** What the one move_elements moved: the runs, their fittings and taps, and the parts joined only to them. */
+  readonly elementIds: readonly string[]; readonly fittingIds: readonly string[]; readonly partIds: readonly string[];
+  /** Plumb pieces joined to something that stays: they stretch or shrink at the end that meets the move. */
+  readonly stretchIds: readonly string[]; readonly unmovableIds: readonly string[];
+}
+export interface ChangedHeight extends HeightChangeSet { readonly by: number }
 export interface MoveStackSpec { readonly stack: string | RouteHandle; readonly to?: { readonly x: Measure; readonly y: Measure }; readonly by?: { readonly x: Measure; readonly y: Measure } }
 export interface TrimExtendRunsOptions {
   readonly mode: "corner" | "single" | "multiple" | "axis";
@@ -2914,6 +2919,8 @@ export interface CopyTargetSpec {
   readonly level: string; readonly token?: string; readonly idMap?: Readonly<Record<string, string>>;
   /** Outside links to rejoin on this level: source-level element id → the element already here whose same-named connector takes the copy's port. Refused in words when not coincident, facing another way or incompatible. */
   readonly linkTo?: Readonly<Record<string, CopyLinkTarget>>;
+  /** Set this floor's copy higher (+) or lower (−) than the source: mm or a length. Its runs, fittings, taps and parts move together as routes.changeHeight moves them; a copied plumb piece joined to something that stays (a riser rejoined to this floor's air handler) stretches. Ceilings keep their height. */
+  readonly dzMm?: number | Measure;
 }
 export interface CopyToLevelsSpec {
   readonly ids?: readonly string[]; readonly prefixes?: readonly string[]; readonly levels: readonly (string | CopyTargetSpec)[];
@@ -2930,6 +2937,8 @@ export interface CopyDetached { readonly copyId: string; readonly field: "host" 
 export interface LevelCopyResult {
   readonly level: string; readonly levelName: string; readonly ids: Readonly<Record<string, string>>;
   readonly openEnds: readonly CopyOpenEnd[]; readonly rejoined: readonly CopyRejoined[]; readonly detached: readonly CopyDetached[];
+  /** mm higher (+) or lower (−) than the source (0 without dzMm); plumb pieces that stretched to reach it. */
+  readonly dzMm: number; readonly stretched: readonly string[];
 }
 export interface CopyToLevelsResult {
   readonly sourceLevel: string; readonly sourceLevelName: string; readonly copies: readonly LevelCopyResult[];
@@ -3264,6 +3273,8 @@ export interface RoutingZoneRule {
   readonly appliesTo: { readonly domains?: readonly ("duct" | "pipe" | "conduit" | "profile")[]; readonly discipline?: string; readonly services?: readonly string[]; readonly systems?: readonly string[]; readonly materials?: readonly string[]; readonly elementClasses?: readonly string[] };
   readonly allowedZones: readonly RoutingZoneKind[]; readonly disallowedWallTags?: readonly string[];
   readonly exemptSpacePatterns?: readonly string[]; readonly plenumClearanceMm?: number; readonly wallCavityToleranceMm?: number;
+  /** Require continuous coverage and this gap in mm between the wrapped run and modeled side faces. Zero accepts a flush fit. */
+  readonly wallFaceClearanceMm?: number;
 }
 export interface RoutingZoneViolation {
   readonly code: "routing_zone_violation" | "routing_zone_disallowed_wall"; readonly severity: "error" | "warning" | "info";
@@ -5674,6 +5685,8 @@ export function referenceMarkdown(): string {
     "Generated from the kit and the kernel's command schemas. A script imports only `@permitzip/bim-script`, reads only what it declares, and returns edits or part types; nothing lands until a person approves it.",
     "",
     "Workflow: reference → write → check → run (preview) → Approve.",
+    "",
+    "A namespace function takes the script context first, as its signature below says: `rendering.setSiteContext(ctx, spec)`, `building.wall(ctx, spec)`. The bound form `rendering(ctx).setSiteContext(spec)` takes ctx once, up front. A call that leaves ctx out is flagged by the check and stopped in the run.",
     "",
     "## Start here: whole example scripts",
     "",

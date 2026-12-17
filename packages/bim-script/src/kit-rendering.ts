@@ -91,7 +91,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { mayBeScriptContext, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 /**
  * `rendering`: script-first realistic rendering, PBR materials, visual asset
@@ -416,7 +416,12 @@ export interface SiteContextSpec {
   readonly replace?: boolean;
 }
 
-/** Strongly-typed script-first rendering API bound to a `ScriptContext`. */
+/**
+ * Strongly-typed script-first rendering API bound to a `ScriptContext`: what
+ * `rendering(ctx)` returns, so its functions take no ctx
+ * (`rendering(ctx).setSiteContext(spec)`). The namespace form takes ctx first
+ * (`rendering.setSiteContext(ctx, spec)`; see `RenderingNamespace`).
+ */
 export interface RenderingKit {
   /** Lists registered `kernel.material` entries including full PBR & texture metadata. */
   materials(filter?: MaterialFilter): readonly RenderingMaterialInfo[];
@@ -1894,7 +1899,10 @@ export interface RenderingNamespace {
  * `rendering.setLayerSet(ctx, ...)`, `rendering.setFaceMaterials(ctx, ...)`, `rendering.realisticView(ctx, ...)`)
  * and as a bound factory (`rendering(ctx).materials()`).
  */
-export const rendering: RenderingNamespace = Object.assign(createRenderingKit, {
+export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) => {
+  if (!mayBeScriptContext(ctx)) throw new ScriptRunError("rendering(ctx): the first argument must be the script context (ctx) your script's run was given. Pass ctx first: rendering(ctx).");
+  return createRenderingKit(ctx);
+}, {
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[] {
     return createRenderingKit(ctx).materials(filter);
   },

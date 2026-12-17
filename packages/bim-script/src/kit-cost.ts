@@ -109,9 +109,6 @@ export const cost = {
    * A line the book has no general rate for is listed in `noRate`, never priced at $0.
    */
   priceDelta(ctx: ScriptContext, deltas: readonly QuantityDelta[], sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedDelta {
-    if (Array.isArray(ctx)) {
-      throw new ScriptRunError("cost.priceDelta takes your script's ctx first: cost.priceDelta(ctx, deltas, sourceId, reader, { sources }).");
-    }
     if (!Array.isArray(deltas)) {
       throw new ScriptRunError("cost.priceDelta(ctx, deltas, sourceId, reader, options) expects deltas as a list of { group, measure, unit, delta, label }.");
     }

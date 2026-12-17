@@ -157,6 +157,9 @@ function GroupPropertiesFields({ scope, count, totals, canEdit, onMove, onResize
             <Input id="bm-group-dz" inputMode="decimal" value={dz} onChange={(e) => setDz(e.target.value)} />
           </Field>
         </div>
+        {Number(dz) !== 0 && Number(dx) === 0 && Number(dy) === 0 && s && s.segments + s.fittings > 0 && (
+          <FieldDescription>Changing height alone carries connected fittings and parts joined only to the moving run. Vertical connections to fixed ends stretch or shrink.</FieldDescription>
+        )}
         <Button
           size="sm"
           variant="outline"

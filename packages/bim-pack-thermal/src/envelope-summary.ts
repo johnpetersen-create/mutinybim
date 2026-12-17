@@ -155,6 +155,8 @@ export interface EnvelopeAssemblySummaryRow {
   /** Area-weighted areal heat capacity across mass-bearing layers, J/(m²·K) (0 for massless / glazing / default). */
   readonly heatCapacityJPerM2K: number;
   readonly ashrae901Limit: string;
+  /** The existing comparison passed only because of the software tolerance. */
+  readonly usedComparisonTolerance?: true;
   readonly compliance: EnvelopeComplianceStatus;
 }
 
@@ -334,6 +336,8 @@ export interface ThermalEnvelopeAndAssumptionsReport {
 }
 
 export interface ThermalEnvelopeSummaryOptions extends EpJsonCompileOptions {
+  /** Keep display quantities unrounded for conversion or aggregation. Does not change solver inputs or compliance checks. */
+  readonly sourcePrecision?: boolean;
   /** Optional scope filter by space id set (used by zone/level-scoped block tables). */
   readonly spaceIds?: ReadonlySet<string>;
 }
@@ -576,8 +580,8 @@ function evaluateAshrae901Compliance(
   source: EnvelopeThermalSource,
   limits: Ashrae901ClimateLimits,
   isGlazedDoor: boolean,
+  tol = 0.002,
 ): { readonly limitLabel: string; readonly compliance: EnvelopeComplianceStatus } {
-  const tol = 0.002;
   if (category === "Exterior Wall") {
     const isCurtain = shgc !== undefined;
     if (isCurtain) {
@@ -675,17 +679,17 @@ function zoneNameForSpace(model: ModelState, spaceId: ElementId): string {
   return "Unassigned";
 }
 
-function summarizeDesignDay(cond: SiteDesignCondition): DesignDayBasisRow {
+function summarizeDesignDay(cond: SiteDesignCondition, reportValue: typeof roundN): DesignDayBasisRow {
   const windMs = cond.windSpeedMPerS ?? (cond.season.toLowerCase() === "winter" ? 4.9 : 3.4);
   return {
     id: cond.id,
     label: cond.label ?? cond.id,
     season: cond.season,
     basis: cond.basis ?? (cond.season.toLowerCase() === "winter" ? "heating_dry_bulb" : "cooling_dry_bulb"),
-    dryBulbF: roundN(cToF(cond.dryBulbC), 1),
-    ...(cond.wetBulbC !== undefined ? { wetBulbF: roundN(cToF(cond.wetBulbC), 1) } : {}),
+    dryBulbF: reportValue(cToF(cond.dryBulbC), 1),
+    ...(cond.wetBulbC !== undefined ? { wetBulbF: reportValue(cToF(cond.wetBulbC), 1) } : {}),
     ...(cond.dailyRangeC !== undefined ? { dailyRangeF: roundN((cond.dailyRangeC * 9) / 5, 1) } : {}),
-    ...(cond.enthalpyKJPerKg !== undefined ? { enthalpyBtuPerLb: roundN(cond.enthalpyKJPerKg * 0.4299226, 1) } : {}),
+    ...(cond.enthalpyKJPerKg !== undefined ? { enthalpyBtuPerLb: reportValue(cond.enthalpyKJPerKg * 0.4299226, 1) } : {}),
     windMph: roundN(windMs * 2.23693629, 1),
   };
 }
@@ -717,8 +721,11 @@ const ORIENTATION_ORDER: readonly CardinalOrientation[] = [
  */
 export function extractThermalEnvelopeAndAssumptions(
   model: ModelState,
-  opts: ThermalEnvelopeSummaryOptions = {},
+  { sourcePrecision, ...opts }: ThermalEnvelopeSummaryOptions = {},
 ): ThermalEnvelopeAndAssumptionsReport {
+  // Only the final report fields opt out of presentation rounding. Keep all
+  // calculations (including the compliance tolerance and WWR checks) unchanged.
+  const reportValue = sourcePrecision ? (value: number) => value : roundN;
   const compiled = compileModelToEpJson(model, opts);
   const site = siteOf(model);
   const limits = ashrae901LimitsForClimateZone(site.climate?.climateZone);
@@ -1051,30 +1058,30 @@ export function extractThermalEnvelopeAndAssumptions(
         spaceName: sp.spaceName || (spaceEl as Space).name,
         zoneName: zoneNameForSpace(model, sp.spaceId),
         epZoneName: compiled.spaceToZoneName.get(sp.spaceId) ?? `Zone_${sp.spaceId}`,
-        areaFt2: roundN(areaFt2, 1),
-        areaM2: roundN(sp.floorAreaM2, 2),
-        ceilingHeightFt: roundN(ceilingHeightFt, 1),
+        areaFt2: reportValue(areaFt2, 1),
+        areaM2: reportValue(sp.floorAreaM2, 2),
+        ceilingHeightFt: reportValue(ceilingHeightFt, 1),
         volumeFt3: roundN(volumeFt3, 0),
         isConvex: sp.isConvex,
         hasExteriorExposure,
-        occupants: roundN(loads.occupants, 1),
-        ft2PerPerson: loads.occupants > 0 ? roundN(areaFt2 / loads.occupants, 0) : 0,
+        occupants: reportValue(loads.occupants, 1),
+        ft2PerPerson: loads.occupants > 0 ? reportValue(areaFt2 / loads.occupants, 0) : 0,
         occupantSource: loads.sources.occupants,
-        lpdWPerFt2: roundN(lpdWPerFt2, 2),
-        lightingW: roundN(loads.lightingW, 0),
+        lpdWPerFt2: reportValue(lpdWPerFt2, 2),
+        lightingW: reportValue(loads.lightingW, 0),
         lightingSource: loads.sources.lighting,
-        epdWPerFt2: roundN(epdWPerFt2, 2),
-        equipmentW: roundN(loads.equipmentW, 0),
+        epdWPerFt2: reportValue(epdWPerFt2, 2),
+        equipmentW: reportValue(loads.equipmentW, 0),
         equipmentSource: loads.sources.equipment,
         infiltrationAch: roundN(loads.infiltrationAch, 2),
-        infiltrationCfm: roundN(infiltrationCfm, 1),
+        infiltrationCfm: reportValue(infiltrationCfm, 1),
         infiltrationSource: loads.sources.infiltration,
-        oaRpCfmPerPerson: roundN(oaRpCfmPerPerson, 1),
-        oaRaCfmPerFt2: roundN(oaRaCfmPerFt2, 2),
-        totalOaCfm: roundN(totalOaCfm, 1),
+        oaRpCfmPerPerson: reportValue(oaRpCfmPerPerson, 1),
+        oaRaCfmPerFt2: reportValue(oaRaCfmPerFt2, 2),
+        totalOaCfm: reportValue(totalOaCfm, 1),
         oaSource: loads.sources.outdoorAir,
-        coolingSetpointF: roundN(cToF(loads.coolingSetpointC ?? defaultCoolingSetpointC), 1),
-        heatingSetpointF: roundN(cToF(loads.heatingSetpointC ?? defaultHeatingSetpointC), 1),
+        coolingSetpointF: reportValue(cToF(loads.coolingSetpointC ?? defaultCoolingSetpointC), 1),
+        heatingSetpointF: reportValue(cToF(loads.heatingSetpointC ?? defaultHeatingSetpointC), 1),
       });
     }
   }
@@ -1093,6 +1100,10 @@ export function extractThermalEnvelopeAndAssumptions(
       const shgc = acc.hasShgc ? roundN(acc.weightedShgcArea / denom, 2) : undefined;
       const visibleTransmittance = acc.hasVt ? roundN(acc.weightedVtArea / denom, 2) : undefined;
       const check = evaluateAshrae901Compliance(acc.category, uIp, shgc, acc.thermalSource, limits, acc.isGlazedDoor);
+      // Compare raw values before rounding the display. A tolerance used by
+      // the software does not establish an allowance in the adopted code.
+      const usedTolerance = check.compliance === "PASS" &&
+        evaluateAshrae901Compliance(acc.category, uIp, shgc, acc.thermalSource, limits, acc.isGlazedDoor, 0).compliance === "EXCEEDS";
       if (check.compliance === "PASS") passCount += 1;
       else if (check.compliance === "EXCEEDS") exceedsCount += 1;
       else if (check.compliance === "DEFAULT") defaultCount += 1;
@@ -1113,11 +1124,11 @@ export function extractThermalEnvelopeAndAssumptions(
         trueCardinals,
         trueAzimuthsDeg,
         trueBearings,
-        grossAreaM2: roundN(acc.grossAreaM2, 2),
+        grossAreaM2: reportValue(acc.grossAreaM2, 2),
         grossAreaFt2: roundN(acc.grossAreaM2 * M2_TO_FT2, 1),
         openingAreaM2: roundN(acc.openingAreaM2, 2),
         openingAreaFt2: roundN(acc.openingAreaM2 * M2_TO_FT2, 1),
-        netAreaM2: roundN(acc.netAreaM2, 2),
+        netAreaM2: reportValue(acc.netAreaM2, 2),
         netAreaFt2: roundN(acc.netAreaM2 * M2_TO_FT2, 1),
         uValueSi: roundN(uSi, 3),
         uValueIp: roundN(uIp, 3),
@@ -1130,6 +1141,7 @@ export function extractThermalEnvelopeAndAssumptions(
         heatCapacityJPerM2K,
         ashrae901Limit: check.limitLabel,
         compliance: check.compliance,
+        ...(usedTolerance ? { usedComparisonTolerance: true as const } : {}),
       };
     })
     .sort((a, b) => {
@@ -1158,9 +1170,9 @@ export function extractThermalEnvelopeAndAssumptions(
           }
         : {}),
       displayLabel: formatPlanOrientationDisplay(ori, bearing, site),
-      grossAreaM2: roundN(b.grossM2, 2),
+      grossAreaM2: reportValue(b.grossM2, 2),
       grossAreaFt2: roundN(b.grossM2 * M2_TO_FT2, 1),
-      glazingAreaM2: roundN(b.glazingM2, 2),
+      glazingAreaM2: reportValue(b.glazingM2, 2),
       glazingAreaFt2: roundN(b.glazingM2 * M2_TO_FT2, 1),
       doorAreaM2: roundN(b.doorM2, 2),
       doorAreaFt2: roundN(b.doorM2 * M2_TO_FT2, 1),
@@ -1178,28 +1190,28 @@ export function extractThermalEnvelopeAndAssumptions(
 
   const totals: EnvelopeTotalsSummary = {
     grossExteriorWallFt2: roundN(grossExteriorWallM2 * M2_TO_FT2, 1),
-    grossExteriorWallM2: roundN(grossExteriorWallM2, 2),
+    grossExteriorWallM2: reportValue(grossExteriorWallM2, 2),
     glazingFt2: roundN(glazingM2 * M2_TO_FT2, 1),
-    glazingM2: roundN(glazingM2, 2),
+    glazingM2: reportValue(glazingM2, 2),
     exteriorDoorFt2: roundN(exteriorDoorM2 * M2_TO_FT2, 1),
-    exteriorDoorM2: roundN(exteriorDoorM2, 2),
+    exteriorDoorM2: reportValue(exteriorDoorM2, 2),
     netOpaqueWallFt2: roundN(netOpaqueWallM2 * M2_TO_FT2, 1),
-    netOpaqueWallM2: roundN(netOpaqueWallM2, 2),
+    netOpaqueWallM2: reportValue(netOpaqueWallM2, 2),
     roofFt2: roundN(roofM2 * M2_TO_FT2, 1),
-    roofM2: roundN(roofM2, 2),
+    roofM2: reportValue(roofM2, 2),
     groundSlabFt2: roundN(groundSlabM2 * M2_TO_FT2, 1),
-    groundSlabM2: roundN(groundSlabM2, 2),
+    groundSlabM2: reportValue(groundSlabM2, 2),
     conditionedFloorFt2: roundN(conditionedFloorM2 * M2_TO_FT2, 1),
     conditionedFloorM2: roundN(conditionedFloorM2, 2),
     overallWwrPct,
     wwrCompliant: overallWwrPct <= limits.maxWwrPct,
-    avgWallUIp: roundN(avgWallUSi * U_SI_TO_IP, 3),
+    avgWallUIp: reportValue(avgWallUSi * U_SI_TO_IP, 3),
     avgWallRIp: avgWallUSi > 0 ? roundN((1 / avgWallUSi) * R_SI_TO_IP, 1) : 0,
     avgRoofUIp: roundN(avgRoofUSi * U_SI_TO_IP, 3),
-    avgRoofRIp: avgRoofUSi > 0 ? roundN((1 / avgRoofUSi) * R_SI_TO_IP, 1) : 0,
+    avgRoofRIp: avgRoofUSi > 0 ? reportValue((1 / avgRoofUSi) * R_SI_TO_IP, 1) : 0,
     avgGlazingUIp: roundN(avgGlazingUSi * U_SI_TO_IP, 3),
     avgGlazingShgc: roundN(avgGlazingShgc, 2),
-    totalUaWPerK: roundN(totalUaWPerK, 1),
+    totalUaWPerK: reportValue(totalUaWPerK, 1),
     totalUaBtuhPerF: roundN(totalUaWPerK * W_PER_K_TO_BTUH_PER_F, 0),
     passCount,
     exceedsCount,
@@ -1219,8 +1231,8 @@ export function extractThermalEnvelopeAndAssumptions(
     siteLabel: site.location?.label ?? site.climate?.stationName ?? "Site Location",
     latitudeDeg: roundN(site.location?.latitudeDeg ?? 37.54, 4),
     longitudeDeg: roundN(site.location?.longitudeDeg ?? -77.43, 4),
-    elevationFt: roundN(((site.location?.elevationMm ?? 0) / 1000) * M_TO_FT, 0),
-    barometricPressureKPa: roundN(barometricPa / 1000, 2),
+    elevationFt: reportValue(((site.location?.elevationMm ?? 0) / 1000) * M_TO_FT, 0),
+    barometricPressureKPa: reportValue(barometricPa / 1000, 2),
     barometricPressurePsia: roundN(barometricPa / 6894.757, 2),
     climateZone: limits.climateZone,
     trueNorthDeg: roundN(site.trueNorthDeg, 2),
@@ -1228,8 +1240,8 @@ export function extractThermalEnvelopeAndAssumptions(
     isRotatedFromTrueNorth: Math.abs(site.trueNorthDeg) > 0.05,
     planToTrueCardinalMap,
     ashrae901Limits: limits,
-    coolingSetpointF: roundN(cToF(defaultCoolingSetpointC), 1),
-    heatingSetpointF: roundN(cToF(defaultHeatingSetpointC), 1),
+    coolingSetpointF: reportValue(cToF(defaultCoolingSetpointC), 1),
+    heatingSetpointF: reportValue(cToF(defaultHeatingSetpointC), 1),
     coolingSizingFactor: DEFAULT_COOLING_SIZING_FACTOR,
     heatingSizingFactor: DEFAULT_HEATING_SIZING_FACTOR,
     epJsonVersion: opts.version ?? EPJSON_VERSION,
@@ -1240,7 +1252,7 @@ export function extractThermalEnvelopeAndAssumptions(
     timestepsPerHour: opts.timestepsPerHour ?? 4,
     terrain: opts.terrain ?? "Suburbs",
     counts: compiled.counts,
-    designDays: compiled.designConditions.map(summarizeDesignDay),
+    designDays: compiled.designConditions.map((day) => summarizeDesignDay(day, reportValue)),
     solverProvenance: inspectSolverProvenance(model),
   };
 

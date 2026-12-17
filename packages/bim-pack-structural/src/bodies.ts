@@ -4,7 +4,7 @@ import { to } from "@permitzip/bim-units";
 import { STRUCT_KEYS } from "./frame";
 import { STRUCTURAL_MATERIAL } from "./materials";
 import { sectionById } from "./sections";
-import { precastSectionById, type PrecastSection, type ProfilePoint } from "./sections-precast";
+import { precastSectionById, withFlangeWidth, type PrecastSection, type ProfilePoint } from "./sections-precast";
 
 /**
  * Structural 3D & section solids (`kernel.class_solids`):
@@ -167,12 +167,16 @@ export const PAD_FOOTING_BODY: ClassSolidsRow = {
   },
 };
 
-/** The precast catalogue row a member names (its own or its type's `struct.section`, else a beam's section name), or null. */
+/**
+ * The precast section a member is (its own or its type's `struct.section`,
+ * else a beam's section name), or null. A double tee with a `struct.flange_width`
+ * is that tee at that width; a width the tee can't have reads as the catalogue
+ * row (the kit refuses one before it is stored).
+ */
 export function precastSectionOf(elements: Elements, el: BimElement): PrecastSection | null {
   const v = elementTypeValue(elements, el, STRUCT_KEYS.section);
-  if (typeof v === "string" && v.trim()) return precastSectionById(v);
-  if (el.kind === "beam" && el.sectionName.trim()) return precastSectionById(el.sectionName);
-  return null;
+  const sec = typeof v === "string" && v.trim() ? precastSectionById(v) : el.kind === "beam" && el.sectionName.trim() ? precastSectionById(el.sectionName) : null;
+  return sec ? withFlangeWidth(sec, elementTypeValue(elements, el, STRUCT_KEYS.flangeWidth)) : null;
 }
 
 /** World mm of a beam's top at each end: its level floor, its placement offsets and its vertical justification. */
@@ -213,7 +217,9 @@ export function extrudeProfile(profile: readonly ProfilePoint[], start: Vec2, en
     const e0 = vertex(at(a, end, zEnd));
     indices.push(s0, s1, e1, s0, e1, e0);
   }
-  const key = (q: { readonly x: number; readonly y: number }) => `${Math.round(q.x * 1000)},${Math.round(q.y * 1000)}`;
+  // Triangulation returns original coordinates. Keep close profile corners
+  // distinct even when a cut flange barely projects beyond its stem.
+  const key = (q: { readonly x: number; readonly y: number }) => `${q.x},${q.y}`;
   const slot = new Map(profile.map((q, i) => [key(q), i] as const));
   const tris = triangulateSimplePolygon(profile.map((q) => ({ x: q.x, y: q.y })));
   const startCap = profile.map((q) => vertex(at(q, start, zStart)));

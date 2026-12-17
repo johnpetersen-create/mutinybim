@@ -138,6 +138,7 @@ function baseModel(): ModelState {
 
 const PROJECT_RULE: RoutingZoneRule = {
   id: "project.pipe_zones",
+  wallFaceClearanceMm: 5,
   label: "Conceal water piping in occupied rooms",
   severity: "warning",
   citation: { source: "Project MEP Spec §22 05 00" },
@@ -260,7 +261,7 @@ describe("wave7 routing-zone script helpers (#1061)", () => {
     // Apply edits onto the model and verify persistence + clean model invariants.
     const updated = applyCommands(initial, out.batches);
     expect(validateModel(updated)).toEqual([]);
-    expect(organizationOf(updated).routingZoneRules).toHaveLength(1);
+    expect(organizationOf(updated).routingZoneRules).toEqual([PROJECT_RULE]);
 
     // Second script with scoped reads (no "organization" declared) still reads persisted project rules via auto-hydration.
     let rereadReport: RoutingZoneReport | null = null;

@@ -1,14 +1,12 @@
 import { createHash } from "node:crypto";
 import { canonicalJson, elementCount } from "@permitzip/bim-kernel";
 import type { ModelSlice, ScriptOutput } from "@permitzip/bim-script";
-import type { AgentEditResult } from "@permitzip/bim-sync";
-import { stringifyToolJson } from "../answers";
+import { stringifyToolJson, type CappedWrites } from "../answers";
 import type { ToolResult } from "../host";
 
 type Values = Readonly<Record<string, string | number | boolean>>;
 type Target = { readonly project_id: string; readonly model_id?: string; readonly level?: string; readonly zone?: string };
 type ModelOutput = Extract<ScriptOutput, { kind: "edits" }>;
-type Writes = NonNullable<Extract<AgentEditResult, { status: "saved" }>["confirmedWrites"]>;
 type RecordSummary = { readonly creates: number; readonly edits: number; readonly deletes: number; readonly changedIds: readonly string[] };
 type ReceiptStatus = "staged" | "unattempted" | "rejected" | "unconfirmed" | "applied";
 
@@ -34,8 +32,9 @@ export function reviewInput(target: Target, scriptHash: string, values: Values, 
   };
 }
 
-function idsSummary(ids: readonly string[]) {
-  return { count: ids.length, ids: ids.slice(0, 30) };
+/** `count` is the true total: an edit's answer may already carry a cut list beside its length (`updatedIdsCount`, …). */
+function idsSummary(ids: readonly string[], count = ids.length) {
+  return { count, ids: ids.slice(0, 30) };
 }
 
 export function actionReceipt(
@@ -76,13 +75,13 @@ export function withActionResult(result: ToolResult, receipt: ActionReceipt): To
     } catch { /* Do not treat text saying "saved" as authoritative. */ }
   }
   if (answer?.status === "saved" && answer.rebased === false && answer.revision === receipt.input.base_revision + 1) {
-    const records = answer.confirmedWrites as Writes | undefined;
+    const records = answer.confirmedWrites as CappedWrites | undefined;
     const writes = records ? {
       coverage: records.coverage,
-      updated: idsSummary(records.updatedIds),
-      removed: idsSummary(records.removedIds),
-      added_connections: idsSummary(records.addedConnectionIds),
-      removed_connections: idsSummary(records.removedConnectionIds),
+      updated: idsSummary(records.updatedIds, records.updatedIdsCount),
+      removed: idsSummary(records.removedIds, records.removedIdsCount),
+      added_connections: idsSummary(records.addedConnectionIds, records.addedConnectionIdsCount),
+      removed_connections: idsSummary(records.removedConnectionIds, records.removedConnectionIdsCount),
       settings_changed: records.modelSettingsChanged,
     } : undefined;
     return {

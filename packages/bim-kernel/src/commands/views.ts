@@ -8,7 +8,7 @@ import { sheetMarkupSpecSchema } from "../annotation/markups";
 import { applyKeyedTextPatch, applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
 import { recomputeDerivedAfter } from "../derived";
 import { recordDirectTouched, type ExecuteOk } from "../command-core";
-import { peerReads } from "../elements/feature";
+import { decidingUndo, peerReads } from "../elements/feature";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { ANNOTATION_LINKED_ANCHORS_FEATURE } from "../reference-geometry/linked-anchors";
 import { TAGS_MASK_LEADER_FEATURE } from "../organization/model";
@@ -62,6 +62,7 @@ import { KernelError, TrackedReader, isKind } from "../model";
 import { markKnownIssues } from "../network";
 import { disciplineSchema, isStoredDiscipline, partitionMembers, sharePartitionIndex } from "../partition";
 import { checkStoredDisciplines } from "../elements/discipline-gate";
+import { disciplineWriteProblem } from "../disciplines/registry";
 import { draftElements } from "../store";
 import { canonicalViewLevel } from "../levels";
 import { fieldBlockSpecSchema } from "../blocks/schema";
@@ -991,6 +992,20 @@ function shareDocumentIndex(from: Readonly<Record<string, BimElement>>, to: Pick
 const F = DOCUMENT_FIELDS;
 
 export { documentFieldValue };
+
+/**
+ * A sheet's discipline (its browser heading and the discipline its reviewed
+ * title block binds to) follows the same writer rule as a view's: a new value
+ * must be a discipline this model may store, and a refusal names the closest
+ * ids (`structural` → `structure`). A value the sheet already carries passes,
+ * so a sheet saved with an older free-text discipline still edits; undo
+ * stands aside, as it does for the partition gate.
+ */
+function checkSheetDiscipline(next: string | null | undefined, stored: string | undefined, sheetId: string): void {
+  if (next === undefined || next === null || next === stored || decidingUndo()) return;
+  const problem = disciplineWriteProblem(next);
+  if (problem) fail(problem, [sheetId]);
+}
 
 function fail(message: string, ids: readonly string[] = [], code: "invalid_value" | "already_exists" | "in_use" | "element_not_found" | "wrong_kind" = "invalid_value"): never {
   throw new KernelError(code, message, ids.map(asElementId));
@@ -1976,6 +1991,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       case "create_sheet": {
         mustBeNew(model, command.sheetId);
         uniqueSheetNumber(docs(), command.number, null);
+        checkSheetDiscipline(command.discipline, undefined, command.sheetId);
         const props: SheetProps = {
           titleBlock: command.titleBlock ?? "arch_d_mutinybim",
           ...(command.titleBlockRow ? { titleBlockRow: command.titleBlockRow } : {}),
@@ -1990,6 +2006,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       }
       case "set_sheet_properties": {
         const sheet = live(reader, command.sheetId, "sheet", "The sheet");
+        checkSheetDiscipline(command.discipline, sheet.props?.discipline, sheet.id);
         if (command.number !== undefined) {
           uniqueSheetNumber(docs(), command.number, sheet.id);
           authored.push({ elementId: sheet.id, field: F.number, value: command.number });

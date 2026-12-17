@@ -34,6 +34,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "duct-riser-opposed-branches", title: "Duct riser with opposed branches",
     builds: "Routes an 8x8 exhaust riser in a shaft with unit 1 (north) and unit 2 (south) bath exhaust branches leaving opposite faces at the same 8'-6\" height, a third branch off its east face at that height (clears the corner), and opposed side takeoffs on a level main that the duct-opposed-takeoffs check flags as a warning.",
     topics: ["duct", "riser", "shaft", "exhaust", "bath exhaust", "opposed takeoff", "opposite faces", "same height", "tap spacing", "tap_spacing", "branch spacing", "takeoff spacing", "closer than", "face", "bullhead", "duct-opposed-takeoffs", "SMACNA", "branch"] },
+  { name: "change-height", title: "Lower a duct network with its riser stretching",
+    builds: "Builds unit 1C's supply tree: an air handler with a riser up into a bullhead tee part, north and south trunks with a side tap each and four sidewall registers. routes.changeHeight lowers the trunks, elbows, taps, tee and registers 250 mm in one undo step while the riser, joined to the air handler that stays, shrinks at its top; building.copyToLevels copies the unit to Level 2 with linkTo and a per-target dzMm of -70 mm, so the copy sits lower and its riser stretches.",
+    topics: ["change height", "changeHeight", "raise", "lower", "drop duct", "lower ductwork", "raise ductwork", "move up", "move down", "height offset", "elevation change", "dzMm", "bulkhead", "riser stretches", "plumb stretches", "move network", "duct network", "terminals", "registers", "bullhead tee", "taps", "copy to levels lower", "copyToLevels dzMm", "typical floor lower"] },
   { name: "copy-to-typical-floors", title: "Copy a unit to typical floors",
     builds: "Copies unit 1B's supply trunk, its tapped branch, two diffusers and the bulkhead soffit from Level 1 to Levels 2 and 3 in one edit with building.copyToLevels: ids and marks follow the level token (sa-1b-* to sa-2b-*, 1B-SD-1 to 2B-SD-1), heights stay above each floor, links inside the unit are rewired to the copies and the trunk's start on the shared main comes back as an open end per floor.",
     topics: ["copy to levels", "copyToLevels", "copy_to_levels", "typical floor", "typical floors", "paste aligned", "paste aligned to selected levels", "copy ductwork", "copy to level", "repeat floor", "multi-story", "level token", "open ends", "soffit", "tap", "rewire links"] },
@@ -146,6 +149,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Drawing review variants",
     builds: "Drafts a synthetic floor plan and two explicit review selections. Owner includes two walls and an appendix; submission includes one wall and one page. No issue is made.",
     topics: ["issue variants", "preflight", "owner", "submission", "drawing set", "review", "scope"],
+  },
+  {
+    name: "wall-face-clearance",
+    title: "Pipe insulation clearance inside a wall",
+    builds: "Check both wall faces for a centered pipe and an offset pipe. Only the offset pipe lacks the 5 mm reserve after wrapping.",
+    topics: ["insulated pipe", "wall face clearance", "wall cavity", "concealed piping", "pipe insulation", "routing zones"],
   },
   {
     name: "check-rule-settings",
@@ -624,6 +633,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
   },
   {
+    name: "furniture-heights",
+    title: "Furniture and casework heights",
+    builds: "Places a table, a base cabinet and an upper cabinet 1,400 mm up with their own heights, a desk at the usual height, then raises the table to counter height.",
+    topics: ["furniture", "casework", "height", "base offset", "upper cabinet", "table", "component", "ifc import"],
+  },
+  {
     name: "opening-effective-sill",
     title: "Opening effective sill",
     builds: "Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.",
@@ -702,6 +717,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Parking ramp",
     builds: "Draws four 59.5 ft double tees and two spandrels sloping 5% from Level 1 with a 3 in topping that slopes with them, reads the topping's top mid-ramp (533 mm) and the members' sloped lengths, and shows a too-steep floor refused in words.",
     topics: ["ramp", "parking ramp", "parking garage", "sloped beam", "sloped floor", "slope", "double tee", "precast", "topping", "spandrel", "start offset", "end offset", "structure"],
+  },
+  {
+    name: "field-topped-double-tees",
+    title: "Field-topped double tees at their own widths",
+    builds: "Draws three field-topped 12DT34+3 tees (2 in. flange, 32 in. stems 6 ft apart) under a 3 in. topping: one at its 12 ft nominal width, one cut down to 9'-6\" and one cast 12'-7\" wide, as a garage's erection plan sizes them. Reports each tee's section area and concrete volume against a pretopped 12DT34, and shows a 6 ft flange (narrower than its stems) refused in words.",
+    topics: ["double tee", "field-topped", "field topped", "topping", "12DT34+3", "flange width", "narrow tee", "cut down tee", "precast", "parking garage", "concrete volume", "erection plan", "structure"],
   },
   {
     name: "stair-arrival",

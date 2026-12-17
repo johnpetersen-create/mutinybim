@@ -5,18 +5,20 @@
  * the file's path (inside its linked models folder) and the read options over
  * the IPC channel; nothing here takes a path from a person.
  *
- *   fork("linked-read.ts") ← { ifcPath, read }  → { ok: true, source } | { ok: false, message }
+ *   fork("linked-read.ts") ← { ifcPath, expectedSha256, read }  → { ok: true, source } | { ok: false, message }
  *
  * It ends when the dev server is gone (stopped or killed), so no reader is
  * left behind holding memory: a small watchdog thread checks every 200 ms,
  * because the read itself runs without yielding to events.
  */
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Worker } from "node:worker_threads";
-import { readIfcSource, type IfcReadOptions } from "@permitzip/bim-ifc";
+import type { IfcReadOptions } from "@permitzip/bim-ifc";
 
 interface ReadRequest {
   readonly ifcPath: string;
+  readonly expectedSha256: string;
   readonly read: Omit<IfcReadOptions, "isCancelled" | "onUnreadable">;
 }
 
@@ -48,8 +50,15 @@ async function read(request: ReadRequest): Promise<void> {
     console.error("[linked-read] the file couldn't be opened", err);
     return answer({ ok: false, message: MISSING });
   }
+  // Verify the very bytes we parse, even if the file in the local cache was replaced.
+  if (createHash("sha256").update(bytes).digest("hex") !== request.expectedSha256) {
+    return answer({ ok: false, message: "The stored file no longer matches this linked version. Restore the original local file before proposing changes." });
+  }
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   if (!/^\s*ISO-10303-21;/.test(text.replace(/^\uFEFF/, ""))) return answer({ ok: false, message: UNREADABLE });
+  // Install the watchdog before loading the IFC reader, which can take seconds on a cold start.
+  const { readIfcSource } = await import("@permitzip/bim-ifc");
+  if (parentGone()) throw new ParentGone();
   const source = readIfcSource(text, request.read);
   if (parentGone()) throw new ParentGone();
   await answer({ ok: true, source });

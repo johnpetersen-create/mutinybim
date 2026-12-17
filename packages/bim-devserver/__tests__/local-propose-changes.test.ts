@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -19,6 +20,7 @@ import { LocalProposals, ReadFailed, childProcessReader, readerOutcome, type Lin
 const projectId = 'local-demo';
 const person = { userId: 'local-priya', displayName: 'Priya' };
 const IFC = Buffer.from(architectureAndStructure().text);
+const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const ROOT = path.resolve(__dirname, '../../..');
 
 /** An IFC file of `n` plain walls on one storey (4,000 make an answer far larger than one write to the reader's channel). */
@@ -73,7 +75,7 @@ function heldReader() {
   return { reader, calls };
 }
 
-async function serve(dir: string, read: LinkedReader, options: { readonly chunkSize?: number; readonly keepFinishedRuns?: number } = {}) {
+async function serve(dir: string, read: LinkedReader, options: { readonly chunkSize?: number; readonly keepFinishedRuns?: number; readonly afterSubmit?: () => Promise<void> } = {}) {
   const host = await InMemoryBranchHost.start({ ...hostModel(), modelId: projectId } as ModelState);
   const store = new LocalLinkedModels({ dir, servesProject: (id) => id === projectId, convert: fakeConverter });
   const proposals = new LocalProposals({
@@ -86,7 +88,17 @@ async function serve(dir: string, read: LinkedReader, options: { readonly chunkS
       openBranch: async (id) => {
         const served = await host.open(id);
         if (!served) throw new Error(`branch ${id} not served`);
-        return served.sequencer;
+        const seq = served.sequencer;
+        if (!options.afterSubmit) return seq;
+        return {
+          head: () => seq.head(),
+          upgradePolicy: () => seq.upgradePolicy(),
+          submit: async (...args: Parameters<typeof seq.submit>) => {
+            const outcome = await seq.submit(...args);
+            await options.afterSubmit?.();
+            return outcome;
+          },
+        };
       },
     }),
     read,
@@ -127,14 +139,17 @@ async function waitFor<T>(read: () => Promise<T>, done: (v: T) => boolean): Prom
 type Served = Awaited<ReturnType<typeof serve>>;
 
 /** Link the fixture IFC; `convert: false` leaves its version waiting. */
-async function link(s: Served, convert = true): Promise<{ referenceId: string; versionId: string }> {
-  const started = await s.linked.linkedModels.startUpload!({ projectId, request: { fileName: 'Shell.ifc', bytes: IFC.length, label: 'Main St shell', discipline: 'architecture', disciplines: ['architecture', 'structure'] } });
+async function link(s: Served, convert = true, referenceId?: string): Promise<{ referenceId: string; versionId: string }> {
+  const started = await s.linked.linkedModels.startUpload!({ projectId, request: { ...(referenceId ? { referenceId } : {}), fileName: 'Shell.ifc', bytes: IFC.length, label: 'Main St shell', discipline: 'architecture', disciplines: ['architecture', 'structure'] } });
   const body = await started.json() as { referenceId: string; versionId: string; sourcePath: string };
   const handle = await s.linked.linkedModels.putFile!({ sourcePath: body.sourcePath, file: new Blob([new Uint8Array(IFC)]) }, () => undefined);
   await handle.done;
   if (convert) {
     await s.linked.linkedModels.convert!({ projectId, versionId: body.versionId });
-    await waitFor(async () => (await s.store.proposalSource(projectId, body.referenceId))?.ifcPath, Boolean);
+    await waitFor(async () => {
+      const source = await s.store.proposalSource(projectId, body.referenceId);
+      return source?.version?.id === body.versionId && !!source.ifcPath;
+    }, Boolean);
   }
   return body;
 }
@@ -201,6 +216,90 @@ describe('Propose changes in the local demo', () => {
       const names = (await s.host.registry.list(projectId)).map((b) => b.name);
       expect(names).toEqual(expect.arrayContaining(['Shell proposal', `Shell proposal ${second.runId.slice(0, 4)}`]));
     } finally {
+      await s.close();
+    }
+  });
+
+  it('accepts the disclosure once per person but pins each start to the file version and placement shown', async () => {
+    const held = heldReader();
+    const s = await serve(dir, held.reader);
+    try {
+      const a = await link(s);
+      const b = await link(s);
+      const agreement = async (id: string) => proposeStateSchema.parse((await state(s, id)).body).agreement;
+      const seen = await agreement(a.referenceId);
+      const request = { agreementVersion: seen.version, name: 'Reviewed A' };
+      expect((await start(s, b.referenceId, request)).status).toBe(409);
+      expect((await s.port.start({ projectId: 'other', referenceId: a.referenceId, body: request })).status).toBe(404);
+      expect((await agreement(a.referenceId)).acceptedAt).toBeNull();
+      const { runId } = proposeStartedSchema.parse((await start(s, a.referenceId, request)).body);
+      expect((await agreement(a.referenceId)).acceptedAt).toEqual(expect.any(String));
+      expect((await s.port.stop({ projectId: 'other', referenceId: a.referenceId, runId })).ok).toBe(false);
+      expect(held.calls[0]!.cancelled).toBe(false);
+      expect((await agreement(b.referenceId)).acceptedAt).toEqual(expect.any(String));
+      const other = await s.proposals.state(projectId, a.referenceId, 'other-person');
+      expect(proposeStateSchema.parse(other.body).agreement.acceptedAt).toBeNull();
+      await s.port.stop({ projectId, referenceId: a.referenceId, runId });
+      expect((await finished(s, a.referenceId, runId)).status).toBe('cancelled');
+
+      // A new version of the same reference invalidates the previous dialog, even at the same digest.
+      await link(s, true, a.referenceId);
+      const updated = await agreement(a.referenceId);
+      expect(updated.acceptedAt).toEqual(expect.any(String));
+      expect((await start(s, a.referenceId, request)).status).toBe(409);
+      await s.linked.linkedModels.update!({ projectId, referenceId: a.referenceId, patch: { adjustment: { x: 2, y: 0, z: 0, rotationDeg: 0 } } });
+      expect((await start(s, a.referenceId, { ...request, agreementVersion: updated.version })).status).toBe(409);
+      expect(held.calls).toHaveLength(1);
+      expect(await s.host.registry.list(projectId)).toEqual([]);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('refuses to land a superseded file after a slow read', async () => {
+    const held = heldReader();
+    const s = await serve(dir, held.reader);
+    try {
+      const { referenceId } = await link(s);
+      const before = await s.host.main.sequencer.head();
+      const { agreement } = proposeStateSchema.parse((await state(s, referenceId)).body);
+      const { runId } = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion: agreement.version, name: 'Previous' })).body);
+      await link(s, true, referenceId);
+      const call = held.calls[0]!;
+      call.release(readIfcSource(IFC.toString('utf8'), call.read));
+      expect(await finished(s, referenceId, runId)).toMatchObject({ status: 'failed', branchId: null, landed: 0 });
+      expect(await s.host.registry.list(projectId)).toEqual([]);
+      expect((await s.host.main.sequencer.head()).revision).toBe(before.revision);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it.each(['Stop', 'Move', 'Failed source check'])('closes the proposal when %s arrives during the last commit', async (action) => {
+    let release!: () => void;
+    let committed = false;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const s = await serve(dir, inProcessReader, { afterSubmit: () => { committed = true; return gate; } });
+    try {
+      const { referenceId } = await link(s);
+      const before = await s.host.main.sequencer.head();
+      const { agreement } = proposeStateSchema.parse((await state(s, referenceId)).body);
+      const { runId } = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion: agreement.version, name: 'Late change' })).body);
+      await waitFor(async () => committed, Boolean);
+      expect((await progress(s, referenceId, runId)).status).toBe('landing');
+      if (action === 'Stop') {
+        expect((await s.port.stop({ projectId, referenceId, runId })).ok).toBe(true);
+      } else if (action === 'Move') {
+        await s.linked.linkedModels.update!({ projectId, referenceId, patch: { adjustment: { x: 3, y: 0, z: 0, rotationDeg: 0 } } });
+      } else {
+        jest.spyOn(s.store, 'proposalSource').mockRejectedValueOnce(new Error('source unavailable'));
+      }
+      release();
+      expect(await finished(s, referenceId, runId)).toMatchObject({ status: action === 'Stop' ? 'cancelled' : 'failed', branchId: null });
+      expect((await s.host.registry.list(projectId)).map((b) => b.state)).toEqual(['closed']);
+      expect((await s.host.main.sequencer.head()).revision).toBe(before.revision);
+    } finally {
+      release();
       await s.close();
     }
   });
@@ -282,37 +381,46 @@ describe('Propose changes in the local demo', () => {
     }
   });
 
+  it('rejects a valid IFC substituted for the stored file before conversion', async () => {
+    const ifcPath = path.join(dir, 'shell.ifc');
+    await writeFile(ifcPath, walls(1));
+    const read = { sourceId: 'v1', label: 'Shell', disciplines: ['architecture'], collectObjectEvidence: true };
+    await expect(childProcessReader({ ifcPath, expectedSha256: sha256(IFC), read }).result).rejects.toThrow(/no longer matches/);
+  }, 60_000);
+
   it('reads a real file in its own process, and refuses a broken one', async () => {
     const ifcPath = path.join(dir, 'shell.ifc');
     await writeFile(ifcPath, IFC);
     const read = { sourceId: 'v1', label: 'Shell', disciplines: ['architecture'], collectObjectEvidence: true };
-    const source = await childProcessReader({ ifcPath, read }).result;
+    const source = await childProcessReader({ ifcPath, expectedSha256: sha256(IFC), read }).result;
     expect(source).toEqual(readIfcSource(IFC.toString('utf8'), read));
     await writeFile(path.join(dir, 'broken.ifc'), 'not an ifc file');
-    await expect(childProcessReader({ ifcPath: path.join(dir, 'broken.ifc'), read }).result).rejects.toThrow(/couldn't be read as an IFC model/);
+    await expect(childProcessReader({ ifcPath: path.join(dir, 'broken.ifc'), expectedSha256: sha256('not an ifc file'), read }).result).rejects.toThrow(/couldn't be read as an IFC model/);
     await writeFile(path.join(dir, 'empty.ifc'), '');
-    await expect(childProcessReader({ ifcPath: path.join(dir, 'empty.ifc'), read }).result).rejects.toThrow(/couldn't be read as an IFC model/);
+    await expect(childProcessReader({ ifcPath: path.join(dir, 'empty.ifc'), expectedSha256: sha256(''), read }).result).rejects.toThrow(/couldn't be read as an IFC model/);
     // A file that went away is not called unreadable.
-    await expect(childProcessReader({ ifcPath: path.join(dir, 'gone.ifc'), read }).result).rejects.toThrow(/isn't kept on this computer any more/);
+    await expect(childProcessReader({ ifcPath: path.join(dir, 'gone.ifc'), expectedSha256: sha256(''), read }).result).rejects.toThrow(/isn't kept on this computer any more/);
   }, 60_000);
 
   it('gets a large answer back whole from the reader process', async () => {
     const ifcPath = path.join(dir, 'walls.ifc');
-    await writeFile(ifcPath, walls(4000));
-    const source = await childProcessReader({ ifcPath, read: { sourceId: 'v1', label: 'Walls', disciplines: ['architecture'], collectObjectEvidence: true } }).result;
+    const text = walls(4000);
+    await writeFile(ifcPath, text);
+    const source = await childProcessReader({ ifcPath, expectedSha256: sha256(text), read: { sourceId: 'v1', label: 'Walls', disciplines: ['architecture'], collectObjectEvidence: true } }).result;
     expect(source.products).toHaveLength(4000);
   }, 60_000);
 
   it('stops reading when the dev server that started the reader is killed', async () => {
     const ifcPath = path.join(dir, 'many-walls.ifc');
-    await writeFile(ifcPath, walls(100_000));
+    const text = walls(100_000);
+    await writeFile(ifcPath, text);
     // Stands in for the dev server: starts the reader as the dev server does, then is killed mid-read.
     const parentScript = path.join(dir, 'parent.mjs');
     await writeFile(parentScript, `
       import { fork } from 'node:child_process';
       const [script, ifcPath] = process.argv.slice(2);
       const child = fork(script, [], { execArgv: ['--import', 'tsx'], serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-      child.send({ ifcPath, read: { sourceId: 'v1', label: 'Walls', disciplines: ['architecture'] } });
+      child.send({ ifcPath, expectedSha256: '${sha256(text)}', read: { sourceId: 'v1', label: 'Walls', disciplines: ['architecture'] } });
       child.on('message', () => console.log('answered'));
       console.log(child.pid);
       setInterval(() => {}, 1000);

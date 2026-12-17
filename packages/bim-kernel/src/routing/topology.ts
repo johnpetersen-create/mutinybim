@@ -1,6 +1,6 @@
 import { loadPointAt } from "../load-points/model";
 import type { BimElement, ElementId } from "../types";
-import { linksOf } from "./geometry";
+import { isPlumbRiserSegment, linksOf } from "./geometry";
 import type { PortRef, RunFitting, RunSegment } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -448,23 +448,14 @@ export interface RiserCollection {
   readonly position: { readonly x: number; readonly y: number } | null;
 }
 
-const PLUMB_PLAN_TOLERANCE = 1e-6;
-
-function isPlumb(seg: RunSegment): boolean {
-  const dx = seg.end.x - seg.start.x;
-  const dy = seg.end.y - seg.start.y;
-  const dz = seg.end.z - seg.start.z;
-  return Math.abs(dz) > PLUMB_PLAN_TOLERANCE && Math.hypot(dx, dy) <= PLUMB_PLAN_TOLERANCE * Math.max(1, Math.abs(dz));
-}
-
 /** The plumb piece `seed` names or hangs on: itself, the trunk of a takeoff, or the trunk a stub leaves from. */
 function plumbSeed(elements: Elements, seed: ElementId): RunSegment | null {
   const el = elements[seed];
-  if (el?.kind === "run_segment" && isPlumb(el)) return el;
+  if (el?.kind === "run_segment" && isPlumbRiserSegment(el)) return el;
   const hostOf = (f: BimElement | undefined): RunSegment | null => {
     if (f?.kind !== "run_fitting" || !f.host) return null;
     const host = elements[f.host.segmentId];
-    return host?.kind === "run_segment" && isPlumb(host) ? host : null;
+    return host?.kind === "run_segment" && isPlumbRiserSegment(host) ? host : null;
   };
   if (el?.kind === "run_fitting") return hostOf(el);
   if (el?.kind === "run_segment") {
@@ -494,7 +485,7 @@ export function collectRiserElements(elements: Elements, seed: ElementId): Riser
   const queue: RunSegment[] = [first];
   const joinPlumb = (ref: PortRef | undefined, via?: ElementId): void => {
     const next = ref ? elements[ref.elementId] : undefined;
-    if (next?.kind !== "run_segment" || !isPlumb(next)) return;
+    if (next?.kind !== "run_segment" || !isPlumbRiserSegment(next)) return;
     if (via) inline.add(via);
     if (segments.has(next.id)) return;
     segments.set(next.id, next);

@@ -10,7 +10,7 @@ import type { FieldValue, ObjectClass, Registry } from "../registry/types";
 import type { BimElement, ElementId, ModelState, PartInstance } from "../types";
 import { renderCalcBlock, type CalcBlockContext } from "./calc-block";
 import { BLOCK_DEPENDENCY_POINT } from "./dependency-point";
-import { renderTableBlock } from "./table-block";
+import { renderTableBlock, type BlockTableModel } from "./table-block";
 import type { BlockFreshness, BlockSnapshot, FieldBlockSpec, RenderedBlock } from "./types";
 
 /**
@@ -151,7 +151,7 @@ function fallbackPaths(parts: readonly TemplatePart[], out: Set<string>): Set<st
  * Render a block against a model, deterministically: the same elements give
  * the same text, unresolved list and dependencies, in the same order.
  */
-export function renderFieldBlock(model: Pick<ModelState, "elements">, spec: FieldBlockSpec, opts: BlockRenderOptions = {}): RenderedBlock {
+export function renderFieldBlock(model: BlockTableModel, spec: FieldBlockSpec, opts: BlockRenderOptions = {}): RenderedBlock {
   if (spec.calc) return renderCalcBlock(model, spec.calc, spec.subjectId, opts.calc);
   if (spec.table) return renderTableBlock(model, spec.table);
   const elements = model.elements;
