@@ -60,6 +60,14 @@ describe("reference-did-you-mean", () => {
     }
   }
 
+  it("discovers the footing takeoff under documents and lists the structural dependency", async () => {
+    const result = await reference({ stage: "document", search: "footing concrete volume", target_add_ons: ["mechanical"] });
+    expect(result.recipes).toContainEqual(expect.objectContaining({
+      name: "Footing concrete volume", required_add_ons: ["struct"],
+      capability: expect.objectContaining({ status: "missing_from_target", missing: ["struct"] }),
+    }));
+  });
+
   it("classifies every authored worked recipe exactly once", () => {
     expect(RECIPE_STAGES.flatMap((stage) => recipesForStage(stage).map((row) => row.recipe.name)).sort())
       .toEqual(KIT_RECIPES.map((recipe) => recipe.name).sort());
