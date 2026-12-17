@@ -12,6 +12,7 @@ import { constructionStagesWritable, OLDER_PEER } from "../qto/feature";
 import { constructionStageIdOf } from "../qto/group";
 import type { ConstructionStageBody, ConstructionStageElement } from "../qto/types";
 import { constructionStages, isConstructionStage, stageMembersOf } from "./members";
+import { nativeStageDateRebaseInput, nativeStageDateReviewDigest, reviewNativeStageDateRebase } from "./date-rebase";
 
 /**
  * Construction stages (KERNEL-FOUNDATION §3.9): add, edit, reorder and delete
@@ -85,6 +86,12 @@ export const constructionCommandSchemas = [
       segments: z.array(stageSegment).max(24).nullable().optional(),
     })
     .strict(),
+  /** Recheck a reviewed native stage-date mapping as one atomic edit. */
+  z.strictObject({
+    type: z.literal("apply_construction_stage_date_rebase"),
+    input: nativeStageDateRebaseInput,
+    reviewedDigest: nativeStageDateReviewDigest,
+  }),
   /** Every stage of the model, in the new order. */
   z.object({ type: z.literal("reorder_construction_stages"), stageIds: z.array(id).min(1).max(MAX_STAGES) }).strict(),
   /** Elements in it are left with no stage, in the same undo step. */
@@ -330,6 +337,25 @@ export function executeConstructionCommand(model: ModelState, command: Construct
         if (fingerprint(stage) === fingerprint(prior.stage)) return done(e);
         putStage(e, { ...prior, stage });
         e.summary.push(prior.stage.name === nextName ? `Changed stage ${nextName}` : `Renamed stage ${prior.stage.name} to ${nextName}`);
+        return done(e);
+      }
+      case "apply_construction_stage_date_rebase": {
+        let reviewed: ReturnType<typeof reviewNativeStageDateRebase>;
+        try { reviewed = reviewNativeStageDateRebase(model, command.input); }
+        catch (error) { return refuse("invalid_value", error instanceof Error ? error.message : String(error)); }
+        if (reviewed.status === "blocked") {
+          refuse("invalid_value", `No stage dates changed. Review the blocked date mapping (${reviewed.blockers[0]?.kind ?? "unresolved"}).`,
+            reviewed.blockers.flatMap((blocker) => blocker.stageId ? [asElementId(blocker.stageId)] : []));
+        }
+        if (reviewed.digest !== command.reviewedDigest) {
+          refuse("invalid_value", "The reviewed stage dates or their schedule evidence changed. Review the current stage date mapping again.");
+        }
+        for (const row of reviewed.stages) {
+          if (row.before.plannedStart === row.after.plannedStart && row.before.plannedFinish === row.after.plannedFinish) continue;
+          const prior = stageOf(e, row.stageId);
+          putStage(e, { ...prior, stage: { ...prior.stage, ...row.after } });
+          e.summary.push(`Rebased planned dates for ${prior.stage.name}`);
+        }
         return done(e);
       }
       case "reorder_construction_stages": {

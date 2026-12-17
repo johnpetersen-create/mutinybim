@@ -701,6 +701,16 @@ class Dwv {
         topZ = Math.max(topZ, info.a.z, info.b.z);
         for (const h of info.hosted) if (!this.parent.has(h.id) && this.ventTakeoffAt(h.id, new Set()) !== null) takeoffZ.push(this.pointOn(info, h.s).z);
         for (const t of this.tapsOnDrain.get(id) ?? []) takeoffZ.push(t.at.z);
+        // A vent joined to the pipe's own end outside the drain tree: a vent pipe, a vent fitting
+        // (a reducer to the vent size) or a valve on the open top. The stack goes on up as that vent (#1229).
+        for (const end of ["start", "end"] as const) {
+          const nb = refNode(this.els, info.seg.links[end]);
+          if (!nb || this.parent.has(nb)) continue;
+          const joined = nb.includes("#")
+            ? isAirAdmittanceValvePart(this.els, this.els[idOfNode(nb)])
+            : this.segs.get(nb)?.kind === "vent" || (this.els[nb]?.kind === "run_fitting" && this.ventTakeoffAt(nb, new Set()) !== null);
+          if (joined) takeoffZ.push(end === "start" ? info.a.z : info.b.z);
+        }
       } else if (this.ventTakeoffAt(id, new Set()) !== null) {
         const fit = this.els[id];
         if (fit?.kind === "run_fitting") {

@@ -442,7 +442,8 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
     const dz = end.position.z - start.position.z;
     if (Math.abs(dz) <= tol || Math.sign(dz) !== Math.sign(start.outward.z)) {
       const down = start.outward.z < 0;
-      refuse("unsupported_geometry", `${start.label} faces ${down ? "down" : "up"}, so ${end.label} has to sit ${down ? "below" : "above"} it`);
+      const where = Math.abs(dz) <= tol ? `both are at ${len(start.position.z)}` : `${end.label} is at ${len(end.position.z)}, ${len(Math.abs(dz))} ${dz < 0 ? "below" : "above"} ${start.label} at ${len(start.position.z)}`;
+      refuse("unsupported_geometry", `${start.label} faces ${down ? "down" : "up"}, so ${end.label} has to sit ${down ? "below" : "above"} it by at least the shortest straight piece; ${where}`);
     }
     // Keep both existing ports fixed. Within connector tolerance the new piece
     // follows one plumb axis, anchored to the takeoff when it ends on a trunk.

@@ -37,6 +37,45 @@ interface Original {
 /** What each toned material looked like before, to put back when the tone clears. */
 const originals = new WeakMap<THREE.Material, Original>();
 
+const planFaces = new WeakMap<THREE.Material, Pick<THREE.Material, "side" | "onBeforeRender">>();
+const tileBounds = new THREE.Box3();
+
+function setSide(material: THREE.Material, side: THREE.Side): void {
+  if (material.side === side) return;
+  material.side = side;
+  material.needsUpdate = true;
+}
+
+/**
+ * A plan cut removes the top of a linked solid. Looking straight down, the
+ * remaining horizontal face points away from us. Show its reverse in plan
+ * and restore the file's sidedness in 3D. LOD lines have no solid faces.
+ */
+export function setReferencePlanFaces(material: THREE.Material, plan: boolean): void {
+  const saved = planFaces.get(material);
+  if (!plan) {
+    if (!saved) return;
+    material.onBeforeRender = saved.onBeforeRender;
+    setSide(material, saved.side);
+    planFaces.delete(material);
+    return;
+  }
+  if (saved || material.side === THREE.DoubleSide || ("isLodMaterial" in material && material.isLodMaterial)) return;
+  const { side, onBeforeRender } = material;
+  planFaces.set(material, { side, onBeforeRender });
+  setSide(material, THREE.DoubleSide);
+  // An uncut transparent solid would blend its top and underside twice.
+  // Fragments shares a material across tiles. Check the drawing tile's bounds,
+  // not the whole link, and leave depth writes and single-sided sheets intact.
+  material.onBeforeRender = function (renderer, scene, camera, geometry, object, group) {
+    onBeforeRender.call(this, renderer, scene, camera, geometry, object, group);
+    const cut = renderer.clippingPlanes[0]; // applyClipping puts the horizontal plan cut first.
+    const box = geometry.boundingBox;
+    const uncut = this.transparent && cut?.normal.y === -1 && box && tileBounds.copy(box).applyMatrix4(object.matrixWorld).max.y <= cut.constant;
+    setSide(this, uncut ? side : THREE.DoubleSide);
+  };
+}
+
 function colorOf(material: THREE.Material): THREE.Color | null {
   return "color" in material && material.color instanceof THREE.Color ? material.color : null;
 }

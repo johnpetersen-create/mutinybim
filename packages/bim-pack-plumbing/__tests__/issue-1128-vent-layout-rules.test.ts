@@ -309,6 +309,41 @@ describe("fixture-drain-vertical-before-vent (IPC 909.2 / 1002.1)", () => {
     configure(relaxed, { fixtureOutletToTrapMaxIn: 48 });
     expect(codes(relaxed.head, "fixture-drain-vertical-before-vent")).toEqual([]);
   });
+
+  /**
+   * #1229: a lavatory's 1-1/4 in. trap arm runs level into a tee on a 2 in. drain riser about 19 in.
+   * above the floor. The riser goes on up, dry, to about 29 in., where a vent pipe carries it 4 in. on
+   * up to an air admittance valve. The riser's dry continuation is the lavatory's vent at the tee.
+   */
+  const riserScene = (opts: { readonly valve: boolean }) => {
+    const b = new VentBuilding();
+    trunk(b);
+    dryVentedLav(b, "lav-1", 5 * FT);
+    const x = 10 * FT;
+    const teeZ = 19 * IN;
+    const topZ = 29 * IN;
+    b.ok({ type: "route_run", idPrefix: "rsr", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: topZ, flow: "with_points", system: SAN, points: [{ x, y: -2 * FT, elevationMm: topZ }, { x, y: -2 * FT, elevationMm: trunkZ(x) }, { x, y: 0, elevationMm: trunkZ(x) }], to: { kind: "run_branch", segmentId: "trunk-s1" } });
+    if (opts.valve) {
+      b.place("aav-2", "pt-aav", aavType(), { x, y: -2 * FT }, topZ + 4 * IN);
+      b.ok({ type: "route_run", idPrefix: "rsr-v", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: topZ + 4 * IN, system: VENT, from: { kind: "run_end", elementId: "rsr-s1", port: "start" }, points: [], to: { kind: "part", partId: "aav-2", connectorId: "vent_in" } });
+    }
+    const type = fixtureType("Lavatory", { dfu: 1, wasteIn: 1.25, waste: "side", sideZMm: 0, rimMm: 150 });
+    b.place("lav-2", "pt-lav-side", type, { x, y: -3 * FT }, teeZ + 0.25 * IN);
+    b.ok({ type: "route_run", idPrefix: "lav-2-d", levelId: "lvl-1", domain: "pipe", size: PVC(1.25), elevationMm: teeZ + 0.25 * IN, slopeInPerFt: 0.25, system: SAN, from: { kind: "part", partId: "lav-2", connectorId: "waste" }, points: [{ x, y: -3 * FT }, { x, y: -2 * FT }], to: { kind: "run_branch", segmentId: "rsr-s1" } });
+    return b;
+  };
+
+  it("a lavatory teed into a drain riser that goes on up dry to an air admittance valve is vented at the tee (#1229)", () => {
+    const b = riserScene({ valve: true });
+    expect(codes(b.head, "fixture-drain-vertical-before-vent")).toEqual([]);
+    const lav = analyzeVentLayout(b.head).fixtures.find((f) => f.fixtureId === "lav-2");
+    expect(lav?.ventedBy).toBe("stack");
+    expect(lav?.verticalDropMm).toBe(0);
+  });
+
+  it("the same riser dead-ended above the tee, with no vent on its top, still leaves the trap unvented", () => {
+    expect(codes(riserScene({ valve: false }).head, "fixture-drain-vertical-before-vent")).toEqual(["drain_vertical_before_vent"]);
+  });
 });
 
 describe("wet-vent-order (IPC 912.2.1)", () => {

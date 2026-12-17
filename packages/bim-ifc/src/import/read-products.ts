@@ -1,4 +1,4 @@
-import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
 import { parameterUnit, fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { boxClass, generalEntitiesOf, isPhysicalEntity } from "../mapping";
@@ -126,15 +126,18 @@ function lengthUnitScale(file: StepFile, u: ReadEntity | undefined): number | nu
     const measure = file.entities.get(refs(u.args[3])[0] ?? -1);
     const factor = measure ? value(measure.args[0]) : null;
     const unit = measure ? file.entities.get(refs(measure.args[1])[0] ?? -1) : undefined;
-    if (typeof factor === "number" && unit?.type === "IFCSIUNIT") return factor * siScale(unit);
+    const base = unit?.type === "IFCSIUNIT" ? siScale(unit) : null;
+    if (typeof factor === "number" && base !== null) return factor * base;
   }
   return null;
 }
 
-function siScale(u: ReadEntity): number {
+/** Millimetres per one of an SI length unit, with any of IFC's sixteen prefixes. Null: a prefix IFC doesn't define. */
+function siScale(u: ReadEntity): number | null {
   const prefix = enumOf(u.args[2]);
-  const per: Readonly<Record<string, number>> = { MILLI: 1, CENTI: 10, DECI: 100, KILO: 1e6 };
-  return prefix ? (per[prefix] ?? 1000) : 1000;
+  if (!prefix) return 1000;
+  const scale = SI_PREFIX[prefix];
+  return scale === undefined ? null : scale * 1000;
 }
 
 /**
@@ -524,18 +527,44 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     openingsIn.set(host, (openingsIn.get(host) ?? 0) + 1);
   }
   const filledHost = new Map<number, number>();
+  // A fill rejected for its placement will never cut a host. Account for the exposed void even without a receipt.
+  const placeableFill = new Map<number, boolean>();
   // The conversion keeps its existing tolerant host choice. The receipt only attests an explicit, unambiguous chain.
   const fillingOpening = opts.collectObjectEvidence ? new Map<number, number | null>() : undefined;
-  const seenFills = opts.collectObjectEvidence ? new Set<number>() : undefined;
   for (const r of all("IFCRELFILLSELEMENT")) {
     const opening = refs(r.args[4])[0] ?? -1;
     const hostId = voidHost.get(opening);
-    if (seenFills?.has(opening)) ambiguousOpenings?.add(opening);
-    seenFills?.add(opening);
+    if (placeableFill.has(opening)) ambiguousOpenings?.add(opening);
+    else placeableFill.set(opening, false);
     for (const el of refs(r.args[5])) {
+      const placement = file.entities.get(el)?.args[5];
+      if (placement?.kind === "ref" && geo.placementUnread(placement) === null) placeableFill.set(opening, true);
       if (fillingOpening) fillingOpening.set(el, !fillingOpening.has(el) && r.args[4]?.kind === "ref" && r.args[5]?.kind === "ref" ? opening : null);
       if (hostId !== undefined) filledHost.set(el, hostId);
     }
+  }
+  // Openings with no usable fill, recesses and projections, by host: a model element can't hold these, so a host with any is told apart.
+  // Each with its body's corners and volume: a few small ones can still leave the host within 2% of the file's.
+  const featuresIn = new Map<number, ImportFeature[]>();
+  const addFeature = (host: number, kind: ImportFeature["kind"], feature: ReadEntity | undefined) => {
+    // Placed on a grid or alignment, or under one, where it cuts can't be told: no points, so its host stays linked.
+    const frame = feature && geo.placementUnread(feature.args[5]) === null ? world(feature.args[5]) : null;
+    const points = feature && frame ? geo.readShape(feature.args[6], frame).points : [];
+    const volume = feature && frame ? geo.solidVolume(feature.args[6], frame) : null;
+    const features = featuresIn.get(host) ?? [];
+    features.push({ kind, points, ...(volume !== null ? { volume } : {}) });
+    featuresIn.set(host, features);
+  };
+  for (const [opening, host] of voidHost) {
+    const e = file.entities.get(opening);
+    const recess = e !== undefined && (enumOf(e.args[8]) === "RECESS" || /recess/i.test(str(e.args[4]) ?? ""));
+    if (recess) addFeature(host, "recess", e);
+    else if (!placeableFill.get(opening)) addFeature(host, placeableFill.has(opening) ? "unplaced" : "empty", e);
+  }
+  for (const r of all("IFCRELPROJECTSELEMENT")) {
+    const host = refs(r.args[4])[0];
+    if (host === undefined || refs(r.args[5]).length === 0) continue;
+    addFeature(host, "projection", file.entities.get(refs(r.args[5])[0] ?? -1));
   }
   const groupsOf = new Map<number, string[]>();
   const groupIds = new Set<number>();
@@ -1047,7 +1076,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     if (!port || !id) return [];
     // Only a local placement says where a port is: with none, or on a grid or an alignment, it has no position here.
     const placed = geo.entity(port.args[5]);
-    const frame = placed?.type === "IFCLOCALPLACEMENT" ? world(port.args[5]) : null;
+    const frame = placed?.type === "IFCLOCALPLACEMENT" && geo.placementUnread(port.args[5]) === null ? world(port.args[5]) : null;
     // Its placement's own z axis is the way it faces and its own x axis runs along its width, read only where the file writes them out.
     const own = frame ? geo.entity(placed?.args[1]) : null;
     const stated = (i: number): boolean => own?.type === "IFCAXIS2PLACEMENT3D" && geo.entity(own.args[i])?.type === "IFCDIRECTION";
@@ -1149,8 +1178,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         if (map) geo.readRepresentation(map.args[1], compose(frame, geo.axis2(map.args[0])), shape, readOpts);
       }
     }
-    const local = placement.type === "IFCLOCALPLACEMENT";
-    if (!local) shape.unread ??= "placed on a grid or alignment";
+    // Its own placement, and every one it is placed relative to, must be local, or it would come in at the wrong place.
+    const placementUnread = geo.placementUnread(placementRef);
+    const local = placementUnread === null;
+    if (placementUnread) shape.unread = placementUnread;
     const hasShape = shape.extrusions.length > 0 || shape.points.length > 0;
     // A roof with no shape of its own is made of its parts (its slabs), and a stair of its flights and landings: the rule reads them.
     const made = !hasShape && (e.type === "IFCROOF" || (e.type === "IFCSTAIR" && stairsOfFlights.has(e.id))) ? madeParts.get(e.id) : undefined;
@@ -1258,6 +1289,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(measuredOpeningBody ? { measuredOpeningBody: true } : {}),
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
+      ...(featuresIn.has(e.id) ? { features: featuresIn.get(e.id) } : {}),
       groupIds: [...(groupsOf.get(e.id) ?? []), ...(madeSystem ? [revitSystemKey(madeSystem)] : [])],
       geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null), ...(evidence ? { boxEvidence: evidence } : {}) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,

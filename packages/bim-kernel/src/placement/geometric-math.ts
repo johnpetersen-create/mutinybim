@@ -225,3 +225,21 @@ export function lineCentreline(placement: LinePlacement, widthMm: number, depthM
   const end = { x: placement.end.x + nx * lateral, y: placement.end.y + ny * lateral, z: placement.endOffsetMm + vertical };
   return { start, end, lengthMm: Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z) };
 }
+
+/**
+ * Area between two piecewise linear edges at matching stations. Equal stations
+ * are steps. Import uses exact elevations before rounding to the model's mm.
+ */
+export function profileAreaMm2<T extends { readonly atMm: number }>(stations: readonly T[], height: (s: T) => number): number | null {
+  let area = 0;
+  for (let i = 1; i < stations.length; i++) {
+    const a = stations[i - 1]!;
+    const b = stations[i]!;
+    const run = b.atMm - a.atMm;
+    const left = height(a);
+    const right = height(b);
+    if (run < 0 || left < 0 || right < 0) return null;
+    area += run * (left + right) / 2;
+  }
+  return Number.isFinite(area) && area > 0 ? area : null;
+}

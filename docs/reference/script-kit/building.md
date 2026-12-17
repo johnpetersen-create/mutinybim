@@ -9,6 +9,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
+- [`building.readCampusFootprints`](#buildingreadcampusfootprints): Read two to six explicitly selected, flat rectangular native slabs at a common datum.
+- [`building.scaffoldCampus`](#buildingscaffoldcampus): Review rectangular footprint slabs on separately named native levels in a synthetic target.
+- [`building.readCampusDisciplineHandoff`](#buildingreadcampusdisciplinehandoff): Read named architecture, structure, equipment, zone and route plan anchors by native building footprint and level.
 - [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces.
 - [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id.
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings.
@@ -148,6 +151,145 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.floor(ctx, { level: "L2", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(6), classId: "struct.floor_deck", spanDirectionDeg: 90, occupancy: "office_space", material: "architecture.concrete_slab" });
+  },
+});
+```
+
+</details>
+
+## building.readCampusFootprints
+
+Read two to six explicitly selected, flat rectangular native slabs at a common datum. Returns a scoped synthetic handoff and never infers building ownership from a level name.
+
+```ts
+readCampusFootprints(ctx: ScriptContext, input: CampusFootprintReview): CampusFootprintReviewResult
+```
+
+Topics: campus, building identity, footprint, synthetic handoff
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, type CampusFootprint } from "@permitzip/bim-script";
+
+// Read this sample on Showcase. Copy the reported footprints into this constant
+// only in a separate synthetic target. Do not copy the full Showcase or its systems.
+const footprints: readonly CampusFootprint[] = [];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab"], ids: ["slab-l1-main", "slab-dh-l1", "campus-studio-l1", "campus-studio-slab",
+    "campus-data-hall-l1", "campus-data-hall-slab"] },
+  parameters: {
+    target_model: { type: "text", label: "Reviewed synthetic target model ID", default: "", maxLength: 160 },
+    target_revision: { type: "text", label: "Reviewed target revision", default: "", maxLength: 16 },
+  },
+  run(ctx, { target_model, target_revision }) {
+    ctx.label("Review a synthetic campus footprint handoff");
+    if (footprints.length === 0) {
+      ctx.report("Campus source", building.readCampusFootprints(ctx, { datumLevelId: "L1", sources: [
+        { buildingId: "studio", buildingType: "Design studio", slabId: "slab-l1-main" },
+        { buildingId: "data-hall", buildingType: "Data hall", slabId: "slab-dh-l1" },
+      ] }));
+      return;
+    }
+    const stage = target_model && /^\d+$/.test(target_revision) ? { modelId: target_model, revision: Number(target_revision) } : undefined;
+    const result = building.scaffoldCampus(ctx, { datumLevelId: "level-1", footprints, ...(stage ? { stage } : {}) });
+    if (result.state === "staged") {
+      ctx.note({ publicNote: "Create levels and slabs in the synthetic target to review the selected campus footprints." });
+    }
+    ctx.report("Campus target", result);
+  },
+});
+```
+
+</details>
+
+## building.scaffoldCampus
+
+Review rectangular footprint slabs on separately named native levels in a synthetic target. Use target model ID and revision to stage. Include all slabs and levels and the generated campus-<buildingId>-l1 and campus-<buildingId>-slab IDs in reads. Repeating exact input keeps the live records unchanged.
+
+```ts
+scaffoldCampus(ctx: ScriptContext, input: CampusScaffold): CampusScaffoldResult
+```
+
+Topics: campus, building identity, footprint, stable generation
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, type CampusFootprint } from "@permitzip/bim-script";
+
+// Read this sample on Showcase. Copy the reported footprints into this constant
+// only in a separate synthetic target. Do not copy the full Showcase or its systems.
+const footprints: readonly CampusFootprint[] = [];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab"], ids: ["slab-l1-main", "slab-dh-l1", "campus-studio-l1", "campus-studio-slab",
+    "campus-data-hall-l1", "campus-data-hall-slab"] },
+  parameters: {
+    target_model: { type: "text", label: "Reviewed synthetic target model ID", default: "", maxLength: 160 },
+    target_revision: { type: "text", label: "Reviewed target revision", default: "", maxLength: 16 },
+  },
+  run(ctx, { target_model, target_revision }) {
+    ctx.label("Review a synthetic campus footprint handoff");
+    if (footprints.length === 0) {
+      ctx.report("Campus source", building.readCampusFootprints(ctx, { datumLevelId: "L1", sources: [
+        { buildingId: "studio", buildingType: "Design studio", slabId: "slab-l1-main" },
+        { buildingId: "data-hall", buildingType: "Data hall", slabId: "slab-dh-l1" },
+      ] }));
+      return;
+    }
+    const stage = target_model && /^\d+$/.test(target_revision) ? { modelId: target_model, revision: Number(target_revision) } : undefined;
+    const result = building.scaffoldCampus(ctx, { datumLevelId: "level-1", footprints, ...(stage ? { stage } : {}) });
+    if (result.state === "staged") {
+      ctx.note({ publicNote: "Create levels and slabs in the synthetic target to review the selected campus footprints." });
+    }
+    ctx.report("Campus target", result);
+  },
+});
+```
+
+</details>
+
+## building.readCampusDisciplineHandoff
+
+Read named architecture, structure, equipment, zone and route plan anchors by native building footprint and level. Keeps outside or incomplete scope explicit. A matched thermal zone is not a simulation input.
+
+```ts
+readCampusDisciplineHandoff(ctx: ScriptContext, input: CampusDisciplineHandoff): CampusDisciplineHandoffResult
+```
+
+Topics: campus, building identity, zone handoff, systems, thermal basis
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, type CampusDisciplineHandoff } from "@permitzip/bim-script";
+
+const input: CampusDisciplineHandoff = { datumLevelId: "L1", buildings: [
+  { buildingId: "studio", buildingType: "Design studio", slabId: "slab-l1-main", levelIds: ["L1", "L2"],
+    spaceIds: ["sp-102", "sp-103", "sp-104", "sp-105"], structureIds: ["col-l1-1"], equipmentIds: ["rtu-1"], zoneIds: ["zone-thermal-rtu1"],
+    systems: [{ systemId: "sys-sa", memberIds: ["sa-main-s3"] }] },
+  { buildingId: "data-hall", buildingType: "Data hall", slabId: "slab-dh-l1", levelIds: ["L1"],
+    spaceIds: ["sp-214", "sp-217"], structureIds: ["col-dh-D2-DB"], equipmentIds: ["dc-cdu-1", "dc-ups-a1"], zoneIds: [],
+    systems: [{ systemId: "show-hall-supply", memberIds: ["show-hall-supply-s1", "show-hall-supply-s2"] },
+      { systemId: "show-hall-tray", memberIds: ["show-hall-tray-s1"] }] },
+] };
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["slab-l1-main", "sp-102", "sp-103", "sp-104", "sp-105", "col-l1-1", "rtu-1", "zone-thermal-rtu1", "sys-sa", "sa-main-s3",
+    "slab-dh-l1", "sp-214", "sp-217", "col-dh-D2-DB", "dc-cdu-1", "dc-ups-a1", "show-hall-supply", "show-hall-supply-s1", "show-hall-supply-s2",
+    "show-hall-tray", "show-hall-tray-s1"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review each synthetic building's selected discipline records");
+    ctx.report("Campus discipline handoff", building.readCampusDisciplineHandoff(ctx, input));
   },
 });
 ```

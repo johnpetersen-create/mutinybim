@@ -97,6 +97,16 @@ export interface ImportGeometry {
   readonly boxEvidence?: "extrusion" | { readonly faces: readonly (readonly ImportPoint[])[] };
 }
 
+/** An opening without a usable fill, a recess or a projection the file gives a product (`ImportProduct.features`). */
+export interface ImportFeature {
+  /** `empty`: an opening with no fill; `unplaced`: the fill has no readable position; `recess`: one that stops inside its host; `projection`: added to it. */
+  readonly kind: "empty" | "unplaced" | "recess" | "projection";
+  /** Its body's corners, in world coordinates (mm). Empty: it has no body the reader could read. */
+  readonly points: readonly ImportPoint[];
+  /** Its body's volume when that is one closed solid the reader measured, mm³. */
+  readonly volume?: number;
+}
+
 /**
  * Where the file puts a product: its own origin and axes in the host frame,
  * and its shape's box measured along them. A part is placed by a point and a
@@ -230,10 +240,16 @@ export interface ImportProduct {
   readonly measuredOpeningBody?: true;
   /** How many openings the file cuts through it as separate elements (not as holes in its own outline). Absent: none. */
   readonly openings?: number;
+  /**
+   * What the file cuts from it or adds to it that a placed door or window cannot fill: openings, recesses and
+   * projections, as separate elements. Absent: none. A model element here only holds a hole a door or window fills,
+   * so these say how its body differs from the file's.
+   */
+  readonly features?: readonly ImportFeature[];
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
   readonly groupIds: readonly string[];
   readonly geometry: ImportGeometry;
-  /** Its own placement. Absent or null: the reader can't say (placed on a grid or an alignment). */
+  /** Its own placement. Absent if not supplied. Null if unreadable, so even its world bounds can't be trusted. */
   readonly placement?: ImportPlacement | null;
   /**
    * Which face of its section a member's line is (top, centre or bottom), when the file says so (a file this

@@ -28,6 +28,7 @@ import { SITE_LOCATION_FEATURE, type ModelState } from "@permitzip/bim-kernel";
 import { PackSet, bindModelPacks } from "@permitzip/bim-pack";
 import { MECHANICAL_PACK } from "@permitzip/bim-pack-mechanical";
 import { building, defineScript, mechanical, runScript, sliceModel } from "@permitzip/bim-script";
+import { splitOpeningProblem, type OpeningFragment } from "./opening-fragments.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 type Outcome = "PASS" | "FAIL" | "XFAIL" | "XPASS" | "SKIP" | "TODO";
@@ -83,7 +84,8 @@ if (!["fast", "heavy", "all"].includes(tier)) fail(`unknown --tier "${tier}" (fa
 // A report never overwrites an input.
 for (const [flag, target] of [["--json", jsonOut], ["--write-output", writeOutput]] as const) {
   if (!target) continue;
-  const inputs = [join(HERE, "answers.json"), join(HERE, String(answersDoc.export?.file)), fileURLToPath(import.meta.url), outputFile && resolve(outputFile)];
+  const inputs = [join(HERE, "answers.json"), join(HERE, String(answersDoc.export?.file)), join(HERE, "opening-fragments.mts"),
+    fileURLToPath(import.meta.url), outputFile && resolve(outputFile)];
   if (inputs.some((x) => x && resolve(x) === resolve(target))) fail(`${flag} would overwrite an input: ${target}`);
 }
 
@@ -214,21 +216,29 @@ function outputProblems(env: any): string[] {
     // Numbers must be numbers: "0" is not a closure flux of zero.
     if (!["closureFluxM2", "exteriorWallGrossAreaM2", "exteriorWallNetAreaM2", "floorAreaM2"].every((k) => num(s[k])) ||
       !(s.watertight === undefined || typeof s.watertight === "boolean")) badNum++;
-    // One opening may sit on two faces of a space: since #435 a window across a collinear wall join is clipped into
-    // one piece per face. So within a space every surface id must be unique (a copied surface record is a duplicate),
-    // and the same opening may appear once per surface.
-    const surfaceIds = new Set<string>(), seen = new Set<string>();
+    // Since #435, an opening spanning collinear wall faces has one clipped piece on each face.
+    const fragmentsByOpening = new Map<string, OpeningFragment[]>();
+    const surfaceIds = new Set<string>();
     for (const su of s.surfaces) {
       if (!CATEGORIES.has(su?.category)) badCat++;
       if (!isStr(su?.id)) badSurfaceId++;
       else if (surfaceIds.has(su.id)) dupSurface++;
       else surfaceIds.add(su.id);
+      if (su?.subSurfaces !== undefined && !Array.isArray(su.subSurfaces)) { badSub++; continue; }
+      const seen = new Set<string>();
       for (const x of su?.subSurfaces ?? []) {
-        const key = `${su?.id}\u0000${x?.elementId}`;
-        if (!isStr(x?.elementId)) badSub++;
-        else if (seen.has(key)) dupSub++;
-        else seen.add(key);
+        if (!isStr(x?.elementId)) { badSub++; continue; }
+        if (seen.has(x.elementId)) { dupSub++; continue; }
+        seen.add(x.elementId);
+        const fragments = fragmentsByOpening.get(x.elementId) ?? [];
+        fragments.push({ id: x.id, hostSurfaceId: x.hostSurfaceId, verticesMm: x.verticesMm,
+          surfaceId: su?.id, surfaceCategory: su?.category, surfaceVerticesMm: su?.verticesMm });
+        fragmentsByOpening.set(x.elementId, fragments);
       }
+    }
+    for (const [id, fragments] of fragmentsByOpening) {
+      const problem = splitOpeningProblem(fragments);
+      if (problem) p.push(`opening ${id} in space ${s.spaceId}: ${problem}`);
     }
   }
   for (const x of Array.isArray(env.audit?.openingGeometryIssues) ? env.audit.openingGeometryIssues : []) if (!isStr(x?.elementId)) badIssue++;

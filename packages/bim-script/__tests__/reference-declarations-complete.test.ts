@@ -73,12 +73,25 @@ describe("kitDeclarations() compiles on its own (#289)", () => {
 });
 
 /** A correct script that uses the helpers whose types were missing. It must type-check. */
-const USES_OK = `import { building, defineScript, documents, electrical, markups, plumbing, routes, units } from "@permitzip/bim-script";
+const USES_OK = `import { building, cost, defineScript, documents, electrical, markups, plumbing, routes, units,
+  type FundingMap, type PinnedCostReport, type PinnedProcurementPlan } from "@permitzip/bim-script";
+declare const fundingMap: FundingMap, estimate: PinnedCostReport, budget: PinnedCostReport, procurement: PinnedProcurementPlan;
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["part", "view", "view_template", "sheet", "viewport", "drawing_item", "run_segment", "mep_system"] },
   parameters: {},
   run(ctx) {
+    const map: FundingMap = { ...fundingMap, classificationSystem: "firm:uniformat_ii" };
+    const funding = cost.reviewFunding(ctx, estimate, { map, digest: cost.fundingMapDigest(map) }, budget);
+    const fundingRows = funding.rows.map(row => ({
+      line: row.line, eligibility: row.declared?.eligibility, boundary: row.boundary?.status,
+      contributors: row.quantity?.contributors.map(item => item.id), item: row.mode === "procurement" ? row.itemKey : null,
+    }));
+    const ledger = cost.reviewProcurement(budget, estimate, procurement);
+    const amounts = ledger.rows.map(row => row.estimate.amount.minor - row.budget.amount.minor);
+    const scopes = cost.reviewProcurementScopeSet([ledger]);
+    ctx.report("Cost review", { fundingRows, system: funding.classificationSystem, source: funding.estimate.digest,
+      amounts, events: ledger.identity.map(item => item.eventId), exclusion: scopes.partitions[0]?.items[0]?.exclusion.reason });
     const legal = routes.legalAngles({ domain: "pipe", systemKind: "domestic_cold_water", size: routes.pipe(units.in(2), "copper") });
     const headings: readonly number[] = legal.headingsDeg;
     const templates = documents.viewTemplates(ctx).map((t) => t.name + " " + t.locks.join(",") + " " + t.boundViewIds.length);

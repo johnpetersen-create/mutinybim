@@ -12,6 +12,7 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -35,6 +36,7 @@ with TemporaryDirectory() as tmp:
             shutil.rmtree(work)
         work.mkdir()
         shutil.copy(SRC / "run.mts", work)
+        shutil.copy(SRC / "opening-fragments.mts", work)
         (work / "model").symlink_to(SRC / "model", target_is_directory=True)
         (work / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
         text_in = answers if isinstance(answers, str) else json.dumps(answers or base_answers)
@@ -90,7 +92,7 @@ with TemporaryDirectory() as tmp:
         return e
 
     # Baselines.
-    case("engine output checked as --output", 0, {"bay.door-sizes": "PASS", "bay.doors-in-envelope": "PASS", "bay.net-wall-area": "PASS"}, output=ENV)
+    case("engine output including the genuine GV007 split checked as --output", 0, {"bay.door-sizes": "PASS", "bay.doors-in-envelope": "PASS", "bay.net-wall-area": "PASS"}, output=ENV)
 
     def bay_pieces(b):
         return [(s, x) for s in b["surfaces"] if s["category"] == "exterior_wall"
@@ -187,22 +189,94 @@ with TemporaryDirectory() as tmp:
         su = next(s for s in b["surfaces"] if s.get("subSurfaces"))
         su["subSurfaces"].append(dict(su["subSurfaces"][0]))
     case("[M17] the same opening twice on one surface", 1, has="OUTPUT INVALID", output=out(dup_sub))
-    # The generic inventory permits an opening clipped into one piece per face since #435. Exercise that
-    # allowance with a non-scheduled opening. The five scheduled bay doors are independently known to be
-    # unsplit in this fixture and do not get that allowance in the new placement check.
-    def split_sub(e, b):
-        ids = door_ids()
-        su, opening = next((s, x) for s in b["surfaces"] for x in s.get("subSurfaces", []) if x["elementId"] not in ids)
-        other = next(s for s in b["surfaces"] if s is not su)
-        other.setdefault("subSurfaces", []).append({**opening, "hostSurfaceId": other["id"]})
-    case("non-scheduled opening may appear on two faces in generic inventory", 0, output=out(split_sub))
+    # The engine emits two real pieces of GV007 in room 108. A copied record on a second face is not a split.
+    def split(e):
+        room = next(s for s in e["boundaries"]["spaces"] if s["spaceId"] == "s9ac-space-L1-108")
+        pieces = [(su, p) for su in room["surfaces"] for p in su.get("subSurfaces", []) if p["elementId"] == "s9ac-win-L1-GV007"]
+        assert len(pieces) == 2
+        return sorted(pieces, key=lambda pair: min(v[1] for v in pair[1]["verticesMm"]))
 
-    def copy_bay_door(e, b):
-        (_, door), (other, _) = bay_pieces(b)[:2]
-        other.setdefault("subSurfaces", []).append({**door, "hostSurfaceId": other["id"]})
-    case("a scheduled unsplit bay door copied onto a second face", 1,
-         {"bay.doors-in-envelope": "PASS", "bay.door-host-placement": "FAIL"},
-         output=out(copy_bay_door), has="has 2 pieces")
+    assert sum(p["widthMm"] for _, p in split(ENV)) == 850
+
+    def rotate_split(e, _b):
+        angle = math.radians(37)
+        cos, sin = math.cos(angle), math.sin(angle)
+        for wall, p in split(e):
+            for entry in (wall, p):
+                entry["verticesMm"] = [[x * cos - y * sin, x * sin + y * cos, z] for x, y, z in entry["verticesMm"]]
+        next(s for s in e["boundaries"]["spaces"] if s["spaceId"] == "s9ac-space-L1-108")["surfaces"].reverse()
+    case("rotated and reordered valid split", 0, output=out(rotate_split))
+
+    def overlapping_hosts(e, _b):
+        (_, left), (wall, _) = split(e)
+        seam = max(v[1] for v in left["verticesMm"])
+        wall["verticesMm"] = [[x, y - 10 if y == seam else y, z] for x, y, z in wall["verticesMm"]]
+    case("adjoining fragments on overlapping hosts", 1, has="supporting faces do not meet", output=out(overlapping_hosts))
+    case("adjoining fragments with a roof as the second host", 1, has="supporting face is not a wall",
+         output=out(lambda e, b: split(e)[1][0].update(category="roof")))
+
+    def overlap_split(e, _b):
+        (_, left), (wall, right) = split(e)
+        seam = max(v[1] for v in left["verticesMm"])
+        for entry in (wall, right):
+            entry["verticesMm"] = [[x, y - 10 if y == seam else y, z] for x, y, z in entry["verticesMm"]]
+    case("two fragments overlap despite distinct IDs and containing faces", 1, has="fragments overlap", output=out(overlap_split))
+
+    def leave_split_gap(e, _b):
+        (_, left), (_, right) = split(e)
+        seam = max(v[1] for v in left["verticesMm"])
+        right["verticesMm"] = [[x, y + 10 if y == seam else y, z] for x, y, z in right["verticesMm"]]
+    case("two fragments have a gap", 1, has="fragments have a gap", output=out(leave_split_gap))
+
+    def copy_geometry(e, _b):
+        (left_wall, left), (right_wall, right) = split(e)
+        right_wall["verticesMm"] = deepcopy(left_wall["verticesMm"])
+        right["verticesMm"] = deepcopy(left["verticesMm"])
+    case("opening and wall geometry copied under distinct IDs", 1, has="fragments overlap", output=out(copy_geometry))
+
+    def forget_split_host(e, _b):
+        (left_wall, _), (_, right) = split(e)
+        right["hostSurfaceId"] = left_wall["id"]
+    case("fragment claims the wrong host", 1, has="distinct supporting faces", output=out(forget_split_host))
+
+    case("split fragment has no vertices", 1, has="need coplanar rectangular vertices",
+         output=out(lambda e, b: split(e)[1][1].pop("verticesMm")))
+
+    # Split a pinned bay door and its own wall into adjoining rectangles along their common x span.
+    # This preserves aperture/host extent and area, so generic geometry passes. The named saved-placement check
+    # must still catch that this particular scheduled door, unlike GV007, should have exactly one piece.
+    def split_bay_door(_e, b):
+        wall, door = bay_pieces(b)[0]
+        assert wall["subSurfaces"] == [door]
+        assert len({v[1] for entry in (wall, door) for v in entry["verticesMm"]}) == 1
+        xs = [v[0] for v in door["verticesMm"]]
+        seam = (min(xs) + max(xs)) / 2
+
+        def half(entry, limit):
+            vertices = [[limit(x, seam), y, z] for x, y, z in entry["verticesMm"]]
+            vx, vz = [v[0] for v in vertices], [v[2] for v in vertices]
+            width = max(vx) - min(vx)
+            assert width > 0
+            return {**entry, "verticesMm": vertices, "grossAreaM2": width * (max(vz) - min(vz)) / 1e6}
+
+        halves = []
+        for suffix, limit in (("", min), (":split-control", max)):
+            host = half(wall, limit)
+            part = half(door, limit)
+            xs = [v[0] for v in part["verticesMm"]]
+            origin = min(v[0] for v in host["verticesMm"])
+            part.update(id=door["id"] + suffix, hostSurfaceId=wall["id"] + suffix,
+                        widthMm=max(xs) - min(xs), alongStartMm=min(xs) - origin, alongEndMm=max(xs) - origin)
+            host.update(id=wall["id"] + suffix, subSurfaces=[part], netAreaM2=host["grossAreaM2"] - part["grossAreaM2"])
+            halves.append(host)
+        assert math.isclose(sum(h["grossAreaM2"] for h in halves), wall["grossAreaM2"])
+        assert math.isclose(sum(h["subSurfaces"][0]["grossAreaM2"] for h in halves), door["grossAreaM2"])
+        i = b["surfaces"].index(wall)
+        b["surfaces"][i:i + 1] = halves
+
+    case("a geometrically valid split still fails the named scheduled bay door placement check", 1,
+         {"cross.openings": "PASS", "bay.doors-in-envelope": "PASS", "bay.net-wall-area": "PASS",
+          "bay.door-host-placement": "FAIL"}, output=out(split_bay_door), has="has 2 pieces", absent="OUTPUT INVALID")
     # A copied surface record (same id, same sub-surfaces) must not slip through as a second face.
     def dup_surface(e, b):
         su = next(s for s in b["surfaces"] if s.get("subSurfaces"))
@@ -236,6 +310,7 @@ with TemporaryDirectory() as tmp:
     case("[T06] --tier with no value", 3, has="needs a value", args=["--tier"])
     case("[T10] answers.json not JSON", 3, has="cannot read answers.json", answers="{not json")
     case("[T28] --json aimed at an input", 3, has="would overwrite an input", args=["--json", "answers.json"], keep_answers=True)
+    case("--json aimed at the split verifier", 3, has="would overwrite an input", args=["--json", "opening-fragments.mts"])
 
     # Section 7: exit codes and CI output.
     case("export digest mismatch", 3, has="is not the one answers.json was written for", answers={**base_answers, "export": {**base_answers["export"], "sha256": "0" * 64}})

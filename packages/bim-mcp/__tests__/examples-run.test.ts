@@ -409,6 +409,14 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number")).sort()).toEqual(["G-993", "G-994"]);
     expect(ofKind(result.model, "wall")).toHaveLength(2);
     expect(result.label).toBe("Build a synthetic source for two issue variants");
+  });
+  it("phase-readiness: places one synthetic copy of the exact-handoff report", async () => {
+    const result = await run("phase-readiness");
+    expect(result.steps).toBe(3);
+    expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number"))).toEqual(["G-961"]);
+    expect(result.label).toBe("Show the reviewed basis and pending consultant handoff");
+    expect(JSON.stringify(result.model.elements)).toContain("Independent field check — ready");
+    expect(JSON.stringify(result.model.elements)).toContain("Consultant services — blocked (waiting for exact handoff receipt)");
   }, 120_000);
 
   it("small-office: IFC 4.3 preserves the storeys, typed walls and room identities", async () => {

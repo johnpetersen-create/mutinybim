@@ -61,4 +61,5 @@ export * from "./examples";
 export * from "./standard-notes";
 export type { HandoffSnapshot, HandoffSourcePin, HandoffSourceReceipt, HandoffValue } from "./handoff-evidence";
 
+export type { NativeSubsystemAssembly, NativeSubsystemAssemblyReceipt } from "@permitzip/bim-kernel";
 export { stairArrivalDependencies } from "./stair-reads";

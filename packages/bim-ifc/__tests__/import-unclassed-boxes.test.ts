@@ -312,7 +312,7 @@ describe("importIfc: the box is the last resort", () => {
     ["Box", "BoundingBox", true], ["Box", "BoundingBox", false],
     ["Reference", "BoundingBox", true], ["Reference", "BoundingBox", false],
     ["Axis", "Curve2D", true], ["Axis", "Curve2D", false],
-  ] as const)("only imports one part for a proxy and layer (%s, %s, child first=%s)", (label, kind, childFirst) => {
+  ] as const)("never brings in a proxy and its layer both (%s, %s, child first=%s)", (label, kind, childFirst) => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     const item = kind === "Tessellation" ? faceSet(t, true, ".T.")
@@ -323,8 +323,15 @@ describe("importIfc: the box is the last resort", () => {
     const proxy = t.product("Level 1", "IFCBUILDINGELEMENTPROXY", "Parent", [0, 0, 0], t.body([item], label, kind), "$", { tag: "Parent" });
     const child = first ?? layer();
     t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${proxy},(#${child})`);
-    const { part } = onlyBox(importIfc(t.text(), opts));
-    expect(part.mark).toBe(kind === "Curve2D" ? "Layer" : "Parent");
+    const plan = importIfc(t.text(), opts);
+    if (kind !== "Curve2D") {
+      // The proxy has no body, only a box or a mesh in another representation: it stays linked rather than coming in
+      // as that box, and the linked model, which draws it so, still draws its layer with it. Nothing is drawn twice.
+      expect(ofKind(plan.records, "part")).toEqual([]);
+      expect(plan.report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([{ reason: expect.stringMatching(/^its shape is (a mesh|a box only), and a generic model here is the box around it$/), count: 1 }]);
+      return;
+    }
+    expect(onlyBox(plan).part.mark).toBe("Layer");
   });
 
   it("a part its whole already draws isn't drawn again as a box", () => {

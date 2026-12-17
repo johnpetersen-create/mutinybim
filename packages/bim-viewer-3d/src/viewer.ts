@@ -69,7 +69,7 @@ import { makeCameraControls, pinOrbitPoint, zoomFloorFor, type PointZoomControls
 import { cameraRouteGuide } from "./camera-route-guide";
 import { releaseWalkOnBlur, WALK_SPEED_SCALE_MAX, WALK_SPEED_SCALE_MIN, WALK_SPEED_WHEEL_LOG_STEP, WalkMotion } from "./walk";
 import { walkKeyOf } from "./walk-keys";
-import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, baseMaterials, overlayMaterial, referenceMayWinPick, sameReferenceTone, toneMaterial, type ReferenceTone } from "./reference-tone";
+import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, baseMaterials, overlayMaterial, referenceMayWinPick, sameReferenceTone, setReferencePlanFaces, toneMaterial, type ReferenceTone } from "./reference-tone";
 import { NO_INSETS, planFit, type FrameInsets } from "./plan-fit";
 import { CropBoxOutline, cropBoxScenePlanes, faceDragOffsetMm, gripsOnScreen, keptByPlanes, type GripOnScreen } from "./crop-box";
 import { CropCaps } from "./crop-caps";
@@ -691,6 +691,7 @@ export class ModelViewer3D {
     this.fragments.settings.autoCoordinate = false;
     this.fragments.models.materials.list.onItemSet.add(({ value: material }) => {
       this.referenceMaterialFrames = REFERENCE_MATERIAL_WATCH_FRAMES;
+      if (this.mode === "plan") setReferencePlanFaces(material, true);
       if (!("isLodMaterial" in material && material.isLodMaterial)) {
         material.polygonOffset = true;
         material.polygonOffsetUnits = 1;
@@ -2573,6 +2574,8 @@ export class ModelViewer3D {
     const enabled = this.controls.enabled;
     this.controls.dispose();
     this.mode = mode;
+    // Include cached materials on tiles currently outside the camera frustum.
+    for (const material of this.fragments.models.materials.list.values()) setReferencePlanFaces(material, mode === "plan");
     // Switching between whole-model views can reuse every authored draw.
     this.sync3dLayerVisibility();
     if (mode === "plan") {

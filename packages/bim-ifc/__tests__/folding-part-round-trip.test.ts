@@ -1,12 +1,13 @@
 /**
  * @jest-environment node
  *
- * Export a folding part at two poses, reimport the exact STEP text, and land
- * each plan. The importer represents the tessellated shape as a generic native
- * box; joint and closure semantics are not round-tripped.
+ * Export a folding part at two poses and reimport the exact STEP text. The
+ * reader measures each pose; the tessellated shape isn't a box, so it stays on
+ * the linked model rather than coming in as the box around it. Joint and
+ * closure semantics are not round-tripped.
  */
 import { MeshCache } from "@permitzip/bim-geometry";
-import { DEFAULT_SETTINGS, executeCommand, exampleFoldingLeaves, landImport, setPartMeshProvider, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, executeCommand, exampleFoldingLeaves, setPartMeshProvider, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 
@@ -30,7 +31,7 @@ function model(foldQ: number): ModelState {
 describe("IFC folding-part round-trip", () => {
   afterEach(() => setPartMeshProvider(null));
 
-  it("imports and lands exact flat and folded STEP exports with pose-specific generic boxes", async () => {
+  it("reads each pose of the exact flat and folded STEP exports, and keeps the part linked rather than a box", async () => {
     setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
     const flatExport = exportIfc({ model: model(0), project: PROJECT, timeStamp: IFC_TIMESTAMP });
     const foldedExport = exportIfc({ model: model(0.5), project: PROJECT, timeStamp: IFC_TIMESTAMP });
@@ -38,12 +39,12 @@ describe("IFC folding-part round-trip", () => {
     // Exercise the normal import plan on each exact serialized STEP payload.
     const flatPlan = importIfc(flatExport.text, { model: emptyModel(), ...IMPORT, collectObjectEvidence: true });
     const foldedPlan = importIfc(foldedExport.text, { model: emptyModel(), ...IMPORT, collectObjectEvidence: true });
-    expect(flatPlan.report.converted).toBe(1);
-    expect(foldedPlan.report.converted).toBe(1);
-    const flatLanded = withUpgradePolicy(() => true, () => landImport(emptyModel(), flatPlan.records));
-    const foldedLanded = withUpgradePolicy(() => true, () => landImport(emptyModel(), foldedPlan.records));
-    expect(flatLanded.dropped).toEqual([]);
-    expect(foldedLanded.dropped).toEqual([]);
+    // A generic model here is only a box, and two leaves (flat or folded) aren't one: each stays linked, with why.
+    const MESH = "its shape is a mesh, and a generic model here is the box around it";
+    for (const plan of [flatPlan, foldedPlan]) {
+      expect(plan.report.converted).toBe(0);
+      expect(plan.report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([{ reason: MESH, count: 1 }]);
+    }
 
     // The reader measures every tessellation vertex into the product's world
     // bounds, while marking the mesh as not semantically decoded.
@@ -57,31 +58,10 @@ describe("IFC folding-part round-trip", () => {
     expect(flatPart?.geometry.bounds).not.toBeNull();
     expect(foldedPart?.geometry.bounds).not.toBeNull();
     if (!flatPart?.geometry.bounds || !foldedPart?.geometry.bounds) throw new Error("the imported mesh bounds are missing");
+    expect(flatPart.geometry.bounds.max.y - flatPart.geometry.bounds.min.y).toBeCloseTo(65, 1);
+    expect(foldedPart.geometry.bounds.max.y - foldedPart.geometry.bounds.min.y).toBeCloseTo(901.8, 1);
 
-    const importedBox = (landed: typeof flatLanded) => {
-      const part = Object.values(landed.model.elements).find((record) => record.kind === "part" && record.mark === "FP-1");
-      if (part?.kind !== "part") throw new Error("the landed generic part is missing");
-      const type = landed.model.elements[part.typeId];
-      if (type?.kind !== "part_type") throw new Error("the landed part type is missing");
-      const box = type.definition.geometry.find((shape) => shape.kind === "box");
-      if (box?.kind !== "box") throw new Error("the importer did not retain the mesh bounds as a box");
-      const sizeY = box.size[1];
-      if (typeof sizeY !== "number" || !Number.isFinite(sizeY)) throw new Error("the imported box height isn't a finite number");
-      return { box, part, sizeY };
-    };
-    const flatImported = importedBox(flatLanded);
-    const foldedImported = importedBox(foldedLanded);
-    expect(flatImported.part.values.fold_q).toBe(0);
-    expect(foldedImported.part.values.fold_q).toBe(0.5);
-
-    // The importer preserves the tessellation's bounds as a generic box. At
-    // q=0.5 the second leaf rises in Y; losing pose-specific STEP geometry
-    // would make this imported box match the flat control.
-    expect(flatImported.sizeY).toBeCloseTo(flatPart.geometry.bounds.max.y - flatPart.geometry.bounds.min.y, 1);
-    expect(foldedImported.sizeY).toBeCloseTo(foldedPart.geometry.bounds.max.y - foldedPart.geometry.bounds.min.y, 1);
-    expect(flatImported.sizeY).toBeCloseTo(65, 1);
-    expect(foldedImported.sizeY).toBeCloseTo(901.8, 1);
-    expect(foldedImported.sizeY).toBeGreaterThan(flatImported.sizeY + 100);
+    // The reader still measures each pose: the folded leaf rises in Y.
     expect(foldedPart.geometry.bounds.max.y).toBeGreaterThan(flatPart.geometry.bounds.max.y + 100);
   });
 });

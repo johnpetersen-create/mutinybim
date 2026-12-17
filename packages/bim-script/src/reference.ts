@@ -1690,6 +1690,89 @@ export interface CostReport {
   readonly scope: CostReportScope; readonly lines: readonly CostReportLine[];
 }
 export interface PinnedCostReport { readonly report: CostReport; readonly digest: string }
+export interface FundingSourceRow { readonly id: string; readonly revision: string; readonly digest: string; readonly sourceLine: string }
+export interface FundingAssignment {
+  readonly sourceLine: string; readonly workBreakdown: readonly string[]; readonly fundingScope: string | null;
+  readonly eligibility: "declared_eligible" | "declared_ineligible" | "unreviewed"; readonly evidence: FundingSourceRow | null;
+  readonly basis: { readonly kind: "model"; readonly key: string; readonly objects: readonly { readonly id: string; readonly version: number }[] }
+    | { readonly kind: "procurement"; readonly itemKey: string };
+  readonly boundary?: { readonly id: string; readonly source: FundingSourceRow; readonly axis: "x" | "y"; readonly coordinateMm: number };
+}
+export interface FundingMap {
+  readonly format: "mutiny-funding-map/v1"; readonly estimateDigest: string;
+  /** Match the system used by cost.takeoff. Omit for each object's first classification. */
+  readonly classificationSystem?: string;
+  readonly model: { readonly id: string; readonly revision: number }; readonly assignments: readonly FundingAssignment[];
+}
+export interface PinnedFundingMap { readonly map: FundingMap; readonly digest: string }
+export type FundingReviewRow = Pick<CostReportLine, "sourceLine" | "category" | "line" | "amount"> & (
+  | { readonly mode: "unclassified"; readonly declared: null; readonly quantity: null; readonly boundary: null }
+  | { readonly mode: "procurement"; readonly itemKey: string; readonly declared: Omit<FundingAssignment, "basis" | "boundary">;
+      readonly quantity: null; readonly boundary: null }
+  | { readonly mode: "model"; readonly declared: Omit<FundingAssignment, "basis" | "boundary">;
+      readonly quantity: { readonly key: string; readonly kind: string; readonly unit: string; readonly value: number;
+        readonly contributors: readonly { readonly id: string; readonly version: number; readonly value: number }[] } | null;
+      readonly boundary: (NonNullable<FundingAssignment["boundary"]> & {
+        readonly status: "split_review" | "unavailable" | "no_crossing_in_bounds";
+        readonly crossingObjects: readonly string[]; readonly unavailableObjects: readonly string[];
+        readonly lowerObjects: readonly string[]; readonly upperObjects: readonly string[];
+      }) | null }
+);
+export interface FundingReview {
+  readonly format: "mutiny-funding-review/v1"; readonly receiptId: string;
+  readonly model: FundingMap["model"]; readonly classificationSystem?: string; readonly fundingMapDigest: string;
+  readonly estimate: SourceDocumentPin & { readonly scope: CostReportScope };
+  readonly rows: readonly FundingReviewRow[];
+  readonly counts: { readonly unclassified: number; readonly procurementOnly: number; readonly splitReview: number };
+  readonly declaredEstimateTotals: Readonly<Record<"declared_eligible" | "declared_ineligible" | "unreviewed" | "unclassified", MoneyAmount>>;
+  readonly budgetComparison: null | {
+    readonly budget: { readonly id: string; readonly revision: string; readonly digest: string };
+    readonly overall: CostRollup;
+    readonly lines: readonly { readonly category: string; readonly line: string; readonly status: CostLineComparison["status"];
+      readonly budget: CostReportLine | null; readonly detailedAmount: MoneyAmount | null; readonly difference: MoneyAmount | null;
+      readonly detailRows: readonly { readonly sourceLine: string; readonly classification: keyof FundingReview["declaredEstimateTotals"] }[];
+      readonly classifications: readonly (keyof FundingReview["declaredEstimateTotals"])[] }[];
+  };
+  readonly limitations: readonly string[];
+}
+export interface ProcurementSourceRow { readonly id: string; readonly revision: string; readonly digest: string; readonly sourceLine: string }
+export type ProcurementDate = { readonly timing: "planned"; readonly date: string }
+  | { readonly timing: "estimated_window"; readonly earliest: string; readonly latest: string } | { readonly timing: "not_scheduled" };
+export interface ProcuredQuantity { readonly value: number; readonly unit: "each" | "assembly" | "lot" | "m" | "m2" | "m3" | "kg"; readonly source: ProcurementSourceRow }
+export interface ProcurementPhase { readonly id: string; readonly firstDate: string; readonly lastDate: string; readonly source: ProcurementSourceRow }
+export type ProcurementPhaseStanding = "no_phase" | "no_dated_event" | "inside_phase" | "outside_phase" | "crosses_phase_boundary";
+export interface ProcurementEntry {
+  readonly itemKey: string; readonly name: string; readonly category: string; readonly budgetLine: string; readonly estimateLine: string;
+  readonly source: ProcurementSourceRow; readonly exclusionReason: string; readonly quantity?: ProcuredQuantity; readonly phaseId?: string;
+  readonly plannedEvent: { readonly eventId: string; readonly sourceLine: string; readonly description: string; readonly date: ProcurementDate };
+}
+export interface ProcurementPlan {
+  readonly format: "mutiny-procurement-plan/v1"; readonly id: string; readonly revision: string; readonly priorReceiptId: string | null;
+  readonly budgetDigest: string; readonly estimateDigest: string; readonly schedule: Omit<ProcurementSourceRow, "sourceLine">;
+  readonly entries: readonly ProcurementEntry[]; readonly phases?: readonly ProcurementPhase[];
+}
+export interface PinnedProcurementPlan { readonly plan: ProcurementPlan; readonly digest: string }
+export interface ProcurementLedger {
+  readonly format: "mutiny-procurement-ledger/v1"; readonly receiptId: string; readonly priorReceiptId: string | null;
+  readonly scope: CostReportScope; readonly plan: SourceDocumentPin; readonly schedule: SourceDocumentPin;
+  readonly sources: { readonly budget: SourceDocumentPin; readonly estimate: SourceDocumentPin };
+  readonly identity: readonly { readonly itemKey: string; readonly category: string; readonly budgetLine: string;
+    readonly eventId: string; readonly phaseId?: string; readonly omitted: boolean }[];
+  readonly rows: readonly { readonly itemKey: string; readonly name: string; readonly scope: { readonly geometry: false; readonly design: false; readonly sheets: false; readonly reason: string };
+    readonly source: ProcurementSourceRow; readonly budget: Pick<CostReportLine, "category" | "line" | "sourceLine" | "amount">;
+    readonly estimate: Pick<CostReportLine, "sourceLine" | "amount">;
+    readonly event: ProcurementEntry["plannedEvent"]; readonly purchasedQuantity: ProcuredQuantity | null;
+    readonly phase: ProcurementPhase | null; readonly phaseStanding: ProcurementPhaseStanding; readonly standing: "new" | "retained" | "restored" }[];
+  readonly omitted: readonly string[]; readonly limits: readonly string[];
+}
+export interface ProcurementScopeSet {
+  readonly format: "mutiny-procurement-scope-set/v1"; readonly receiptId: string;
+  readonly limits: readonly string[];
+  readonly partitions: readonly { readonly partition: string; readonly receiptId: string; readonly scope: CostReportScope;
+    readonly items: readonly { readonly identity: { readonly projectId: string; readonly scopeId: string; readonly itemKey: string };
+      readonly eventId: string; readonly exclusion: ProcurementLedger["rows"][number]["scope"];
+      readonly purchasedQuantity: ProcuredQuantity | null; readonly phaseStanding: ProcurementPhaseStanding }[] }[];
+}
 export type CostComparisonStatus = "match" | "within_rounding" | "material_difference";
 export interface CostLineComparison {
   readonly category: string; readonly line: string; readonly status: CostComparisonStatus | "missing_budget" | "missing_estimate";
@@ -1709,6 +1792,41 @@ export type DeliverableKind = "sheet" | "calculation" | "report" | "editable";
 export type DeliverableStatus = "missing" | "waived" | "received" | "reviewed" | "signed";
 export type DeliverableTarget = "received" | "reviewed" | "signed";
 export interface DeliverableScope { readonly phase: string; readonly discipline: string; readonly deliverable: string }
+export interface PhaseParty { readonly organizationId: string; readonly role: string }
+export interface PhaseWaiverWindow { readonly decisionRef: string; readonly expiresAt: string; readonly artifact: DeliverableArtifact | null }
+export interface PhaseDeliverable extends DeliverableScope {
+  readonly owner?: PhaseParty; readonly allowWaiver?: boolean; readonly waiverWindow?: PhaseWaiverWindow;
+}
+export interface ReadinessPhase {
+  readonly id: string; readonly label: string;
+  readonly deliverables: readonly PhaseDeliverable[];
+  readonly prerequisites?: readonly { readonly phaseId: string; readonly recipient?: PhaseParty }[];
+  readonly freezeBy?: readonly PhaseParty[];
+}
+export interface PhaseReadinessPlan { readonly id: string; readonly version: string; readonly phases: readonly ReadinessPhase[] }
+export interface PhaseFreezeReceipt {
+  readonly phaseId: string; readonly party: PhaseParty; readonly basisDigest: string; readonly receiptRef: string;
+}
+export interface PhaseHandoffReceipt {
+  readonly fromPhaseId: string; readonly toPhaseId: string; readonly recipient: PhaseParty;
+  readonly basisDigest: string; readonly receiptRef: string;
+}
+export interface PhaseReadinessEvidence {
+  readonly asOf?: string; readonly freezes?: readonly PhaseFreezeReceipt[]; readonly handoffs?: readonly PhaseHandoffReceipt[];
+}
+export type PhaseBlocker =
+  | { readonly kind: "missing-deliverable" | "review-deliverable" | "sign-deliverable" | "waiver-not-permitted" | "waiver-clock-required" | "waiver-expired" | "waiver-stale"; readonly scope: DeliverableScope; readonly owner?: PhaseParty }
+  | { readonly kind: "blocked-prerequisite"; readonly phaseId: string }
+  | { readonly kind: "missing-handoff" | "stale-handoff"; readonly phaseId: string; readonly party: PhaseParty }
+  | { readonly kind: "missing-freeze" | "stale-freeze"; readonly party: PhaseParty };
+export interface PhaseReadinessRow {
+  readonly id: string; readonly label: string; readonly state: "blocked" | "ready"; readonly basisDigest: string | null;
+  readonly blockers: readonly PhaseBlocker[]; readonly freezeReceiptRefs: readonly string[]; readonly handoffReceiptRefs: readonly string[];
+}
+export interface PhaseReadinessReport {
+  readonly modelId: string; readonly modelRevision: number; readonly planId: string; readonly planVersion: string;
+  readonly rows: readonly PhaseReadinessRow[]; readonly readyPhaseIds: readonly string[];
+}
 export interface DeliverableRequirement {
   readonly id: string; readonly label: string; readonly kind: DeliverableKind; readonly requiredStanding: DeliverableTarget; readonly sheetId?: string;
 }
@@ -1875,6 +1993,53 @@ export interface ComponentRatingReview {
   }[];
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface CampusFootprintReview {
+  readonly datumLevelId: string;
+  readonly sources: readonly { readonly buildingId: string; readonly buildingType: string; readonly slabId: string }[];
+}
+export interface CampusFootprint {
+  readonly buildingId: string;
+  readonly buildingType: string;
+  readonly bounds: { readonly min: PlanPoint; readonly max: PlanPoint };
+  readonly thickness: Measure;
+}
+export interface CampusScaffold {
+  readonly datumLevelId: string;
+  readonly footprints: readonly CampusFootprint[];
+  readonly stage?: { readonly modelId: string; readonly revision: number };
+}
+export type CampusFootprintReviewResult =
+  | { readonly state: "refused"; readonly reason: string; readonly ids: readonly string[] }
+  | { readonly state: "reviewed"; readonly source: { readonly modelId: string; readonly revision: number };
+    readonly datumLevelId: string; readonly elevation: Measure; readonly footprints: readonly (CampusFootprint & {
+      readonly slabId: string; readonly nativeLevelId: string; readonly buildingStoreyKey: string })[] };
+export type CampusScaffoldResult =
+  | { readonly state: "refused"; readonly reason: string; readonly ids: readonly string[] }
+  | { readonly state: "reviewed" | "staged" | "already_present"; readonly snapshot: { readonly modelId: string; readonly revision: number };
+    readonly datumLevelId: string; readonly buildings: readonly { readonly buildingId: string; readonly buildingType: string;
+      readonly levelId: string; readonly slabId: string }[] };
+export interface CampusDisciplineHandoff {
+  readonly datumLevelId: string;
+  readonly expected?: { readonly modelId: string; readonly revision: number };
+  readonly buildings: readonly { readonly buildingId: string; readonly buildingType: string; readonly slabId: string;
+    readonly levelIds: readonly string[]; readonly spaceIds: readonly string[]; readonly structureIds: readonly string[];
+    readonly equipmentIds: readonly string[]; readonly zoneIds: readonly string[];
+    readonly systems: readonly { readonly systemId: string; readonly memberIds: readonly string[] }[] }[];
+}
+export interface CampusMemberCheck {
+  readonly id: string; readonly levelId?: string;
+  readonly state: "in_scope" | "unread" | "unsupported" | "other_level" | "outside_footprint" | "other_system" | "dependency_not_checked";
+}
+export interface CampusZoneCheck extends CampusMemberCheck { readonly spaceIds?: readonly string[]; readonly servingEquipmentId?: string }
+export type CampusDisciplineHandoffResult = { readonly state: "not_checked"; readonly reason: string } |
+  { readonly state: "reviewed"; readonly scope: "selected_native_plan_anchors"; readonly source: { readonly modelId: string; readonly revision: number };
+    readonly buildings: readonly { readonly buildingId: string; readonly buildingType: string; readonly footprintId: string;
+      readonly levels: readonly { readonly id: string; readonly storeyKey: string }[];
+      readonly spaces: readonly CampusMemberCheck[]; readonly structure: readonly CampusMemberCheck[];
+      readonly equipment: readonly CampusMemberCheck[]; readonly zones: readonly CampusZoneCheck[];
+      readonly systems: readonly { readonly systemId: string; readonly state: "in_scope" | "partial" | "unread" | "unsupported";
+        readonly domain?: string; readonly systemKind?: string; readonly use?: "coordination_only" | "native_route_only"; readonly members: readonly CampusMemberCheck[] }[];
+      readonly thermalBasis: "named_zone_relationships" | "not_established" }[] };
 export interface HandoffSnapshot { readonly modelId: string; readonly revision: number }
 export interface HandoffValue<K extends string = string> { readonly kind: K; readonly value: number; readonly unit: string }
 type MaterialReportLength = { readonly kind: "length"; readonly value: number; readonly unit: string };
@@ -1924,6 +2089,41 @@ export type WallAlternativeCheck =
 export type WallAlternativesResult =
   | { readonly status: "not_checked"; readonly reason: string }
   | { readonly status: "comparable" | "not_comparable"; readonly base: WallAlternativeBase; readonly alternatives: readonly [WallAlternativeCheck, WallAlternativeCheck] };
+export type SubsystemMount = "as_drawn" | "turned_over" | "on_side";
+export type SubsystemProfile = { readonly shape: "round"; readonly diameter: number } | { readonly shape: "rect" | "oval"; readonly width: number; readonly height: number };
+export type SubsystemGeometryEvidence = "verified" | "incompatible" | "unresolved";
+export type SubsystemContinuityEvidence = "unjoined" | "reciprocal" | "nonreciprocal" | "missing_route" | "unresolved";
+export interface SubsystemMemberPlacement { readonly id: string; readonly type: string; readonly level: string; readonly zone: string; readonly at: PlanPoint; readonly height: Measure; readonly rotationDeg: number; readonly mount?: Exclude<SubsystemMount, "as_drawn">; readonly mark?: string; readonly values?: Record<string, string | number | boolean> }
+export type SubsystemPoint = { x: number; y: number; z: number };
+export type SubsystemTolerance = { toleranceMm: number; toleranceDeg: number };
+export type SubsystemPort = { elementId: string; port: string };
+export type SubsystemInterface = { id: string; from: SubsystemPort; to: SubsystemPort; service: string } & SubsystemTolerance & (
+  | { kind: "attachment"; connectorDomain: string }
+  | { kind: "route"; domain: "duct" | "pipe" | "conduit" | "profile"; systemId: string; path?: { elementId: string; enter: string; exit: string }[] }
+);
+export interface NativeSubsystemRecipe {
+  id: string;
+  members: { id: string; role: string; typeId: string; levelId: string; zone: string; pose: { atMm: SubsystemPoint; rotationDeg: number; mount?: SubsystemMount } & SubsystemTolerance }[];
+  interfaces: SubsystemInterface[];
+}
+export interface NativeSubsystemReceipt {
+  readonly format: "mutinybim-native-subsystem-v1"; readonly modelId: string; readonly recipeId: string; readonly digest: string;
+  readonly status: "layouts_verified" | "unresolved";
+  readonly members: readonly { readonly id: string; readonly role: string; readonly observed?: { readonly typeId: string; readonly levelId: string; readonly zone: string | null; readonly atMm: SubsystemPoint; readonly rotationDeg: number; readonly mount: SubsystemMount; readonly absoluteAtMm: SubsystemPoint; readonly elementVersion: number; readonly typeVersion: number; readonly levelVersion: number }; readonly issues: readonly { readonly code: string; readonly subject: string }[] }[];
+  readonly interfaces: readonly { readonly id: string; readonly status: "unresolved" | "references_aligned" | "native_route_verified" | "native_attachment_verified"; readonly geometry: SubsystemGeometryEvidence; readonly continuity: SubsystemContinuityEvidence; readonly joints: readonly { readonly ref: SubsystemPort; readonly atMm: SubsystemPoint; readonly direction: SubsystemPoint; readonly widthDirection?: SubsystemPoint; readonly domain: string; readonly service: string | null; readonly profile: SubsystemProfile | null; readonly levelId: string; readonly elementVersion: number; readonly link?: SubsystemPort; readonly size?: RunSize }[]; readonly systemVersion?: number; readonly issues: readonly { readonly code: string; readonly subject: string }[] }[];
+}
+export interface NativeSubsystemAssembly {
+  readonly id: string;
+  readonly subsystems: { id: string; members: NativeSubsystemRecipe["members"] }[];
+  readonly boundaries: { fromSubsystem: string; toSubsystem: string; interface: SubsystemInterface }[];
+}
+export interface NativeSubsystemAssemblyReceipt {
+  readonly format: "mutinybim-native-subsystem-assembly-v1"; readonly assemblyId: string; readonly modelId: string;
+  readonly observedRevision: number; readonly status: "assembly_verified" | "unresolved"; readonly digest: string;
+  readonly subsystems: readonly { readonly id: string; readonly memberIds: readonly string[] }[];
+  readonly boundaries: readonly (NativeSubsystemReceipt["interfaces"][number] & { readonly fromSubsystem: string; readonly toSubsystem: string })[];
+  readonly members: NativeSubsystemReceipt["members"];
+}
 export interface SheetPoint { readonly x: Measure; readonly y: Measure }
 export type Dim = number | { param: string; scale?: number; add?: number } | { formula: string };
 export type Length = Measure | Dim;
@@ -2045,12 +2245,26 @@ export interface ScheduleBaselinePin { readonly id: string; readonly revision: s
 export type ScheduleCalendarWindow = { readonly kind: "dated"; readonly start: string; readonly endExclusive: string } | { readonly kind: "unresolved"; readonly reason: "lane_anchor_outside_calendar" | "start_outside_calendar" | "end_outside_calendar" };
 export interface ScheduleRelativeBand { readonly id: string; readonly label: string; readonly phase: "pre_implementation" | "implementation"; readonly start: number; readonly endExclusive: number }
 export type ScheduleRebaseBand = ScheduleRelativeBand & { readonly window: ScheduleCalendarWindow };
-export type ScheduleRebaseChange = ScheduleRelativeBand & { readonly before: ScheduleCalendarWindow; readonly after: ScheduleCalendarWindow; readonly effect: "preserved_pre_implementation" | "unchanged_implementation" | "shifted_implementation" | "unresolved"; readonly overlappingPreparationId?: string };
+export type ScheduleRebaseChange = ScheduleRelativeBand & { readonly before: ScheduleCalendarWindow; readonly after: ScheduleCalendarWindow; readonly effect: "preserved_pre_implementation" | "unchanged_implementation" | "shifted_implementation" | "unresolved"; readonly overlappingPreparationId?: string; readonly dependencyDelayPeriods?: number };
 export interface ScheduleRebaseLane<R> { readonly id: string; readonly label: string; readonly parentId?: string; readonly unit: "week" | "month"; readonly offset: number; readonly origin: string | null; readonly bands: readonly R[] }
 export interface ScheduleRebasePreview {
   readonly format: "mutiny-schedule-rebase-preview-v1"; readonly status: "preview_only" | "review_required";
+  readonly logic?: { readonly digest: string; readonly blockers: readonly {
+    readonly kind: "unmapped_activity" | "cycle_or_depends_on_cycle" | "unsupported_calendar" |
+      "unresolved_activity_window" | "unresolved_dependency" | "fixed_preparation" | "dependency_outside_calendar";
+    readonly activity?: { readonly laneId: string; readonly bandId: string }; readonly dependencyId?: string;
+  }[] };
   readonly approved: { readonly pin: ScheduleBaselinePin; readonly anchor: { readonly id: string; readonly date: string }; readonly lanes: readonly ScheduleRebaseLane<ScheduleRebaseBand>[] };
   readonly proposed: { readonly pin: ScheduleBaselinePin; readonly basedOn: ScheduleBaselinePin; readonly anchor: { readonly id: string; readonly date: string }; readonly requestedAnchor: string; readonly lanes: readonly (ScheduleRebaseLane<ScheduleRebaseChange> & { readonly rebasedOrigin: string | null })[] };
+}
+export interface NativeStageDateRebaseReview {
+  readonly format: "mutiny-native-stage-date-rebase/v1"; readonly status: "ready" | "blocked" | "no_changes";
+  readonly modelId: string; readonly mappingSource: SourceDocumentPin; readonly approved: ScheduleBaselinePin; readonly proposed: ScheduleBaselinePin;
+  readonly targetAnchor: string; readonly logic?: ScheduleRebasePreview["logic"]; readonly digest: string;
+  readonly stages: readonly { readonly stageId: string; readonly laneId: string; readonly bandId: string; readonly recordVersion: number; readonly recordDigest: string;
+    readonly before: { readonly plannedStart: string; readonly plannedFinish: string }; readonly after: { readonly plannedStart: string; readonly plannedFinish: string } }[];
+  readonly nativeGraphPins: readonly { readonly id: string; readonly digest: string }[];
+  readonly blockers: readonly { readonly kind: string; readonly stageId?: string; readonly relatedStageId?: string }[];
 }
 export type GanttCellFill = { readonly kind: "solid"; readonly rgb: string; readonly argb: string; readonly style: number } | { readonly kind: "unfilled" } | { readonly kind: "unsupported" | "inherited" | "conditional" | "merged"; readonly style?: number };
 export type GanttPeriod = { readonly status: "known"; readonly header: string; readonly start: string; readonly endExclusive: string; readonly reviewRef?: string } | { readonly status: "unknown"; readonly header: string; readonly reason: "missing_date" | "unsupported_date" | "conflicting_date" };
@@ -3610,6 +3824,24 @@ export interface ConnectDiffusersResult {
 }
 export type NodeRef = { readonly kind: string; readonly id: string; readonly provider?: string };
 export type EvidenceRegion = { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
+export interface QuestionExchangeSelection {
+  readonly questionId: string; readonly subjectId: string; readonly pdfIndex: number;
+  readonly publicTitle: string; readonly publicQuestion: string; readonly owner: string; readonly discipline: string;
+}
+export interface QuestionExchangePacket {
+  readonly schema: "mutiny-question-exchange/v1"; readonly digest: string;
+  readonly question: { readonly id: string; readonly version: number; readonly modelId: string; readonly status: string };
+  readonly subject: { readonly id: string; readonly version: number };
+  readonly pdf: { readonly sourceDigest: string; readonly locatorDigest: string; readonly page: number };
+  readonly publicTitle: string; readonly publicQuestion: string; readonly owner: string; readonly discipline: string;
+}
+export interface QuestionExchangeResponse {
+  readonly schema: "mutiny-question-exchange-response/v1"; readonly digest: string; readonly packetDigest: string;
+  readonly question: QuestionExchangePacket["question"]; readonly claimedResponder: string; readonly message: string;
+}
+export interface QuestionExchangeReplyInput {
+  readonly expectedPacketDigest: string; readonly packet: QuestionExchangePacket; readonly response: QuestionExchangeResponse;
+}
 export interface DocumentEvidenceAnchor {
   readonly assetRef: string; readonly digest: string; readonly reading: "direct" | "ocr_pending";
   readonly locator: { readonly kind: "pdf_page"; readonly page: number; readonly region?: EvidenceRegion }

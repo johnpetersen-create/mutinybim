@@ -3,7 +3,7 @@ import { elementTypeValue } from "../elements/types";
 import { elementsOfKind } from "../store";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import { polygonAreaAndCentroid } from "../placement/geometric-math";
+import { polygonAreaAndCentroid, profileAreaMm2 } from "../placement/geometric-math";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
 import { spaceAreaM2 } from "../spaces/space-geometry";
@@ -74,17 +74,8 @@ function wallFaceAreaM2(wall: Wall, lengthM: number): number | null {
   // Imported plan endpoints and station distances round independently to
   // mm. A larger discrepancy means the profile no longer fits the line.
   if (profile[0]!.atMm !== 0 || Math.abs(profile[profile.length - 1]!.atMm - lengthM * MM_PER_M) > 2) return null;
-  let areaMm2 = 0;
-  for (let i = 1; i < profile.length; i++) {
-    const a = profile[i - 1]!;
-    const b = profile[i]!;
-    const run = b.atMm - a.atMm;
-    const left = a.topMm - a.baseMm;
-    const right = b.topMm - b.baseMm;
-    if (run < 0 || left < 0 || right < 0) return null;
-    areaMm2 += run * (left + right) / 2;
-  }
-  return Number.isFinite(areaMm2) && areaMm2 > 0 ? areaMm2 / MM2_PER_M2 : null;
+  const areaMm2 = profileAreaMm2(profile, (s) => s.topMm - s.baseMm);
+  return areaMm2 === null ? null : areaMm2 / MM2_PER_M2;
 }
 
 const WALL_RULE: MeasureRuleDef = {

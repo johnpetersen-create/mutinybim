@@ -7,17 +7,12 @@ const EPS_MM = 1e-6;
 // The six outward loops. A diagonal between two of these corners isn't an edge of the solid.
 const SIDES = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [1, 3, 7, 5], [3, 2, 6, 7], [2, 0, 4, 6]];
 
-/** A full outward quad or a triangle following three consecutive corners of one side. */
-function sideOf(loop: readonly number[]): { side: number; start: number | null } | null {
-  for (const [side, corners] of SIDES.entries()) {
-    for (const [i, first] of loop.entries()) {
-      const start = corners.indexOf(first);
-      if (start !== -1 && loop.every((_, j) => loop[(i + j) % loop.length] === corners[(start + j) % 4])) {
-        return { side, start: loop.length === 3 ? start : null };
-      }
-    }
-  }
-  return null;
+/** A cyclic rotation of one complete outward side. */
+function wholeSide(loop: readonly number[]): boolean {
+  return SIDES.some((corners) => {
+    const start = corners.indexOf(loop[0]!);
+    return start !== -1 && loop.every((v, j) => v === corners[(start + j) % 4]);
+  });
 }
 
 /**
@@ -44,23 +39,49 @@ export function matchesPartBox(geometry: ImportGeometry, origin: ImportPoint, ro
     if (base.length !== 4 && base.length !== 5) return false;
     const near = base.map(corner);
     if (near.length === 5 && near.pop() !== near[0]) return false;
-    if (!sideOf(near) && !sideOf([...near].reverse())) return false;
+    if (!wholeSide(near) && !wholeSide([...near].reverse())) return false;
     // A translation of a whole face to the other four corners must be normal to it.
     const far = base.map((p) => corner({ x: p.x + along.x, y: p.y + along.y, z: p.z + along.z }));
     return !far.includes(-1) && new Set([...near, ...far]).size === 8;
   }
 
-  // Each side occurs once, either as a quad or two complementary triangles sharing a diagonal.
-  if (geometry.extrusions.length || evidence.faces.length < 6 || evidence.faces.length > 12) return false;
-  const sides = new Map<number, number | null>();
+  // A side may have any number of triangles. Require outward faces on the
+  // six boundary planes, paired half-edges and exactly one cover of each side.
+  // A "closed" flag and a correct signed volume can both hide a missing face.
+  if (geometry.extrusions.length || evidence.faces.length < 6) return false;
+  const edges = new Map<string, Set<string>>();
+  const area = [0, 0, 0, 0, 0, 0];
+  const unit = (v: number, span: number) =>
+    Math.abs(v) <= EPS_MM ? 0 : Math.abs(v - span) <= EPS_MM ? 1 : v / span;
   for (const face of evidence.faces) {
     if (face.length !== 3 && face.length !== 4) return false;
-    const match = sideOf(face.map(corner));
-    if (!match) return false;
-    const seen = sides.get(match.side);
-    if (seen === undefined) sides.set(match.side, match.start);
-    else if (seen !== null && match.start === (seen + 2) % 4) sides.set(match.side, null);
-    else return false;
+    const points = face.map((p) => {
+      const x = p.x - origin.x, y = p.y - origin.y;
+      return [unit(c * x + s * y + size.x / 2, size.x), unit(c * y - s * x + size.y / 2, size.y), unit(p.z - origin.z, size.z)];
+    });
+    if (points.some((p) => p.some((v) => !(v >= 0 && v <= 1)))) return false;
+    const first = points[0]!;
+    const axis = first.findIndex((v, i) => (v === 0 || v === 1) && points.every((p) => p[i] === v));
+    if (axis < 0) return false;
+    const side = first[axis]!;
+    const u = (axis + 1) % 3, v = (axis + 2) % 3;
+    for (let j = 2; j < points.length; j++) {
+      const a = points[j - 1]!, b = points[j]!;
+      const twice = (a[u]! - first[u]!) * (b[v]! - first[v]!) - (a[v]! - first[v]!) * (b[u]! - first[u]!);
+      const outward = side ? twice : -twice;
+      if (outward <= 0) return false;
+      const index = axis * 2 + side;
+      area[index] = area[index]! + outward / 2;
+    }
+    const keys = points.map((p) => p.join(","));
+    for (const [i, from] of keys.entries()) {
+      const to = keys[(i + 1) % keys.length]!;
+      const neighbours = edges.get(from) ?? new Set<string>();
+      if (neighbours.has(to)) return false;
+      neighbours.add(to);
+      edges.set(from, neighbours);
+    }
   }
-  return sides.size === 6 && [...sides.values()].every((start) => start === null);
+  for (const [from, targets] of edges) for (const to of targets) if (!edges.get(to)?.has(from)) return false;
+  return area.every((a) => Math.abs(a - 1) <= 1e-9);
 }

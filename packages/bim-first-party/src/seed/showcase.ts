@@ -3504,6 +3504,25 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
 
+    // G-058 describes the intentionally synthetic, runnable native subsystem example.
+    { type: "create_sheet", sheetId: "sheet-g058", number: "G-058", name: "NATIVE SUBSYSTEM INTERFACES", discipline: "general", group: "General", sortOrder: 98 },
+    {
+      type: "create_text_note",
+      itemId: "note-g058-interface-review",
+      ownerId: "sheet-g058",
+      at: { x: 70, y: 120 },
+      width: 650,
+      textSize: 4,
+      paragraphs: [
+        { runs: [{ text: "NATIVE SUBSYSTEM REVIEW", bold: true }] },
+        { runs: [{ text: "Run the native-subsystem-layout kit example. It places exact catalog parts and checks the named native connectors and routes on two levels." }] },
+        { runs: [{ text: "GREENHOUSE: confirm the hydronic buffer-to-growpipe and gutter-to-drain runs. The screen and climate references align. The fertigation route is unresolved." }] },
+        { runs: [{ text: "ASSEMBLY BOUNDARIES: separately named equipment groups pass only when their exact native path is joined." }] },
+        { runs: [{ text: "MECHANICAL ROOM: the same contract checks the air-handler-to-supply-terminal route." }] },
+        { runs: [{ text: "Run native-equipment-interface for mounted ports across two levels. Verified geometry and reciprocal joins are reported separately." }] },
+        { runs: [{ text: "Aligned references are not connections. This review does not select, size or approve equipment." }] },
+      ],
+    },
     // ---- Mechanical Views & Sheets (M-101 + M-201) ----
     // Separate Rooftop Unit Schedule, Exhaust Fan Schedule (only relevant columns per equipment type!), and Type-Based Air Device Schedule!
     {

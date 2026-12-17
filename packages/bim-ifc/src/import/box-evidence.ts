@@ -2,6 +2,9 @@ import type { ImportPoint, ImportProduct } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepToken } from "../read";
 import { apply, numberList, type Frame, type GeometryReader } from "./geometry";
 
+// Bound the additional evidence retained per source product, including subdivided sides.
+const MAX_BOX_FACES = 4096;
+
 const list = (t: StepToken | undefined): readonly StepToken[] => t?.kind === "list" ? t.items : [];
 const single = (items: readonly StepToken[]): StepToken | undefined => items.length === 1 ? items[0] : undefined;
 
@@ -15,15 +18,17 @@ function mapItem(geo: GeometryReader, ref: StepToken | undefined): StepToken | u
   return rep?.type === "IFCSHAPEREPRESENTATION" ? single(list(rep.args[3])) : undefined;
 }
 
-/** Only uniform, positive scales and translations. Other transforms need independent frame evidence. */
+/** Only positive axis-aligned scales and translations. Other transforms need independent frame evidence. */
 function simpleTarget(geo: GeometryReader, ref: StepToken | undefined): boolean {
   const target = geo.entity(ref);
-  if (target?.type !== "IFCCARTESIANTRANSFORMATIONOPERATOR3D" || target.args.length !== 5) return false;
-  const [x, y, at, scale, z] = target.args;
+  const uneven = target?.type === "IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM";
+  if (!target || (!uneven && target.type !== "IFCCARTESIANTRANSFORMATIONOPERATOR3D") || target.args.length !== (uneven ? 7 : 5)) return false;
+  const [x, y, at, scale, z, scale2, scale3] = target.args;
+  const valid = (v: StepToken | undefined) => v?.kind === "null" || (v?.kind === "number" && Number.isFinite(v.value) && v.value > 0);
   const point = geo.entity(at);
   return x?.kind === "null" && y?.kind === "null" && z?.kind === "null"
     && point?.type === "IFCCARTESIANPOINT" && numberList(point.args[0], 3)
-    && (scale?.kind === "null" || (scale?.kind === "number" && Number.isFinite(scale.value) && scale.value > 0));
+    && valid(scale) && (!uneven || (valid(scale2) && valid(scale3)));
 }
 
 /**
@@ -54,7 +59,7 @@ function shell(geo: GeometryReader, frame: Frame, item: ReadEntity): ImportPoint
   const set = geo.entity(brep ? item.args[0] : single(list(item.args[0])));
   if (set?.type !== (item.type === "IFCFACEBASEDSURFACEMODEL" ? "IFCCONNECTEDFACESET" : "IFCCLOSEDSHELL")) return;
   const refs = list(set.args[0]);
-  if (refs.length < 6 || refs.length > 12) return;
+  if (refs.length < 6 || refs.length > MAX_BOX_FACES) return;
   const faces: ImportPoint[][] = [];
   for (const ref of refs) {
     const face = geo.entity(ref);
@@ -87,7 +92,7 @@ function faceSet(geo: GeometryReader, frame: Frame, scale: number, item: ReadEnt
   const through = item.args[triangles ? 4 : 3];
   if (through?.kind !== "null" && through?.kind !== "list") return;
   const refs = list(item.args[triangles ? 3 : 2]);
-  if (refs.length < 6 || refs.length > 12) return;
+  if (refs.length < 6 || refs.length > MAX_BOX_FACES) return;
   const faces: ImportPoint[][] = [];
   for (const ref of refs) {
     const face = triangles ? null : geo.entity(ref);

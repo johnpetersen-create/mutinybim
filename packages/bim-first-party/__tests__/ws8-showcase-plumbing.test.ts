@@ -46,12 +46,23 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
   eng.build(model, []);
   const findings = eng.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } });
 
-  it("requires proof of the shared stack outlet for both P-001 valves", () => {
+  it("requires proof of the shared stack outlet for all three P-001 valves", () => {
     const elements = { ...model.elements };
     delete elements["p001-aav-roof"];
     const unverified = analyzeVentLayout({ elements, settings: model.settings }).findings.filter((f) => f.rule === "air-admittance-valve-check");
     expect(unverified.map((f) => [f.code, f.elementIds])).toEqual([
-      ["aav_open_air_unverified", ["p001-aav-valve", "p001-aav-valve-top"]],
+      ["aav_open_air_unverified", ["p001-aav-valve", "p001-aav-valve-tee", "p001-aav-valve-top"]],
+    ]);
+  });
+
+  it("flags only AAV-3 when its branch loses the physical connection to the stack", () => {
+    const disconnected = withUpgradePolicy(() => true, () =>
+      executeCommand(model, { type: "delete_elements", ids: ["p001-aav-lav2-f3"], policy: "disconnect" }),
+    );
+    if (!disconnected.ok) throw new Error(disconnected.error.message);
+    const findings = analyzeVentLayout(disconnected.model).findings.filter((f) => f.rule === "air-admittance-valve-check");
+    expect(findings.map((f) => [f.code, f.elementIds])).toEqual([
+      ["aav_no_open_air_vent", ["p001-aav-valve-tee"]],
     ]);
   });
 

@@ -21,6 +21,14 @@
  * is refused with the reason; one off to the side in plan needs a height and
  * points (two elbows).
  *
+ * A third, AAV-3, sits 6 in. above a lavatory riser whose top is an elbow
+ * turning into its trap arm. `routes.branch({ trunk: <riser>, face: "top",
+ * to: <valve inlet> })` makes that elbow the sanitary tee (the riser running
+ * on just past the arm's branch) and rises straight up into the valve.
+ *
+ * These are connection details. P-001 also models a shared vented stack. This
+ * script leaves the drains open and does not establish a path to open air.
+ *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- aav-trap-arm`.
  */
@@ -33,7 +41,7 @@ const at = (x: number, y: number) => ({ x: ft(600 + x), y: ft(600 + y) });
 export default defineScript({
   kind: "route",
   notes: { publicNote: "Vent an island sink with an air admittance valve joined to its trap arm." },
-  reads: { levels: true, kinds: ["mep_system", "part_type"], calc: ["plumbing.size_system"] },
+  reads: { levels: true, kinds: ["mep_system", "part_type", "run_segment", "run_fitting"], calc: ["plumbing.size_system"] },
   parameters: {},
   run(ctx) {
     // Saving a type by an existing id can replace it throughout the project.
@@ -102,6 +110,17 @@ export default defineScript({
     if (piece?.kind !== "run_segment") throw new Error("The vent pipe onto the riser's top was not made.");
     const rise = ((piece.end as { z: number }).z - (piece.start as { z: number }).z) / 25.4;
     ctx.report("aav-on-riser-top", { valve: topValve.id, riser: lavRiser.segment(1), ventPipe: topVent.segment(1), ventPipeRiseIn: Math.round(rise * 100) / 100, reducerAtRiserTop: (piece.links as { start?: { elementId: string } }).start?.elementId ?? null, openEndsOnValve: openTop.total });
-    ctx.label("AAV-1 joined to the trap arm of KS-AAV with a vent riser; AAV-2 straight on a lavatory riser's top");
+
+    // AAV-3 over a riser whose top turns into the lavatory's trap arm: turn at 2 ft, then pitch the 2 ft arm back toward the riser at 1/4 in. per ft.
+    const lav3 = at(8, 1.5);
+    const lavDrain = routes.along(ctx, { level, domain: "pipe", size: pipe, system: lavSanitary, height: ft(1), slope: { rise: units.in(0.25), per: ft(1) }, flow: "against_points", points: [lav3, { ...lav3, height: ft(2) }, at(10, 1.5)] });
+    const elbowValve = equipment.place(ctx, { level, type: smallValveTypeId, at: lav3, height: ft(2.5), mark: "AAV-3" });
+    // The top elbow becomes the sanitary tee; the vent rises straight up out of the riser into the valve.
+    const teeVent = routes.branch(ctx, { trunk: lavDrain.segment(1), face: "top", level, domain: "pipe", size: routes.pipe(units.in(1.5), "pvc"), system: lavVent, to: elbowValve.connector("vent_in") });
+    const openTee = checks.openEnds(ctx, { ids: [elbowValve.id] });
+    if (openTee.total > 0) throw new Error(`${openTee.summary}: AAV-3's vent inlet should be connected.`);
+    const tee = ctx.model.ofKind("run_fitting").find((f) => f.host?.segmentId === lavDrain.segment(1));
+    ctx.report("aav-over-riser-elbow", { valve: elbowValve.id, riser: lavDrain.segment(1), tee: tee ? { id: tee.id, family: tee.family ?? null, label: tee.label } : null, ventPipe: teeVent.segment(1), openEndsOnValve: openTee.total });
+    ctx.label("AAV-1 on the trap arm of KS-AAV; AAV-2 on a lavatory riser's open top; AAV-3 over a riser's top tee");
   },
 });

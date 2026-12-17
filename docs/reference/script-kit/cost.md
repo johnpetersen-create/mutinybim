@@ -6,6 +6,9 @@
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`cost.procurementPlanDigest`](#costprocurementplandigest): Pin a separately retained procurement plan before reviewing it.
+- [`cost.reviewProcurement`](#costreviewprocurement): Review procurement-only rows against exact named budget and estimate inputs and retained schedule citations, purchased quantities and phase windows.
+- [`cost.reviewProcurementScopeSet`](#costreviewprocurementscopeset): Review retained procurement ledgers side by side.
 - [`cost.auditIntegrity`](#costauditintegrity): Pricing Integrity Lint: compare the working model against a previously captured PricingBaseline (stored outside the model).
 - [`cost.captureBaseline`](#costcapturebaseline): Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff.
 - [`cost.compareBids`](#costcomparebids): Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model.
@@ -16,8 +19,185 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
 - [`cost.takeoff`](#costtakeoff): Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC).
+- [`cost.fundingBasis`](#costfundingbasis): Read the saved model ID and revision to retain alongside exact quantity evidence.
+- [`cost.fundingMapDigest`](#costfundingmapdigest): Pin a retained funding classification map.
+- [`cost.reviewFunding`](#costreviewfunding): Report declared classifications, exact estimate lines, bounded saved quantity contributors and spatial split candidates.
 - [`cost.reconcile`](#costreconcile): Compare exact approved budget and detailed estimate snapshots with the same scope and currency.
 - [`cost.reportDigest`](#costreportdigest): Pin a retained structured cost report's canonical JSON on the source side.
+
+## cost.procurementPlanDigest
+
+Pin a separately retained procurement plan before reviewing it. The digest does not approve spend or confirm a date.
+
+```ts
+procurementPlanDigest(plan: ProcurementPlan): string
+```
+
+Topics: procurement, plan, source pin, budget, schedule
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { cost, defineScript, type CostReport, type ProcurementPlan } from "@permitzip/bim-script";
+
+const scope = { projectId: "example-project", scopeId: "example-workshop", basis: "direct costs", currency: "USD" };
+const budget: CostReport = { id: "sample-budget", revision: "01", kind: "approved_budget", scope, lines: [
+  { category: "Testing", line: "Factory testing", sourceLine: "Budget!8", amount: { minor: 13000, currency: "USD" } },
+] };
+const estimate: CostReport = { ...budget, id: "sample-estimate", revision: "02", kind: "detail_estimate",
+  lines: [{ ...budget.lines[0]!, sourceLine: "Estimate!14", amount: { minor: 12500, currency: "USD" } }] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // These are synthetic inputs. In a real review use pins retained separately.
+    const budgetPin = { report: budget, digest: cost.reportDigest(budget) }, estimatePin = { report: estimate, digest: cost.reportDigest(estimate) };
+    const plan: ProcurementPlan = {
+      format: "mutiny-procurement-plan/v1", id: "example-plan", revision: "01", priorReceiptId: null,
+      budgetDigest: budgetPin.digest, estimateDigest: estimatePin.digest,
+      schedule: { id: "shop-calendar", revision: "01", digest: "sha256:" + "1".repeat(64) },
+      phases: [{ id: "factory", firstDate: "2027-01-21", lastDate: "2027-01-31",
+        source: { id: "shop-calendar", revision: "01", digest: "sha256:" + "1".repeat(64), sourceLine: "Schedule!8" } }],
+      entries: [{ itemKey: "factory-test", name: "Factory testing", category: "Testing", budgetLine: "Factory testing", estimateLine: "Estimate!14",
+        source: { id: "sample-offer", revision: "03", digest: "sha256:" + "2".repeat(64), sourceLine: "Offer!6" },
+        exclusionReason: "Workshop activity with no building geometry.", phaseId: "factory",
+        quantity: { value: 2, unit: "each", source: { id: "sample-offer", revision: "03", digest: "sha256:" + "2".repeat(64), sourceLine: "Offer!7" } },
+        plannedEvent: { eventId: "workshop-test", sourceLine: "Schedule!12", description: "Witness factory testing", date: { timing: "planned", date: "2027-01-28" } } }],
+    };
+    const ledger = cost.reviewProcurement(budgetPin, estimatePin, { plan, digest: cost.procurementPlanDigest(plan) });
+    ctx.report("Procurement-only planning", { rows: ledger.rows.map(({ itemKey, scope: rowScope, event, purchasedQuantity, phaseStanding }) =>
+      ({ itemKey, scope: rowScope, event, purchasedQuantity, phaseStanding })), receiptId: ledger.receiptId });
+    const anotherScope = { ...scope, scopeId: "another-workshop" };
+    const altBudget = { ...budget, id: "alternate-budget", scope: anotherScope };
+    const altEstimate = { ...estimate, id: "alternate-estimate", scope: anotherScope };
+    const budget2 = { report: altBudget, digest: cost.reportDigest(altBudget) }, estimate2 = { report: altEstimate, digest: cost.reportDigest(altEstimate) };
+    const plan2 = { ...plan, id: "alternate-plan", budgetDigest: budget2.digest, estimateDigest: estimate2.digest };
+    const other = cost.reviewProcurement(budget2, estimate2, { plan: plan2, digest: cost.procurementPlanDigest(plan2) });
+    ctx.report("Independent purchase scopes", cost.reviewProcurementScopeSet([ledger, other]));
+  },
+});
+```
+
+</details>
+
+## cost.reviewProcurement
+
+Review procurement-only rows against exact named budget and estimate inputs and retained schedule citations, purchased quantities and phase windows. Keeps stable budget and event identities across revisions, excludes geometry, design and sheets, and never derives payment status.
+
+```ts
+reviewProcurement(budget: PinnedCostReport, estimate: PinnedCostReport, map: PinnedProcurementPlan, previous?: ProcurementLedger): ProcurementLedger
+```
+
+Topics: procurement, exclusions, budget, schedule, review, revisions, planned event
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { cost, defineScript, type CostReport, type ProcurementPlan } from "@permitzip/bim-script";
+
+const scope = { projectId: "example-project", scopeId: "example-workshop", basis: "direct costs", currency: "USD" };
+const budget: CostReport = { id: "sample-budget", revision: "01", kind: "approved_budget", scope, lines: [
+  { category: "Testing", line: "Factory testing", sourceLine: "Budget!8", amount: { minor: 13000, currency: "USD" } },
+] };
+const estimate: CostReport = { ...budget, id: "sample-estimate", revision: "02", kind: "detail_estimate",
+  lines: [{ ...budget.lines[0]!, sourceLine: "Estimate!14", amount: { minor: 12500, currency: "USD" } }] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // These are synthetic inputs. In a real review use pins retained separately.
+    const budgetPin = { report: budget, digest: cost.reportDigest(budget) }, estimatePin = { report: estimate, digest: cost.reportDigest(estimate) };
+    const plan: ProcurementPlan = {
+      format: "mutiny-procurement-plan/v1", id: "example-plan", revision: "01", priorReceiptId: null,
+      budgetDigest: budgetPin.digest, estimateDigest: estimatePin.digest,
+      schedule: { id: "shop-calendar", revision: "01", digest: "sha256:" + "1".repeat(64) },
+      phases: [{ id: "factory", firstDate: "2027-01-21", lastDate: "2027-01-31",
+        source: { id: "shop-calendar", revision: "01", digest: "sha256:" + "1".repeat(64), sourceLine: "Schedule!8" } }],
+      entries: [{ itemKey: "factory-test", name: "Factory testing", category: "Testing", budgetLine: "Factory testing", estimateLine: "Estimate!14",
+        source: { id: "sample-offer", revision: "03", digest: "sha256:" + "2".repeat(64), sourceLine: "Offer!6" },
+        exclusionReason: "Workshop activity with no building geometry.", phaseId: "factory",
+        quantity: { value: 2, unit: "each", source: { id: "sample-offer", revision: "03", digest: "sha256:" + "2".repeat(64), sourceLine: "Offer!7" } },
+        plannedEvent: { eventId: "workshop-test", sourceLine: "Schedule!12", description: "Witness factory testing", date: { timing: "planned", date: "2027-01-28" } } }],
+    };
+    const ledger = cost.reviewProcurement(budgetPin, estimatePin, { plan, digest: cost.procurementPlanDigest(plan) });
+    ctx.report("Procurement-only planning", { rows: ledger.rows.map(({ itemKey, scope: rowScope, event, purchasedQuantity, phaseStanding }) =>
+      ({ itemKey, scope: rowScope, event, purchasedQuantity, phaseStanding })), receiptId: ledger.receiptId });
+    const anotherScope = { ...scope, scopeId: "another-workshop" };
+    const altBudget = { ...budget, id: "alternate-budget", scope: anotherScope };
+    const altEstimate = { ...estimate, id: "alternate-estimate", scope: anotherScope };
+    const budget2 = { report: altBudget, digest: cost.reportDigest(altBudget) }, estimate2 = { report: altEstimate, digest: cost.reportDigest(altEstimate) };
+    const plan2 = { ...plan, id: "alternate-plan", budgetDigest: budget2.digest, estimateDigest: estimate2.digest };
+    const other = cost.reviewProcurement(budget2, estimate2, { plan: plan2, digest: cost.procurementPlanDigest(plan2) });
+    ctx.report("Independent purchase scopes", cost.reviewProcurementScopeSet([ledger, other]));
+  },
+});
+```
+
+</details>
+
+## cost.reviewProcurementScopeSet
+
+Review retained procurement ledgers side by side. Keep matching local item keys separate by project and scope. No cross-scope or BIM quantity totals.
+
+```ts
+reviewProcurementScopeSet(ledgers: readonly ProcurementLedger[]): ProcurementScopeSet
+```
+
+Topics: procurement, scope, quantities, phase
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { cost, defineScript, type CostReport, type ProcurementPlan } from "@permitzip/bim-script";
+
+const scope = { projectId: "example-project", scopeId: "example-workshop", basis: "direct costs", currency: "USD" };
+const budget: CostReport = { id: "sample-budget", revision: "01", kind: "approved_budget", scope, lines: [
+  { category: "Testing", line: "Factory testing", sourceLine: "Budget!8", amount: { minor: 13000, currency: "USD" } },
+] };
+const estimate: CostReport = { ...budget, id: "sample-estimate", revision: "02", kind: "detail_estimate",
+  lines: [{ ...budget.lines[0]!, sourceLine: "Estimate!14", amount: { minor: 12500, currency: "USD" } }] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // These are synthetic inputs. In a real review use pins retained separately.
+    const budgetPin = { report: budget, digest: cost.reportDigest(budget) }, estimatePin = { report: estimate, digest: cost.reportDigest(estimate) };
+    const plan: ProcurementPlan = {
+      format: "mutiny-procurement-plan/v1", id: "example-plan", revision: "01", priorReceiptId: null,
+      budgetDigest: budgetPin.digest, estimateDigest: estimatePin.digest,
+      schedule: { id: "shop-calendar", revision: "01", digest: "sha256:" + "1".repeat(64) },
+      phases: [{ id: "factory", firstDate: "2027-01-21", lastDate: "2027-01-31",
+        source: { id: "shop-calendar", revision: "01", digest: "sha256:" + "1".repeat(64), sourceLine: "Schedule!8" } }],
+      entries: [{ itemKey: "factory-test", name: "Factory testing", category: "Testing", budgetLine: "Factory testing", estimateLine: "Estimate!14",
+        source: { id: "sample-offer", revision: "03", digest: "sha256:" + "2".repeat(64), sourceLine: "Offer!6" },
+        exclusionReason: "Workshop activity with no building geometry.", phaseId: "factory",
+        quantity: { value: 2, unit: "each", source: { id: "sample-offer", revision: "03", digest: "sha256:" + "2".repeat(64), sourceLine: "Offer!7" } },
+        plannedEvent: { eventId: "workshop-test", sourceLine: "Schedule!12", description: "Witness factory testing", date: { timing: "planned", date: "2027-01-28" } } }],
+    };
+    const ledger = cost.reviewProcurement(budgetPin, estimatePin, { plan, digest: cost.procurementPlanDigest(plan) });
+    ctx.report("Procurement-only planning", { rows: ledger.rows.map(({ itemKey, scope: rowScope, event, purchasedQuantity, phaseStanding }) =>
+      ({ itemKey, scope: rowScope, event, purchasedQuantity, phaseStanding })), receiptId: ledger.receiptId });
+    const anotherScope = { ...scope, scopeId: "another-workshop" };
+    const altBudget = { ...budget, id: "alternate-budget", scope: anotherScope };
+    const altEstimate = { ...estimate, id: "alternate-estimate", scope: anotherScope };
+    const budget2 = { report: altBudget, digest: cost.reportDigest(altBudget) }, estimate2 = { report: altEstimate, digest: cost.reportDigest(altEstimate) };
+    const plan2 = { ...plan, id: "alternate-plan", budgetDigest: budget2.digest, estimateDigest: estimate2.digest };
+    const other = cost.reviewProcurement(budget2, estimate2, { plan: plan2, digest: cost.procurementPlanDigest(plan2) });
+    ctx.report("Independent purchase scopes", cost.reviewProcurementScopeSet([ledger, other]));
+  },
+});
+```
+
+</details>
 
 ## cost.auditIntegrity
 
@@ -425,6 +605,156 @@ export default defineScript({
   run(ctx) {
     const lines = cost.takeoff(ctx, { system: "firm:csi_2018" });
     ctx.report("Takeoff lines", lines.length);
+  },
+});
+```
+
+</details>
+
+## cost.fundingBasis
+
+Read the saved model ID and revision to retain alongside exact quantity evidence. Do not mix with unsaved edits.
+
+```ts
+fundingBasis(ctx: ScriptContext): { readonly id: string; readonly revision: number }
+```
+
+Topics: funding, cost, saved revision, evidence
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Synthetic report only. Review does not determine legal eligibility or create model records.
+import { cost, defineScript, type CostReport, type FundingMap } from "@permitzip/bim-script";
+
+const estimate: CostReport = { id: "fixture-estimate", revision: "01", kind: "detail_estimate",
+  scope: { projectId: "example-project", scopeId: "phase-1", basis: "direct costs", currency: "USD" }, lines: [
+    { sourceLine: "Costs!17", category: "Procurement", line: "Factory testing", amount: { minor: 13000, currency: "USD" } },
+    { sourceLine: "Costs!18", category: "Site works", line: "Finishing", amount: { minor: 21000, currency: "USD" } },
+  ] };
+
+const budget: CostReport = { id: "fixture-budget", revision: "approved-01", kind: "approved_budget",
+  scope: estimate.scope, lines: [
+    { sourceLine: "Budget!6", category: "Procurement", line: "Factory testing", amount: { minor: 15000, currency: "USD" } },
+    { sourceLine: "Budget!7", category: "Site works", line: "Finishing", amount: { minor: 20000, currency: "USD" } },
+  ] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // A real comparison opens separately retained pins, not freshly hashed replacements.
+    const estimateDigest = cost.reportDigest(estimate);
+    const map: FundingMap = { format: "mutiny-funding-map/v1", estimateDigest, model: cost.fundingBasis(ctx), assignments: [
+      { sourceLine: "Costs!17", workBreakdown: ["Delivery", "Factory testing"], fundingScope: null, eligibility: "unreviewed",
+        evidence: null, basis: { kind: "procurement", itemKey: "factory-test" } },
+    ] };
+    const result = cost.reviewFunding(ctx, { report: estimate, digest: estimateDigest }, { map, digest: cost.fundingMapDigest(map) },
+      { report: budget, digest: cost.reportDigest(budget) });
+    ctx.report("Funding scope review", { counts: result.counts, declaredEstimateTotals: result.declaredEstimateTotals,
+      exactBudget: result.budgetComparison?.overall, receiptId: result.receiptId });
+  },
+});
+```
+
+</details>
+
+## cost.fundingMapDigest
+
+Pin a retained funding classification map. A digest neither verifies a quoted source document nor grants eligibility.
+
+```ts
+fundingMapDigest(map: FundingMap): string
+```
+
+Topics: funding, classification, source pin, eligibility
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Synthetic report only. Review does not determine legal eligibility or create model records.
+import { cost, defineScript, type CostReport, type FundingMap } from "@permitzip/bim-script";
+
+const estimate: CostReport = { id: "fixture-estimate", revision: "01", kind: "detail_estimate",
+  scope: { projectId: "example-project", scopeId: "phase-1", basis: "direct costs", currency: "USD" }, lines: [
+    { sourceLine: "Costs!17", category: "Procurement", line: "Factory testing", amount: { minor: 13000, currency: "USD" } },
+    { sourceLine: "Costs!18", category: "Site works", line: "Finishing", amount: { minor: 21000, currency: "USD" } },
+  ] };
+
+const budget: CostReport = { id: "fixture-budget", revision: "approved-01", kind: "approved_budget",
+  scope: estimate.scope, lines: [
+    { sourceLine: "Budget!6", category: "Procurement", line: "Factory testing", amount: { minor: 15000, currency: "USD" } },
+    { sourceLine: "Budget!7", category: "Site works", line: "Finishing", amount: { minor: 20000, currency: "USD" } },
+  ] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // A real comparison opens separately retained pins, not freshly hashed replacements.
+    const estimateDigest = cost.reportDigest(estimate);
+    const map: FundingMap = { format: "mutiny-funding-map/v1", estimateDigest, model: cost.fundingBasis(ctx), assignments: [
+      { sourceLine: "Costs!17", workBreakdown: ["Delivery", "Factory testing"], fundingScope: null, eligibility: "unreviewed",
+        evidence: null, basis: { kind: "procurement", itemKey: "factory-test" } },
+    ] };
+    const result = cost.reviewFunding(ctx, { report: estimate, digest: estimateDigest }, { map, digest: cost.fundingMapDigest(map) },
+      { report: budget, digest: cost.reportDigest(budget) });
+    ctx.report("Funding scope review", { counts: result.counts, declaredEstimateTotals: result.declaredEstimateTotals,
+      exactBudget: result.budgetComparison?.overall, receiptId: result.receiptId });
+  },
+});
+```
+
+</details>
+
+## cost.reviewFunding
+
+Report declared classifications, exact estimate lines, bounded saved quantity contributors and spatial split candidates. Procurement rows remain non-geometric. Use a complete model read for native evidence. Optionally compare exact approved budget lines without allocating them. Does not approve spending.
+
+```ts
+reviewFunding(ctx: ScriptContext, estimate: PinnedCostReport, map: PinnedFundingMap, approvedBudget?: PinnedCostReport): FundingReview
+```
+
+Topics: funding, eligibility, estimate, work breakdown, procurement, boundary, quantity, funding scope
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Synthetic report only. Review does not determine legal eligibility or create model records.
+import { cost, defineScript, type CostReport, type FundingMap } from "@permitzip/bim-script";
+
+const estimate: CostReport = { id: "fixture-estimate", revision: "01", kind: "detail_estimate",
+  scope: { projectId: "example-project", scopeId: "phase-1", basis: "direct costs", currency: "USD" }, lines: [
+    { sourceLine: "Costs!17", category: "Procurement", line: "Factory testing", amount: { minor: 13000, currency: "USD" } },
+    { sourceLine: "Costs!18", category: "Site works", line: "Finishing", amount: { minor: 21000, currency: "USD" } },
+  ] };
+
+const budget: CostReport = { id: "fixture-budget", revision: "approved-01", kind: "approved_budget",
+  scope: estimate.scope, lines: [
+    { sourceLine: "Budget!6", category: "Procurement", line: "Factory testing", amount: { minor: 15000, currency: "USD" } },
+    { sourceLine: "Budget!7", category: "Site works", line: "Finishing", amount: { minor: 20000, currency: "USD" } },
+  ] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // A real comparison opens separately retained pins, not freshly hashed replacements.
+    const estimateDigest = cost.reportDigest(estimate);
+    const map: FundingMap = { format: "mutiny-funding-map/v1", estimateDigest, model: cost.fundingBasis(ctx), assignments: [
+      { sourceLine: "Costs!17", workBreakdown: ["Delivery", "Factory testing"], fundingScope: null, eligibility: "unreviewed",
+        evidence: null, basis: { kind: "procurement", itemKey: "factory-test" } },
+    ] };
+    const result = cost.reviewFunding(ctx, { report: estimate, digest: estimateDigest }, { map, digest: cost.fundingMapDigest(map) },
+      { report: budget, digest: cost.reportDigest(budget) });
+    ctx.report("Funding scope review", { counts: result.counts, declaredEstimateTotals: result.declaredEstimateTotals,
+      exactBudget: result.budgetComparison?.overall, receiptId: result.receiptId });
   },
 });
 ```

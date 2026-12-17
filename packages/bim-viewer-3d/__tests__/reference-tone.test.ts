@@ -7,10 +7,83 @@
  */
 import * as THREE from "three";
 import { referencePresetDisplay, resolveReferenceDisplay } from "@permitzip/bim-kernel";
-import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, referenceMayWinPick, referenceTone, sameReferenceTone, toneMaterial } from "../src/reference-tone";
+import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, referenceMayWinPick, referenceTone, sameReferenceTone, setReferencePlanFaces, toneMaterial } from "../src/reference-tone";
 import { ModelViewer3D } from "../src/viewer";
 
 const tone3d = (preset: Parameters<typeof referencePresetDisplay>[0], discipline: "architecture" | "mep" = "architecture") => referenceTone(resolveReferenceDisplay(referencePresetDisplay(preset), "3d", discipline));
+
+describe("plan cuts through linked solids", () => {
+  it("keeps the clipped wall visible from above and restores its front faces in 3D", () => {
+    const material = new THREE.MeshLambertMaterial();
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(6, 3, 0.2), material);
+    // Start just under the cut, so the ray can only reach the inside of the wall.
+    const ray = new THREE.Raycaster(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, -1, 0));
+    expect(ray.intersectObject(wall)).toHaveLength(0);
+    setReferencePlanFaces(material, true);
+    const version = material.version;
+    setReferencePlanFaces(material, true);
+    expect(material.version).toBe(version);
+    expect(ray.intersectObject(wall)[0]?.distance).toBeCloseTo(1.5);
+    toneMaterial(material, { halftone: true, opacity: 0.4, depthWrite: false });
+    setReferencePlanFaces(material, false);
+    expect(material.side).toBe(THREE.FrontSide);
+    expect(material.opacity).toBeCloseTo(0.4);
+    expect(ray.intersectObject(wall)).toHaveLength(0);
+  });
+
+  it("blends an uncut tile once without dropping a single-sided underlay or changing depth order", () => {
+    const material = new THREE.MeshLambertMaterial();
+    const before = jest.fn();
+    material.onBeforeRender = before;
+    const cut = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1.2);
+    const renderer = { clippingPlanes: [cut] } as THREE.WebGLRenderer;
+    const tile = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    const draw = (mesh: THREE.Mesh) => {
+      mesh.updateMatrixWorld();
+      material.onBeforeRender(renderer, new THREE.Scene(), new THREE.OrthographicCamera(), mesh.geometry, mesh, new THREE.Group());
+    };
+    tile.geometry.computeBoundingBox();
+    setReferencePlanFaces(material, true);
+    toneMaterial(material, { halftone: false, opacity: 0.4, depthWrite: false });
+    draw(tile);
+    expect(material.side).toBe(THREE.FrontSide);
+    const version = material.version;
+    draw(tile);
+    expect(material.version).toBe(version);
+
+    // A second tile with the same geometry and material, lifted through the cut.
+    const raised = tile.clone();
+    raised.position.y = 1;
+    draw(raised);
+    expect(material.side).toBe(THREE.DoubleSide);
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material);
+    pane.geometry.computeBoundingBox();
+    draw(pane);
+    const ray = new THREE.Raycaster(new THREE.Vector3(0.1, 1, 0), new THREE.Vector3(0, -1, 0));
+    expect(ray.intersectObject(pane)).toHaveLength(1);
+    expect(material).toMatchObject({ side: THREE.FrontSide, opacity: 0.4, transparent: true, depthWrite: false });
+
+    cut.constant = 0.25;
+    draw(tile);
+    expect(material.side).toBe(THREE.DoubleSide);
+    expect(before).toHaveBeenCalledTimes(5);
+    setReferencePlanFaces(material, false);
+    expect(material.onBeforeRender).toBe(before);
+    expect(material.side).toBe(THREE.FrontSide);
+  });
+
+  it("leaves two-sided sources and LOD lines alone", () => {
+    const original = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    const lod = Object.assign(new THREE.ShaderMaterial(), { isLodMaterial: true });
+    for (const m of [original, lod]) {
+      const before = { side: m.side, version: m.version };
+      setReferencePlanFaces(m, true);
+      expect({ side: m.side, version: m.version }).toEqual(before);
+      setReferencePlanFaces(m, false);
+      expect({ side: m.side, version: m.version }).toEqual(before);
+    }
+  });
+});
 
 describe("reference tone from the view's display", () => {
   it("halftone architecture is grey and 30% see-through, still writing depth", () => {

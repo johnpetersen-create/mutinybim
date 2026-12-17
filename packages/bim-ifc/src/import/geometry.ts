@@ -133,6 +133,32 @@ export function numberList(token: StepToken | undefined, dimensions: 2 | 3): tok
   return token?.kind === "list" && token.items.length === dimensions && token.items.every((v) => v.kind === "number" && Number.isFinite(v.value));
 }
 
+/** A planar loop's area as a vector: its normal times its area (right hand round the loop). */
+function areaVector(loop: readonly ImportPoint[]): ImportPoint {
+  let v = { x: 0, y: 0, z: 0 };
+  for (let i = 0; i < loop.length; i++) v = add(v, cross(loop[i] as ImportPoint, loop[(i + 1) % loop.length] as ImportPoint));
+  return mul(v, 0.5);
+}
+
+/**
+ * The volume a closed mesh holds, mm³, from its faces (each a loop, all wound the same way round): the sum of the
+ * cones from one corner to each face. Null when it has fewer than four faces or holds nothing.
+ */
+function closedVolume(faces: readonly (readonly ImportPoint[])[]): number | null {
+  const o = faces[0]?.[0];
+  if (faces.length < 4 || !o) return null;
+  // Cones from one of its own corners, not the file's origin, so far-off coordinates don't drown the sum.
+  const at = (p: ImportPoint) => add(p, mul(o, -1));
+  let six = 0;
+  for (const face of faces) {
+    const a = face[0];
+    if (!a || face.length < 3) return null;
+    for (let i = 1; i + 1 < face.length; i++) six += dot(at(a), cross(at(face[i] as ImportPoint), at(face[i + 1] as ImportPoint)));
+  }
+  const v = Math.abs(six) / 6;
+  return v > 0 && Number.isFinite(v) ? v : null;
+}
+
 /** Reads entity graph geometry in file units times `scale` (mm per file unit). */
 export class GeometryReader {
   private readonly placements = new Map<number, Frame>();
@@ -187,6 +213,13 @@ export class GeometryReader {
     return { o, x, y: cross(z, x), z };
   }
 
+  /** Transform a plane by its tangent axes. Reflections reverse the cross product. */
+  planeNormal(local: Frame): ImportPoint | null {
+    const n = cross(local.x, local.y);
+    const side = dot(n, local.z);
+    return Number.isFinite(side) && side !== 0 ? norm(side < 0 ? mul(n, -1) : n) : null;
+  }
+
   /** An object placement in the file's world frame. Grid and linear placements read as identity (noted by the caller). */
   placement(t: StepToken | undefined): Frame {
     const e = this.entity(t);
@@ -197,6 +230,129 @@ export class GeometryReader {
     const world = compose(rel, this.axis2(e.args[1]));
     this.placements.set(e.id, world);
     return world;
+  }
+
+  /**
+   * The volume of a shape that is one closed solid, mm³, in `frame`: one extrusion of a section with no holes, or one
+   * closed mesh (a faceted brep, or a triangulated or polygonal face set the file says is closed), alone or as the one
+   * item of a map. Null for anything else: several items (they may overlap), a cut, an open or holed surface.
+   */
+  solidVolume(representation: StepToken | undefined, frame: Frame): number | null {
+    const shape = this.entity(representation);
+    const reps = shape?.args[2]?.kind === "list" ? this.bodyFirst(shape.args[2].items) : [];
+    const items = reps.flatMap((rep) => {
+      const r = this.entity(rep);
+      return r?.args[3]?.kind === "list" ? r.args[3].items : [];
+    });
+    return items.length === 1 ? this.itemVolume(items[0], frame, 0) : null;
+  }
+
+  private itemVolume(t: StepToken | undefined, frame: Frame, depth: number): number | null {
+    const e = this.entity(t);
+    if (!e || depth > 8) return null;
+    switch (e.type) {
+      case "IFCMAPPEDITEM": {
+        const map = this.entity(e.args[0]);
+        const rep = this.entity(map?.args[1]);
+        const items = rep?.args[3]?.kind === "list" ? rep.args[3].items : [];
+        if (!map || items.length !== 1) return null;
+        return this.itemVolume(items[0], compose(compose(frame, this.operator(e.args[1])), this.axis2(map.args[0])), depth + 1);
+      }
+      case "IFCEXTRUDEDAREASOLID": {
+        const profile = this.profile(e.args[0]);
+        if (!profile || profile.unread || profile.holes || profile.outerBound) return null;
+        const local = compose(frame, this.axis2(e.args[1]));
+        const along = rotate(local, mul(this.direction(e.args[2], { x: 0, y: 0, z: 1 }), (this.num(e.args[3]) ?? 0) * this.scale));
+        // A circle exactly; any other section by its outline. Through the frame, so a scaled map scales it.
+        const loop = profile.circle
+          ? Array.from({ length: 64 }, (_, i) => ({ x: profile.circle!.cx + profile.circle!.r * Math.cos((i * Math.PI) / 32), y: profile.circle!.cy + profile.circle!.r * Math.sin((i * Math.PI) / 32) }))
+          : profile.points;
+        const area = areaVector(loop.map((p) => apply(local, { x: p.x, y: p.y, z: 0 })));
+        // A 64-gon has 1 - sin(2π/64)·32/π of the circle's area less: put it back.
+        const exact = profile.circle ? Math.PI / (32 * Math.sin(Math.PI / 32)) : 1;
+        return Math.abs(dot(area, along)) * exact;
+      }
+      case "IFCFACETEDBREP": {
+        const shell = this.entity(e.args[0]);
+        if (shell?.type !== "IFCCLOSEDSHELL") return null;
+        const faces: ImportPoint[][] = [];
+        for (const ref of shell.args[0]?.kind === "list" ? shell.args[0].items : []) {
+          const face = this.entity(ref);
+          const bounds = face?.args[0]?.kind === "list" ? face.args[0].items : [];
+          if (face?.type !== "IFCFACE" || bounds.length === 0) return null;
+          const loops: ImportPoint[][] = [];
+          for (const b of bounds) {
+            const bound = this.entity(b);
+            const loop = this.entity(bound?.args[0]);
+            if (loop?.type !== "IFCPOLYLOOP" || loop.args[0]?.kind !== "list") return null;
+            const pts: ImportPoint[] = [];
+            for (const p of loop.args[0].items) {
+              const q = this.point(p);
+              if (!q) return null;
+              pts.push(apply(frame, q));
+            }
+            const flip = bound?.args[1]?.kind === "enum" && bound.args[1].value === "F";
+            // The outer bound first; every other is a hole, so it is wound against the outer whatever its flag says.
+            if (bound?.type === "IFCFACEOUTERBOUND") loops.unshift(flip ? pts.reverse() : pts);
+            else loops.push(flip ? pts.reverse() : pts);
+          }
+          const [outer, ...holes] = loops as [ImportPoint[], ...ImportPoint[][]];
+          const facing = areaVector(outer);
+          faces.push(outer, ...holes.map((h) => (dot(areaVector(h), facing) > 0 ? [...h].reverse() : h)));
+        }
+        return closedVolume(faces);
+      }
+      case "IFCTRIANGULATEDFACESET":
+      case "IFCPOLYGONALFACESET": {
+        const triangles = e.type === "IFCTRIANGULATEDFACESET";
+        const closed = e.args[triangles ? 2 : 1];
+        if (closed?.kind !== "enum" || closed.value !== "T") return null;
+        const coords = this.entity(e.args[0])?.args[0];
+        const list = coords?.kind === "list" ? coords.items : [];
+        const through = e.args[triangles ? 4 : 3];
+        const at = (index: StepToken): ImportPoint | null => {
+          if (index.kind !== "number") return null;
+          const n = through?.kind === "list" ? this.num(through.items[index.value - 1]) : index.value;
+          const c = n === null ? undefined : list[n - 1];
+          if (!numberList(c, 3)) return null;
+          const [x, y, z] = c.items.map((v) => v.value * this.scale);
+          return apply(frame, { x: x ?? 0, y: y ?? 0, z: z ?? 0 });
+        };
+        const faces: ImportPoint[][] = [];
+        for (const f of e.args[triangles ? 3 : 2]?.kind === "list" ? (e.args[triangles ? 3 : 2] as { items: readonly StepToken[] }).items : []) {
+          const face = triangles ? null : this.entity(f);
+          if (!triangles && face?.type !== "IFCINDEXEDPOLYGONALFACE") return null;
+          const indices = triangles ? f : face?.args[0];
+          if (indices?.kind !== "list") return null;
+          const pts: ImportPoint[] = [];
+          for (const i of indices.items) {
+            const q = at(i);
+            if (!q) return null;
+            pts.push(q);
+          }
+          faces.push(pts);
+        }
+        return closedVolume(faces);
+      }
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Why an object placement can't be read in the file's world frame, or null when it can: every placement up its chain
+   * must be a local one (`placement` reads a grid or linear placement, and one under it, as if it were the origin).
+   */
+  placementUnread(t: StepToken | undefined): string | null {
+    let at = t;
+    for (let depth = 0; depth < 64; depth++) {
+      const e = this.entity(at);
+      if (!e) return at?.kind === "ref" ? "placed relative to a placement that is missing from the file" : null;
+      if (e.type !== "IFCLOCALPLACEMENT") return depth === 0 ? "placed on a grid or alignment" : "placed relative to a grid or alignment";
+      at = e.args[0];
+      if (!at || at.kind === "null") return null;
+    }
+    return "placed in a chain of placements too deep to read";
   }
 
   /** Evidence only: do not attest a centre if reading the placement could have substituted an identity or default frame. */
@@ -429,11 +585,20 @@ export class GeometryReader {
         if (profile.holes) out.holed = true;
         const base = profile.points.map((p) => apply(local, { x: p.x, y: p.y, z: 0 }));
         const along = rotate(local, mul(dir, length));
+        // A mapped item can scale the section: by one factor (a circle stays a circle, a rectangle a rectangle), or
+        // by different ones (a circle becomes an ellipse; a rectangle turned in its own plane becomes a rhombus, so its
+        // corners, not the flag, say whether it is still a rectangle).
+        const sx = Math.hypot(local.x.x, local.x.y, local.x.z), sy = Math.hypot(local.y.x, local.y.y, local.y.z);
+        const square = Math.abs(dot(local.x, local.y)) <= 1e-9 * sx * sy;
+        const even = square && Math.abs(sx - sy) <= 1e-9 * Math.max(sx, sy);
+        if (profile.circle && !even) out.unread ??= "a circle scaled unevenly (an ellipse)";
+        const circle = profile.circle && even ? { centre: apply(local, { x: profile.circle.cx, y: profile.circle.cy, z: 0 }), radius: profile.circle.r * sx } : null;
+        const rectangle = profile.rectangle && even ? { x: profile.rectangle.x * sx, y: profile.rectangle.y * sx } : null;
         const extrusion: ImportExtrusion = {
           base,
           along,
-          ...(profile.circle ? { circle: { centre: apply(local, { x: profile.circle.cx, y: profile.circle.cy, z: 0 }), radius: profile.circle.r } } : {}),
-          ...(profile.rectangle ? { rectangle: profile.rectangle } : {}),
+          ...(circle ? { circle } : {}),
+          ...(rectangle ? { rectangle } : {}),
           ...(profile.holes ? { holes: profile.holes.map((hole) => hole.map((p) => apply(local, { x: p.x, y: p.y, z: 0 }))) } : {}),
           ...(profile.outerBound ? { outerBound: true as const } : {}),
         };
@@ -444,11 +609,13 @@ export class GeometryReader {
         if (extrusion.circle && opts.boundsFrame) {
           const { centre, radius } = extrusion.circle;
           const f = opts.boundsFrame;
-          for (const axis of [IDENTITY.x, IDENTITY.y, IDENTITY.z, f.x, f.y, f.z]) {
-            const x = dot(axis, local.x), y = dot(axis, local.y);
+          // The section's own unit axes: the radius is already scaled.
+          const ux = norm(local.x), uy = norm(local.y);
+          for (const axis of [IDENTITY.x, IDENTITY.y, IDENTITY.z, norm(f.x), norm(f.y), norm(f.z)]) {
+            const x = dot(axis, ux), y = dot(axis, uy);
             const projection = Math.hypot(x, y);
             if (!projection) continue;
-            const offset = mul(add(mul(local.x, x), mul(local.y, y)), radius / projection);
+            const offset = mul(add(mul(ux, x), mul(uy, y)), radius / projection);
             const high = add(centre, offset), low = add(centre, mul(offset, -1));
             out.points.push(high, low, add(high, along), add(low, along));
           }
@@ -591,10 +758,9 @@ export class GeometryReader {
     if (flag?.kind !== "enum" || (flag.value !== "T" && flag.value !== "F")) return false;
     // AgreementFlag TRUE: the plane's normal points away from the half-space's material, the part that is removed.
     const removedSide = flag.value === "T" ? -1 : 1;
-    // Inside a scaled mapped item the plane's normal carries the scale: divide it out, so the tolerance stays 1 mm.
-    const length = Math.hypot(local.z.x, local.z.y, local.z.z);
-    if (!(length > 0)) return false;
-    return first.points.every((p) => (removedSide * dot(local.z, add(p, mul(local.o, -1)))) / length <= 1);
+    const normal = this.planeNormal(local);
+    if (!normal) return false;
+    return first.points.every((p) => removedSide * dot(normal, add(p, mul(local.o, -1))) <= 1);
   }
 
   /**
@@ -1069,17 +1235,23 @@ export class GeometryReader {
     }
   }
 
-  /** IfcCartesianTransformationOperator3D (uniform scale) as a frame. */
+  /**
+   * IfcCartesianTransformationOperator3D as a frame: its axes times its scale. The NONUNIFORM kind scales its y and z
+   * axes by Scale2 and Scale3 (each the common Scale when unset).
+   */
   operator(t: StepToken | undefined): Frame {
     const e = this.entity(t);
     if (!e) return IDENTITY;
     const o = this.point(e.args[2]) ?? { x: 0, y: 0, z: 0 };
     const k = this.num(e.args[3]) ?? 1;
+    const uneven = e.type === "IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM";
+    const k2 = uneven ? (this.num(e.args[5]) ?? k) : k;
+    const k3 = uneven ? (this.num(e.args[6]) ?? k) : k;
     const x = this.direction(e.args[0], { x: 1, y: 0, z: 0 });
     const zGiven = this.direction(e.args[4], { x: 0, y: 0, z: 1 });
     const y = this.direction(e.args[1], cross(zGiven, x));
     const z = e.args[4] && e.args[4].kind !== "null" ? zGiven : cross(x, y);
-    return { o, x: mul(x, k), y: mul(y, k), z: mul(z, k) };
+    return { o, x: mul(x, k), y: mul(y, k2), z: mul(z, k3) };
   }
 
   /**

@@ -9,6 +9,7 @@ import { GLOBAL_PARTITION } from "../partition";
 import { draftElements } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import { isQuestion, putQuestion, QUESTION_FIELD, questionFingerprint } from "./element";
+import { EXCHANGE_PACKET_PROVIDER, EXCHANGE_RESPONSE_PROVIDER, questionExchangeReplyInput, reviewQuestionExchangeReply } from "./exchange";
 import { listQuestionOutcomes, questionOutcomeDef } from "./outcomes";
 import { nextQuestionNumber, questionByNumber } from "./question-index";
 import { peerReads } from "../elements/feature";
@@ -16,7 +17,7 @@ import { relianceFor, VALIDITY_RELIANCE_FEATURE } from "../validity";
 import { QUESTION_ANSWER_KIND, QUESTION_REPLY_KIND, questionAnswersWritable, questionCustodyWritable, questionThreadsWritable, readQuestionAnswerBody, type QuestionAnswerBody, type QuestionAnswerElement, type QuestionEvent, type QuestionOutcomeLink, type QuestionReplyBody, type QuestionReplyElement } from "./records";
 import { mayAskAgain, nextThreadRecordId, ownerOf, samePerson } from "./thread";
 import { questionForwardPersonWritable } from "./forward";
-import { QUESTION_TYPES, type Question, type QuestionAnchor, type QuestionParty, type QuestionStatus } from "./types";
+import { QUESTION_TYPES, type Question, type QuestionAnchor, type QuestionExternalRef, type QuestionParty, type QuestionStatus } from "./types";
 
 /**
  * Question and assumption edits: the one path the Questions list, the plan
@@ -114,6 +115,8 @@ export const questionCommandSchemas = [
       questionId: id,
       /** Anyone may reply, at any time; a reply never answers, closes or reopens the question. */
       text: text(2000).min(1),
+      /** Optional exact portable reply, checked again against the native question on apply. */
+      exchange: questionExchangeReplyInput.optional(),
       at: atInput,
     })
     .strict(),
@@ -284,8 +287,8 @@ function partyOf(label: string, author: AuthorRef | undefined): QuestionParty {
   return { label, ...(author ? { author } : {}) };
 }
 
-function writeReply(e: Edit, q: Question, text: string, author: AuthorRef, at: string, to?: QuestionStatus, event?: QuestionEvent): void {
-  const body: QuestionReplyBody = { questionId: q.id, text, author, at, ...(to ? { statusChange: { to } } : {}), ...(event ? { event } : {}) };
+function writeReply(e: Edit, q: Question, text: string, author: AuthorRef, at: string, to?: QuestionStatus, event?: QuestionEvent, externalRefs?: readonly QuestionExternalRef[]): void {
+  const body: QuestionReplyBody = { questionId: q.id, text, author, at, ...(to ? { statusChange: { to } } : {}), ...(event ? { event } : {}), ...(externalRefs ? { externalRefs } : {}) };
   const rec: QuestionReplyElement = { id: nextThreadRecordId(e.reader.model.elements, q.id, "reply"), kind: QUESTION_REPLY_KIND, version: 0, authoredRev: {}, partition: GLOBAL_PARTITION, reply: body };
   putRecord(e, rec, "reply", body);
 }
@@ -514,7 +517,21 @@ function replyQuestion(model: ModelState, command: Extract<QuestionCommand, { ty
   const q = current(e, command.questionId);
   requireThreadPeers("A reply");
   const author = requireAuthor(e, "reply");
-  writeReply(e, q, command.text, author, requireTime(e, command.at));
+  if (command.exchange) {
+    let checked: ReturnType<typeof reviewQuestionExchangeReply>;
+    try { checked = reviewQuestionExchangeReply(model, command.exchange); }
+    catch (error) { return refuse("invalid_value", error instanceof Error ? error.message : String(error), [q.id]); }
+    if (checked.status === "duplicate") refuse("invalid_value", "This exact portable response was already attached.", [q.id]);
+    if (command.exchange.packet.question.id !== q.id || command.text !== checked.text) {
+      refuse("invalid_value", "The reply does not match the reviewed original question and response text.", [q.id]);
+    }
+    writeReply(e, q, checked.text, author, requireTime(e, command.at), undefined, undefined, [
+      { provider: EXCHANGE_PACKET_PROVIDER, ref: command.exchange.packet.digest },
+      { provider: EXCHANGE_RESPONSE_PROVIDER, ref: command.exchange.response.digest },
+    ]);
+  } else {
+    writeReply(e, q, command.text, author, requireTime(e, command.at));
+  }
   e.summary.push(`Replied on ${questionLabel(q)}`);
   return done(e);
 }

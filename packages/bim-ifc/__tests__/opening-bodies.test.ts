@@ -193,15 +193,17 @@ describe("openings in the exported file", () => {
     expect(openingFor(file, entityOf("w1"), entityOf("d1")).args[6]?.kind).toBe("ref");
   });
 
-  it("the door and window come back as they were, and the cased opening comes back named", () => {
+  it("the window comes back as it was; the wall with the cased opening stays linked with its door, and says why", () => {
     const { text: ifc } = exported(building());
     const plan = importIfc(ifc, { model: hostModel([{ id: "L1", name: "Level 1", elevationMm: 0 }, { id: "L2", name: "Level 2", elevationMm: 4000 }]), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Round trip", disciplines: ["architecture"] });
     const openings = plan.records.flatMap((r) => (r.kind === "opening" ? [{ openingType: r.openingType, mark: r.mark, offset: r.offset, width: r.width, height: r.height }] : []));
-    expect(openings.sort((a, b) => (a.mark < b.mark ? -1 : 1))).toEqual([
-      { openingType: "door", mark: "D1", offset: 1500, width: 900, height: 2100 },
-      { openingType: "window", mark: "W1", offset: 3000, width: 1200, height: 1200 },
-    ]);
-    expect(plan.records.filter((r) => r.kind === "wall")).toHaveLength(2);
+    expect(openings).toEqual([{ openingType: "window", mark: "W1", offset: 3000, width: 1200, height: 1200 }]);
+    // The cased opening is written as an opening nothing fills. A wall read here can't hold one yet, so brought in, w1
+    // would be solid there: it stays on the linked model, and its door with it.
+    expect(plan.records.filter((r) => r.kind === "wall")).toHaveLength(1);
+    const linked = Object.fromEntries(plan.report.classes.map((c) => [c.classId, c.linked]));
+    expect(linked["arch.wall"]).toEqual([{ reason: "the file gives it 1 opening with nothing in it, and a wall here only holds a hole a door or window fills, so it would come in solid there", count: 1 }]);
+    expect(linked["arch.door"]).toEqual([{ reason: "the wall it is in stays on the linked model", count: 1 }]);
     // No class takes a cased opening yet, so it is read as a generic model, as before; it now carries its name.
     expect(plan.records.flatMap((r) => (r.kind === "part" ? [r.mark] : []))).toEqual(["Cased opening"]);
   });

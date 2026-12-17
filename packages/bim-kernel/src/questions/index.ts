@@ -8,3 +8,4 @@ export * from "./records";
 export * from "./thread";
 export * from "./forward";
 export * from "./stale-after-edit";
+export * from "./exchange";
