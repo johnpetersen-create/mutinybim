@@ -614,6 +614,7 @@ export class LocalLinkedModels {
     const ref = this.references(input.projectId).find((r) => r.id === input.referenceId);
     if (!ref) return { status: 404, body: { error: "That linked model isn't here any more. Reload the page." } };
     const { patch } = input;
+    const { currentVersionId, adjustment, adjustedAt, disciplines, contributor } = ref;
     if (patch.currentVersionId !== undefined) {
       const v = ref.versions.find((x) => x.id === patch.currentVersionId);
       if (!v || v.status !== "ready") return { status: 409, body: { error: "Only a converted version can be shown." } };
@@ -625,7 +626,16 @@ export class LocalLinkedModels {
     }
     if (patch.disciplines) ref.disciplines = [...new Set(patch.disciplines)];
     if (patch.contributor) ref.contributor = { organization: patch.contributor.organization || null, contact: patch.contributor.contact || null };
-    await this.save();
+    try {
+      await this.save();
+    } catch {
+      // Restore only fields touched here. A conversion of a different version may have finished meanwhile.
+      if (patch.adjustment) Object.assign(ref, { adjustment, adjustedAt });
+      if (patch.disciplines) ref.disciplines = disciplines;
+      if (patch.contributor) ref.contributor = contributor;
+      if (patch.currentVersionId !== undefined && ref.currentVersionId === patch.currentVersionId) ref.currentVersionId = currentVersionId;
+      return { status: 500, body: { error: "The change couldn't be saved on this computer. Check the linked models folder and try again." } };
+    }
     return { status: 200, body: { ok: true } };
   }
 
@@ -635,11 +645,17 @@ export class LocalLinkedModels {
     if (!ref) return { status: 404, body: { error: "That linked model isn't here any more. Reload the page." } };
     // Gone from the project; its files stay in the folder, so linking the same file again needs no new conversion.
     ref.unlinkedAt = new Date().toISOString();
+    try {
+      await this.save();
+    } catch {
+      delete ref.unlinkedAt;
+      return { status: 500, body: { error: "The model couldn't be unlinked. Check the linked models folder and try again." } };
+    }
+    // Cancel conversions only after the unlink has persisted.
     for (const v of ref.versions) {
       if (this.running?.versionId === v.id) this.running.cancel();
       this.queue = this.queue.filter((id) => id !== v.id);
     }
-    await this.save();
     console.log("[bim-devserver/linked] unlinked", { referenceId });
     return { status: 200, body: { ok: true } };
   }

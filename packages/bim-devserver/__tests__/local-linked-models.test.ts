@@ -264,6 +264,28 @@ describe('local linked models', () => {
     } finally { await s.close(); }
   });
 
+  it('keeps a working link in place when moving or unlinking cannot be saved', async () => {
+    const s = await serve(dir, fakeConverter());
+    try {
+      const { started } = await link(s.demo, IFC);
+      await s.store.idle();
+      const referenceId = started.referenceId;
+      const before = await s.demo.sessionReferences(projectId);
+      expect(before).toHaveLength(1);
+      await chmod(dir, 0o500);
+      const move = await s.store.update({ projectId, referenceId, patch: { adjustment: { x: 9, y: 0, z: 0, rotationDeg: 90 } } });
+      expect(move.status).toBe(500);
+      expect(await s.demo.sessionReferences(projectId)).toEqual(before);
+      expect((await s.store.unlink(projectId, referenceId)).status).toBe(500);
+      expect(await s.demo.sessionReferences(projectId)).toEqual(before);
+      await chmod(dir, 0o700);
+      expect((await s.store.unlink(projectId, referenceId)).status).toBe(200);
+    } finally {
+      await chmod(dir, 0o700);
+      await s.close();
+    }
+  });
+
   it('refuses late bytes after unlinking an upload that never began', async () => {
     const s = await serve(dir, fakeConverter());
     try {
