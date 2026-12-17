@@ -1,38 +1,177 @@
-import { elementEntries, type ModelState } from "@permitzip/bim-kernel";
+import { elementEntries, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 
 /**
  * Linked elements the open model already has its own element for. A
  * conversion ("Propose changes") lands each linked element as an element of
  * ours that remembers where it came from: `provenance.ifcGlobalId` with
  * `provenance.source`, the linked model version it was read from. While that
- * element is in the model, the linked model's copy is drawn under it, so the
- * viewer hides the copy: nothing shows twice.
+ * element is in the model and has a body to draw, the linked model's copy is
+ * drawn under it, so the viewer hides the copy: nothing shows twice.
  *
- * Only what is in the model now counts. Delete the converted element and the
- * linked one shows again; undo the delete and it hides again. A model without
- * converted elements (Main before a merge, any other branch) shows the whole
- * linked model.
+ * Showing something twice is a smaller mistake than something vanishing, so
+ * when in doubt the linked copy stays:
  *
- * Matched by GlobalId in every linked model, because a GlobalId names one
- * object and stays the same across the file's versions: a new version keeps
- * hiding what was converted from the old one.
+ * - An element with no body (a footing with no thickness, a wall a window
+ *   fills, a room) hides nothing. Whether a view, level, phase or work group
+ *   shows the element doesn't count: those filters act on the element, and
+ *   the linked copy staying hidden keeps them from bringing back doubles.
+ * - A copy is hidden only in the link the element came from (`versionIds` of
+ *   each link). A link that doesn't list its versions is matched by GlobalId,
+ *   and only when exactly one such link has that GlobalId.
+ *
+ * Only what is in the model now counts: delete the converted element and the
+ * linked one shows again; undo, and it hides again.
  */
-export function replacedGlobalIds(model: ModelState): ReadonlySet<string> {
-  const ids = new Set<string>();
-  for (const [, el] of elementEntries(model.elements)) {
-    if ("deleted" in el && el.deleted) continue;
-    const provenance: unknown = Reflect.get(el, "provenance");
-    if (typeof provenance !== "object" || provenance === null) continue;
-    const globalId: unknown = Reflect.get(provenance, "ifcGlobalId");
-    const source: unknown = Reflect.get(provenance, "source");
-    if (typeof globalId === "string" && globalId !== "" && typeof source === "string" && source !== "") ids.add(globalId);
-  }
-  return ids;
+
+/** Per linked version (`provenance.source`), the GlobalIds converted from it. */
+export type ReplacedBySource = ReadonlyMap<string, ReadonlySet<string>>;
+
+export const NO_REPLACED: ReplacedBySource = new Map();
+
+/** The tie a converted element keeps to its linked source, or null. */
+export function convertedFrom(el: BimElement): { readonly globalId: string; readonly source: string } | null {
+  if ("deleted" in el && el.deleted) return null;
+  const provenance: unknown = Reflect.get(el, "provenance");
+  if (typeof provenance !== "object" || provenance === null) return null;
+  const globalId: unknown = Reflect.get(provenance, "ifcGlobalId");
+  const source: unknown = Reflect.get(provenance, "source");
+  return typeof globalId === "string" && globalId !== "" && typeof source === "string" && source !== "" ? { globalId, source } : null;
 }
 
-export function sameIdSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+/** The converted elements of `model` that have a body (`hasBody`), by the linked version they came from. */
+export function replacedGlobalIds(model: ModelState, hasBody: (el: BimElement) => boolean): ReplacedBySource {
+  const out = new Map<string, Set<string>>();
+  for (const [, el] of elementEntries(model.elements)) {
+    const tie = convertedFrom(el);
+    if (!tie || !hasBody(el)) continue;
+    let ids = out.get(tie.source);
+    if (!ids) out.set(tie.source, (ids = new Set()));
+    ids.add(tie.globalId);
+  }
+  return out;
+}
+
+/** The linked versions the open model has converted elements from (with or without a body), for words beside a link. */
+export function convertedSources(model: ModelState): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const [, el] of elementEntries(model.elements)) {
+    const tie = convertedFrom(el);
+    if (tie) out.add(tie.source);
+  }
+  return out;
+}
+
+export function sameReplaced(a: ReplacedBySource, b: ReplacedBySource): boolean {
   if (a === b) return true;
   if (a.size !== b.size) return false;
-  for (const id of a) if (!b.has(id)) return false;
+  for (const [source, ids] of a) {
+    const other = b.get(source);
+    if (!other || other.size !== ids.size) return false;
+    for (const id of ids) if (!other.has(id)) return false;
+  }
   return true;
+}
+
+/** What one linked model offers for matching: its versions (absent: it doesn't say) and a GlobalId lookup. */
+export interface ReplacedTarget<K> {
+  readonly key: K;
+  readonly versionIds?: readonly string[];
+  lookup(globalIds: string[]): Promise<ReadonlyMap<string, number>>;
+}
+
+/**
+ * Which items to hide in each linked model. A source version is matched to
+ * the links that list it; when none lists it, to the links that list no
+ * versions. Within those, a GlobalId is hidden only where exactly one of them
+ * has it (two copies of one house stay whole).
+ */
+export async function replacedItems<K>(wanted: ReplacedBySource, targets: readonly ReplacedTarget<K>[]): Promise<Map<K, number[]>> {
+  const out = new Map<K, number[]>();
+  if (wanted.size === 0) return out;
+  const listing = new Map<string, ReplacedTarget<K>[]>();
+  const silent: ReplacedTarget<K>[] = [];
+  for (const t of targets) {
+    if (!t.versionIds) silent.push(t);
+    else for (const v of t.versionIds) (listing.get(v) ?? listing.set(v, []).get(v)!).push(t);
+  }
+  const candidates = (source: string) => listing.get(source) ?? silent;
+  const asked = new Map<ReplacedTarget<K>, Set<string>>();
+  for (const [source, ids] of wanted) {
+    for (const t of candidates(source)) {
+      const set = asked.get(t) ?? asked.set(t, new Set()).get(t)!;
+      for (const id of ids) set.add(id);
+    }
+  }
+  const found = new Map<ReplacedTarget<K>, ReadonlyMap<string, number>>();
+  for (const [t, ids] of asked) found.set(t, await t.lookup([...ids]));
+  const hide = new Map<ReplacedTarget<K>, Set<number>>();
+  for (const [source, ids] of wanted) {
+    const cands = candidates(source);
+    for (const id of ids) {
+      let hit: ReplacedTarget<K> | null = null;
+      let hits = 0;
+      for (const t of cands) {
+        if (found.get(t)?.has(id)) {
+          hit = t;
+          hits++;
+        }
+      }
+      if (hits !== 1 || !hit) continue;
+      const local = found.get(hit)!.get(id)!;
+      (hide.get(hit) ?? hide.set(hit, new Set()).get(hit)!).add(local);
+    }
+  }
+  for (const [t, ids] of hide) out.set(t.key, [...ids]);
+  return out;
+}
+
+/** Fragments' item reader, narrowed to what following "is made of" needs. */
+export type PartsReader = (ids: number[], config: {
+  readonly attributesDefault: boolean;
+  readonly relationsDefault: { readonly attributes: boolean; readonly relations: boolean };
+  readonly relations: Record<string, { readonly attributes: boolean; readonly relations: boolean }>;
+}) => Promise<ReadonlyArray<Record<string, unknown>>>;
+
+const PARTS_QUERY = {
+  attributesDefault: true,
+  relationsDefault: { attributes: false, relations: false },
+  relations: { IsDecomposedBy: { attributes: true, relations: false } },
+} as const;
+/** A stair's flights and landings, a roof's slabs, and any parts of those. */
+const PARTS_DEPTH = 3;
+
+function localIdOf(item: unknown): number | null {
+  if (typeof item !== "object" || item === null) return null;
+  const attr: unknown = Reflect.get(item, "_localId");
+  const value: unknown = typeof attr === "object" && attr !== null ? Reflect.get(attr, "value") : undefined;
+  return typeof value === "number" ? value : null;
+}
+
+/**
+ * The parts the linked model says `ids` are made of (IfcRelAggregates, which
+ * Fragments keeps as `IsDecomposedBy`): a converted stair or roof carries only
+ * its own GlobalId, while its flights, landings and slabs draw under it. Only
+ * "is made of" is followed, never what a room or storey contains.
+ */
+export async function decomposedParts(read: PartsReader, ids: readonly number[]): Promise<number[]> {
+  const seen = new Set(ids);
+  const parts: number[] = [];
+  let frontier = [...ids];
+  for (let depth = 0; depth < PARTS_DEPTH && frontier.length > 0; depth++) {
+    const items = await read(frontier, PARTS_QUERY);
+    const next: number[] = [];
+    for (const item of items) {
+      const children: unknown = item["IsDecomposedBy"];
+      if (!Array.isArray(children)) continue;
+      for (const child of children) {
+        const id = localIdOf(child);
+        if (id === null || seen.has(id)) continue;
+        seen.add(id);
+        parts.push(id);
+        next.push(id);
+      }
+    }
+    frontier = next;
+  }
+  return parts;
 }
