@@ -83,6 +83,7 @@ export * from "./routing/trim-align-commands";
 export * from "./routing/flow-direction";
 export * from "./routing/run-index";
 export * from "./routing/validate";
+export * from "./routing/takeoff-faces";
 export * from "./routing/route-review";
 export * from "./routing/derive";
 export * from "./routing/fittings/library";

@@ -48,6 +48,7 @@ export * from "./constraints/rated-crossings";
 export * from "./heat-gain/kitchen";
 // Round 14 M14: route checks on the Checklist, kitchen heat on the room, top / bottom taps.
 export * from "./lint/route-crossings";
+export * from "./lint/opposed-takeoffs";
 export * from "./facets/heat-gain-row";
 export * from "./connections/taps-faces";
 export * from "./diagrams/air-schematic";

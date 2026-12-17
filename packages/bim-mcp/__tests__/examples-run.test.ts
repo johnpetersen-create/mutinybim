@@ -570,6 +570,18 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(value(far).messages?.join(" | ")).toMatch(/VC-FD1 .*2 in\. trap allows 8 ft \(IPC Table 909\.1\)/);
   }, 120_000);
 
+  it("duct-riser-opposed-branches: unit exhaust branches leave a shaft riser north and south at one height; an opposed pair on a level main is a warning (#1247)", async () => {
+    const r = await run("duct-riser-opposed-branches");
+    const value = (r.report?.find((x) => x.label === "routed")?.value ?? {}) as { opposedTakeoffWarnings?: number; messages?: string[] };
+    // Three takeoffs at 8'-6" on the riser (north, south, east), none refused, and the riser's takeoffs draw no warning.
+    const onRiser = ofKind(r.model, "run_fitting").filter((f) => field<{ segmentId: string }>(f, "host")?.segmentId === "ea-riser-s1");
+    expect(onRiser).toHaveLength(3);
+    expect(new Set(onRiser.map((f) => field<{ s: number }>(f, "host")?.s)).size).toBe(1);
+    expect(value.opposedTakeoffWarnings).toBe(1);
+    expect(value.messages?.[0]).toMatch(/^Opposed takeoffs 0'-0" apart on .*12"x8" exhaust air duct/);
+    expect(r.label).toBe(`Shaft riser: unit 1 north and unit 2 south at 8'-6"; 1 opposed-takeoff warning(s) on the level main`);
+  }, 120_000);
+
   it("electrical-room: receptacles by code spacing, a circuit per room, and the panel schedule on a sheet", async () => {
     const { model: m, label } = await run("electrical-room");
     const panel = ofKind(m, "part").find((p) => field<string>(p, "mark") === "LP-1");

@@ -49,7 +49,8 @@ describe("the Mechanical add-on", () => {
     expect(count(PRESSURE_TARGET_POINT)).toBe(1);
     expect(count(CALC_POINT)).toBeGreaterThanOrEqual(4);
     // Round 14 M14: the rated-crossing and ceiling-clearance route checks join the four balance rules.
-    expect(count(LINT_RULE_POINT)).toBe(6);
+    // #1247: the opposed-takeoff advice on a level duct.
+    expect(count(LINT_RULE_POINT)).toBe(7);
     // Round 14 M14: air schematic; Wave 3: composable hydronic_schematic and hvac_system_schematic diagrams.
     expect(count(DIAGRAM_GRAPH_POINT)).toBe(3);
     expect(count(DIAGRAM_LAYOUT_POINT)).toBe(3);
