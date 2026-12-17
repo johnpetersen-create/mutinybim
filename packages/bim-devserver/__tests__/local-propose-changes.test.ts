@@ -1,0 +1,280 @@
+/** @jest-environment node */
+import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { readIfcSource } from '@permitzip/bim-ifc';
+import { elementValues, type ImportSource, type ModelState } from '@permitzip/bim-kernel';
+import { InMemoryBranchHost } from '@permitzip/bim-sync';
+import { createDemoLinkedModels } from '../../bim-editor/demo/local-linked-models';
+import { createDemoProposals } from '../../bim-editor/demo/local-proposals';
+import { proposeProgressSchema, proposeStartedSchema, proposeStateSchema } from '../../bim-editor/src/contracts/building-model/ifc-import/contract';
+import { architectureAndStructure, hostModel } from '../../bim-ifc/__tests__/i9-fixtures';
+import { LocalLinkedModels, type LinkedConverter } from '../src/linked-models';
+import { LocalProposals, ReadFailed, childProcessReader, type LinkedReader } from '../src/local-proposals';
+
+const projectId = 'local-demo';
+const person = { userId: 'local-priya', displayName: 'Priya' };
+const IFC = Buffer.from(architectureAndStructure().text);
+
+/** Stands in for the 3D conversion: Propose changes reads the IFC file, not this. */
+const fakeConverter: LinkedConverter = ({ fragPath }) => ({
+  result: (async () => {
+    await writeFile(fragPath, Buffer.from('FRAG'));
+    return { fragBytes: 4 };
+  })(),
+  cancel: () => undefined,
+});
+
+/** Reads in this process (the real reader is a child process, tested once below). */
+const inProcessReader: LinkedReader = ({ ifcPath, read }) => {
+  let cancelled = false;
+  return {
+    result: (async () => {
+      const text = (await import('node:fs/promises')).readFile(ifcPath, 'utf8');
+      const source = readIfcSource(await text, read);
+      if (cancelled) throw new ReadFailed('Stopped.');
+      return source;
+    })(),
+    cancel: () => { cancelled = true; },
+  };
+};
+
+/** A read that only ends when stopped (or when the test lets it go). */
+function heldReader() {
+  const calls: Array<{ readonly read: Parameters<LinkedReader>[0]['read']; release(source?: ImportSource): void; cancelled: boolean }> = [];
+  const reader: LinkedReader = (input) => {
+    let release!: (source?: ImportSource) => void;
+    let fail!: (err: Error) => void;
+    const result = new Promise<ImportSource>((resolve, reject) => {
+      release = (source) => source ? resolve(source) : reject(new ReadFailed("This file couldn't be read as an IFC model. Export it again as IFC, then link it again."));
+      fail = reject;
+    });
+    const call = { read: input.read, release, cancelled: false };
+    calls.push(call);
+    return { result, cancel: () => { call.cancelled = true; fail(new ReadFailed('Stopped.')); } };
+  };
+  return { reader, calls };
+}
+
+async function serve(dir: string, read: LinkedReader, options: { readonly chunkSize?: number } = {}) {
+  const host = await InMemoryBranchHost.start({ ...hostModel(), modelId: projectId } as ModelState);
+  const store = new LocalLinkedModels({ dir, servesProject: (id) => id === projectId, convert: fakeConverter });
+  const proposals = new LocalProposals({
+    source: (p, r) => store.proposalSource(p, r),
+    servesProject: (id) => id === projectId,
+    mainHead: () => host.main.sequencer.head(),
+    landDeps: () => ({
+      createBranch: (input) => host.registry.create({ baseModelId: projectId, ...input }),
+      closeBranch: async (id) => void (await host.registry.close(id)),
+      openBranch: async (id) => {
+        const served = await host.open(id);
+        if (!served) throw new Error(`branch ${id} not served`);
+        return served.sequencer;
+      },
+    }),
+    read,
+    ...options,
+  });
+  const linkedRoutes = store.handler();
+  const proposeRoutes = proposals.handler();
+  const server: Server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+    void (async () => {
+      if (await linkedRoutes(req, res, url)) return;
+      if (await proposeRoutes(req, res, url)) return;
+      res.writeHead(404).end();
+    })();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const get = (href: string, init?: RequestInit) => fetch(new URL(href, origin), init);
+  const fetcher = (href: RequestInfo | URL, init?: RequestInit) => get(String(href), init);
+  const linked = createDemoLinkedModels('Priya', fetcher);
+  const port = createDemoProposals(person, fetcher);
+  return {
+    host, store, proposals, get, linked, port,
+    close: async () => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())); await proposals.idle(); await store.idle(); },
+  };
+}
+
+async function waitFor<T>(read: () => Promise<T>, done: (v: T) => boolean): Promise<T> {
+  for (let i = 0; i < 400; i++) {
+    const v = await read();
+    if (done(v)) return v;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error('timed out');
+}
+
+type Served = Awaited<ReturnType<typeof serve>>;
+
+/** Link the fixture IFC; `convert: false` leaves its version waiting. */
+async function link(s: Served, convert = true): Promise<{ referenceId: string; versionId: string }> {
+  const started = await s.linked.linkedModels.startUpload!({ projectId, request: { fileName: 'Shell.ifc', bytes: IFC.length, label: 'Main St shell', discipline: 'architecture', disciplines: ['architecture', 'structure'] } });
+  const body = await started.json() as { referenceId: string; versionId: string; sourcePath: string };
+  const handle = await s.linked.linkedModels.putFile!({ sourcePath: body.sourcePath, file: new Blob([new Uint8Array(IFC)]) }, () => undefined);
+  await handle.done;
+  if (convert) {
+    await s.linked.linkedModels.convert!({ projectId, versionId: body.versionId });
+    await waitFor(async () => (await s.store.proposalSource(projectId, body.referenceId))?.ifcPath, Boolean);
+  }
+  return body;
+}
+
+const state = async (s: Served, referenceId: string) => {
+  const res = await s.port.state({ projectId, referenceId }, {});
+  return { status: res.status, body: await res.json() as Record<string, unknown> };
+};
+const start = async (s: Served, referenceId: string, body: unknown) => {
+  const res = await s.port.start({ projectId, referenceId, body });
+  return { status: res.status, body: await res.json() as Record<string, unknown> };
+};
+const progress = async (s: Served, referenceId: string, runId: string) => {
+  const res = await s.port.progress({ projectId, referenceId, runId, jobId: runId });
+  return proposeProgressSchema.parse(await res.json());
+};
+const finished = (s: Served, referenceId: string, runId: string) =>
+  waitFor(() => progress(s, referenceId, runId), (p) => p.status !== 'converting' && p.status !== 'landing');
+
+describe('Propose changes in the local demo', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'mutiny-propose-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  it('lands what converts on a new branch as the person, and Main does not change', async () => {
+    const s = await serve(dir, inProcessReader, { chunkSize: 3 });
+    try {
+      const { referenceId, versionId } = await link(s);
+      const before = await s.host.main.sequencer.head();
+      const first = proposeStateSchema.parse((await state(s, referenceId)).body);
+      expect(first).toMatchObject({ blocked: null, defaultName: 'Proposal: Main St shell', reference: { id: referenceId, label: 'Main St shell', disciplines: ['architecture', 'structure'] } });
+      expect(first.agreement.acceptedAt).toBeNull();
+
+      const started = await start(s, referenceId, { agreementVersion: first.agreement.version, name: 'Shell proposal' });
+      expect(started.status).toBe(202);
+      const { runId } = proposeStartedSchema.parse(started.body);
+      const done = await finished(s, referenceId, runId);
+      expect(done).toMatchObject({ status: 'done', error: null });
+      expect(done.landed).toBe(done.total);
+      expect(done.report?.converted).toBeGreaterThan(0);
+      expect(done.report?.source).toMatchObject({ id: versionId, label: 'Main St shell' });
+
+      // The branch holds the converted elements, each tied to the linked file, landed as the person.
+      const branch = (await s.host.registry.list(projectId)).find((b) => b.branchId === done.branchId);
+      expect(branch).toMatchObject({ name: 'Shell proposal', createdBy: person.userId, state: 'open' });
+      const served = await s.host.open(branch!.modelId);
+      const head = await served!.store.head();
+      const imported = elementValues(head.elements).filter((e) => 'provenance' in e && e.provenance?.source === versionId);
+      expect(imported.length).toBe(done.report?.converted);
+      const changes = await served!.store.changesSince(branch!.baseRevision);
+      expect(changes.length).toBeGreaterThan(1);
+      expect(new Set(changes.map((c) => `${c.command.type} ${c.actor.id} ${c.actor.name}`))).toEqual(new Set([`import_elements ${person.userId} Priya`]));
+
+      const after = await s.host.main.sequencer.head();
+      expect(after.revision).toBe(before.revision);
+      expect(Object.keys(after.elements).sort()).toEqual(Object.keys(before.elements).sort());
+
+      // Accepted once on this server; a second proposal from the same file keeps both branches, told apart.
+      const again = proposeStateSchema.parse((await state(s, referenceId)).body);
+      expect(again.agreement.acceptedAt).toEqual(expect.any(String));
+      const second = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion: again.agreement.version, name: 'Shell proposal' })).body);
+      const secondDone = await finished(s, referenceId, second.runId);
+      expect(secondDone.status).toBe('done');
+      const names = (await s.host.registry.list(projectId)).map((b) => b.name);
+      expect(names).toEqual(expect.arrayContaining(['Shell proposal', `Shell proposal ${second.runId.slice(0, 4)}`]));
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('reads the file where the person moved it, in millimetres', async () => {
+    const held = heldReader();
+    const s = await serve(dir, held.reader);
+    try {
+      const { referenceId } = await link(s);
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { adjustment: { x: 2.5, y: -1, z: 0.25, rotationDeg: 90 } } });
+      const agreement = proposeStateSchema.parse((await state(s, referenceId)).body).agreement;
+      const { runId } = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion: agreement.version, name: 'Moved' })).body);
+      await waitFor(async () => held.calls.length, (n) => n === 1);
+      expect(held.calls[0]!.read).toMatchObject({ placement: { dx: 2500, dy: -1000, dz: 250, rotationDeg: 90 }, collectObjectEvidence: true });
+      await s.port.stop({ projectId, referenceId, runId });
+      expect((await finished(s, referenceId, runId)).status).toBe('cancelled');
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('says why it cannot run before the file is converted, and refuses to start', async () => {
+    const s = await serve(dir, inProcessReader);
+    try {
+      const { referenceId } = await link(s, false);
+      const view = proposeStateSchema.parse((await state(s, referenceId)).body);
+      expect(view.blocked).toMatch(/isn't ready yet/);
+      const refused = await start(s, referenceId, { agreementVersion: view.agreement.version, name: 'Too soon' });
+      expect(refused).toEqual({ status: 409, body: { error: expect.stringMatching(/isn't ready yet/) } });
+      expect(await s.host.registry.list(projectId)).toEqual([]);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('refuses requests it cannot trust or read, and makes no branch', async () => {
+    const s = await serve(dir, inProcessReader);
+    try {
+      const { referenceId } = await link(s);
+      const version = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      expect((await start(s, referenceId, { agreementVersion: 'old', name: 'X' })).status).toBe(409);
+      expect((await start(s, referenceId, { agreementVersion: version, name: ' ' })).status).toBe(400);
+      expect((await start(s, referenceId, { agreementVersion: version, name: 'x'.repeat(71) })).status).toBe(400);
+      expect((await start(s, '00000000-0000-4000-8000-000000000000', { agreementVersion: version, name: 'X' })).status).toBe(404);
+      expect((await state(s, 'not-an-id')).status).toBe(400);
+      // A file path, or any field it doesn't know, is not accepted.
+      const withPath = await s.get('/api/local/propose-changes/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId, referenceId, agreementVersion: version, name: 'X', ifcPath: '/etc/passwd' }) });
+      expect(withPath.status).toBe(400);
+      expect((await s.get(`/api/local/propose-changes/state?projectId=other&referenceId=${referenceId}`)).status).toBe(404);
+      const crossSite = await s.get('/api/local/propose-changes/start', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://example.com' }, body: '{}' });
+      expect(crossSite.status).toBe(403);
+      expect((await s.get('/api/local/propose-changes/run/00000000-0000-4000-8000-000000000000?projectId=local-demo')).status).toBe(404);
+      expect(await s.host.registry.list(projectId)).toEqual([]);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('stops a read, runs one at a time, and says why a file did not read', async () => {
+    const held = heldReader();
+    const s = await serve(dir, held.reader);
+    try {
+      const { referenceId } = await link(s);
+      const version = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const first = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion: version, name: 'One' })).body);
+      const busy = await start(s, referenceId, { agreementVersion: version, name: 'Two' });
+      expect(busy).toEqual({ status: 409, body: { error: expect.stringMatching(/still converting/) } });
+      expect((await (await s.port.stop({ projectId, referenceId, runId: first.runId })).json())).toEqual({ ok: true });
+      expect(held.calls[0]!.cancelled).toBe(true);
+      expect(await finished(s, referenceId, first.runId)).toMatchObject({ status: 'cancelled', branchId: null, error: expect.stringMatching(/Main didn't change/) });
+
+      const broken = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion: version, name: 'Three' })).body);
+      await waitFor(async () => held.calls.length, (n) => n === 2);
+      held.calls[1]!.release();
+      expect(await finished(s, referenceId, broken.runId)).toMatchObject({ status: 'failed', branchId: null, error: expect.stringMatching(/couldn't be read as an IFC model/) });
+      expect(await s.host.registry.list(projectId)).toEqual([]);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('reads a real file in its own process, and refuses a broken one', async () => {
+    const ifcPath = path.join(dir, 'shell.ifc');
+    await writeFile(ifcPath, IFC);
+    const read = { sourceId: 'v1', label: 'Shell', disciplines: ['architecture'], collectObjectEvidence: true };
+    const source = await childProcessReader({ ifcPath, read }).result;
+    expect(source).toEqual(readIfcSource(IFC.toString('utf8'), read));
+    await writeFile(path.join(dir, 'broken.ifc'), 'not an ifc file');
+    await expect(childProcessReader({ ifcPath: path.join(dir, 'broken.ifc'), read }).result).rejects.toThrow(/couldn't be read as an IFC model/);
+  }, 60_000);
+});

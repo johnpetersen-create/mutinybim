@@ -1,0 +1,343 @@
+/**
+ * Propose changes to this model from a linked IFC file, in the local demo
+ * (the editor's `ifcImport` port; `packages/bim-editor/demo/local-proposals.ts`
+ * calls these routes). The same steps as the model server's import service
+ * (`services/bim-authority/src/import/service.ts`), on one computer: the
+ * linked file is read in its own process, then `landImportOnBranch` lands what
+ * converts on a new branch of Main, in chunks, as the person. Main never
+ * changes. Runs, like the dev server's branches, last until it stops.
+ *
+ * What it trusts: the page names a linked model and a branch name, never a
+ * file. The file is the linked model's current version as the linked models
+ * store kept it, read only once that version is converted.
+ *
+ *   GET  /api/local/propose-changes/state?projectId=&referenceId=   the agreement, and why it can't run, if it can't
+ *   POST /api/local/propose-changes/start   { projectId, referenceId, agreementVersion, name, personName? }
+ *   GET  /api/local/propose-changes/run/<runId>?projectId=           progress and report
+ *   POST /api/local/propose-changes/stop    { projectId, runId }
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { fork } from "node:child_process";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Actor, BranchRef, IfcImportReport, ImportSource, ModelState } from "@permitzip/bim-kernel";
+import { BRANCH_NAME_TAKEN, BranchRefusal } from "@permitzip/bim-sync";
+import { ImportRefusal, landImportOnBranch, type ImportLandDeps } from "@permitzip/bim-sync/import-land";
+import { z } from "zod";
+import { localOnlyRefusal, requestJson, send, type LinkedProposalSource } from "./linked-models";
+
+export const PROPOSALS_ROUTE = "/api/local/propose-changes/";
+/** A read that takes longer than this is stopped. */
+const READ_TIMEOUT_MS = 10 * 60 * 1000;
+const READ_HEAP_MB = 3072;
+const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * On this computer there is no contributor to agree terms with: the person
+ * links their own file. The editor still asks once, so it says plainly what
+ * happens to the file.
+ */
+const AGREEMENT_BODY = [
+  "This reads the linked IFC file kept by the local server on this computer and adds what it can convert to a new branch of this model.",
+  "Nothing is sent anywhere. Main doesn't change, and the linked file stays as it is.",
+  "The local server keeps the branch until it stops, as it keeps every branch.",
+].join("\n\n");
+const AGREEMENT = {
+  version: "local-1",
+  title: "On this computer",
+  body: AGREEMENT_BODY,
+  sha256: createHash("sha256").update(AGREEMENT_BODY).digest("hex"),
+} as const;
+
+type RunStatus = "converting" | "landing" | "done" | "failed" | "cancelled";
+
+/** Reads `ifcPath` into what lands on the branch; stoppable. Swapped out in tests. */
+export type LinkedReader = (input: {
+  readonly ifcPath: string;
+  readonly read: { readonly sourceId: string; readonly label: string; readonly disciplines: readonly string[]; readonly collectObjectEvidence: boolean;
+    readonly placement?: { readonly dx: number; readonly dy: number; readonly dz: number; readonly rotationDeg: number } };
+}) => { readonly result: Promise<ImportSource>; cancel(): void };
+
+/** A refusal the person reads. */
+export class ReadFailed extends Error {}
+
+const READ_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "linked-read.ts");
+
+/** Run `linked-read.ts` in its own process with its own heap limit and a time limit. */
+export const childProcessReader: LinkedReader = (input) => {
+  const child = fork(READ_SCRIPT, [], {
+    cwd: path.resolve(path.dirname(READ_SCRIPT), "../../.."),
+    execArgv: [`--max-old-space-size=${READ_HEAP_MB}`, "--import", "tsx"],
+    // Only what node needs: the reader reads no settings of the dev server.
+    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", TMPDIR: process.env.TMPDIR ?? "" },
+    serialization: "advanced",
+    stdio: ["ignore", "ignore", "pipe", "ipc"],
+  });
+  let stopped: string | null = null;
+  let answer: { readonly ok: true; readonly source: ImportSource } | { readonly ok: false; readonly message: string } | null = null;
+  let errText = "";
+  child.stderr?.on("data", (d: Buffer) => {
+    if (errText.length < 4096) errText += d.toString("utf8");
+    console.error("[bim-devserver/proposals] reader:", d.toString("utf8").slice(0, 2000).trimEnd());
+  });
+  child.on("message", (m) => { answer = m as typeof answer; });
+  const timer = setTimeout(() => {
+    stopped = "Reading this file took longer than 10 minutes, so it was stopped. Export a smaller part of the model, then link it.";
+    child.kill("SIGKILL");
+  }, READ_TIMEOUT_MS);
+  const result = new Promise<ImportSource>((resolve, reject) => {
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.once("exit", (_code, signal) => {
+      clearTimeout(timer);
+      const got = answer as typeof answer;
+      if (stopped) return reject(new ReadFailed(stopped));
+      if (got?.ok) return resolve(got.source);
+      if (got && !got.ok) return reject(new ReadFailed(got.message));
+      if (signal === "SIGKILL" || /heap|memory/i.test(errText)) return reject(new ReadFailed("This file is too large to read on this computer (it ran out of memory). Export a smaller part of the model, then link it."));
+      reject(new ReadFailed("This file couldn't be read as an IFC model. Export it again as IFC, then link it again."));
+    });
+    child.send(input);
+  });
+  return { result, cancel: () => { stopped = "Stopped. Nothing was converted and Main didn't change."; clearTimeout(timer); child.kill("SIGKILL"); } };
+};
+
+export interface LocalProposalsOptions {
+  /** The linked model as the store keeps it (`LocalLinkedModels.proposalSource`). */
+  source(projectId: string, referenceId: string): Promise<LinkedProposalSource | null>;
+  /** Whether this server serves the project a page asks about (its Main). */
+  readonly servesProject: (projectId: string) => boolean;
+  /** Main's head. */
+  mainHead(projectId: string): Promise<ModelState>;
+  /** Branch creation and the branch's sequencer, for Main. */
+  landDeps(projectId: string): ImportLandDeps;
+  readonly read?: LinkedReader;
+  /** Records per revision (tests make it small). */
+  readonly chunkSize?: number;
+}
+
+interface Run {
+  readonly id: string;
+  readonly projectId: string;
+  readonly referenceId: string;
+  cancelled: boolean;
+  reading: { cancel(): void } | null;
+  status: RunStatus;
+  total: number;
+  landed: number;
+  branch: BranchRef | null;
+  report: IfcImportReport | null;
+  error: string | null;
+}
+
+const NOT_FOUND = "That proposal isn't on this local server (it may have restarted). Start Propose changes again.";
+const STOPPED = "Stopped. Nothing was converted and Main didn't change.";
+
+const projectIdSchema = z.string().min(1).max(200);
+const startSchema = z.object({
+  projectId: projectIdSchema,
+  referenceId: z.string().regex(ID_RE),
+  agreementVersion: z.string().min(1).max(40),
+  name: z.string().trim().min(1).max(70),
+  personName: z.string().trim().max(80).optional(),
+  userId: z.string().trim().max(120).optional(),
+}).strict();
+const stopSchema = z.object({ projectId: projectIdSchema, runId: z.string().regex(ID_RE) }).strict();
+
+export class LocalProposals {
+  private readonly runs = new Map<string, Run>();
+  /** When each person accepted the agreement's current version, on this server. */
+  private readonly accepted = new Map<string, { readonly version: string; readonly at: string }>();
+  private readonly read: LinkedReader;
+
+  constructor(private readonly options: LocalProposalsOptions) {
+    this.read = options.read ?? childProcessReader;
+  }
+
+  /** Settles once no run is reading or landing (tests). */
+  async idle(): Promise<void> {
+    for (let i = 0; i < 2000 && [...this.runs.values()].some((r) => r.status === "converting" || r.status === "landing"); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+
+  async state(projectId: string, referenceId: string, userId: string): Promise<{ status: number; body: unknown }> {
+    const source = await this.options.source(projectId, referenceId);
+    if (!source) return { status: 404, body: { error: "This linked model isn't in this project any more. Reload the page." } };
+    return {
+      status: 200,
+      body: {
+        agreement: { ...AGREEMENT, acceptedAt: this.accepted.get(userId)?.version === AGREEMENT.version ? this.accepted.get(userId)?.at ?? null : null },
+        reference: { id: source.referenceId, label: source.label, disciplines: [...source.disciplines], contributor: source.contributor },
+        blocked: this.blockedReason(source),
+        defaultName: `Proposal: ${source.label}`.slice(0, 70),
+      },
+    };
+  }
+
+  private blockedReason(source: LinkedProposalSource): string | null {
+    if (!source.version?.ready) return "This linked model's current version isn't ready yet. Wait for it to finish converting.";
+    if (!source.ifcPath || !source.version.sha256) return "This linked model's file isn't kept on this computer any more. Upload it again, then propose changes.";
+    return null;
+  }
+
+  private busy(): Run | null {
+    return [...this.runs.values()].find((r) => r.status === "converting" || r.status === "landing") ?? null;
+  }
+
+  async start(input: z.infer<typeof startSchema>): Promise<{ status: number; body: unknown }> {
+    if (input.agreementVersion !== AGREEMENT.version) return { status: 409, body: { error: "The agreement changed since this page read it. Close this and open Propose changes again." } };
+    const source = await this.options.source(input.projectId, input.referenceId);
+    if (!source) return { status: 404, body: { error: "This linked model isn't in this project any more. Reload the page." } };
+    const blocked = this.blockedReason(source);
+    if (blocked || !source.ifcPath || !source.version?.sha256) return { status: 409, body: { error: blocked ?? "This linked model can't be read yet." } };
+    // One read at a time: reading a large file takes much of a laptop's memory.
+    if (this.busy()) return { status: 409, body: { error: "Another proposal is still converting on this computer. Wait for it to finish, or stop it, then try again." } };
+    const userId = input.userId || "local-user";
+    if (this.accepted.get(userId)?.version !== AGREEMENT.version) this.accepted.set(userId, { version: AGREEMENT.version, at: new Date().toISOString() });
+    const run: Run = { id: randomUUID(), projectId: input.projectId, referenceId: input.referenceId, cancelled: false, reading: null, status: "converting", total: 0, landed: 0, branch: null, report: null, error: null };
+    this.runs.set(run.id, run);
+    console.log("[bim-devserver/proposals] started", { runId: run.id, referenceId: run.referenceId, versionId: source.version.id });
+    const actor: Actor = { id: userId, name: input.personName || "You", kind: "human" };
+    void this.run(run, source, source.ifcPath, source.version.id, input.name, actor).catch((err: unknown) => {
+      console.error("[bim-devserver/proposals] the run failed", { runId: run.id, err });
+      run.status = "failed";
+      run.error = "The branch couldn't be made on this local server. Try again; the dev server's log says why.";
+    });
+    return { status: 202, body: { jobId: run.id, runId: run.id, modelId: input.projectId } };
+  }
+
+  private async run(run: Run, source: LinkedProposalSource, ifcPath: string, versionId: string, branchName: string, actor: Actor): Promise<void> {
+    const finish = (patch: Partial<Pick<Run, "status" | "report" | "error">>) => {
+      Object.assign(run, patch);
+      console.log("[bim-devserver/proposals] finished", { runId: run.id, status: run.status, landed: run.landed, total: run.total, branch: run.branch?.modelId ?? null });
+    };
+    const a = source.adjustment;
+    const moved = a.x !== 0 || a.y !== 0 || a.z !== 0 || a.rotationDeg !== 0;
+    let imported: ImportSource;
+    try {
+      const reading = this.read({
+        ifcPath,
+        // Where the 3D view puts the file (metres there, millimetres here), so the branch's elements sit on the linked ones.
+        read: { sourceId: versionId, label: source.label, disciplines: [...source.disciplines], collectObjectEvidence: true,
+          ...(moved ? { placement: { dx: a.x * 1000, dy: a.y * 1000, dz: a.z * 1000, rotationDeg: a.rotationDeg } } : {}) },
+      });
+      run.reading = reading;
+      if (run.cancelled) reading.cancel();
+      imported = await reading.result;
+    } catch (err) {
+      if (run.cancelled) return finish({ status: "cancelled", error: STOPPED });
+      console.error("[bim-devserver/proposals] reading the linked model failed", { runId: run.id, err });
+      return finish({ status: "failed", error: err instanceof ReadFailed ? err.message : "The linked model couldn't be read. Try again; the dev server's log says why." });
+    } finally {
+      run.reading = null;
+    }
+    if (run.cancelled) return finish({ status: "cancelled", error: STOPPED });
+    run.status = "landing";
+    try {
+      const main = await this.options.mainHead(run.projectId);
+      const base = this.options.landDeps(run.projectId);
+      const deps: ImportLandDeps = {
+        ...base,
+        // A second proposal from the same file gets the same default name: keep both, told apart.
+        createBranch: async (input) => {
+          try {
+            return await base.createBranch(input);
+          } catch (err) {
+            if (err instanceof BranchRefusal && err.message === BRANCH_NAME_TAKEN) return base.createBranch({ ...input, name: `${input.name} ${run.id.slice(0, 4)}` });
+            throw err;
+          }
+        },
+      };
+      const result = await landImportOnBranch(deps, {
+        main,
+        source: imported,
+        referenceId: run.referenceId,
+        sourceKey: versionId.replace(/[^A-Za-z0-9]/g, "").slice(0, 8) || "src",
+        branchName,
+        actor,
+        ...(this.options.chunkSize ? { chunkSize: this.options.chunkSize } : {}),
+        isCancelled: () => run.cancelled,
+        onProgress: (p) => {
+          run.landed = p.landed;
+          run.total = p.total;
+          run.branch = p.branch;
+        },
+      });
+      if (result.status === "nothing") return finish({ status: "failed", report: result.report, error: "Nothing in this linked model could be converted, so no branch was made. The report says why for each kind of item." });
+      if (result.status === "cancelled") return finish({ status: "cancelled", report: result.report, error: "Stopped. The half-made branch was closed; Main didn't change." });
+      run.branch = result.branch;
+      return finish({ status: "done", report: result.report });
+    } catch (err) {
+      console.error("[bim-devserver/proposals] landing the import failed", { runId: run.id, err });
+      return finish({ status: "failed", error: err instanceof ImportRefusal || err instanceof BranchRefusal ? err.message : "The branch couldn't be made on this local server. Try again; the dev server's log says why." });
+    }
+  }
+
+  progress(projectId: string, runId: string): { status: number; body: unknown } {
+    const run = this.runs.get(runId);
+    if (!run || run.projectId !== projectId) return { status: 404, body: { error: NOT_FOUND } };
+    return { status: 200, body: { status: run.status, total: run.total, landed: run.landed, branchId: run.branch?.branchId ?? null, report: run.report, error: run.error } };
+  }
+
+  stop(projectId: string, runId: string): { status: number; body: unknown } {
+    const run = this.runs.get(runId);
+    if (!run || run.projectId !== projectId) return { status: 404, body: { error: NOT_FOUND } };
+    run.cancelled = true;
+    run.reading?.cancel();
+    console.log("[bim-devserver/proposals] stop asked", { runId, status: run.status });
+    return { status: 200, body: { ok: true } };
+  }
+
+  /** The routes; false when the address isn't one of them. */
+  handler() {
+    return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
+      if (!url.pathname.startsWith(PROPOSALS_ROUTE)) return false;
+      const refusal = localOnlyRefusal(req, url);
+      if (refusal) {
+        req.resume();
+        return send(res, 403, { error: refusal });
+      }
+      const action = url.pathname.slice(PROPOSALS_ROUTE.length);
+      const projectOk = (id: string) => projectIdSchema.safeParse(id).success && this.options.servesProject(id);
+      if (req.method === "GET" && action === "state") {
+        const projectId = url.searchParams.get("projectId") ?? "";
+        const referenceId = url.searchParams.get("referenceId") ?? "";
+        if (!projectOk(projectId)) return send(res, 404, { error: "This local server doesn't serve that project." });
+        if (!ID_RE.test(referenceId)) return send(res, 400, { error: "That request is missing the linked model." });
+        const r = await this.state(projectId, referenceId, (url.searchParams.get("userId") ?? "").slice(0, 120) || "local-user");
+        return send(res, r.status, r.body);
+      }
+      const runMatch = action.match(/^run\/([0-9a-f-]{36})$/);
+      if (req.method === "GET" && runMatch?.[1]) {
+        const projectId = url.searchParams.get("projectId") ?? "";
+        if (!projectOk(projectId)) return send(res, 404, { error: "This local server doesn't serve that project." });
+        const r = this.progress(projectId, runMatch[1]);
+        return send(res, r.status, r.body);
+      }
+      if (req.method !== "POST" || req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") {
+        req.resume();
+        return send(res, req.method === "GET" ? 404 : 405, { error: "No such proposals action." });
+      }
+      const body = await requestJson(req);
+      if (body === null) return send(res, 400, { error: "That request wasn't readable. Reload the page and try again." });
+      if (action === "start") {
+        const input = startSchema.safeParse(body);
+        if (!input.success) return send(res, 400, { error: "That request is missing what it needs (the linked model and the branch's name, up to 70 characters)." });
+        if (!projectOk(input.data.projectId)) return send(res, 404, { error: "This local server doesn't serve that project." });
+        const r = await this.start(input.data);
+        return send(res, r.status, r.body);
+      }
+      if (action === "stop") {
+        const input = stopSchema.safeParse(body);
+        if (!input.success || !projectOk(input.data.projectId)) return send(res, 400, { error: "That request is missing the proposal to stop." });
+        const r = this.stop(input.data.projectId, input.data.runId);
+        return send(res, r.status, r.body);
+      }
+      return send(res, 404, { error: "No such proposals action." });
+    };
+  }
+}

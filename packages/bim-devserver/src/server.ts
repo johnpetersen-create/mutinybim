@@ -311,7 +311,7 @@ async function serveFirmParts(req: IncomingMessage, res: ServerResponse, url: UR
 
 type LinkedModelsHandler = ReturnType<import("./linked-models").LocalLinkedModels["handler"]>;
 
-async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () => Promise<string>, css: string, firmParts: LocalFirmParts | null, drawingSets: ReturnType<typeof localDrawingSets> | null, linkedModels: LinkedModelsHandler | null) {
+async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () => Promise<string>, css: string, firmParts: LocalFirmParts | null, drawingSets: ReturnType<typeof localDrawingSets> | null, linkedModels: LinkedModelsHandler | null, proposeChanges: LinkedModelsHandler | null) {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   if (url.pathname === "/api/part-preview") {
     res.setHeader("cache-control", "no-store");
@@ -372,6 +372,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
   if (await localSiteContextHandler(req, res, url)) return;
   if (drawingSets && await drawingSets(req, res, url)) return;
   if (linkedModels && await linkedModels(req, res, url)) return;
+  if (proposeChanges && await proposeChanges(req, res, url)) return;
   if (req.method === "GET" && url.pathname === "/feasibility") return send(res, 200, "text/html; charset=utf-8", INDEX_HTML);
   if (req.method === "GET" && url.pathname === "/feasibility/client.js") return send(res, 200, "text/javascript", await clientJs());
   if (req.method === "GET" && url.pathname === "/feasibility/viewer.css") return send(res, 200, "text/css", css);
@@ -682,8 +683,25 @@ async function main() {
   // A folder that can't be set up turns linking off (the store logs why); the rest of the demo runs.
   const linkedModels = linkedStore && await linkedStore.available() ? linkedStore.handler() : null;
   if (linkedModels) console.log(`[bim-devserver] linked IFC files are kept in ${linkedDir} (unlinking keeps them and nothing there is deleted automatically; delete the folder to free the space)`);
+  // Propose changes from a linked file: read it, then land what converts on a new branch of Main (as the model server does).
+  const proposeChanges = linkedStore && linkedModels
+    ? new (await import("./local-proposals")).LocalProposals({
+      source: (projectId, referenceId) => linkedStore.proposalSource(projectId, referenceId),
+      servesProject: (id) => id === mainModelId,
+      mainHead: () => models.main.sequencer.head(),
+      landDeps: () => ({
+        createBranch: (input) => models.registry.create({ baseModelId: mainModelId, ...input }),
+        closeBranch: async (id) => void (await models.registry.close(id)),
+        openBranch: async (id) => {
+          const served = await models.open(id);
+          if (!served) throw new Error(`branch ${id} isn't served`);
+          return served.sequencer;
+        },
+      }),
+    }).handler()
+    : null;
   const server = createServer((req, res) => {
-    handle(req, res, clientJs, css, firmParts, drawingSets, linkedModels).catch((err) => {
+    handle(req, res, clientJs, css, firmParts, drawingSets, linkedModels, proposeChanges).catch((err) => {
       console.error("[bim-devserver] request failed", { path: req.url?.split("?")[0], err });
       send(res, 500, "text/plain", "Server error: see devserver log");
     });

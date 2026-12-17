@@ -97,6 +97,7 @@
       "@permitzip/bim-geometry": ["./bim-geometry/src/index.ts"],
       "@permitzip/bim-sync": ["./bim-sync/src/index.ts"],
       "@permitzip/bim-sync/lineages": ["./bim-sync/src/lineages/index.ts"],
+      "@permitzip/bim-sync/import-land": ["./bim-sync/src/branches/import-land.ts"],
       "@permitzip/bim-formula": ["./bim-formula/src/index.ts"],
       "@permitzip/bim-sheets": ["./bim-sheets/src/index.ts"],
       "@permitzip/bim-plugin": ["./bim-plugin/src/index.ts"],
