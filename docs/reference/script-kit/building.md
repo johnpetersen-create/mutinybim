@@ -754,6 +754,8 @@ furniture(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanP
 
 Topics: furniture, casework, cabinet, place a cabinet, place furniture, kitchen cabinet, table, desk, counter, component, height, base offset, upper cabinet, ifc import
 
+Search phrases: create a desk, place a desk, place a table, add a cabinet
+
 <details><summary>Example script</summary>
 
 ```ts
@@ -780,6 +782,8 @@ setFurnitureHeight(ctx: ScriptContext, componentId: string, height: Measure): vo
 ```
 
 Topics: furniture, casework, height, resize, cabinet, table, component
+
+Search phrases: change casework height, raise the tabletop, lower the tabletop, change cabinet height
 
 <details><summary>Example script</summary>
 
