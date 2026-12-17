@@ -9,6 +9,11 @@ import * as THREE from "three";
 import type { BimElement, ModelState } from "@permitzip/bim-kernel";
 import { decomposedParts, replacedGlobalIds, replacedItems, type PartsReader, type ReplacedBySource } from "../src/reference-replaced";
 import { ModelViewer3D } from "../src/viewer";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { elementSolids } from "../src/native-geometry";
+
+installFirstPartyAddOns();
 
 const wall = (id: string, provenance?: Record<string, unknown>, deleted = false) => ({ id, kind: "wall", version: 0, authoredRev: {}, ...(provenance ? { provenance } : {}), ...(deleted ? { deleted: true } : {}) });
 const modelOf = (...elements: ReturnType<typeof wall>[]) => ({ elements: Object.fromEntries(elements.map((e) => [e.id, e])) }) as unknown as ModelState;
@@ -65,38 +70,49 @@ describe("which link a converted element hides in", () => {
   });
 });
 
-/** A linked model's "is made of" tree, as Fragments' getItemsData answers it. */
-function partsReader(tree: Record<number, number[]>): { read: PartsReader; asked: number[][] } {
+/** A linked model's "is made of" tree, as Fragments' getItemsData answers it: each item's class and its parts. */
+function partsReader(classes: Record<number, string>, tree: Record<number, number[]>): { read: PartsReader; asked: number[][] } {
   const asked: number[][] = [];
+  const item = (id: number) => ({ _localId: { value: id }, _category: { value: classes[id] ?? "IFCBUILDINGELEMENTPROXY" } });
   const read: PartsReader = async (ids) => {
     asked.push(ids);
-    return ids.map((id) => ({ _localId: { value: id }, IsDecomposedBy: (tree[id] ?? []).map((c) => ({ _localId: { value: c } })) }));
+    return ids.map((id) => ({ ...item(id), IsDecomposedBy: (tree[id] ?? []).map(item) }));
   };
   return { read, asked };
 }
 
 describe("the parts of a converted stair or roof", () => {
-  it("follows 'is made of' down to the flights, landings and slabs", async () => {
-    const { read } = partsReader({ 10: [11, 12], 11: [13], 20: [21] });
-    expect((await decomposedParts(read, [10, 30])).sort()).toEqual([11, 12, 13]);
+  it("a stair hides its flights and landing, not its railing or stringer", async () => {
+    const { read } = partsReader({ 10: "IFCSTAIR", 11: "IFCSTAIRFLIGHT", 12: "IFCSLAB", 13: "IFCRAILING", 14: "IFCMEMBER" }, { 10: [11, 12, 13, 14] });
+    expect((await decomposedParts(read, [10])).sort()).toEqual([11, 12]);
   });
 
-  it("stops after three levels and never loops", async () => {
-    const { read, asked } = partsReader({ 1: [2], 2: [3], 3: [4], 4: [5], 5: [1] });
-    expect(await decomposedParts(read, [1])).toEqual([2, 3, 4]);
-    expect(asked).toHaveLength(3);
+  it("a roof hides its slabs, not a beam in it", async () => {
+    const { read } = partsReader({ 20: "IfcRoof", 21: "IFCSLABSTANDARDCASE", 22: "IFCBEAM" }, { 20: [21, 22] });
+    expect(await decomposedParts(read, [20])).toEqual([21]);
+  });
+
+  it("a curtain wall or an assembly hides none of its parts", async () => {
+    const { read } = partsReader({ 30: "IFCCURTAINWALL", 31: "IFCPLATE", 32: "IFCMEMBER", 40: "IFCELEMENTASSEMBLY", 41: "IFCSLAB" }, { 30: [31, 32], 40: [41] });
+    expect(await decomposedParts(read, [30, 40])).toEqual([]);
+  });
+
+  it("doesn't go below the parts, so a flight's own pieces stay", async () => {
+    const { read, asked } = partsReader({ 1: "IFCSTAIR", 2: "IFCSTAIRFLIGHT", 3: "IFCSLAB" }, { 1: [2], 2: [3] });
+    expect(await decomposedParts(read, [1])).toEqual([2]);
+    expect(asked).toEqual([[1]]);
   });
 });
 
 type Call = readonly [string, ...unknown[]];
 
 /** A Fragments model that knows some GlobalIds and parts, and records what the viewer hides. */
-function fakeModel(guids: Record<string, number>, parts: Record<number, number[]> = {}, categoryIds: Record<string, number[]> = {}) {
+function fakeModel(guids: Record<string, number>, parts: Record<number, number[]> = {}, categoryIds: Record<string, number[]> = {}, classes: Record<number, string> = {}) {
   const calls: Call[] = [];
   const model = {
     object: new THREE.Group(),
     getLocalIdsByGuids: async (ids: string[]) => ids.map((g) => guids[g] ?? null),
-    getItemsData: partsReader(parts).read,
+    getItemsData: partsReader(classes, parts).read,
     setVisible: async (ids: number[] | undefined, v: boolean) => void calls.push(["setVisible", ids, v]),
     resetVisible: async () => void calls.push(["resetVisible"]),
     getItemsOfCategories: async (res: RegExp[]) => {
@@ -111,7 +127,7 @@ function fakeModel(guids: Record<string, number>, parts: Record<number, number[]
 interface ViewerInternals {
   setReplacedReferenceItems: ModelViewer3D["setReplacedReferenceItems"];
   planCategoriesOf(entry: unknown, visible: boolean): Promise<void>;
-  convertedHasBody(el: { id: string }, view: ModelState, levels: ReadonlySet<string> | null): boolean;
+  convertedHasBody(el: { id: string }, view: ModelState, levels: ReadonlySet<string> | null, hostedIn: () => ReadonlyMap<string, readonly object[]>): boolean;
 }
 
 /** The real viewer methods over fake Fragments models. Like other viewer tests, it skips the constructor, so the hiding's own fields start unset. */
@@ -132,8 +148,9 @@ function viewerWith(entries: Record<string, { model: ReturnType<typeof fakeModel
 
 describe("the viewer hides the linked copy of a converted element", () => {
   it("hides it and its parts in the link it came from, and shows them again when the model no longer has it", async () => {
-    const arch = fakeModel({ STAIR: 10, W: 5 }, { 10: [11, 12] });
-    const copy = fakeModel({ STAIR: 10, W: 5 }, { 10: [11, 12] });
+    const stair = { 10: "IFCSTAIR", 11: "IFCSTAIRFLIGHT", 12: "IFCSLAB", 13: "IFCRAILING" };
+    const arch = fakeModel({ STAIR: 10, W: 5 }, { 10: [11, 12, 13] }, {}, stair);
+    const copy = fakeModel({ STAIR: 10, W: 5 }, { 10: [11, 12, 13] }, {}, stair);
     const { viewer, updates } = viewerWith({ arch: { model: arch.model, versionIds: ["v1"] }, copy: { model: copy.model, versionIds: ["v9"] } });
     await viewer.setReplacedReferenceItems(bySource({ v1: ["STAIR", "W", "Z"] }));
     expect(arch.calls).toEqual([["resetVisible"], ["setVisible", [5, 10, 11, 12], false]]);
@@ -184,7 +201,27 @@ describe("the viewer hides the linked copy of a converted element", () => {
     const { viewer } = viewerWith({});
     Object.assign(viewer, { solidsById: new Map([["imp.wall", [{}]]]) });
     const view = modelOf();
-    expect(viewer.convertedHasBody({ id: "imp.wall" }, view, null)).toBe(true);
-    expect(viewer.convertedHasBody({ id: "imp.footing" }, view, null)).toBe(false);
+    const none = () => new Map();
+    expect(viewer.convertedHasBody({ id: "imp.wall" }, view, null, none)).toBe(true);
+    expect(viewer.convertedHasBody({ id: "imp.footing" }, view, null, none)).toBe(false);
+  });
+
+  it("off the shown levels, a door that fills a wall takes its body away", () => {
+    const m = twoLevels("hide");
+    m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 1200, y: 0 } } });
+    const bare = m.head as ModelState;
+    const wallRecord = bare.elements["w"] as unknown as { id: string };
+    m.ok({ type: "create_hosted", elementId: "o", kind: "opening", openingType: "door", mark: "1", hostId: "w", s: 600, side: 1, size: { widthMm: 1200, heightMm: 3000 } });
+    const filled = m.head as ModelState;
+    // The wall's own record is unchanged by the door; only what is in it changes.
+    expect(filled.elements["w"]).toBe(wallRecord);
+    expect(elementSolids(filled.elements["w"]!, undefined, filled)).toHaveLength(0);
+
+    const { viewer } = viewerWith({});
+    Object.assign(viewer, { solidsById: new Map() });
+    const otherLevel = new Set(["L2"]);
+    const hosted = (view: ModelState) => () => new Map([["w", Object.values(view.elements).filter((e) => e.kind === "opening")]]);
+    expect(viewer.convertedHasBody(wallRecord, bare, otherLevel, hosted(bare))).toBe(true);
+    expect(viewer.convertedHasBody(wallRecord, filled, otherLevel, hosted(filled))).toBe(false);
   });
 });

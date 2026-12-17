@@ -344,6 +344,20 @@ function probeWebGLGpu(renderer: THREE.WebGLRenderer): {
  */
 let pendingFragmentsDispose: Promise<void> = Promise.resolve();
 
+const NO_HOSTED: readonly object[] = [];
+
+/** The doors and windows in each wall of `view`, by the wall's id. */
+function hostedOpenings(view: ModelState): Map<string, object[]> {
+  const out = new Map<string, object[]>();
+  for (const [, el] of elementEntries(view.elements)) {
+    if (el.kind !== "opening" || ("deleted" in el && el.deleted)) continue;
+    const list = out.get(el.hostId);
+    if (list) list.push(el);
+    else out.set(el.hostId, [el]);
+  }
+  return out;
+}
+
 export class ModelViewer3D {
   readonly scene = new THREE.Scene();
   readonly renderer: THREE.WebGLRenderer;
@@ -442,7 +456,7 @@ export class ModelViewer3D {
   /** Linked elements the open model has converted, by the version they came from (`reference-replaced.ts`). */
   private replaced: ReplacedBySource = NO_REPLACED;
   /** Whether a converted element on a level the view leaves out has a body, by its record (those are not among the drawn solids). */
-  private bodyOffLevel = new WeakMap<object, boolean>();
+  private bodyOffLevel = new WeakMap<object, { readonly hosted: readonly object[]; readonly has: boolean }>();
   /** Hides for `replacedGlobalIds`, one after another, so a quick run of edits can't leave an older set applied. */
   private replacedQueue: Promise<void> = Promise.resolve();
   /** Frames left to look for meshes using materials Fragments just made (a tile streaming in), so toned models tone them too. */
@@ -1238,16 +1252,19 @@ export class ModelViewer3D {
   }
 
   /** Whether a converted element draws a body, whatever the view filters (levels, groups, phases). */
-  private convertedHasBody(el: BimElement, view: ModelState, levels: ReadonlySet<string> | null): boolean {
+  private convertedHasBody(el: BimElement, view: ModelState, levels: ReadonlySet<string> | null, hostedIn: () => ReadonlyMap<string, readonly object[]>): boolean {
     if (this.solidsById?.has(el.id)) return true;
     // Every element's solids are in `solidsById` unless the view keeps to some levels.
     if (levels === null) return false;
+    // Off the shown levels the answer is kept per record, and read again when the doors and windows in it change
+    // (a window can fill a wall). Other things a body reads from the model (its type, its neighbours' joins)
+    // trim it rather than take it away, so they don't renew the answer.
     const cache = this.bodyOffLevel ?? (this.bodyOffLevel = new WeakMap());
-    let has = cache.get(el);
-    if (has === undefined) {
-      has = elementSolids(el, this.elevations, view).length > 0;
-      cache.set(el, has);
-    }
+    const hosted = hostedIn().get(el.id) ?? NO_HOSTED;
+    const kept = cache.get(el);
+    if (kept && kept.hosted.length === hosted.length && kept.hosted.every((o, i) => o === hosted[i])) return kept.has;
+    const has = elementSolids(el, this.elevations, view).length > 0;
+    cache.set(el, { hosted, has });
     return has;
   }
 
@@ -1323,7 +1340,9 @@ export class ModelViewer3D {
     }
     // After the solids: a converted element hides its linked copy only when it draws a body.
     const bodyLevels = levels ?? null;
-    void this.setReplacedReferenceItems(replacedGlobalIds(view, (el) => this.convertedHasBody(el, view, bodyLevels)));
+    let hosted: Map<string, object[]> | null = null;
+    const hostedIn = () => (hosted ??= hostedOpenings(view));
+    void this.setReplacedReferenceItems(replacedGlobalIds(view, (el) => this.convertedHasBody(el, view, bodyLevels, hostedIn)));
     this.markPlanFootprintsStale();
     this.drawHighlight();
     this.drawOverlay(this.groupRoot, this.groupIds, this.palette.groupSelected);

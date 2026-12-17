@@ -115,12 +115,6 @@ export interface SurfaceRailProps {
   readonly onWidthChange?: (px: number) => void
 }
 
-/**
- * The surface's left rail: side tools, views and sheets, what shows, linked
- * models. Memoised over `useStableHandlers` props and reading the model
- * through selectors, so an edit outside the documents and organization zones
- * (moving a run) does not re-render it while no side tool is open.
- */
 const NO_SOURCES: ReadonlySet<string> = new Set()
 
 /** The linked versions the open model has converted elements from, read again only when its elements change. */
@@ -142,6 +136,12 @@ function sameSourceSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean 
   return a === b || (a.size === b.size && [...a].every((x) => b.has(x)))
 }
 
+/**
+ * The surface's left rail: side tools, views and sheets, what shows, linked
+ * models. Memoised over `useStableHandlers` props and reading the model
+ * through selectors, so an edit outside the documents and organization zones
+ * (moving a run) does not re-render it while no side tool is open.
+ */
 export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function SurfaceRail(props: SurfaceRailProps): ReactNode {
   const { store, canEdit, blockedReason, loadError, linkedDisplay } = props
   const liveNeeded = props.spaces !== null || props.addonRail !== null || props.notPlaced !== null

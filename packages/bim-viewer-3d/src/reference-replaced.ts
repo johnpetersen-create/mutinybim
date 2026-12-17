@@ -137,41 +137,57 @@ const PARTS_QUERY = {
   relationsDefault: { attributes: false, relations: false },
   relations: { IsDecomposedBy: { attributes: true, relations: false } },
 } as const;
-/** A stair's flights and landings, a roof's slabs, and any parts of those. */
-const PARTS_DEPTH = 3;
+
+const SLABS = ["IFCSLAB", "IFCSLABSTANDARDCASE", "IFCSLABELEMENTEDCASE"] as const;
+/**
+ * The parts a converted whole stands for, by the whole's IFC class: what the
+ * IFC import builds it from. A stair is built from its flights and the landing
+ * between them (a landing at its top or foot comes in on its own, by its own
+ * id); a roof with no body of its own only from slabs (it isn't converted when
+ * any part is something else). Railings, stringers, beams and the parts of any
+ * other whole (a curtain wall, an assembly) don't come in with it, so they stay.
+ */
+const STANDS_FOR: Readonly<Record<string, ReadonlySet<string>>> = {
+  IFCSTAIR: new Set(["IFCSTAIRFLIGHT", ...SLABS]),
+  IFCROOF: new Set(SLABS),
+};
+
+function attributeValue(item: unknown, key: string): unknown {
+  if (typeof item !== "object" || item === null) return undefined;
+  const attr: unknown = Reflect.get(item, key);
+  return typeof attr === "object" && attr !== null ? Reflect.get(attr, "value") : undefined;
+}
 
 function localIdOf(item: unknown): number | null {
-  if (typeof item !== "object" || item === null) return null;
-  const attr: unknown = Reflect.get(item, "_localId");
-  const value: unknown = typeof attr === "object" && attr !== null ? Reflect.get(attr, "value") : undefined;
+  const value = attributeValue(item, "_localId");
   return typeof value === "number" ? value : null;
 }
 
+function categoryOf(item: unknown): string {
+  const value = attributeValue(item, "_category");
+  return typeof value === "string" ? value.toUpperCase() : "";
+}
+
 /**
- * The parts the linked model says `ids` are made of (IfcRelAggregates, which
- * Fragments keeps as `IsDecomposedBy`): a converted stair or roof carries only
- * its own GlobalId, while its flights, landings and slabs draw under it. Only
- * "is made of" is followed, never what a room or storey contains.
+ * The parts a converted stair or roof stands for (IfcRelAggregates, which
+ * Fragments keeps as `IsDecomposedBy`): the whole carries only its own
+ * GlobalId, while its flights, landings and slabs draw under it. Only those
+ * kinds of part are hidden, one level down; a part that converted as an
+ * element of its own is hidden by its own id. Nothing else is followed, so a
+ * room never hides what is in it.
  */
 export async function decomposedParts(read: PartsReader, ids: readonly number[]): Promise<number[]> {
-  const seen = new Set(ids);
-  const parts: number[] = [];
-  let frontier = [...ids];
-  for (let depth = 0; depth < PARTS_DEPTH && frontier.length > 0; depth++) {
-    const items = await read(frontier, PARTS_QUERY);
-    const next: number[] = [];
-    for (const item of items) {
-      const children: unknown = item["IsDecomposedBy"];
-      if (!Array.isArray(children)) continue;
-      for (const child of children) {
-        const id = localIdOf(child);
-        if (id === null || seen.has(id)) continue;
-        seen.add(id);
-        parts.push(id);
-        next.push(id);
-      }
+  if (ids.length === 0) return [];
+  const own = new Set(ids);
+  const parts = new Set<number>();
+  for (const item of await read([...ids], PARTS_QUERY)) {
+    const takes = STANDS_FOR[categoryOf(item)];
+    const children: unknown = item["IsDecomposedBy"];
+    if (!takes || !Array.isArray(children)) continue;
+    for (const child of children) {
+      const id = localIdOf(child);
+      if (id !== null && !own.has(id) && takes.has(categoryOf(child))) parts.add(id);
     }
-    frontier = next;
   }
-  return parts;
+  return [...parts];
 }
