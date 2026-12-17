@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
@@ -11,13 +12,26 @@ import { InMemoryBranchHost } from '@permitzip/bim-sync';
 import { createDemoLinkedModels } from '../../bim-editor/demo/local-linked-models';
 import { createDemoProposals } from '../../bim-editor/demo/local-proposals';
 import { proposeProgressSchema, proposeStartedSchema, proposeStateSchema } from '../../bim-editor/src/contracts/building-model/ifc-import/contract';
-import { architectureAndStructure, hostModel } from '../../bim-ifc/__tests__/i9-fixtures';
+import { IfcText, architectureAndStructure, hostModel } from '../../bim-ifc/__tests__/i9-fixtures';
 import { LocalLinkedModels, type LinkedConverter } from '../src/linked-models';
-import { LocalProposals, ReadFailed, childProcessReader, type LinkedReader } from '../src/local-proposals';
+import { LocalProposals, ReadFailed, childProcessReader, readerOutcome, type LinkedReader } from '../src/local-proposals';
 
 const projectId = 'local-demo';
 const person = { userId: 'local-priya', displayName: 'Priya' };
 const IFC = Buffer.from(architectureAndStructure().text);
+const ROOT = path.resolve(__dirname, '../../..');
+
+/** An IFC file of `n` plain walls on one storey (4,000 make an answer far larger than one write to the reader's channel). */
+function walls(n: number): string {
+  const t = IfcText.start();
+  t.storey('Level 1', 0);
+  for (let i = 0; i < n; i++) t.wall('Level 1', `W${i}`, [(i % 100) * 7000, Math.floor(i / 100) * 7000], 6000, 200, 3000);
+  return t.text();
+}
+
+const alive = (pid: number) => {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
 
 /** Stands in for the 3D conversion: Propose changes reads the IFC file, not this. */
 const fakeConverter: LinkedConverter = ({ fragPath }) => ({
@@ -59,7 +73,7 @@ function heldReader() {
   return { reader, calls };
 }
 
-async function serve(dir: string, read: LinkedReader, options: { readonly chunkSize?: number } = {}) {
+async function serve(dir: string, read: LinkedReader, options: { readonly chunkSize?: number; readonly keepFinishedRuns?: number } = {}) {
   const host = await InMemoryBranchHost.start({ ...hostModel(), modelId: projectId } as ModelState);
   const store = new LocalLinkedModels({ dir, servesProject: (id) => id === projectId, convert: fakeConverter });
   const proposals = new LocalProposals({
@@ -276,5 +290,77 @@ describe('Propose changes in the local demo', () => {
     expect(source).toEqual(readIfcSource(IFC.toString('utf8'), read));
     await writeFile(path.join(dir, 'broken.ifc'), 'not an ifc file');
     await expect(childProcessReader({ ifcPath: path.join(dir, 'broken.ifc'), read }).result).rejects.toThrow(/couldn't be read as an IFC model/);
+    await writeFile(path.join(dir, 'empty.ifc'), '');
+    await expect(childProcessReader({ ifcPath: path.join(dir, 'empty.ifc'), read }).result).rejects.toThrow(/couldn't be read as an IFC model/);
+    // A file that went away is not called unreadable.
+    await expect(childProcessReader({ ifcPath: path.join(dir, 'gone.ifc'), read }).result).rejects.toThrow(/isn't kept on this computer any more/);
   }, 60_000);
+
+  it('gets a large answer back whole from the reader process', async () => {
+    const ifcPath = path.join(dir, 'walls.ifc');
+    await writeFile(ifcPath, walls(4000));
+    const source = await childProcessReader({ ifcPath, read: { sourceId: 'v1', label: 'Walls', disciplines: ['architecture'], collectObjectEvidence: true } }).result;
+    expect(source.products).toHaveLength(4000);
+  }, 60_000);
+
+  it('stops reading when the dev server that started the reader is killed', async () => {
+    const ifcPath = path.join(dir, 'many-walls.ifc');
+    await writeFile(ifcPath, walls(100_000));
+    // Stands in for the dev server: starts the reader as the dev server does, then is killed mid-read.
+    const parentScript = path.join(dir, 'parent.mjs');
+    await writeFile(parentScript, `
+      import { fork } from 'node:child_process';
+      const [script, ifcPath] = process.argv.slice(2);
+      const child = fork(script, [], { execArgv: ['--import', 'tsx'], serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+      child.send({ ifcPath, read: { sourceId: 'v1', label: 'Walls', disciplines: ['architecture'] } });
+      child.on('message', () => console.log('answered'));
+      console.log(child.pid);
+      setInterval(() => {}, 1000);
+    `);
+    const parent = spawn(process.execPath, [parentScript, path.join(ROOT, 'packages/bim-devserver/src/linked-read.ts'), ifcPath], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    parent.stdout.on('data', (d: Buffer) => { out += d.toString(); });
+    const pid = Number((await waitFor(async () => out, (o) => /^\d+\n/.test(o))).split('\n')[0]);
+    // Well into the read (starting the reader and loading the file take about a second; the read takes seconds more).
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(alive(pid)).toBe(true);
+    parent.kill('SIGKILL');
+    await once(parent, 'exit');
+    const killedAt = Date.now();
+    await waitFor(async () => alive(pid), (a) => !a);
+    expect(Date.now() - killedAt).toBeLessThan(1000);
+    expect(out).not.toContain('answered');
+  }, 60_000);
+
+  it('says why a reader ended, in words that are true', () => {
+    const none = { answer: null, stopped: null, code: 0, signal: null, errText: '' } as const;
+    expect(readerOutcome(none)).toEqual({ error: expect.stringMatching(/stopped before it finished/) });
+    expect(readerOutcome(none)).not.toEqual({ error: expect.stringMatching(/Export it again/) });
+    expect(readerOutcome({ ...none, code: 134, errText: 'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory' })).toEqual({ error: expect.stringMatching(/ran out of memory/) });
+    expect(readerOutcome({ ...none, code: null, signal: 'SIGKILL' })).toEqual({ error: expect.stringMatching(/ran out of memory/) });
+    expect(readerOutcome({ ...none, stopped: 'Stopped.', code: null, signal: 'SIGKILL' })).toEqual({ error: 'Stopped.' });
+    expect(readerOutcome({ ...none, answer: { ok: false, message: 'Its own reason.' } })).toEqual({ error: 'Its own reason.' });
+  });
+
+  it('keeps a renamed duplicate within 70 characters, and forgets old finished runs only', async () => {
+    const s = await serve(dir, inProcessReader, { keepFinishedRuns: 1 });
+    try {
+      const { referenceId } = await link(s);
+      const version = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const long = 'L'.repeat(70);
+      const first = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion: version, name: long })).body);
+      expect((await finished(s, referenceId, first.runId)).status).toBe('done');
+      const second = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion: version, name: long })).body);
+      expect((await finished(s, referenceId, second.runId)).status).toBe('done');
+      const names = (await s.host.registry.list(projectId)).map((b) => b.name);
+      expect(names).toHaveLength(2);
+      expect(names.every((n) => n.length <= 70)).toBe(true);
+      expect(new Set(names).size).toBe(2);
+      // Only one finished run is kept: the first was forgotten when the second started, and the second still answers.
+      expect((await s.port.progress({ projectId, referenceId, runId: first.runId, jobId: first.runId })).status).toBe(404);
+      expect((await progress(s, referenceId, second.runId)).report).not.toBeNull();
+    } finally {
+      await s.close();
+    }
+  });
 });

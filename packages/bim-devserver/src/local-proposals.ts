@@ -64,6 +64,27 @@ export class ReadFailed extends Error {}
 
 const READ_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "linked-read.ts");
 
+/**
+ * What a finished reader process means, in words that are true: its own
+ * answer when it gave one; otherwise why it stopped. A reader that ended
+ * without answering says so, rather than blaming the file.
+ */
+export function readerOutcome(input: {
+  readonly answer: { readonly ok: true; readonly source: ImportSource } | { readonly ok: false; readonly message: string } | null;
+  readonly stopped: string | null;
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly errText: string;
+}): { readonly source: ImportSource } | { readonly error: string } {
+  if (input.stopped) return { error: input.stopped };
+  if (input.answer?.ok) return { source: input.answer.source };
+  if (input.answer) return { error: input.answer.message };
+  if (/heap out of memory|allocation failed|out of memory/i.test(input.errText) || (input.signal === "SIGKILL" && input.code === null)) {
+    return { error: "This file is too large to read on this computer (it ran out of memory). Export a smaller part of the model, then link it." };
+  }
+  return { error: "Reading the file stopped before it finished, so nothing was converted. Try again; the dev server's log says why." };
+}
+
 /** Run `linked-read.ts` in its own process with its own heap limit and a time limit. */
 export const childProcessReader: LinkedReader = (input) => {
   const child = fork(READ_SCRIPT, [], {
@@ -91,14 +112,12 @@ export const childProcessReader: LinkedReader = (input) => {
       clearTimeout(timer);
       reject(err);
     });
-    child.once("exit", (_code, signal) => {
+    // `close`, not `exit`: by then every message the reader sent has arrived.
+    child.once("close", (code, signal) => {
       clearTimeout(timer);
-      const got = answer as typeof answer;
-      if (stopped) return reject(new ReadFailed(stopped));
-      if (got?.ok) return resolve(got.source);
-      if (got && !got.ok) return reject(new ReadFailed(got.message));
-      if (signal === "SIGKILL" || /heap|memory/i.test(errText)) return reject(new ReadFailed("This file is too large to read on this computer (it ran out of memory). Export a smaller part of the model, then link it."));
-      reject(new ReadFailed("This file couldn't be read as an IFC model. Export it again as IFC, then link it again."));
+      const outcome = readerOutcome({ answer, stopped, code, signal, errText });
+      if ("source" in outcome) resolve(outcome.source);
+      else reject(new ReadFailed(outcome.error));
     });
     child.send(input);
   });
@@ -117,6 +136,8 @@ export interface LocalProposalsOptions {
   readonly read?: LinkedReader;
   /** Records per revision (tests make it small). */
   readonly chunkSize?: number;
+  /** How many finished runs keep their report for the page (default 20). */
+  readonly keepFinishedRuns?: number;
 }
 
 interface Run {
@@ -137,6 +158,8 @@ const NOT_FOUND = "That proposal isn't on this local server (it may have restart
 const STOPPED = "Stopped. Nothing was converted and Main didn't change.";
 
 const projectIdSchema = z.string().min(1).max(200);
+// The page names the person, as the local linked models routes do (`byName`): this demo has one
+// person and no sign-in. The model server takes the person from their sign-in instead.
 const startSchema = z.object({
   projectId: projectIdSchema,
   referenceId: z.string().regex(ID_RE),
@@ -162,6 +185,17 @@ export class LocalProposals {
     for (let i = 0; i < 2000 && [...this.runs.values()].some((r) => r.status === "converting" || r.status === "landing"); i++) {
       await new Promise((r) => setTimeout(r, 10));
     }
+  }
+
+  /**
+   * Keep the newest finished runs only. The dialog stops asking once it has a
+   * finished run's report, and a running run is never dropped, so this only
+   * forgets reports no page is still reading.
+   */
+  private forgetOldRuns(): void {
+    const keep = Math.max(0, this.options.keepFinishedRuns ?? 20);
+    const finished = [...this.runs.values()].filter((r) => r.status !== "converting" && r.status !== "landing");
+    for (const run of finished.slice(0, Math.max(0, finished.length - keep + 1))) this.runs.delete(run.id);
   }
 
   async state(projectId: string, referenceId: string, userId: string): Promise<{ status: number; body: unknown }> {
@@ -199,6 +233,7 @@ export class LocalProposals {
     const userId = input.userId || "local-user";
     if (this.accepted.get(userId)?.version !== AGREEMENT.version) this.accepted.set(userId, { version: AGREEMENT.version, at: new Date().toISOString() });
     const run: Run = { id: randomUUID(), projectId: input.projectId, referenceId: input.referenceId, cancelled: false, reading: null, status: "converting", total: 0, landed: 0, branch: null, report: null, error: null };
+    this.forgetOldRuns();
     this.runs.set(run.id, run);
     console.log("[bim-devserver/proposals] started", { runId: run.id, referenceId: run.referenceId, versionId: source.version.id });
     const actor: Actor = { id: userId, name: input.personName || "You", kind: "human" };
@@ -247,7 +282,8 @@ export class LocalProposals {
           try {
             return await base.createBranch(input);
           } catch (err) {
-            if (err instanceof BranchRefusal && err.message === BRANCH_NAME_TAKEN) return base.createBranch({ ...input, name: `${input.name} ${run.id.slice(0, 4)}` });
+            // Still within the 70 characters a branch name may have.
+            if (err instanceof BranchRefusal && err.message === BRANCH_NAME_TAKEN) return base.createBranch({ ...input, name: `${input.name.slice(0, 65).trimEnd()} ${run.id.slice(0, 4)}` });
             throw err;
           }
         },

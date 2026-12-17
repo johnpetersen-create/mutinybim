@@ -6,8 +6,13 @@
  * the IPC channel; nothing here takes a path from a person.
  *
  *   fork("linked-read.ts") ← { ifcPath, read }  → { ok: true, source } | { ok: false, message }
+ *
+ * It ends when the dev server is gone (stopped or killed), so no reader is
+ * left behind holding memory: a small watchdog thread checks every 200 ms,
+ * because the read itself runs without yielding to events.
  */
 import { readFile } from "node:fs/promises";
+import { Worker } from "node:worker_threads";
 import { readIfcSource, type IfcReadOptions } from "@permitzip/bim-ifc";
 
 interface ReadRequest {
@@ -16,21 +21,63 @@ interface ReadRequest {
 }
 
 const UNREADABLE = "This file couldn't be read as an IFC model. Export it again as IFC, then link it again.";
+const MISSING = "This linked model's file isn't kept on this computer any more. Upload it again, then propose changes.";
+
+/** The dev server that started this reader; once it is gone, this process has another parent. */
+const parent = process.ppid;
+const parentGone = () => process.ppid !== parent || !process.connected;
+
+class ParentGone extends Error {}
+
+/** Resolves once the whole answer is written to the channel (a large one takes many writes), so letting go of the channel afterwards loses nothing. */
+function answer(message: unknown): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (!process.send || !process.connected) return resolve();
+    process.send(message, undefined, {}, (err) => {
+      if (err) console.error("[linked-read] the answer couldn't be sent", err);
+      resolve();
+    });
+  });
+}
 
 async function read(request: ReadRequest): Promise<void> {
-  const bytes = await readFile(request.ifcPath);
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(request.ifcPath);
+  } catch (err) {
+    console.error("[linked-read] the file couldn't be opened", err);
+    return answer({ ok: false, message: MISSING });
+  }
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-  if (!/^\s*ISO-10303-21;/.test(text.replace(/^\uFEFF/, ""))) throw new Error("not an IFC file");
+  if (!/^\s*ISO-10303-21;/.test(text.replace(/^﻿/, ""))) return answer({ ok: false, message: UNREADABLE });
   const source = readIfcSource(text, request.read);
-  await new Promise<void>((resolve, reject) => process.send?.({ ok: true, source }, undefined, {}, (err) => (err ? reject(err) : resolve())) ?? resolve());
+  if (parentGone()) throw new ParentGone();
+  await answer({ ok: true, source });
 }
+
+// The watchdog runs on its own thread, so it fires even mid-read. Once the dev server is gone
+// this process has another parent, and nobody is left to take its answer.
+new Worker(`
+  const { workerData } = require("node:worker_threads");
+  setInterval(() => { if (process.ppid !== workerData) process.kill(process.pid, "SIGKILL"); }, 200);
+`, { eval: true, workerData: parent }).unref();
+
+// The dev server let go of the channel while this waited for its request or the file. (This
+// process disconnects itself only after its answer is written, so that case loses nothing.)
+process.once("disconnect", () => process.exit());
 
 process.once("message", (request: ReadRequest) => {
   read(request)
     .catch((err: unknown) => {
+      if (err instanceof ParentGone || parentGone()) {
+        process.exitCode = 1;
+        return;
+      }
       // The file's own text never goes back to the page: only that it failed.
       console.error("[linked-read] reading the file failed", err);
-      return new Promise<void>((resolve) => process.send?.({ ok: false, message: UNREADABLE }, undefined, {}, () => resolve()) ?? resolve());
+      return answer({ ok: false, message: UNREADABLE });
     })
-    .finally(() => process.disconnect?.());
+    .finally(() => {
+      if (process.connected) process.disconnect();
+    });
 });
