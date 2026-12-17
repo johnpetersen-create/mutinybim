@@ -13,21 +13,23 @@ import type { Component, ComponentCategory, KNOWN_COMPONENT_CATEGORIES } from ".
  * view and IFC export use the category's height below, the mesh export 900 mm.
  */
 
-/** Box height per known category when none is stored, mm; null is not drawn in 3D yet. */
-export const COMPONENT_DEFAULT_HEIGHT_MM: Readonly<Record<(typeof KNOWN_COMPONENT_CATEGORIES)[number], number | null>> = {
-  furniture: 760,
-  casework: 900,
-  ceiling: 20,
-  floor_finish: 10,
-  curtain_panel: null,
-  mullion: null,
-  footing: null,
-};
+/** Only categories with a box need a size. All other registered or future categories have no box. */
+const BOXES = {
+  furniture: { heightMm: 760, standing: true },
+  casework: { heightMm: 900, standing: true },
+  ceiling: { heightMm: 20, standing: false },
+  floor_finish: { heightMm: 10, standing: false },
+} as const satisfies Partial<Record<(typeof KNOWN_COMPONENT_CATEGORIES)[number], { heightMm: number; standing: boolean }>>;
 
-const DEFAULTS: ReadonlyMap<string, number | null> = new Map(Object.entries(COMPONENT_DEFAULT_HEIGHT_MM));
+const defaults = new Map<string, number>();
+const standing = new Set<string>();
+for (const [category, box] of Object.entries(BOXES)) {
+  defaults.set(category, box.heightMm);
+  if (box.standing) standing.add(category);
+}
 
 /** The categories that stand on their base and keep their own height. */
-export const STANDING_COMPONENT_CATEGORIES: ReadonlySet<string> = new Set(["furniture", "casework"]);
+export const STANDING_COMPONENT_CATEGORIES: ReadonlySet<string> = standing;
 
 /** The tallest stored height a reader takes, mm: what `create_element` and `set_element_placement` accept. */
 export const COMPONENT_HEIGHT_MAX_MM = 100_000;
@@ -60,7 +62,7 @@ export function storedComponentHeightMm(el: Pick<Component, "category"> & { read
 
 /** The height the component is drawn at, mm: its own, else its category's; null when its category isn't drawn in 3D yet. */
 export function componentHeightMm(el: Pick<Component, "category"> & { readonly height?: unknown }): number | null {
-  return storedComponentHeightMm(el) ?? DEFAULTS.get(el.category) ?? null;
+  return storedComponentHeightMm(el) ?? defaults.get(el.category) ?? null;
 }
 
 /**

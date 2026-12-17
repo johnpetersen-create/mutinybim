@@ -61,6 +61,12 @@ describe("a component's own height", () => {
     expect([componentBaseMm(component(m, "desk")), componentHeightMm(component(m, "desk"))]).toEqual([0, 760]);
   });
 
+  it("only assigns a fallback height to a category that draws a box", () => {
+    const height = (category: string) => componentHeightMm({ category });
+    expect(["furniture", "casework", "ceiling", "floor_finish"].map(height)).toEqual([760, 900, 20, 10]);
+    expect(["curtain_panel", "mullion", "footing", "firm:custom", "constructor"].map(height)).toEqual([null, null, null, null, null]);
+  });
+
   it("exports the same box to a mesh: its own height from its base, else 900 from its floor, as before", () => {
     const m = room().head;
     expect(exportedZ(m, "table")).toEqual([0, 740]);
