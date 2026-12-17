@@ -102,36 +102,30 @@ describe("furniture and casework keep the file's height", () => {
     expect(offsetOf(byName("Hung"))).toBe(1500);
   });
 
-  it("takes the upright box around a tilted piece", () => {
+  it("uses the body's own turn and size when the product axes differ", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
-    const a = (30 * Math.PI) / 180;
-    // A 1,000 mm block, 400 mm deep, leaning 30° about the x axis.
-    f.product("Level 1", "IFCFURNISHINGELEMENT", "Leaning", [0, 0, 0], f.body([f.extrude(f.rect(400, 400), 1000, null, [0, Math.sin(a), Math.cos(a)])]));
-    const { byName } = components(f.text());
-    const c = byName("Leaning");
-    expect(c.height).toBeCloseTo(Math.cos(a) * 1000, 0);
-    expect(c.height).toBeGreaterThan(0);
+    const rect = f.rect(1200, 350, [250, 100], [Math.cos(Math.PI / 6), 0.5]);
+    f.product("Level 1", "IFCFURNITURE", "Upper", [2000, 3000, 1400], f.body([f.extrude(rect, 700)]), ".USERDEFINED.", { objectType: "casework" });
+    const c = components(f.text()).byName("casework");
+    expect(c).toMatchObject({ size: { x: 1200, y: 350 }, position: { x: 2250, y: 3100 }, height: 700 });
+    expect(c.rotationDeg).toBeCloseTo(30, 4);
+    expect(offsetOf(c)).toBe(1400);
   });
 
-  it("leaves a flat piece at the usual height, and says so", () => {
+  it("keeps unproved shapes linked instead of exporting a larger solid", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
-    // A rug drawn as a face with no thickness.
+    f.product("Level 1", "IFCFURNISHINGELEMENT", "Leaning", [0, 0, 0], f.body([f.extrude(f.rect(400, 400), 1000, null, [0, 0.5, Math.cos(Math.PI / 6)])]));
     f.product("Level 1", "IFCFURNISHINGELEMENT", "Rug", [0, 0, 0], f.body([f.extrude(f.rect(2000, 1500), 0)]));
-    const { plan, byName } = components(f.text());
-    const rug = byName("Rug");
-    expect(rug.height).toBeUndefined();
-    expect(componentHeightMm(rug)).toBe(760);
-    expect(plan.report.notes).toContain("Some furniture has no height in the file, so it is drawn at the usual furniture height");
-  });
-
-  it("never stores a height at or below zero, whatever the depth says", () => {
-    const f = IfcText.start();
-    f.storey("Level 1", 0);
     f.product("Level 1", "IFCFURNISHINGELEMENT", "Negative", [0, 0, 0], f.body([f.extrude(f.rect(600, 600), -750)]));
-    const plan = importIfc(f.text(), opts);
-    for (const r of plan.records) if (r.kind === "component" && r.height !== undefined) expect(r.height).toBeGreaterThan(0);
+    f.product("Level 1", "IFCFURNITURE", "Corner", [0, 0, 0], f.body([f.extrude(f.polygon([[0, 0], [1800, 0], [1800, 400], [400, 400], [400, 900], [0, 900]]), 750)]), ".DESK.");
+    f.product("Level 1", "IFCFURNITURE", "Tiny", [0, 0, 0], f.body([f.extrude(f.rect(600, 600), 0.02)]), ".DESK.");
+    const { plan } = components(f.text());
+    expect(plan.records.filter((r) => r.kind === "component")).toEqual([]);
+    const report = plan.report.classes.find((c) => c.classId === "arch.component");
+    expect(report?.linked.reduce((sum, reason) => sum + reason.count, 0)).toBe(5);
+    expect(report?.linked.map((l) => l.reason).join("|")).toMatch(/rectangular solid/);
   });
 
   it("leaves a piece taller than 100 m linked, with the reason", () => {
