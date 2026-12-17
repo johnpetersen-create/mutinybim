@@ -7,6 +7,7 @@ import { activeClassRegistry } from "../registry";
 import { builtinRegistry } from "../registry/builtin";
 import { recognizes } from "../registry/recognition";
 import { kindRowOf } from "../kinds/rows";
+import { keepsOwnHeight } from "./component-box";
 import { withPackParameters } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
@@ -146,7 +147,7 @@ export const elementCommandSchemas = strictCommands([
     elementId: idSchema,
     /** Null clears the placement; the flat fields stay where they are. */
     placement: geometricPlacementSchema.nullable(),
-    /** A line-placed kind with a height (a wall): its height when the placement ties no top level. A tied top sets the height itself. */
+    /** A kind with a height (a wall, a column, furniture or casework): its height when the placement ties no top level. A tied top sets the height itself. */
     heightMm: z.number().positive().max(100_000).optional(),
   }),
   z.object({
@@ -570,10 +571,13 @@ function applyElementType(
     }
     case "component": {
       const named = label === null ? typed : { ...typed, typeName: label };
-      if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined)) return { next: named, resized: false };
+      // A type's height applies to furniture and casework, which keep their own.
+      const typeHeight = keepsOwnHeight(named.category) && size?.heightMm !== undefined ? roundDim(size.heightMm) : undefined;
+      if (!size || sameType || (size.widthMm === undefined && size.depthMm === undefined && typeHeight === undefined)) return { next: named, resized: false };
       const x = size.widthMm !== undefined ? roundDim(size.widthMm) : named.size.x;
       const y = size.depthMm !== undefined ? roundDim(size.depthMm) : size.widthMm !== undefined ? roundDim(size.widthMm) : named.size.y;
-      return { next: { ...named, size: { x, y } }, resized: x !== named.size.x || y !== named.size.y };
+      const height = typeHeight ?? named.height;
+      return { next: { ...named, size: { x, y }, ...(height !== undefined ? { height } : {}) }, resized: x !== named.size.x || y !== named.size.y || height !== named.height };
     }
     case "column": {
       if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined && size?.heightMm === undefined)) return { next: typed, resized: false };
@@ -708,6 +712,10 @@ function withTopOrHeight(reader: TrackedReader, el: CoreElement, heightMm: numbe
     return { ...next, placement: untied };
   }
   if (heightMm === undefined) return el;
+  if (el.kind === "component") {
+    if (!keepsOwnHeight(el.category)) refuse("invalid_value", `${name} keeps no height of its own; only furniture and casework do`, [el.id]);
+    return { ...el, height: roundDim(heightMm) };
+  }
   if (!row) refuse("invalid_value", `${name} takes no height`, [el.id]);
   const next = row.withHeight(el, Math.round(heightMm));
   return isCoreElement(next) ? next : el;
@@ -1006,7 +1014,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         // Unbound now: the body profile its surfaces gave goes with them.
         const next = tied.kind === "wall" && tied.bodyProfile !== undefined && !surfaceBoundPlacement(tied) ? withoutProfile(tied) : tied;
         write(el, next);
-        summary = p.kind === "line" && p.topSurface ? `${coreElementName(el)}'s top now runs to ${surfaceBindingWords(p.topSurface)}` : (p.kind === "line" || p.kind === "point") && p.topLevelId !== undefined ? `${coreElementName(el)} now runs up to ${levelName(reader, p.topLevelId)}` : command.heightMm !== undefined ? `${coreElementName(el)} is now ${lengthText(Math.round(command.heightMm), unitSystemOf(model))} tall, not tied to a level` : `Placed ${coreElementName(el)} as ${p.kind === "area" ? "an area" : `a ${p.kind}`}`;
+        summary = p.kind === "line" && p.topSurface ? `${coreElementName(el)}'s top now runs to ${surfaceBindingWords(p.topSurface)}` : (p.kind === "line" || p.kind === "point") && p.topLevelId !== undefined ? `${coreElementName(el)} now runs up to ${levelName(reader, p.topLevelId)}` : command.heightMm !== undefined ? `${coreElementName(el)} is now ${lengthText(Math.round(command.heightMm), unitSystemOf(model))} tall${el.kind === "component" ? "" : ", not tied to a level"}` : `Placed ${coreElementName(el)} as ${p.kind === "area" ? "an area" : `a ${p.kind}`}`;
         break;
       }
       case "set_element_thickness": {

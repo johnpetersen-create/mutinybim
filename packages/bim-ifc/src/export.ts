@@ -6,6 +6,9 @@ import {
   activeClassRegistry,
   activeServiceRegistry,
   classSolidsOf,
+  componentBaseMm,
+  componentHeightMm,
+  keepsOwnHeight,
   drawnWidth,
   tradeSizeEnvelope,
   fieldProviderRegistry,
@@ -1537,6 +1540,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const rawThick = elementTypeValue(els, el, "struct.footing_thickness_mm");
         const thickMm = typeof rawThick === "number" && Number.isFinite(rawThick) && rawThick > 0 ? rawThick : 18 * 25.4;
         body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: -thickMm }, { x: el.size.x / 2, y: el.size.y / 2, z: 0 });
+      } else if (el.kind === "component" && keepsOwnHeight(el.category) && el.size.x > 0 && el.size.y > 0) {
+        // Furniture and casework: the box the 3D view draws, so another tool shows it and a re-import keeps its height.
+        const height = componentHeightMm(el);
+        const bottom = componentBaseMm(el) - offsetZ;
+        if (height !== null) body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: bottom }, { x: el.size.x / 2, y: el.size.y / 2, z: bottom + height });
       }
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       // A record's own name (a grading surface's "Existing Grade") after its mark and label.

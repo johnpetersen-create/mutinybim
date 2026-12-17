@@ -28,6 +28,7 @@ import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
 import { PART_CATEGORIES, connectorSchema, connectorValuesSchema, type ParamDef, type PartCategory, type PartConnector, type PartTypeDefinition } from "../parts";
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { elementSolid } from "../drawing/solids";
+import { COMPONENT_HEIGHT_MAX_MM, keepsOwnHeight } from "../elements/component-box";
 import { OPENING_SILL_KEY, OPENING_VOID_ROW } from "../hosting/rows";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { wallBaseAtMm } from "../placement/surface-bind";
@@ -2057,7 +2058,7 @@ const component: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    const category = ctx.fields.category ?? ctx.options.category;
+    const category = ctx.fields.category ?? standingCategoryNamed(p, ctx.options.category) ?? ctx.options.category;
     if (typeof category !== "string") return fail(`${ctx.cls.label} doesn't say which kind of component it is`);
     const b = readableBounds(p);
     if (!b) return fail(SIZE_UNREAD);
@@ -2065,7 +2066,11 @@ const component: ImportRuleDef = {
     const footing = category === "footing";
     const prism = footing ? verticalPrism(p.geometry) : null;
     const turn = (prism && rectangularTurn(p, prism.outline)) ?? uprightTurn(p);
-    const z = footing ? b.max.z : turn ? p.placement?.origin.z : undefined;
+    const height = standingHeight(category, b);
+    if (typeof height === "string") return fail(height);
+    if (height === null && keepsOwnHeight(category)) ctx.note(`Some ${category} has no height in the file, so it is drawn at the usual ${category} height`);
+    // A piece with its own height stands on the bottom of its body; otherwise on its placement's origin, as before.
+    const z = footing ? b.max.z : height !== null ? b.min.z : turn ? p.placement?.origin.z : undefined;
     const record: Component = {
       ...(footing ? memberBase(ctx, p, level) : base(ctx, p, level)),
       kind: "component",
@@ -2074,11 +2079,34 @@ const component: ImportRuleDef = {
       position,
       size: turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) },
       rotationDeg: turn?.rotationDeg ?? 0,
+      ...(height !== null ? { height } : {}),
       ...(z !== undefined ? { placement: { kind: "point" as const, levelId: level.id, position, offsetMm: round(z - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 } } : {}),
     };
     return { ok: true, records: [record] };
   },
 };
+
+/**
+ * Furniture or casework the file names as a user-defined kind (IFC export writes casework as user-defined furniture
+ * named "casework"), where the class would take it as the other one.
+ */
+function standingCategoryNamed(p: ImportProduct, classCategory: unknown): string | undefined {
+  if (typeof classCategory !== "string" || !keepsOwnHeight(classCategory) || p.predefinedType?.toUpperCase() !== "USERDEFINED") return undefined;
+  const named = p.objectType?.trim().toLowerCase();
+  return named && keepsOwnHeight(named) ? named : undefined;
+}
+
+/**
+ * The height furniture or casework keeps: its body's, bottom to top (for a tilted piece, the upright box around it).
+ * Null for another category, or a body with no height (flat): drawn at the category's height, as before. Taller than
+ * a component may be: why it stays linked.
+ */
+function standingHeight(category: string, b: { readonly min: ImportPoint; readonly max: ImportPoint }): number | null | string {
+  if (!keepsOwnHeight(category)) return null;
+  const h = round(b.max.z - b.min.z);
+  if (!(h > 0)) return null;
+  return h > COMPONENT_HEIGHT_MAX_MM ? `it is ${lengthText(h, "metric")} tall, taller than a component may be (${lengthText(COMPONENT_HEIGHT_MAX_MM, "metric")})` : h;
+}
 
 export const KERNEL_IMPORT_RULES: readonly ImportRuleDef[] = [wall, slab, ceiling, room, column, beam, opening, runSegment, runFitting, part, component, ...KERNEL_LINK_IMPORT_RULES];
 

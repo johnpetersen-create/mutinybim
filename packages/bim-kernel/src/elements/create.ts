@@ -24,6 +24,7 @@ import { MARK_MAX_LENGTH, asElementId, type BimElement, type Beam, type Column, 
 import { ELEMENTS_CREATE_FEATURE } from "./create-feature";
 import { ELEMENT_TYPES_FEATURE, isCoreElement, peerReads, type CoreElement } from "./feature";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
+import { keepsOwnHeight } from "./component-box";
 import { WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { upgradeToElementCore } from "./upgrade";
 
@@ -522,15 +523,18 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
     const position = roundVec(placement.position);
     const rotationDeg = placement.rotationDeg ?? 0;
     const p: PointPlacement = { kind: "point", levelId: level.id, position, offsetMm: input.baseOffsetMm ?? 0, rotationDeg };
+    const category = input.category ?? "furniture";
     const component: Component = {
       ...base,
       ...core,
       kind: "component",
-      category: input.category ?? "furniture",
+      category,
       typeName: type?.name ?? input.label ?? "Component",
       position,
       size: { x: size.widthMm ?? DEFAULTS.columnSizeMm, y: size.depthMm ?? size.widthMm ?? DEFAULTS.columnSizeMm },
       rotationDeg,
+      // Furniture and casework: its own height, or its type's; none keeps the category's height. Another category's height is not read, as before.
+      ...(keepsOwnHeight(category) && size.heightMm !== undefined ? { height: Math.round(size.heightMm * 10) / 10 } : {}),
       placement: p,
     };
     el = finished(component, level);
