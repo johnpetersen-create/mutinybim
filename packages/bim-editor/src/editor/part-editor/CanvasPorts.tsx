@@ -3,6 +3,7 @@
 import { useState, type PointerEvent } from 'react'
 import type { TriangleMesh } from '@permitzip/bim-geometry'
 import type { ResolvedConnector, ResolvedPartModel } from '@permitzip/bim-kernel'
+import { Button } from '../../ui/button'
 import { measure, viewAxes, type DisplayUnit } from './canvas-snaps'
 import { portPositions, slidePort, touchesFace } from './canvas-ports'
 import type { Draft, PlaneLine } from './draft'
@@ -82,8 +83,8 @@ export function CanvasPorts({ ports, handles, view, center, scale, viewport, edi
 
   return <div className="pointer-events-none absolute inset-0 overflow-hidden select-none">
     {result?.guides.map(g => g.coordinate === 'u'
-      ? <div key="u" className="absolute inset-y-0 border-l border-teal-500" style={{ left: viewport.width / 2 + (g.value - center.u) * scale }} />
-      : <div key="v" className="absolute inset-x-0 border-t border-teal-500" style={{ top: viewport.height / 2 + (center.v - g.value) * scale }} />)}
+      ? <div key="u" className="absolute inset-y-0 border-l border-success-500" style={{ left: viewport.width / 2 + (g.value - center.u) * scale }} />
+      : <div key="v" className="absolute inset-x-0 border-t border-success-500" style={{ top: viewport.height / 2 + (center.v - g.value) * scale }} />)}
     {markers.map(({ port, spot, anchor }) => {
       const selected = selectedPort === port.id
       const dragging = active?.port.id === port.id
@@ -98,11 +99,11 @@ export function CanvasPorts({ ports, handles, view, center, scale, viewport, edi
           <span className="absolute size-1.5 -translate-1/2 rounded-full" style={{ background: color }} />
           <span className="absolute h-px origin-left" style={{ background: color, width: Math.hypot(dx, dy), transform: 'rotate(' + Math.atan2(dy, dx) + 'rad)' }} />
         </>}
-        <button type="button" data-testid={'pe-flat-port-' + port.id}
+        <Button type="button" variant="ghost" size="icon-xs" data-testid={'pe-flat-port-' + port.id}
           aria-label={'Connection ' + port.label} aria-pressed={selected}
           title={port.label + (edit ? ' · Drag to move on this face or click to edit' : '')}
           style={{ left: dx, top: dy }}
-          className={'pointer-events-auto absolute grid size-6 -translate-1/2 touch-none place-items-center rounded-full ' +
+          className={'pointer-events-auto absolute grid size-6 -translate-1/2 touch-none place-items-center rounded-full p-0 hover:bg-transparent active:translate-y-0 ' +
             (edit ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer')}
           onFocus={() => hover(port.id)} onBlur={() => hover(null)}
           onPointerEnter={() => hover(port.id)} onPointerLeave={() => hover(null)}
@@ -125,8 +126,8 @@ export function CanvasPorts({ ports, handles, view, center, scale, viewport, edi
             if (dragging && e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); setGesture(null) }
           }}>
           <span className={'size-3.5 rounded-full border-2 border-white shadow-sm ring-1 ' +
-            (highlighted ? 'scale-125 ring-blue-600' : 'ring-black/30')} style={{ background: color }} />
-        </button>
+            (highlighted ? 'scale-125 ring-info-600' : 'ring-black/30')} style={{ background: color }} />
+        </Button>
         {(highlighted || labels || ports.length < 4) && <span
           className="absolute max-w-36 truncate rounded bg-background/90 px-1 text-[11px] font-medium whitespace-nowrap text-foreground"
           style={{ ...(x + dx + 120 > viewport.width || dx < 0 || x + dx > viewport.width * 0.65 ? { right: 10 - dx } : { left: dx + 10 }), top: dy - 22 }}>

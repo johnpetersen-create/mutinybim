@@ -6,7 +6,7 @@
  * so the React surface stays a thin shell; created only after the surface's
  * chunk loads (three.js and That Open never reach first load).
  */
-import { FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
+import { FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
 import type { CommitOutcome, ConnectionStatus, Presence, SaveState, ScheduleClientPort, ServerMessage, SyncClient } from '@permitzip/bim-sync'
@@ -371,7 +371,7 @@ export { angleLock } from './route-axis'
  * the plan move and the rise. A string is the reason nothing can move.
  */
 export function moveCommandFor(view: { readonly elements: ModelState['elements'] }, ids: readonly string[], delta: Vec2, dzMm = 0): Extract<Command, { type: 'move_elements' }> | string {
-  const movable = ids.filter((id) => {
+  let movable = ids.filter((id) => {
     const k = view.elements[id]?.kind
     return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'component'
   })
@@ -390,7 +390,18 @@ export function moveCommandFor(view: { readonly elements: ModelState['elements']
     }
     return 'Nothing in this selection can be moved directly.'
   }
-  if (movable.length > 500) return `That is ${movable.length} pieces; move at most 500 at once. Select a branch or a smaller box.`
+  // Match routes.changeHeight for a rise alone. Keep other movable kinds in
+  // the same command. Bound the work before and after collecting neighbours.
+  const limit = 500
+  if (movable.length <= limit && dzMm !== 0 && delta.x === 0 && delta.y === 0 && movable.some((id) => {
+    const kind = view.elements[id]?.kind
+    return kind === 'run_segment' || kind === 'run_fitting'
+  })) {
+    const height = collectHeightChange(view.elements, movable)
+    if (height.elementIds.length === 0) return 'Select the level run that meets the vertical piece. The vertical piece stretches to follow it.'
+    movable = [...height.elementIds, ...height.unmovableIds]
+  }
+  if (movable.length > limit) return `That is ${movable.length} pieces; move at most ${limit} at once. Select a branch or a smaller box.`
   return { type: 'move_elements', ids: movable, delta: { x: delta.x, y: delta.y }, ...(dzMm !== 0 ? { dzMm } : {}) }
 }
 
@@ -2070,7 +2081,7 @@ export class ModelSession {
     return `${ids.length} selected (${mode === 'window' ? 'fully inside' : 'touching'} the box).`
   }
 
-  /** Move every movable piece of the group by `delta` (plan mm) and `dzMm` up (parts only; runs change height with Change height) in one edit. */
+  /** Move every movable piece of the group by `delta` (plan mm) or `dzMm` up in one edit: parts change height, and selected runs go up or down with them while plumb runs they meet stretch (#1377). */
   moveGroupBy(ids: readonly string[], delta: Vec2, dzMm = 0): string | null {
     const view = this.view
     if (!view) return "Live editing isn't connected, so nothing can be moved."

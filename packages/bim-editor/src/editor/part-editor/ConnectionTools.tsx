@@ -5,12 +5,16 @@ import { ValueList } from './AssemblyFields'
 import { useState } from 'react'
 import { routeServiceChoices, takesIntake, type ParamDef, type PartConnector } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
+import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { FACE_FRAMES, type Face } from './draft'
 import { parseDim } from './DimField'
 
 type Vec = PartConnector['direction']
 type Props = { connector: PartConnector; change: (next: PartConnector) => void; disabled?: boolean; compact?: boolean; params?: readonly ParamDef[] }
-const input = 'mt-1 block h-8 w-full min-w-0 rounded-md border bg-background px-2 font-normal text-foreground tabular-nums'
+const NONE = '__none__'
+const input = 'mt-1 h-8 w-full min-w-0 font-normal tabular-nums'
 const faces: Face[] = ['front', 'back', 'top', 'left', 'right', 'bottom']
 const deg = Math.PI / 180
 const clean = (n: number) => Math.abs(n) < 1e-12 ? 0 : n
@@ -42,7 +46,7 @@ function EditText({ label, value, save, disabled, maxLength }: {
 }) {
   const [error, setError] = useState('')
   return <label className="block min-w-0">{label}
-    <input key={value} aria-label={label} className={input} disabled={disabled} maxLength={maxLength}
+    <Input key={value} aria-label={label} className={input} disabled={disabled} maxLength={maxLength}
       defaultValue={value} aria-invalid={!!error} onKeyDown={e => {
         if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.value = value; e.currentTarget.blur() }
         if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
@@ -56,7 +60,7 @@ function EditText({ label, value, save, disabled, maxLength }: {
   </label>
 }
 
-function VectorEditor({ c, apply }: { c: PartConnector; apply: (f: ReturnType<typeof orient>) => void }) {
+function VectorEditor({ c, apply, disabled }: { c: PartConnector; apply: (f: ReturnType<typeof orient>) => void; disabled?: boolean }) {
   const [explicit, setExplicit] = useState(false)
   const [error, setError] = useState('')
   const [normal, setNormal] = useState(c.direction.map(String))
@@ -65,7 +69,7 @@ function VectorEditor({ c, apply }: { c: PartConnector; apply: (f: ReturnType<ty
     <p>{name}</p>
     <div className="grid grid-cols-3 gap-1">{['Forward', 'Left', 'Up'].map((axis,i) =>
       <label key={axis} className="text-muted-foreground">{axis}
-        <input aria-label={name + ' ' + axis} className={input} value={values[i]} inputMode="decimal"
+        <Input aria-label={name + ' ' + axis} className={input} disabled={disabled} value={values[i]} inputMode="decimal"
           onChange={e => set(values.map((v,k) => k === i ? e.target.value : v))}/>
       </label>)}</div>
   </div>
@@ -82,14 +86,14 @@ function VectorEditor({ c, apply }: { c: PartConnector; apply: (f: ReturnType<ty
     setError('')
     apply({direction,widthAxis})
   }
-  return <div className="mt-2 space-y-2">
+  return <div className="mt-2 flex flex-col gap-2">
     {vector('Direction',normal,setNormal)}
     {c.shape === 'rect' && <label className="flex items-center gap-2">
-      <input type="checkbox" checked={explicit} onChange={e => setExplicit(e.target.checked)} />Specify width axis
+      <Checkbox disabled={disabled} aria-label="Specify width axis" checked={explicit} onCheckedChange={v => setExplicit(v === true)} />Specify width axis
     </label>}
     {explicit ? vector('Width',width,setWidth) : c.shape === 'rect' && <p className="text-muted-foreground">The width will run horizontally.</p>}
     {error && <p role="alert" className="text-destructive">{error}</p>}
-    <Button size="sm" variant="outline" onClick={save}>Apply vectors</Button>
+    <Button type="button" size="sm" variant="outline" onClick={save}>Apply vectors</Button>
   </div>
 }
 
@@ -113,25 +117,32 @@ export function ConnectionTools({ connector: c, change, disabled, compact, param
   const options = params.filter(p => p.kind === 'number')
   return <details className="w-full min-w-0 border-t pt-2 text-xs">
     <summary className="cursor-pointer py-1 font-medium">{compact ? 'Custom direction and inputs' : 'Direction and flow'} · {face ?? 'angled'}</summary>
-    <fieldset disabled={disabled} className="mt-2 min-w-0 space-y-3">
+    <fieldset disabled={disabled} className="mt-2 min-w-0">
+      <div className="flex min-w-0 flex-col gap-3">
       <ValueList connector reserved={c.domain === 'electrical' ? RATED_VOLTAGES_KEY : undefined} values={c.values} change={values => update({ values })} />
       {!compact && <><EditText label="Connector label" maxLength={80} value={c.label} save={label => {
         if (!label) return 'Give this connection a name.'
         return update({ label })
       }} />
-      {volume && <label className="block">Connected system
-        <select className={input} value={c.systemKind} onChange={e => {
-          const systemKind = e.target.value
+      {volume && <label className="flex flex-col gap-1">Connected system
+        <Select value={c.systemKind || undefined} disabled={disabled} onValueChange={systemKind => {
           update({ systemKind, intake: takesIntake({ ...c, systemKind }) ? c.intake : undefined })
         }}>
-          {!services.some(s => s.kind === c.systemKind) && <option value={c.systemKind}>{c.systemKind.replaceAll('_',' ')}</option>}
-          {services.map(s => <option value={s.kind} key={s.kind}>{s.label}</option>)}
-        </select>
+          <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Connected system">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {c.systemKind && !services.some(s => s.kind === c.systemKind) && <SelectItem value={c.systemKind}>{c.systemKind.replaceAll('_',' ')}</SelectItem>}
+              {services.map(s => <SelectItem value={s.kind} key={s.kind}>{s.label}</SelectItem>)}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
       </label>}</>}
-      <div className="space-y-1.5">
+      <div className="flex flex-col gap-1.5">
         <p className="font-medium">Point outward</p>
         <div className="grid grid-cols-3 gap-1">
-          {faces.map(f => <Button size="xs" key={f} variant={f === face ? 'default' : 'outline'}
+          {faces.map(f => <Button type="button" size="xs" key={f} variant={f === face ? 'default' : 'outline'}
             aria-pressed={f === face} onClick={() => frame(FACE_FRAMES[f])}>{f.charAt(0).toUpperCase() + f.slice(1)}</Button>)}
         </div>
         <p className="text-muted-foreground">Changes orientation only. Set the opening location above.</p>
@@ -140,29 +151,49 @@ export function ConnectionTools({ connector: c, change, disabled, compact, param
           {angle('Tilt (°)',tilt,n => frame(orient(heading,n,roll)),90)}
         </div>
         <div className="grid grid-cols-3 gap-1">
-          {[-45,0,45].map(n => <Button key={n} variant="outline" className="px-1" size="xs" onClick={() => frame(orient(heading,n,roll))}>
+          {[-45,0,45].map(n => <Button type="button" key={n} variant="outline" className="px-1" size="xs" onClick={() => frame(orient(heading,n,roll))}>
             {n === 0 ? 'Level' : n < 0 ? 'Down 45°' : 'Up 45°'}</Button>)}
         </div>
         <p className="text-muted-foreground">{Math.abs(tilt) === 90 ? "Choose a tilt to adjust the heading." : "Heading turns left from front. Positive tilt points up."}</p>
         {rectangular && <div className="flex items-end gap-2">
           {angle('Width rotation (°)',roll,n => frame(orient(heading,tilt,n)))}
-          <Button size="sm" className="h-8" variant="outline" onClick={() => frame(orient(heading,tilt,roll+90))}>Rotate 90°</Button>
+          <Button type="button" size="sm" className="h-8" variant="outline" onClick={() => frame(orient(heading,tilt,roll+90))}>Rotate 90°</Button>
         </div>}
       </div>
       <details>
         <summary className="cursor-pointer font-medium">Exact vectors</summary>
-        <VectorEditor key={c.direction.join() + '/' + c.widthAxis?.join()} c={c} apply={frame}/>
+        <VectorEditor key={c.direction.join() + '/' + c.widthAxis?.join()} c={c} apply={frame} disabled={disabled} />
       </details>
       {!compact && <><div className="grid grid-cols-2 gap-2">
-        <label>Flow direction
-          <select className={input} value={c.flowDirection ?? ''} onChange={e => update({ flowDirection: e.target.value as PartConnector['flowDirection'] || undefined })}>
-            <option value="">Not set</option><option value="in">Into part</option><option value="out">Out of part</option><option value="bidirectional">Both ways</option>
-          </select>
+        <label className="flex flex-col gap-1">Flow direction
+          <Select value={c.flowDirection ?? NONE} disabled={disabled} onValueChange={v => update({ flowDirection: v === NONE ? undefined : v as PartConnector['flowDirection'] })}>
+            <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Flow direction">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value={NONE}>Not set</SelectItem>
+                <SelectItem value="in">Into part</SelectItem>
+                <SelectItem value="out">Out of part</SelectItem>
+                <SelectItem value="bidirectional">Both ways</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </label>
-        <label>Network role
-          <select className={input} value={c.role ?? ''} onChange={e => update({ role: e.target.value as PartConnector['role'] || undefined })}>
-            <option value="">Automatic</option><option value="source">Source</option><option value="load">Load</option><option value="passthrough">Pass through</option>
-          </select>
+        <label className="flex flex-col gap-1">Network role
+          <Select value={c.role ?? NONE} disabled={disabled} onValueChange={v => update({ role: v === NONE ? undefined : v as PartConnector['role'] })}>
+            <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Network role">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value={NONE}>Automatic</SelectItem>
+                <SelectItem value="source">Source</SelectItem>
+                <SelectItem value="load">Load</SelectItem>
+                <SelectItem value="passthrough">Pass through</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </label>
       </div>
       {volume && <div className={options.length ? 'grid grid-cols-2 gap-1' : 'block'}>
@@ -173,24 +204,41 @@ export function ConnectionTools({ connector: c, change, disabled, compact, param
           if (typeof result.dim === 'number' && (result.dim < 0 || !Number.isFinite(result.dim))) return 'Use a positive flow.'
           return update({ flow:result.dim })
         }} />
-        {!!options.length && <label className="min-w-0 flex-1">Link flow
-          <select className={input} value={options.some(p => p.name === flowText) ? flowText : ''}
-            onChange={e => update({flow:{param:e.target.value}})}>
-            <option value="" disabled>Parameter</option>
-            {options.map(p => <option key={p.name} value={p.name}>{p.label}</option>)}
-          </select>
+        {!!options.length && <label className="flex min-w-0 flex-1 flex-col gap-1">Link flow
+          <Select value={options.some(p => p.name === flowText) ? flowText : ''} disabled={disabled}
+            onValueChange={param => update({ flow: { param } })}>
+            <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Link flow">
+              <SelectValue placeholder="Parameter" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {options.map(p => <SelectItem key={p.name} value={p.name}>{p.label}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </label>}
       </div>}
       </>}
-      {takesIntake(c) && <label className="block">Weather protection
-        <select className={input} value={c.intake ?? ''} onChange={e => update({intake:e.target.value as PartConnector['intake'] || undefined})}>
-          <option value="">None</option><option value="hood">Hood</option><option value="louver">Louver</option><option value="screen">Screen</option>
-        </select>
+      {takesIntake(c) && <label className="flex flex-col gap-1">Weather protection
+        <Select value={c.intake ?? NONE} disabled={disabled} onValueChange={v => update({ intake: v === NONE ? undefined : v as PartConnector['intake'] })}>
+          <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Weather protection">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value={NONE}>None</SelectItem>
+              <SelectItem value="hood">Hood</SelectItem>
+              <SelectItem value="louver">Louver</SelectItem>
+              <SelectItem value="screen">Screen</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
       </label>}
       <label className="flex items-center gap-2">
-        <input type="checkbox" checked={!!c.openAsDesigned} onChange={e => update({openAsDesigned:e.target.checked})} />
+        <Checkbox disabled={disabled} aria-label="Leave open by design" checked={!!c.openAsDesigned} onCheckedChange={v => update({ openAsDesigned: v === true })} />
         Leave open by design
       </label>
+      </div>
     </fieldset>
   </details>
 }

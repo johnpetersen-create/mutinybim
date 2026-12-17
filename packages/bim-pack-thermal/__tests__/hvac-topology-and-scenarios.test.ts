@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { useShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import {
   ORGANIZATION_PARTITION,
   asElementId,
@@ -44,7 +44,7 @@ import {
 beforeAll(() => {
   installFirstPartyAddOns();
 });
-const freshShowcase = useShowcaseFixture();
+const freshShowcase = withShowcaseFixture();
 
 // ---------------------------------------------------------------- test fixtures
 

@@ -3,15 +3,23 @@ import { X } from 'lucide-react'
 import { connectorValuesSchema, type ParamValue, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
+
+const NONE = '__none__'
 
 export function PickField<T extends string>({ label, value, options, change, names }: {
   label: string; value: T; options: readonly T[]; change: (next: T) => void; names?: Partial<Record<T, string>>
 }) {
-  return <label className="block min-w-0 space-y-1 text-xs text-muted-foreground">{label}
-    <select aria-label={label} className="block h-8 w-full min-w-0 rounded-md border bg-background px-1 text-foreground"
-      value={value} onChange={e => change(e.target.value as T)}>
-      {options.map(o => <option key={o} value={o}>{names?.[o] ?? (o.replaceAll('_', ' ') || 'Automatic')}</option>)}
-    </select>
+  const encoded = value === '' ? NONE : value
+  return <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">{label}
+    <Select value={encoded} onValueChange={v => change((v === NONE ? '' : v) as T)}>
+      <SelectTrigger size="sm" aria-label={label} className="h-8 w-full min-w-0 bg-background text-foreground">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map(o => <SelectItem key={o || NONE} value={o === '' ? NONE : o}>{names?.[o] ?? (o.replaceAll('_', ' ') || 'Automatic')}</SelectItem>)}
+      </SelectContent>
+    </Select>
   </label>
 }
 
@@ -22,7 +30,7 @@ export function Entry({ label, value, save, max = 120, required, numeric }: {
 }) {
   const [error, setError] = useState('')
   const original = String(value ?? '')
-  return <label className="block min-w-0 space-y-1 text-xs text-muted-foreground">{label}
+  return <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">{label}
     <Input key={original} className="text-foreground" aria-label={label} defaultValue={original} maxLength={max}
       inputMode={numeric ? 'decimal' : undefined} onKeyDown={e => {
         if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.value = original; setError('') }
@@ -77,24 +85,26 @@ export function ValueList({ values = {}, change, connector, reserved }: {
   }
   const name = key.trim()
   const entries = Object.entries(values).filter(([name]) => name !== reserved)
-  return <details className="space-y-2">
+  return <details>
     <summary className="cursor-pointer py-1 font-medium">{connector ? 'Connection inputs' : 'Component properties'} · {entries.length}</summary>
-    {entries.map(([field, val]) => <div key={field} className="flex items-end gap-1">
-      <div className="min-w-0 flex-1 break-words">
-        {typeof val === 'boolean'
-          ? <PickField label={field} value={val ? 'Yes' : 'No'} options={['Yes','No']} change={v => apply(field, v === 'Yes')}/>
-          : <Entry label={field} value={val} max={400} required={typeof val === 'number'}
-              numeric={typeof val === 'number' ? [-Number.MAX_VALUE, Number.MAX_VALUE] : undefined}
-              save={v => apply(field, typeof val === 'number' ? Number(v) : v)} />}
+    <div className="mt-2 flex flex-col gap-2">
+      {entries.map(([field, val]) => <div key={field} className="flex items-end gap-1">
+        <div className="min-w-0 flex-1 break-words">
+          {typeof val === 'boolean'
+            ? <PickField label={field} value={val ? 'Yes' : 'No'} options={['Yes','No']} change={v => apply(field, v === 'Yes')}/>
+            : <Entry label={field} value={val} max={400} required={typeof val === 'number'}
+                numeric={typeof val === 'number' ? [-Number.MAX_VALUE, Number.MAX_VALUE] : undefined}
+                save={v => apply(field, typeof val === 'number' ? Number(v) : v)} />}
+        </div>
+        <Button type="button" size="sm" variant="ghost" aria-label={'Remove ' + field} onClick={() => apply(field)}><X /></Button>
+      </div>)}
+      <div className="grid grid-cols-2 items-end gap-1">
+        <label>Property name<Input maxLength={64} value={key} placeholder={connector ? 'plumb.bowl_length' : 'Rated power'} onChange={e => setKey(e.target.value)}/></label>
+        <PickField label="Value type" options={['Number', 'Text', 'Yes / No']} value={kind} change={v => setKind(v)} />
       </div>
-      <Button size="sm" variant="ghost" aria-label={'Remove ' + field} onClick={() => apply(field)}><X /></Button>
-    </div>)}
-    <div className="grid grid-cols-2 items-end gap-1">
-      <label>Property name<Input maxLength={64} value={key} placeholder={connector ? 'plumb.bowl_length' : 'Rated power'} onChange={e => setKey(e.target.value)}/></label>
-      <PickField label="Value type" options={['Number', 'Text', 'Yes / No']} value={kind} change={v => setKind(v)} />
+      <Button type="button" size="sm" variant="outline" disabled={!name || name === reserved || name in values} onClick={() => apply(name, kind === 'Number' ? 0 : kind === 'Text' ? '' : false)}>Add property</Button>
+      {error && <p role="alert" className="text-destructive">{error}</p>}
     </div>
-    <Button size="sm" variant="outline" disabled={!name || name === reserved || name in values} onClick={() => apply(name, kind === 'Number' ? 0 : kind === 'Text' ? '' : false)}>Add property</Button>
-    {error && <p role="alert" className="text-destructive">{error}</p>}
   </details>
 }
 

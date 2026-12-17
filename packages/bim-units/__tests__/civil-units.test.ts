@@ -65,6 +65,10 @@ describe("acre-foot (ac_ft)", () => {
 
 describe("slope ratio unit (ft/ft)", () => {
   it("has factor 1 and converts cleanly with %, 1 and in/ft", () => {
+    // Metres per metre used to parse as an alias for ft/ft. Both still read the same slope.
+    expect(findUnit("m/m", "slope")).toBe("m/m");
+    expect(convert(0.0001, "ft/ft", "m/m")).toBe(0.0001);
+    expect(to(parseQuantity("0.015 m/m", "slope"), "%")).toBeCloseTo(1.5, 9);
     expect(UNITS["ft/ft"].factor).toBe(1);
     expect(unitAllowed("slope", "ft/ft")).toBe(true);
     expect(convert(0.02, "ft/ft", "%")).toBeCloseTo(2, 9);

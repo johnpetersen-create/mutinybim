@@ -300,6 +300,7 @@ export function PartView3D({
   useEffect(() => {
     extentRef.current = fitExtent
   }, [fitExtent])
+  const hasMesh = !!mesh
   useEffect(() => {
     const ctx = ctxRef.current
     if (!ctx) return
@@ -321,7 +322,7 @@ export function PartView3D({
     ctx.camera.updateProjectionMatrix()
     ctx.controls.update()
     ctx.request()
-  }, [fitKey, !!mesh])
+  }, [fitKey, hasMesh])
 
   function track(e: MouseEvent<HTMLDivElement>) {
     if (!placing || !ctxRef.current) return

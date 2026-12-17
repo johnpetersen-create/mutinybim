@@ -6,7 +6,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, CodeXml, Copy, Download, FolderOpen, RotateCcw } from 'lucide-react'
 import type { PartTypeDefinition as Definition } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
+import { Textarea } from '../../ui/textarea'
 import { fileLimit, isCustomProgram, partScript, reviewPartScript, runnerTypeLabels, type Convert } from './part-script'
+
+const CHOOSE_PART = '__choose__'
 
 interface Props {
   original?: string
@@ -147,11 +152,11 @@ export function ScriptTools({ def, change, convert, original, remember }: Props)
     }
   }
 
-  return <section aria-label="Part script" className="min-w-0 space-y-3 text-xs">
+  return <section aria-label="Part script" className="flex min-w-0 flex-col gap-3 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="flex items-center gap-1.5 font-semibold"><CodeXml className="size-4" />Part script</h3>
       {editable && <>
-        <input ref={file} type="file" className="hidden" accept=".ts,.json" aria-label="Import part file" onChange={e => {
+        <Input ref={file} type="file" className="hidden" accept=".ts,.json" aria-label="Import part file" onChange={e => {
           const picked = e.target.files?.[0]
           e.target.value = ''
           if (picked) void load(picked)
@@ -167,7 +172,7 @@ export function ScriptTools({ def, change, convert, original, remember }: Props)
           : editable ? 'Edit the JSON or open a part definition or script result. Run custom code in the MutinyBIM script runner.'
           : 'Export this definition to run in the MutinyBIM script runner. Make a copy to edit it.'}
     </p>
-    <div className="space-y-1.5">
+    <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-1">
         {draft ? <span className="px-1 text-muted-foreground">Draft</span> :
           (['Script', 'JSON'] as const).map(f => <Button type="button" size="xs" key={f} disabled={loading || (!script && f === 'Script')}
@@ -175,26 +180,30 @@ export function ScriptTools({ def, change, convert, original, remember }: Props)
         <Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={copy}><Copy />Copy</Button>
         <Button type="button" variant="ghost" size="xs" onClick={download}><Download />Download</Button>
       </div>
-      <textarea ref={editor} aria-label="Part script or JSON" value={text} onChange={e => edit(e.target.value)}
+      <Textarea ref={editor} aria-label="Part script or JSON" value={text} onChange={e => edit(e.target.value)}
         spellCheck={false} autoCapitalize="off" autoCorrect="off" readOnly={!editable || loading} wrap="off"
-        className="block h-56 min-h-32 w-full min-w-0 resize-y rounded-lg border bg-background p-2 font-mono text-xs leading-5 focus-visible:ring-1 focus-visible:ring-ring" />
+        className="block h-56 min-h-32 w-full min-w-0 resize-y rounded-lg bg-background p-2 font-mono text-xs leading-5 md:text-xs" />
     </div>
     {lastSource && !draft && editable && <Button type="button" size="xs" variant="outline" onClick={() => edit(lastSource)}>Reopen original script</Button>}
-    {custom && inputs && !stale && <ScriptInputs inputs={inputs} values={values} setValues={next => { invalidate(); setValues(next) }} />}
+    {editable && custom && inputs && !stale && <ScriptInputs inputs={inputs} values={values} setValues={next => { invalidate(); setValues(next) }} />}
     {running && <p role="status">Building parts in the sealed runner…</p>}
     {notice && <p role="status" className="break-words text-muted-foreground">{notice}</p>}
     {(stale || error) && <p role="alert" className="break-words text-destructive">
       {stale ? 'The part changed while this draft was open. Copy the draft before you reset.' : error}
     </p>}
-    {editable && !stale && types.length > 1 && <label className="block space-y-1.5">
+    {editable && !stale && types.length > 1 && <div className="flex flex-col gap-1.5">
       <span>Choose a part to import</span>
-      <select value={chosen} disabled={loading} onChange={e => inspect(e.target.value)}
-        className="h-8 w-full rounded-md border bg-background px-1.5 text-xs">
-        <option value="" disabled>{types.length} parts in this file</option>
-        {types.map((name, i) => <option key={i} value={i}>{name}</option>)}
-      </select>
-    </label>}
-    {review && !stale && <div className="space-y-1.5 rounded-lg border bg-muted/40 p-2 leading-relaxed" aria-live="polite">
+      <Select value={chosen || CHOOSE_PART} disabled={loading} onValueChange={v => { if (v !== CHOOSE_PART) inspect(v) }}>
+        <SelectTrigger size="sm" aria-label="Choose a part to import" className="h-8 w-full text-xs">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={CHOOSE_PART} disabled>{types.length} parts in this file</SelectItem>
+          {types.map((name, i) => <SelectItem key={i} value={String(i)}>{name}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>}
+    {review && !stale && <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/40 p-2 leading-relaxed" aria-live="polite">
       <strong className="block break-words">{review.next.familyName} · {review.next.typeName}</strong>
       <div>{summary(review.next)}</div>
       {review.copy && <p>Creates an independent copy. The original part stays unchanged.</p>}

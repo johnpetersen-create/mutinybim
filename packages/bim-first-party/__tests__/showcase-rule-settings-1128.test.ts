@@ -61,5 +61,8 @@ describe("Showcase: project check rule settings (#1128)", () => {
     expect(text).toContain("linked-detail-stale: severity error");
     expect(text).toContain("equipment-requirements-drift: numericRelativeTolerance = 0.02");
     expect(text).toContain("checks.configureRules");
+    expect(text).toContain("WET WALL");
+    expect(text).toMatch(/dcw-main-s\d+\s+•\s+Review route\s+•\s+Sample allowance of 5 mm/);
+    expect(text).toContain("Review fittings and framing separately.");
   });
 });

@@ -17,14 +17,14 @@
  * mark, since the bench model's ids are seeded).
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { useShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { DEFAULT_SETTINGS, asRevision, executeCommand, gatedRecordFeatures, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { checks, defineScript, equipment, plumbing, runScript, sliceModel, units, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import smallOffice from "../examples/small-office";
 
 installFirstPartyAddOns();
-const freshShowcase = useShowcaseFixture();
+const freshShowcase = withShowcaseFixture();
 
 const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
 

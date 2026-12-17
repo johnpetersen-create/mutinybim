@@ -134,7 +134,7 @@ export const PartPreview = memo(function PartPreview({ definition, className, an
         // eslint-disable-next-line @next/next/no-img-element -- locally rasterized geometry
         <img src={src} alt="" draggable={false} className="size-full object-contain drop-shadow-sm" />
       ) : src === '' ? <span className="text-center text-[10px] text-muted-foreground">No preview</span> : null}
-      {pin && <span aria-hidden="true" data-testid="product-port-pin" className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-blue-600 shadow-[0_0_0_5px_#2563eb55]" style={{ left: pin.x+'%', top: pin.y+'%' }} />}
+      {pin && <span aria-hidden="true" data-testid="product-port-pin" className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-info-600 ring-4 ring-info-500/35" style={{ left: pin.x+'%', top: pin.y+'%' }} />}
     </span>
   )
 })

@@ -3,9 +3,10 @@
  *
  * Defaults follow a metric model (#659, #823). A drafted dimension whose style
  * names no units, a tag style with no units and the sheet's scale bar print
- * millimetres on a metric model. Units a style names still win, and the same
- * model in feet and inches prints exactly as it did. Display only: no stored
- * value or style changes.
+ * millimetres on a metric model. Units a style names from the other system
+ * read as their pair (feet and inches print millimetres on a metric model),
+ * and the same model in feet and inches prints exactly as it did. Display
+ * only: no stored value or style changes.
  */
 import {
   buildSheetScene,
@@ -52,10 +53,10 @@ const sheetTexts = (m: ModelState) => texts(buildSheetSceneFor(m, "s-1", { proje
 const count = (list: readonly string[], text: string) => list.filter((t) => t === text).length;
 
 describe("a drafted dimension whose style names no units", () => {
-  it("prints whole millimetres on a metric model; a style that names feet and inches keeps them", () => {
+  it("prints whole millimetres on a metric model, a style that names feet and inches too", () => {
     const printed = sheetTexts(metric(planWithDraftedDimensions()));
-    expect(count(printed, "6096")).toBe(2);
-    expect(count(printed, `20'-0"`)).toBe(1);
+    expect(count(printed, "6096")).toBe(3);
+    expect(count(printed, `20'-0"`)).toBe(0);
   });
 
   it("still prints feet and inches on an imperial model", () => {
@@ -86,11 +87,11 @@ describe("a tag style with no units", () => {
   const segmentOf = (m: ModelState) => Object.values(m.elements).find((e) => e.kind === "run_segment")!.id;
   const tag = (m: ModelState, styleId: string) => tagLines(m, { elementId: segmentOf(m), template: "auto", leader: false, styleId });
 
-  it("prints millimetres on a metric model; a style that names feet and inches keeps them, and keeps them stored", () => {
+  it("prints millimetres on a metric model, a style that names feet and inches too, and keeps that choice stored", () => {
     const m = metric(ductWithStyles());
     // As a style set to millimetres prints them.
     expect(tag(m, "ts-len")).toEqual(["3810"]);
-    expect(tag(m, "ts-len-ftin")).toEqual([`12'-6"`]);
+    expect(tag(m, "ts-len-ftin")).toEqual(["3810"]);
     // The choice is stored, so it is not read as "no units".
     expect(organizationOf(m).tagStyleById.get("ts-len-ftin")?.entry.units).toBe("ft_in");
     expect(organizationOf(m).tagStyleById.get("ts-len")?.entry.units).toBeUndefined();

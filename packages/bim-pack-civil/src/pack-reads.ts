@@ -359,7 +359,7 @@ export const CIVIL_GRADING_DIAGNOSTICS_READ: PackReadDef = {
     const surfaceId = typeof opts.surfaceId === "string" && opts.surfaceId.trim() ? opts.surfaceId.trim() : undefined;
     const { featureLines, problems } = readFeatureLines(model.elements);
     const findings = evaluateGradingChecks(model.elements, { units: unitSystemOf(model) });
-    const annotations = generateGradingAnnotations(model.elements, { ...(surfaceId ? { surfaceId } : {}) });
+    const annotations = generateGradingAnnotations(model.elements, { units: unitSystemOf(model), ...(surfaceId ? { surfaceId } : {}) });
     return {
       feature_lines: featureLines.map((fl) => {
         const pts = resolveFeatureLinePoints(fl, model.elements);

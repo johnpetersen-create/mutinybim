@@ -5,6 +5,7 @@ import { Link2 } from 'lucide-react'
 import { formulaNames, parseLengthText, parseFormula, type Dim, type ParamDef } from '@permitzip/bim-kernel'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { MM_PER_IN, dimText, lengthInputText } from './draft'
 
 /** A bare value uses the field's unit. An explicit length suffix overrides that unit. */
@@ -87,23 +88,39 @@ export function DimField({ id, label, value, params, unit = 'in', inline, onChan
           }}
         />
         {inline && (unit === 'in' || unit === 'mm') && <span className="text-xs text-muted-foreground">{unit}</span>}
-        {!!options.length && <span className="relative flex h-9 shrink-0 items-center gap-1 rounded-md border px-2 text-xs focus-within:ring-2 focus-within:ring-ring">
-          <Link2 className="size-3.5" />{linked ? 'Linked' : 'Link'}
-          <select aria-label={'Link ' + label + ' to parameter'} title={linked ? 'Linked to ' + linked.label : 'Use a parameter'}
-            disabled={disabled} className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
-            value={linked?.name ?? ''} onChange={e => {
-              const param = e.target.value
+        {!!options.length && (
+          <Select
+            value={linked?.name ?? ''}
+            disabled={disabled}
+            onValueChange={(param) => {
               if (!param) return
               const problem = validate?.({ param })
               if (problem) return setError(problem)
               setError(null)
               setText(param)
               onChange({ param })
-            }}>
-            <option value="" disabled>Use a parameter</option>
-            {options.map(p => <option value={p.name} key={p.name}>{p.label}</option>)}
-          </select>
-        </span>}
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="h-8 w-auto shrink-0 gap-1 px-2 text-xs"
+              aria-label={'Link ' + label + ' to parameter'}
+              title={linked ? 'Linked to ' + linked.label : 'Use a parameter'}
+            >
+              <Link2 className="size-3.5 shrink-0" />
+              <SelectValue placeholder="Link">{linked ? 'Linked' : 'Link'}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {options.map((p) => (
+                  <SelectItem value={p.name} key={p.name}>
+                    {p.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        )}
       </div>
       {(!inline || error || linked) && <FieldDescription className={error ? 'col-span-full text-danger-600' : 'col-span-full'} role={error ? 'alert' : undefined}>
         {error ?? (linked ? 'Follows ' + linked.label + '. Enter a number to unlink.' : unit === 'in' ? 'Inches or a formula' : unit === 'mm' ? 'Millimetres or a formula' : unit === 'deg' ? 'Degrees or a formula' : 'Number or a formula')}

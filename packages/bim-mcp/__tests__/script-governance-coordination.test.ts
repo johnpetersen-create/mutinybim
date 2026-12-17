@@ -8,7 +8,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { useShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { createBimToolServer, LOCAL_SCHEMAS } from "../src/index";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer } from "../src/local/index";
 import { outputHash } from "../src/scripts/change-summary";
@@ -40,7 +40,7 @@ describe("script governance coordination (MCP + bim-script + bim-kernel)", () =>
     "determination",
   ];
 
-  const freshShowcase = useShowcaseFixture();
+  const freshShowcase = withShowcaseFixture();
 
   async function openShowcaseClient() {
     const models = startInMemoryModelServer();

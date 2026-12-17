@@ -68,7 +68,7 @@ export const TERMINATORS = ["tick", "arrow", "dot"] as const;
 
 export interface DimensionStyle {
   readonly units: (typeof DIMENSION_UNITS)[number];
-  /** Round to this many inches (ft_in, in) or millimetres (mm, m). */
+  /** Round to this many feet (ft), inches (ft_in, in) or millimetres (mm, m). */
   readonly roundTo: number;
   readonly terminator: (typeof TERMINATORS)[number];
   /** Cap height of the value, paper mm. */
@@ -603,14 +603,46 @@ export function formatLength(mm: number, style: DimensionStyle): string {
 }
 
 /**
+ * Dimension units of the other system, as the model's system writes them:
+ * a style saved as decimal feet prints metres on a metric model, and
+ * millimetres print feet and inches on an imperial one (the same pairing as
+ * a schedule column's pinned unit, `unitForProfile`).
+ */
+const DIMENSION_UNIT_PAIR: Readonly<Record<UnitSystem, Partial<Record<DimensionStyle["units"], DimensionStyle["units"]>>>> = {
+  metric: { ft_in: "mm", in: "mm", ft: "m" },
+  imperial: { mm: "ft_in", m: "ft" },
+};
+
+/** A rounding step can be kept only when both formats measure it in the same unit. */
+export function dimensionUnitStyle(units: DimensionStyle["units"], previous?: DimensionStyle): Pick<DimensionStyle, "units" | "roundTo"> {
+  const stepUnit = (u: DimensionStyle["units"]) => u === "ft" ? "ft" : u === "mm" || u === "m" ? "mm" : "in";
+  if (previous && stepUnit(previous.units) === stepUnit(units)) return { units, roundTo: previous.roundTo };
+  const roundTo = units === "ft" ? 0.01 : stepUnit(units) === "mm" ? METRIC_DIMENSION_STYLE.roundTo : DEFAULT_DIMENSION_STYLE.roundTo;
+  return { units, roundTo };
+}
+
+/** Dimension or tag style units as a model in `system` prints them: units from the other system read as their pair. */
+export function unitsInSystem<U extends DimensionStyle["units"]>(units: U, system: UnitSystem): DimensionStyle["units"] {
+  return DIMENSION_UNIT_PAIR[system][units] ?? units;
+}
+
+/** The dimension units a model in `system` prints: a choice from the other system reads as its pair. */
+export function dimensionUnitsOf(system: UnitSystem): readonly DimensionStyle["units"][] {
+  return DIMENSION_UNITS.filter((u) => DIMENSION_UNIT_PAIR[system][u] === undefined);
+}
+
+/**
  * A dimension's style: its own fields over the default. A style that names no
  * units follows the model's (`units`): whole millimetres on a metric model,
- * feet and inches otherwise. Units the style names always win.
+ * feet and inches otherwise. Units the style names from the model's own
+ * system win; units from the other system read as their pair, so a model
+ * switched to metric prints its dimensions in metric.
  */
 export function styleOf(spec: Pick<DimSpec, "style"> | undefined, units: UnitSystem = DEFAULT_UNIT_SYSTEM): DimensionStyle {
   const own = spec?.style ?? {};
   const base = units === "metric" && own.units === undefined ? METRIC_DIMENSION_STYLE : DEFAULT_DIMENSION_STYLE;
-  return { ...base, ...own };
+  const pair = own.units === undefined ? undefined : DIMENSION_UNIT_PAIR[units][own.units];
+  return pair ? { ...base, ...own, ...dimensionUnitStyle(pair) } : { ...base, ...own };
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────
@@ -952,9 +984,10 @@ export const TAG_FIELDS = [
 /**
  * A floor area as a tag prints it: square feet beside imperial lengths, else square metres.
  * A style that names no units follows the model's (`system`): square metres on a metric model, else square feet.
+ * Units from the other system read as their pair (`unitsInSystem`).
  */
 export function tagAreaText(m2: number, units?: TagStyleUnits, system: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
-  const shown = units ?? (system === "metric" ? "mm" : "ft_in");
+  const shown = units ? unitsInSystem(units, system) : system === "metric" ? "mm" : "ft_in";
   if (shown === "mm" || shown === "m") return `${Math.round(m2 * 10) / 10} m²`;
   return `${Math.round(m2 * 10.7639)} SF`;
 }
@@ -963,11 +996,12 @@ export function tagAreaText(m2: number, units?: TagStyleUnits, system: UnitSyste
  * A length or height as a tag prints it, in the tag style's units. A style that
  * names no units follows the model's (`system`): millimetres on a metric model,
  * as a style set to millimetres prints them (`3810`), else feet and inches.
+ * Units from the other system read as their pair (`unitsInSystem`).
  */
 export function tagLengthText(mm: number, units?: TagStyleUnits, system: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
   const sign = mm < 0 ? "-" : "";
   const abs = Math.abs(mm);
-  switch (units ?? (system === "metric" ? "mm" : "ft_in")) {
+  switch (units ? unitsInSystem(units, system) : system === "metric" ? "mm" : "ft_in") {
     case "ft_in": {
       const inches = Math.round(abs / 25.4);
       return `${sign}${Math.floor(inches / 12)}'-${inches % 12}"`;
@@ -994,8 +1028,8 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
   const feetInches = (mm: number) => tagLengthText(mm, opts.units, system);
   // Field paths shared with schedules and diagrams ("circuit", "panel.name", "pipe.size", "pipe.length_lf") read through the one resolver.
   if (isRelationshipField(name)) {
-    const unitSystem = !opts.units ? system : opts.units === "mm" || opts.units === "m" ? "metric" : "imperial";
-    const resolved = fieldText(model.elements, el.id, name, { unitSystem });
+    // A style's units are the model's system (a style from the other system reads as its pair), so shared fields follow the model.
+    const resolved = fieldText(model.elements, el.id, name, { unitSystem: system });
     if (resolved || el.kind === "part" || el.kind === "service_link") return resolved;
   }
   const mark = elementMarkText(el);

@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom'
+import { pickOption } from '../../../__tests__/fixtures/pick-option'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { partTypeIssues, resolveConnectors, resolveDim, resolvePartModel, type ParamDef } from '@permitzip/bim-kernel'
 import {
@@ -28,7 +29,7 @@ test('a hand-drawn rectangle can follow a named length per size, then unlink at 
   const draft = addType(first, 'Long', 'Standard')
   const edit = jest.fn()
   render(<DimensionLink draft={draft} edit={edit} handle={grip(draft, 'length')} unit="mm" />)
-  fireEvent.change(screen.getByLabelText('Link Length to parameter'), { target: { value: '+' } })
+  pickOption('Link Length to parameter', /New parameter/)
   const input = screen.getByLabelText('New parameter for Length')
   const link = screen.getByRole('button', { name: 'Link' })
   fireEvent.change(input, { target: { value: 'Width' } })
@@ -75,7 +76,7 @@ test('a linked diameter uses half the value for radius and stays editable in the
   const ui = render(<FeatureLinks {...props} canEdit={false} />)
   expect(screen.getByLabelText('Link Diameter to parameter')).toBeDisabled()
   ui.rerender(<FeatureLinks {...props} canEdit />)
-  fireEvent.change(screen.getByLabelText('Link Diameter to parameter'), { target: { value: 'height' } })
+  pickOption('Link Diameter to parameter', /^Height/)
   expect(grip(edit.mock.calls[0]![0], 'diameter').param).toBe('height')
 })
 
@@ -97,8 +98,9 @@ test('field picker offers compatible links and leaves untouched offsets intact',
   render(<DimField id="face" label="Forward" value={{ param: 'width', scale: 0.5, add: 100 }} params={params} onChange={onChange} />)
   fireEvent.blur(screen.getByLabelText('Forward'))
   expect(onChange).not.toHaveBeenCalled()
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Link Forward to parameter' }), { key: 'Enter' })
   expect(screen.queryByRole('option', { name: 'Slope' })).toBeNull()
-  fireEvent.change(screen.getByLabelText('Link Forward to parameter'), { target: { value: 'width' } })
+  fireEvent.keyDown(screen.getByRole('option', { name: 'Width' }), { key: 'Enter' })
   expect(onChange).toHaveBeenCalledWith({ param: 'width' })
 })
 

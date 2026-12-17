@@ -4,7 +4,9 @@ import {
   type PartSection, type PartSectionSchematic, type PartTypeDefinition, type PartVisualAsset,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
 import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Textarea } from '../../ui/textarea'
 import { Entry, PickField, Point } from './AssemblyFields'
 import { DiagramShapes } from './DiagramShapes'
@@ -34,8 +36,8 @@ export function Diagram({ def, section, setPart, setSection }: {
     <Entry label="Symbol ID" max={80} value={info?.symbolId} save={v => patch({symbolId: v || undefined})}/>
     {section && <>
       <Entry label="Diagram label" max={40} value={section.schematic?.label} save={v => patch({ label: v || undefined })}/>
-      <label className="flex items-center gap-1"><input type="checkbox" checked={!!section.schematic?.at}
-        onChange={e => patch({ at: e.target.checked ? [0,0] : undefined })}/>Set component position</label>
+      <label className="flex items-center gap-1"><Checkbox checked={!!section.schematic?.at}
+        onCheckedChange={v => patch({ at: v === true ? [0,0] : undefined })}/>Set component position</label>
       {section.schematic?.at && <Point label="Position" value={section.schematic.at} change={at => patch({at})}/>}
     </>}
     <label className="block">{section ? 'Properties to show · one per line' : 'Label lines'}
@@ -52,41 +54,44 @@ export function Diagram({ def, section, setPart, setSection }: {
       }}/>
     </label>
     {issues && <p role="alert" className="text-destructive">{issues}</p>}
-    {!section && !!def.connectors.length && <details className="space-y-2">
+    {!section && !!def.connectors.length && <details>
       <summary className="cursor-pointer">Connection anchors · {anchors.length}</summary>
-      {def.connectors.map(c => {
-        const a = anchors.find(p => p.connectorId === c.id)
-        function update(fields: Partial<typeof anchors[number]>) {
-          setPart({ ...diagram, ports: anchors.map(p => p === a ? {...p, ...fields} : p) })
-        }
-        return <div key={c.id} className="space-y-2 rounded-md border p-2">
-          <label className="flex items-center gap-1"><input type="checkbox" checked={!!a} onChange={e => setPart({ ...diagram,
-            ports: e.target.checked ? [...anchors, { connectorId: c.id, at: [0,0], side: 'left' }] : anchors.filter(p => p !== a),
-          })}/>{c.label}</label>
-          {a && <>
-            <PickField label="Side" options={SCHEMATIC_PORT_SIDES} value={a.side} change={side => update({side})}/>
-            <Point label="Anchor" value={a.at} change={at => update({at})}/>
-            <Entry label="Label" max={24} value={a.label} save={v => update({label: v || undefined})}/>
-          </>}
-        </div>
-      })}
+      <div className="mt-2 flex flex-col gap-2">
+        {def.connectors.map(c => {
+          const a = anchors.find(p => p.connectorId === c.id)
+          function update(fields: Partial<typeof anchors[number]>) {
+            setPart({ ...diagram, ports: anchors.map(p => p === a ? {...p, ...fields} : p) })
+          }
+          return <div key={c.id} className="flex flex-col gap-2 rounded-md border p-2">
+            <label className="flex items-center gap-1"><Checkbox checked={!!a} onCheckedChange={v => setPart({ ...diagram,
+              ports: v === true ? [...anchors, { connectorId: c.id, at: [0,0], side: 'left' }] : anchors.filter(p => p !== a),
+            })}/>{c.label}</label>
+            {a && <>
+              <PickField label="Side" options={SCHEMATIC_PORT_SIDES} value={a.side} change={side => update({side})}/>
+              <Point label="Anchor" value={a.at} change={at => update({at})}/>
+              <Entry label="Label" max={24} value={a.label} save={v => update({label: v || undefined})}/>
+            </>}
+          </div>
+        })}
+      </div>
     </details>}
     <DiagramShapes shapes={info?.primitives ?? []} limit={section ? 64 : 128} change={primitives => patch({primitives})}/>
     {!section && diagram.mode === 'custom' && !diagram.symbolId && !diagram.primitives?.length &&
       <p role="alert" className="text-destructive">Add a shape or symbol ID to use a custom layout.</p>}
-    {info && <Button variant="ghost" size="sm" onClick={() => section ? setSection() : setPart()}>Clear diagram settings</Button>}
+    {info && <Button type="button" variant="ghost" size="sm" onClick={() => section ? setSection() : setPart()}>Clear diagram settings</Button>}
   </>
 }
 
 export function VisualAsset({ asset, save }: { asset?: PartVisualAsset; save: (value?: PartVisualAsset) => void }) {
   const [error, setError] = useState('')
+  const [format, setFormat] = useState<PartVisualAsset['format']>(asset?.format ?? 'glb')
   const vector = (label: string, key: 'offsetMm' | 'rotationDeg') => <div>
     <p>{label}</p>
     <div className="grid grid-cols-3 gap-1">
       {['X','Y','Z'].map((v, i) => <label key={v}>{v}<Input aria-label={label + ' ' + v} name={key + i} type="number" step="any" defaultValue={asset?.[key]?.[i]} placeholder="0"/></label>)}
     </div>
   </div>
-  return <form className="space-y-3" onSubmit={e => {
+  return <form className="flex flex-col gap-3" onSubmit={e => {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     const get = (k: string) => String(form.get(k) ?? '').trim()
@@ -96,7 +101,7 @@ export function VisualAsset({ asset, save }: { asset?: PartVisualAsset; save: (v
     }
     const uri = get('uri')
     const parsed = partVisualAssetSchema.safeParse({
-      uri, format: get('format'), digest: get('digest') || undefined, scale: get('scale') ? Number(get('scale')) : undefined,
+      uri, format, digest: get('digest') || undefined, scale: get('scale') ? Number(get('scale')) : undefined,
       offsetMm: values('offsetMm'), rotationDeg: values('rotationDeg'),
     })
     if (/^\/[\\/]/.test(uri)) return setError('Use a single leading slash for local paths.')
@@ -109,9 +114,17 @@ export function VisualAsset({ asset, save }: { asset?: PartVisualAsset; save: (v
       <Input name="uri" required placeholder="/assets/cabinet.glb" defaultValue={asset?.uri}/>
     </label>
     <div className="grid grid-cols-2 gap-2">
-      <label>Format<select className="block h-8 w-full rounded-md border bg-background" name="format" defaultValue={asset?.format ?? 'glb'}>
-        <option value="glb">GLB</option><option value="gltf">glTF</option>
-      </select></label>
+      <label className="flex flex-col gap-1">Format
+        <Select name="format" value={format} onValueChange={v => setFormat(v as PartVisualAsset['format'])}>
+          <SelectTrigger size="sm" aria-label="Format" className="h-8 w-full bg-background">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="glb">GLB</SelectItem>
+            <SelectItem value="gltf">glTF</SelectItem>
+          </SelectContent>
+        </Select>
+      </label>
       <label>Scale<Input name="scale" type="number" step="any" defaultValue={asset?.scale} placeholder="1"/></label>
     </div>
     {vector('Offset (mm)','offsetMm')}

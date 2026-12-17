@@ -51,6 +51,20 @@ describe("lint block", () => {
     expect(dropped.new.filter((f) => f.sev === "error")).toEqual([]);
   });
 
+  it("omits linked hosts and neighbours from edit feedback when linked checks are off", () => {
+    const m = new Model();
+    const before = m.head;
+    const changedIds = m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT });
+    const engine = new LintEngine();
+    engine.build(before, [linkedBuilding()]);
+    const block = lintEdit(engine, {
+      before, after: m.head, changedIds, options: { config: config({ include_linked: false }) }, budgetMs: Infinity,
+    });
+    expect(block.status).toBe("ok");
+    expect(block.near).toMatchObject({ level: "ROOF", host: null, room: null, within: [] });
+    expect(engine.near(changedIds, 10 * FT).host).toBe('linked ROOF top 24\'-6"');
+  });
+
   it("stays under 2 KB and 8 findings, saying it was truncated", () => {
     const m = new Model();
     const engine = new LintEngine();

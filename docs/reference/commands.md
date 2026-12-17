@@ -1731,7 +1731,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## set_routing_zone_rules
 
-- rules: { id: string; label: string; severity: "error"|"warning"|"info"; citation: { source: string; note?: string }; appliesTo: { domains?: "duct"|"pipe"|"conduit"|"profile"[]; discipline?: string; services?: string[]; systems?: string[]; materials?: string[]; elementClasses?: string[] }; allowedZones: "wall_cavity"|"ceiling_plenum"|"under_slab"|"shaft"|"service_space"[]; disallowedWallTags?: string[]; exemptSpacePatterns?: string[]; plenumClearanceMm?: number; wallCavityToleranceMm?: number; setBy?: { name: string; at: string } }[]
+- rules: { id: string; label: string; severity: "error"|"warning"|"info"; citation: { source: string; note?: string }; appliesTo: { domains?: "duct"|"pipe"|"conduit"|"profile"[]; discipline?: string; services?: string[]; systems?: string[]; materials?: string[]; elementClasses?: string[] }; allowedZones: "wall_cavity"|"ceiling_plenum"|"under_slab"|"shaft"|"service_space"[]; disallowedWallTags?: string[]; exemptSpacePatterns?: string[]; plenumClearanceMm?: number; wallFaceClearanceMm?: number; wallCavityToleranceMm?: number; setBy?: { name: string; at: string } }[]
 
 ## set_run_insulation
 

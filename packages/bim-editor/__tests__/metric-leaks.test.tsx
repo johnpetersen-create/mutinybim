@@ -250,23 +250,26 @@ describe('property surfaces that follow the model (#659)', () => {
 
 describe('sheet, tag and schedule text that follows the model', () => {
   const imperialModel: ModelState = { ...model, settings: { ...DEFAULT_SETTINGS, unitSystem: 'imperial' } }
-  // Sheet dimensions: a dimension style that names no units follows the model; units it names win.
+  // Sheet dimensions: a dimension style that names no units follows the model; units it names from the other system read as their pair.
   it('sheet dimension text', () => {
     expectMetric(formatLength(1829, styleOf(undefined, units)))
     expect(formatLength(1829, styleOf(undefined))).toBe(`6'-0"`)
-    expect(formatLength(1829, styleOf({ style: { units: 'ft_in' } }, units))).toBe(`6'-0"`)
+    expectMetric(formatLength(1829, styleOf({ style: { units: 'ft_in' } }, units)))
+    expect(formatLength(1829, styleOf({ style: { units: 'ft_in' } }))).toBe(`6'-0"`)
   })
   // Tags: a duct tag's length field, when its style names no units.
   it('tag length field', () => {
     expectMetric(tagFieldValue(model, duct, 'length'))
     expect(tagFieldValue(imperialModel, duct, 'length')).toBe(`6'-0"`)
-    expect(tagFieldValue(model, duct, 'length', { units: 'ft_in' })).toBe(`6'-0"`)
+    expectMetric(tagFieldValue(model, duct, 'length', { units: 'ft_in' }))
+    expect(tagFieldValue(imperialModel, duct, 'length', { units: 'ft_in' })).toBe(`6'-0"`)
   })
   // Room tags: area, when the style names no units.
   it('tag area', () => {
     expectMetric(tagAreaText(9.29, undefined, units))
     expect(tagAreaText(9.29)).toBe('100 SF')
-    expect(tagAreaText(9.29, 'ft_in', units)).toBe('100 SF')
+    expectMetric(tagAreaText(9.29, 'ft_in', units))
+    expect(tagAreaText(9.29, 'ft_in')).toBe('100 SF')
   })
   // Duct schedule LENGTH column (records.ts), handed the model.
   it('duct schedule length column', () => {

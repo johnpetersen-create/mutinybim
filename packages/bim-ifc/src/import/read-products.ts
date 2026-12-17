@@ -1219,11 +1219,13 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const material = materialOf.get(e.id) ?? (type ? (materialOf.get(type.id) ?? null) : null);
     const readOpts = {
       boundsFrame: frame,
-      meshPrisms: column || slab || entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall") || (entity === "IfcCovering" && predefinedType === "CEILING"),
+      // A room drawn as faces reads as its floor outline only when they close round one upright prism (`explainFaces`).
+      meshPrisms: entity === "IfcSpace" || column || slab || entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall") || (entity === "IfcCovering" && predefinedType === "CEILING"),
       meshPrismsAlong: entity === "IfcBeam" || entity === "IfcBeamStandardCase" || general.includes("IfcBeam"),
       slottedPrisms: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall"),
       notchedPrisms: slab,
       footprints: entity === "IfcSpace",
+      explainFaces: entity === "IfcSpace",
       arcOutlines: true,
       memberSections: column || entity === "IfcBeam" || entity === "IfcBeamStandardCase" || general.includes("IfcBeam") || entity === "IfcMember" || entity === "IfcMemberStandardCase" || general.includes("IfcMember"),
       topCuts: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall"),
@@ -1237,6 +1239,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       }
     }
     // Its own placement, and every one it is placed relative to, must be local, or it would come in at the wrong place.
+    // A room's faces that aren't one prism say why in its words (a sloped ceiling, say), not only "a mesh".
+    if (shape.unread === "a mesh" && shape.facesWhy) shape.unread = shape.facesWhy;
     const placementUnread = geo.placementUnread(placementRef);
     const local = placementUnread === null;
     if (placementUnread) shape.unread = placementUnread;

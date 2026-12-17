@@ -1,5 +1,6 @@
 import {
   formScheduleSupport,
+  unitSystemOf,
   type EvaluatedForm,
   type FormScheduleDef,
   type FormScheduleDefinition,
@@ -7,6 +8,7 @@ import {
   type ModelState,
   type ScheduleSource,
 } from "@permitzip/bim-kernel";
+import { formatQuantity, pinnedForProfile, PROFILE_METRIC_MM, qty, UNITS } from "@permitzip/bim-units";
 import { evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "./calc";
 import { evaluateExteriorSitePhotometrics } from "./exterior";
 
@@ -152,12 +154,19 @@ export function evaluateExteriorLuminaireSchedule(
   def: FormScheduleDefinition,
 ): EvaluatedForm {
   const result = evaluateExteriorSitePhotometrics(model, { gridSpacingFt: 10 });
+  // The saved field and its grouping stay in tenths of a foot. Use the same
+  // paired unit and precision as a schedule column pinned to decimal feet.
+  const height = unitSystemOf(model) === "metric"
+    ? pinnedForProfile("ft", { kind: "decimals", digits: 1 }, "length", PROFILE_METRIC_MM)
+    : null;
   const rows = result.luminaires.map((lum) => {
     const map: Readonly<Record<string, string>> = {
       marks: lum.marks.join(", "),
       type: `${lum.familyName} — ${lum.typeName}`,
       mounting: lum.mountingKind.replace(/_/g, " ").toUpperCase(),
-      mh_ft: `${lum.mountingHeightFt.toFixed(1)}'`,
+      mh_ft: height
+        ? formatQuantity(qty("length", lum.mountingHeightFt, "ft"), "length", PROFILE_METRIC_MM, height)
+        : `${lum.mountingHeightFt.toFixed(1)}'`,
       profile: lum.profileId,
       lumens: lum.ratedLumens.toLocaleString(),
       watts: `${lum.inputWatts.toFixed(0)} W`,
@@ -169,7 +178,13 @@ export function evaluateExteriorLuminaireSchedule(
       value: (path: string) => map[path] ?? "",
     };
   });
-  return listForm(model, def, rows);
+  const form = listForm(model, def, rows);
+  if (!height) return form;
+  const symbol = UNITS[height.unit].symbol.toUpperCase();
+  const headings = def.template.body.columns.map((col) =>
+    col.value.includes("{mh_ft}") ? col.heading.replace("(FT)", `(${symbol})`) : col.heading,
+  );
+  return { ...form, grid: { ...form.grid, headings } };
 }
 
 export const EXTERIOR_PHOTOMETRICS_SUMMARY_TEMPLATE: FormTemplate = {

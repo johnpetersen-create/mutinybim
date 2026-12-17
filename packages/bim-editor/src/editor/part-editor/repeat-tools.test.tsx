@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom'
+import { pickOption } from '../../../__tests__/fixtures/pick-option'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { exampleFoldingLeaves, isPartModel3, resolveDim, resolvePartModel, type PartModel2, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { RepeatTools } from './RepeatTools'
@@ -20,7 +21,7 @@ test('select several features, link spacing, then change to a circular pattern i
   const ui = render(<RepeatTools def={def} change={change} tool="pattern" sourceId="second_leaf" />)
   fireEvent.click(screen.getByRole('checkbox', { name: 'First leaf' }))
   set('Feature name', 'Panels')
-  set('Link Spacing to parameter', 'leaf_width')
+  pickOption('Link Spacing to parameter', 'Leaf width')
   set('Total items', '3')
   click('Y')
   click('Create pattern')
@@ -45,7 +46,7 @@ test('select several features, link spacing, then change to a circular pattern i
 test('a mirror follows a moving body and can be retargeted without changing its plane or joints', () => {
   const def = exampleFoldingLeaves()
   const ui = render(<RepeatTools def={def} change={change} tool="mirror" unit="mm" />)
-  set('Mirror plane', '+')
+  pickOption('Mirror plane', /New offset plane/)
   click('X')
   set('Plane offset', '-125')
   click('Create mirror')
@@ -56,7 +57,7 @@ test('a mirror follows a moving body and can be retargeted without changing its 
   expect(model.features[3]).toMatchObject({ kind: 'mirror', features: ['second_leaf'], plane: model.referencePlanes.at(-1)!.id })
   expect(model.bodies[1]!.features).toEqual(['second_leaf', model.features[3]!.id])
   ui.rerender(<RepeatTools def={mirrored} change={change} tool="mirror" index={3} unit="mm" />)
-  set('Mirror plane', 'base')
+  pickOption('Mirror plane', /^Base/)
   click('Apply changes')
   const edited = change.mock.calls[1]![0].model!
   expect(edited.features[3]).toMatchObject({ kind: 'mirror', plane: 'base' })

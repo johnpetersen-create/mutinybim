@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom'
+import { pickOption } from '../../../__tests__/fixtures/pick-option'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { createSymbolRegistry, importedBody, partSymbolLines, partTypeDefinitionSchema, resolveDim, resolvePartModel, setImportedBodySource,
   withSymbolRegistry, type ImportedBodyRef, type PartModel2, type PartTypeDefinition } from '@permitzip/bim-kernel'
@@ -102,7 +103,7 @@ test('registered symbol selection writes a live reference scoped to its pack reg
     render(<AssetTools tool="symbol" def={def} change={change} />)
     fireEvent.click(screen.getByText('Library'))
     expect(within(screen.getByLabelText('Library symbol')).getByText('Outlet')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('View'), { target: { value: 'below' } })
+    pickOption('View', 'Ceiling')
     fireEvent.click(screen.getByText('Add symbol'))
     const next = change.mock.calls[0]![0] as typeof def
     expect(next.model.symbols[0]).toMatchObject({ symbolId: 'test.outlet', view: 'below' })

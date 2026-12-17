@@ -4,7 +4,7 @@ import type { ModelState } from "@permitzip/bim-kernel";
 /** Construct the full campus once per suite, after add-ons are installed.
  * Replay a saved copy so every host has independent records, revisions,
  * approvals and private notes. No mesh, connector or route is omitted. */
-export function useShowcaseFixture(): (modelId?: string) => ModelState {
+export function withShowcaseFixture(): (modelId?: string) => ModelState {
   let saved: string;
   beforeAll(() => { saved = JSON.stringify(createShowcaseDemoModel()); });
   return (modelId = "showcase-demo") => {
