@@ -36,7 +36,7 @@ import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
-import { matchesPartBox } from "./box-evidence";
+import { boxFromEvidence, matchesPartBox } from "./box-evidence";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { unevenLayers } from "./uneven-layers";
@@ -1523,6 +1523,28 @@ function boxSeat(seat: PartSeat): PartSeat {
   return { ...seat, origin, box: { min: { x: -size.x / 2, y: -size.y / 2, z: 0 }, max: { x: size.x / 2, y: size.y / 2, z: size.z } } };
 }
 
+/**
+ * A seat for an exact box read from its shape (`boxFromEvidence`): at the middle of its bottom, turned as its sides
+ * are, the turn nearest the file's own so copies placed alike share a type. "tilted": a box not level and plumb.
+ */
+function evidenceSeat(p: ImportProduct): PartSeat | "tilted" | null {
+  const own = p.placement;
+  // The file's turn: its x axis, or its z axis where the x axis stands upright (a bar placed along its length).
+  const hint = [own?.xAxis, own?.zAxis].find((v) => v && Math.hypot(v.x, v.y) > 0.5);
+  const found = boxFromEvidence(p.geometry, hint ? (Math.atan2(hint.y, hint.x) * 180) / Math.PI : 0);
+  if (found === null || found === "tilted") return found;
+  const a = (found.rotationDeg * Math.PI) / 180;
+  const { x, y, z } = found.size;
+  return {
+    origin: found.origin,
+    rotationDeg: found.rotationDeg,
+    own: true,
+    why: null,
+    axes: { x: { x: Math.cos(a), y: Math.sin(a), z: 0 }, y: { x: -Math.sin(a), y: Math.cos(a), z: 0 }, z: { x: 0, y: 0, z: 1 } },
+    box: { min: { x: -x / 2, y: -y / 2, z: 0 }, max: { x: x / 2, y: y / 2, z } },
+  };
+}
+
 const HOST_AXES: PartSeat["axes"] = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
 
 /** Whether a part type made here is this box with these connectors: the same centre and size from its own point, the same connection points. */
@@ -1882,16 +1904,25 @@ const part: ImportRuleDef = {
     const mode = unclassed ? "unclassed" : category === "generic" ? "generic" : "approximate";
     const exact = mode !== "approximate";
     const placed = partSeat(p, b, mode);
-    const seat = unclassed ? boxSeat(placed) : placed;
+    let seat = unclassed ? boxSeat(placed) : placed;
     // The box is what products of one file type are matched on, so it is rounded steadily: the same box must give the same numbers at any turn.
     const length = exact ? (n: number) => Math.round(n * 1e6) / 1e6 : steady;
-    const size = { x: length(seat.box.max.x - seat.box.min.x), y: length(seat.box.max.y - seat.box.min.y), z: length(seat.box.max.z - seat.box.min.z) };
+    const sizeOf = (s: PartSeat) => ({ x: length(s.box.max.x - s.box.min.x), y: length(s.box.max.y - s.box.min.y), z: length(s.box.max.z - s.box.min.z) });
+    let size = sizeOf(seat);
     if (size.x < 1 || size.y < 1 || size.z < 1) return fail("it has no size");
     if (exact) {
       const centred = unclassed ? seat : boxSeat(seat);
       if (p.openings || p.features?.length) return fail(unclassed ? BOX_UNSURE : "it has separate openings or projections a generic box cannot keep");
       if ((unclassed && !seat.own) || !matchesPartBox(p.geometry, centred.origin, centred.rotationDeg, size)) {
-        return fail(unclassed ? BOX_UNSURE : p.geometry.unread ? `its shape is ${p.geometry.unread}, and a generic model here is the box around it` : NOT_A_BOX);
+        // The file's placement can't seat it (tilted, upside down, the box turned inside it): the box's own turn, read from its shape.
+        const own = evidenceSeat(p);
+        if (own === "tilted") return fail(TILTED_BOX);
+        const ownSize = own && sizeOf(own);
+        if (!own || !ownSize || ownSize.x < 1 || ownSize.y < 1 || ownSize.z < 1 || !matchesPartBox(p.geometry, own.origin, own.rotationDeg, ownSize)) {
+          return fail(unclassed ? BOX_UNSURE : p.geometry.unread ? `its shape is ${p.geometry.unread}, and a generic model here is the box around it` : NOT_A_BOX);
+        }
+        seat = own;
+        size = ownSize;
       }
     }
     if (unclassed && (!p.partExportClass || ctx.cls.source !== "builtin" || category !== "generic")) {
@@ -1974,6 +2005,7 @@ function extrusionVolume(x: ImportExtrusion): number {
   return Math.max(0, area(x.base) - (x.holes ?? []).reduce((sum, hole) => sum + area(hole), 0));
 }
 const BOX_UNSURE = "the importer could not verify a matching rectangular solid";
+const TILTED_BOX = "it is a box tilted out of level, and a generic model here only turns about the vertical";
 
 /** A product's box, when it is one: every corner a finite number. A box of NaN or infinite numbers is no size at all. */
 function readableBounds(p: ImportProduct): { readonly min: ImportPoint; readonly max: ImportPoint } | null {
