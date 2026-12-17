@@ -752,7 +752,7 @@ A piece of furniture or casework (`category`): a `width` by `depth` box centred 
 furniture(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width: Measure; readonly depth?: Measure; readonly height?: Measure; readonly baseOffset?: Measure; readonly category?: "furniture" | "casework"; readonly rotationDeg?: number; readonly label?: string; readonly typeId?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
 ```
 
-Topics: furniture, casework, cabinet, table, desk, counter, component, height, base offset, upper cabinet, ifc import
+Topics: furniture, casework, cabinet, place a cabinet, place furniture, kitchen cabinet, table, desk, counter, component, height, base offset, upper cabinet, ifc import
 
 <details><summary>Example script</summary>
 
