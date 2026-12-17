@@ -340,8 +340,9 @@ Draw a precast parking bay (columns, an L-beam, an inverted-tee girder, double t
 
 1. building.column with section "PC24X24"; building.footing under each column.
 2. building.beam with section "L42/24" or "IT42/24" for the ledger beams (an L-beam's ledge is on its left looking from `from`), "12DT30" for the tees, "SP72/8" for spandrels. An unknown name is refused with the list of sections.
-3. cost.takeoff: qto.volume (m³, true section area × length) and qto.mass by classId (struct.beam_precast, struct.column_precast, struct.footing_pad).
-4. cost.price with the estimator's own CostSourceDef (rates by classId, measure qto.volume, per yd3). Money stays in the script's process, never in the model.
+3. Tees under a site-cast topping are field-topped: section "12DT34+3" (a 2 in. flange; the topping is a building.floor). A tee cut down or cast wider: give its flange width as `width`; the stems stay where they are (see the field-topped-double-tees example).
+4. cost.takeoff: qto.volume (m³, true section area × length) and qto.mass by classId (struct.beam_precast, struct.column_precast, struct.footing_pad).
+5. cost.price with the estimator's own CostSourceDef (rates by classId, measure qto.volume, per yd3). Money stays in the script's process, never in the model.
 
 Uses: `building.column`, `building.footing`, `building.beam`, `cost.takeoff`, `cost.price`
 

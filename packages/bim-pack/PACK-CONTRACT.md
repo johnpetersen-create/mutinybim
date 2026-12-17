@@ -1036,6 +1036,11 @@ own words. Every name is trade-neutral.
   members; `withoutDropped` takes a dropped member off a link and a dropped link's name off the
   parts, and drops a link whose source is dropped (`linksLostWith` gives the reason for the report).
 
+- 1.14.0 (Dec 17 2026), additive. Computed tables receive `BlockTableModel`
+  with optional model settings. `tableUnits(model)` resolves each column's
+  unit, symbol and decimal precision using the same profile as schedules.
+  Existing renderers can still accept just elements. Without settings the
+  default remains imperial. No stored model or calculation changes.
 - 1.14.0 (Dec 17 2026), additive: `kernel.component_form` makes a detail
   component parametric. A form names a `kernel.symbol` row by `id` and gives
   its options as data (`choice`, `count`, `length` in mm, `flag`, `text`, each

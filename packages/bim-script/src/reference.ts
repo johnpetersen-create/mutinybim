@@ -2604,6 +2604,21 @@ export interface RiserCollection {
 }
 export interface MoveRiserSpec { readonly riser: string | RouteHandle; readonly to?: { readonly x: Measure; readonly y: Measure }; readonly by?: { readonly x: Measure; readonly y: Measure } }
 export interface MovedRiser extends RiserCollection { readonly movedIds: readonly string[]; readonly delta: { readonly x: number; readonly y: number } }
+export interface ChangeHeightSpec {
+  /** The runs to raise or lower (run segment ids; fittings and parts may be named too). */
+  readonly ids?: readonly string[];
+  /** Also every run segment, run fitting and part read or made whose id starts with one of these. */
+  readonly prefixes?: readonly string[];
+  /** Positive raises, negative lowers: units.mm(-250). */
+  readonly by: Measure;
+}
+export interface HeightChangeSet {
+  /** What the one move_elements moved: the runs, their fittings and taps, and the parts joined only to them. */
+  readonly elementIds: readonly string[]; readonly fittingIds: readonly string[]; readonly partIds: readonly string[];
+  /** Plumb pieces joined to something that stays: they stretch or shrink at the end that meets the move. */
+  readonly stretchIds: readonly string[]; readonly unmovableIds: readonly string[];
+}
+export interface ChangedHeight extends HeightChangeSet { readonly by: number }
 export interface MoveStackSpec { readonly stack: string | RouteHandle; readonly to?: { readonly x: Measure; readonly y: Measure }; readonly by?: { readonly x: Measure; readonly y: Measure } }
 export interface TrimExtendRunsOptions {
   readonly mode: "corner" | "single" | "multiple" | "axis";
@@ -2914,6 +2929,8 @@ export interface CopyTargetSpec {
   readonly level: string; readonly token?: string; readonly idMap?: Readonly<Record<string, string>>;
   /** Outside links to rejoin on this level: source-level element id → the element already here whose same-named connector takes the copy's port. Refused in words when not coincident, facing another way or incompatible. */
   readonly linkTo?: Readonly<Record<string, CopyLinkTarget>>;
+  /** Set this floor's copy higher (+) or lower (−) than the source: mm or a length. Its runs, fittings, taps and parts move together as routes.changeHeight moves them; a copied plumb piece joined to something that stays (a riser rejoined to this floor's air handler) stretches. Ceilings keep their height. */
+  readonly dzMm?: number | Measure;
 }
 export interface CopyToLevelsSpec {
   readonly ids?: readonly string[]; readonly prefixes?: readonly string[]; readonly levels: readonly (string | CopyTargetSpec)[];
@@ -2930,6 +2947,8 @@ export interface CopyDetached { readonly copyId: string; readonly field: "host" 
 export interface LevelCopyResult {
   readonly level: string; readonly levelName: string; readonly ids: Readonly<Record<string, string>>;
   readonly openEnds: readonly CopyOpenEnd[]; readonly rejoined: readonly CopyRejoined[]; readonly detached: readonly CopyDetached[];
+  /** mm higher (+) or lower (−) than the source (0 without dzMm); plumb pieces that stretched to reach it. */
+  readonly dzMm: number; readonly stretched: readonly string[];
 }
 export interface CopyToLevelsResult {
   readonly sourceLevel: string; readonly sourceLevelName: string; readonly copies: readonly LevelCopyResult[];
@@ -3264,6 +3283,8 @@ export interface RoutingZoneRule {
   readonly appliesTo: { readonly domains?: readonly ("duct" | "pipe" | "conduit" | "profile")[]; readonly discipline?: string; readonly services?: readonly string[]; readonly systems?: readonly string[]; readonly materials?: readonly string[]; readonly elementClasses?: readonly string[] };
   readonly allowedZones: readonly RoutingZoneKind[]; readonly disallowedWallTags?: readonly string[];
   readonly exemptSpacePatterns?: readonly string[]; readonly plenumClearanceMm?: number; readonly wallCavityToleranceMm?: number;
+  /** Require continuous coverage and this gap in mm between the wrapped run and modeled side faces. Zero accepts a flush fit. */
+  readonly wallFaceClearanceMm?: number;
 }
 export interface RoutingZoneViolation {
   readonly code: "routing_zone_violation" | "routing_zone_disallowed_wall"; readonly severity: "error" | "warning" | "info";

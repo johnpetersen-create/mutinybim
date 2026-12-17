@@ -258,10 +258,14 @@ describe("a lateral's takeoff follows its sloped trunk (#1115)", () => {
       expect(refusal(before, { type: "move_elements", ids: ["lat-f2"], delta: { x: FT, y: 100 } })).toContain("can only slide along its trunk");
     });
 
-    it("a height change on runs: the slope is the drain's to give, not the caller's", () => {
+    it("a height change on runs with a move across: the slope is the drain's to give, not the caller's", () => {
       expect(refusal(before, { type: "move_elements", ids: WHOLE, delta: { x: FT, y: 0 }, dzMm: -0.25 * IN })).toBe(
-        "Runs have no height of their own to change here; use Change height on the run, or move only parts up and down",
+        "Move runs up or down, or across, not both in one move; move them across first, then change their height",
       );
+    });
+
+    it("the stack lowered alone: its lateral would pull the wye off the level drain (#1377)", () => {
+      expect(refusal(before, { type: "move_elements", ids: WHOLE, delta: { x: 0, y: 0 }, dzMm: -0.25 * IN })).toContain("can only slide along its trunk");
     });
 
     it("a slide past the drain's end, in the kernel's own words", () => {

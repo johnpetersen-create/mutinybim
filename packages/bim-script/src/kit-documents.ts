@@ -3784,7 +3784,8 @@ export const documents = {
    * Tags every element of these categories in a view, each head placed clear
    * of the others and of notes and dimensions, as one edit. Members (beams,
    * columns, walls, slabs, footings) print their mark; a line member's tag sits
-   * at midspan. Returns how many it tagged, what it skipped (with why, and a
+   * at midspan, on the member itself when it is wide enough on paper to hold it
+   * (a double tee whose neighbours abut it). Returns how many it tagged, what it skipped (with why, and a
    * `code` for a member with no mark or a piece already tagged), and any tag
    * that had to sit across a grid line or section cut (with their ids).
    */

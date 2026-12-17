@@ -58,3 +58,20 @@ export function compactTaskHints<T extends { tasks: Record<string, string> }>(
   }
   return { ...index, tasks };
 }
+
+/** When even exact recipe aliases do not fit, spend remaining space on whole
+ * namespace hints. Always retain each namespace and every top-level lookup. */
+export function compactNamespaceHints<T extends { kit: string[] }>(
+  index: T, keys: readonly string[], limit = REFERENCE_INDEX_LIMIT,
+): T {
+  if (JSON.stringify(index).length < limit) return index;
+  const kit = index.kit.map((line, i) => keys[i] || line);
+  let space = limit - 1 - JSON.stringify({ ...index, kit }).length;
+  for (const [i, line] of index.kit.entries()) {
+    const extra = JSON.stringify(line).length - JSON.stringify(kit[i]).length;
+    if (extra > space) continue;
+    kit[i] = line;
+    space -= extra;
+  }
+  return { ...index, kit };
+}

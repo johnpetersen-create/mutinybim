@@ -39,7 +39,8 @@ import type { VisualAssetDecoderConfig, VisualAssetManager } from "./visual-asse
 import type { PhysicalSkyController, SunCsmController } from "./realistic-pipeline";
 import { updateDeviceGpuProfile, type DeviceResourceBudgets } from "./device-profile";
 import { PlanFootprintGrid } from "./plan-near-miss";
-import { ifcPlacementToScene, kernelToScene, MM, sceneToKernel, toColumnMajor, type Mat4Rows, type Vec3Tuple } from "./coords";
+import { kernelToScene, MM, sceneToKernel, type Mat4Rows, type Vec3Tuple } from "./coords";
+import { placeReference } from "./reference-placement";
 import { robustCore } from "./framing";
 import { solidsTopMm } from "./live-view";
 import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, routeJoinSolids, type ElevationRules, type RenderGroup, type Solid } from "./native-geometry";
@@ -106,6 +107,8 @@ interface LoadedEntry {
   /** Items of the IFC categories the open view hides. */
   toneHiddenIds: number[];
   readonly categoryIds: Map<string, number[]>;
+  /** Undoes the importer's recentring (the file's own base point), so a new placement can be applied without reloading. */
+  readonly toIfc: THREE.Matrix4;
   /** True when tone paint/category hides were deferred while the reference was hidden. */
   dirtyTone?: boolean;
 }
@@ -913,9 +916,7 @@ export class ModelViewer3D {
     // reference sits in its true IFC coordinates, then apply the link placement.
     const [cx = 0, cy = 0, cz = 0] = await model.getCoordinates();
     const toIfc = new THREE.Matrix4().makeTranslation(-cx, -cy, -cz);
-    const placement = spec.ifcPlacement ? new THREE.Matrix4().fromArray(toColumnMajor(ifcPlacementToScene(spec.ifcPlacement))) : new THREE.Matrix4();
-    model.object.applyMatrix4(placement.multiply(toIfc));
-    model.object.updateMatrixWorld(true);
+    placeReference(model.object, spec.ifcPlacement, toIfc);
     this.referenceRoot.add(model.object);
     this.gameWalk?.invalidateColliders();
     this.styleReferences(model.object);
@@ -924,12 +925,15 @@ export class ModelViewer3D {
     // Rooms and annotation are bookkeeping, not geometry anyone wants to look at.
     const hidden = await model.getItemsOfCategories([/^IFCSPACE$/, /^IFCANNOTATION$/, /^IFCOPENINGELEMENT$/]);
     const hiddenIds = Object.values(hidden).flat();
-    if (hiddenIds.length > 0) await model.setVisible(hiddenIds, false);
+    const levels = await storeyItems(model);
+    const info = { id: spec.id, label: spec.label, discipline: spec.discipline, loadMs: 0, levels } satisfies LoadedReference;
+    const entry: LoadedEntry = { model, info, hiddenIds, toneHiddenIds: [], categoryIds: new Map(), dirtyTone: false, toIfc };
+    // A replacement arrives after the view has already isolated its storey or plan.
+    if (this.isolatedLevel !== null || this.mode === "plan") await this.applyReferenceVisibility(entry);
+    else if (hiddenIds.length > 0) await model.setVisible(hiddenIds, false);
     await this.fragments.update(true);
     this.gameWalk?.invalidateColliders();
-    const levels = await storeyItems(model);
-    const info: LoadedReference = { id: spec.id, label: spec.label, discipline: spec.discipline, loadMs: Math.round(performance.now() - t0), levels };
-    const entry: LoadedEntry = { model, info, hiddenIds, toneHiddenIds: [], categoryIds: new Map(), dirtyTone: false };
+    info.loadMs = Math.round(performance.now() - t0);
     this.references.set(spec.id, entry);
     this.referencesBoxCache = null;
     if (this.referenceTones.has(spec.id) || this.sessionHiddenReferences.has(spec.id)) await this.applyReferenceTone(spec.id, entry);
@@ -955,6 +959,24 @@ export class ModelViewer3D {
 
   hasReference(id: string): boolean {
     return this.references.has(id);
+  }
+
+  /**
+   * Move a loaded reference to a new link placement without loading its file
+   * again (the person moved it with Adjust position). Its tone, hidden state,
+   * level isolation and selection stay; boxes, picking, clipping and streaming
+   * read the new placement from here on. False when it isn't loaded.
+   */
+  async setReferencePlacement(id: string, ifcPlacement: Mat4Rows | undefined): Promise<boolean> {
+    const entry = this.references.get(id);
+    if (!entry) return false;
+    placeReference(entry.model.object, ifcPlacement, entry.toIfc);
+    this.referencesBoxCache = null;
+    this.gameWalk?.invalidateColliders();
+    await this.fragments.update(true);
+    this.invalidateShadows();
+    await this.refreshOrbitFallback();
+    return true;
   }
 
   setReferenceVisible(id: string, visible: boolean) {
@@ -1079,9 +1101,10 @@ export class ModelViewer3D {
     if (specs.length === 0) return;
     const group = new THREE.Group();
     group.visible = this.references.get(referenceId)?.model.object.visible ?? true;
-    const { normal } = this.markerMaterial();
+    const { normal, selected } = this.markerMaterial();
+    const pick = this.selected;
     const items = specs.map((spec) => {
-      const sprite = new THREE.Sprite(normal);
+      const sprite = new THREE.Sprite(pick?.source === "marker" && pick.referenceId === referenceId && pick.markerId === spec.id ? selected : normal);
       sprite.scale.set(MARKER_SCREEN_SIZE, MARKER_SCREEN_SIZE, 1);
       sprite.userData.markerId = spec.id;
       sprite.userData.referenceId = referenceId;
@@ -4475,6 +4498,12 @@ export class ModelViewer3D {
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -elevationMm * MM);
     const point = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
     return point ? sceneToKernel(point) : null;
+  }
+
+  /** A file owns both its fragment ids and its device marker ids. */
+  get selectedReferenceId(): string | null {
+    const pick = this.selected;
+    return pick && pick.source !== "native" ? pick.referenceId : null;
   }
 
   async select(pick: Pick | null) {

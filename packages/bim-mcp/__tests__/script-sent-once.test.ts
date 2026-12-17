@@ -14,7 +14,7 @@
  * The runner here answers every run with one fixed output (the real runner is
  * proved by oss-local-end-to-end), so the cases read what the tools sent it.
  */
-import { compactTaskHints, withExampleTitles } from "../src/scripts/example-index";
+import { compactNamespaceHints, compactTaskHints, withExampleTitles } from "../src/scripts/example-index";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -327,6 +327,18 @@ describe("script-sent-once", () => {
     const result = withExampleTitles(input, ['A "title"', "Longer title"], budget, compact);
     expect(result).toEqual({ ...reduced, examples: ['one: A "title"', "two"] });
     expect(JSON.stringify(result).length).toBe(budget - 1);
+  });
+
+  it("budgets whole namespace hints after preserving top-level functions and all keys", () => {
+    const keys = ["routes", "", "parts"];
+    const index = { kit: ['routes (5): "duct"', "defineScript,scriptRefusalOf", "parts (2): box"], tasks: { load: "load" } };
+    const size = JSON.stringify(index).length;
+    expect(compactNamespaceHints(index, keys, size + 1)).toBe(index);
+    const short = { ...index, kit: ["routes", index.kit[1], index.kit[2]] };
+    const limit = JSON.stringify(short).length;
+    expect(compactNamespaceHints(index, keys, limit + 1)).toEqual(short);
+    expect(compactNamespaceHints(index, keys, limit).kit).toEqual(["routes", index.kit[1], "parts"]);
+    expect(index.kit[0]).toBe('routes (5): "duct"');
   });
 
   it("prefers redundant task hints and only compacts tasks resolving to the same recipe", () => {
