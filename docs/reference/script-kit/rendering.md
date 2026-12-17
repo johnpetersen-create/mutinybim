@@ -24,6 +24,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.setViewAtmosphere`](#renderingsetviewatmosphere): Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view.
 - [`rendering.stillSpec`](#renderingstillspec): Validates and builds a deterministic high-resolution still render specification (1080p/1440p/4K UHD, PNG/JPEG/WebP or 16-bit HDR EXR, realtime or progressive studio/path-traced samples).
 - [`rendering.cameraPath`](#renderingcamerapath): Validates and builds a smooth multi-keyframe Catmull-Rom `CameraPath` with typed eye/target coordinates, FOV, easing, and optional solar/atmosphere transitions for flythrough previews and video export.
+- [`rendering.saveFlythrough`](#renderingsaveflythrough): Saves a presentation flythrough video in the model: shots (saved 3D views or eye/target), travel and hold seconds, a caption per shot, full-frame title cards and a soundtrack address.
+- [`rendering.flythroughs`](#renderingflythroughs): Lists the model's saved presentation flythroughs with their video length, shots (label, caption, time, hold, camera), title cards and soundtrack.
 - [`rendering.setMaterialUv`](#renderingsetmaterialuv): Sets or clears per-element texture UV scale, offset, and rotation overrides (`material.uv_*`) to align brick courses, tile joints, or wood grain in 3D rendering.
 - [`rendering.importSiteBuildingsGeoJson`](#renderingimportsitebuildingsgeojson): Ingests a WGS84 GeoJSON FeatureCollection of surrounding building footprints into `site.visualContext.surroundingMassing`, parsing OSM height/levels tags and anchoring to `site.location` + `trueNorthDeg`.
 - [`rendering.importSiteDemGrid`](#renderingimportsitedemgrid): Converts a WGS84 gridded DEM elevation raster into a native `civil.grading_surface` TIN anchored to `site.location`.
@@ -587,6 +589,68 @@ export default defineScript({
       ],
     });
     ctx.report("Camera path", path);
+  },
+});
+```
+
+</details>
+
+## rendering.saveFlythrough
+
+Saves a presentation flythrough video in the model: shots (saved 3D views or eye/target), travel and hold seconds, a caption per shot, full-frame title cards and a soundtrack address. It is stored on a 3D view that Render Export lists, previews and exports as WebM with captions burned in and the soundtrack mixed in. Returns the view id; the same id replaces it.
+
+```ts
+saveFlythrough(ctx: ScriptContext, spec: FlythroughSpecInput): string
+```
+
+Topics: rendering, flythrough, fly-through, fly through, presentation, video, movie, animation, walkthrough, tour, storyboard, shots, caption, captions, subtitle, title card, soundtrack, music, audio, webm, render video, export video, county, planning
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["view"] },
+  parameters: {},
+  run(ctx) {
+    const aerial = rendering.realisticView(ctx, { name: "Aerial", eye: [units.ft(-140), units.ft(-160), units.ft(150)], target: [units.ft(70), units.ft(30), units.ft(10)] });
+    const gym = rendering.realisticView(ctx, { name: "Fitness", eye: [units.ft(86), units.ft(30), units.ft(5.5)], target: [units.ft(150), units.ft(30), units.ft(2)], fovDeg: 60 });
+    rendering.saveFlythrough(ctx, {
+      name: "Riverside Commons — Presentation",
+      shots: [
+        { view: aerial, caption: "Riverside Commons: 196 homes over shops" },
+        { view: gym, travelSec: 6, holdSec: 2, caption: "Fitness overlooks the pool deck" },
+      ],
+      titleCards: [{ title: "Riverside Commons", subtitle: "Planning review", durationSec: 3 }],
+      soundtrack: { uri: "https://media.example.com/theme.mp3", volume: 0.7 },
+    });
+  },
+});
+```
+
+</details>
+
+## rendering.flythroughs
+
+Lists the model's saved presentation flythroughs with their video length, shots (label, caption, time, hold, camera), title cards and soundtrack.
+
+```ts
+flythroughs(ctx: ScriptContext): readonly SavedFlythroughInfo[]
+```
+
+Topics: rendering, flythrough, presentation, video, storyboard, captions, list, read back
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["view"] },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Flythroughs", rendering.flythroughs(ctx).map((f) => ({ name: f.name, seconds: f.durationSec, captions: f.shots.map((s) => s.caption) })));
   },
 });
 ```

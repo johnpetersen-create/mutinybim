@@ -283,7 +283,7 @@ export interface DraftLeaderSpec {
 
 export interface DraftNoteSpec {
   readonly view: string;
-  /** Top-left corner of the note box (view coordinates, or paper coordinates on a sheet). */
+  /** Top-left corner of the note box: view coordinates in a view; on a sheet, paper millimetres from the sheet's top-left corner (y down). */
   readonly at: DraftPoint;
   /** Plain multi-line text (newlines become paragraphs). Provide either `text` or `paragraphs`. */
   readonly text?: string;

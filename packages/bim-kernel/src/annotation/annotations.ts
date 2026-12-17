@@ -1,3 +1,4 @@
+import { viewSpotElevationOffsetMm } from "../layout/view-graphics-point";
 import { elementsOfKind } from "../store";
 import { segmentSpansInOutline } from "../geometry";
 import { modelLevels, viewModelLevel } from "../levels";
@@ -814,8 +815,9 @@ export function dimensionLabels(model: Pick<ModelState, "elements"> & { readonly
     case "diameter":
       return values.map((v) => dimText(spec, `Ø ${formatLength(v, style)}`));
     case "spot_elevation": {
-      if (values.length === 0) return [dimText(spec, "EL. ?")];
-      const v = values[0] ?? 0;
+      const offset = view ? viewSpotElevationOffsetMm(model.elements, view) : 0;
+      if (values.length === 0 || offset === null) return [dimText(spec, "EL. ?")];
+      const v = (values[0] ?? 0) + offset;
       const body = formatLength(v, style);
       if (spec.prefix) {
         const sign = v < -1e-4 ? "-" : "";

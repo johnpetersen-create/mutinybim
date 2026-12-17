@@ -224,7 +224,7 @@
       "scope": "Six host and elevation checks on three synthetic proposals using the pinned #443 path.",
       "boundary": [
         "packages/bim-ifc/src/import/read-products.ts",
-        "services/bim-authority/src/import/land.ts"
+        "packages/bim-sync/src/branches/import-land.ts"
       ],
       "assertions": [
         {

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { Camera, CircleAlert, Download, Play, Plus, Square, X } from 'lucide-react'
+import { Camera, CircleAlert, Clapperboard, Download, Music, Play, Plus, Square, X } from 'lucide-react'
 import {
   STILL_RESOLUTION_PRESETS,
   cameraPathDurationSec,
@@ -63,6 +63,24 @@ export interface RenderFlythroughRequest {
   readonly mode: 'auto' | 'video' | 'frames'
 }
 
+/** A saved presentation flythrough (a 3D view's `flythrough`) offered in the Flythrough tab, keyed by its camera path id. */
+export interface RenderExportStoryboardInfo {
+  readonly viewId: string
+  /** Video length with title cards and holds. */
+  readonly durationSec: number
+  readonly shots: readonly { readonly label?: string; readonly caption?: string; readonly holdSec?: number }[]
+  readonly titleCards: readonly { readonly title: string; readonly subtitle?: string; readonly atShot: number; readonly durationSec: number }[]
+  readonly soundtrack?: { readonly uri: string; readonly title?: string; readonly credit?: string }
+}
+
+/** What a storyboard preview shows right now (captions and title cards are drawn on the export, listed here while previewing). */
+export interface RenderFlythroughPreviewFrame {
+  readonly shotLabel?: string
+  readonly caption?: string
+  readonly title?: string
+  readonly subtitle?: string
+}
+
 /** Live frame readout for an in-flight flythrough export. */
 export interface RenderFlythroughProgressInfo {
   readonly frame: number
@@ -119,6 +137,10 @@ export interface RenderExportDialogProps {
   readonly flythroughStatus?: string | null
   /** Optional error notice displayed in the Flythrough tab. */
   readonly flythroughError?: string | null
+  /** Saved flythroughs (storyboards) by camera path id: shots, captions, title cards, soundtrack. */
+  readonly storyboards?: Readonly<Record<string, RenderExportStoryboardInfo>>
+  /** The caption or title card on screen during a storyboard preview. */
+  readonly previewFrame?: RenderFlythroughPreviewFrame | null
 }
 
 type RenderTabId = 'still' | 'flythrough'
@@ -198,6 +220,7 @@ const FLYTHROUGH_MODE_OPTIONS: readonly FlythroughModeOption[] = [
 
 const DEFAULT_STILL_QUALITY = 0.92
 const EMPTY_PATHS: readonly CameraPath[] = []
+const EMPTY_STORYBOARDS: Readonly<Record<string, RenderExportStoryboardInfo>> = {}
 const EMPTY_VIEWS: readonly RenderExportSavedViewItem[] = []
 
 function isStillResolutionPreset(value: string): value is StillResolutionPreset {
@@ -226,7 +249,10 @@ function formatDurationSec(seconds: number): string {
   return Number.isInteger(seconds) ? `${seconds}s` : `${seconds.toFixed(1)}s`
 }
 
-function formatCameraPathOptionLabel(path: CameraPath): string {
+function formatCameraPathOptionLabel(path: CameraPath, storyboard?: RenderExportStoryboardInfo): string {
+  if (storyboard) {
+    return `${path.name} (Saved flythrough · ${storyboard.shots.length} shots · ${formatDurationSec(storyboard.durationSec)})`
+  }
   const duration = formatDurationSec(cameraPathDurationSec(path))
   return `${path.name} (${path.keyframes.length} keyframes · ${duration} · ${path.fps} fps)`
 }
@@ -273,6 +299,8 @@ export function RenderExportDialog({
   flythroughProgress = null,
   flythroughStatus = null,
   flythroughError = null,
+  storyboards = EMPTY_STORYBOARDS,
+  previewFrame = null,
 }: RenderExportDialogProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<RenderTabId>('still')
@@ -299,6 +327,7 @@ export function RenderExportDialog({
     if (cameraPaths.length === 0) return null
     return cameraPaths.find((path) => path.id === selectedPathId) ?? cameraPaths[0] ?? null
   }, [cameraPaths, selectedPathId])
+  const selectedStoryboard = selectedPath ? storyboards[selectedPath.id] : undefined
 
   useEffect(() => {
     const resolvedId = selectedPath?.id ?? ''
@@ -671,7 +700,7 @@ export function RenderExportDialog({
                     <SelectGroup>
                       {cameraPaths.map((path) => (
                         <SelectItem key={path.id} value={path.id} className="text-xs">
-                          {formatCameraPathOptionLabel(path)}
+                          {formatCameraPathOptionLabel(path, storyboards[path.id])}
                         </SelectItem>
                       ))}
                     </SelectGroup>
@@ -696,9 +725,15 @@ export function RenderExportDialog({
                 >
                   <span className="font-medium text-foreground">{selectedPath.name}</span>
                   <div className="flex items-center gap-1.5 tabular-nums text-muted-foreground">
-                    <span>{selectedPath.keyframes.length} keyframes</span>
+                    {selectedStoryboard ? (
+                      <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                        <Clapperboard data-icon="inline-start" />
+                        Saved flythrough
+                      </Badge>
+                    ) : null}
+                    <span>{selectedPath.keyframes.length} {selectedStoryboard ? 'shots' : 'keyframes'}</span>
                     <span>·</span>
-                    <span>{formatDurationSec(cameraPathDurationSec(selectedPath))}</span>
+                    <span>{formatDurationSec(selectedStoryboard ? selectedStoryboard.durationSec : cameraPathDurationSec(selectedPath))}</span>
                     <span>·</span>
                     <span>{selectedPath.fps} fps</span>
                     {selectedPath.loop ? (
@@ -710,6 +745,60 @@ export function RenderExportDialog({
                 </div>
               ) : null}
             </Field>
+
+            {selectedStoryboard ? (
+              <div
+                className="flex flex-col gap-2 rounded-md border border-border px-3 py-2.5 text-xs"
+                data-testid="render-storyboard"
+              >
+                <ol className="flex max-h-40 flex-col gap-1 overflow-y-auto" data-testid="render-storyboard-shots">
+                  {selectedStoryboard.titleCards
+                    .filter((card) => card.atShot === 0)
+                    .map((card, i) => (
+                      <li key={`card-start-${i}`} className="text-muted-foreground">
+                        Title card · <span className="font-medium text-foreground">{card.title}</span>
+                        {card.subtitle ? ` — ${card.subtitle}` : ''} · {formatDurationSec(card.durationSec)}
+                      </li>
+                    ))}
+                  {selectedStoryboard.shots.map((shot, i) => (
+                    <li key={`shot-${i}`} className="flex flex-col">
+                      <span className="font-medium text-foreground">
+                        {i + 1}. {shot.label ?? `Shot ${i + 1}`}
+                        {shot.holdSec ? <span className="font-normal text-muted-foreground"> · hold {formatDurationSec(shot.holdSec)}</span> : null}
+                      </span>
+                      {shot.caption ? <span className="text-muted-foreground">“{shot.caption}”</span> : null}
+                      {selectedStoryboard.titleCards
+                        .filter((card) => card.atShot === i + 1)
+                        .map((card, j) => (
+                          <span key={`card-${i}-${j}`} className="text-muted-foreground">
+                            Title card · <span className="font-medium text-foreground">{card.title}</span>
+                            {card.subtitle ? ` — ${card.subtitle}` : ''} · {formatDurationSec(card.durationSec)}
+                          </span>
+                        ))}
+                    </li>
+                  ))}
+                </ol>
+                {selectedStoryboard.soundtrack ? (
+                  <p className="flex items-start gap-1.5 text-muted-foreground" data-testid="render-storyboard-soundtrack">
+                    <Music className="mt-0.5 size-3 shrink-0" aria-hidden />
+                    <span>
+                      Soundtrack: <span className="text-foreground">{selectedStoryboard.soundtrack.title ?? selectedStoryboard.soundtrack.uri}</span>
+                      {selectedStoryboard.soundtrack.credit ? ` (${selectedStoryboard.soundtrack.credit})` : ''}. Mixed into WebM exports; PNG frames are silent.
+                    </span>
+                  </p>
+                ) : null}
+                {previewingFlythrough && previewFrame ? (
+                  <p role="status" className="rounded-sm bg-muted px-2 py-1 text-foreground" data-testid="render-storyboard-now">
+                    {previewFrame.title
+                      ? `Title card: ${previewFrame.title}${previewFrame.subtitle ? ` — ${previewFrame.subtitle}` : ''}`
+                      : `${previewFrame.shotLabel ?? 'Shot'}${previewFrame.caption ? ` — “${previewFrame.caption}”` : ''}`}
+                  </p>
+                ) : null}
+                <p className="text-[11px] text-muted-foreground">
+                  Captions and title cards are burned into the exported video and PNG frames.
+                </p>
+              </div>
+            ) : null}
 
             <Field className="gap-1.5">
               <FieldLabel

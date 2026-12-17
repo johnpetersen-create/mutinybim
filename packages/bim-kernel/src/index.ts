@@ -16,6 +16,7 @@ export * from "./parts";
 export * from "./part-model/travel-contact";
 export * from "./services";
 export * from "./ids";
+export { editDistance } from "./edit-distance";
 export * from "./part-commands";
 export * from "./part-model";
 export * from "./part-mount";
@@ -351,6 +352,7 @@ export { planAreaCoverage, type PlanAreaCoverage } from "./placement/plan-covera
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
 export * from "./view-atmosphere";
 export * from "./camera-path";
+export * from "./flythrough";
 export * from "./drawing/spec-sheet";
 // Configurable spatial containment and routing-zone policy rules.
 export * from "./policy/routing-zones";

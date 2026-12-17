@@ -852,6 +852,7 @@ describe("createShowcaseDemoModel", () => {
       "C-103",
       "C-104",
       "C-105",
+      "C-106",
       "C-301",
       "C-302",
       "E-001",
@@ -869,6 +870,7 @@ describe("createShowcaseDemoModel", () => {
       "G-025",
       "G-026",
       "G-027",
+      "G-028",
       "G-057",
       "G-058",
       "G-439",
@@ -1172,6 +1174,17 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("SMH-1");
         expect(plainSvg).toContain("OF-1");
         expect(plainSvg).not.toContain("CE-1");
+        // Bug #7: C-101 prints project elevations and says where project zero sits in NAVD88; no canned FFE.
+        const c101Text = scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+        expect(c101Text).toEqual(expect.arrayContaining(["ELEVATIONS: PROJECT", "PROJECT ZERO = 102.00' NAVD88", "PROPOSED BUILDING PAD — FFE 0.00'"]));
+      }
+      if (sh.number === "C-106") {
+        // Bug #7: the same grading in NAVD88 — contours on whole datum feet, FFE from the Level 1 slab top.
+        const c106Text = scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+        expect(c106Text).toEqual(expect.arrayContaining(["ELEVATIONS: NAVD88", "PROJECT ZERO = 102.00' NAVD88", "PROPOSED BUILDING PAD — FFE 102.00' NAVD88"]));
+        const contourFeet = c106Text.filter((t) => /^(EG|FG) -?\d+'$/.test(t)).map((t) => Number(t.slice(3, -1)));
+        expect(contourFeet.length).toBeGreaterThan(0);
+        expect(contourFeet.every((ft) => ft > 90 && ft < 110)).toBe(true);
       }
       if (sh.number === "C-103") {
         const plainSvg = svg.replace(/\u00a0/g, " ");

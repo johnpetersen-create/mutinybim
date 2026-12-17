@@ -8,6 +8,7 @@ import type { FieldBlockSpec } from "./blocks/types";
 import type { Discipline, ElementId, ModelElementBase, Partition, Vec2, ViewElement, BimElement } from "./types";
 import type { CropBox3d, View3dCamera } from "./view3d";
 import type { ViewAtmosphere } from "./view-atmosphere";
+import type { Flythrough } from "./flythrough";
 import type { FormScheduleDefinition } from "./schedules/forms/types";
 import type { ScheduleDefinition, ScheduleDefinitionV2 } from "./schedules/definition";
 import type { CategoryOverrides } from "./categories/types";
@@ -296,7 +297,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "workingFor" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
+  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -383,6 +384,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "camera3d",
   "cropBox3d",
   "atmosphere",
+  "flythrough",
   "workingFor",
 ]);
 
@@ -664,6 +666,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly cropBox3d?: CropBox3d;
   /** 3D views only: saved lighting, solar time, HDRI environment, exposure, emitter override, and site-context visibility (`view-atmosphere.ts`). */
   readonly atmosphere?: ViewAtmosphere;
+  /** 3D views only: a saved presentation flythrough (shots, captions, title cards, soundtrack; `flythrough.ts`). Stored only when peers advertise `views:flythrough`. */
+  readonly flythrough?: Flythrough;
   /** 3D views only: the user id whose working 3D view this is. */
   readonly workingFor?: string;
 }

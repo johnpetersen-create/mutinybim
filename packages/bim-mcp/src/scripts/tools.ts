@@ -1,5 +1,5 @@
 import { compactNamespaceHints, compactTaskHints, REFERENCE_INDEX_LIMIT, withExampleTitles } from "./example-index";
-import { stringifyToolJson } from "../answers";
+import { cappedElementIds, stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -89,7 +89,7 @@ import {
 } from "../branches";
 import { libraryPartTypesFor } from "./library-parts";
 import type { LibrarySaveResult, ModelAccess, ModelArgs, ScriptAnalysisResult, ScriptExportedFile, ScriptLibrary, ScriptRenderedImage, ScriptToolHost, ToolResult } from "../host";
-import { confirmedExportModel, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, scriptExportManifest, writeScriptExports } from "./deferred-export";
+import { confirmedExportModel, exportSourceArgs, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, scriptExportManifest, writeScriptExports } from "./deferred-export";
 import { actionReceipt, reviewInput, withActionResult } from "./action-receipt";
 import { BRANCH_ARG, PROJECT_SCHEMAS, type CoreSchemas } from "../schemas";
 import { BRANCH_CLOSE_APPROVAL_REASON, BRANCH_MERGE_INTO_APPROVAL_REASON, branchActionChange, editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport, type ScriptEditChangeReport } from "./change-summary";
@@ -1303,7 +1303,7 @@ function stoppedBody(
     code: stopped.code,
     message: clip(words),
     ...(excerpt ? { excerpt } : {}),
-    ...(stopped.code === "step_refused" ? { kernel_code: stopped.kernel_code, element_ids: stopped.element_ids } : {}),
+    ...(stopped.code === "step_refused" ? { kernel_code: stopped.kernel_code, ...cappedElementIds(stopped.element_ids) } : {}),
     ...blockingDecisionFields(words, head, includePrivateNotes),
     ...(cap ? { retry: "Change the script or its values first; this exact run will stop the same way and is not run again in this thread." } : {}),
     ...(repeated ? { not_run: true } : {}),
@@ -1471,6 +1471,12 @@ async function carriedBranchNames(session: { request: AgentSession["request"]; b
 const STALE_BASE_GUIDANCE =
   "Use branches.create(name) to isolate concurrent edits on a branch, or refresh the preview with bim_run_script before retrying.";
 
+/** Only shorten the response. The stale-preview decision sees every conflicting id. */
+function conflictFields(ids: readonly string[]) {
+  const { element_ids, ...count } = cappedElementIds(ids);
+  return { conflicting_element_ids: element_ids, ...count };
+}
+
 function staleBaseToolResult(
   expectedRevision: number,
   currentRevision: number,
@@ -1542,7 +1548,7 @@ function checkLines(check: OutputCheck) {
       ...(more > 0 ? [{ more_types: more, message: `${more} more part types aren't listed here; define fewer types in one run to see each one's checks.` }] : []),
     ];
   }
-  return check.batches.map((b) => ({ label: b.label, steps: b.steps, status: b.status, ...(b.status === "refused" ? { message: clip(b.message), kernel_code: b.kernel_code, element_ids: b.element_ids } : {}), reopens: b.reopens.slice(0, 5), quantity_changes: b.quantityChanges.slice(0, 8) }));
+  return check.batches.map((b) => ({ label: b.label, steps: b.steps, status: b.status, ...(b.status === "refused" ? { message: clip(b.message), kernel_code: b.kernel_code, ...cappedElementIds(b.element_ids) } : {}), reopens: b.reopens.slice(0, 5), quantity_changes: b.quantityChanges.slice(0, 8) }));
 }
 
 /** Every part type a part script makes, as the call that saves them names it. */
@@ -2549,7 +2555,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               };
               mergeOutputWarnings(outWarnings);
               const refused = refusedBatch(check);
-              if (refused) Object.assign(body, { kernel_code: refused.kernel_code, element_ids: refused.element_ids });
+              if (refused) Object.assign(body, { kernel_code: refused.kernel_code, ...cappedElementIds(refused.element_ids) });
               ok = ok && check.ok;
             }
           });
@@ -2661,7 +2667,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             message: clip(got.refused),
             ...(excerpt ? { excerpt } : {}),
             kernel_code: got.kernel_code,
-            element_ids: got.element_ids,
+            ...cappedElementIds(got.element_ids),
             ...blockingDecisionFields(got.refused, run.head, allowPriv),
             ...idPart(sid, true),
             ...(sid && excerpt ? { fix_hint: inspectHint(sid) } : {}),
@@ -2689,9 +2695,10 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                 : null,
             }
           : {};
-        const exportDestinationIssue = exportRequests.length ? helpers.exportDestinationIssue?.(args) : undefined;
+        const exportTarget = exportRequests.length && args.model_id ? exportSourceArgs(args, run.head.modelId) : undefined;
+        const exportDestinationIssue = exportRequests.length ? helpers.exportDestinationIssue?.(exportTarget ?? args) : undefined;
         const plannedExports = !readOnly && exportRequests.length > 0 && got.output.kind !== "branch_action"
-          ? scriptExportManifest(args, got.output.kind, run.slice.revision, exportRequests) : undefined;
+          ? scriptExportManifest(exportTarget ?? args, got.output.kind, run.slice.revision, exportRequests) : undefined;
         const plannedAnalyses = !readOnly && analysisRequests.length > 0
           ? {
               dry_run: true,
@@ -2909,7 +2916,13 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const hasAnalysisWriteback = analysisRequests.some((r) => r.writeback === true);
         const effectiveSelection = pin?.element_ids ?? args.selection;
         const boundHash = pinnedOutputHash(got.hash, pin);
-        const ran: KeptPreview = { projectId: args.project_id, modelId: effectiveModelId ?? null, ...(effectiveBranch !== undefined ? { branch: effectiveBranch } : {}), level: args.level ?? null, zone: args.zone ?? null, values, selection: effectiveSelection ?? null, ...(pin ? { selectionContext: pin } : {}), outputHash: boundHash, at: nowMs(helpers) };
+        // A branch name or a thread bookmark can change between preview and approval,
+        // even when both models have the same revision. Pin both the kept preview
+        // and the generated call to the copy the export manifest names.
+        const pinnedExport = plannedExports && !pin ? exportTarget : undefined;
+        const previewModelId = pinnedExport?.model_id ?? effectiveModelId;
+        const previewBranch = pinnedExport ? (run.branchesAvailable ? pinnedExport.branch : undefined) : effectiveBranch;
+        const ran: KeptPreview = { projectId: args.project_id, modelId: previewModelId ?? null, ...(previewBranch !== undefined ? { branch: previewBranch } : {}), level: args.level ?? null, zone: args.zone ?? null, values, selection: effectiveSelection ?? null, ...(pin ? { selectionContext: pin } : {}), outputHash: boundHash, at: nowMs(helpers) };
         if (got.output.kind === "edits" && (got.output.steps === 0 || noModelChanges)) {
           if (got.output.steps === 0 && !noModelChanges && hasPreviewWriteback && effectiveModelId && !action && !pin) {
             const byId = await notePreviewQuietly(store, kept, ran);
@@ -3115,7 +3128,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           const script = byId && reviewRecord ? { script: { id: reviewRecord.id } } : { script: scriptEcho(resolved.script), values, ...(effectiveSelection ? { selection: effectiveSelection } : {}) };
           return withImages({
             ...body,
-            apply_with: { tool: SCRIPT_APPLY_TOOL, args: { project_id: args.project_id, model_id: effectiveModelId, ...(effectiveBranch ? { branch: effectiveBranch } : {}), ...(args.level ? { level: args.level } : {}), ...(args.zone ? { zone: args.zone } : {}), base_revision: run.slice.revision, ...script, ...(pin ? { selection_context: pin } : {}), output_hash: boundHash, label: got.output.label, steps: got.output.steps, changes: body.changes, approval, ...(receipt ? { action_receipt_id: receipt.id } : {}) } },
+            apply_with: { tool: SCRIPT_APPLY_TOOL, args: { project_id: args.project_id, model_id: previewModelId, ...(previewBranch ? { branch: previewBranch } : {}), ...(args.level ? { level: args.level } : {}), ...(args.zone ? { zone: args.zone } : {}), base_revision: run.slice.revision, ...script, ...(pin ? { selection_context: pin } : {}), output_hash: boundHash, label: got.output.label, steps: got.output.steps, changes: body.changes, approval, ...(receipt ? { action_receipt_id: receipt.id } : {}) } },
             next: plannedExports
               ? "Show the person the proposed model changes and export manifest. Send apply_with.args unchanged. If approved, the files are exported from the revision that was actually saved."
               : "Show the person what it does. To land it call bim_apply_output with apply_with.args unchanged; nothing changes until they click Approve, and one Undo removes it.",
@@ -3138,7 +3151,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           ...body,
           apply_with: {
             tool: SCRIPT_SAVE_PART_TYPE_TOOL,
-            args: { project_id: args.project_id, ...(args.model_id ? { model_id: args.model_id } : {}), ...(plannedExports ? { base_revision: run.slice.revision } : {}), ...script, output_hash: got.hash, parts: partRows(got.output), ...(resolved.script.saved ? {} : { save_as: { key: "<firm>.<name>", name: "<name>", version: "1.0.0" } }) },
+            args: { project_id: args.project_id, ...(previewModelId ? { model_id: previewModelId } : {}), ...(previewBranch ? { branch: previewBranch } : {}), ...(plannedExports ? { base_revision: run.slice.revision } : {}), ...script, output_hash: got.hash, parts: partRows(got.output), ...(resolved.script.saved ? {} : { save_as: { key: "<firm>.<name>", name: "<name>", version: "1.0.0" } }) },
           },
           next: resolved.script.saved
             ? "To save these part types to the firm library call bim_save_part_type with apply_with.args; the person approves it first."
@@ -3231,7 +3244,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const got = await checked(helpers, run);
         const allowPriv = run.slice.includePrivateNotes === true;
         if ("stopped" in got) return json({ ...stoppedBody(got.stopped, false, undefined, run.head, allowPriv, resolved.script.source), ...unattempted });
-        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true, ...unattempted });
+        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, ...cappedElementIds(got.element_ids), ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true, ...unattempted });
         if (got.change.resolvedStoreys && !run.slice.features.includes(PROTOCOL_FEATURES.scriptExactReview)) {
           return json({ status: "refused", message: STOREY_PIN_REQUIRED, nothing_changed: true, ...unattempted });
         }
@@ -3239,7 +3252,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           return json({ status: "refused", kind: "branch_action", action: "close", message: got.closeTarget.message, nothing_changed: true });
         }
         const differs = mismatch(pinnedArgs, got, run, strictRevision, resolved.script.reads);
-        if (differs) return json({ ...differs, nothing_changed: true, ...unattempted });
+        if (differs) return json({
+          ...differs,
+          ...(differs.conflicting_element_ids ? conflictFields(differs.conflicting_element_ids) : {}),
+          nothing_changed: true, ...unattempted,
+        });
         const rebasedFrom = !strictRevision && run.slice.revision > args.base_revision ? args.base_revision : undefined;
         if (got.output.kind === "branch_action") {
           const liveProblem = validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers.branchWriteRefusal);
@@ -3500,7 +3517,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             kind: "verified-script-run", scriptId: resolved.script.kept?.id ?? null, sourceHash: resolved.script.seed,
             level: normArgs.level ?? null, zone: normArgs.zone ?? null, values: bound.values, selection: bound.selection ?? [],
           });
-          const baseProposal = editsProposal(normArgs, got.output.label, got.change, {
+          const baseProposal = editsProposal(exports.length ? { ...normArgs, model_id: run.head.modelId } : normArgs, got.output.label, got.change, {
             baseRevision: revision, previewHash, outputHash: args.output_hash,
           }, exports, undefined, pin, args.output_hash, analyses);
           const declined = await gate(helpers, server, extra, baseProposal, unattempted);
@@ -3556,14 +3573,14 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             return json({ status: "stale_preview", message: "The exact action inputs no longer match the recorded review. Preview again.", nothing_changed: true, ...unattempted });
           }
         }
-        const exportDestinationIssue = exports.length ? helpers.exportDestinationIssue?.(normArgs) : undefined;
+        const exportDestinationIssue = exports.length ? helpers.exportDestinationIssue?.(exportSourceArgs(normArgs, run.head.modelId)) : undefined;
         if (exportDestinationIssue) return json({ status: "refused", message: exportDestinationIssue, nothing_changed: true, ...unattempted });
         const previewHash = hashApprovalPreview({
           kind: "verified-script-run", scriptId: resolved.script.kept?.id ?? null, sourceHash: resolved.script.seed,
           level: normArgs.level ?? null, zone: normArgs.zone ?? null, values: bound.values, selection: bound.selection ?? [],
         });
         const planReview = "after" in got.change ? helpers.reviewScriptPlan?.(run.head, got.change.after, got.change.changedIds) : undefined;
-        const baseProposal = editsProposal(normArgs, got.output.label, got.change, {
+        const baseProposal = editsProposal(exports.length ? { ...normArgs, model_id: run.head.modelId } : normArgs, got.output.label, got.change, {
           baseRevision: revision, previewHash, outputHash: args.output_hash,
         }, exports, planReview, pin, args.output_hash, analyses);
         const declined = await gate(helpers, server, extra, receipt ? {
@@ -3679,7 +3696,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             return staleBaseToolResult(activeRevision, retryRun.slice.revision, false, {
               retry_attempted: true,
               ...(retryDiffers ? { retry_reason: retryDiffers.message } : {}),
-              ...(retryDiffers && retryDiffers.conflicting_element_ids ? { conflicting_element_ids: retryDiffers.conflicting_element_ids } : {}),
+              ...(retryDiffers && retryDiffers.conflicting_element_ids ? conflictFields(retryDiffers.conflicting_element_ids) : {}),
             });
           }
           activeRun = retryRun;
@@ -3734,6 +3751,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
       inputSchema: {
         project_id: target.project_id,
         model_id: target.model_id.optional(),
+        ...BRANCH_ARG,
         base_revision: z.number().int().min(0).optional(),
         script: scriptArg,
         values: valuesArg,
@@ -3758,14 +3776,15 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const got = await checked(helpers, run);
         const allowPriv = run.slice.includePrivateNotes === true;
         if ("stopped" in got) return json(stoppedBody(got.stopped, false, undefined, run.head, allowPriv, resolved.script.source));
-        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true });
+        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, ...cappedElementIds(got.element_ids), ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true });
         if (got.output.kind !== "part_types") return json({ status: "refused", message: "This script makes edits; land them with bim_apply_output.", nothing_changed: true });
         if (got.hash !== args.output_hash) return json({ status: "stale_preview", message: "The script's output now differs from the preview, so nothing was saved.", nothing_changed: true });
         const parts = partRows(got.output);
         if (canonicalJson(parts) !== canonicalJson(args.parts)) return json({ status: "refused", message: `parts differs from the preview's ${clip(JSON.stringify(parts))}, so nothing was saved.`, nothing_changed: true, next: SEND_UNCHANGED });
         if (!got.check.ok) return json({ status: "refused", message: "The parts don't pass the kit's checks.", checks: checkLines(got.check), nothing_changed: true });
         const requestedExports = got.output.exports ?? [];
-        const partScopeIssue = (requestedExports.length ? helpers.exportDestinationIssue?.(args) : undefined) ?? partExportScopeError(got.output);
+        const partTarget = requestedExports.length && args.model_id ? exportSourceArgs(args, run.head.modelId) : args;
+        const partScopeIssue = (requestedExports.length ? helpers.exportDestinationIssue?.(partTarget) : undefined) ?? partExportScopeError(got.output);
         if (partScopeIssue) return json({ status: "refused", message: partScopeIssue, nothing_changed: true });
         if (requestedExports.length > 0 && args.base_revision !== run.slice.revision) {
           return json({ status: "stale_preview", message: "The file destination or model revision differs from the part preview. Preview it again.", nothing_changed: true });
@@ -3780,7 +3799,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const declined = await gate(helpers, server, extra, {
           tool: SCRIPT_SAVE_PART_TYPE_TOOL,
           projectId: args.project_id,
-          ...(args.model_id ? { modelId: args.model_id } : {}),
+          ...(partTarget.model_id ? { modelId: partTarget.model_id } : {}),
           summary: `save ${parts.length} part type${parts.length === 1 ? "" : "s"} (${parts.map((p) => p.name).join(", ")}) and the script version to the library${warningSuffix}${requestedExports.length ? ` and export ${requestedExports.length} file(s)` : ""}`,
           outputEvidence: { baseRevision: run.slice.revision, previewHash, outputHash: got.hash },
           ...(requestedExports.length ? { exportDetails: describeScriptExports(requestedExports) } : {}),
@@ -4019,7 +4038,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       status: "stale_preview",
       ...("strictPinned" in verdict && verdict.strictPinned ? { code: "stale_base", expected_revision: args.base_revision, current_revision: verdict.currentRevision, next: STALE_BASE_GUIDANCE } : {}),
       message: verdict.stale,
-      ...("conflicting_element_ids" in verdict && verdict.conflicting_element_ids ? { conflicting_element_ids: verdict.conflicting_element_ids } : {}),
+      ...("conflicting_element_ids" in verdict && verdict.conflicting_element_ids ? conflictFields(verdict.conflicting_element_ids) : {}),
       nothing_changed: true,
     });
   }
@@ -4028,9 +4047,9 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     const checks = checkLines(verdict.check);
     const refused = refusedBatch(verdict.check);
     const refusalText = checks.map((c) => ("message" in c && typeof c.message === "string" ? c.message : "")).join("\n");
-    return json({ status: "refused", message: "The kernel refuses this output.", checks, ...(refused ? { kernel_code: refused.kernel_code, element_ids: refused.element_ids } : {}), ...blockingDecisionFields(refusalText, verdict.head), nothing_changed: true });
+    return json({ status: "refused", message: "The kernel refuses this output.", checks, ...(refused ? { kernel_code: refused.kernel_code, ...cappedElementIds(refused.element_ids) } : {}), ...blockingDecisionFields(refusalText, verdict.head), nothing_changed: true });
   }
-  if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, kernel_code: verdict.change.kernel_code, element_ids: verdict.change.element_ids, ...blockingDecisionFields(verdict.change.refused, verdict.head), nothing_changed: true });
+  if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, kernel_code: verdict.change.kernel_code, ...cappedElementIds(verdict.change.element_ids), ...blockingDecisionFields(verdict.change.refused, verdict.head), nothing_changed: true });
   const pinStoreys = verdict.change.resolvedStoreys !== undefined;
   const s = verdict.change.summary;
   const differs = differingFields(args, output.label, output.steps, s);
@@ -4042,10 +4061,10 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
   const previewHash = hashApprovalPreview({ kind: "outside-output", provenance: args.provenance, level: args.level ?? null, zone: args.zone ?? null });
   const exports = output.exports ?? [];
   const analyses = output.analyses ?? [];
-  const exportDestinationIssue = exports.length ? helpers.exportDestinationIssue?.(args) : undefined;
+  const exportDestinationIssue = exports.length ? helpers.exportDestinationIssue?.(exportSourceArgs(args, verdict.head.modelId)) : undefined;
   if (exportDestinationIssue) return json({ status: "refused", message: exportDestinationIssue, nothing_changed: true });
   const plan = helpers.reviewScriptPlan?.(verdict.head, verdict.change.after, verdict.change.changedIds);
-  const declined = await ask({ ...editsProposal(args, output.label, verdict.change, { baseRevision: activeRevision, previewHash, outputHash: args.output_hash }, exports, plan, undefined, undefined, analyses), tier: "ask_every_time" });
+  const declined = await ask({ ...editsProposal(exports.length ? { ...args, model_id: verdict.head.modelId } : args, output.label, verdict.change, { baseRevision: activeRevision, previewHash, outputHash: args.output_hash }, exports, plan, undefined, undefined, analyses), tier: "ask_every_time" });
   if (declined) return declined;
   const editArgs = { ...args, base_revision: args.base_revision };
   const attemptOutsideEdit = async (headForAttempt: typeof activeHead, revForAttempt: number) => {
@@ -4089,7 +4108,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       const currentRev = "stale" in retryVerdict ? (retryVerdict.currentRevision ?? mismatchObserved.currentRevision) : mismatchObserved.currentRevision;
       return staleBaseToolResult(activeRevision, currentRev, "modelChanged" in retryVerdict, {
         retry_attempted: true,
-        ...("stale" in retryVerdict && "conflicting_element_ids" in retryVerdict && retryVerdict.conflicting_element_ids ? { conflicting_element_ids: retryVerdict.conflicting_element_ids } : {}),
+        ...("stale" in retryVerdict && "conflicting_element_ids" in retryVerdict && retryVerdict.conflicting_element_ids ? conflictFields(retryVerdict.conflicting_element_ids) : {}),
       });
     }
     activeHead = retryVerdict.head;

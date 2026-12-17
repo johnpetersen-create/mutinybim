@@ -16,7 +16,8 @@
     ".": "./src/index.ts",
     "./note-locks": "./src/note-locks.ts",
     "./branch-limits": "./src/branches/limits.ts",
-    "./lineages": "./src/lineages/index.ts"
+    "./lineages": "./src/lineages/index.ts",
+    "./import-land": "./src/branches/import-land.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"

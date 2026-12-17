@@ -10,7 +10,7 @@ import path from 'node:path';
  * runs in their own process are not bundled.
  */
 const SRC = path.resolve(__dirname, '../src');
-const OWN_PROCESS = new Set(['linked-convert.ts']);
+const OWN_PROCESS = new Set(['linked-convert.ts', 'linked-read.ts']);
 
 it('keeps the location of every bundled server file that reads import.meta.url', () => {
   const start = readFileSync(path.resolve(__dirname, '../scripts/start.mjs'), 'utf8');
@@ -18,6 +18,6 @@ it('keeps the location of every bundled server file that reads import.meta.url',
   expect(filter).toBeDefined();
   const keeps = new RegExp(filter!.slice(1, -1));
   const reading = readdirSync(SRC).filter((f) => f.endsWith('.ts') && !OWN_PROCESS.has(f) && readFileSync(path.join(SRC, f), 'utf8').includes('import.meta.url'));
-  expect(reading).toEqual(expect.arrayContaining(['linked-models.ts']));
+  expect(reading).toEqual(expect.arrayContaining(['linked-models.ts', 'local-proposals.ts']));
   expect(reading.filter((f) => !keeps.test(path.join(SRC, f)))).toEqual([]);
 });

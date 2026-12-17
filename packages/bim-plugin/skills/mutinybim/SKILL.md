@@ -229,7 +229,11 @@ These hold here and in every family.
 - **The server's answer is the result.** Report it verbatim:
   - `saved` → "Saved as Rev N. Changed: …". Only now is the change done.
     `open_issues: N` means the model already had N issues your change didn't
-    touch: say so, don't call the model clean.
+    touch: say so, don't call the model clean. A large save names the
+    first 50 distinct ids in `changedIds`, with the total in `changedIdCount`.
+    Repeated identical `summary` lines may show a count ("Drew 3 walls ×50").
+    If `summaryTruncated` is true, some text or lines are omitted. Check the
+    revision in history for details. Current model queries omit removed ids.
   - `conflict` → someone changed the same thing after your read. Read again
     at `latestRevision`. If your change no longer collides, redo it on the
     new revision; if it would replace their value, say who changed what and

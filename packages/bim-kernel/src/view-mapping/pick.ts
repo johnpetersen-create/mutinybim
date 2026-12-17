@@ -197,6 +197,7 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
       drawing: "view",
       lookingUp: b.view.viewType === "ceiling_plan",
       ...(rp.discipline ? { discipline: rp.discipline } : {}),
+      viewHints: rp,
     });
     const graphics = planGraphicsOf(el, gCtx);
     if (graphics !== null && graphics.length === 0) return null;

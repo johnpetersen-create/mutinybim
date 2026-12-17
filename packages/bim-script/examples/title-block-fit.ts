@@ -20,12 +20,12 @@ export default defineScript({
     ctx.note({ publicNote: "Two structural sheets: one whose long values wrap to fit, one with a value too long for any slot and a plan under the title block." });
     const fields = { project_name: "Multi-Modal Transportation Facility (Parking Garage)", drawn_by: "AB", checked_by: "CD" };
     // Wraps: the project name and the title each take two lines of their slot at their own size.
-    const fits = documents.sheet(ctx, { number: "S-611", name: "SCHEDULES - FOUNDATIONS, COLUMNS & PRECAST PIECES", discipline: "structural", fields });
+    const fits = documents.sheet(ctx, { number: "S-611", name: "SCHEDULES - FOUNDATIONS, COLUMNS & PRECAST PIECES", discipline: "structure", fields });
     // Does not fit: a 90-character client line is cut short even at 1.8 mm text.
     const tooLong = documents.sheet(ctx, {
       number: "S-612",
       name: "PRECAST CONNECTION DETAILS",
-      discipline: "structural",
+      discipline: "structure",
       fields: { ...fields, client: "Metropolitan Regional Transit Authority, Capital Programs and Facilities Design Division" },
     });
     // A plan placed so its right edge runs under the title block strip.

@@ -38,7 +38,7 @@ Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `base_revision`,
 
 Save bim_run_script's part types (apply_with.args) and the script version to the firm library after the person approves; re-runs and saves only what was previewed.
 
-Input: `project_id`?, `model_id`?, `base_revision`?, `script`, `values`?, `output_hash`, `parts`, `save_as`?
+Input: `project_id`?, `model_id`?, `branch`?, `base_revision`?, `script`, `values`?, `output_hash`, `parts`, `save_as`?
 
 ### bim_model_summary
 

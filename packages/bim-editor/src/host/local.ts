@@ -10,6 +10,7 @@ import type {
   EditorPreferenceValue,
   EditorRouter,
   EditorResponsibilitiesPort,
+  EditorIfcImportPort,
   EditorLinkedModelsPort,
   EditorReferenceInfo,
   EditorReferencesPort,
@@ -56,6 +57,8 @@ export interface LocalEditorHostOptions {
   readonly linked?: {
     readonly linkedModels: EditorLinkedModelsPort
     readonly references: EditorReferencesPort
+    /** Propose changes from a linked model, when the standalone server lands imports on its branches. */
+    readonly ifcImport?: EditorIfcImportPort
     sessionReferences(projectId: string, signal?: AbortSignal): Promise<readonly EditorReferenceInfo[]>
   }
   /** Where this app tells people to connect storage or an AI, in words; null when it has no such place. */
@@ -181,7 +184,7 @@ export function createLocalEditorHost(options: LocalEditorHostOptions): EditorHo
       },
     } : {}),
     data: { ...data, ...merges, ...(options.underlays ? { underlays: options.underlays } : {}),
-      ...(options.linked ? { linkedModels: options.linked.linkedModels, references: options.linked.references } : {}), ...(options.nativeMembership && options.token
+      ...(options.linked ? { linkedModels: options.linked.linkedModels, references: options.linked.references, ...(options.linked.ifcImport ? { ifcImport: options.linked.ifcImport } : {}) } : {}), ...(options.nativeMembership && options.token
       ? { modelMembers: nativeModelMembers(options.authorityUrl, options.token) } : {}) },
     shell: createLocalShellHost({ visualAssetDecoderConfig: options.visualAssetDecoderConfig }),
     identity: { userId: options.userId ?? 'local-user', displayName: options.displayName ?? 'You' },
