@@ -215,7 +215,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Network adapters | 1 |
 | Parameter sets | 1 |
 | Parametric detail components | 13 |
-| Plan graphics by class | 6 |
+| Plan graphics by class | 7 |
 | Services | 1 |
 | Space uses | 1 |
 | Space-use rate values | 4 |

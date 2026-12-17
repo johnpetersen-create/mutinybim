@@ -6,7 +6,7 @@
  * import brings footings in) have a body and a volume from their stated
  * thickness, like the pad.
  */
-import { buildSheetSceneFor, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, measureElement, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, measureElement, planGraphicsContext, planGraphicsOf, sceneToSvg, sheetProof, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed";
 import { FOOTING_BODIES_SHEET, FOOTING_BODIES_SCHEDULE_VIEW, FOOTING_BODY_IDS, FOOTING_CONCRETE_SCHEDULE } from "../src/seed/showcase-footing-bodies";
@@ -46,4 +46,30 @@ it("schedules each footing's concrete from its thickness, with a grand total", (
 
 it("keeps S-505's labels clear", () => {
   expect(sheetProof(model, FOOTING_BODIES_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
+});
+
+it("draws every footing's dashed outline on the plan, at its size and turn", () => {
+  // In the sheet: each footing is drawn on the plan (and cut in the sections).
+  const scene = JSON.stringify(buildSheetSceneFor(model, FOOTING_BODIES_SHEET, { projectName: "Showcase" }));
+  for (const id of FOOTING_BODY_IDS) expect(scene).toContain(`"${id}"`);
+  const ctx = planGraphicsContext(model, { scale: 48, levelId: "", detail: "medium", drawing: "view" });
+  const outline = (el: BimElement) => planGraphicsOf(el, ctx)?.find((g) => g.form === "polyline");
+  // The turned footing: its 12 × 4 ft corners turned 30° about its centre, dashed like the pad's.
+  const t = model.elements[turned]!;
+  if (t.kind !== "component") throw new Error("turned footing");
+  const a = Math.PI / 6, hx = t.size.x / 2, hy = t.size.y / 2;
+  const corner = (dx: number, dy: number) => ({ x: t.position.x + dx * Math.cos(a) - dy * Math.sin(a), y: t.position.y + dx * Math.sin(a) + dy * Math.cos(a) });
+  const g = outline(t);
+  expect(g).toMatchObject({ closed: true, pen: "medium", dash: "hidden" });
+  const pts = g?.form === "polyline" ? g.points : [];
+  [corner(-hx, -hy), corner(hx, -hy), corner(hx, hy), corner(-hx, hy)].forEach((q, i) => {
+    expect(pts[i]!.x).toBeCloseTo(q.x, 6);
+    expect(pts[i]!.y).toBeCloseTo(q.y, 6);
+  });
+  expect(outline(model.elements[pad]!)).toMatchObject({ dash: "hidden" });
+  // A footing with no thickness has no body, so it draws nothing in plan, as before.
+  const s = model.elements[strip]!;
+  if (s.kind !== "component") throw new Error("strip footing");
+  const bare = { ...s, values: {} } as BimElement;
+  expect(planGraphicsOf(bare, { ...ctx, elements: { ...model.elements, [strip]: bare } })).toBeNull();
 });

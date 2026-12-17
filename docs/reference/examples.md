@@ -1318,11 +1318,13 @@ const X0 = 860;
 const Y0 = 760;
 const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
 const M3_PER_YD3 = 0.764554857984;
-const SCHEDULE = "Footing Concrete Takeoff";
+// Its own name: Showcase S-505 already has a "Footing Concrete Takeoff" view.
+const SCHEDULE = "Footing Concrete Example";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["component", "view", "element_type"] },
+  // A schedule reads the whole model (it resolves rooms, openings and types), so read it all.
+  reads: { all: true },
   run(ctx) {
     const l1 = ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
 
