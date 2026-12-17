@@ -1,5 +1,6 @@
-import { elementValues, type BimElement, type ElementId, type ConductorSet } from "@permitzip/bim-kernel";
+import { catalogKey, elementValues, type BimElement, type ElementId, type ConductorSet } from "@permitzip/bim-kernel";
 import { defineExtensionPoint, activePackSet, type PackSet } from "@permitzip/bim-kernel/packs";
+import { electricalLinkDesign } from "../catalog/feeder-types";
 
 /**
  * Feeder types (F225, F100T…) as schedules and tags read them.
@@ -15,6 +16,7 @@ import { defineExtensionPoint, activePackSet, type PackSet } from "@permitzip/bi
 type Elements = Readonly<Record<string, BimElement>>;
 
 export interface FeederTypeRecord {
+  readonly poles?: 1 | 2 | 3;
   readonly mark: string;
   readonly description?: string;
   readonly conductors?: ConductorSet;
@@ -66,26 +68,31 @@ export function feederTypeRows(elements: Elements): readonly FeederTypeRow[] {
   const cache = rowCache(set);
   const known = cache.get(elements);
   if (known) return known;
-  const used = new Map<string, { ids: ElementId[]; conductors?: ConductorSet }>();
+  // Catalog lookup and rename treat case and repeated whitespace as equivalent.
+  // Keep the catalog spelling for display, or the first linked mark if no record exists.
+  const used = new Map<string, { mark: string; ids: ElementId[]; conductors?: ConductorSet }>();
   for (const el of elementValues(elements)) {
-    if (el.kind !== "service_link" || el.trade !== "electrical" || el.role !== "feeder") continue;
-    const mark = el.electrical?.feederType?.trim();
+    if (el.kind !== "service_link" || el.role !== "feeder") continue;
+    const electrical = electricalLinkDesign(el);
+    const mark = typeof electrical?.feederType === "string" ? electrical.feederType.trim() : "";
     if (!mark) continue;
-    const row = used.get(mark) ?? { ids: [] };
+    const key = catalogKey(mark);
+    const row = used.get(key) ?? { mark, ids: [] };
     row.ids.push(el.id);
-    if (!row.conductors && el.electrical?.conductors) row.conductors = el.electrical.conductors;
-    used.set(mark, row);
+    if (!row.conductors && electrical?.conductors) row.conductors = electrical.conductors;
+    used.set(key, row);
   }
   const rows: FeederTypeRow[] = [];
   const seen = new Set<string>();
   for (const rec of catalogReader(set)?.(elements) ?? []) {
-    if (seen.has(rec.mark)) continue;
-    seen.add(rec.mark);
-    rows.push({ ...rec, feederIds: used.get(rec.mark)?.ids ?? [], from: "catalog" });
+    const key = catalogKey(rec.mark);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ ...rec, feederIds: used.get(key)?.ids ?? [], from: "catalog" });
   }
-  for (const [mark, u] of used) {
-    if (seen.has(mark)) continue;
-    rows.push({ mark, ...(u.conductors ? { conductors: u.conductors } : {}), feederIds: u.ids, from: "feeders" });
+  for (const [key, u] of used) {
+    if (seen.has(key)) continue;
+    rows.push({ mark: u.mark, ...(u.conductors ? { conductors: u.conductors } : {}), feederIds: u.ids, from: "feeders" });
   }
   rows.sort((a, b) => COLLATOR.compare(a.mark, b.mark));
   cache.set(elements, rows);
@@ -93,5 +100,9 @@ export function feederTypeRows(elements: Elements): readonly FeederTypeRow[] {
 }
 
 export function feederTypeByMark(elements: Elements, mark: string): FeederTypeRow | null {
-  return feederTypeRows(elements).find((r) => r.mark === mark) ?? null;
+  const rows = feederTypeRows(elements);
+  const exact = rows.find((r) => r.mark === mark);
+  if (exact) return exact;
+  const key = catalogKey(mark);
+  return rows.find((r) => catalogKey(r.mark) === key) ?? null;
 }

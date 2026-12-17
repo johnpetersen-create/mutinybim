@@ -67,8 +67,8 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_delete_elements` | ctx.edit: `delete_elements` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_parameters` | ctx.edit: `set_parameters` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_move_wall` | ctx.edit: `move_wall` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_lint_configure` | none | host step | lint settings are stored by the host |
-| `bim_lint_check` | `checks.clashes(ctx, { ruleset })` on the script's model | covered | linked models' elements and accepted findings are the host's; script covers it → retirement candidate (maintainer's call) |
+| `bim_lint_configure` | `checks.rules(ctx)` and `checks.configureRules(ctx, { rules })` for per-rule settings | host step | a thread's tolerances, radius and pictures are stored by the host; which rules run, each rule's severity and its parameters are kept in the model (firm, then project) and set from a script |
+| `bim_lint_check` | `checks.clashes(ctx, { ruleset, onlyRules })` on the script's model | covered | `checks.rules(ctx)` lists the rule ids and `onlyRules` runs the named ones alone (a code check on a large model inside the script time limit); linked models' elements and accepted findings are the host's; script covers it → retirement candidate (maintainer's call) |
 | `bim_status_snapshot` | `bim_model_summary` and `checks.clashes` for the model's part | host step | prints and issues are the host's record |
 
 ## drafting
@@ -265,7 +265,7 @@ Nothing: every tool is covered by a script or is a host step by design.
 - `bim_print_view_pdf`: printing writes files through the host.
 - `bim_print_set_pdf`: printing writes files through the host.
 - `bim_issue_set`: issuing records a set and its files in the host.
-- `bim_lint_configure`: lint settings are stored by the host.
+- `bim_lint_configure`: a thread's tolerances, radius and pictures are stored by the host. Per-rule settings (off or on, severity, parameters) are kept in the model: `checks.rules`, `checks.configureRules`.
 - `bim_status_snapshot`: prints and issues are the host's record.
 - `bim_set_issue_status`: issue status is recorded by the host's issuing.
 - `bim_browse_autodesk_docs`: reads another company's cloud through the host's connection.

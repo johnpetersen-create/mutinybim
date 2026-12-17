@@ -2,6 +2,7 @@
  * @jest-environment jsdom
  */
 import '@testing-library/jest-dom'
+import { toast } from 'sonner'
 import { Profiler } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import {
@@ -66,7 +67,7 @@ function makeSheetModel(withMarkups = 0): ModelState {
         { x: 100 + i * 50, y: 100 },
         { x: 130 + i * 50, y: 100 },
       ],
-      markup: { tool: 'marker', color: '#dc2626', widthMm: 2.4, status: 'open' },
+      markup: { tool: 'marker', color: '#dc2626', widthMm: 2.4, status: 'open', note: 'Check this load', markupKind: 'callout' },
     })
   }
   return m
@@ -100,7 +101,7 @@ describe('Markup tool smoothness and performance invariants', () => {
   })
 
   it('causes 0 DrawingCanvas React renders per pointermove during an active markup stroke and 0 base-sheet rebuilds on commit', () => {
-    let model = makeSheetModel(0)
+    let model = makeSheetModel(1)
     const sheetTitle = { projectName: 'Perf', projectNumber: '2026-001', firmName: 'MutinyBIM' }
     const host = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
     let canvasRenders = 0
@@ -145,6 +146,13 @@ describe('Markup tool smoothness and performance invariants', () => {
         </EditorHostProvider>,
       )
 
+      expect(screen.getByText('Check this load')).toBeInTheDocument()
+      // The note is drawn by the layer once, as paper prints it: black on a white mask, not in the ink colour.
+      const noteLabels = screen.getAllByTestId('sheet-markup-label')
+      expect(noteLabels).toHaveLength(1)
+      expect(noteLabels[0]!.getAttribute('fill')).toBe('#000000')
+      expect(noteLabels[0]!.querySelector('rect')?.getAttribute('fill')).toBe('white')
+      expect(noteLabels[0]!.getAttribute('data-markup-label')).toBe('mk-seed-0')
       const previewGroup = screen.getByTestId('sheet-markup-preview')
       const overlay = screen.getByTestId('sheet-markup-layer').nextElementSibling
       if (!overlay || overlay.tagName.toLowerCase() !== 'svg') throw new Error('expected interactive overlay svg')
@@ -192,7 +200,7 @@ describe('Markup tool smoothness and performance invariants', () => {
       expect(buildSheetBaseScene(model, 's-1', sheetTitle)).toBe(baseBefore)
       expect(sheetBaseSceneStats().builds - buildsBefore).toBe(0)
       const markupLayer = screen.getByTestId('sheet-markup-layer')
-      expect(markupLayer.querySelectorAll('[data-markup-id]').length).toBe(1)
+      expect(markupLayer.querySelectorAll('[data-markup-id]').length).toBe(2)
     } finally {
       globalThis.requestAnimationFrame = origRaf
     }
@@ -247,5 +255,54 @@ describe('Markup tool smoothness and performance invariants', () => {
       },
       'erase 3 markups',
     )
+  })
+})
+
+describe('markup owner preflight on an unmarked sheet (#1180)', () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it.each(['whole-model', 'visible-slice', 'clean'] as const)('checks %s without printing or editing', async (coverage) => {
+    const base = makeSheetModel()
+    const mark = makeSheetModel(1).elements['mk-seed-0']!
+    if (mark.kind !== 'drawing_item') throw new Error('Expected a markup')
+    const model = coverage === 'clean' ? base : {
+      ...base,
+      elements: { ...base.elements, [mark.id]: { ...mark, ownerId: asElementId('retired-sheet') } },
+    }
+    const warning = jest.spyOn(toast, 'warning')
+    const success = jest.spyOn(toast, 'success')
+    const submit = jest.fn(() => null)
+    render(
+      <EditorHostProvider host={createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })}>
+        <TooltipProvider>
+          <DrawingCanvas
+            target={{ kind: 'sheet', sheetId: 's-1' }}
+            model={model}
+            modelCoverage={coverage === 'clean' ? 'whole-model' : coverage}
+            sheetTitle={{ projectName: 'Review', projectNumber: '001', firmName: 'Demo' }}
+            canEdit={false}
+            blockedReason="Read only"
+            submit={submit}
+            onOpenView={jest.fn()}
+          />
+        </TooltipProvider>
+      </EditorHostProvider>,
+    )
+    const menu = screen.getByTestId('sheet-markups-menu')
+    expect(menu).toHaveTextContent('Markups (0)')
+    fireEvent.keyDown(menu, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Check markup owners on all sheets' }))
+    if (coverage === 'clean') {
+      expect(success).toHaveBeenCalledWith('All review markups have a sheet.')
+      expect(warning).not.toHaveBeenCalled()
+    } else {
+      expect(success).not.toHaveBeenCalled()
+      if (coverage === 'whole-model') expect(warning).toHaveBeenCalledWith(expect.stringMatching(/mk-seed-0.*retired-sheet/))
+      else {
+        expect(warning).toHaveBeenCalledWith(expect.stringContaining('Load the whole model'))
+        expect(warning).not.toHaveBeenCalledWith(expect.stringContaining('retired-sheet'))
+      }
+    }
+    expect(submit).not.toHaveBeenCalled()
   })
 })

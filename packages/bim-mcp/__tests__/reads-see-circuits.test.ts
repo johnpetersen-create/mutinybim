@@ -8,10 +8,11 @@
  * gives its source, positions and members. Built from the electrical-room
  * example, as an agent finds it after running it.
  */
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLE_SOURCES, KIT_RECIPES } from "@permitzip/bim-script";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, type LocalModelServer } from "@permitzip/bim-mcp/local";
@@ -57,7 +58,7 @@ describe("core reads see circuits (#302)", () => {
     expect(listed.count).toBe(2);
     const byName = Object.fromEntries(listed.rows.map((r) => [r.name, r]));
     expect(Object.keys(byName).sort()).toEqual(["LP-1-1", "LP-1-3"]);
-    expect(byName["LP-1-1"]).toMatchObject({ role: "branch circuit", source: "panel LP-1", positions: "slot 1", members: 5, description: "Bedroom receptacles", breaker_a: 20, connected_load_va: 900 });
+    expect(byName["LP-1-1"]).toMatchObject({ role: "branch circuit", source: "panel LP-1", positions: "slot 1", members: 5, description: "Bedroom receptacles", breaker_a: 20, connected_load_complete: true, connected_load_va: 900 });
     expect(byName["LP-1-3"]).toMatchObject({ role: "branch circuit", source: "panel LP-1", positions: "slot 3", members: 6, description: "Living room receptacles", connected_load_va: 1080 });
     for (const r of listed.rows) expect(typeof r.id).toBe("string");
     // Members by count only: the ids are one bim_query_elements away, and the summary stays small.
@@ -78,7 +79,7 @@ describe("core reads see circuits (#302)", () => {
     const [found] = await rows({ kinds: ["service_link"] }).then((rs) => rs.filter((r) => r.facts.name === "LP-1-3"));
     const link = links().find((l) => l.id === found?.id);
     if (link?.kind !== "service_link") throw new Error("no LP-1-3");
-    expect(found?.facts).toMatchObject({ role: "branch circuit", source: "panel LP-1", positions: "slot 3", members: 6, connected_load_va: 1080, breaker_a: 20 });
+    expect(found?.facts).toMatchObject({ role: "branch circuit", source: "panel LP-1", positions: "slot 3", members: 6, connected_load_complete: true, connected_load_va: 1080, breaker_a: 20 });
     expect(String(found?.facts.member_ids).split(", ")).toEqual(link.members.map((m) => m.elementId));
   }, 60_000);
 
@@ -86,6 +87,26 @@ describe("core reads see circuits (#302)", () => {
     const [row] = await rows({ ids: [panel()?.id ?? ""] });
     expect(row?.facts.feeds).toBe("LP-1-1, LP-1-3");
   }, 60_000);
+
+  it("discovers the inventory recipe by missing-load terms and reports incomplete Showcase feeders (#1161)", async () => {
+    const name = "What is on each circuit of a panel";
+    const recipe = KIT_RECIPES.find((r) => r.name === name);
+    if (!recipe) throw new Error("no circuit recipe");
+    const model_id = "showcase-load-evidence";
+    await models.seed(createShowcaseDemoModel(model_id));
+    const source = recipe.example.replaceAll("LP-1", "MDP");
+    const answer = await call("bim_run_script", { model_id, script: { source, reads: declaredReads(source) } });
+    expect(answer).toMatchObject({ status: "reported", nothing_changed: true });
+    const [rows, total] = answer.report as { label: string; value: unknown }[];
+    expect(rows?.value).toEqual(expect.arrayContaining([
+      expect.objectContaining({ linkId: "fdr-sd1e", connectedVa: null, unquantified_loads: 1, connected_load_complete: false }),
+    ]));
+    expect(total?.label).toContain("incomplete");
+    for (const search of ["unquantified_loads", "connected_load_complete", "electrical.element_row_facts"]) {
+      const result = await call("bim_script_reference", { search });
+      expect((result.hits as { name: string }[])[0]?.name).toBe(name);
+    }
+  }, 120_000);
 
   it("the reference's worked example lists the devices on each circuit of LP-1 through ctx.model, changing nothing", async () => {
     const recipe = KIT_RECIPES.find((r) => r.name === "What is on each circuit of a panel");
@@ -100,6 +121,39 @@ describe("core reads see circuits (#302)", () => {
       expect.objectContaining({ slots: "3", devices: 6, connectedVa: 1080 }),
     ]);
     expect(total).toEqual({ label: "LP-1 connected load, VA", value: 1980 });
+  }, 120_000);
+
+  it("counts repeated devices and assigned area loads for a panel whose name differs from its mark", async () => {
+    const recipe = KIT_RECIPES.find((r) => r.name === "What is on each circuit of a panel");
+    const board = panel();
+    const branch = links().find((l) => l.kind === "service_link" && l.source.positions[0] === 1);
+    if (!recipe || board?.kind !== "part" || branch?.kind !== "service_link") throw new Error("Missing LP-1 fixture");
+    const commands: Command[] = [
+      { type: "set_parameters", id: board.id, scope: "instance", values: { panel_name: "Bedroom panel" } },
+      { type: "create_group", groupId: "bedrooms", name: "Bedrooms" },
+      { type: "assign_elements_to_group", groupId: "bedrooms", ids: branch.members.map((m) => m.elementId) },
+      { type: "set_group_typical", groupId: "bedrooms", array: { count: 3, columns: 3, spacingMm: { x: 5000, y: 0 } } },
+      { type: "create_space", spaces: [{ spaceId: "office", levelId: board.levelId, number: "103", name: "Office",
+        outline: [{ x: 20000, y: 0 }, { x: 30000, y: 0 }, { x: 30000, y: 10000 }, { x: 20000, y: 10000 }] }] },
+      { type: "create_load", loads: [{ id: "office-load", service: "power", servedBy: board.id,
+        anchor: { kind: "space", id: "office" }, basis: "density", rates: [{ key: "va", per: "area", value: 10 }] }] },
+    ];
+    let fixture: ModelState = { ...model, modelId: "er-typical" };
+    for (const command of commands) {
+      const result = withUpgradePolicy(() => true, () => executeCommand(fixture, command));
+      if (!result.ok) throw new Error(result.error.message);
+      fixture = result.model;
+    }
+    await models.seed(fixture);
+    const answer = await call("bim_run_script", { model_id: fixture.modelId, script: { source: recipe.example, reads: declaredReads(recipe.example) } });
+    expect(answer).toMatchObject({ status: "reported", nothing_changed: true });
+    const [circuits, total] = answer.report as { label: string; value: unknown }[];
+    expect(circuits?.value).toEqual(expect.arrayContaining([
+      expect.objectContaining({ linkId: branch.id, connected_load_complete: true, connectedVa: 2700 }),
+      expect.objectContaining({ slots: "3", connected_load_complete: true, connectedVa: 1080 }),
+    ]));
+    // Three bedrooms at 900 VA, one living room at 1,080 VA, and 100 m² at 10 VA/m².
+    expect(total).toEqual({ label: "LP-1 connected load, VA", value: 4780 });
   }, 120_000);
 
   it("the recipe includes service_catalog so catalog-backed loads without instance VA resolve accurately", async () => {

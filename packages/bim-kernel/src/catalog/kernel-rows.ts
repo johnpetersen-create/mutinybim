@@ -3,14 +3,15 @@ import type { BimElement } from "../types";
 import { loadPointFingerprint } from "../load-points/fingerprint";
 import type { CatalogEntryTypeRow, CatalogEntryUse } from "./entry-point";
 import { connectionFieldProblems, withConnectionFieldDefaults } from "./connection-field-point";
-import { CATALOG_TRADES, connectionTypeSchema, connectionTypeTrade, loadPolicyEntrySchema, loadTemplateEntrySchema, type CatalogTrade } from "./types";
+import { CATALOG_TRADES, connectionTypeSchema, connectionTypeTrade, lintSettingsEntrySchema, loadPolicyEntrySchema, loadTemplateEntrySchema, type CatalogTrade } from "./types";
 
 const isCatalogTrade = (t: string): t is CatalogTrade => (CATALOG_TRADES as readonly string[]).includes(t);
 
 /**
  * The kernel's own catalog record types (`CATALOG_ENTRY_POINT` built-ins):
  * the trade-neutral connection type and the load allocation policy. Their
- * type ids and id prefixes are frozen (`etype:connection:E.05`, `etype:loads:PROJECT`).
+ * type ids and id prefixes are frozen (`etype:connection:E.05`, `etype:loads:PROJECT`,
+ * `etype:lint:PROJECT`).
  */
 
 /** How names compare: trimmed, single spaces, upper case ("f225 " is F225). */
@@ -98,6 +99,20 @@ export const KERNEL_CATALOG_ROWS: readonly CatalogEntryTypeRow[] = [
         }
         return null;
       },
+    },
+  },
+  {
+    type: "lint_settings",
+    idPrefix: "lint",
+    label: "Check rule settings",
+    // The firm's and the project's standard: a model manager's to change.
+    managedOnly: true,
+    schema: lintSettingsEntrySchema,
+    nameOf: (entry) => field(entry, "name"),
+    summary: (entry) => {
+      const rules = (entry as { readonly rules?: unknown }).rules;
+      const count = typeof rules === "object" && rules !== null ? Object.keys(rules).length : 0;
+      return `${field(entry, "name")}: ${count} rule${count === 1 ? "" : "s"} set`;
     },
   },
 ];

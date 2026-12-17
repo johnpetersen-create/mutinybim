@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   detailComponent,
   ONE_LINE_TEXT_MM,
+  measureOneLineText,
   oneLineItemsExtent,
   oneLineTextHeight,
   oneLineTextWidth,
@@ -208,8 +209,12 @@ function feederTag(f: OneLineFeeder | undefined): OneLineTextLine[] {
 }
 
 /** A rating line starting "! " is a warning about the equipment: it prints bold. */
-function labelLines(node: ElectricalOneLineNode): OneLineTextLine[] {
-  return [{ text: node.name.toUpperCase(), bold: true }, ...(node.ratings ?? []).map((r) => ({ text: r.toUpperCase(), ...(r.startsWith("! ") ? { bold: true } : {}) }))];
+function labelLines(node: ElectricalOneLineNode, width: number): OneLineTextLine[] {
+  const lines = [
+    { text: node.name.toUpperCase(), bold: true },
+    ...(node.ratings ?? []).map((r) => ({ text: r.toUpperCase(), ...(r.startsWith("! ") ? { bold: true } : {}) })),
+  ];
+  return node.kind === "transformer" ? measureOneLineText(lines, width) : lines;
 }
 
 /** How much room a label takes along the flow of power. */
@@ -290,16 +295,22 @@ function measure(node: ElectricalOneLineNode, metrics: LayoutMetrics): Measured 
   }
   const children = realChildren.map((c) => measure(c, metrics));
   const emergency = node.emergency ? measure(node.emergency, metrics) : null;
-  const accessories = (node.spd ? 1 : 0) + (node.ground ? 1 : 0);
+  const accessories = (node.spd ? 1 : 0) + (node.ground && node.kind !== "transformer" ? 1 : 0);
   const contPad = metrics.compact ? 28 : 36;
   const leftStub = metrics.horizontal ? contTo : contFrom;
   const rightStub = metrics.horizontal ? contFrom : contTo;
   const contPadLeft = leftStub ? contPad : 0;
   const contPadRight = rightStub ? contPad : 0;
   const kids = children.reduce((s, c) => s + c.width, 0);
+  let column = columnWidth(metrics);
+  if (metrics.horizontal && !isBus) {
+    // After the quarter turn the label sits above the symbol. Tall notes need room before the next bus.
+    const top = sym(KIND_SYMBOL[node.kind]).w / 2 + 3 + textHeight(labelLines(node, metrics.labelWidth), metrics.labelWidth);
+    if (top > column / 2) column = 2 * (top + metrics.gap);
+  }
   return {
     node,
-    width: Math.max(columnWidth(metrics), kids) + accessories * metrics.accessory + contPadLeft + contPadRight + (emergency ? emergency.width : 0),
+    width: Math.max(column, kids) + accessories * metrics.accessory + contPadLeft + contPadRight + (emergency ? emergency.width : 0),
     children,
     emergency,
     accessories,
@@ -345,7 +356,7 @@ function conductorZone(node: ElectricalOneLineNode, metrics: LayoutMetrics): num
 
 /** Height of a node's own zone (symbol or main + bus) below its feed. */
 function bodyHeight(node: ElectricalOneLineNode, metrics: LayoutMetrics): number {
-  const label = along(labelLines(node), metrics);
+  const label = along(labelLines(node, metrics.labelWidth), metrics);
   if (BUS_KINDS.has(node.kind)) {
     const main = node.main && node.main.device !== "none" ? sym(DEVICE_SYMBOL[node.main.device]).h + metrics.gap : 0;
     return Math.max(main, label) + metrics.gap * 2;
@@ -438,7 +449,7 @@ function round(p: Vec2): Vec2 {
 function accessories(b: Builder, node: ElectricalOneLineNode, from: Vec2, start: number, step: number): void {
   let x = start;
   for (const kind of ["spd", "ground"] as const) {
-    if (!node[kind]) continue;
+    if (!node[kind] || (kind === "ground" && node.kind === "transformer")) continue;
     b.polyline([from, { x, y: from.y }, { x, y: from.y - 6 }], node.id, "thin");
     b.component(kind === "spd" ? "elec_surge_protector" : "elec_ground", "line", { x, y: from.y - 6 }, node.id);
     x += step;
@@ -547,7 +558,7 @@ function placeBody(b: Builder, m: Measured, left: number, entry: Vec2, parentIsB
     : conductorZone(node, metrics);
   const y = drawFeed(b, node, x, entry.y, parentIsBus, devZone, condZone);
   const body = bodyHeight(node, metrics);
-  const label = labelLines(node);
+  const label = labelLines(node, metrics.labelWidth);
 
   if (BUS_KINDS.has(node.kind)) {
     let yy = y;
@@ -600,6 +611,16 @@ function placeBody(b: Builder, m: Measured, left: number, entry: Vec2, parentIsB
   const symBottom = (terms.bottom ?? { x, y: y - shape.h }).y;
   b.label({ x: x + shape.w / 2 + 3, y }, label, node.id, metrics.labelWidth, "equipment", x);
   b.nodes.push({ id: node.id, kind: node.kind, name: node.name, center: { x, y: (y + symBottom) / 2 }, depth });
+  // Keep the branch inside the symbol footprint so turning it on never shifts a feeder.
+  if (node.ground && terms.secondary) {
+    const { x: sx, y: sy } = terms.secondary;
+    b.polyline([terms.secondary, { x: sx - 2.6, y: sy - 2.6 }, { x: sx - 4, y: sy - 2.6 }], node.id, "medium");
+    for (let i = 0; i < 3; i++) {
+      const x = sx - 4 - i;
+      const half = 1.8 - 0.6 * i;
+      b.line({ x, y: sy - 2.6 + half }, { x, y: sy - 2.6 - half }, node.id, "medium");
+    }
+  }
   if (m.accessories > 0 && terms.left) accessories(b, node, terms.left, terms.left.x - 8, -metrics.accessory);
 
   if (m.emergency && node.kind === "ats") {
@@ -628,7 +649,7 @@ function placeSource(b: Builder, m: Measured, x: number, topY: number, depth: nu
   const node = m.node;
   const shape = sym(KIND_SYMBOL[node.kind]);
   const terms = b.component(KIND_SYMBOL[node.kind], "top", { x, y: topY }, node.id);
-  b.label({ x: x + shape.w / 2 + 3, y: topY }, labelLines(node), node.id, metrics.labelWidth, "equipment", x);
+  b.label({ x: x + shape.w / 2 + 3, y: topY }, labelLines(node, metrics.labelWidth), node.id, metrics.labelWidth, "equipment", x);
   b.nodes.push({ id: node.id, kind: node.kind, name: node.name, center: { x, y: topY - shape.h / 2 }, depth });
   if (m.accessories > 0 && terms.left) accessories(b, node, terms.left, terms.left.x - 8, -metrics.accessory);
   const bodyBottom = topY - bodyHeight(node, metrics);

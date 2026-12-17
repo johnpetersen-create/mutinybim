@@ -118,8 +118,8 @@ export type ServerMessage =
   /** `protocol`: what this server stores and forwards (absent from servers before round 5: version 1, no features). */
   /** `branch`: present when this session is on a branch (servers advertising `branches:sessions`). */
   /** `actor`: when the server canonicalized the connection's actor (e.g. an agent key), clients adopt it for edits and undo. */
-  | { readonly type: "welcome"; readonly model: import("@permitzip/bim-kernel").ModelState; readonly interest?: Interest; readonly durableRevision?: number; readonly protocol?: Protocol; readonly branch?: import("@permitzip/bim-kernel").BranchRef; readonly canWrite?: boolean; readonly actor?: import("@permitzip/bim-kernel").Actor }
-  | { readonly type: "model_access"; readonly canWrite: boolean }
+  | { readonly type: "welcome"; readonly model: import("@permitzip/bim-kernel").ModelState; readonly interest?: Interest; readonly durableRevision?: number; readonly protocol?: Protocol; readonly branch?: import("@permitzip/bim-kernel").BranchRef; readonly canWrite?: boolean; readonly canManage?: boolean; readonly actor?: import("@permitzip/bim-kernel").Actor }
+  | { readonly type: "model_access"; readonly canWrite: boolean; readonly canManage?: boolean }
   /** `durable`: the server's durable revision when this was sent (may be below this changeset's). */
   | { readonly type: "changeset"; readonly changeset: import("@permitzip/bim-kernel").Changeset; readonly durable?: number }
   | { readonly type: "outcome"; readonly idempotencyKey: string; readonly outcome: import("./store").CommitOutcome; readonly savedSnapshot?: true }

@@ -1,13 +1,18 @@
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   asElementId,
+  catalogKey,
   collectBranchElements,
   collectRiserElements,
   collectRunElements,
   fittingFamilies,
+  isPlumbLeg,
   legalRunAngles,
   lengthText,
+  linkAdapterId,
+  linkDesign,
   planOrthogonalLRoute,
+  sub3,
   unitSystemOf,
   reviewRouteSelection,
   type BranchCollection,
@@ -144,6 +149,31 @@ function command(ctx: ScriptContext, spec: RouteSpec, overrides: Partial<RouteRu
   };
 }
 
+/**
+ * A vertical riser's top, for `routes.branch({ face: "top" })`: which end is
+ * higher, and the two-way elbow there when the riser turns into a branch.
+ * Null when the trunk isn't a vertical straight piece the script can see (the
+ * kernel then decides, as for any trunk). Refuses in words when the top is
+ * something a run can't go on up out of.
+ */
+function topOfRiser(ctx: ScriptContext, trunkId: string): { port: "start" | "end"; elbow: { id: string; port: string } | null } | null {
+  const seg = ctx.model.find(trunkId);
+  if (seg?.kind !== "run_segment") return null;
+  if (!isPlumbLeg(sub3(seg.end, seg.start))) return null;
+  const port = seg.end.z > seg.start.z ? "end" : "start";
+  const link = seg.links[port];
+  if (!link) return { port, elbow: null };
+  const at = ctx.model.find(link.elementId);
+  const elbow = at?.kind === "run_fitting" && at.fittingType === "elbow" && !at.host && at.ports.length === 2 ? at : null;
+  if (!elbow) {
+    const what = at?.kind === "run_fitting" ? `a ${at.fittingType}` : at?.kind === "run_segment" ? "another straight piece" : at?.kind === "part" ? "a part's connector" : "something the script can't read";
+    throw new Error(`The top of ${trunkId} joins ${what}, so a run can't go on up out of it: only an open top or a two-way elbow (the riser turning into its branch) can`);
+  }
+  const through = elbow.ports.find((p) => p.link?.elementId === seg.id);
+  if (!through) throw new Error(`The elbow ${elbow.id} on top of ${trunkId} isn't joined to it`);
+  return { port, elbow: { id: elbow.id, port: through.id } };
+}
+
 function handle(cmd: RouteRun): RouteHandle {
   return { prefix: cmd.idPrefix, segment: (n) => `${cmd.idPrefix}-s${n}`, command: cmd };
 }
@@ -186,14 +216,18 @@ export interface DuctBankHandle {
   readonly depth: Measure;
 }
 
-/** The conduit's outside diameter from the add-on's product table, or its trade size where the table has none. */
+/** Spacing needs the product envelope. Nominal trade size alone cannot establish clearance. */
 function conduitOdMm(ctx: ScriptContext, size: RunSize): number {
   if (size.shape !== "conduit") throw new ScriptRunError("A duct bank is made of conduit: give `size: routes.conduit(units.in(4), \"pvc\")`.");
   const got = ctx.read<{ products?: readonly { type: string; ductBank: boolean; sizes: readonly { tradeSizeMm: number; outsideDiameterMm: number | null }[] }[]; refused?: string }>("electrical.conduit_products", { type: size.conduitType });
-  const product = got.products?.[0];
+  const product = got.products?.find((p) => p.type === size.conduitType);
   if (product && !product.ductBank) throw new ScriptRunError(`${size.conduitType.toUpperCase()} isn't laid in duct banks; use rigid conduit (PVC, RMC or IMC).`);
   const row = product?.sizes.find((r) => Math.abs(r.tradeSizeMm - size.tradeSizeMm) < 0.5);
-  return row?.outsideDiameterMm ?? size.tradeSizeMm;
+  const od = row?.outsideDiameterMm;
+  if (od == null || !Number.isFinite(od) || od <= 0) {
+    throw new ScriptRunError(got.refused ?? `No outside diameter for this ${size.conduitType.toUpperCase()} trade size. Choose a tabulated rigid conduit size before spacing a duct bank`);
+  }
+  return od;
 }
 
 /** `pts` offset `by` mm to the left of travel, square to each leg, mitred at the turns. */
@@ -316,6 +350,12 @@ function riserSeed(ctx: ScriptContext, ref: RiserRef, helper: string): RiserColl
   return collected;
 }
 
+function serviceLink(ctx: ScriptContext, linkId: string) {
+  const link = ctx.model.get(linkId);
+  if (link.kind !== "service_link") throw new ScriptRunError(`Expected a service link ID, got ${link.kind} ${linkId}.`);
+  return link;
+}
+
 export const routes = {
   /**
    * Every part, segment and fitting reachable from `seeds`, and the segments
@@ -327,6 +367,21 @@ export const routes = {
    */
   reachableFrom(ctx: ScriptContext, options: ReachableFromOptions): RunReachability {
     return onWorking(ctx, "routes.reachableFrom", (model) => runReachability(model, options));
+  },
+  /** Replace a service link's physical segment list. An empty list clears the assignment. */
+  assignServiceRuns(ctx: ScriptContext, linkId: string, segmentIds: readonly string[]): void {
+    ctx.edit({ type: "edit_service_link", linkId, realizedBy: [...segmentIds] });
+  },
+  /** Read the current assignment, including this script's edits. A partial route may be assigned. */
+  serviceRuns(ctx: ScriptContext, linkId: string): readonly string[] {
+    return [...(serviceLink(ctx, linkId).realizedBy ?? [])];
+  },
+  /** Compare service catalogue names with the same rules as the model. */
+  catalogKey,
+  /** Read only the active adapter's design, applying the kernel's legacy fallback. */
+  serviceDesign(ctx: ScriptContext, linkId: string, adapter: string): unknown {
+    const link = serviceLink(ctx, linkId);
+    return linkAdapterId(link) === adapter ? linkDesign(link, adapter) : undefined;
   },
   /** Review the selected native graph without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
@@ -374,6 +429,16 @@ export const routes = {
    * branch, `angleDeg` selects a 45° lateral or a square takeoff. Pass `fittings`
    * (e.g. `{ branch_rect: { family: "duct.tee.rect_vanes" } }`, `"duct.tee.bullhead"`,
    * `"duct.wye.pants"`, `"duct.tee.rect"`) to pick a specific SMACNA takeoff family.
+   * A branch is on its trunk's system unless an add-on lets the branch's service
+   * leave the trunk's (`SERVICE_BRANCH_POINT`): a vent run may leave a sanitary, grease waste or
+   * indirect waste pipe (an air admittance valve on its trap arm).
+   *
+   * `face: "top"` on a vertical riser goes on up out of its top, straight into
+   * `to` directly above it (no points): from an open top as `routes.along`
+   * does; from a top elbow (the riser turning into a trap arm) by first making
+   * that elbow the system's tee (`elbow_to_tee`, the riser running on just past
+   * the branch), then rising straight up, through a reducer where the sizes
+   * differ. The script reads `run_segment` and `run_fitting` to see the riser.
    */
   branch(
     ctx: ScriptContext,
@@ -388,6 +453,15 @@ export const routes = {
     // A branch starts on its trunk, never on a run end, so turnAtStart never applies (a spread RouteSpec may still carry it).
     const { turnAtStart: _never, offset, angleDeg, ...rest } = spec as typeof spec & { readonly turnAtStart?: boolean };
     const t = offset !== undefined ? mm(offset, "Face offset") : undefined;
+    const riserTop = spec.face === "top" ? topOfRiser(ctx, spec.trunk) : null;
+    if (riserTop) {
+      if (!spec.to) throw new Error(`${spec.trunk} runs straight up and down: going on up out of its top needs \`to\`, the connector or open end directly above it`);
+      if ((spec.points?.length ?? 0) > 0 || t !== undefined || angleDeg !== undefined) throw new Error(`Out of the top of the vertical ${spec.trunk} the run rises straight into \`to\`: leave out points, offset and angleDeg`);
+      const { height: _h, ...up } = rest;
+      const cmd = command(ctx, { ...up, points: [] }, { from: { kind: "run_end", elementId: spec.trunk, port: riserTop.port } });
+      if (riserTop.elbow) ctx.edit({ type: "elbow_to_tee", fittingId: riserTop.elbow.id, through: riserTop.elbow.port, idPrefix: `${cmd.idPrefix}-t`, runOn: "shortest" });
+      return send(ctx, cmd);
+    }
     return send(
       ctx,
       command(ctx, { ...rest, points: spec.points ?? [] }, {

@@ -109,6 +109,7 @@ describe("ScheduleGrid grouped (itemize: false) and typeParams editing", () => {
 
     // Entering edit mode on a `<varies>` cell opens blank instead of literal "<varies>"
     moveTo(grid, 0, 3);
+    expect(screen.getByRole("status")).toHaveTextContent(/Instance edit.*Zone.*all 3 items/);
     fireEvent.keyDown(grid, { key: "Enter" });
     const input = within(grid).getByRole("textbox");
     expect(input).toHaveValue("");

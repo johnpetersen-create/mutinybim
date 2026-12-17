@@ -373,8 +373,88 @@ describe("standard port property sets", () => {
     const { x } = withRuns(conduit);
     const [start] = x.portsOf("conduit-run");
     if (!start) throw new Error("no port");
+    // The body is 0.922 in OD, while the name still describes 3/4 in trade size.
+    const product = x.entityOf(conduit.id);
+    expect(text(product, 2)).toMatch(/^19.1 mm/);
+    const body = get(x.file, refs(get(x.file, refs(get(x.file, ref(product, 6)), 2)[0] ?? -1), 3)[0] ?? -1);
+    const profile = get(x.file, ref(body, 0));
+    expect(profile.type).toBe("IFCCIRCLEPROFILEDEF");
+    expect(profile.args[3]).toMatchObject({ kind: "number", value: expect.closeTo(23.419 / 2, 4) });
     expect(text(start, 8)).toBe("CABLECARRIER");
     expect(x.setsOf(start)).toEqual({});
+  });
+
+  function expectConduitConnection(x: Exported, segmentId: string, end: "Start" | "End", bendId: string, position: V3) {
+    const port = x.portsOf(segmentId).find((p) => text(p, 2) === end);
+    if (!port) throw new Error(`Missing ${segmentId} ${end} port`);
+    const partners = x.partnerOf(port);
+    expect(partners).toHaveLength(1);
+    const mate = partners[0]!;
+    expect(x.portsOf(bendId).map((p) => p.id)).toContain(mate.id);
+    const a = frameOf(x.file, ref(port, 5));
+    const b = frameOf(x.file, ref(mate, 5));
+    for (const i of [0, 1, 2] as const) {
+      expect(a.origin[i]).toBeCloseTo(position[i], 3);
+      expect(b.origin[i]).toBeCloseTo(position[i], 3);
+    }
+    expect(dot(a.z, b.z)).toBeCloseTo(-1, 6);
+  }
+
+  it("ends the conduit solid at the physical bend and discloses approximate envelopes", () => {
+    const m = new Log({ modelId: "body", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+    m.ok({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    for (const [i, conduitType] of (["pvc", "fmc", "imc"] as const).entries()) {
+      const y = i * 20 * FT;
+      m.ok({
+        type: "route_run", idPrefix: conduitType, levelId: "lvl-1", domain: "conduit", size: { shape: "conduit", tradeSizeMm: 4 * IN, conduitType },
+        elevationMm: 9 * FT, system: { id: "sys-pw", kind: "power", name: "Power" },
+        points: [{ x: 0, y }, { x: 20 * FT, y }, { x: 20 * FT, y: y + 10 * FT }],
+      });
+    }
+    const x = exported(m.head);
+    const product = x.entityOf("pvc-s1");
+    const body = get(x.file, refs(get(x.file, refs(get(x.file, ref(product, 6)), 2)[0] ?? -1), 3)[0] ?? -1);
+    expect(body.type).toBe("IFCEXTRUDEDAREASOLID");
+    expect(body.args[3]).toMatchObject({ kind: "number", value: expect.closeTo(20 * FT - 24 * IN, 3) });
+    expect(get(x.file, ref(body, 0)).args[3]).toMatchObject({ kind: "number", value: expect.closeTo(114.3 / 2, 4) });
+    expectConduitConnection(x, "pvc-s1", "End", "pvc-f1", [20 * FT - 24 * IN, 0, 9 * FT]);
+    expectConduitConnection(x, "pvc-s2", "Start", "pvc-f1", [20 * FT, 24 * IN, 9 * FT]);
+    expect(x.warnings).toContainEqual(expect.stringMatching(/fmc-s1.*outside diameter is unknown/));
+    expect(x.warnings).toContainEqual(expect.stringMatching(/imc-s1.*upper bound/));
+    expect(x.warnings).not.toContainEqual(expect.stringMatching(/pvc-s1.*outside diameter/));
+  });
+
+  it("keeps both conduit segments beside a damaged bend and still trims the next sound end", () => {
+    const m = new Log({ modelId: "damaged-bend", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+    m.ok({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 3000 });
+    m.ok({
+      type: "route_run", idPrefix: "way", levelId: "lvl-1", domain: "conduit", size: { shape: "conduit", tradeSizeMm: 4 * IN, conduitType: "pvc" },
+      elevationMm: 9 * FT, system: { id: "sys-pw", kind: "power", name: "Power" },
+      points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: 10 * FT }, { x: 30 * FT, y: 10 * FT }],
+    });
+    const bend = m.head.elements["way-f1"];
+    if (bend?.kind !== "run_fitting") throw new Error("No first bend");
+    // Simulate an older stored record with no size on its first port. Preserve both links.
+    const ports = bend.ports.map((p, i) => i === 0 ? { ...p, size: undefined } : p) as unknown as RunFitting["ports"];
+    const damaged = { ...m.head, elements: { ...m.head.elements, [bend.id]: { ...bend, ports } } };
+    const logged = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const x = exported(damaged);
+      const z = 3000 + 9 * FT;
+      expectConduitConnection(x, "way-s1", "End", "way-f1", [20 * FT, 0, z]);
+      expectConduitConnection(x, "way-s2", "Start", "way-f1", [20 * FT, 0, z]);
+      expectConduitConnection(x, "way-s2", "End", "way-f2", [20 * FT, 10 * FT - 24 * IN, z]);
+      expectConduitConnection(x, "way-s3", "Start", "way-f2", [20 * FT + 24 * IN, 10 * FT, z]);
+      for (const [id, length] of [["way-s1", 20 * FT], ["way-s2", 10 * FT - 24 * IN]] as const) {
+        const product = x.entityOf(id);
+        const body = get(x.file, refs(get(x.file, refs(get(x.file, ref(product, 6)), 2)[0] ?? -1), 3)[0] ?? -1);
+        expect(body.args[3]).toMatchObject({ kind: "number", value: expect.closeTo(length, 3) });
+      }
+      expect(x.warnings).toContainEqual(expect.stringMatching(/way-f1: .*no size/));
+      expect(x.warnings.filter((w) => w.includes("stored endpoint"))).toHaveLength(2);
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("a part's connectors: a duct opening's size, an electrical one's voltage, and its design flow where the type states one", async () => {

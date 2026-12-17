@@ -116,6 +116,8 @@ describe("civil pack contract", () => {
       "civil.storm_network",
       "civil.grading_surfaces",
       "civil.site_diagnostics",
+      "civil.site_constraints",
+      "civil.site_evidence_pins",
       "civil.storm_hydraulics",
       "civil.grading_diagnostics",
       "civil.site_utilities",
@@ -131,8 +133,11 @@ describe("civil pack contract", () => {
     expect(serviceById("civil.storm")?.id).toBe("civil.storm");
     expect(pipeMaterialRow("civil.rcp")?.fallback).toBe("pe");
     expect(withPackSet(set, () => serviceById("storm"))).toBe(serviceById("storm"));
+    expect(set.packItems(CLASS_POINT).map((c) => c.id).filter((id) => id.startsWith("electrical.")).sort()).toEqual([
+      "electrical.lighting_control", "electrical.receptacle", "electrical.transformer",
+    ]);
     expect(set.contributors(CLASS_POINT)).toEqual([
-      { packId: "electrical", packName: "Electrical", version: "1.0.0", count: 2 },
+      { packId: "electrical", packName: "Electrical", version: "1.0.0", count: 3 },
       { packId: "architecture", packName: "Architecture", version: "1.0.0", count: 10 },
       { packId: "struct", packName: "Structural", version: "0.1.0", count: 9 },
       { packId: "civil", packName: "Civil", version: "0.1.0", count: 45 },

@@ -14,6 +14,7 @@ import {
   readModelSettings,
   validationStateOf,
   buildPointReads,
+  managedRecordsChanged,
   VALIDATION_STATE_VERSION,
   type BimElement,
   type BranchState,
@@ -32,6 +33,7 @@ import {
   agentOnBehalfOf,
   authorizationModelId,
   keyReusedOutcome,
+  managerOnlyRefusal,
   mergeHistory,
   historyMissing,
   rememberAnswer,
@@ -989,6 +991,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
       // Membership writers take this row FOR UPDATE. Read roles in a fresh statement after any lock wait.
       let authorizationRevision: string | undefined;
       let mayWrite = true;
+      let mayManage = true;
       if (this.opts.nativeSaveOrder) {
         const [authority] = await tx<{ revision: string }[]>`
           select authorization_revision::text as revision from bim.model_authority
@@ -1000,6 +1003,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
         }
         authorizationRevision = authority.revision;
         mayWrite = grant.canWrite;
+        mayManage = grant.canManage;
       }
       const stamp = (value: CommitOutcome): CommitOutcome => withCommandDigest(
         authorizationRevision === undefined ? value : { ...value, authorizationRevision }, commandDigest,
@@ -1056,9 +1060,14 @@ export class PostgresCommitStore implements PipelinedCommitStore {
         this.adopt(head);
       }
       const sinceBase = read.since.filter((c) => c.revision > baseRevision);
-      const decision: CommitDecision = mayWrite ? decide(head.model, sinceBase) : {
+      let decision: CommitDecision = mayWrite ? decide(head.model, sinceBase) : {
         ok: false, error: { code: "forbidden", message: "Your role allows viewing this copy. Your change was not saved.", elementIds: [] },
       };
+      // The role read in this transaction decides, so a manager role removed after the socket opened can't land a manager-only change.
+      if (decision.ok && !mayManage) {
+        const managed = managedRecordsChanged(decision.changeset);
+        if (managed.length > 0) decision = { ok: false, error: { code: "forbidden", message: managerOnlyRefusal(managed), elementIds: managed.map((r) => r.id) } };
+      }
 
       if (!decision.ok) {
         const outcome = stamp({ status: "rejected", error: decision.error, conflict: decision.conflict });

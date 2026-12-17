@@ -1,6 +1,6 @@
 import { pushTo, elementValues, type ElementId, type ModelState, connectionTypeOf, linkServing } from "@permitzip/bim-kernel";
 import type { ElectricalLoadEngine, FindingKind } from "./engine";
-import { distributionOf, electricalConnectorIds, electricalName } from "./systems";
+import { distributionOf, electricalConnectorIds, electricalName, isElectricalCircuitConnector } from "./systems";
 
 /**
  * The Electrical tab's Check list: what needs the engineer's attention across
@@ -50,7 +50,7 @@ function scan(model: Pick<ModelState, "elements">): Scan {
     const t = els[typeId];
     let out: readonly string[] | "per-part" | null = null;
     if (t?.kind === "part_type") {
-      const ids = t.definition.connectors.filter((c) => c.domain === "electrical").map((c) => c.id);
+      const ids = t.definition.connectors.filter(isElectricalCircuitConnector).map((c) => c.id);
       const d = t.definition;
       const hasVoltage = d.typeParams.some((x) => x.name === "voltage") || d.instanceParams.some((x) => x.name === "voltage");
       out = d.category === "electrical_equipment" || (ids.length === 0 && hasVoltage) ? "per-part" : ids.length > 0 ? ids : null;

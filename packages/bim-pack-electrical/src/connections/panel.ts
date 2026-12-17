@@ -1,5 +1,6 @@
 import { spaceOf } from "@permitzip/bim-kernel/spaces";
 import { roomOf, paramValue, resolveConnectors, elementsOfKind, type BimElement, type ModelState, type PartInstance, type PartTypeElement, linkServing, linksFedFrom, occupiedPositions, serviceLinkName, type ServiceLink, type ServiceRole, typicalMultiplier, organizationOf, phaseCreatedOf } from "@permitzip/bim-kernel";
+import { electricalLinkDesign } from "../catalog/feeder-types";
 import { electricalAdapter } from "./adapter";
 import { distributionOf, electricalConnectorIds, electricalConnectorOf, electricalName, phaseOfSlot, voltageSystemLabel, PHASE_NAMES, type DistributionKind } from "./systems";
 
@@ -124,7 +125,7 @@ export function describeCircuit(elements: Elements, link: ServiceLink): PanelCir
     positions,
     poles: circuitPoles(elements, link, positions),
     phases: system ? positions.map((s) => PHASE_NAMES[phaseOfSlot(s, system)] ?? "A") : [],
-    ratingA: link.electrical?.ratingA ?? null,
+    ratingA: electricalLinkDesign(link)?.ratingA ?? null,
     description: link.description,
     members,
     feeds: fed ? { elementId: fed.elementId, name: fed.name } : null,
@@ -234,7 +235,7 @@ export function panelSchedule(elements: Elements, panelId: string): PanelSchedul
     mainA: d.mainA,
     kva: d.kva,
     fedBy: feeder
-      ? { linkId: feeder.id, sourceId: feeder.source.elementId, sourceName: fedSource ? electricalName(elements, fedSource) : feeder.source.elementId, name: serviceLinkName(elements, feeder), positions: [...feeder.source.positions].sort((a, b) => a - b), ratingA: feeder.electrical?.ratingA ?? null }
+      ? { linkId: feeder.id, sourceId: feeder.source.elementId, sourceName: fedSource ? electricalName(elements, fedSource) : feeder.source.elementId, name: serviceLinkName(elements, feeder), positions: [...feeder.source.positions].sort((a, b) => a - b), ratingA: electricalLinkDesign(feeder)?.ratingA ?? null }
       : null,
     circuits,
     slots,

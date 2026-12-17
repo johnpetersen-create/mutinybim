@@ -302,14 +302,97 @@ export function shortPiece(outline: readonly Vec2[], along?: Vec2): AngledEndsAx
  * straight edge) a rectangle or a four-corner piece whose ends are cut at an angle. `outline` is the footprint as
  * read; `angled` is set when an end isn't square. Null when it is none of these.
  */
-export function straightPieceAxis(outline: readonly Vec2[]): { readonly axis: PlanAxis; readonly outline: readonly Vec2[]; readonly angled: boolean } | null {
+export function straightPieceAxis(outline: readonly Vec2[]): { readonly axis: PlanAxis; readonly outline: readonly Vec2[]; readonly angled: boolean; readonly stepped?: boolean } | null {
   const plain = rectangleAxis(outline);
   if (plain) return { axis: plain, outline, angled: false };
   const corners = withoutPointsOnEdges(outline);
   const square = rectangleAxis(corners);
   if (square) return { axis: square, outline: corners, angled: false };
   const cut = angledEndsAxis(corners);
-  return cut ? { axis: cut, outline: corners, angled: true } : null;
+  if (cut) return { axis: cut, outline: corners, angled: true };
+  // Or ends that aren't each one straight cut (`stepped`).
+  const stepped = steppedEndsAxis(corners);
+  return stepped ? { axis: stepped, outline: corners, angled: true, stepped: true } : null;
+}
+
+/** Footprints with more corners than this aren't searched for stepped ends. */
+const STEPPED_MAX_POINTS = 16;
+/** The furthest a corner of such an end may lie from the square end drawn for it: a thick wall's long step stays linked. */
+const STEPPED_OFF_MAX_MM = 125;
+/** Absorb floating-point roundoff when projecting a rotated footprint exactly at the 125 mm limit. */
+const STEPPED_ROUNDOFF_MM = 1e-7;
+
+/**
+ * A footprint of one thickness whose ends aren't each one straight cut (Revit writes a wall whose join cut back half
+ * its end as a step): its centre line and the distance between its two long sides, or null. The two long sides are
+ * each one straight edge, parallel, with every corner between them; each end, from one long side round to the other,
+ * goes steadily across the piece, reaches along it no further than an end cut at 30 degrees would, and has no corner
+ * further than `STEPPED_OFF_MAX_MM` from the square end drawn for it. The line ends
+ * where a square end would leave the footprint's area as it is: for a step, half way along the step. For footprints
+ * of five or more corners; a four-corner one is `angledEndsAxis`'s.
+ */
+export function steppedEndsAxis(outline: readonly Vec2[]): PlanAxis | null {
+  const n = outline.length;
+  if (n < 5 || n > STEPPED_MAX_POINTS) return null;
+  const at = (i: number): Vec2 => outline[((i % n) + n) % n] as Vec2;
+  const reach = 1 / Math.tan((MIN_END_ANGLE_DEG * Math.PI) / 180);
+  let best: (PlanAxis & { readonly length: number }) | null = null;
+  for (let i = 0; i < n; i++) {
+    // Long side A runs from p0 to p1; `along` and `across` measure from p0.
+    const p0 = at(i);
+    const p1 = at(i + 1);
+    const lp = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+    if (lp < 1) continue;
+    const u = { x: (p1.x - p0.x) / lp, y: (p1.y - p0.y) / lp };
+    const along = (q: Vec2): number => (q.x - p0.x) * u.x + (q.y - p0.y) * u.y;
+    const across = (q: Vec2): number => (q.x - p0.x) * u.y - (q.y - p0.y) * u.x;
+    const cs = outline.map(across);
+    const far = cs.reduce((m, c) => (Math.abs(c) > Math.abs(m) ? c : m), 0);
+    if (Math.abs(far) < 1) continue;
+    const s = Math.sign(far);
+    // Every corner between the two sides; side B the one edge on the far line, running back the other way.
+    if (cs.some((c) => c * s < -PARALLEL_MM)) continue;
+    const onFar = [...Array(n).keys()].filter((j) => Math.abs(across(at(j)) - far) <= PARALLEL_MM && Math.abs(across(at(j + 1)) - far) <= PARALLEL_MM);
+    const onNear = [...Array(n).keys()].filter((j) => Math.abs(across(at(j))) <= PARALLEL_MM && Math.abs(across(at(j + 1))) <= PARALLEL_MM);
+    const [j] = onFar;
+    if (onFar.length !== 1 || onNear.length !== 1 || j === undefined) continue;
+    const q0 = at(j);
+    const q1 = at(j + 1);
+    if (along(q1) - along(q0) > -1) continue;
+    const thickness = (Math.abs(across(q0)) + Math.abs(across(q1))) / 2;
+    // Each long side at least as long as the piece is thick, so its ends are ends and not a piece of their own.
+    if (lp < thickness || Math.hypot(q1.x - q0.x, q1.y - q0.y) < thickness) continue;
+    // An end, from one side round to the other: steadily across, no further along than a 30-degree cut, and the
+    // along position averaged over its width (where a square end would leave the same area).
+    const end = (from: number, to: number): number | null => {
+      const pts: Vec2[] = [];
+      for (let k = from; ; k++) {
+        pts.push(at(k));
+        if (((k % n) + n) % n === to) break;
+      }
+      const ts = pts.map(along);
+      if (Math.max(...ts) - Math.min(...ts) > thickness * reach + PARALLEL_MM) return null;
+      const c0 = across(pts[0] as Vec2);
+      const c1 = across(pts[pts.length - 1] as Vec2);
+      const way = Math.sign(c1 - c0);
+      let sum = 0;
+      for (let k = 1; k < pts.length; k++) {
+        const dc = across(pts[k] as Vec2) - across(pts[k - 1] as Vec2);
+        if (dc * way < -PARALLEL_MM) return null;
+        sum += (((ts[k] as number) + (ts[k - 1] as number)) / 2) * dc;
+      }
+      const square = sum / (c1 - c0);
+      return ts.some((t) => Math.abs(t - square) > STEPPED_OFF_MAX_MM + STEPPED_ROUNDOFF_MM) ? null : square;
+    };
+    const tEnd = end((i + 1) % n, j);
+    const tStart = end((j + 1) % n, i);
+    if (tEnd === null || tStart === null) continue;
+    const length = tEnd - tStart;
+    if (length < thickness) continue;
+    const point = (t: number): Vec2 => ({ x: p0.x + u.x * t + u.y * (far / 2), y: p0.y + u.y * t - u.x * (far / 2) });
+    if (!best || length > best.length) best = { start: point(tStart), end: point(tEnd), thickness, length };
+  }
+  return best ? { start: best.start, end: best.end, thickness: best.thickness } : null;
 }
 
 /** Plan area of a closed outline, mm². */

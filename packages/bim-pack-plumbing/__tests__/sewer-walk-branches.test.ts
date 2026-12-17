@@ -524,7 +524,9 @@ describe("sewer walk checks every branch (PR #224 + IPC 715.1 & DWV alignment)",
     expect(direct.outfall?.label).toBe("MH-1");
     expect(direct.outfall?.invertMm).not.toBeNull();
     expect(direct.outfall?.rimMm).not.toBeNull();
-    expect(direct.branches).toHaveLength(10);
+    // 9 fixtures, the main's open head, and the open Level 2 header end where the typical 1BR unit (U-201) ties in.
+    expect(direct.branches).toHaveLength(11);
+    expect(direct.branches.filter((b) => b.fixtureMark === null).map((b) => b.headSegmentId).sort()).toEqual(["san-main-s1", "san-stack-s4"]);
     const fixtureMarks = direct.branches
       .filter((b) => b.fixtureMark !== null)
       .map((b) => b.fixtureMark)
@@ -663,7 +665,7 @@ describe("sewer walk checks every branch (PR #224 + IPC 715.1 & DWV alignment)",
       };
       expect(rep.valveId).toBeTruthy();
       expect(rep.ok).toBe(false);
-      expect(rep.totalBranches).toBe(10);
+      expect(rep.totalBranches).toBe(11);
       expect(rep.findingCodes).toEqual(["through_backwater_above_rim"]);
       expect(rep.findingCount).toBeGreaterThanOrEqual(9);
     }

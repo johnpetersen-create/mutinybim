@@ -20,6 +20,38 @@ const optionsOf =(hits: readonly ReferenceHit[], name: string) => {
 describe("reference-finds-options", () => {
   beforeAll(() => installFirstPartyAddOns());
 
+  it.each(["manufacturer ratings", "design comparison", "catalog evidence", "sample pressure"])(
+    "finds the component comparison by %s",
+    (query) => {
+      expect(names(searchReference(query, 3))).toContain("documents.reviewComponentRatings");
+    },
+  );
+  it.each([
+    ["edit feeder type", "feeder-schedule"],
+    ["feet and inches", "units.parse"],
+    ["grouped numbers", "grouped-lengths"],
+    ["window schedule", "documents.scheduleRows"],
+  ])('"%s" finds %s in the first three results', (query, target) => {
+    expect(names(searchReference(query, 3))).toContain(target);
+  });
+
+  it.each(["calculate drain size", "plumbing edition", "code edition", "NEC edition", "fuel gas edition"])('"%s" finds ctx.calc in the first three results', (query) => {
+    expect(names(searchReference(query, 3))).toContain("ctx.calc");
+  });
+
+  it.each([
+    ["size a drain", "plumbing.sizeSystem"],
+    ["fixture units", "plumbing.sizeSystem"],
+    ["unconnected fixtures", "checks.openEnds"],
+    ["draw a pipe", "routes.along"],
+    ["vertical connector", "routes.along"],
+    ["run height", "routes.along"],
+    ["vent riser", "aav-trap-arm"],
+    ["pipe size", "routes.pipe"],
+  ])('"%s" finds %s in the first three results', (query, target) => {
+    expect(names(searchReference(query, 3))).toContain(target);
+  });
+
   it('"cap" finds the capEnd option on routes.along and route_run, and says which option matched', () => {
     const hits = searchReference("cap");
     // The cap recipe (it points at routes.along's capEnd) may lead; routes.along comes next.

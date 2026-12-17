@@ -11,12 +11,16 @@ export interface SessionChromeChannel<B extends { readonly branchId: string; rea
 
 export interface SessionChromeSource<C extends SessionChromeChannel<B>, B extends { readonly branchId: string; readonly name: string }> {
   editPausedReason(): string | null
+  /** Why this person can't change manager-only records; null when they may. Absent: never refused here. */
+  manageBlockedReason?(): string | null
   syncChannel(): C | null
 }
 
 export interface SessionChrome<C, B> {
   /** Why edits are paused (offline, reconnecting with edits waiting); null while they flow. */
   readonly editPaused: string | null
+  /** Why manager-only records (the check rule settings) are read-only for this person; null when they may change them. */
+  readonly manageBlocked: string | null
   readonly channel: C | null
   /** The branch the session is on; null on Main. */
   readonly branch: B | null
@@ -60,13 +64,14 @@ export class SessionChromeStore<C extends SessionChromeChannel<B>, B extends { r
   }
 }
 
-const EMPTY: SessionChrome<never, never> = { editPaused: null, channel: null, branch: null, branchesAvailable: false, mergeAvailable: false }
+const EMPTY: SessionChrome<never, never> = { editPaused: null, manageBlocked: null, channel: null, branch: null, branchesAvailable: false, mergeAvailable: false }
 
 function read<C extends SessionChromeChannel<B>, B extends { readonly branchId: string; readonly name: string }>(source: SessionChromeSource<C, B> | null): SessionChrome<C, B> {
   if (!source) return EMPTY
   const channel = source.syncChannel()
   return {
     editPaused: source.editPausedReason(),
+    manageBlocked: source.manageBlockedReason?.() ?? null,
     channel,
     branch: channel?.branch() ?? null,
     branchesAvailable: channel?.branchesAvailable() ?? false,
@@ -79,7 +84,7 @@ function sameBranch(a: { readonly branchId: string; readonly name: string } | nu
 }
 
 function sameChrome<C, B extends { readonly branchId: string; readonly name: string }>(a: SessionChrome<C, B>, b: SessionChrome<C, B>): boolean {
-  return a.editPaused === b.editPaused && a.channel === b.channel && sameBranch(a.branch, b.branch) && a.branchesAvailable === b.branchesAvailable && a.mergeAvailable === b.mergeAvailable
+  return a.editPaused === b.editPaused && a.manageBlocked === b.manageBlocked && a.channel === b.channel && sameBranch(a.branch, b.branch) && a.branchesAvailable === b.branchesAvailable && a.mergeAvailable === b.mergeAvailable
 }
 
 /** Read the session's chrome values; re-renders only when one of them changes. */

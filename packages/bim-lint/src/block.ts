@@ -24,6 +24,10 @@ export interface LintBlockFinding {
   readonly ids: readonly string[];
   readonly msg: string;
   readonly fix?: string;
+  /** The rule's own severity, when a setting changed it. */
+  readonly sev_from?: Finding["severity"];
+  /** Who changed it ("firm", "project", "session"). */
+  readonly set_by?: readonly ("firm" | "project" | "session")[];
 }
 
 export interface LintBlock {
@@ -48,6 +52,7 @@ export function blockFinding(f: Finding): LintBlockFinding {
     ids: [...f.elementIds, ...(f.linked ?? []).map((l) => `linked:${l.globalId}`)],
     msg: f.message.length > 160 ? `${f.message.slice(0, 159)}…` : f.message,
     ...(f.fix ? { fix: `${f.fix.tool}: ${f.fix.hint}` } : {}),
+    ...(f.severityFrom ? { sev_from: f.severityFrom, set_by: f.setBy ?? [] } : {}),
   };
 }
 

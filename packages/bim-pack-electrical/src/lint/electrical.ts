@@ -17,7 +17,7 @@ import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint"
 /** Kinds that start a service: nothing feeds them by design. */
 const SERVICE_KINDS = new Set(["switchboard", "meter", "generator"]);
 
-function atOf(ctx: RuleContext, id: string) {
+export function atOf(ctx: RuleContext, id: string) {
   const b = ctx.body(id);
   const el = ctx.model.elements[id];
   return { level: el ? ctx.levelNameOf(el) : "", x_ft: b ? feet((b.box.min.x + b.box.max.x) / 2) : 0, y_ft: b ? feet((b.box.min.y + b.box.max.y) / 2) : 0, z_ft: b ? feet(b.box.min.z) : 0 };

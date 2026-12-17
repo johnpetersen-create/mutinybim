@@ -45,7 +45,8 @@ import { spacesOnLevel } from "../spaces/space-index";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { pointInPolygon } from "./polygon-clip";
 import type { Primitive } from "./sheet";
-import { estimateTextWidthMm } from "./table-blocks";
+import { estimatedTextBox } from "./printed-text";
+export { estimatedTextBox } from "./printed-text";
 import { buildSheetSceneFor, drawView, frameForViewport, modelToPaper, paperToModel, planAutoPartMarks, sheetViewports, spaceLabelAnchor, spaceLabelLines, type SheetDrawOptions, type ViewFrame } from "./views";
 
 export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "unit_leak";
@@ -122,9 +123,6 @@ export const COLLISION_COVERED_SHARE = 0.5;
 export const DENSE_VIEW_MIN_LABELS = 40;
 /** ...and at least this share of them collide. */
 export const DENSE_VIEW_CROWDED_SHARE = 0.3;
-/** `estimateTextWidthMm` carries a 6 % safety margin for wrapping; overlap uses the plain estimate. */
-const WIDTH_MARGIN = 1.06;
-
 const key = (text: string, at: Vec2) => `${text}|${at.x.toFixed(2)}|${at.y.toFixed(2)}`;
 
 function bboxOf(poly: readonly Vec2[]) {
@@ -139,23 +137,6 @@ function bboxOf(poly: readonly Vec2[]) {
     if (p.y > maxY) maxY = p.y;
   }
   return { minX, minY, maxX, maxY };
-}
-
-/** Estimated paper box of a text primitive: glyph-width estimate by cap height, turned with the text. */
-export function estimatedTextBox(t: Pick<TextPrim, "text" | "at" | "size" | "anchor" | "bold" | "rotate" | "vAlign">): Vec2[] {
-  const w = estimateTextWidthMm(t.text, t.size, t.bold === true) / WIDTH_MARGIN;
-  const x0 = t.anchor === "start" ? 0 : t.anchor === "middle" ? -w / 2 : -w;
-  const y0 = t.vAlign === "middle" ? -t.size / 2 : -t.size;
-  const local: Vec2[] = [
-    { x: x0, y: y0 },
-    { x: x0 + w, y: y0 },
-    { x: x0 + w, y: y0 + t.size },
-    { x: x0, y: y0 + t.size },
-  ];
-  const rad = ((t.rotate ?? 0) * Math.PI) / 180;
-  const c = Math.cos(rad);
-  const s = Math.sin(rad);
-  return local.map((p) => ({ x: t.at.x + p.x * c - p.y * s, y: t.at.y + p.x * s + p.y * c }));
 }
 
 function centerOf(poly: readonly Vec2[]): Vec2 {
@@ -354,7 +335,15 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   }
 
   // The whole printed sheet (titles, title block, sheet tables) for units; sheet notes join the overlap check as boxes.
-  const scene = buildSheetSceneFor(model, sheetId, drawOpts);
+  const scene = buildSheetSceneFor(model, sheetId, { ...drawOpts, includeMarkups: true });
+  for (const p of scene.primitives) {
+    if (p.kind !== "stroke" || !p.markupLabel?.coversText) continue;
+    const label = p.markupLabel;
+    findings.push({
+      kind: "collision", ids: label.markupIds ?? [sheetId], at: round(label.at),
+      message: "A review label covers printed text. Move the markup before printing the check set.",
+    });
+  }
   for (const p of scene.primitives) {
     if (p.kind !== "text" || viewTextKeys.has(key(p.text, p.at))) continue;
     allTexts.push(printed(p, null, "view", null, -1));

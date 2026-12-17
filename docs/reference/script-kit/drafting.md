@@ -473,7 +473,7 @@ Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wr
 note(ctx: ScriptContext, spec: DraftNoteSpec): string
 ```
 
-Topics: note, sheet note, general notes, callout, leader, text note, mask, arrow, annotation
+Topics: note, sheet note, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation
 
 <details><summary>Example script</summary>
 

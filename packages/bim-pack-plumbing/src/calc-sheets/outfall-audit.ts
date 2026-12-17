@@ -1,4 +1,4 @@
-import { asElementId, elementsOfKind, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, recordedModelCode, type ModelState } from "@permitzip/bim-kernel";
 import type { CalcSheetBuildRequest, CalcSheetCitation, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import { outfallAuditAt } from "../drainage";
 
@@ -16,15 +16,9 @@ export const OUTFALL_AUDIT_TEMPLATE_ID = "outfall_audit";
 const MM_PER_FT = 304.8;
 const roundFt = (mm: number) => Math.round((mm / MM_PER_FT) * 100) / 100;
 
-function adoptedPlumbingCode(model: Pick<ModelState, "elements">): { readonly code: string; readonly edition: string } | null {
-  for (const el of elementsOfKind(model.elements, "determination")) {
-    const det = el.determination;
-    if (!det || det.status === "superseded" || det.status === "rejected") continue;
-    if (det.key === "code_of_record.plumbing" && typeof det.value === "string" && det.value.trim()) {
-      return { code: det.value.trim(), edition: typeof det.edition === "string" ? det.edition.trim() : "" };
-    }
-  }
-  return null;
+/** The plumbing code the project's Code Study adopts (`code_of_record.plumbing`), as recorded; null when none is. */
+export function adoptedPlumbingCode(model: Pick<ModelState, "elements">): { readonly code: string; readonly edition: string } | null {
+  return recordedModelCode(model, "plumbing");
 }
 
 export function outfallAuditSpec(model: Pick<ModelState, "elements">, request: CalcSheetBuildRequest): CalcSheetSpec | { readonly refused: string } {

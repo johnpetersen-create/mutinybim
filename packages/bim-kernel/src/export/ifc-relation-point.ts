@@ -26,6 +26,8 @@ export interface IfcSyntheticObject {
   readonly name?: string;
   /** Contract 1.14.0: position in the owner's local frame (mm), turned counter-clockwise about its z axis (degrees). Absent: the owner's origin and axes. */
   readonly placement?: { readonly positionMm: { readonly x: number; readonly y: number; readonly z: number }; readonly rotationDeg?: number };
+  /** One aggregated part at its owner's origin can carry the owner's representation instead of duplicating it. */
+  readonly useOwnerBody?: boolean;
   /** Numeric attributes of the entity by schema name (`NumberOfRisers`, `RiserHeight` in mm); others are written empty. */
   readonly attributes?: Readonly<Record<string, number>>;
 }

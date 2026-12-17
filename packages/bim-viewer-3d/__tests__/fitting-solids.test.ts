@@ -55,6 +55,27 @@ describe("routed fittings in 3D", () => {
     expect(piece.lengthMm).toBeLessThan(Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y));
   });
 
+  it("draws a PVC way through the physical elbow and stops the straight at the tangent", () => {
+    let m: ModelState = { modelId: "way", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m = commit(m, {
+      type: "route_run", idPrefix: "way", levelId: "lvl-1", domain: "conduit",
+      size: { shape: "conduit", tradeSizeMm: 4 * IN, conduitType: "pvc" }, elevationMm: 9 * FT,
+      system: { id: "sys-pw", kind: "power" }, points: [{ x: 0, y: 0 }, { x: 10 * FT, y: 0 }, { x: 10 * FT, y: 10 * FT }],
+    });
+    const bend = m.elements["way-f1"];
+    const seg = m.elements["way-s1"];
+    if (bend?.kind !== "run_fitting" || seg?.kind !== "run_segment") throw new Error("Expected a routed way");
+    const [body] = elementSolids(bend, undefined, m);
+    const [straight] = elementSolids(seg, undefined, m);
+    expect(body).toMatchObject({ shape: "mesh", group: "electrical", materialId: "electrical.pvc_conduit" });
+    expect(straight).toMatchObject({ shape: "cylinder", group: "electrical", materialId: "electrical.pvc_conduit" });
+    expect(body?.mesh?.indices.length).toBeGreaterThan(0);
+    expect(straight?.size[0]).toBeCloseTo((10 * FT - 24 * IN) / 1000, 5);
+    expect(straight?.size[1]).toBeCloseTo(0.1143, 5);
+    expect(straight?.size[2]).toBeCloseTo(0.1143, 5);
+  });
+
   it("a pipe library fitting draws its own body too, and the pipe beside it stops at its take-out", () => {
     let m: ModelState = { modelId: "p", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });

@@ -85,6 +85,9 @@ export function editsPausedMessage(queued: number, deviceOffline: boolean): stri
 
 export type BadgeTone = 'ok' | 'busy' | 'warn' | 'muted'
 export const MODEL_VIEW_ONLY = 'View only on this copy'
+
+/** A record only a model manager may change (the check rule settings), seen by someone who isn't one. */
+export const MANAGER_ONLY = "Only a model manager can change the project's check rule settings. You can read them; ask a manager of this model to change them."
 export const AWAITING_WRITE_ACCESS = 'Waiting for the model server to confirm editing access'
 
 function offlineLabel(pending: number): string {

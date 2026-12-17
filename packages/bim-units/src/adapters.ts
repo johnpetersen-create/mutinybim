@@ -160,3 +160,9 @@ export const BIM_CALC_UNIT_CODES = {
 } as const satisfies Readonly<Record<string, UnitCode>>;
 
 export type BimCalcUnit = keyof typeof BIM_CALC_UNIT_CODES;
+
+/** Old number definitions used the real-power unit for the apparent-power field.
+ * Preserve their stored number and wire format when displaying or editing them. */
+export function parameterUnit(def: { readonly name: string; readonly unit?: string }): string | undefined {
+  return def.name === "kva" && def.unit === "kw" ? "kVA" : def.unit;
+}

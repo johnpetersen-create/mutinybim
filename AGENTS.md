@@ -87,7 +87,7 @@ MutinyBIM has one look, defined once in `packages/bim-ui`:
   `themeStyleSheet()`. Light, dark and the computer's setting all come from
   there.
 - **Components**: `Button`, `Badge`, `Alert`, `Empty`, `Separator`,
-  `Spinner`, `Tooltip`, `ToggleGroup`, `ThemeToggle`, `Card`, `Input`,
+  `Spinner`, `Switch`, `Tooltip`, `ToggleGroup`, `ThemeToggle`, `Card`, `Input`,
   `Textarea`, `NativeSelect`, `Label`, `Field` and the brand marks, exported
   from `@permitzip/bim-ui`.
 

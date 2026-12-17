@@ -1,7 +1,7 @@
 # MutinyBIM model authority. Build context = repo root (deploy.sh stages only
 # what is copied below, because Fly packs the context with the root .dockerignore).
 #   services/bim-authority/deploy.sh <fly config>
-FROM node:22.24.0-bookworm-slim
+FROM public.ecr.aws/docker/library/node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 
 WORKDIR /app
 ENV NODE_ENV=production

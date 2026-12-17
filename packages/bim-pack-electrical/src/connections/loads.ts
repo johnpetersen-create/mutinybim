@@ -1,4 +1,5 @@
 import { organizationOf, paramValue, phaseDemolishedOf, resolveConnectors, type BimElement, type PartInstance, type PartTypeElement, connectionTypeOf, partConnectionTypeName, type ServiceLink, type ElectricalLoadClass } from "@permitzip/bim-kernel";
+import { electricalLinkDesign } from "../catalog/feeder-types";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 import { electricalConnectorOf } from "./systems";
 import type { ElectricalRules } from "./rules";
@@ -129,7 +130,7 @@ function continuousOf(type: PartTypeElement, part: PartInstance): boolean | null
  * circuit's override, else the connection type, else the connector's, else
  * the part's `load_class`, else its category. Continuous likewise.
  */
-export function electricalLoadOf(elements: Elements, link: Pick<ServiceLink, "electrical">, member: { readonly elementId: string; readonly connector: string }, name: string, rules: Pick<ElectricalRules, "motorLoad" | "continuousByDefault"> = {}): MemberLoad {
+export function electricalLoadOf(elements: Elements, link: ServiceLink | Pick<ServiceLink, "electrical" | "design">, member: { readonly elementId: string; readonly connector: string }, name: string, rules: Pick<ElectricalRules, "motorLoad" | "continuousByDefault"> = {}): MemberLoad {
   const motorLoad = rules.motorLoad;
   const part = elements[member.elementId];
   const base = { elementId: member.elementId, connector: member.connector, name, ...(part && isDemolished(elements, part) ? { demolished: true as const } : {}) };
@@ -140,7 +141,8 @@ export function electricalLoadOf(elements: Elements, link: Pick<ServiceLink, "el
   const ctValue = partConnectionTypeName(elements, part);
   const ct = ctValue !== null && (connectors.length === 0 || connectors[0]?.id === member.connector) ? connectionTypeOf(elements, ctValue) : null;
   const ef = ct ? electricalFieldsOf(ct) : null;
-  const fromLink = link.electrical?.loadClass ? parseLoadClass(link.electrical.loadClass) : null;
+  const override = electricalLinkDesign(link)?.loadClass;
+  const fromLink = override ? parseLoadClass(override) : null;
   const fromConnector = connector?.loadClass ? parseLoadClass(connector.loadClass) : null;
   const own = paramValue(type.definition, part.values, "load_class");
   const fromPart = typeof own === "string" ? parseLoadClass(own) : null;

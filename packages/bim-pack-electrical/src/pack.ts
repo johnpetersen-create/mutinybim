@@ -10,9 +10,9 @@
  * import of `bim-pack` here would load this file half-initialised.
  */
 import { ELECTRICAL_COMPONENTS, ELECTRICAL_PLAN_SYMBOLS } from "./annotation/electrical-symbols";
-import { TAG_STYLE_PRESET_POINT, BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, SERVICE_HOP, type BlockDependencyDef, type BlockHopDef, catalogElementId, linkServing, loadAnchorOf, loadIndexOf, FORM_SCHEDULE_POINT, type BimElement, type ElementId, type PartInstance, SYMBOL_POINT, symbolOfComponent, COMMAND_POINT, type PackCommandDef, refuse, POSITION_POLICY_POINT, NETWORK_ADAPTER_POINT, CATALOG_ENTRY_POINT, CONNECTION_FIELD_POINT, DIAGRAM_LAYOUT_POINT, VIEW_GRAPHICS_POINT, LOAD_SECTION_POINT, type NetworkAdapterItem, DIAGRAM_GRAPH_POINT, type DiagramGraphDef, FIELD_PROVIDER_POINT, type FieldProviderRow, FIELD_RESOLVER_POINT, DEDICATED_SPACE_RULE, DERIVED_ZONE_RULE_POINT, type DerivedZoneRuleDef, BUILTIN_LIBRARY_VERSION, PART_TYPE_POINT, type BuiltinPartTypeRow } from "@permitzip/bim-kernel";
+import { TAG_STYLE_PRESET_POINT, BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, SERVICE_HOP, type BlockDependencyDef, type BlockHopDef, catalogElementId, linkAdapterId, linkServing, loadAnchorOf, loadIndexOf, FORM_SCHEDULE_POINT, type BimElement, type ElementId, type PartInstance, SYMBOL_POINT, symbolOfComponent, COMMAND_POINT, type PackCommandDef, refuse, POSITION_POLICY_POINT, NETWORK_ADAPTER_POINT, CATALOG_ENTRY_POINT, CONNECTION_FIELD_POINT, DIAGRAM_LAYOUT_POINT, VIEW_GRAPHICS_POINT, LOAD_SECTION_POINT, type NetworkAdapterItem, DIAGRAM_GRAPH_POINT, type DiagramGraphDef, FIELD_PROVIDER_POINT, type FieldProviderRow, FIELD_RESOLVER_POINT, DEDICATED_SPACE_RULE, DERIVED_ZONE_RULE_POINT, type DerivedZoneRuleDef, BUILTIN_LIBRARY_VERSION, PART_TYPE_POINT, type BuiltinPartTypeRow } from "@permitzip/bim-kernel";
 import { distributionOf, electricalConnectorIds } from "./connections/systems";
-import { ELECTRICAL_CATALOG_ROWS, ELECTRICAL_CONNECTION_FIELDS, feederTypeScheduleRecords } from "./catalog";
+import { ELECTRICAL_CATALOG_ROWS, ELECTRICAL_CONNECTION_FIELDS, electricalLinkDesign, feederTypeScheduleRecords } from "./catalog";
 import { ONE_LINE_LAYOUT_ROW } from "./diagrams/one-line-layout";
 import { CONTROLS_DIAGRAM_GRAPH, CONTROLS_DIAGRAM_LAYOUT_ROW } from "./diagrams/controls-diagram";
 import { CIRCUIT_GRAPHICS_ROW } from "./annotation/circuit-graphics";
@@ -39,6 +39,7 @@ import { RECEPTACLE_PROPOSER } from "./propose/proposer";
 import { ELECTRICAL_MEASURE_RULE } from "./measure";
 import { CALC_POINT, PREVIEW_CALC_POINT, SOURCE_SUPPLY_POINT, type SourceSupplyRow } from "@permitzip/bim-calc";
 import { ELECTRICAL_AGENT_TOOLS, ELECTRICAL_PACK_READS } from "./agent-tools";
+import { MODELED_CONDUIT_FILL_READ } from "./calc/modeled-fill";
 import { ELECTRICAL_SCRIPT_READS } from "./script-reads";
 import { CONDUIT_FITTINGS } from "./conduit/fittings";
 import { declaredPoint, type KnownPoint } from "@permitzip/bim-pack/runtime";
@@ -50,6 +51,7 @@ import { LINT_RULE_POINT } from "@permitzip/bim-lint";
 import { electricalConnect } from "./circuiting/connect";
 import { ELECTRICAL_SCHEDULE_TEMPLATES } from "./schedules/list-templates";
 import { ELECTRICAL_CLASSES } from "./classes";
+import { TRANSFORMER_PARAMETERS } from "./diagrams/transformer";
 import { CLASS_POINT } from "@permitzip/bim-pack/runtime";
 import { ELECTRICAL_KEYNOTE_TABLES } from "./keynotes";
 import { LIBRARY_ROWS_POINT, PARAMETER_SET_POINT, type PackParameterSet } from "@permitzip/bim-kernel";
@@ -197,8 +199,9 @@ function distributionDeps(elements: Elements, rootId: ElementId, out: Set<Elemen
     for (const linkId of part.feeds ?? []) {
       out.add(linkId);
       const link = elements[linkId];
-      if (link?.kind !== "service_link" || link.trade !== "electrical") continue;
-      if (link.electrical?.feederType) out.add(catalogElementId("feeder_type", link.electrical.feederType));
+      if (link?.kind !== "service_link" || linkAdapterId(link) !== "electrical") continue;
+      const mark = electricalLinkDesign(link)?.feederType;
+      if (mark) out.add(catalogElementId("feeder_type", mark));
       for (const m of link.members) {
         const member = partOf(elements, m.elementId);
         out.add(m.elementId);
@@ -246,7 +249,7 @@ const PART_TYPES: readonly BuiltinPartTypeRow[] = [
 export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DISCIPLINE_POINT, ELECTRICAL_DISCIPLINES),
   contribute(CLASS_POINT, ELECTRICAL_CLASSES),
-  contribute(PARAMETER_SET_POINT, [ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET]),
+  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET]),
   contribute(COMMAND_POINT, [SERVICE_LAYOUT_COMMAND]),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(DERIVED_ZONE_RULE_POINT, [DEDICATED_SPACE]),
@@ -278,7 +281,7 @@ export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(PART_TYPE_POINT, PART_TYPES),
   contribute(LINT_RULE_POINT, ELECTRICAL_LINT_RULES),
   contribute(AGENT_TOOL_POINT, ELECTRICAL_AGENT_TOOLS),
-  contribute(PACK_READ_POINT, [...ELECTRICAL_PACK_READS, ELECTRICAL_PLANNED_ROW_FACTS, ELECTRICAL_ELEMENT_ROW_FACTS, ...ELECTRICAL_SCRIPT_READS]),
+  contribute(PACK_READ_POINT, [...ELECTRICAL_PACK_READS, ELECTRICAL_PLANNED_ROW_FACTS, ELECTRICAL_ELEMENT_ROW_FACTS, ...ELECTRICAL_SCRIPT_READS, MODELED_CONDUIT_FILL_READ]),
   contribute(MEASURE_RULE_POINT, [ELECTRICAL_MEASURE_RULE]),
   contribute(PROPOSER_POINT, [RECEPTACLE_PROPOSER]),
   contribute(LIBRARY_ROWS_POINT, [...ELECTRICAL_SCHEDULE_TEMPLATES, ...ELECTRICAL_KEYNOTE_TABLES]),

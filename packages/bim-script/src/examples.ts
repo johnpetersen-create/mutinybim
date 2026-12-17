@@ -29,6 +29,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "linked-wall-receptacle", title: "Linked wall receptacle",
     builds: "Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.",
     topics: ["snapToLinkedWall", "linked wall", "IFC wall", "receptacle", "wall hosting"] },
+  { name: "aav-trap-arm", title: "AAV trap arm",
+    builds: "Vents an island sink with an air admittance valve (AAV) joined to its trap arm: a vent riser branches off the top of the sanitary trap arm and ends on the valve's vent inlet, so the valve is connected and vent sizing reads the fixture units it vents. A second, 1½ in. valve sits straight above the open top of a 2 in. lavatory drain riser: one routes.along from the riser's open end to the valve's inlet, with no height or points, rises straight up through a reducer. A third sits over a riser whose top is an elbow into its trap arm: routes.branch face top on the riser makes that elbow a sanitary tee and rises straight into the valve.",
+    topics: ["air admittance valve", "AAV", "trap arm", "vent riser", "riser top", "riser top elbow", "elbow to tee", "sanitary tee", "open top", "lavatory riser", "straight up", "vertically aligned", "reducer", "VPC 918", "give the run a height", "has to be below it", "vent", "island sink", "vent takeoff", "branch off sanitary", "vent_in", "open vent connector", "open vent_in connector", "vent off sanitary pipe", "connect AAV", "NO SOURCE CONNECTED", "branch it on that system", "IPC 918", "studor"] },
+  { name: "plumbing-venting-check", title: "Plumbing venting check",
+    builds: "Lays out a lavatory with a dry vent, a water closet and a floor drain on a wet-vented 3 in. branch, then runs the plumbing venting rules by name (checks.rules, onlyRules) and reports trap to vent, wet vent, dry vent and air admittance valve findings with their IPC clauses.",
+    topics: ["plumbing", "venting", "vent", "trap arm", "trap arm length", "trap to vent", "vent length", "IPC 909", "Table 909.1", "wet vent", "IPC 912", "dry vent", "IPC 905", "air admittance valve", "AAV", "IPC 918", "vent header", "lint", "code check", "onlyRules", "named rules", "checks.rules", "large model"] },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
   { name: "dwv-fitting-rules", title: "DWV fitting rules",
@@ -50,7 +56,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["parts", "formula", "inverse trig", "asin", "acos", "atan", "atan2", "angle"] },
   { name: "folding-door-mechanism", title: "Folding door mechanism", builds: "Two rigid leaves with a driven jamb pivot and a fold hinge solved by a head track.", topics: ["folding door", "rigid bodies", "joints", "closures"] },
   { name: "folding-door-positions", title: "Folding door positions and travel", builds: "A folding door with flat and folded positions and a travel sweep; places it and sets it to Folded.", topics: ["folding door", "position", "travel", "sweep"] },
-  { name: "technical-room-fit", title: "Technical room plan fit",
+  { name: "technical-room-fit", title: "Technical room fit",
     builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
   {
@@ -70,6 +76,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Drawing review variants",
     builds: "Drafts a synthetic floor plan and two explicit review selections. Owner includes two walls and an appendix; submission includes one wall and one page. No issue is made.",
     topics: ["issue variants", "preflight", "owner", "submission", "drawing set", "review", "scope"],
+  },
+  {
+    name: "check-rule-settings",
+    title: "Check rule settings",
+    builds: "Two rooms whose labels print on the same spot, then a project setting that makes that check an error and loosens one tolerance. Lists the changed rules with their defaults and the values in force. The setting is one staged edit kept in the model.",
+    topics: ["lint", "checks", "rules", "rule settings", "severity", "parameters", "project standard", "firm standard", "configure rules"],
   },
   {
     name: "print-proof",
@@ -102,6 +114,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "external plot", "PDF", "scale", "title block", "receipt"],
   },
   {
+    name: "procurement-only-ledger",
+    title: "Procurement-only work and exclusions",
+    builds: "Keeps a non-model workshop line in exact budget and date evidence, excluded from design and sheet scope. Reports evidence without creating any model records.",
+    topics: ["procurement", "exclusions", "budget", "schedule", "review", "scope"],
+  },
+  {
+    name: "component-ratings",
+    title: "Component ratings",
+    builds: "Compares tested output and nameplate input from one exact synthetic variant. Reports exact measured conditions, uncertainty and tested extent, without interpolating or promoting a nameplate line into design performance.",
+    topics: ["component ratings at measured conditions", "component", "catalog", "rating", "range", "nameplate", "test conditions"],
+  },
+  {
     name: "schedule-baseline-rebase",
     title: "Preview nested schedule baselines",
     builds: "A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.",
@@ -116,7 +140,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "duct-bank",
     title: "Duct bank and conduit",
-    builds: "A 2 x 3 duct bank of 4 in. PVC buried 3 ft below grade, bending at each way's minimum radius from the add-on's conduit table, with a 90° stub-up into the building. Inside, a 3/4 in. EMT run with one-shot bends and a 30° kick. A site power plan on sheet E-102.",
+    builds: "A 2 x 3 duct bank of 4 in. PVC buried 3 ft below grade, bending at each way's minimum radius from the add-on's conduit table, with a 90° stub-up into the building. Inside, a 3/4 in. EMT run with one-shot bends and a 30° kick. A site power plan on sheet E-105.",
     topics: ["conduit", "duct bank", "ductbank", "emt", "pvc", "rmc", "raceway", "bend radius", "stub-up", "site electric", "underground", "below grade"],
   },
   {
@@ -138,6 +162,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["construction stage", "schedule", "activity", "quantity", "takeoff", "procurement", "payment", "milestone", "source receipt"],
   },
   {
+    name: "funding-scope",
+    title: "Funding scope and procurement-only evidence",
+    builds: "Reviews a synthetic procurement-only estimate row beside an unmatched row and the exact approved budget. Reports declared estimate subtotals without allocating approved amounts or editing the model.",
+    topics: ["funding", "eligibility", "quantity", "procurement", "report", "cost"],
+  },
+  {
     name: "sized-delta-pricing",
     title: "Price a sized change order line",
     builds: "Prices a 40 ft change using its explicit code and reports an ambiguous legacy row as unpriced.",
@@ -148,6 +178,33 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Budget and estimate reconciliation",
     builds: "Compares exact approved budget and detailed estimate snapshots, separating missing lines, explicit rounding tolerance, and material differences without editing the model.",
     topics: ["budget", "estimate", "cost", "rollup", "reconciliation", "rounding", "pin"],
+  },
+  {
+    name: "power-variant-paths",
+    title: "Power variant paths",
+    builds: "Read-only comparison for a saved Showcase load. A retained grid connection reaches the selected load via a declared transfer, contrary to the island alternative. Missing source evidence stays unresolved; no operation or safety claim.",
+    fixture: "showcase",
+    topics: ["compare declared grid and island source paths", "power variants", "grid", "island", "source path", "pinned source"],
+  },
+  {
+    name: "power-scenario",
+    title: "Power scenario",
+    builds: "Reviews AC/DC interfaces, a native load and a separately named monthly energy scenario.",
+    fixture: "showcase",
+    topics: ["PV", "storage", "generator", "energy", "backup"],
+  },
+  {
+    name: "material-flow-variants",
+    title: "Material flow variants",
+    builds: "Compares a shortcut and detour against named receiving, staging and corridor spaces in a saved synthetic production model. If the records are absent, leaves the result unresolved.",
+    topics: ["compare directed routes within a saved plan outline", "material flow", "directed path", "edge margin", "saved variant"],
+  },
+  {
+    name: "material-flow-review",
+    title: "Material flow review",
+    builds: "Reads two selected Showcase rooms as a synthetic handling flow and prepares a versioned footprint receipt without editing the model.",
+    fixture: "showcase",
+    topics: ["material flow", "production", "receiving", "storage", "coordination"],
   },
   {
     name: "change-order-pricing",
@@ -166,6 +223,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Bulk group review",
     builds: "Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.",
     topics: ["group", "selection", "bulk edit", "lock", "partial"],
+  },
+  {
+    name: "markup-notes",
+    title: "Markup notes",
+    builds: "Draws a sheet with three hand-drawn review marks, finds the strokes that have no note with markups.list, writes one with markups.setNote and queues a check-set image where every mark prints its note beside it.",
+    topics: ["markups", "markup note", "check set", "redline", "review", "print note", "sheets"],
   },
   {
     name: "wall-gap-review",
@@ -189,7 +252,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     name: "grouped-lengths",
     title: "Grouped lengths",
     builds: "Create a window using a metric width or read W101 on the metric Showcase Window Schedule. Check the grouped feet and inches from a site measurement too.",
-    topics: ["units", "length", "metric", "parse", "schedule"],
+    topics: ["units", "length", "metric", "parse", "schedule", "grouped numbers"],
   },
   {
     name: "small-office",
@@ -222,6 +285,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary", "pipe.carries.dfu", "drain tag", "outfall"],
   },
   {
+    name: "feeder-schedule",
+    title: "Feeder schedule",
+    builds: "Lists the two feeders using F225 and updates their shared description on Showcase E-101. Add a remarks column in Edit template to see the change.",
+    fixture: "showcase",
+    topics: ["edit feeder type", "feeder schedule", "save_catalog_entry", "electrical catalog", "remarks"],
+  },
+  {
     name: "electrical-room",
     title: "Electrical room",
     builds: "A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.",
@@ -232,6 +302,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Change equipment type",
     builds: "A fused disconnect placed as P2, then changed to a 225A main-breaker panelboard. The part stays where it was; the panelboard's parameters and single-line symbol follow the new type.",
     topics: ["change type", "panelboard", "disconnect", "single line", "equipment"],
+  },
+  {
+    name: "service-runs",
+    title: "Service runs",
+    builds: "Read the HP-1 feeder's assigned conduit and the unassigned transformer feeder. Preview clearing or restoring the HP-1 coordination span without rewiring the panels.",
+    fixture: "showcase",
+    topics: ["feeder", "service link", "conduit", "raceway", "assign", "clear", "realizedBy"],
   },
   {
     name: "draco-coffee-table",
@@ -249,9 +326,15 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "mechanical-details",
-    title: "Mechanical details sheet",
+    title: "Mechanical details",
     builds: "Two permit-ready CAD mechanical details (RTU on 14 in insulated roof curb with concentric diffuser dog-leg, and ceiling toilet exhaust fan with 6 in hooded exterior wall cap) using halftone/screened hatches, mechanical 2D components, break lines, CAD dimensions, aligned callout stacks, and automated overlap QA on sheet M-501.",
-    topics: ["mechanical details", "drafting", "detail view", "rtu curb", "exhaust fan", "louver", "callout", "hatch", "cad"],
+    topics: ["mechanical details sheet", "drafting", "detail view", "rtu curb", "exhaust fan", "louver", "callout", "hatch", "cad"],
+  },
+  {
+    name: "civil-site-constraints",
+    title: "Civil site constraints",
+    builds: "Creates a synthetic terrain, parcel, phase limits, access and drainage lines, and a utility run. Checks exact native evidence against supplied criteria and reports missing external evidence separately.",
+    topics: ["review pinned civil site constraints", "civil", "site constraints", "parcel", "phase", "access", "drainage", "utility cover", "datum", "evidence"],
   },
   {
     name: "terrain-wall-contact",
@@ -282,6 +365,19 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Kitchen DWV, grease & indirect waste",
     builds: "A commercial kitchen and restroom core with segregated sanitary waste, dedicated grease waste through an inline 100 gpm grease interceptor, separate clear-water/indirect waste, named soil stack, IPC 708 cleanout spacing, under-slab DWV plan (negative viewBottom, non-negative viewDepth), live riser diagram, and fixture schedule on sheet P-101.",
     topics: ["plumbing", "dwv", "sanitary", "grease waste", "grease interceptor", "indirect waste", "cleanouts", "stack", "under-slab", "riser"],
+  },
+  {
+    name: "thermal-design-day-receipt",
+    title: "Thermal design day receipt",
+    builds: "Authors one synthetic conditioned zone and two explicit typed Fahrenheit design days. Reports the EnergyPlus input digest, zone map, converted SI values and missing authored facts without running a solver.",
+    topics: ["EnergyPlus", "thermal", "engineering", "design days", "native solver receipt", "SI units"],
+  },
+
+  {
+    name: "typical-bath-group-stack",
+    title: "Typical bath group stack",
+    builds: "A three-storey soil stack and building drain with typical bath-group load points from a load template (5 DFU, 3 in. waste connection) instead of drawn fixtures, drains laid at the nominal 1/8 and 1/4 in per ft, and plumbing.sizeSystem's proposal showing no drain below a bath group under 3 in.",
+    topics: ["plumbing", "typical unit", "load template", "bath group", "bathroom group", "load point", "soil stack", "stack", "sanitary", "dfu", "water closet", "minimum drain size", "waste connection", "size system", "slope"],
   },
   {
     name: "export-3d-object",

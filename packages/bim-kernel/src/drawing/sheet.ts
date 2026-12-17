@@ -90,6 +90,8 @@ export type Primitive =
       /** Keep vivid ink colour even when printing a monochrome/black-only sheet (used for review markups). */
       readonly preserveColor?: boolean;
       readonly markupId?: string;
+      /** Only the foreground review stroke carries its paper label. */
+      readonly markupLabel?: import("../annotation/markups").MarkupLabel;
     } & Pick<PrimitiveStyle, "color"> &
       PrimitiveOwner)
   | ({

@@ -10,7 +10,7 @@ import { RunPropagator } from "../propagate";
 import { runLabel } from "../validate";
 import type { MepSystem, RunFitting, RunPoint, RunSegment } from "../types";
 import { MAX_PITCH_IN_PER_FT, inPerFtLabel, isGravity, minSlopeFor, serviceOf } from "./design";
-import { isPumpedSegment, nominalInOf, slopeInPerFt } from "./gravity";
+import { isPumpedSegment, nominalInOf, slopeInPerFt, slopeMeets } from "./gravity";
 import { jointIssue, pipeParams } from "./families";
 
 /**
@@ -79,19 +79,22 @@ function isLevelish(d: RunPoint): boolean {
 export function pitchNodes(nodes: readonly RunPoint[], o: PitchOptions): { nodes: RunPoint[] } | { refusal: string } {
   const n = nodes.length;
   if (n < 2) return { nodes: [...nodes] };
-  const k = o.inPerFt / 12;
-  const z: number[] = new Array<number>(n).fill(0);
-  const legDz = (i: number): number => {
-    const a = nodes[i];
-    const b = nodes[i + 1];
-    if (!a || !b) return 0;
-    const d = sub3(b, a);
-    return isLevelish(d) ? (o.flowWithPoints ? -k : k) * Math.hypot(d.x, d.y) : d.z;
-  };
-  for (let i = 0; i + 1 < n; i++) z[i + 1] = (z[i] ?? 0) + legDz(i);
+  // Work from the fixed end, taking each next fall from the stored height
+  // of its neighbour. Rounding absolute elevations separately after summing
+  // the chain can leave a leg a whole coordinate unit short of its pitch.
   const anchorIdx = o.fixed === "first" ? 0 : n - 1;
-  const shift = (nodes[anchorIdx]?.z ?? 0) - (z[anchorIdx] ?? 0);
-  const out = nodes.map((p, i) => round3(p3(p.x, p.y, (z[i] ?? 0) + shift)));
+  const step = o.fixed === "first" ? 1 : -1;
+  const k = (o.flowWithPoints ? -step : step) * o.inPerFt / 12;
+  const out = nodes.map((p) => round3(p));
+  for (let i = anchorIdx + step; i >= 0 && i < n; i += step) {
+    const previous = out[i - step];
+    const point = out[i];
+    const original = nodes[i - step];
+    if (!previous || !point || !original) continue;
+    const d = sub3(point, round3(original));
+    const dz = isLevelish(d) ? k * Math.hypot(point.x - previous.x, point.y - previous.y) : d.z;
+    out[i] = round3(p3(point.x, point.y, previous.z + dz));
+  }
   if (o.other !== "rigid") return { nodes: out };
   const otherIdx = o.fixed === "first" ? n - 1 : 0;
   const want = nodes[otherIdx]?.z ?? 0;
@@ -199,7 +202,7 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
   const gravity = isGravity(system.systemKind) && !isPumpedSegment(seg);
   const need = gravity ? minSlopeFor(inches, system.design?.pipe) : 0;
   const target = cmd.inPerFt ?? (gravity ? need : current);
-  if (gravity && target + 1e-9 < need) {
+  if (gravity && !slopeMeets(target, need)) {
     refuse("invalid_value", `${inPerFtLabel(target, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`, [seg.id]);
   }
   if (serviceOf(system.systemKind) === "water" || serviceOf(system.systemKind) === "gas") {

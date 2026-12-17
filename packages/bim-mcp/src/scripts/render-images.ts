@@ -41,6 +41,25 @@ function clampBox(b: PaperBox, paper: { readonly x: number; readonly y: number }
   return { min: { x: minX, y: minY }, max: { x: maxX, y: maxY } };
 }
 
+/** A partial script can miss printed text that moves a label. Only expand an
+ * automatic crop for labels already drawn in this sheet's authorized scene. */
+function includeRenderedLabels(scene: SheetScene, req: ScriptRenderRequest, region: PaperBox): PaperBox {
+  if (req.kind !== "sheet" || !req.markupCrop || req.includeMarkups === false) return region;
+  const ids = new Set(req.markupCrop.ids);
+  const pad = req.markupCrop.padMm;
+  let { x: x0, y: y0 } = region.min;
+  let { x: x1, y: y1 } = region.max;
+  for (const p of scene.primitives) {
+    if (p.kind !== "stroke" || !p.markupLabel?.markupIds?.some(id => ids.has(id))) continue;
+    const { at, width, height } = p.markupLabel;
+    x0 = Math.min(x0, at.x - pad);
+    y0 = Math.min(y0, at.y - pad);
+    x1 = Math.max(x1, at.x + width + pad);
+    y1 = Math.max(y1, at.y + height + pad);
+  }
+  return { min: { x: x0, y: y0 }, max: { x: x1, y: y1 } };
+}
+
 function unionPaperBoxes(boxes: readonly PaperBox[]): PaperBox | null {
   if (boxes.length === 0) return null;
   return {
@@ -257,7 +276,7 @@ async function rasterizeScene(
     );
   }
   const full: PaperBox = { min: { x: 0, y: 0 }, max: { x: scene.paper.x, y: scene.paper.y } };
-  const region = req.regionMm ? clampBox(req.regionMm, scene.paper) : full;
+  const region = req.regionMm ? clampBox(includeRenderedLabels(scene, req, req.regionMm), scene.paper) : full;
   const wMm = Math.max(1, region.max.x - region.min.x);
   const hMm = Math.max(1, region.max.y - region.min.y);
   const askedDpi = req.dpi ?? DEFAULT_DPI;

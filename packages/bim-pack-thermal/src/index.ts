@@ -12,6 +12,7 @@ export * from "./envelope-summary";
 export * from "./solver/types";
 export * from "./solver/wasm-worker";
 export * from "./solver/http-worker";
+export * from "./solver/native-design-day";
 export * from "./solver/analytical-design-day";
 export * from "./writeback";
 export * from "./pack";

@@ -33,7 +33,7 @@ import { electricalTarget, ribbonElectricalSelection } from './selection'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { useNecRulesFrom, type NecRules } from './use-nec-rules'
 import { useCapacityTargets } from './use-capacity-targets'
-import { useScheduleWorkflow } from './schedules/use-schedule-workflow'
+import { useScheduleWorkflow, type ScheduleWorkflow } from './schedules/use-schedule-workflow'
 import type { NewScheduleFormSlot } from '../schedules/new-schedule-plan'
 import type { ScalarHeatmapOverlay, SceneLightEmitter, SceneLightingPreset } from '@permitzip/bim-viewer-3d'
 import { buildPhotometricsHeatmap, buildSceneLightEmitters, type PhotometricsHeatmapMode } from './photometrics-heatmap'
@@ -98,6 +98,7 @@ export interface ElectricalWorkflow {
   readonly scheduleProperties: (view: ViewElement) => ReactNode
   /** What this add-on lends the one New schedule window for its form kinds. */
   readonly newScheduleForms: NewScheduleFormSlot
+  readonly formScheduleEditors: ScheduleWorkflow['editors']
   /** The NEC edition the totals use (Code Study or the person's pick); null: connected loads only. */
   readonly necEdition: NecEdition | null
   /** The project's code rules (engine + edition), for dialogs mounted elsewhere that size circuits (Not placed yet › Circuit). */
@@ -113,7 +114,7 @@ type DialogState =
   | { readonly kind: 'controls' }
   | { readonly kind: 'feed'; readonly panelId: string; readonly linkId: string }
   | { readonly kind: 'rebalance'; readonly panelId: string | null }
-  | { readonly kind: 'types'; readonly tab: ElectricalTypesTab }
+  | { readonly kind: 'types'; readonly tab: ElectricalTypesTab; readonly feederMark?: string | null }
   | { readonly kind: 'template'; readonly name: string | null }
   | { readonly kind: 'service' }
   | { readonly kind: 'layout'; readonly seed: ServiceLayoutSeed | null; readonly draft?: ServiceLayoutDraft }
@@ -326,6 +327,7 @@ export function useElectricalWorkflow(input: ElectricalWorkflowInput): Electrica
     submit,
     panelId: schedulePanelId && panels.some((p) => p.id === schedulePanelId) ? schedulePanelId : null,
     panelCount: panels.length,
+    openFeederType: (feederMark) => setDialog({ kind: 'types', tab: 'feeder', feederMark }),
     openNewSchedule: input.openNewSchedule ?? (() => notify('New schedule… is in Views and sheets.')),
   })
 
@@ -558,6 +560,7 @@ export function useElectricalWorkflow(input: ElectricalWorkflowInput): Electrica
           editBlocked={editBlocked}
           submit={submit}
           initialTab={dialog.tab}
+          initialFeederMark={dialog.feederMark}
           selectedDevices={target.loads}
           onApplyTemplate={(name) => setDialog({ kind: 'template', name })}
           onClose={() => setDialog(null)}
@@ -650,7 +653,7 @@ export function useElectricalWorkflow(input: ElectricalWorkflowInput): Electrica
     </>
   ) : null
 
-  return { ribbon, autoTab: target.loads.length > 0 || target.panels.length > 0 ? 'circuit' : null, properties, overlay: overlay ?? loadingSchedule, scheduleProperties: schedules.propertiesFor, newScheduleForms: schedules.formSlot, necEdition: nec.necEdition, nec, openPanelView }
+  return { ribbon, autoTab: target.loads.length > 0 || target.panels.length > 0 ? 'circuit' : null, properties, overlay: overlay ?? loadingSchedule, scheduleProperties: schedules.propertiesFor, newScheduleForms: schedules.formSlot, formScheduleEditors: schedules.editors, necEdition: nec.necEdition, nec, openPanelView }
 }
 
 /** One-click canvas picker for "Pick circuit on plan": clicks any circuited device and returns its panel & circuit id. */

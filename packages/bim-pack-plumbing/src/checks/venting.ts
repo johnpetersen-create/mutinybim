@@ -5,9 +5,10 @@ import {
   loadPointTotals,
   nominalInOf,
   paramValue,
+  primaryQuantity,
   resolveConnectors,
   runLabel,
-  runNeighbours,
+  runNeighbours as systemRunNeighbours,
   serviceOf,
   sub3,
   type BimElement,
@@ -18,9 +19,13 @@ import {
   type PartTypeDefinition,
   type RunSegment,
 } from "@permitzip/bim-kernel";
+import { ventPipeIndex } from "./vent-pipe-index";
 import { isCleanoutFitting, isCleanoutPart } from "../drainage/cleanouts";
 import { projectPlumbingSettings } from "../routing/pipe/plumbing-catalog";
 import { resolvePlumbingCodeRulesFromEntry, type ResolvedPlumbingCodeRules } from "../routing/pipe/plumbing-settings";
+
+/** Vents are read with the drains they relieve: a vent takeoff on a drain is followed onto that drain. */
+const runNeighbours = (elements: Parameters<typeof systemRunNeighbours>[0], node: string): string[] => systemRunNeighbours(elements, node, { acrossSystems: true });
 
 /**
  * Full IPC / configurable venting checks alongside wet venting (`wet-vent.ts`, IPC 912):
@@ -34,10 +39,10 @@ import { resolvePlumbingCodeRulesFromEntry, type ResolvedPlumbingCodeRules } fro
  *    sinks & lavatories; prohibits water closets/urinals, requires return/foot vent
  *    rising above flood-level rim (or connected to a vent stack), and requires cleanout
  *    access on the island loop.
- *  - **Stack venting (IPC 910 / Waste Stack Vent IPC 913)**: unvented fixtures discharging
- *    directly into a soil/waste stack continuing full-size upward as a stack vent; checks
- *    max stories/branch intervals (default 1 for IPC 910.1), stack vent diameter >= stack
- *    diameter, and DFU cap (IPC Table 913.4 or project override).
+ *  - **Waste stack vent (IPC 913)**: unvented fixtures discharging into a waste stack whose
+ *    stack vent carries it on up; checks the stack vent is not smaller than the stack (IPC 913.3)
+ *    and the DFU cap (IPC Table 913.4 or project override). A story limit is a project rule
+ *    (`venting.stackVentMaxStories`), off by default: the IPC sets none.
  *
  * Every threshold is read from `resolvePlumbingCodeRulesFromEntry(projectPlumbingSettings(elements))`
  * so UPC, state-amended, and firm-specific rules work without hardcoding IPC-only numbers.
@@ -45,7 +50,7 @@ import { resolvePlumbingCodeRulesFromEntry, type ResolvedPlumbingCodeRules } fro
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-export type VentingCheckKind = "circuit_vent" | "island_vent" | "stack_vent" | "trap_vent";
+export type VentingCheckKind = "circuit_vent" | "island_vent" | "stack_vent" | "trap_vent" | "vent_connection";
 
 export type VentingFindingCode =
   | "circuit_vent_too_many_fixtures"
@@ -57,12 +62,13 @@ export type VentingFindingCode =
   | "stack_vent_too_many_stories"
   | "stack_vent_undersized"
   | "stack_vent_over_dfu"
-  | "unvented_fixture_trap";
+  | "unvented_fixture_trap"
+  | "vent_takeoff_below_centerline";
 
 export interface VentingFinding {
   readonly kind: VentingCheckKind;
   readonly code: VentingFindingCode;
-  readonly severity: "error" | "warning";
+  readonly severity: "error" | "warning" | "info";
   readonly elementIds: readonly ElementId[];
   readonly anchorId: ElementId;
   readonly message: string;
@@ -70,24 +76,28 @@ export interface VentingFinding {
   readonly fixHint: string;
 }
 
-/** IPC Table 913.4 default max DFU for a waste stack vent (by stack diameter, in.). */
+/**
+ * IPC Table 913.4: total DFU a waste stack vent may carry, by stack diameter (in.). Built-in values
+ * to check against the code adopted for the permit work. The per-branch-interval column is not checked.
+ */
 const IPC_913_4_MAX_DFU: ReadonlyArray<{ readonly sizeIn: number; readonly maxDfu: number }> = [
   { sizeIn: 1.5, maxDfu: 2 },
   { sizeIn: 2, maxDfu: 4 },
+  { sizeIn: 2.5, maxDfu: 8 },
   { sizeIn: 3, maxDfu: 24 },
   { sizeIn: 4, maxDfu: 50 },
   { sizeIn: 5, maxDfu: 75 },
   { sizeIn: 6, maxDfu: 100 },
 ];
 
-const WATER_CLOSET_OR_URINAL_RE = /\b(water[- ]?closet|toilet|urinal|wc[- ]?f[tv]|wc)\b/i;
+export const WATER_CLOSET_OR_URINAL_RE = /\b(water[- ]?closet|toilet|urinal|wc[- ]?f[tv]|wc)\b/i;
 
-function partDefOf(els: Elements, part: PartInstance): PartTypeDefinition | null {
+export function partDefOf(els: Elements, part: PartInstance): PartTypeDefinition | null {
   const t = els[part.typeId];
   return t?.kind === "part_type" ? t.definition : null;
 }
 
-function readPartParam(def: PartTypeDefinition, part: PartInstance, name: string): unknown {
+export function readPartParam(def: PartTypeDefinition, part: PartInstance, name: string): unknown {
   const v = paramValue(def, part.values, name);
   if (v !== undefined) return v;
   if (name in part.values) return part.values[name];
@@ -95,7 +105,7 @@ function readPartParam(def: PartTypeDefinition, part: PartInstance, name: string
   return undefined;
 }
 
-function readPartText(def: PartTypeDefinition, part: PartInstance): string {
+export function readPartText(def: PartTypeDefinition, part: PartInstance): string {
   return [
     def.familyName,
     def.typeName,
@@ -127,7 +137,77 @@ function isVentSegment(els: Elements, el: BimElement | undefined): el is RunSegm
   return sys?.kind === "mep_system" && serviceOf(sys.systemKind) === "vent";
 }
 
-function isPlumbingFixturePart(els: Elements, part: PartInstance): boolean {
+/**
+ * Where the vent pipes' ends are, read once per model: the checks below ask "which vent pipes end
+ * near this point" for every branch and stack, and a scan of every pipe for each made them cost
+ * (branches x pipes). The pipes keep the order `elementsOfKind` gives them, so findings come out
+ * in the order they always did.
+ */
+interface VentEnds {
+  /** Every vent pipe, in model order. */
+  readonly segs: readonly RunSegment[];
+  readonly byId: ReadonlyMap<string, number>;
+  /** Pipe ends by plan cell: the pipe's place in `segs`, and the end's world position. */
+  readonly cells: ReadonlyMap<string, readonly { readonly at: number; readonly x: number; readonly y: number; readonly z: number }[]>;
+  /** Vent pipes linked to a part at either end, by the part's id. */
+  readonly byPart: ReadonlyMap<string, readonly number[]>;
+  /** The first load point attached to each part, as a scan in model order finds it. */
+  readonly loadOfPart: ReadonlyMap<string, Extract<BimElement, { kind: "load_point" }>>;
+}
+
+const VENT_END_CELL_MM = 1000;
+const ventEndsCache = new WeakMap<object, VentEnds>();
+
+function ventEndsOf(els: Elements): VentEnds {
+  const hit = ventEndsCache.get(els);
+  if (hit) return hit;
+  const segs = ventPipeIndex(els).vents;
+  const byId = new Map<string, number>();
+  const cells = new Map<string, { at: number; x: number; y: number; z: number }[]>();
+  const byPart = new Map<string, number[]>();
+  for (const [at, seg] of segs.entries()) {
+    byId.set(seg.id, at);
+    for (const end of ["start", "end"] as const) {
+      const p = seg[end];
+      const key = `${Math.floor(p.x / VENT_END_CELL_MM)}:${Math.floor(p.y / VENT_END_CELL_MM)}`;
+      const entry = { at, x: p.x, y: p.y, z: worldZ(els, seg.levelId, p.z) };
+      const list = cells.get(key);
+      if (list) list.push(entry);
+      else cells.set(key, [entry]);
+      const linked = seg.links[end]?.elementId;
+      if (linked && els[linked]?.kind === "part") {
+        const mine = byPart.get(linked);
+        if (!mine) byPart.set(linked, [at]);
+        else if (mine[mine.length - 1] !== at) mine.push(at);
+      }
+    }
+  }
+  const loadOfPart = new Map<string, Extract<BimElement, { kind: "load_point" }>>();
+  for (const lp of elementsOfKind(els, "load_point")) {
+    if (lp.attachedPartId && !loadOfPart.has(lp.attachedPartId)) loadOfPart.set(lp.attachedPartId, lp);
+  }
+  const index: VentEnds = { segs, byId, cells, byPart, loadOfPart };
+  ventEndsCache.set(els, index);
+  return index;
+}
+
+/** The vent pipe ends in the plan cells a box (grown by `reach`) touches. */
+function ventEndsNear(index: VentEnds, minX: number, minY: number, maxX: number, maxY: number, reach: number): { readonly at: number; readonly x: number; readonly y: number; readonly z: number }[] {
+  const out: { at: number; x: number; y: number; z: number }[] = [];
+  const x0 = Math.floor((minX - reach) / VENT_END_CELL_MM);
+  const x1 = Math.floor((maxX + reach) / VENT_END_CELL_MM);
+  const y0 = Math.floor((minY - reach) / VENT_END_CELL_MM);
+  const y1 = Math.floor((maxY + reach) / VENT_END_CELL_MM);
+  for (let cx = x0; cx <= x1; cx++) {
+    for (let cy = y0; cy <= y1; cy++) {
+      const list = index.cells.get(`${cx}:${cy}`);
+      if (list) out.push(...list);
+    }
+  }
+  return out;
+}
+
+export function isPlumbingFixturePart(els: Elements, part: PartInstance): boolean {
   const def = partDefOf(els, part);
   if (!def || def.category !== "plumbing_fixture") return false;
   if (isCleanoutPart(els, part)) return false;
@@ -136,20 +216,34 @@ function isPlumbingFixturePart(els: Elements, part: PartInstance): boolean {
   );
 }
 
-/** A valve on the fixture's own vent path. A mark such as "AAV-1" alone is insufficient. */
-function isAirAdmittanceVent(els: Elements, node: string, levelId: string): boolean {
-  const hash = node.indexOf("#");
-  if (hash < 0) return false;
-  const valve = els[node.slice(0, hash)];
-  if (valve?.kind !== "part" || valve.levelId !== levelId || valve.planned !== undefined) return false;
+/** A roof outlet must be declared by the placed part. A vent connector or a mark alone is insufficient. */
+export function isDeclaredVentThroughRoof(els: Elements, part: PartInstance): boolean {
+  const def = partDefOf(els, part);
+  const role = def && readPartParam(def, part, "default_connection_type");
+  return part.planned === undefined && typeof role === "string" && role.trim().toUpperCase() === "VTR";
+}
+
+/** A placed air admittance valve, told by its starter type or its family and type names. A mark such as "AAV-1" alone is insufficient. */
+export function isAirAdmittanceValvePart(els: Elements, valve: BimElement | undefined): valve is PartInstance {
+  if (valve?.kind !== "part" || valve.planned !== undefined) return false;
   const def = partDefOf(els, valve);
   if (!def) return false;
   const role = readPartParam(def, valve, "default_connection_type");
-  const isValve = typeof role === "string" && /^AAV$/i.test(role.trim()) ||
+  return (typeof role === "string" && /^AAV$/i.test(role.trim())) ||
     /\bair[\s-]+admittance[\s-]+valve\b/i.test(`${def.familyName} ${def.typeName}`) ||
     [def.familyName, def.typeName].some((name) => /^AAV$/i.test(name.trim()));
+}
+
+/** A valve on the fixture's own vent path. */
+export function isAirAdmittanceVent(els: Elements, node: string, levelId: string): boolean {
+  const hash = node.indexOf("#");
+  if (hash < 0) return false;
+  const valve = els[node.slice(0, hash)];
+  if (!isAirAdmittanceValvePart(els, valve) || valve.levelId !== levelId) return false;
+  const def = partDefOf(els, valve);
+  if (!def) return false;
   const port = node.slice(hash + 1);
-  return isValve && resolveConnectors(def, valve.values).some((c) => c.id === port && c.domain === "pipe" && serviceOf(c.systemKind) === "vent");
+  return resolveConnectors(def, valve.values).some((c) => c.id === port && c.domain === "pipe" && serviceOf(c.systemKind) === "vent");
 }
 
 /**
@@ -174,7 +268,7 @@ function reachesVentThroughFittings(els: Elements, start: string, aavLevelId?: s
   return false;
 }
 
-function fixtureHasOwnVent(els: Elements, part: PartInstance, acceptAav = false): boolean {
+export function fixtureHasOwnVent(els: Elements, part: PartInstance, acceptAav = false): boolean {
   const def = partDefOf(els, part);
   if (!def) return false;
   for (const c of resolveConnectors(def, part.values)) {
@@ -184,7 +278,7 @@ function fixtureHasOwnVent(els: Elements, part: PartInstance, acceptAav = false)
   return false;
 }
 
-function fixtureDfu(els: Elements, part: PartInstance): number {
+export function fixtureDfu(els: Elements, part: PartInstance): number {
   const def = partDefOf(els, part);
   if (!def) return 0;
   for (const key of ["dfu", "fixture_units"]) {
@@ -197,16 +291,15 @@ function fixtureDfu(els: Elements, part: PartInstance): number {
     }
   }
   // Fallback from attached load_point if any
-  for (const lp of elementsOfKind(els, "load_point")) {
-    if (lp.attachedPartId === part.id) return loadPointTotals(els, lp).dfu;
-  }
+  const lp = ventEndsOf(els).loadOfPart.get(part.id);
+  if (lp) return loadPointTotals(els, lp).dfu;
   const text = `${def.familyName} ${def.typeName}`;
   if (WATER_CLOSET_OR_URINAL_RE.test(text)) return 3;
   if (/\b(lavator\w*|hand[- ]?sink)\b/i.test(text)) return 1;
   return 2;
 }
 
-function partVentMethod(els: Elements, part: PartInstance): string {
+export function partVentMethod(els: Elements, part: PartInstance): string {
   const def = partDefOf(els, part);
   if (!def) return "";
   const m = readPartParam(def, part, "vent_method");
@@ -314,33 +407,15 @@ export function checkCircuitVenting(model: Pick<ModelState, "elements">, rulesOv
 
     if (branchSegs.length === 0) continue;
     const fixtures = [...fixtureParts.values()];
-    // Also discover any vent segments tapping a fixture's vent connector or starting directly on this horizontal branch (within 600 mm).
-    for (const seg of elementsOfKind(els, "run_segment")) {
-      if (!isVentSegment(els, seg) || ventSegs.has(seg.id)) continue;
-      if (fixtures.some((f) => seg.links.start?.elementId === f.id || seg.links.end?.elementId === f.id)) {
-        ventSegs.set(seg.id, seg);
-        continue;
-      }
-      const pStart = { x: seg.start.x, y: seg.start.y, z: worldZ(els, seg.levelId, seg.start.z) };
-      const pEnd = { x: seg.end.x, y: seg.end.y, z: worldZ(els, seg.levelId, seg.end.z) };
-      for (const bs of branchSegs) {
-        const bz = worldZ(els, bs.levelId, bs.start.z);
-        const ax = bs.end.x - bs.start.x;
-        const ay = bs.end.y - bs.start.y;
-        const l2 = ax * ax + ay * ay;
-        if (l2 < 1) continue;
-        for (const p of [pStart, pEnd]) {
-          if (Math.abs(p.z - bz) > 600) continue;
-          const t = Math.max(0, Math.min(1, ((p.x - bs.start.x) * ax + (p.y - bs.start.y) * ay) / l2));
-          const px = bs.start.x + t * ax;
-          const py = bs.start.y + t * ay;
-          if (Math.hypot(p.x - px, p.y - py) <= 600) {
-            ventSegs.set(seg.id, seg);
-            break;
-          }
-        }
-        if (ventSegs.has(seg.id)) break;
-      }
+    // Also discover any vent segments tapping a fixture's vent connector or starting directly on this horizontal branch.
+    const ventEnds = ventEndsOf(els);
+    const found = new Set<number>();
+    for (const f of fixtures) for (const at of ventEnds.byPart.get(f.id) ?? []) found.add(at);
+    for (const at of ventEndsAtBranch(els, branchSegs)) found.add(at);
+    // In model order, as a scan of every pipe would add them.
+    for (const at of [...found].sort((a, b) => a - b)) {
+      const seg = ventEnds.segs[at] as RunSegment;
+      if (!ventSegs.has(seg.id)) ventSegs.set(seg.id, seg);
     }
     const sys = systemOf(els, branchSegs[0]!.systemId);
     const taggedCircuit =
@@ -400,14 +475,18 @@ export function checkCircuitVenting(model: Pick<ModelState, "elements">, rulesOv
         return topZ > branchElev + 1800; // stack extends >= 6 ft above this branch (upper floor drainage)
       });
       // A circuit-vented branch on a multi-story stack needs at least 2 vent connections (circuit vent + relief vent)
-      if (hasUpperDrainage && ventSegs.size < 2) {
+      // Keep sizing diagnostics on physical vents, but do not credit low takeoffs as protection.
+      const connections = [...ventSegs.values()].filter((seg) =>
+        ![seg.links.start, seg.links.end].some((link) => link && isVentTakeoffBelowCenterline(els, els[link.elementId])),
+      ).length;
+      if (hasUpperDrainage && connections < 2) {
         findings.push({
           kind: "circuit_vent",
           code: "circuit_vent_relief_missing",
           severity: "warning",
           elementIds: [anchor.id, ...connectedStacks.keys()],
           anchorId: anchor.id,
-          message: `Circuit-vented branch ${runLabel(els, anchor)} joins a stack receiving upper-story drainage with no relief vent (${ventSegs.size} vent connection found; ${code} / IPC 914.4)`,
+          message: `Circuit-vented branch ${runLabel(els, anchor)} joins a stack receiving upper-story drainage with no relief vent (${connections} vent connection found; ${code} / IPC 914.4)`,
           cite: `${code} / IPC 914.4`,
           fixHint: "add a relief vent between the most downstream fixture on the circuit-vented branch and the soil/waste stack",
         });
@@ -574,10 +653,10 @@ export function checkIslandVenting(model: Pick<ModelState, "elements">, rulesOve
   return findings;
 }
 
-// ------------------------------------------------------------------ 3. Stack Venting (IPC 910 / 913)
+// ------------------------------------------------------------------ 3. Waste Stack Vent (IPC 913)
 
 /** A vertical drain shorter than this is not a story-high stack (the same height the trap check takes for a stack). */
-const STACK_MIN_RISE_MM = 1800;
+export const STACK_MIN_RISE_MM = 1800;
 
 /** The contiguous vertical drain segments (and the fittings joining them) that `seedId` belongs to. */
 function verticalDrainStack(els: Elements, seedId: string): { readonly ids: Set<string>; readonly segs: RunSegment[] } {
@@ -622,7 +701,7 @@ function stackBottomZ(els: Elements, stackSegs: readonly RunSegment[]): number {
 }
 
 /** How far off the stack's axis a vent pipe may start and still read as the stack going on up (drawing tolerance). */
-const STACK_VENT_AXIS_TOL_MM = 50;
+export const STACK_VENT_AXIS_TOL_MM = 50;
 
 /**
  * The stack goes on up as a vent: a vertical vent pipe rises from its top on the same axis, starting
@@ -630,18 +709,25 @@ const STACK_VENT_AXIS_TOL_MM = 50;
  * as two runs meeting at the same point). A fixture's own vent rising beside its trap-arm drop is
  * not this: it stands off the drop's axis.
  */
-function stackContinuesAsFullSizeVent(els: Elements, stackSegs: readonly RunSegment[]): boolean {
-  const top = stackTop(els, stackSegs);
-  const stackSizeIn = Math.max(...stackSegs.map((s) => nominalInOf(s.size)));
-  return elementsOfKind(els, "run_segment").some((vs) => {
-    if (!isVentSegment(els, vs) || !isVertical(vs)) return false;
-    if (nominalInOf(vs.size) + 1e-6 < stackSizeIn) return false;
+function stackVentsOnAxis(els: Elements, top: ReturnType<typeof stackTop>): RunSegment[] {
+  const ventEnds = ventEndsOf(els);
+  const near = new Set(ventEndsNear(ventEnds, top.x, top.y, top.x, top.y, STACK_VENT_AXIS_TOL_MM).map((p) => p.at));
+  const out: RunSegment[] = [];
+  for (const at of [...near].sort((a, b) => a - b)) {
+    const vs = ventEnds.segs[at] as RunSegment;
+    if (!isVertical(vs)) continue;
     const zStart = worldZ(els, vs.levelId, vs.start.z);
     const zEnd = worldZ(els, vs.levelId, vs.end.z);
     const foot = zStart <= zEnd ? { x: vs.start.x, y: vs.start.y, z: zStart } : { x: vs.end.x, y: vs.end.y, z: zEnd };
-    if (Math.max(zStart, zEnd) <= top.z) return false;
-    return Math.hypot(foot.x - top.x, foot.y - top.y) <= STACK_VENT_AXIS_TOL_MM && Math.abs(foot.z - top.z) <= STACK_VENT_AXIS_TOL_MM;
-  });
+    if (Math.max(zStart, zEnd) <= top.z) continue;
+    if (Math.hypot(foot.x - top.x, foot.y - top.y) <= STACK_VENT_AXIS_TOL_MM && Math.abs(foot.z - top.z) <= STACK_VENT_AXIS_TOL_MM) out.push(vs);
+  }
+  return out;
+}
+
+function stackContinuesAsFullSizeVent(els: Elements, stackSegs: readonly RunSegment[]): boolean {
+  const stackSizeIn = Math.max(...stackSegs.map((s) => nominalInOf(s.size)));
+  return stackVentsOnAxis(els, stackTop(els, stackSegs)).some((vs) => nominalInOf(vs.size) + 1e-6 >= stackSizeIn);
 }
 
 /**
@@ -665,6 +751,10 @@ function fixturesDrainingIntoStack(els: Elements, ids: ReadonlySet<string>, stac
     queue.push(nb);
   };
   for (const id of ids) {
+    // A bottom tap belongs to the vertical group. Its pitched host can rise above
+    // the foot far upstream, but no flow from that host enters this stack.
+    const junction = els[id];
+    if (junction?.kind === "run_fitting" && atFoot(junction)) continue;
     for (const nb of runNeighbours(els, id)) {
       const nbEl = els[nb];
       if (nbEl && atFoot(nbEl)) continue;
@@ -728,13 +818,110 @@ function isFixtureTail(els: Elements, group: ReadonlySet<string>, stackSegs: rea
   return fixtures.size === 1 && externalDrainSegs.size <= 1;
 }
 
+const STACK_VENT_NAME_RE = /\bstack[- ]?vent/i;
+
 /**
- * Checks stack-vented vertical soil/waste stacks (IPC 910 / Waste Stack Vent IPC 913):
+ * The vent pipes that carry a stack on up as its stack vent, whatever their size: a vertical vent rising
+ * on the stack's axis from its top (two runs meeting at a change of system), or a vent joined to the stack
+ * at its top. A vent joined lower down (a relief or yoke vent) or standing beside the top (a fixture's own
+ * vent next to its drop) is not the stack vent, so it is not sized against the stack.
+ */
+function stackVentsOf(els: Elements, ids: ReadonlySet<string>, stackSegs: readonly RunSegment[]): Map<string, RunSegment> {
+  const top = stackTop(els, stackSegs);
+  const lowZ = (vs: RunSegment): number => Math.min(worldZ(els, vs.levelId, vs.start.z), worldZ(els, vs.levelId, vs.end.z));
+  const out = new Map<string, RunSegment>();
+  for (const id of ids) {
+    for (const nb of runNeighbours(els, id)) {
+      const vs = els[nb];
+      if (isVentSegment(els, vs) && lowZ(vs) >= top.z - STACK_VENT_AXIS_TOL_MM) out.set(vs.id, vs);
+    }
+  }
+  for (const vs of stackVentsOnAxis(els, top)) out.set(vs.id, vs);
+  return out;
+}
+
+/** Joined vents are found by walking the links. For unlinked ends, use the same unique
+ * 3D drain tap as the layout check, never the vent of a nearby fixture or parallel branch. */
+function ventEndsAtBranch(els: Elements, branchSegs: readonly RunSegment[]): Set<number> {
+  const { tapsOnDrain } = ventPipeIndex(els);
+  const { byId } = ventEndsOf(els);
+  const found = new Set<number>();
+  for (const seg of branchSegs) {
+    for (const tap of tapsOnDrain.get(seg.id) ?? []) {
+      const at = byId.get(tap.ventSegId);
+      if (at !== undefined) found.add(at);
+    }
+  }
+  return found;
+}
+
+/**
+ * A fixture draining into a stack is vented apart from the stack's own vent: by its own vent or air
+ * admittance valve (IPC 918), by a vent on its branch before the branch reaches the stack (branch
+ * or circuit vent, IPC 914), by a horizontal wet vent from a dry-vented lavatory on the same branch and
+ * level (IPC 912). A declared circuit or island method counts only with a vent on its branch: a vent
+ * pipe joined to it, or one whose end stands on it as the circuit check reads a circuit vent (IPC 914.2 / 916).
+ */
+function ventedApartFromStack(els: Elements, part: PartInstance, stackIds: ReadonlySet<string>): boolean {
+  if (fixtureHasOwnVent(els, part, true)) return true;
+  // A declared method is no vent by itself (#1166 review): a circuit or island fixture needs a vent on its
+  // branch. Where a circuit vent sits along the battery (IPC 914.2) is the circuit check's to judge.
+  const method = partVentMethod(els, part);
+  const def = partDefOf(els, part);
+  if (!def) return false;
+  const seeds: string[] = [];
+  for (const c of resolveConnectors(def, part.values)) {
+    if (c.domain !== "pipe" || (c.systemKind !== "sanitary" && c.systemKind !== "grease_waste")) continue;
+    seeds.push(...runNeighbours(els, `${part.id}#${c.id}`));
+  }
+  // The branch between the fixture and the stack: drains and fittings, short of the stack and of any other story-high stack.
+  const seen = new Set<string>([part.id, ...stackIds, ...seeds]);
+  const queue = seeds.filter((id) => !stackIds.has(id));
+  const branchFixtures: PartInstance[] = [];
+  const horizontalBranch: RunSegment[] = [];
+  while (queue.length > 0) {
+    const node = queue.shift() as string;
+    const hash = node.indexOf("#");
+    if (hash >= 0) {
+      const other = els[node.slice(0, hash)];
+      if (other?.kind === "part" && other.id !== part.id && isPlumbingFixturePart(els, other)) branchFixtures.push(other);
+      continue;
+    }
+    const el = els[node];
+    if (el?.kind === "run_segment") {
+      const vent: boolean = isVentSegment(els, el);
+      if (vent) return true;
+      const drain: boolean = isDrainSegment(els, el);
+      if (!drain) continue;
+      if (isVertical(el) && Math.abs(worldZ(els, el.levelId, el.end.z) - worldZ(els, el.levelId, el.start.z)) >= STACK_MIN_RISE_MM) continue;
+      if (!isVertical(el)) horizontalBranch.push(el);
+    } else if (el?.kind !== "run_fitting" || isVentTakeoffBelowCenterline(els, el)) {
+      continue;
+    }
+    for (const nb of runNeighbours(els, node)) {
+      if (seen.has(nb)) continue;
+      seen.add(nb);
+      queue.push(nb);
+    }
+  }
+  if ((method === "circuit" || method === "island") && ventEndsAtBranch(els, horizontalBranch).size > 0) return true;
+  if (!BATHROOM_GROUP_WET_VENT_RE.test(readPartText(def, part))) return false;
+  return branchFixtures.some((other) => {
+    if (other.levelId !== part.levelId || !fixtureHasOwnVent(els, other)) return false;
+    const oDef = partDefOf(els, other);
+    return oDef !== null && WET_VENT_SOURCE_RE.test(readPartText(oDef, other));
+  });
+}
+
+/**
+ * Checks stack-vented waste stacks (Waste Stack Vent, IPC 913):
  *  - Detects stacks explicitly marked `vent_method: "stack"` / `stack_vent: true` / `waste_stack_vent: true`,
- *    OR vertical sanitary stacks serving >= 2 unvented fixtures without individual/branch vents.
- *  - Checks max stories/branch intervals (`venting.stackVentMaxStories`, default 1 for IPC 910.1),
- *    stack vent continuation diameter >= stack diameter (IPC 910.4),
- *    and total DFU within `venting.stackVentMaxDfu` or IPC Table 913.4 limits.
+ *    OR vertical sanitary stacks that >= 2 fixtures drain through with no other vent (individual, AAV, branch,
+ *    circuit or horizontal wet vent), OR one such fixture on a stack that goes on up as a vent.
+ *    A vertical drain that only one fixture drains through is that fixture's drain, not a stack.
+ *  - Checks the stack vent is not smaller than the stack (IPC 913.3) and the total DFU within
+ *    `venting.stackVentMaxDfu` or IPC Table 913.4, and, only when a project sets
+ *    `venting.stackVentMaxStories` (a firm or jurisdiction rule, not IPC), the stories it serves.
  */
 export function checkStackVenting(model: Pick<ModelState, "elements">, rulesOverride?: ResolvedPlumbingCodeRules): readonly VentingFinding[] {
   const els = model.elements;
@@ -755,102 +942,55 @@ export function checkStackVenting(model: Pick<ModelState, "elements">, rulesOver
     if (stackSegs.length === 0) continue;
     if (isFixtureTail(els, localStack, stackSegs)) continue;
 
-    // Find connected stack vent(s) above the stack and unvented fixtures feeding the stack directly (within short branch hops, no branch vent).
-    const stackVentSegs = new Map<string, RunSegment>();
-    const unventedFixtures = new Map<string, PartInstance>();
-    let explicitStackVent = false;
-    const branchSeen = new Set<string>(localStack);
-    const branchQueue: Array<{ id: string; depth: number; sawBranchVent: boolean }> = [];
-
-    for (const id of localStack) {
-      for (const nb of runNeighbours(els, id)) {
-        if (branchSeen.has(nb)) continue;
-        branchSeen.add(nb);
-        const nbEl = els[nb];
-        if (isVentSegment(els, nbEl)) {
-          stackVentSegs.set(nbEl.id, nbEl);
-          const vs = systemOf(els, nbEl.systemId);
-          if (vs && /\bstack[- ]?vent/i.test(vs.name)) explicitStackVent = true;
-        } else {
-          branchQueue.push({ id: nb, depth: 1, sawBranchVent: false });
-        }
-      }
-    }
-    // Also discover any vent continuation rising from the top of the vertical stack within 600 mm (cross-system stack-to-vent transition).
-    let topZ = -Infinity;
-    let topX = 0;
-    let topY = 0;
-    for (const s of stackSegs) {
-      const zA = worldZ(els, s.levelId, s.start.z);
-      const zB = worldZ(els, s.levelId, s.end.z);
-      if (zA > topZ) { topZ = zA; topX = s.start.x; topY = s.start.y; }
-      if (zB > topZ) { topZ = zB; topX = s.end.x; topY = s.end.y; }
-    }
-    for (const vs of elementsOfKind(els, "run_segment")) {
-      if (!isVentSegment(els, vs) || stackVentSegs.has(vs.id)) continue;
-      const dStart = Math.hypot(vs.start.x - topX, vs.start.y - topY, worldZ(els, vs.levelId, vs.start.z) - topZ);
-      const dEnd = Math.hypot(vs.end.x - topX, vs.end.y - topY, worldZ(els, vs.levelId, vs.end.z) - topZ);
-      if (Math.min(dStart, dEnd) <= 600) {
-        stackVentSegs.set(vs.id, vs);
-        const vsSys = systemOf(els, vs.systemId);
-        if ((vsSys && /\bstack[- ]?vent/i.test(vsSys.name)) || /\bstack[- ]?vent/i.test(segmentLabelOf(vs))) {
-          explicitStackVent = true;
-        }
-      }
-    }
-
-    while (branchQueue.length > 0) {
-      const { id, depth, sawBranchVent } = branchQueue.shift() as { id: string; depth: number; sawBranchVent: boolean };
-      const hash = id.indexOf("#");
-      if (hash >= 0) {
-        const part = els[id.slice(0, hash)];
-        if (part?.kind === "part" && isPlumbingFixturePart(els, part)) {
-          if (partVentMethod(els, part) === "stack") explicitStackVent = true;
-          if (!sawBranchVent && !fixtureHasOwnVent(els, part)) {
-            unventedFixtures.set(part.id, part);
-          }
-        }
-        continue;
-      }
-      const el = els[id];
-      if (!el) continue;
-      if (isVentSegment(els, el)) {
-        // Branch has its own vent, so fixtures beyond it are branch/circuit/wet vented, not stack-vented.
-        continue;
-      }
-      if (depth >= 10) continue;
-      const nextSawVent = sawBranchVent || runNeighbours(els, id).some((n) => isVentSegment(els, els[n]));
-      for (const nb of runNeighbours(els, id)) {
-        if (branchSeen.has(nb)) continue;
-        branchSeen.add(nb);
-        branchQueue.push({ id: nb, depth: depth + 1, sawBranchVent: nextSawVent });
-      }
-    }
-
+    // Only fixtures whose flow passes through the stack (their branches join it above its foot) count toward its
+    // fixture units and levels.
+    const upstream = fixturesDrainingIntoStack(els, localStack, stackSegs);
+    const stackVentSegs = stackVentsOf(els, localStack, stackSegs);
     const sys = systemOf(els, stackSegs[0]!.systemId);
-    if (sys && /\bstack[- ]?vent/i.test(sys.name)) explicitStackVent = true;
+    let explicitStackVent = Boolean(sys && STACK_VENT_NAME_RE.test(sys.name)) ||
+      [...stackVentSegs.values()].some((vs) => STACK_VENT_NAME_RE.test(systemOf(els, vs.systemId)?.name ?? "") || STACK_VENT_NAME_RE.test(segmentLabelOf(vs)));
+    // One such fixture makes the vertical drain that fixture's own drain, however many segments lie between them
+    // (#1147), unless the stack is marked stack-vented: its system, its vent continuation, or the fixture says so.
+    if (upstream.size === 1 && !explicitStackVent) {
+      const only = els[[...upstream.keys()][0]!];
+      if (only?.kind !== "part" || partVentMethod(els, only) !== "stack") continue;
+    }
+
+    // A fixture vented some other way (its own vent or AAV, a branch or circuit vent, a horizontal wet vent) does not rely on the stack vent.
+    const unventedFixtures = new Map<string, PartInstance>();
+    for (const partId of upstream.keys()) {
+      const part = els[partId];
+      if (part?.kind !== "part") continue;
+      if (partVentMethod(els, part) === "stack") {
+        explicitStackVent = true;
+        unventedFixtures.set(part.id, part);
+      } else if (!ventedApartFromStack(els, part, localStack)) {
+        unventedFixtures.set(part.id, part);
+      }
+    }
     const fixtures = [...unventedFixtures.values()];
-    if (!explicitStackVent && fixtures.length < 2) continue;
+    // Evidence of stack venting: an explicit mark, two or more fixtures with no other vent, or one such fixture on a stack that goes on up as a vent.
+    if (!explicitStackVent && fixtures.length < 2 && !(fixtures.length === 1 && stackVentSegs.size > 0)) continue;
 
     const anchor = stackSegs[0]!;
     const stackMaxIn = Math.max(...stackSegs.map((s) => nominalInOf(s.size)));
     const distinctLevels = new Set<string>(fixtures.map((f) => f.levelId));
 
-    // 1. Max stories / branch intervals for unvented stack venting (IPC 910.1: default 1 story)
-    if (distinctLevels.size > vr.stackVentMaxStories) {
+    // 1. Stories served: a project rule only (the IPC sets no story limit on a waste stack vent).
+    if (vr.stackVentMaxStories !== null && distinctLevels.size > vr.stackVentMaxStories) {
       findings.push({
         kind: "stack_vent",
         code: "stack_vent_too_many_stories",
         severity: "error",
         elementIds: [anchor.id, ...fixtures.map((f) => f.id)],
         anchorId: anchor.id,
-        message: `Stack-vented stack ${runLabel(els, anchor)} serves unvented fixtures across ${distinctLevels.size} levels (max ${vr.stackVentMaxStories} for stack venting without individual/revent/relief vents; ${code} / IPC 910.1)`,
-        cite: `${code} / IPC 910.1`,
+        message: `Stack-vented stack ${runLabel(els, anchor)} serves unvented fixtures across ${distinctLevels.size} levels (max ${vr.stackVentMaxStories} set by this project's plumbing settings for stack venting without individual, branch or relief vents)`,
+        cite: "Project plumbing settings (venting.stackVentMaxStories)",
         fixHint: "add individual, wet, or branch vents for lower-story fixtures discharging into a multi-story soil/waste stack",
       });
     }
 
-    // 2. Stack vent continuation must be at least the stack diameter (IPC 910.4 / 913.3)
+    // 2. The stack vent is not smaller than the waste stack (IPC 913.3)
     for (const sv of stackVentSegs.values()) {
       const svIn = nominalInOf(sv.size);
       if (svIn + 1e-6 < stackMaxIn) {
@@ -860,8 +1000,8 @@ export function checkStackVenting(model: Pick<ModelState, "elements">, rulesOver
           severity: "error",
           elementIds: [sv.id, anchor.id],
           anchorId: sv.id,
-          message: `Stack vent ${runLabel(els, sv)} (${Math.round(svIn * 100) / 100}") is smaller than the ${Math.round(stackMaxIn * 100) / 100}" stack it continues (${code} / IPC 910.4 / 913.3)`,
-          cite: `${code} / IPC 910.4`,
+          message: `Stack vent ${runLabel(els, sv)} (${Math.round(svIn * 100) / 100}") is smaller than the ${Math.round(stackMaxIn * 100) / 100}" stack it continues (${code} / IPC 913.3)`,
+          cite: `${code} / IPC 913.3`,
           fixHint: `extend the stack vent full-size (${Math.round(stackMaxIn * 100) / 100}") to the vent terminal`,
         });
       }
@@ -869,19 +1009,20 @@ export function checkStackVenting(model: Pick<ModelState, "elements">, rulesOver
 
     // 3. Stack vent DFU capacity (project override or IPC Table 913.4)
     const totalDfu = fixtures.reduce((sum, f) => sum + fixtureDfu(els, f), 0);
-    const maxDfu =
-      vr.stackVentMaxDfu ??
-      IPC_913_4_MAX_DFU.find((row) => stackMaxIn <= row.sizeIn + 1e-6)?.maxDfu ??
-      100;
+    const table = IPC_913_4_MAX_DFU.find((row) => stackMaxIn <= row.sizeIn + 1e-6);
+    const maxDfu = vr.stackVentMaxDfu ?? table?.maxDfu ?? 100;
     if (totalDfu > maxDfu + 1e-6) {
+      const cite = vr.stackVentMaxDfu !== null
+        ? "Project plumbing settings (venting.stackVentMaxDfu)"
+        : table ? `${code} / IPC Table 913.4` : "Fallback limit outside the stack vent table";
       findings.push({
         kind: "stack_vent",
         code: "stack_vent_over_dfu",
         severity: "error",
         elementIds: [anchor.id, ...fixtures.map((f) => f.id)],
         anchorId: anchor.id,
-        message: `Stack-vented stack ${runLabel(els, anchor)} (${Math.round(stackMaxIn * 100) / 100}") carries ${Math.round(totalDfu * 10) / 10} DFU, exceeding the ${maxDfu} DFU limit (${code} / IPC Table 913.4)`,
-        cite: `${code} / IPC Table 913.4`,
+        message: `Stack-vented stack ${runLabel(els, anchor)} (${Math.round(stackMaxIn * 100) / 100}") carries ${Math.round(totalDfu * 10) / 10} DFU, exceeding the ${maxDfu} DFU limit (${cite})`,
+        cite,
         fixHint: "upsize the waste stack or add individual/branch vents to the fixtures",
       });
     }
@@ -902,7 +1043,7 @@ const WET_VENT_SOURCE_RE = /\b(lavator\w*|lav|hand[- ]?sink)\b/i;
  *  - Horizontal bathroom-group wet vent from a dry-vented lavatory on the SAME horizontal
  *    branch / story (IPC 912), OR
  *  - Branch / circuit vent tapping the fixture's horizontal drainage branch (IPC 914 / 915), OR
- *  - Compliant single-story waste/soil stack vent extending full-size upward to a vent (IPC 910 / 913).
+ *  - Compliant single-story waste stack vent extending full-size upward to a vent (IPC 913).
  *
  * Unvented fixtures (especially upper-level fixtures draining into a soil stack with no
  * vent branch tying into the vent stack) are flagged with `unvented_fixture_trap`.
@@ -990,6 +1131,9 @@ export function checkTrapVenting(model: Pick<ModelState, "elements">, rulesOverr
         }
       } else if (el.kind !== "run_fitting") {
         continue;
+      } else if (isVentTakeoffBelowCenterline(els, el)) {
+        // A vent taken off the side or bottom of a horizontal drain doesn't protect the trap (IPC 905.3).
+        continue;
       }
       for (const nb of runNeighbours(els, node)) {
         if (seen.has(nb)) continue;
@@ -1015,7 +1159,7 @@ export function checkTrapVenting(model: Pick<ModelState, "elements">, rulesOverr
       if (hasSameFloorVentedLav) continue;
     }
 
-    // IPC 910 / 913 single-story stack venting (only when not on a multi-story unvented stack)
+    // IPC 913 single-story waste stack vent (only when not on a multi-story unvented stack)
     if (hasSingleStoryStackVent && !joinedMultiStoryStack) continue;
 
     const partName = part.mark.trim() || part.id;
@@ -1034,7 +1178,50 @@ export function checkTrapVenting(model: Pick<ModelState, "elements">, rulesOverr
   return findings;
 }
 
-/** Runs circuit, island, stack, and trap venting checks together. */
+// ------------------------------------------------------------------ 5. Vent connections to drains (IPC 905.3)
+
+/** Check where a dry vent leaves a horizontal drain. The layout check handles air admittance valves (IPC 918). */
+export function checkVentConnections(model: Pick<ModelState, "elements">, rulesOverride?: ResolvedPlumbingCodeRules): readonly VentingFinding[] {
+  return scanVentConnections(model.elements, rulesOverride);
+}
+
+/** A vent takeoff hosted on the side or bottom of a horizontal drain, not above its centreline (IPC 905.3). Takeoffs on upright stacks are not judged. */
+export function isVentTakeoffBelowCenterline(els: Elements, fitting: BimElement | undefined): boolean {
+  if (fitting?.kind !== "run_fitting" || !fitting.host || fitting.host.face === "top") return false;
+  const ventSystem = els[fitting.systemId];
+  if (ventSystem?.kind !== "mep_system" || serviceOf(ventSystem.systemKind) !== "vent") return false;
+  const host = els[fitting.host.segmentId];
+  return isVentedDrain(els, host) && !isVertical(host);
+}
+
+/** A drain a vent may be taken off: one whose service counts in drainage fixture units (sanitary, grease waste, indirect waste). */
+function isVentedDrain(els: Elements, el: BimElement | undefined): el is RunSegment {
+  if (el?.kind !== "run_segment" || el.domain !== "pipe") return false;
+  const sys = els[el.systemId];
+  return sys?.kind === "mep_system" && primaryQuantity(sys.systemKind) === "dfu";
+}
+
+function scanVentConnections(els: Elements, rulesOverride: ResolvedPlumbingCodeRules | undefined): readonly VentingFinding[] {
+  const code = codeRulesFor(els, rulesOverride).codeBasis;
+  const findings: VentingFinding[] = [];
+  for (const fitting of elementsOfKind(els, "run_fitting")) {
+    if (!isVentTakeoffBelowCenterline(els, fitting) || !fitting.host) continue;
+    const host = els[fitting.host.segmentId] as RunSegment;
+    const where = fitting.host.face === "bottom" ? "bottom" : "side";
+    findings.push({
+      kind: "vent_connection",
+      code: "vent_takeoff_below_centerline",
+      severity: "warning",
+      elementIds: [fitting.id, host.id],
+      anchorId: fitting.id,
+      message: `The vent leaves ${runLabel(els, host)} from its ${where}. A dry vent joins a horizontal drain above the drain's centreline (${code} / IPC 905.3)`,
+      cite: `${code} / IPC 905.3`,
+      fixHint: "take the vent off the top of the drain with routes.branch({ face: \"top\" }), then turn it where it needs to go",
+    });
+  }
+  return findings;
+}
+
 export function checkAllPlumbingVenting(model: Pick<ModelState, "elements">, rulesOverride?: ResolvedPlumbingCodeRules): readonly VentingFinding[] {
   const rules = codeRulesFor(model.elements, rulesOverride);
   return [
@@ -1042,5 +1229,6 @@ export function checkAllPlumbingVenting(model: Pick<ModelState, "elements">, rul
     ...checkIslandVenting(model, rules),
     ...checkStackVenting(model, rules),
     ...checkTrapVenting(model, rules),
+    ...checkVentConnections(model, rules),
   ];
 }

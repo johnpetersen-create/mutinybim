@@ -74,6 +74,40 @@ function typeCheck(files: ReadonlyMap<string, string>): Map<string, string[]> {
 }
 
 describe("kit reference declarations and examples", () => {
+  it("narrows declared kinds without expanding the slice or rejecting dynamic kinds", () => {
+    const slice = kit.sliceModel(head(), { levels: true, kinds: ["service_catalog", "service_link", "vendor.device"] });
+    const reader = kit.sliceReader(slice, () => kit.sliceAsModel(slice));
+    expect(reader.ofKind("level").map(level => level.elevationMm)).toEqual([0, 4000]);
+    expect(reader.ofKind("service_catalog").map(row => row.entry)).toEqual([]);
+    expect(reader.ofKind("service_link").map(link => [link.role, link.electrical])).toEqual([]);
+    const dynamic = (kind: string): BimElement[] => reader.ofKind(kind);
+    expect(dynamic("vendor.device")).toEqual([]);
+    expect(() => dynamic("wall")).toThrow(kit.ScriptReadError);
+  });
+
+  it("preserves the requested literal kind in standalone declarations and keeps untyped fields unknown", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/of-kind.ts", `
+        import type { SliceReader, BimElement } from "@permitzip/bim-script";
+        declare const model: SliceReader;
+        declare const dynamic: string;
+        const records: BimElement[] = model.ofKind(dynamic);
+        const catalog: "service_catalog" = model.ofKind("service_catalog")[0].kind;
+        const link: "service_link" = model.ofKind("service_link")[0].kind;
+        const device: "vendor.device" = model.ofKind("vendor.device")[0].kind;
+        const elevation: number = model.ofKind("level")[0].elevationMm;
+        // @ts-expect-error a dynamic argument cannot promise any particular kind
+        const fixed: "level" = model.ofKind(dynamic)[0].kind;
+        // @ts-expect-error a literal kind does not establish an add-on field's type
+        const units: string = model.ofKind("vendor.device")[0].units;
+        // @ts-expect-error different literal kinds are distinct
+        const wrong: "service_link" = model.ofKind("service_catalog")[0].kind;
+      `],
+    ]);
+    expect(Object.fromEntries(typeCheck(files))).toEqual({});
+  }, 120_000);
+
   it("every example passes lintScript", () => {
     const failing = [...KIT_ENTRIES, ...KIT_RECIPES]
       .map((e) => ({ name: e.name, findings: lintScript(e.example) }))
@@ -86,6 +120,22 @@ describe("kit reference declarations and examples", () => {
     [...KIT_ENTRIES, ...KIT_RECIPES].forEach((e, i) =>
       files.set(`/ex/${i}-${e.name.replace(/\W/g, "_")}.ts`, e.example),
     );
+    // The stored script schema requires labeled options, unlike a part parameter.
+    files.set("/ex/script-choice.ts", `
+      import type { ParameterDecl } from "@permitzip/bim-script";
+      const step: ParameterDecl = { type: "choice", label: "Step", choices: [{ value: "clear", label: "Clear" }] };
+      // @ts-expect-error A bare string cannot be saved as a script choice.
+      const invalid: ParameterDecl = { type: "choice", label: "Step", choices: ["clear"] };
+    `);
+    files.set("/ex/parameter-contract.ts", `
+      import type { ParameterDecl, Measure } from "@permitzip/bim-script";
+      const part: ParameterDecl = { type: "part_type", label: "Type", category: "fixture" };
+      const note: ParameterDecl = { type: "text", label: "Note", description: "Brief note", maxLength: 60 };
+      // @ts-expect-error A part type is selected by category, with no stored default.
+      const invalid: ParameterDecl = { type: "part_type", label: "Type", default: "unused" };
+      declare const distance: Measure;
+      const length: ParameterDecl = { type: "quantity", label: "Length", kind: "length", unit: "mm", min: distance, default: 0 };
+    `);
     const errors = typeCheck(files);
     expect(Object.fromEntries(errors)).toEqual({});
   }, 120_000);

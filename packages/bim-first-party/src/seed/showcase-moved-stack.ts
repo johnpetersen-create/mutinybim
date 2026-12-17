@@ -68,6 +68,8 @@ export function showcaseMovedStackBranches(model: ModelState): readonly Command[
       { ...BASE, idPrefix: `${prefix}-stub1`, levelId: "L1", size: pipe(3), elevationMm: 1 * FT, points: [at, stub], from: { kind: "run_branch", segmentId: atStub.id } },
       { ...BASE, idPrefix: `${prefix}-stub2`, levelId: "L2", size: pipe(3), elevationMm: 1 * FT, points: [at, stub], from: { kind: "run_branch", segmentId: `${prefix}-l2-s1` } },
       { ...BASE, idPrefix: `${prefix}-lateral`, levelId: "L1", size: pipe(3), slopeInPerFt: 0.25, points: [pt(at.x, Y0), at], from: { kind: "run_branch", segmentId: `${MOVED_STACK_DRAIN}-s1` }, to: { kind: "run_end", elementId: foot.id, port: "start" } },
+      // Place the stack cleanout on the sloped lateral 18 in. from the foot, before the east stack moves.
+      { type: "place_run_accessory", accessoryId: `${prefix}-co`, segmentId: `${prefix}-lateral-s1`, atMm: 4.5 * FT, family: "dwv.cleanout_wye" },
     ];
   });
 }

@@ -31,7 +31,7 @@ export async function nativeCopyGrant(sql: QuerySql, modelId: string, personId: 
   const canWrite = await proposalOwnerCanWrite(new PgImportRuns(sql), {
     modelId, userId: personId, canRead: true, canWrite: rights.canWrite,
   }, true);
-  return { ok: true as const, canWrite, lineage: rights.lineage };
+  return { ok: true as const, canWrite, canManage: base.capabilities.has("model.issue"), lineage: rights.lineage };
 }
 
 async function sessionAccess(tx: import("postgres").TransactionSql, token: string, modelId: string, actor: Actor): Promise<NativeDecision> {
@@ -42,7 +42,7 @@ async function sessionAccess(tx: import("postgres").TransactionSql, token: strin
   const grant = await nativeCopyGrant(tx, modelId, session.personId);
   if (!grant.ok) return { ok: false, kind: "access", reason: grant.reason };
   return { ok: true, personId: session.personId, expiresAt: session.expiresAt.getTime() / 1000,
-    principal: { actorId: who.actorId, actorKind: who.actorKind, canWrite: grant.canWrite, lineage: grant.lineage, reportWriteAccess: true } };
+    principal: { actorId: who.actorId, actorKind: who.actorKind, canWrite: grant.canWrite, canManage: grant.canManage, lineage: grant.lineage, reportWriteAccess: true } };
 }
 
 /** Admission and live checks decide the same exact copy from one committed database snapshot. */

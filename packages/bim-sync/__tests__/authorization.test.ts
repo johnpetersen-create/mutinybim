@@ -34,12 +34,12 @@ describe("native model roles", () => {
 describe("authorizeConnection", () => {
   it("gives an editor a read-write connection", async () => {
     const d = await connect(setup(), human(PRIYA, "Priya"), PRIYA, "site-7301");
-    expect(d.ok && d.principal).toEqual({ actorId: PRIYA, actorKind: "human", canWrite: true });
+    expect(d.ok && d.principal).toEqual({ actorId: PRIYA, actorKind: "human", canWrite: true, canManage: false });
   });
 
   it("gives a viewer a read-only connection", async () => {
     const d = await connect(setup(), human(AVERY, "Avery"), AVERY, "site-7301");
-    expect(d.ok && d.principal).toEqual({ actorId: AVERY, actorKind: "human", canWrite: false });
+    expect(d.ok && d.principal).toEqual({ actorId: AVERY, actorKind: "human", canWrite: false, canManage: false });
   });
 
   it("refuses someone who is not a member of the model", async () => {
@@ -54,9 +54,9 @@ describe("authorizeConnection", () => {
   it("gives an agent exactly its person's capabilities, never more", async () => {
     const authorizer = setup();
     const priyaAgent = await connect(authorizer, agentActor(PRIYA, "run-1", "Host agent"), PRIYA, "site-7301");
-    expect(priyaAgent.ok && priyaAgent.principal).toEqual({ actorId: `agent:${PRIYA}:run-1`, actorKind: "agent", canWrite: true });
+    expect(priyaAgent.ok && priyaAgent.principal).toEqual({ actorId: `agent:${PRIYA}:run-1`, actorKind: "agent", canWrite: true, canManage: false });
     const averyAgent = await connect(authorizer, agentActor(AVERY, "run-2", "Host agent"), AVERY, "site-7301");
-    expect(averyAgent.ok && averyAgent.principal).toEqual({ actorId: `agent:${AVERY}:run-2`, actorKind: "agent", canWrite: false });
+    expect(averyAgent.ok && averyAgent.principal).toEqual({ actorId: `agent:${AVERY}:run-2`, actorKind: "agent", canWrite: false, canManage: false });
   });
 
   it("refuses an agent claiming to act for someone other than the signed-in person", async () => {

@@ -6,7 +6,7 @@
  *  - `wet-vent-sizing` lint rule (IPC 912 + configurable wet-vent DFU map)
  *  - `circuit-vent-check` (IPC 914 + configurable fixture count & relief vent)
  *  - `island-vent-check` (IPC 916 + configurable fixture/return/cleanout rules)
- *  - `stack-vent-check` (IPC 910 / 913 + configurable story & DFU limits)
+ *  - `stack-vent-check` (IPC 913 + configurable story & DFU limits)
  *  - Water source detection (MTR, WH hot outlet, RPZ) & non-consuming accessory filter (ET, MTR, RPZ, PRV)
  *  - Cleanout overlap deduplication (600 mm clearance)
  */
@@ -267,18 +267,22 @@ describe("WS-2 (#206) close-out: cleanout lint, IPC venting checks, water source
     }
     b.ok({ type: "connect_into", from: wcIds, into: hostSeg.id, idPrefix: "cwc" });
 
-    // Single circuit vent between the two most upstream fixtures, undersized at 1.5" (< 2" min) and no relief vent!
+    // Place the undersized circuit vent between the first two fixture connections, on the
+    // pitched branch. Its starting elevation at x = 44 ft would leave a 121 mm gap here.
+    const ventX = 6 * FT;
+    const along = (ventX - hostSeg.start.x) / (hostSeg.end.x - hostSeg.start.x);
+    const ventZ = hostSeg.start.z + along * (hostSeg.end.z - hostSeg.start.z);
     b.ok({
       type: "route_run",
       idPrefix: "cv-1",
       levelId: "lvl-1",
       domain: "pipe",
       size: PVC(1.5),
-      elevationMm: -1000,
+      elevationMm: ventZ,
       system: VENT,
       points: [
-        { x: 6 * FT, y: 0, elevationMm: -1000 },
-        { x: 6 * FT, y: 0, elevationMm: 10 * FT },
+        { x: ventX, y: 0, elevationMm: ventZ },
+        { x: ventX, y: 0, elevationMm: 10 * FT },
       ],
     });
     // Tag the circuit vent segment label so circuit venting check identifies it explicitly
@@ -298,6 +302,24 @@ describe("WS-2 (#206) close-out: cleanout lint, IPC venting checks, water source
 
     const lintFindings = runLint(b.head).filter((f) => f.rule === "circuit-vent-check");
     expect(lintFindings.length).toBeGreaterThanOrEqual(2);
+
+    // A second pipe on the side of the drain cannot satisfy the relief requirement.
+    // A takeoff at the same station on the top of the drain can.
+    for (const top of [false, true]) {
+      const trial = new TestBuilding();
+      trial.head = b.head;
+      const x = 10 * FT;
+      const elevationMm = hostSeg.start.z + ((x - hostSeg.start.x) / (hostSeg.end.x - hostSeg.start.x)) * (hostSeg.end.z - hostSeg.start.z);
+      trial.ok({
+        type: "route_run", idPrefix: "relief", levelId: "lvl-1", domain: "pipe", size: PVC(2), system: VENT,
+        elevationMm: top ? 6 * FT : elevationMm,
+        from: { kind: "run_branch", segmentId: hostSeg.id, ...(top ? { face: "top" as const } : {}) },
+        points: top ? [{ x, y: 0 }] : [{ x, y: 0 }, { x, y: -2 * FT }],
+      });
+      const codes = checkCircuitVenting(trial.head).map((f) => f.code);
+      expect(codes.includes("circuit_vent_relief_missing")).toBe(!top);
+      expect(codes).toContain("circuit_vent_undersized");
+    }
 
     // Relax via configurable code rules (max 10 fixtures, 1.5" min, no relief vent required)
     b.ok({
@@ -426,7 +448,7 @@ describe("WS-2 (#206) close-out: cleanout lint, IPC venting checks, water source
     expect(checkIslandVenting(g.head)).toHaveLength(0);
   });
 
-  test("stack-vent-check (IPC 910/913): detects reduced stack vent diameter and multi-story stack venting; configurable via codeRules", () => {
+  test("stack-vent-check (IPC 913): detects reduced stack vent diameter and multi-story stack venting; configurable via codeRules", () => {
     const b = new TestBuilding();
     const lavDef = fixtureType("Lavatory", 1);
 
@@ -451,9 +473,6 @@ describe("WS-2 (#206) close-out: cleanout lint, IPC venting checks, water source
     const stackSeg = elementsOfKind(b.head.elements, "run_segment").find(
       (s) => s.systemId === SAN.id && Math.abs(s.end.z - s.start.z) > 6 * FT,
     )!;
-    const l1DrainSeg = elementsOfKind(b.head.elements, "run_segment").find(
-      (s) => s.systemId === SAN.id && Math.abs(s.end.x - s.start.x) > 5 * FT && s.start.z < 0,
-    )!;
     const l2DrainSeg = elementsOfKind(b.head.elements, "run_segment").find(
       (s) => s.systemId === SAN.id && Math.abs(s.end.x - s.start.x) > 5 * FT && s.start.z > 5 * FT,
     )!;
@@ -477,8 +496,10 @@ describe("WS-2 (#206) close-out: cleanout lint, IPC venting checks, water source
       b.head = { ...b.head, elements: { ...b.head.elements, [vs.id]: { ...vs, label: "Stack Vent Extension" } as unknown as typeof vs } };
     }
 
-    // Fixtures on lvl-1 and lvl-2 tying into the L1 and L2 stack headers without individual vents
-    b.ok({ type: "place_part", partId: "lav-1", typeId: "pt-lav", partType: lavDef, levelId: "lvl-1", position: { x: 5 * FT, y: 4 * FT }, offsetMm: 0, rotationDeg: 0, mark: "LAV-1", values: {} });
+    // Fixtures on lvl-1 and lvl-2 draining through the stack without individual vents: LAV-2 into the L2 header at
+    // the stack's top, LAV-1 into the stack itself above its foot. A fixture joining the L1 drain past the foot does
+    // not drain through the stack and does not count toward its stories (#1147).
+    b.ok({ type: "place_part", partId: "lav-1", typeId: "pt-lav", partType: lavDef, levelId: "lvl-1", position: { x: 5 * FT, y: 4 * FT }, offsetMm: 2.5 * FT, rotationDeg: 0, mark: "LAV-1", values: {} });
     b.ok({ type: "place_part", partId: "lav-2", typeId: "pt-lav", levelId: "lvl-2", position: { x: 5 * FT, y: 4 * FT }, offsetMm: 0, rotationDeg: 0, mark: "LAV-2", values: {} });
     b.ok({
       type: "route_run",
@@ -486,11 +507,11 @@ describe("WS-2 (#206) close-out: cleanout lint, IPC venting checks, water source
       levelId: "lvl-1",
       domain: "pipe",
       size: PVC(2),
-      elevationMm: l1DrainSeg.start.z,
+      elevationMm: 1 * FT,
       system: SAN,
       from: { kind: "part", partId: "lav-1", connectorId: "waste" },
-      points: [{ x: 5 * FT, y: 0, elevationMm: l1DrainSeg.start.z }],
-      to: { kind: "run_branch", segmentId: l1DrainSeg.id },
+      points: [{ x: 5 * FT, y: 0, elevationMm: 1 * FT }, { x: 0, y: 0, elevationMm: 1 * FT }],
+      to: { kind: "run_branch", segmentId: stackSeg.id },
     });
     b.ok({
       type: "route_run",
@@ -507,8 +528,22 @@ describe("WS-2 (#206) close-out: cleanout lint, IPC venting checks, water source
 
     const findings = checkStackVenting(b.head);
     expect(findings.some((f) => f.code === "stack_vent_undersized")).toBe(true);
-    expect(findings.some((f) => f.code === "stack_vent_too_many_stories")).toBe(true);
+    // IPC 913 sets no story limit on a waste stack vent: two stories give no story finding by default.
+    expect(findings.some((f) => f.code === "stack_vent_too_many_stories")).toBe(false);
     expect(runLint(b.head).some((f) => f.rule === "stack-vent-check")).toBe(true);
+
+    // A firm or jurisdiction story limit of 1, set in the project's code rules, flags the two stories.
+    b.ok({
+      type: "save_catalog_entry",
+      entry: { type: "plumbing_settings", name: "Project", sizingMode: "check", codeRules: { venting: { stackVentMaxStories: 1 } } },
+    });
+    expect(checkStackVenting(b.head).some((f) => f.code === "stack_vent_too_many_stories")).toBe(true);
+    const stories = checkStackVenting(b.head).find((f) => f.code === "stack_vent_too_many_stories")!;
+    expect(stories.cite).toContain("venting.stackVentMaxStories");
+    expect(stories.message).not.toMatch(/IPC/);
+    const diameter = findings.find((f) => f.code === "stack_vent_undersized")!;
+    expect(diameter.message.match(/913\.3/g)).toHaveLength(1);
+    expect(diameter.cite).toContain("IPC 913.3");
 
     // Allow 2 stories via configurable code rules
     b.ok({

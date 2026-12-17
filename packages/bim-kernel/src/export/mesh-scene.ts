@@ -1042,8 +1042,7 @@ function appendElementGeometry(
         const f = l ? model.elements[l.elementId] : undefined;
         return f?.kind === "run_fitting" && f.family !== undefined;
       });
-      const isHollowShape = el.size.shape === "rect" || el.size.shape === "oval" || el.size.shape === "round" || el.size.shape === "pipe";
-      const piece = isHollowShape && fromLibrary ? straightPiece(model.elements, el) : null;
+      const piece = fromLibrary ? straightPiece(model.elements, el) : null;
       if (piece && piece.lengthMm <= 0) return "handled";
       const s = piece ? lift(piece.start, z) : a;
       const e = piece ? lift(piece.end, z) : b;

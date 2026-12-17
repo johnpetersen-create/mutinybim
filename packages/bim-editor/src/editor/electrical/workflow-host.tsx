@@ -45,9 +45,10 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
       shared: {
         circuitRules: workflow.nec,
         necEdition: workflow.necEdition,
+        formScheduleEditors: workflow.formScheduleEditors,
         newScheduleForms: workflow.newScheduleForms,
         openFormView: (kind: string, elementId: string) => {
-          if (kind !== 'panel') return false
+          if (kind !== 'panel' && kind !== 'switchboard') return false
           workflow.openPanelView(elementId)
           return true
         },

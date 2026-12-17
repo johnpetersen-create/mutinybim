@@ -111,6 +111,25 @@ describe("drain capacity lookup (table handed in by the code pack)", () => {
     expect(gravityDrainCapacity(table, 5, 0.25).maxDfu).toBeNull();
   });
 
+  it("a rounded run retains its nominal grade but a written grade takes its own column", () => {
+    const outfall = { start: { x: 701.04, y: 1524, z: -914.4 }, end: { x: -2743.2, y: 1524, z: -950.277 } };
+    expect(gravityDrainCapacity(table, 3, outfall)).toEqual({ maxDfu: 36, tableSlope: 0.125 });
+    expect(gravityDrainCapacity(table, 6, outfall)).toEqual({ maxDfu: 700, tableSlope: 0.125 });
+    expect(smallestGravityDrain(table, 36, outfall, 3)).toEqual({ nominalIn: 3, maxDfu: 36 });
+    expect(gravityDrainCapacity(table, 3, 0.124998)).toEqual({ maxDfu: null, tableSlope: 0.0625 });
+    expect(gravityDrainCapacity(table, 3, 0.12)).toEqual({ maxDfu: null, tableSlope: 0.0625 });
+    expect(gravityDrainCapacity(table, 4, 0.25)).toEqual({ maxDfu: 216, tableSlope: 0.25 });
+    for (const grade of [0.249, 0.249998]) {
+      expect(gravityDrainCapacity(table, 4, grade)).toEqual({ maxDfu: 180, tableSlope: 0.125 });
+      expect(smallestGravityDrain(table, 200, grade)).toEqual({ nominalIn: 6, maxDfu: 700 });
+    }
+  });
+
+  it.each([11, 100])("a 4-inch run drawn at 0.249 in/ft over %i ft gets 180 DFU", (ft) => {
+    const run = { start: { x: 0, y: 0, z: 0 }, end: { x: 304.8 * ft, y: 0, z: -Math.round(0.249 * ft * 25.4 * 1000) / 1000 } };
+    expect(gravityDrainCapacity(table, 4, run)).toEqual({ maxDfu: 180, tableSlope: 0.125 });
+  });
+
   it("the smallest size for 394 DFU at 1/8 in/ft is 6 in.", () => {
     expect(smallestGravityDrain(table, 394, 0.125, 3)).toEqual({ nominalIn: 6, maxDfu: 700 });
   });

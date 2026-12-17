@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { DEFAULT_SETTINGS, SHEET_MARKUPS_FEATURE, documentIndex, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, SHEET_MARKUPS_FEATURE, buildSheetSceneFor, documentIndex, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { MAX_SCRIPT_RENDERS, checkScriptSource, defineScript, markups, runScript, searchReference, sliceModel } from "../src/index";
 
 const FEATURES = [SHEET_MARKUPS_FEATURE] as const;
@@ -52,11 +52,61 @@ describe("bim-script markups kit & ctx.render", () => {
     expect(output.renders![0]!.targetId).toBe("sheet-m101");
     expect(output.renders![0]!.monochromeSheet).toBe(true);
     expect(output.renders![0]!.regionMm).toBeDefined();
+    // 320 mm ink edge plus 45 mm crop padding alone misses the label width.
+    expect(output.renders![0]!.regionMm?.max.x).toBeGreaterThan(390);
     const sheetsReport = output.report?.find((r) => r.label === "sheets");
     const sheets = sheetsReport?.value as Array<{ number: string; openCount: number }>;
     expect(sheets).toHaveLength(1);
     expect(sheets[0]!.number).toBe("M-101");
     expect(sheets[0]!.openCount).toBe(1);
+  });
+
+  it("frames a later note edit in queued close-ups without changing explicit or full-sheet renders", async () => {
+    const model = makeModel();
+    const manual = { min: { x: 270, y: 225 }, max: { x: 340, y: 275 } };
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["sheet", "drawing_item"] },
+      parameters: {},
+      run(ctx) {
+        const ids = ["mk-1"];
+        markups.renderSheet(ctx, "M-101", { focusMarkupIds: ids, padMm: 5, label: "  Early  " });
+        markups.renderAllMarkedSheets(ctx, { mode: "crop", padMm: 5 });
+        markups.renderSheet(ctx, "M-101", { focusStatus: "open", regionMm: manual });
+        markups.renderSheet(ctx, "M-101");
+        markups.renderSheet(ctx, "M-101", { focusMarkupIds: ids, regionIn: { min: { x: 1, y: 2 }, max: { x: 3, y: 4 } } });
+        ids.length = 0;
+        markups.setNote(ctx, ["mk-1"], "Recheck every diffuser clearance before approving this ceiling layout. Coordinate the supply branches with the new lighting supports.");
+        markups.renderSheet(ctx, "M-101", { focusStatus: "open", padMm: 5 });
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "recrop" });
+    if (output.kind !== "edits") throw new Error("Expected an edit");
+    const [early, all, explicit, full, inches, late] = output.renders ?? [];
+    expect(late?.regionMm?.max.x).toBeGreaterThan(420);
+    expect(early?.regionMm).toEqual(late?.regionMm);
+    expect(all?.regionMm).toEqual(late?.regionMm);
+    expect(early?.label).toBe("Early");
+    expect(explicit?.regionMm).toEqual(manual);
+    expect(full?.regionMm).toBeUndefined();
+    expect(inches?.regionMm).toEqual({ min: { x: 25.4, y: 50.8 }, max: { x: 76.2, y: 101.6 } });
+  });
+
+  it("keeps a close-up bounded to its original area when the selected stroke disappears", async () => {
+    const model = makeModel();
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["sheet", "drawing_item"] },
+      parameters: {},
+      run(ctx) {
+        markups.renderSheet(ctx, "M-101", { focusStatus: "open" });
+        markups.clear(ctx, "M-101");
+        markups.add(ctx, "M-101", { points: [{ x: 10, y: 10 }, { x: 15, y: 10 }] });
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "cleared" });
+    if (output.kind !== "edits") throw new Error("Expected an edit");
+    expect(output.renders?.[0]?.regionMm?.min.x).toBeGreaterThan(200);
   });
 
   it("can add, yellow-line (markAddressed), and clear markups through kernel commands", async () => {
@@ -88,6 +138,45 @@ describe("bim-script markups kit & ctx.render", () => {
     expect(list).toHaveLength(2);
     expect(list.find((i) => i.id === "mk-1")?.markup?.status).toBe("addressed");
     expect(list.find((i) => i.id === "mk-1")?.markup?.addressedNote).toBe("Moved branch duct 18 inches north");
+  });
+
+  it("writes and removes a markup note with markups.setNote, and finds it by search", async () => {
+    let model = makeModel();
+    // A second stroke of the same hand-drawn mark, drawn with no words.
+    model = runCmd(model, { type: "add_sheet_markup", itemId: "mk-bare", sheetId: "sheet-m101", points: [{ x: 320, y: 230 }, { x: 280, y: 270 }] });
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["sheet", "drawing_item"] },
+      parameters: {},
+      run(ctx) {
+        ctx.label("Put words on the bare stroke");
+        const bare = markups.list(ctx, "M-101").filter((m) => !m.note).map((m) => m.id);
+        ctx.report("bare", bare);
+        markups.setNote(ctx, bare, "  Shift branch duct  ");
+        expect(() => markups.setNote(ctx, bare, "   ")).toThrow(/needs some words/);
+        expect(() => markups.setNote(ctx, bare, "x".repeat(501))).toThrow(/up to 500 characters/);
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "test-note" });
+    expect(output.kind).toBe("edits");
+    if (output.kind !== "edits") return;
+    expect(output.report?.find((r) => r.label === "bare")?.value).toEqual(["mk-bare"]);
+    const applied = withUpgradePolicy((f) => f === SHEET_MARKUPS_FEATURE, () => executeCommand(model, output.batches[0]!));
+    if (!applied.ok) throw new Error(applied.error.message);
+    const items = documentIndex(applied.model).markupsBySheet.get("sheet-m101") ?? [];
+    expect(items.map((i) => i.markup?.note)).toEqual(["Shift branch duct", "Shift branch duct"]);
+    // Both strokes now share the note, so the check set prints it once, on the first stroke.
+    const scene = buildSheetSceneFor(applied.model, "sheet-m101", { projectName: "Test", includeMarkups: true });
+    const labels = scene.primitives.flatMap((p) => (p.kind === "stroke" && p.markupLabel ? [p.markupLabel] : []));
+    expect(labels.map((l) => [l.lines.join(" "), l.markupIds])).toEqual([["Shift branch duct", ["mk-1", "mk-bare"]]]);
+
+    const cleared = withUpgradePolicy((f) => f === SHEET_MARKUPS_FEATURE, () => executeCommand(applied.model, { type: "update_sheet_markup", itemId: "mk-bare", note: null }));
+    if (!cleared.ok) throw new Error(cleared.error.message);
+    expect(documentIndex(cleared.model).markupsBySheet.get("sheet-m101")!.find((i) => i.id === "mk-bare")?.markup?.note).toBeUndefined();
+
+    for (const query of ["markup note", "print note beside markup", "check set markup words"]) {
+      expect(searchReference(query).slice(0, 3).map((hit) => hit.name)).toContain("markups.setNote");
+    }
   });
 
   it("caps render requests per script run at MAX_SCRIPT_RENDERS", async () => {

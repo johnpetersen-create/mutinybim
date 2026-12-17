@@ -39,6 +39,14 @@ export interface RuleContext {
   readonly editedByAgent: boolean;
   /** Project name the title block should print, when the caller knows it. */
   readonly projectName: string | null;
+  /**
+   * This rule's parameters as they apply now: each declared default
+   * (`RuleDef.params`), then the firm's, the project's and the session's
+   * values over it. A stored value of the wrong type or out of range is
+   * left out, so the default applies. Empty for a rule that declares none
+   * and has none set.
+   */
+  readonly params: Readonly<Record<string, RuleParamValue>>;
   body(id: string): BodyRecord | undefined;
   /** Bodies (ours and linked) whose boxes meet `box`. */
   bodiesNear(box: Aabb): BodyRecord[];
@@ -63,6 +71,13 @@ export interface RuleContext {
   /** Floor elevation of one of our levels by name (exact or normalised), or null. */
   elevationOfLevel(name: string): number | null;
   name(id: string): string;
+  /**
+   * A value worked out once per check run and shared by every call of every rule in that run.
+   * A rule that runs per system (or per element) but needs a read of the whole model asks for it
+   * here, so the read is made once however many systems the run visits. `key` names the value;
+   * start it with the rule's or the add-on's own name. Nothing is kept between runs.
+   */
+  once<T>(key: string, compute: () => T): T;
   emit(f: Omit<Finding, "id" | "elementIds"> & { readonly elementIds: readonly string[]; readonly linked?: readonly LinkedRef[] }): void;
 }
 
@@ -95,6 +110,8 @@ export interface RuleDef {
   readonly reads?: readonly LintElementKind[];
   /** The records this subject uses, including missing named targets. Used to load scoped previews and match indirect edits without changing a finding's identity. */
   dependencyIds?(model: ModelState, subject: BimElement): readonly string[];
+  /** Check the inputs of a named rule before finding its subjects. A missing system may itself be an incomplete read. */
+  partialModelReadIssue?(model: ModelState, scope: PackReadScope): string | null;
   /** Check a partial script slice against a subject's named dependencies, when bringing every record of a kind is unnecessary. */
   partialReadIssue?(model: ModelState, subject: BimElement, scope: PackReadScope): string | null;
   /** Specific owners to recheck when their named targets change, including deleted target ids. */
@@ -111,6 +128,19 @@ export interface RuleDef {
    * rule, in the order it was contributed.
    */
   readonly rank?: number;
+  /**
+   * What a firm or a project can set on this rule, by name: each parameter's
+   * type, default and what it does. Read in `run` from `ctx.params`. Listed
+   * wherever rules are listed (the rules panel, `checks.rules`, the published
+   * rule reference), so say the unit in `unit` and the meaning in plain words.
+   */
+  readonly params?: Readonly<Record<string, RuleParamDef>>;
+  /**
+   * Where the limits this rule checks against are set, when they are not its
+   * own parameters: a script read or a settings record, in words a person can
+   * follow ("plumbing.getCodeRules(ctx).venting"). Listed with the rule.
+   */
+  readonly limits?: string;
   /** Null when it can run on this model; else why it can't yet (shown as "not available"). */
   available?(ctx: AvailabilityContext): string | null;
   run(ctx: RuleContext, el: BimElement): void;
@@ -135,11 +165,31 @@ function includedInRuleset(rule: RuleDef, packs: ReadonlySet<string>, withPackRu
 /** Scalar or string-list parameter value passed as a rule override from project or firm settings. */
 export type RuleParamValue = number | string | boolean | readonly string[];
 
+export type RuleParamType = "number" | "string" | "boolean" | "string_list";
+
+/** One parameter a rule declares: plain data, so it can be listed, published and checked without running the rule. */
+export interface RuleParamDef {
+  readonly type: RuleParamType;
+  /** The value the rule uses when nobody has set one. */
+  readonly default: RuleParamValue;
+  /** Plain words: what the value changes. */
+  readonly description: string;
+  /** The unit a number is in ("in", "ft", "%", "ratio"). */
+  readonly unit?: string;
+  /** Smallest and largest number accepted. */
+  readonly min?: number;
+  readonly max?: number;
+  /** The only words accepted (a `string`, or each item of a `string_list`). */
+  readonly options?: readonly string[];
+}
+
 /** Per-rule override supplied by project or firm settings (enable/disable, severity, or parameter thresholds). */
 export interface RuleOverride {
   readonly enabled?: boolean;
   readonly severity?: Severity;
   readonly params?: Readonly<Record<string, RuleParamValue>>;
+  /** Why the rule departs from how it ships. */
+  readonly note?: string;
 }
 
 /** Map of rule id → override from project or firm settings. */
@@ -148,6 +198,17 @@ export type RuleOverrideMap = Readonly<Record<string, RuleOverride>>;
 /** Extended configuration view that optionally carries per-rule overrides alongside standard LintConfig fields. */
 export interface ExtensibleRuleConfig extends Pick<LintConfig, "ruleset" | "disabled_rules"> {
   readonly rule_overrides?: RuleOverrideMap;
+}
+
+/** Where a rule's setting comes from: the model's firm record, its project record, or this session's own settings. */
+export type RuleSettingSource = "firm" | "project" | "session";
+
+/** One declared parameter with the value in force. */
+export interface RuleParamEntry extends RuleParamDef {
+  readonly name: string;
+  readonly value: RuleParamValue;
+  /** True when a setting replaced the default. */
+  readonly overridden: boolean;
 }
 
 /** Inspectable metadata for one lint rule under a given configuration. */
@@ -164,7 +225,14 @@ export interface RuleConfigEntry {
   readonly inRuleset: boolean;
   readonly enabled: boolean;
   readonly hasOverride: boolean;
+  /** Parameter values in force: declared defaults with any settings over them. */
   readonly params: Readonly<Record<string, RuleParamValue>>;
+  /** The parameters the rule declares, each with its default and the value in force. */
+  readonly parameters: readonly RuleParamEntry[];
+  /** Where the limits it checks against are set, when they are not its parameters (`RuleDef.limits`). */
+  readonly limits?: string;
+  /** The layers that set something on this rule, lowest first. Present when the caller says where settings came from (`inspectLintRules` with layers). */
+  readonly setBy?: readonly RuleSettingSource[];
 }
 
 /** Whether a rule ships with the built-in kernel or comes from an add-on pack. */
@@ -195,6 +263,74 @@ export function mergeRuleOverrides(base?: RuleOverrideMap, patch?: RuleOverrideM
   return merged;
 }
 
+const isStringList = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((v) => typeof v === "string");
+
+/** Why `value` can't be this parameter's value, in words; null when it can. */
+export function ruleParamProblem(name: string, def: RuleParamDef, value: unknown): string | null {
+  const unit = def.unit ? ` ${def.unit}` : "";
+  if (def.type === "number") {
+    if (typeof value !== "number" || !Number.isFinite(value)) return `${name} is a number${def.unit ? ` in ${def.unit}` : ""}`;
+    if (def.min !== undefined && value < def.min) return `${name} can't be less than ${def.min}${unit}; ${value} was given`;
+    if (def.max !== undefined && value > def.max) return `${name} can't be more than ${def.max}${unit}; ${value} was given`;
+    return null;
+  }
+  if (def.type === "boolean") return typeof value === "boolean" ? null : `${name} is true or false`;
+  if (def.type === "string") {
+    if (typeof value !== "string") return `${name} is text`;
+    return def.options && !def.options.includes(value) ? `${name} is one of ${def.options.join(", ")}; "${value}" was given` : null;
+  }
+  if (!isStringList(value)) return `${name} is a list of words`;
+  const unknown = def.options ? value.find((v) => !def.options?.includes(v)) : undefined;
+  return unknown !== undefined ? `${name} takes ${def.options?.join(", ")}; "${unknown}" was given` : null;
+}
+
+/**
+ * Why these settings can't be saved for `rule`, in words (a strict writer's
+ * check; readers skip a bad value instead). A rule that declares no
+ * parameters takes none.
+ */
+export function ruleOverrideProblems(rule: Pick<RuleDef, "id" | "params">, override: RuleOverride): string[] {
+  const out: string[] = [];
+  const declared = rule.params ?? {};
+  for (const [name, value] of Object.entries(override.params ?? {})) {
+    const def = declared[name];
+    if (!def) {
+      const names = Object.keys(declared);
+      out.push(`${rule.id} has no parameter "${name}"${names.length > 0 ? ` (it takes ${names.join(", ")})` : " (it takes none)"}`);
+      continue;
+    }
+    const problem = ruleParamProblem(name, def, value);
+    if (problem) out.push(`${rule.id}: ${problem}`);
+  }
+  return out;
+}
+
+/** A rule's declared defaults by parameter name. */
+export function ruleParamDefaults(rule: Pick<RuleDef, "params">): Readonly<Record<string, RuleParamValue>> {
+  const out: Record<string, RuleParamValue> = {};
+  for (const [name, def] of Object.entries(rule.params ?? {})) out[name] = def.default;
+  return out;
+}
+
+/**
+ * A rule's parameter values in force: declared defaults, then the settings
+ * over them. A setting for a declared parameter that is the wrong type or
+ * out of range is skipped (the default applies); a setting for a name the
+ * rule doesn't declare is passed through as given, as rules without a
+ * declaration have always read them.
+ */
+export function effectiveRuleParams(rule: Pick<RuleDef, "params">, set?: Readonly<Record<string, RuleParamValue>>): Readonly<Record<string, RuleParamValue>> {
+  const out: Record<string, RuleParamValue> = { ...ruleParamDefaults(rule) };
+  if (!set) return out;
+  const declared = rule.params ?? {};
+  for (const [name, value] of Object.entries(set)) {
+    const def = declared[name];
+    if (def && ruleParamProblem(name, def, value) !== null) continue;
+    out[name] = value;
+  }
+  return out;
+}
+
 /** Read effective parameter values for one rule by merging rule defaults with any configured overrides. */
 export function resolveRuleParams<T extends Readonly<Record<string, RuleParamValue>> = Readonly<Record<string, RuleParamValue>>>(
   config: ExtensibleRuleConfig,
@@ -206,11 +342,15 @@ export function resolveRuleParams<T extends Readonly<Record<string, RuleParamVal
   return { ...(defaults ?? {}), ...overrideParams };
 }
 
+const sameValue = (a: RuleParamValue, b: RuleParamValue): boolean =>
+  a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]));
+
 /** Resolve one rule's effective state (enabled, severity, source, params) under `config`. */
 export function resolveRuleConfig(
   rule: RuleDef,
   config: ExtensibleRuleConfig,
   builtinIds?: ReadonlySet<string>,
+  setBy?: readonly RuleSettingSource[],
 ): RuleConfigEntry {
   const packs = new Set<string>(RULESET_PACKS[config.ruleset]);
   const withPackRules = RULESETS_WITH_PACK_RULES.has(config.ruleset);
@@ -220,7 +360,11 @@ export function resolveRuleConfig(
   const enabled =
     override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(rule.id);
   const severity = override?.severity ?? rule.severity;
-  const params = override?.params ? { ...override.params } : {};
+  const params = effectiveRuleParams(rule, override?.params);
+  const parameters = Object.entries(rule.params ?? {}).map(([name, def]): RuleParamEntry => {
+    const value = params[name] ?? def.default;
+    return { name, ...def, value, overridden: !sameValue(value, def.default) };
+  });
   const hasOverride =
     override !== undefined &&
     (override.enabled !== undefined ||
@@ -239,6 +383,9 @@ export function resolveRuleConfig(
     enabled,
     hasOverride,
     params,
+    parameters,
+    ...(rule.limits ? { limits: rule.limits } : {}),
+    ...(setBy && setBy.length > 0 ? { setBy } : {}),
   };
 }
 
@@ -247,8 +394,9 @@ export function inspectLintRules(
   rules: readonly RuleDef[],
   config: ExtensibleRuleConfig,
   builtinIds?: ReadonlySet<string>,
+  setBy?: Readonly<Record<string, readonly RuleSettingSource[]>>,
 ): RuleConfigEntry[] {
-  return rules.map((r) => resolveRuleConfig(r, config, builtinIds));
+  return rules.map((r) => resolveRuleConfig(r, config, builtinIds, setBy?.[r.id]));
 }
 
 export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig): RuleDef[] {
@@ -262,25 +410,52 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
     const inRuleset = includedInRuleset(r, packs, withPackRules);
     const enabled = override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(r.id);
     if (!enabled) continue;
+    // A rule can escalate a finding above its declared severity. An explicit setting also covers those findings.
     const severityOverride = override?.severity;
-    if (severityOverride && severityOverride !== r.severity) {
-      out.push({
-        ...r,
-        severity: severityOverride,
-        run: (ctx, el) =>
-          r.run(
-            {
-              ...ctx,
-              emit: (f) => ctx.emit({ ...f, severity: severityOverride }),
-            },
-            el,
-          ),
-      });
-    } else {
+    const withParams = r.params !== undefined || override?.params !== undefined;
+    if (!severityOverride && !withParams) {
       out.push(r);
+      continue;
     }
+    const params = withParams ? Object.freeze(effectiveRuleParams(r, override?.params)) : undefined;
+    // One derived context per run: the engine builds a context once per run and calls the rule on every element with it.
+    const derived = new WeakMap<RuleContext, RuleContext>();
+    const contextFor = (ctx: RuleContext): RuleContext => {
+      let own = derived.get(ctx);
+      if (!own) {
+        own = {
+          ...ctx,
+          ...(params ? { params } : {}),
+          ...(severityOverride ? { emit: (f) => ctx.emit({ ...f, severity: severityOverride, ...(f.severity !== severityOverride ? { severityFrom: f.severity } : {}) }) } : {}),
+        };
+        derived.set(ctx, own);
+      }
+      return own;
+    };
+    out.push({
+      ...r,
+      ...(severityOverride ? { severity: severityOverride } : {}),
+      run: (ctx, el) => r.run(contextFor(ctx), el),
+    });
   }
   return out;
+}
+
+const SEVERITY_ORDER: Readonly<Record<Severity, number>> = { error: 2, warning: 1, info: 0 };
+
+/** True when `to` is less serious than `from`. */
+export function severityLowered(from: Severity, to: Severity | undefined): boolean {
+  return to !== undefined && SEVERITY_ORDER[to] < SEVERITY_ORDER[from];
+}
+
+/**
+ * True when a rule's title cites a code clause: a code's letters followed by a
+ * section number ("IPC 903.5", "IPC Table 909.1", "NEC 210.8", "NFPA 13"), or "§".
+ * Turning such a rule off or making it less serious is a departure from that
+ * code, so a stored setting that does it has to say why.
+ */
+export function citesCodeClause(title: string): boolean {
+  return /\b[A-Z]{2,}[A-Z0-9-]*\s+(?:\d{4}\s+)?(?:Table\s+)?\d+(?:\.\d+)*\b|§\s*\d/.test(title);
 }
 
 const MAX_ID = 160;

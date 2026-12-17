@@ -13,6 +13,15 @@ import { FT, IN, K15Model, LAV, PVC, SAN, zAtX } from "./k15-fixtures";
 describe("pitchNodes: the drop it adds", () => {
   const base = { flowWithPoints: true, inPerFt: 0.25, fixed: "last", other: "rigid", tol: 0.5, minStraightMm: 100 } as const;
 
+  it.each(["first", "last"] as const)("rounds each fall once even with a vertical leg, fixed at %s", (fixed) => {
+    const points = [{ x: 0, y: 0, z: -930 }, { x: 488, y: 0, z: -930 }, { x: 488, y: 0, z: 3300 }, { x: 976, y: 0, z: 3300 }];
+    const out = pitchNodes(points, { ...base, flowWithPoints: false, fixed, other: "free" });
+    if ("refusal" in out) throw new Error(out.refusal);
+    expect(out.nodes.map((p) => p.z)).toEqual(fixed === "first" ? [-930, -919.833, 3310.167, 3320.334] : [-950.334, -940.167, 3289.833, 3300]);
+    const reversed = pitchNodes([...points].reverse(), { ...base, flowWithPoints: true, fixed: fixed === "first" ? "last" : "first", other: "free" });
+    expect(reversed).toEqual({ nodes: [...out.nodes].reverse() });
+  });
+
   it("upstream connector 175 mm above where the fall brings the drain: a drop 200 mm from it, the short piece keeps the fall", () => {
     const out = pitchNodes([{ x: 0, y: 0, z: 800 }, { x: 6000, y: 0, z: 500 }], base);
     if ("refusal" in out) throw new Error(out.refusal);
@@ -105,6 +114,14 @@ describe("drain commands use metric message units without changing slope or geom
       if (bad.ok) throw new Error("The same slope below the minimum must still be refused");
       expect(bad.error.message).toMatch(/1\.04\s?% is flatter than the 2\.09\s?%/);
       expect(bad.error.message).not.toContain("per ft");
+    }
+    for (const edit of [
+      { ...command, idPrefix: "below", slopeInPerFt: 0.25 - Number.EPSILON },
+      { type: "set_slope", segmentId: "main-s1", inPerFt: 0.25 - Number.EPSILON },
+    ] as const) {
+      const bad = executeCommand(metric, edit);
+      if (bad.ok) throw new Error("A specified grade has no drawing allowance");
+      expect(bad.error.message).toMatch(/flatter than/);
     }
     const good = { type: "set_slope", segmentId: "main-s1", inPerFt: 0.5 } as const;
     const a = executeCommand(m.head, good);

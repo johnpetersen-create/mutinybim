@@ -1,4 +1,5 @@
-import { paramValue } from "../parts";
+import { parameterUnit } from "@permitzip/bim-units";
+import { paramNamed, paramUnitBinding, paramValue } from "../parts";
 import type { BimElement, ParamValue, PartInstance } from "../types";
 import type { FieldScalar } from "./resolver";
 
@@ -48,6 +49,12 @@ export function resolveParamField(elements: Elements, elementId: string, path: s
   if (!path.includes("param")) return null;
   const segs = segments(path);
   if (segs[0] !== "param" || segs.length < 2) return null;
-  const v = scalar(raw(elements, part, segs.slice(1).join(".")));
+  const name = segs.slice(1).join(".");
+  const v = scalar(raw(elements, part, name));
+  if (typeof v === "number" && !Number.isInteger(v)) {
+    const type = elements[part.typeId];
+    const def = type?.kind === "part_type" ? paramNamed(type.definition, name) : undefined;
+    if (def && paramUnitBinding(parameterUnit(def))?.kind === "power_apparent") return { value: v, text: String(v) };
+  }
   return { value: v, text: v === null ? "" : typeof v === "number" ? num(v) : String(v) };
 }

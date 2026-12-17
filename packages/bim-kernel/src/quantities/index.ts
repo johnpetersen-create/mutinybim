@@ -71,6 +71,47 @@ export const CONNECTION_SIZE_KEYS = ["cw", "hw", "w", "v", "g"] as const;
 export type ConnectionSizeKey = (typeof CONNECTION_SIZE_KEYS)[number];
 export const CONNECTION_SIZE_LABELS: Readonly<Record<ConnectionSizeKey, string>> = { cw: "Cold water", hw: "Hot water", w: "Waste", v: "Vent", g: "Gas" };
 
+/**
+ * A written connection size in inches: `3"`, `1-1/2"`, `1 1/2 in`, `3/4`,
+ * `2.5`. Null when the text isn't a size in inches (`DN50`, `see spec`), so a
+ * reader that needs a number skips it instead of guessing.
+ */
+export function connectionSizeIn(text: string | undefined | null): number | null {
+  const t = (text ?? "").trim().toLowerCase().replace(/\s*(?:"|''|\u201d|\u2033|in\.?|inch(?:es)?)$/u, "").trim();
+  if (t === "") return null;
+  const fraction = /^(?:(\d+)(?:\s*-\s*|\s+))?(\d+)\/(\d+)$/.exec(t);
+  let inches: number | null = null;
+  if (fraction && Number(fraction[3]) > 0) inches = Number(fraction[1] ?? 0) + Number(fraction[2]) / Number(fraction[3]);
+  else if (/^(?:\d+|\d*\.\d+)$/.test(t)) inches = Number(t);
+  return inches !== null && Number.isFinite(inches) && inches > 0 ? inches : null;
+}
+
+type ConnectionSizes = NonNullable<QuantityBag["sizes"]>;
+
+/**
+ * Connection sizes never add: several connections taken together (the items
+ * of a load template) keep the largest written size of each kind, which is
+ * the size the pipe they share is held to. A size that isn't in inches is
+ * kept only where no inch size is written for that connection.
+ */
+export function largestConnectionSizes(a: ConnectionSizes | undefined, b: ConnectionSizes | undefined): ConnectionSizes | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  const out: Record<string, string> = {};
+  for (const k of CONNECTION_SIZE_KEYS) {
+    const x = a[k];
+    const y = b[k];
+    if (!x || !y) {
+      if (x || y) out[k] = (x || y) as string;
+      continue;
+    }
+    const xi = connectionSizeIn(x);
+    const yi = connectionSizeIn(y);
+    out[k] = yi !== null && (xi === null || yi > xi) ? y : x;
+  }
+  return out as ConnectionSizes;
+}
+
 const amount = z.number().finite().min(0).max(1_000_000);
 
 export const customQuantitySchema = z.object({

@@ -87,3 +87,90 @@ test("rejects parent cycles or missing parents and disallows repeated lane/inter
   expect(() => pinApprovedSchedule({ ...project, lanes: [{ ...monthly, bands: [monthly.bands[0], monthly.bands[0]] }] })).toThrow("repeats an interval ID");
   expect(pinApprovedSchedule({ revision: project.revision, anchor: project.anchor, lanes: project.lanes, status: project.status, id: project.id })).toEqual(pinApprovedSchedule(project));
 });
+
+const at = (laneId: string, bandId: string) => ({ laneId, bandId });
+const edge = (id: string, from: ReturnType<typeof at>, to: ReturnType<typeof at>, relation = "FS", calendar = "calendar_days", days = 0) =>
+  ({ id, from, to, relation, lag: { calendar, days } });
+
+test("delays successors on their own calendars and carries linked dates through the dependency graph", () => {
+  const snapshot = snapshots();
+  const base = { ...snapshot, targetAnchor: "2026-03-01" };
+  const initial = previewScheduleRebase(base);
+  const logic = { proposal: initial.proposed.pin, dependencies: [
+    edge("assembly-before-install", at("main", "build"), at("supplier", "installation")),
+    edge("install-before-materials", at("supplier", "installation"), at("delivery", "materials"), "FF", "calendar_days", 2),
+  ] };
+  const audit = previewScheduleRebase({ ...base, logic });
+  expect(audit.status).toBe("preview_only");
+  expect(audit.logic).toMatchObject({ blockers: [], digest: expect.stringMatching(/^sha256:/) });
+  expect(audit.approved).toEqual(initial.approved);
+  expect(audit.proposed.pin).toEqual(initial.proposed.pin);
+  expect(audit.proposed.lanes[1]?.bands).toMatchObject([
+    { before: { start: "2026-01-11" }, after: { start: "2026-01-11" }, effect: "preserved_pre_implementation" },
+    { dependencyDelayPeriods: 5, after: { start: "2026-05-06", endExclusive: "2026-05-20" } },
+  ]);
+  expect(audit.proposed.lanes[0]?.bands[0]).toMatchObject({
+    dependencyDelayPeriods: 1, after: { start: "2026-04-25", endExclusive: "2026-05-25" },
+  });
+  expect(previewScheduleRebase({ ...base, logic })).toEqual(audit);
+  expect(() => previewScheduleRebase({ ...base, proposed: { ...base.proposed, revision: "r3" }, logic })).toThrow("exact working proposal");
+});
+
+test("reports separate unmapped activities, an unsupported calendar, dependency cycles and preparation conflicts", () => {
+  const base = { ...snapshots(), targetAnchor: "2026-03-01" };
+  const initial = previewScheduleRebase(base);
+  const supply = at("supplier", "installation"), build = at("main", "build"), prep = at("main", "prep"), delivery = at("delivery", "materials");
+  function inspect(dependencies: ReturnType<typeof edge>[]) {
+    const report = previewScheduleRebase({ ...base, logic: { proposal: initial.proposed.pin, dependencies } });
+    expect(report.status).toBe("review_required");
+    expect(report.approved).toEqual(initial.approved);
+    expect(report.proposed.lanes[2]?.bands[0]).toEqual(initial.proposed.lanes[2]?.bands[0]);
+    return report;
+  }
+  expect(inspect([edge("a", build, supply), edge("b", supply, build), edge("c", supply, delivery)]).logic!.blockers)
+    .toEqual([delivery, supply, build].map((activity) => ({ kind: "cycle_or_depends_on_cycle", activity })));
+  expect(inspect([edge("undeclared", at("missing", "item"), supply), edge("chain", supply, delivery)]).logic!.blockers)
+    .toMatchObject([{ kind: "unmapped_activity", dependencyId: "undeclared" }, { kind: "unresolved_dependency", dependencyId: "chain" }]);
+  expect(inspect([edge("late", build, prep), edge("custom", build, supply, "FS", "project_calendar")]).logic!.blockers)
+    .toEqual([{ kind: "fixed_preparation", activity: prep, dependencyId: "late" }, { kind: "unsupported_calendar", activity: supply, dependencyId: "custom" }]);
+});
+
+test("uses the dominant incoming constraint and refuses a nonexistent monthly position", () => {
+  const fixed = lane("fixed", "week", 0, [band("early", 0, 1, "pre_implementation"), band("late", 4, 5, "pre_implementation")]);
+  const start = lane("month-end", "month", 0, [band("work", 0, 2)]);
+  const base = { ...snapshots([fixed, start]), targetAnchor: "2026-01-31" };
+  const initial = previewScheduleRebase(base);
+  const successor = at("month-end", "work");
+  const mixed = previewScheduleRebase({ ...base, logic: { proposal: initial.proposed.pin, dependencies: [
+    edge("early", at("fixed", "early"), successor, "SS", "calendar_days", -3),
+    edge("late", at("fixed", "late"), successor, "FS", "calendar_days", 15),
+  ] } });
+  expect(mixed.status).toBe("review_required");
+  expect(mixed.logic?.blockers).toEqual([{ kind: "dependency_outside_calendar", activity: successor, dependencyId: "late" }]);
+  expect(mixed.proposed.lanes[1]?.bands[0]).toEqual(initial.proposed.lanes[1]?.bands[0]);
+});
+
+test.each([["FS", 4], ["SS", 1], ["FF", 3], ["SF", 0]])("checks the correct %s endpoints against a dated lag", (relation, periods) => {
+  const prior = lane("prior", "week", 0, [band("gate", 0, 3, "pre_implementation")]);
+  const next = lane("next", "week", 0, [band("work", 0, 1)]);
+  const base = { ...snapshots([prior, next]), targetAnchor: "2026-01-01" };
+  const proposal = previewScheduleRebase(base).proposed.pin;
+  const report = previewScheduleRebase({ ...base, logic: { proposal, dependencies: [
+    edge("gate", at("prior", "gate"), at("next", "work"), relation, "calendar_days", 7),
+  ] } });
+  expect(report.logic?.blockers).toEqual([]);
+  expect(report.proposed.lanes[1]?.bands[0]?.dependencyDelayPeriods ?? 0).toBe(periods);
+});
+
+test("reports the final dependency dates when a delay cancels the anchor shift", () => {
+  const base = { ...snapshots([lane("weekly", "week", 0, [band("prep", -1, 0, "pre_implementation"), band("work", 0, 1)])]),
+    targetAnchor: "2025-12-25" };
+  const proposal = previewScheduleRebase(base).proposed.pin;
+  const afterLag = (days: number) => previewScheduleRebase({ ...base, logic: { proposal, dependencies: [
+    edge("gate", at("weekly", "prep"), at("weekly", "work"), "FS", "calendar_days", days),
+  ] } }).proposed.lanes[0]!.bands[1];
+  const original = { start: "2026-01-01", endExclusive: "2026-01-08" };
+  expect(afterLag(0)).toMatchObject({ before: original, after: original, dependencyDelayPeriods: 1, effect: "unchanged_implementation" });
+  expect(afterLag(7)).toMatchObject({ before: original, after: { start: "2026-01-08", endExclusive: "2026-01-15" },
+    dependencyDelayPeriods: 2, effect: "shifted_implementation" });
+});

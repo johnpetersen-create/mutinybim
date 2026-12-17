@@ -152,7 +152,9 @@ describe("which doors the exit and egress checks treat as exit doors", () => {
 });
 
 describe("per edit", () => {
-  function edit(before: ModelState, raw: unknown) {
+  // Test the two egress verdicts independently of machine load. Exercise the
+  // deadline path with a deliberately exhausted budget in its own control.
+  function edit(before: ModelState, raw: unknown, budgetMs = Number.POSITIVE_INFINITY) {
     return withPackSet(set, () =>
       withUpgradePolicy(
         () => true,
@@ -162,11 +164,21 @@ describe("per edit", () => {
           const res = executeCommand(before, commandSchema.parse(raw));
           if (!res.ok) throw new Error(res.error.message);
           const after: ModelState = { ...res.model, revision: (before.revision + 1) as Revision };
-          return { after, block: lintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } }) };
+          return { engine, after, block: lintEdit(engine, { before, after, budgetMs, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } }) };
         },
       ),
     );
   }
+
+  it("defers an expired exit check but advances to the new model for a full check", () => {
+    const blank = model({ mechanicalLock: "several_operations" });
+    const { engine, after, block } = edit(blank, setValues(["D-1"], { [KEY]: true }), 0);
+    expect(block.status).toBe("deferred");
+    expect(block.reason).toContain("lint budget");
+    expect(engine.revision).toBe(after.revision);
+    const rules = withPackSet(set, () => engine.check({ config: DEFAULT_LINT_CONFIG }).map((f) => f.rule));
+    expect(rules).toEqual(expect.arrayContaining([R.egressLockOperation, R.exitNotChecked]));
+  });
 
   it("designating a door raises its egress finding, and clearing the designation resolves it", () => {
     const blank = model({ mechanicalLock: "several_operations" });
@@ -174,6 +186,7 @@ describe("per edit", () => {
     expect(on.block.status).toBe("ok");
     expect(on.block.new.map((f) => f.rule).sort()).toStrictEqual([R.egressLockOperation, R.exitNotChecked]);
     const off = edit(on.after, setValues(["D-1"], { [KEY]: null }));
+    expect(off.block.status).toBe("ok");
     expect(off.block.new).toStrictEqual([]);
     expect(off.block.resolved.length).toBe(2);
   });

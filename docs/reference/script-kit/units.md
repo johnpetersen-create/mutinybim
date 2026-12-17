@@ -263,7 +263,7 @@ Read a displayed quantity as a measure. Choose the system that printed the text.
 parse(text: string, kind: string, unitSystem: "imperial" | "metric"): Measure
 ```
 
-Topics: units, parse, schedule, thousands, metric, imperial
+Topics: units, parse, schedule, thousands, metric, imperial, feet and inches
 
 <details><summary>Example script</summary>
 

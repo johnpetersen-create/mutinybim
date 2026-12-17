@@ -98,12 +98,27 @@ export interface ConnectionPrincipal {
    */
   readonly canonicalActor?: Actor;
   readonly canWrite: boolean;
+  /**
+   * Holds the model manager role: may change records only a manager may (a
+   * catalog row marked `managedOnly`, such as the firm's and the project's
+   * check rule settings). False: any edit touching one is refused, an agent's
+   * included. Absent: the host does not tell managers apart (a local server).
+   */
+  readonly canManage?: boolean;
   /** Only a host that verified this person's account may establish private-note origin. */
   readonly verifiedNoteAccountId?: string;
-  /** Tell the editor its effective write permission for this copy. */
+  /** Tell the editor its effective permissions for this copy. Defaults to on for role-aware hosts. */
   readonly reportWriteAccess?: boolean;
   /** Round 11 (W11): what the person holds on the copy this hub serves and every copy above it. Absent: a host that decides per model only. */
   readonly lineage?: PrincipalLineage;
+}
+
+/** Send the same copy permissions on first open and on a manager-only role change. */
+function visibleAccess(principal: ConnectionPrincipal | undefined, peer: Protocol | undefined) {
+  if (!principal || !peerHas(peer, PROTOCOL_FEATURES.modelWriteAccess)) return undefined;
+  const report = principal.reportWriteAccess ?? principal.canManage !== undefined;
+  if (!report) return undefined;
+  return { canWrite: principal.canWrite, ...(principal.canManage !== undefined ? { canManage: principal.canManage } : {}) };
 }
 
 /**
@@ -326,8 +341,9 @@ export class SyncHub {
     if (!conn) return;
     const before = this.principals.get(connectionId);
     this.principals.set(connectionId, principal);
-    if (principal.reportWriteAccess && before?.canWrite !== principal.canWrite && peerHas(this.peers.get(connectionId), PROTOCOL_FEATURES.modelWriteAccess)) {
-      this.sendTo(conn, { type: "model_access", canWrite: principal.canWrite });
+    const access = visibleAccess(principal, this.peers.get(connectionId));
+    if (access && (before?.canWrite !== principal.canWrite || before?.canManage !== principal.canManage)) {
+      this.sendTo(conn, { type: "model_access", ...access });
     }
   }
 
@@ -535,9 +551,10 @@ export class SyncHub {
         this.origin.set(key, conn.id);
         let outcome;
         try {
+          const notManager = principal.canManage === false ? { managerRequired: true as const } : {};
           outcome = readOnlyReason
-            ? await this.sequencer.submit(request, { readOnlyReason })
-            : await this.sequencer.submit(request, principal.verifiedNoteAccountId ? { verifiedNoteAccountId: principal.verifiedNoteAccountId } : undefined);
+            ? await this.sequencer.submit(request, { readOnlyReason, ...notManager })
+            : await this.sequencer.submit(request, principal.verifiedNoteAccountId || principal.canManage === false ? { ...(principal.verifiedNoteAccountId ? { verifiedNoteAccountId: principal.verifiedNoteAccountId } : {}), ...notManager } : undefined);
         } catch (err) {
           if (this.origin.get(key) === conn.id) this.origin.delete(key);
           // Not decided, not saved: say so plainly and let the client retry with the same key.
@@ -769,7 +786,7 @@ export class SyncHub {
       ? { ...this.protocol, features: [...this.protocol.features, PROTOCOL_FEATURES.savedSnapshotReceipts] } : this.protocol;
     const data = JSON.stringify({ type: "welcome", model, ...(interest ? { interest } : {}), durableRevision, protocol,
       ...(principal?.canonicalActor ? { actor: principal.canonicalActor } : {}),
-      ...(principal?.reportWriteAccess && peerHas(this.peers.get(conn.id), PROTOCOL_FEATURES.modelWriteAccess) ? { canWrite: principal.canWrite } : {}),
+      ...visibleAccess(principal, this.peers.get(conn.id)),
       ...(branch ? { branch } : {}) } satisfies ServerMessage);
     const sent = performance.now();
     this.metrics.bytesOut += data.length;

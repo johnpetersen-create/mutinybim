@@ -4,6 +4,7 @@ import { finish, refuse, type ExecuteResult } from "../command-core";
 import { TrackedReader, requireKind } from "../model";
 import { draftElements } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
+import { drawnWidth } from "./pipe/geometry";
 import { widthAxisFor, type Ring } from "./fittings/geometry";
 import { add3, connectorSize, dot3, len3, p3, partConnector, portInfo, round3, scale3, sub3, unit3, withLink } from "./geometry";
 import { floorForPiece, frameShiftMm, levelsByHeight, partitionOnFloor } from "./levels-across";
@@ -117,7 +118,7 @@ export function flexLengthMm(seg: Pick<RunSegment, "start" | "end" | "flex">): n
 /** Cross-section rings along a flex segment (for the 3D mesh and the printed solid). */
 export function flexRings(seg: Pick<RunSegment, "start" | "end" | "flex" | "size">): Ring[] {
   const pts = flexPoints(seg);
-  const r = (seg.size.shape === "round" ? seg.size.diameter : seg.size.shape === "pipe" ? seg.size.nominalMm : seg.size.shape === "conduit" ? seg.size.tradeSizeMm : seg.size.width) / 2;
+  const r = (seg.size.shape === "pipe" ? seg.size.nominalMm : drawnWidth(seg.size)) / 2;
   let prevA = p3(0, 1, 0);
   return pts.map((c, i) => {
     const before = pts[Math.max(0, i - 1)] ?? c;

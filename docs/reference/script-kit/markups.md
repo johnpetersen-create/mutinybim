@@ -6,9 +6,10 @@ Sheet review markups: list marked sheets, render full sheets or tight markup cro
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`markups.orphaned`](#markupsorphaned): Preflight orphaned review markups before printing a check set or after branch rebase.
 - [`markups.sheetsWithMarkups`](#markupssheetswithmarkups): Lists every sheet in the drawing set that carries review markups matching status (default "open"), with counts, paper bounds, and overlapped viewports.
 - [`markups.list`](#markupslist): Lists review markups on one sheet (by id or sheet number), including paper bounds and exact model coordinates (ft) for every viewport each stroke sits over.
-- [`markups.renderSheet`](#markupsrendersheet): Queues a sheet PNG image with human review markups drawn in vivid colour over crisp monochrome linework, optionally auto-cropped around specific markup ids or open markups.
+- [`markups.renderSheet`](#markupsrendersheet): Queues a sheet PNG image with human review markups drawn in vivid colour over crisp monochrome linework, each with its note printed beside it in black, optionally auto-cropped around specific markup ids or open markups (the crop takes in their notes).
 - [`markups.renderAllMarkedSheets`](#markupsrenderallmarkedsheets): Finds every sheet with open review markups and queues full-sheet + zoomed-crop PNG images in one call (up to 6 images), returning the sheet summary.
 - [`markups.add`](#markupsadd): Adds a felt-tip marker or highlighter review markup stroke onto a sheet in paper coordinates (mm or units.*).
 - [`markups.callout`](#markupscallout): Adds a review callout leader pointing at a sheet paper coordinate with a short review note and optional executable revision spec.
@@ -20,8 +21,36 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`markups.setRevisionStatus`](#markupssetrevisionstatus): Updates the lifecycle status ("proposed" | "accepted" | "dismissed") of an executable revision attached to a sheet markup, optionally marking it addressed.
 - [`markups.markAddressed`](#markupsmarkaddressed): Yellow-lines one or more sheet review markups as addressed (backcheck style) with an optional note of what was revised.
 - [`markups.resolve`](#markupsresolve): Marks one or more sheet review markups as resolved (hidden from active review views).
+- [`markups.setNote`](#markupssetnote): Writes the note on one or more sheet review markups (null removes it).
 - [`markups.reopen`](#markupsreopen): Reopens addressed or resolved sheet review markups back to open redline status.
 - [`markups.clear`](#markupsclear): Deletes sheet review markups on a sheet (optionally only those matching status).
+
+## markups.orphaned
+
+Preflight orphaned review markups before printing a check set or after branch rebase. Find callouts omitted because the owner sheet is missing, deleted or no longer a sheet. Requires a complete model (reads.all). Never changes notes.
+
+```ts
+orphaned(ctx: ScriptContext): readonly { readonly code: "orphaned_markup"; readonly markupId: string; readonly ownerId: string; readonly status: MarkupStatus; readonly reason: "missing" | "deleted" | "not_sheet"; readonly elementIds: readonly string[]; readonly message: string }[]
+```
+
+Topics: orphaned markups, missing sheet, retired sheet, orphan callouts, unprinted notes, review preflight, markup owners, deleted sheet, omitted markups
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const missing = markups.orphaned(ctx);
+    ctx.report("Review markup owners", { count: missing.length, first: missing.slice(0, 10) });
+  },
+});
+```
+
+</details>
 
 ## markups.sheetsWithMarkups
 
@@ -81,7 +110,7 @@ export default defineScript({
 
 ## markups.renderSheet
 
-Queues a sheet PNG image with human review markups drawn in vivid colour over crisp monochrome linework, optionally auto-cropped around specific markup ids or open markups.
+Queues a sheet PNG image with human review markups drawn in vivid colour over crisp monochrome linework, each with its note printed beside it in black, optionally auto-cropped around specific markup ids or open markups (the crop takes in their notes).
 
 ```ts
 renderSheet(ctx: ScriptContext, sheetRef: string, opts?: RenderSheetMarkupOptions): ScriptRenderRequest
@@ -405,6 +434,36 @@ export default defineScript({
     const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });
     const id = markups.add(ctx, sh, { points: [{ x: 140, y: 140 }, { x: 260, y: 140 }] });
     markups.resolve(ctx, [id]);
+  },
+});
+```
+
+</details>
+
+## markups.setNote
+
+Writes the note on one or more sheet review markups (null removes it). The note prints beside the mark, black on white with capitals about 2.5 mm tall, in the editor sheet view, sheet images and check-set PDFs (wherever markups are included; issued sheets leave markups off). Strokes within 15 mm that share a note are one hand-drawn mark and print it once, in the nearest spot clear of other marks and notes. Use markups.list to find strokes with no note.
+
+```ts
+setNote(ctx: ScriptContext, markupIds: string | readonly string[], note: string | null): void
+```
+
+Topics: markups, markup note, sheet markup note, note on sheet markup, add note to markup, markup caption, print markup note, check set, printed markup, redline text, add text to a redline, review markup
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });
+    const a = markups.add(ctx, sh, { points: [{ x: 140, y: 140 }, { x: 160, y: 160 }] });
+    const b = markups.add(ctx, sh, { points: [{ x: 160, y: 140 }, { x: 140, y: 160 }] });
+    markups.setNote(ctx, [a, b], "This grille has no mark. Tag it so it can be scheduled.");
+    markups.renderSheet(ctx, sh, { focusMarkupIds: [a, b] });
   },
 });
 ```

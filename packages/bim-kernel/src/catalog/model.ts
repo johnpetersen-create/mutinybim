@@ -110,3 +110,4 @@ export function connectionTypeSummary(entry: ConnectionTypeEntry): string {
   const v = potential ? connectionFieldValue(entry, potential.key) : null;
   return `${typeof v === "number" ? `${v} V, ` : ""}${poles}, ${load}`;
 }
+export * from "./lint-settings";

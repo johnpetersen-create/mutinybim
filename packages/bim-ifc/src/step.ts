@@ -89,6 +89,16 @@ export class StepGraph {
     this.entities[handle.ref - 1] = { type, attrs };
   }
 
+  /** Transfer one reference to the same empty attribute of another entity, keeping both handles stable. */
+  moveReference(from: StepRef, to: StepRef, index: number): void {
+    const src = this.entities[from.ref - 1];
+    const dst = this.entities[to.ref - 1];
+    const value = src?.attrs[index];
+    if (!src || !dst || dst.attrs[index] !== null || !value || !("ref" in value)) throw new Error("Expected a STEP reference and an empty destination");
+    this.entities[from.ref - 1] = { ...src, attrs: src.attrs.map((a, i) => i === index ? null : a) };
+    this.entities[to.ref - 1] = { ...dst, attrs: dst.attrs.map((a, i) => i === index ? value : a) };
+  }
+
   /** How many handles have been given out. Read before a record is written, it is the mark `dropFrom` takes. */
   get size(): number {
     return this.entities.length;

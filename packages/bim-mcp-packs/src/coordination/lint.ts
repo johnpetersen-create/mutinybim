@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { lintConfigSchema, LintDeadline, RULESETS, SNAPSHOT_MODES, blockFinding, type Finding, type LintConfig, type LintEngine } from "@permitzip/bim-lint";
-import { elementsOfKind, type ModelState } from "@permitzip/bim-kernel";
+import { activeLintRules, lintConfigSchema, LintDeadline, rulesTurnedOff, RULESETS, SNAPSHOT_MODES, blockFinding, type Finding, type LintConfig, type LintEngine } from "@permitzip/bim-lint";
+import { checkRuleOverridesSchema, elementsOfKind, type ModelState } from "@permitzip/bim-kernel";
 import { summarizeModel } from "@permitzip/bim-sync";
 import { withPinnedPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
 import { acceptanceReasonProblem } from "./acceptance-reason";
@@ -53,6 +53,7 @@ const settingsInput = {
   max_findings: z.number().int().min(1).max(8).optional(),
   snapshot: z.enum(SNAPSHOT_MODES).optional(),
   disabled_rules: z.array(z.string().min(1).max(60)).max(40).optional(),
+  rule_overrides: checkRuleOverridesSchema.optional().describe("Per-rule settings replace this thread's overrides over firm/project defaults: { <rule id>: { enabled?, severity?, params? } }."),
 };
 
 /**
@@ -79,7 +80,10 @@ export type FindingLookup = { readonly status: "found"; readonly finding: Findin
  * "unconfirmed" when the whole-model check ran out of time.
  */
 export function lookupCurrentFinding(engine: LintEngine, model: ModelState, base: LintConfig, findingId: string, budgetMs = CHECK_BUDGET_MS): FindingLookup {
-  const configs: LintConfig[] = [true, false].map((linked) => ({ ...base, ruleset: "issue", disabled_rules: [], include_linked: linked }));
+  // A finding of a rule the stored settings turned off is still a finding someone may have accepted: look for it with that rule on.
+  const ruleId = findingId.split(":")[0] ?? "";
+  const forced = ruleId ? { rule_overrides: { ...(base.rule_overrides ?? {}), [ruleId]: { ...(base.rule_overrides?.[ruleId] ?? {}), enabled: true } } } : {};
+  const configs: LintConfig[] = [true, false].map((linked) => ({ ...base, ...forced, ruleset: "issue", disabled_rules: [], include_linked: linked }));
   const none: ReadonlySet<string> = new Set();
   const ids = findingIdElementIds(findingId).filter((id) => model.elements[id] !== undefined);
   if (ids.length > 0) {
@@ -128,7 +132,7 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
     {
       title: "Set up the coordination lint",
       description:
-        "Once per session: how each saved edit's `lint` block checks (defaults: tolerance 0.5 in., clearances 1 in. services / 2 in. structure, radius 10 ft; snapshot after_edit adds a picture). Saved per thread (for=me: your model default). Returns settings and rules not available.",
+        "Set saved-edit lint once per session. Defaults: 0.5 in. tolerance, clearances 1 in. services / 2 in. structure, 10 ft radius; after_edit adds a picture. Per thread (for=me: your model default). Returns settings and unavailable rules.",
       inputSchema: { ...target, ...settingsInput, for: z.enum(["thread", "me"]).optional(), reset: z.boolean().optional() },
     },
     async (args, extra) => {
@@ -163,7 +167,7 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
     {
       title: "Check the model for clashes and coordination issues",
       description:
-        "Every finding on the model, a level, or around ids, with the ruleset and tolerance used. Required (include_linked) before calling anything clash-free; ruleset issue before issuing. 25 a page.",
+        "Findings for model, level or ids, with ruleset/tolerance; 25/page. Require include_linked before claiming clash-free, ruleset issue before issuing.",
       inputSchema: {
         ...target,
         ids: z.array(z.string().min(1).max(200)).max(200).optional(),
@@ -215,6 +219,11 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
             findings: page.map((f) => ({ id: f.id, ...blockFinding(f), at: f.at })),
             ...(findings.length > offset + PAGE ? { next_offset: offset + PAGE } : {}),
             not_available: withPinnedPacks(model, () => engine.availability(cfg)).filter((r) => !r.available).map((r) => r.rule),
+            ...((() => {
+              // A rule the firm's or the project's stored settings turned off is a departure from the shipped rule set: say which, who and why.
+              const off = withPinnedPacks(model, () => rulesTurnedOff(model, cfg, activeLintRules()));
+              return off.length > 0 ? { turned_off: off } : {};
+            })()),
             ...(linked.note ? { linked: linked.note } : {}),
           });
         });
@@ -229,7 +238,7 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
     {
       title: "Status with pictures",
       description:
-        "End of a batch: counts, findings by rule, this thread's last edits, up to 3 small pictures (last-edited plan, sheet, a 3D view, or those named). Say what you see.",
+        "End a batch: counts, findings by rule, thread's last edits; up to 3 pictures (last-edited plan, sheet, 3D or named views). Say what you see.",
       inputSchema: { ...target, views: z.array(z.string().min(1).max(200)).max(3).optional(), sheets: z.array(z.string().min(1).max(200)).max(3).optional(), max_images: z.number().int().min(0).max(3).optional() },
     },
     async (args, extra) => {

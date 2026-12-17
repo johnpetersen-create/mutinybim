@@ -2,11 +2,47 @@
  * @jest-environment node
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { sheetViewports, type SheetReference, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
-import { defineScript, documents, markups, runScript, sliceModel } from "@permitzip/bim-script";
+import { buildSheetSceneFor, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision, sheetViewports, type SheetReference, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
+import { defineScript, documents, markups, parseScriptOutput, runScript, sliceModel } from "@permitzip/bim-script";
 import { renderScriptRequests, resolveRenderFontFiles } from "../src/scripts/render-images";
 
 describe("bim_run_script sheet markup PNG rendering", () => {
+  it("keeps a displaced note inside a partial-read auto crop and leaves a manual crop untouched", async () => {
+    let model: ModelState = { modelId: "review", revision: 0 as Revision, connections: [], elements: {}, settings: DEFAULT_SETTINGS };
+    function add(command: Command) {
+      const result = withUpgradePolicy(() => true, () => executeCommand(model, command));
+      if (!result.ok) throw new Error(result.error.message);
+      model = result.model;
+    }
+    add({ type: "create_sheet", sheetId: "s", number: "A-1", name: "Notes" });
+    add({ type: "create_text_note", ownerId: "s", itemId: "note", at: { x: 350, y: 185 }, width: 230,
+      paragraphs: Array.from({ length: 55 }, () => ({ runs: [{ text: "W".repeat(80) }] })) });
+    add({ type: "add_sheet_markup", itemId: "a", sheetId: "s",
+      points: [{ x: 440, y: 246 }, { x: 424, y: 246 }, { x: 400, y: 262 }],
+      markup: { tool: "marker", status: "open", markupKind: "callout", note: "Verify" } });
+    const script = defineScript({
+      kind: "layout", reads: { kinds: ["sheet"] }, parameters: {},
+      run(ctx) {
+        const auto = markups.renderSheet(ctx, "s", { focusMarkupIds: ["a"], padMm: 5 });
+        markups.renderSheet(ctx, "s", { regionMm: auto.regionMm! });
+      },
+    });
+    const slice = sliceModel(model, script.manifest.reads);
+    expect(slice.elements.note).toBeUndefined();
+    const output = parseScriptOutput(await runScript(script, { slice, values: {}, scriptHash: "partial-crop" }));
+    if (output.kind !== "edits") throw new Error("Expected sheet renders");
+    const [auto, manual] = await renderScriptRequests(model, output.renders!);
+    const scene = buildSheetSceneFor(model, "s", { projectName: model.modelId, includeMarkups: true });
+    const [label] = scene.primitives.flatMap(p => p.kind === "stroke" && p.markupLabel ? [p.markupLabel] : []);
+    expect(manual!.regionMm).toEqual(output.renders![0]!.regionMm);
+    expect(auto!.regionMm).not.toEqual(manual!.regionMm);
+    expect(auto!.regionMm.min.x).toBeLessThan(label!.at.x);
+    expect(auto!.regionMm.min.y).toBeLessThan(label!.at.y);
+    expect(auto!.regionMm.max.x).toBeGreaterThan(label!.at.x + label!.width);
+    expect(auto!.regionMm.max.y).toBeGreaterThan(label!.at.y + label!.height);
+    expect(auto!.regionMm.max.x - auto!.regionMm.min.x).toBeLessThan(scene.paper.x / 2);
+  });
+
   it("renders marked showcase sheet M-101 to valid PNG buffers for agent inspection", async () => {
     const model = createShowcaseDemoModel("showcase-markup-render-test");
     const script = defineScript({

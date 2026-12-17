@@ -60,6 +60,7 @@ function partGroup(name: string, kind: string | undefined, library: EquipmentPar
 
 function displayOf(kind: Kind | undefined, stored: UnitCode | undefined, preferred: UnitCode | undefined, profile: DisplayProfile | undefined): UnitCode | undefined {
   if (stored === undefined) return undefined
+  if (stored === 'kVA') return stored
   if (kind === 'length' && !profile) return 'ft'
   if (profile && kind) {
     try {

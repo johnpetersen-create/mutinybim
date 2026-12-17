@@ -1,4 +1,4 @@
-import { PARAM_UNIT_BINDINGS, toSI, type Kind, type UnitCode } from "@permitzip/bim-units";
+import { parameterUnit, PARAM_UNIT_BINDINGS, toSI, type Kind, type UnitCode } from "@permitzip/bim-units";
 import { PARAM_NAME } from "../../part-dim";
 import { paramUnitBinding, paramValue, type ParamDef } from "../../parts";
 import type { FieldDef, FieldValue, Registry, RelationshipDef } from "../../registry/types";
@@ -162,7 +162,7 @@ function paramUnitSignature(def: ParamDef): string | null {
   if (def.kind === "angle") return "angle:deg";
   if (def.kind === "number") {
     if (def.unit === undefined) return null;
-    const binding = paramUnitBinding(def.unit) ?? PARAM_UNIT_BINDINGS.none;
+    const binding = paramUnitBinding(parameterUnit(def)) ?? PARAM_UNIT_BINDINGS.none;
     return `${binding.kind}:${binding.unit}`;
   }
   return def.kind;
@@ -206,7 +206,7 @@ function paramTypeOf(def: ParamDef, scope: "instance" | "type"): FieldType {
   if (def.kind === "length") return { valueType: "quantity", kind: "length", unit: "mm", label, writer };
   if (def.kind === "angle") return { valueType: "quantity", kind: "angle", unit: "deg", label, writer };
   if (def.kind === "number") {
-    const binding = paramUnitBinding(def.unit) ?? PARAM_UNIT_BINDINGS.none;
+    const binding = paramUnitBinding(parameterUnit(def)) ?? PARAM_UNIT_BINDINGS.none;
     return { valueType: "quantity", kind: binding.kind, unit: binding.unit, label, writer };
   }
   if (def.kind === "boolean") return { valueType: "boolean", label, writer };

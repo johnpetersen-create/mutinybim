@@ -61,6 +61,7 @@ installFirstPartyAddOns();
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../../..");
 const port = Number(process.env.BIM_DEV_PORT ?? 3095);
+let boundPort = port;
 const RENDERER = "mutinybim-devserver/0.2 pdf-lib/1.17.1";
 const ISSUE_DIR = process.env.BIM_ISSUE_DIR ?? "/tmp/mutinybim-issued/dev";
 const LOCAL_LIBRARY_DIR = process.env.BIM_DEV_LIBRARY_DIR ?? path.join(tmpdir(), "mutinybim-dev-library");
@@ -189,7 +190,7 @@ const editor: EditorDemo | null =
     : createEditorDemo({
         mainModelId: async () => landingModel,
         authority: async (branch) => {
-          const url = `ws://127.0.0.1:${port}/sync`;
+          const url = `ws://127.0.0.1:${boundPort}/sync`;
           if (branch === null) return { url, modelId: mainModelId };
           if (!isBranchId(branch)) return { error: "That branch address isn't usable. Pick the branch again from the Branch list." };
           return { url, modelId: branchModelId(mainModelId, branch), mainModelId, branchId: branch };
@@ -693,6 +694,7 @@ async function main() {
   server.listen({ port, host: listenHost }, () => {
     const address = server.address();
     const listenPort = typeof address === "object" && address ? address.port : port;
+    boundPort = listenPort;
     if (editor) {
       if (nativeSignIn) console.log("[bim-devserver] Native sign-in ready. Open a served model at the configured editor origin.");
       else console.log(`[bim-devserver] MutinyBIM editor at http://127.0.0.1:${listenPort}/m/${encodeURIComponent(mainModelId)}?view=plan  (open twice with &name=Priya and &name=Avery to edit together)`);

@@ -5,12 +5,20 @@ import {
   compareCostSources,
   convertPinnedAmount,
   costReportDigest,
+  fundingMapDigest,
+  reviewFundingScope,
   pricedTakeoffToCostReport,
   prepareCurrencyEvidence,
   reopenCurrencyEvidence,
   priceQuantityDeltas,
   priceTakeoff,
   reconcileCostReports,
+  procurementPlanDigest,
+  reviewProcurementLedger,
+  reviewProcurementScopeSet,
+  type PinnedCostReport,
+  type PinnedProcurementPlan,
+  type ProcurementLedger,
   takeoffTotals,
   type AuditPricingIntegrityOptions,
   type BidLevelingComparison,
@@ -18,6 +26,7 @@ import {
   type PricedDelta,
   type PricedTakeoff,
   type PriceTakeoffOptions,
+  type PinnedFundingMap,
   type PricingBaseline,
   type PricingIntegrityAudit,
   type QuantityDelta,
@@ -26,7 +35,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet, modelPackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { onWorking } from "./working";
+import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
 
 export type {
   AuditPricingIntegrityOptions,
@@ -47,6 +56,13 @@ export type {
   CostRollup,
   CostSourceDef,
   CurrencyEvidenceReceipt,
+  FundingMap,
+  FundingReview,
+  PinnedFundingMap,
+  PinnedProcurementPlan,
+  ProcurementLedger,
+  ProcurementPlan,
+  ProcurementScopeSet,
   LaborRateComponent,
   PinnedCostReport,
   PinnedCurrencyRate,
@@ -142,4 +158,32 @@ export const cost = {
   reportDigest: costReportDigest,
   /** Reconcile an approved budget against a detailed estimate with exact line/category rollups. */
   reconcile: reconcileCostReports,
+  /** Pin a retained classification map. A digest neither verifies the cited source nor grants eligibility. */
+  fundingMapDigest,
+  /** Read the saved model ID and revision to retain alongside exact quantity evidence. */
+  fundingBasis(ctx: ScriptContext) {
+    return onWorkingWithTouched(ctx, "cost.fundingBasis", (model, touched) => {
+      if (touched.length) throw new ScriptRunError("Review funding against a saved revision before proposing any model edits.");
+      return { id: model.modelId, revision: model.revision };
+    });
+  },
+  /** Review declared estimate classifications and optionally compare the retained approved budget. */
+  reviewFunding(ctx: ScriptContext, estimate: PinnedCostReport, input: PinnedFundingMap, approvedBudget?: PinnedCostReport) {
+    return onWorkingWithTouched(ctx, "cost.reviewFunding", (model, touched) => {
+      if (touched.length) throw new ScriptRunError("Review funding against a saved revision before proposing any model edits.");
+      if (input.map.assignments.some((row) => row.basis.kind === "model") && sliceOf(ctx)?.complete !== true) {
+        throw new ScriptRunError("Include all model kinds before reviewing native quantity and boundary evidence.");
+      }
+      return reviewFundingScope(model, structuredClone(estimate), structuredClone(input), approvedBudget === undefined ? undefined : structuredClone(approvedBudget));
+    });
+  },
+  procurementPlanDigest,
+  /** Review the exact sourced phase window and purchase quantity as non-geometric planning evidence. */
+  reviewProcurement(budget: PinnedCostReport, estimate: PinnedCostReport, map: PinnedProcurementPlan, previous?: ProcurementLedger) {
+    return reviewProcurementLedger(structuredClone(budget), structuredClone(estimate), structuredClone(map), previous === undefined ? undefined : structuredClone(previous));
+  },
+  /** Read retained scopes side by side without coalescing local IDs, costs or quantities. */
+  reviewProcurementScopeSet(ledgers: readonly ProcurementLedger[]) {
+    return reviewProcurementScopeSet(structuredClone(ledgers));
+  },
 };

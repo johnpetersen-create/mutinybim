@@ -113,7 +113,14 @@ describe("reads: editing the set re-checks the door per edit", () => {
         const res = executeCommand(before, commandSchema.parse(raw));
         if (!res.ok) throw new Error(res.error.message);
         const after = { ...res.model, revision: (before.revision + 1) as Revision };
-        return lintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
+        return lintEdit(engine, {
+          before,
+          after,
+          changedIds: [...res.changedIds, ...res.removedIds].map(String),
+          options: { config: DEFAULT_LINT_CONFIG },
+          // This checks invalidation after an edit. The lint block tests cover deadline deferral.
+          budgetMs: Number.POSITIVE_INFINITY,
+        });
       }),
     );
   }

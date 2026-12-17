@@ -1,5 +1,6 @@
 import { drainSystemKinds, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
 import type { BimElement, DiagramEdge, DiagramHints, DiagramNode, ElementId, LinePattern, OneLineItem, OneLineLayout, OneLineTextLine, Pen, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+import { getPlumbingNodeMeta } from "./plumbing-topology";
 import { hasMergedDwvRoots, layoutDwvRiser } from "./dwv-riser-layout";
 import { isFuelGasKind, layoutGasRiser } from "./gas-riser-layout";
 import { isDomesticWaterKind, layoutWaterRiser } from "./water-riser-layout";
@@ -480,7 +481,8 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
     const lines = root.lines.slice(0, 3);
     const h = oneLineTextHeight(lines, COL * 2);
     const sx = X(start.x);
-    if (kind === "vent") {
+    // A vent ending at a part connector uses the equipment symbol and upstream label.
+    if (kind === "vent" && !getPlumbingNodeMeta(root)?.connectorServices) {
       // Standard ASPE Vent Thru Roof (VTR) flashing cap & vent stack top
       items.push({
         shape: "polyline",

@@ -124,7 +124,7 @@ describe("egress_lock_operation and egress_lock_key", () => {
         const res = executeCommand(before, commandSchema.parse(saveSet("HW-1", { mechanicalLock: "key_tool_or_knowledge" }, "HW-1")));
         if (!res.ok) throw new Error(res.error.message);
         const after = { ...res.model, revision: (before.revision + 1) as Revision };
-        return lintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
+        return lintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG }, budgetMs: Number.POSITIVE_INFINITY });
       }),
     );
     expect(block.status).toBe("ok");

@@ -12,6 +12,7 @@ import {
   colourNumber,
   columnVerticalSpan,
   flatSlabTopOffsetMm,
+  FITTING_FAMILY_POINT,
   fittingBody,
   fittingMesh,
   openSectionTubes,
@@ -34,6 +35,7 @@ import {
   sizeWidth,
   type BimElement,
   type ElementId,
+  type FittingFamilyRow,
   type FittingMesh,
   type ModelState,
   type PartCategory,
@@ -70,7 +72,7 @@ import {
   type Level,
   type Vec2,
 } from "@permitzip/bim-kernel";
-import { withModelPacks } from "@permitzip/bim-kernel/packs";
+import { activePackSet, withModelPacks } from "@permitzip/bim-kernel/packs";
 import { kernelToScene, MM, planAngleToSceneYaw, type Vec3Tuple } from "./coords";
 import { buildProfileRunSolids } from "./cable-tray-geometry";
 import { clipHalfPlane2d, prismsSolid, type PrismBlock } from "./prism-mesh";
@@ -410,8 +412,8 @@ function scaleBy(v: RunPoint, k: number): RunPoint {
 export function runSolids(el: RunSegment | RunFitting, levelElevationMm: number, model?: ModelState): Solid[] {
   const base = { elementId: el.id, version: el.version };
   const group: RenderGroup = el.domain === "duct" ? (el.kind === "run_segment" ? "duct" : "duct_fitting") : el.domain === "conduit" || el.domain === "profile" ? "electrical" : "pipe";
-  // Library fittings (duct sheet metal, pipe fittings with their hubs) draw their own body.
-  if (el.kind === "run_fitting" && model && el.domain !== "conduit" && el.family !== undefined) {
+  // Library fittings, including swept bends, draw their own body.
+  if (el.kind === "run_fitting" && model && el.family !== undefined) {
     const solid = fittingMeshSolid(el, model.elements, levelElevationMm, group);
     if (solid) return [solid];
   }
@@ -420,7 +422,7 @@ export function runSolids(el: RunSegment | RunFitting, levelElevationMm: number,
     return solid ? [solid] : [];
   }
   if (el.kind === "run_segment") {
-    const libraryEnds = model !== undefined && el.domain !== "conduit" && [el.links.start, el.links.end].some((l) => {
+    const libraryEnds = model !== undefined && [el.links.start, el.links.end].some((l) => {
       const f = l ? model.elements[l.elementId] : undefined;
       return f?.kind === "run_fitting" && f.family !== undefined;
     });
@@ -518,7 +520,8 @@ function defaultRunMaterialId(el: RunSegment | RunFitting): string | undefined {
       ? "electrical.cable_tray_aluminum"
       : "electrical.switchgear_ansi61";
   } else if (el.domain === "conduit") {
-    const spec = String(vals?.["conduitType"] ?? vals?.["racewayType"] ?? "").toLowerCase();
+    const size = el.kind === "run_segment" ? el.size : el.ports[0]?.size;
+    const spec = String(vals?.["conduitType"] ?? vals?.["racewayType"] ?? (size?.shape === "conduit" ? size.conduitType : "")).toLowerCase();
     candidate = spec.includes("pvc")
       ? "electrical.pvc_conduit"
       : spec.includes("rmc") || spec.includes("imc") || spec.includes("rigid")
@@ -1721,6 +1724,7 @@ function cachedElementSolids(
   levelElevByKey: Map<string, number> | undefined,
   hasLevels: boolean,
   classRegistry: unknown,
+  fittingFamilies: readonly FittingFamilyRow[],
 ): readonly Solid[] {
   const kind = el.kind;
 
@@ -1728,16 +1732,17 @@ function cachedElementSolids(
   if ((kind === "run_segment" || kind === "run_fitting") && !el.insulation) {
     const floor = fastFloorOf(el, rules, model, levelElevByKey, hasLevels);
     const matId = fastMaterialId(model, el);
-    const systemEl = el.domain !== "conduit" ? model.elements[el.systemId] : undefined;
+    // Even a straight conduit with no linked fittings reads its diameter from the default family.
+    const dep1 = el.domain === "conduit" ? fittingFamilies : model.elements[el.systemId];
     let dep2: unknown;
     let dep3: unknown;
     if (kind === "run_fitting") {
-      dep2 = el.domain !== "conduit" && el.family !== undefined ? fittingBody(model.elements, el) : undefined;
+      dep2 = el.family !== undefined ? fittingBody(model.elements, el) : undefined;
     } else {
       const startF = el.links.start ? model.elements[el.links.start.elementId] : undefined;
       const endF = el.links.end ? model.elements[el.links.end.elementId] : undefined;
-      dep2 = el.domain !== "conduit" && startF?.kind === "run_fitting" && startF.family !== undefined ? fittingBody(model.elements, startF) : startF;
-      dep3 = el.domain !== "conduit" && endF?.kind === "run_fitting" && endF.family !== undefined ? fittingBody(model.elements, endF) : endF;
+      dep2 = startF?.kind === "run_fitting" && startF.family !== undefined ? fittingBody(model.elements, startF) : startF;
+      dep3 = endF?.kind === "run_fitting" && endF.family !== undefined ? fittingBody(model.elements, endF) : endF;
     }
     const hit = elementSolidsMemo.get(el);
     if (
@@ -1745,7 +1750,7 @@ function cachedElementSolids(
       hit.rules === rules &&
       hit.floor === floor &&
       hit.matId === matId &&
-      hit.dep1 === systemEl &&
+      hit.dep1 === dep1 &&
       hit.dep2 === dep2 &&
       hit.dep3 === dep3
     ) {
@@ -1757,7 +1762,7 @@ function cachedElementSolids(
       floor,
       matId,
       classRegistry: null,
-      dep1: systemEl,
+      dep1,
       dep2,
       dep3,
       solids,
@@ -1880,6 +1885,7 @@ interface ModelSolidsSnapshot {
   readonly rules: ElevationRules;
   readonly levels: ReadonlySet<string> | undefined;
   readonly classRegistry: unknown;
+  readonly fittingFamilies: readonly FittingFamilyRow[];
   readonly hasClass: boolean;
   readonly partReady: boolean;
   readonly byId: Map<string, readonly Solid[]>;
@@ -1954,6 +1960,8 @@ export function modelSolids(model: ModelState, rules: ElevationRules = DEFAULT_E
 function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: ReadonlySet<string> | undefined): Solid[] {
   const hasClass = hasClassSolids();
   const classRegistry = activeClassRegistry();
+  // Fitting-only add-ons can share a class registry. PackSet caches these rows until the base changes.
+  const fittingFamilies = activePackSet().packItems(FITTING_FAMILY_POINT);
   const partReady = partGeometryReady();
   const elements = model.elements;
 
@@ -1962,6 +1970,7 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
     snap &&
     snap.rules === rules &&
     snap.classRegistry === classRegistry &&
+    snap.fittingFamilies === fittingFamilies &&
     snap.hasClass === hasClass &&
     snap.partReady === partReady &&
     sameLevelSet(snap.levels, levels)
@@ -2053,6 +2062,7 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
         rules,
         levels,
         classRegistry,
+        fittingFamilies,
         hasClass,
         partReady,
         byId: nextById,
@@ -2083,7 +2093,7 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
     elementCount++;
     const el = elements[id]!;
     if (levels && !levels.has(levelOf(el.partition))) continue;
-    const solids = cachedElementSolids(el, rules, model, levelElevByKey, hasLevels, fullClassReg);
+    const solids = cachedElementSolids(el, rules, model, levelElevByKey, hasLevels, fullClassReg, fittingFamilies);
     if (solids.length > 0) {
       byId.set(id, solids);
       if (solids.length === 1) out.push(solids[0]!);
@@ -2096,6 +2106,7 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
     rules,
     levels,
     classRegistry,
+    fittingFamilies,
     hasClass,
     partReady,
     byId,

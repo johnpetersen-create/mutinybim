@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONDUCTOR_MATERIALS, catalogEntryOf, catalogKey, catalogRecords, elementValues, serviceLinkName, type BimElement, type CatalogEntryTypeRow, type CatalogEntryUse, type ConductorSet, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
+import { CONDUCTOR_MATERIALS, catalogEntryOf, catalogKey, catalogRecords, elementValues, linkAdapterId, linkDesign, serviceLinkName, type BimElement, type CatalogEntryTypeRow, type CatalogEntryUse, type ConductorSet, type ElectricalLinkDesign, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
 
 /**
  * Feeder types (moved from the kernel's catalog in round 12, stored bytes
@@ -134,8 +134,34 @@ export interface LinkConstruction {
   readonly missingFeederType: string | null;
 }
 
+/** Electrical adapter data supersedes the original fields, including after a clear.
+ * Load estimates can also supply just a design, without a stored link. */
+export function electricalLinkDesign(link: ServiceLink | Pick<ServiceLink, "electrical" | "design">): ElectricalLinkDesign | undefined {
+  if ("trade" in link && linkAdapterId(link) !== "electrical") return undefined;
+  const raw = linkDesign(link, "electrical");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  // Adapter records are open. Ignore unreadable values independently so an invalid
+  // mark cannot reach catalogKey or hide an otherwise valid breaker and conductors.
+  const e = raw as ElectricalLinkDesign;
+  const mark = e.feederType;
+  const cls = e.loadClass;
+  const validMark = mark === undefined || (typeof mark === "string" && mark.trim() !== "");
+  const validClass = cls === undefined || typeof cls === "string";
+  const validRating = e.ratingA === undefined || Number.isFinite(e.ratingA);
+  const validFrame = e.frameA === undefined || Number.isFinite(e.frameA);
+  const validLength = e.lengthFt === undefined || Number.isFinite(e.lengthFt);
+  if (validMark && validClass && validRating && validFrame && validLength) return e;
+  const clean = { ...e };
+  if (!validMark) delete clean.feederType;
+  if (!validClass) delete clean.loadClass;
+  if (!validRating) delete clean.ratingA;
+  if (!validFrame) delete clean.frameA;
+  if (!validLength) delete clean.lengthFt;
+  return clean;
+}
+
 export function linkConstruction(elements: Elements, link: ServiceLink): LinkConstruction {
-  const e = link.electrical;
+  const e = electricalLinkDesign(link);
   const mark = e?.feederType ?? null;
   const ft = mark ? feederTypeOf(elements, mark) : null;
   const own = e?.conductors ?? null;
@@ -151,7 +177,9 @@ export function linkConstruction(elements: Elements, link: ServiceLink): LinkCon
 function feedersNaming(elements: Elements, key: string): CatalogEntryUse[] {
   const out: CatalogEntryUse[] = [];
   for (const el of elementValues(elements)) {
-    if (el.kind === "service_link" && el.electrical?.feederType && catalogKey(el.electrical.feederType) === key) out.push({ id: el.id, name: serviceLinkName(elements, el) });
+    if (el.kind !== "service_link") continue;
+    const mark = electricalLinkDesign(el)?.feederType;
+    if (mark && catalogKey(mark) === key) out.push({ id: el.id, name: serviceLinkName(elements, el) });
   }
   return out;
 }
@@ -173,6 +201,15 @@ export const FEEDER_TYPE_ROW: CatalogEntryTypeRow = {
   references: {
     plural: "feeders",
     find: feedersNaming,
-    rename: (el, name) => (el.kind === "service_link" && el.electrical ? { element: { ...el, electrical: { ...el.electrical, feederType: name } } } : null),
+    rename: (el, name) => {
+      if (el.kind !== "service_link") return null;
+      // Patch the stored record so renaming a mark preserves every other field.
+      const raw = linkDesign(el, "electrical");
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+      const electrical = { ...raw, feederType: name };
+      return el.design?.["electrical"] !== undefined
+        ? { element: { ...el, design: { ...el.design, electrical } } }
+        : { element: { ...el, electrical } };
+    },
   },
 };

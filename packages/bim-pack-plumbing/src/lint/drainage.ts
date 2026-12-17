@@ -44,7 +44,7 @@ function leastSlope(nominalIn: number): number {
   return ipcTables.TABLE_704_1.find((b) => nominalIn <= b.maxNominalIn + 1e-9)?.inPerFt ?? 0.0625;
 }
 
-const slopeText = (s: number) => (s === 0.0625 ? '1/16"' : s === 0.125 ? '1/8"' : s === 0.25 ? '1/4"' : s === 0.5 ? '1/2"' : `${Math.round(s * 1000) / 1000}"`);
+const slopeText = (s: number) => (s === 0.0625 ? '1/16"' : s === 0.125 ? '1/8"' : s === 0.25 ? '1/4"' : s === 0.5 ? '1/2"' : `${s}"`);
 const loads = (n: number) => `${n} drainage load${n === 1 ? "" : "s"}`;
 
 /** A length in the sentence, in the units the model is shown in. */

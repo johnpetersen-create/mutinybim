@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { CircleAlert, Pencil, Plus, Ruler, Save, SquareStack, Trash2 } from 'lucide-react'
 import { PERMITZIP_DESIGN_CRITERIA, type NecEdition } from '@permitzip/bim-calc'
-import { proposeFeederType, distributionEquipment, distributionOf, loadClassLabel, vaPerAmp, TEMPLATE_DEVICE_FILTERS, electricalCatalogEntrySchema, circuitTemplates, feederTypeText, feederTypes, type CircuitTemplateEntry, type ElectricalLoadEngine, type FeederTypeEntry, type TemplateDeviceFilter } from '@permitzip/bim-pack-electrical'
+import { electricalLinkDesign, proposeFeederType, distributionEquipment, distributionOf, loadClassLabel, vaPerAmp, TEMPLATE_DEVICE_FILTERS, electricalCatalogEntrySchema, circuitTemplates, feederRowPoles, feederTypeByMark, feederTypeOf, feederTypeText, feederTypes, type CircuitTemplateEntry, type ElectricalLoadEngine, type FeederTypeEntry, type TemplateDeviceFilter } from '@permitzip/bim-pack-electrical'
 import { ELECTRICAL_LOAD_CLASSES, connectionTypeSummary, connectionTypes, type Command, type ConnectionTypeEntry, type ElectricalLoadClass, type ModelState } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../ui/alert-dialog'
@@ -224,34 +224,79 @@ function ConnectionTypesTab({ model, canEdit, editBlocked, submit, selectedDevic
 
 // ------------------------------------------------------------------ feeder types
 
-const EMPTY_FT = { mark: '', ratingA: '', poles: '3', sets: '1', phaseSize: '', neutralSize: '', groundSize: '', material: 'cu' as 'cu' | 'al', insulation: 'THHN', conduitType: 'emt', conduitSize: '', description: '' }
-
-function formFromFeeder(e: FeederTypeEntry): typeof EMPTY_FT {
-  return { mark: e.mark, ratingA: String(e.ratingA), poles: String(e.poles), sets: String(e.conductors.sets), phaseSize: e.conductors.phaseSize, neutralSize: e.conductors.neutralSize ?? '', groundSize: e.conductors.groundSize ?? '', material: e.conductors.material, insulation: e.insulation, conduitType: e.conduit?.type ?? 'emt', conduitSize: e.conduit?.tradeSize ?? '', description: e.description }
+const EMPTY_FT = {
+  mark: '', ratingA: '', poles: '3', sets: '1', phaseSize: '', neutralSize: '', groundSize: '', material: 'cu' as 'cu' | 'al',
+  insulation: 'THHN', conduitType: 'emt', conduitSize: '', description: '',
+  conduitBelowGrade: null as FeederTypeEntry['conduitBelowGrade'], basis: undefined as FeederTypeEntry['basis'],
 }
 
-function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition }: CommonProps & { readonly engine: ElectricalLoadEngine; readonly edition: NecEdition | null }) {
+function formFromFeeder(e: FeederTypeEntry): typeof EMPTY_FT {
+  return {
+    mark: e.mark, ratingA: String(e.ratingA), poles: String(e.poles), ...e.conductors, sets: String(e.conductors.sets),
+    neutralSize: e.conductors.neutralSize ?? '', groundSize: e.conductors.groundSize ?? '', insulation: e.insulation,
+    conduitType: e.conduit?.type ?? 'emt', conduitSize: e.conduit?.tradeSize ?? '', description: e.description,
+    conduitBelowGrade: e.conduitBelowGrade, basis: e.basis,
+  }
+}
+
+/** A mark can be used on feeders before a type is saved. Start with the values the schedule reads. */
+function formFromLinks(model: ModelState, mark: string): typeof EMPTY_FT {
+  const row = feederTypeByMark(model.elements, mark)
+  const first = row?.feederIds[0]
+  const link = first ? model.elements[first] : null
+  if (!row || link?.kind !== 'service_link') return { ...EMPTY_FT, mark }
+  const poles = feederRowPoles(model.elements, row)
+  return {
+    ...EMPTY_FT, mark, ...row.conductors, sets: String(row.conductors?.sets ?? 1),
+    ratingA: String(electricalLinkDesign(link)?.ratingA ?? ''), poles: String(poles ?? ''),
+  }
+}
+
+const RACEWAYS = [
+  { value: 'emt', label: 'EMT' },
+  { value: 'RMC', label: 'RMC' },
+  { value: 'pvc40', label: 'PVC Sch 40' },
+  { value: 'pvc80', label: 'PVC Sch 80' },
+]
+
+/** Match known names without rewriting stored spelling. Keep custom raceways selectable. */
+function racewayOptions(current: string) {
+  const known = RACEWAYS.find((o) => o.value.toLowerCase() === current.toLowerCase())
+  return known ? RACEWAYS.map((o) => o === known ? { ...o, value: current } : o) : [...RACEWAYS, { value: current, label: current }]
+}
+
+function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition, initialMark, onSaved }: CommonProps & {
+  readonly engine: ElectricalLoadEngine
+  readonly edition: NecEdition | null
+  readonly initialMark?: string | null
+  readonly onSaved?: () => void
+}) {
   const records = useMemo(() => feederTypes(model), [model])
   const panels = useMemo(() => distributionEquipment(model.elements), [model])
-  const [form, setForm] = useState(EMPTY_FT)
-  const [basis, setBasis] = useState<FeederTypeEntry['basis']>(undefined)
-  const [editing, setEditing] = useState<string | null>(null)
+  const initial = initialMark ? feederTypeOf(model.elements, initialMark) : null
+  const [form, setForm] = useState(() => initial ? formFromFeeder(initial) : initialMark ? formFromLinks(model, initialMark) : EMPTY_FT)
+  const [editing, setEditing] = useState<string | null>(initial?.mark ?? null)
+  const sourceMark = editing ?? initialMark
+  const count = sourceMark ? feederTypeByMark(model.elements, sourceMark)?.feederIds.length ?? 0 : null
   const [sizeFor, setSizeFor] = useState('')
   const [lengthFt, setLengthFt] = useState('')
   const [sizing, setSizing] = useState<string | null>(null)
   const { error, setError, send } = useSend(submit)
   const set = (patch: Partial<typeof EMPTY_FT>) => setForm({ ...form, ...patch })
+  // Catalog saves are upserts. Only the mark opened for editing may replace a record.
+  const existing = feederTypeOf(model.elements, form.mark)
+  const duplicate = existing && existing.mark !== editing ? `Feeder type ${existing.mark} already exists. Choose another mark or edit that type.` : null
   const entry = {
     type: 'feeder_type',
-    mark: form.mark,
+    mark: existing?.mark ?? form.mark,
     ratingA: numOrNull(form.ratingA) ?? 0,
     poles: Number(form.poles),
     conductors: { sets: numOrNull(form.sets) ?? 1, phaseSize: form.phaseSize, ...(form.neutralSize.trim() ? { neutralSize: form.neutralSize } : {}), ...(form.groundSize.trim() ? { groundSize: form.groundSize } : {}), material: form.material },
     insulation: form.insulation,
     conduit: form.conduitSize.trim() ? { type: form.conduitType, tradeSize: form.conduitSize } : null,
-    conduitBelowGrade: null,
+    conduitBelowGrade: form.conduitBelowGrade,
     description: form.description,
-    ...(basis ? { basis } : {}),
+    ...(form.basis ? { basis: form.basis } : {}),
   }
   const sizeBlocked = !edition ? 'Choose the NEC edition first (in the panel view, or record it in the Code Study).' : sizeFor === '' ? 'Choose the panel the feeder serves.' : null
   const sizeIt = () => {
@@ -264,13 +309,19 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition }
     if (!s.entry) return setSizing(s.refusal)
     setSizing(`For ${info.name}: ${feederTypeText(s.entry)}. ${s.entry.description}.`)
     setForm(formFromFeeder(s.entry))
-    setBasis(s.entry.basis)
     setEditing(null)
   }
-  const saveBlocked = editBlocked ?? (form.mark.trim() === '' ? 'Give it a mark (F225).' : form.phaseSize.trim() === '' ? 'Give the phase conductor size (4/0), or size it from a panel.' : null)
+  const save = () => {
+    if (!send(saveCommand(entry, editing), `save feeder type ${form.mark}`)) return
+    setEditing(null)
+    setForm(EMPTY_FT)
+    onSaved?.()
+  }
+  const poleWarning = form.poles === '' ? 'Check feeder poles. The linked feeders have missing or conflicting pole counts. Choose a pole count before saving.' : null
+  const saveBlocked = editBlocked ?? duplicate ?? poleWarning ?? (form.mark.trim() === '' ? 'Give it a mark (F225).' : form.phaseSize.trim() === '' ? 'Give the phase conductor size (4/0), or size it from a panel.' : null)
   return (
     <div className="flex flex-col gap-3">
-      {records.length > 0 && (
+      {initialMark === undefined && records.length > 0 && (
         <div className="max-h-48 overflow-auto rounded-md border">
           <Table data-testid="feeder-types-table">
             <TableCaption className="sr-only">Feeder types</TableCaption>
@@ -287,7 +338,7 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition }
                   <TableCell className="text-xs font-medium">{e.mark}</TableCell>
                   <TableCell className="text-xs">{feederTypeText(e)}</TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="icon-sm" aria-label={`Edit ${e.mark}`} disabled={!canEdit} title={canEdit ? undefined : (editBlocked ?? undefined)} onClick={() => (setEditing(e.mark), setForm(formFromFeeder(e)), setBasis(e.basis), setError(null))}>
+                    <Button variant="ghost" size="icon-sm" aria-label={`Edit ${e.mark}`} disabled={!canEdit} title={canEdit ? undefined : (editBlocked ?? undefined)} onClick={() => (setEditing(e.mark), setForm(formFromFeeder(e)), setError(null))}>
                       <Pencil />
                     </Button>
                     <DeleteButton what={`feeder type ${e.mark}`} disabled={!canEdit} why={editBlocked} onConfirm={() => send({ type: 'delete_catalog_entry', entryType: 'feeder_type', name: e.mark }, `delete feeder type ${e.mark}`)} />
@@ -324,6 +375,12 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition }
           Size it
         </Button>
       </div>
+      {count !== null && (
+        <FieldDescription>
+          {count} {count === 1 ? 'feeder uses' : 'feeders use'} {sourceMark}. Individual conductor overrides are kept.
+        </FieldDescription>
+      )}
+      {poleWarning && <FieldDescription role="alert">{poleWarning}</FieldDescription>}
       {sizing && <FieldDescription data-testid="ft-sizing">{sizing}</FieldDescription>}
       <FieldGroup className="grid grid-cols-4 gap-2">
         <TextField id="ft-mark" label="Mark" value={form.mark} placeholder="F225" onChange={(v) => set({ mark: v })} />
@@ -335,18 +392,21 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition }
         <TextField id="ft-ground" label="Ground size" value={form.groundSize} placeholder="4" onChange={(v) => set({ groundSize: v })} />
         <Choice id="ft-material" label="Material" value={form.material} options={[{ value: 'cu', label: 'Copper' }, { value: 'al', label: 'Aluminum' }]} onChange={(v) => set({ material: v })} />
         <TextField id="ft-insulation" label="Insulation" value={form.insulation} onChange={(v) => set({ insulation: v })} />
-        <Choice id="ft-conduit-type" label="Conduit" value={form.conduitType} options={[{ value: 'emt', label: 'EMT' }, { value: 'pvc40', label: 'PVC Sch 40' }, { value: 'pvc80', label: 'PVC Sch 80' }]} onChange={(v) => set({ conduitType: v })} />
+        <Choice id="ft-conduit-type" label="Conduit" value={form.conduitType} options={racewayOptions(form.conduitType)} onChange={(v) => set({ conduitType: v })} />
         <TextField id="ft-conduit-size" label="Trade size (in)" value={form.conduitSize} placeholder="2-1/2" onChange={(v) => set({ conduitSize: v })} />
+        <div className="col-span-3">
+          <TextField id="ft-description" label="Description / remarks" value={form.description} onChange={(v) => set({ description: v })} />
+        </div>
         <div className="flex justify-end gap-2 self-end">
-          <Button size="sm" disabled={saveBlocked !== null} title={saveBlocked ?? undefined} data-testid="ft-save" onClick={() => send(saveCommand(entry, editing), `save feeder type ${form.mark}`) && (setEditing(null), setForm(EMPTY_FT), setBasis(undefined))}>
+          <Button size="sm" disabled={saveBlocked !== null} title={saveBlocked ?? undefined} data-testid="ft-save" onClick={save}>
             <Save data-icon="inline-start" />
             {editing ? `Save ${editing}` : 'Add feeder type'}
           </Button>
         </div>
       </FieldGroup>
-      {error && (
+      {(duplicate || error) && (
         <FieldDescription className="text-danger-600" role="alert">
-          {error}
+          {duplicate ?? error}
         </FieldDescription>
       )}
     </div>
@@ -457,6 +517,7 @@ export function ElectricalTypesDialog({
   editBlocked,
   submit,
   initialTab,
+  initialFeederMark,
   selectedDevices,
   onApplyTemplate,
   onClose,
@@ -464,6 +525,8 @@ export function ElectricalTypesDialog({
   readonly engine: ElectricalLoadEngine
   readonly edition: NecEdition | null
   readonly initialTab: ElectricalTypesTab
+  /** From the feeder schedule: a source mark to open, or null for a blank type. */
+  readonly initialFeederMark?: string | null
   readonly selectedDevices: readonly string[]
   readonly onApplyTemplate: (name: string) => void
   readonly onClose: () => void
@@ -471,7 +534,7 @@ export function ElectricalTypesDialog({
   const [tab, setTab] = useState<ElectricalTypesTab>(initialTab)
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-4xl" data-testid="electrical-types-dialog">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl" data-testid="electrical-types-dialog">
         <DialogHeader>
           <DialogTitle>Electrical types</DialogTitle>
           <DialogDescription>Records the model refers to by name: connection types on devices, feeder types on feeders, room templates for circuiting units, and how plans label repeated typicals.</DialogDescription>
@@ -494,7 +557,7 @@ export function ElectricalTypesDialog({
             <ConnectionTypesTab model={model} canEdit={canEdit} editBlocked={editBlocked} submit={submit} selectedDevices={selectedDevices} />
           </TabsContent>
           <TabsContent value="feeder">
-            <FeederTypesTab model={model} canEdit={canEdit} editBlocked={editBlocked} submit={submit} engine={engine} edition={edition} />
+            <FeederTypesTab model={model} canEdit={canEdit} editBlocked={editBlocked} submit={submit} engine={engine} edition={edition} initialMark={initialFeederMark} onSaved={initialFeederMark !== undefined ? onClose : undefined} />
           </TabsContent>
           <TabsContent value="template">
             <TemplatesTab model={model} canEdit={canEdit} editBlocked={editBlocked} submit={submit} onApply={onApplyTemplate} />

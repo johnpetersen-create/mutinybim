@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { asElementId, elementsOfKind, outfallOf } from "@permitzip/bim-kernel";
+import { asElementId, elementsOfKind, outfallOf, slopeMeets } from "@permitzip/bim-kernel";
 // Not re-exported from the kernel's package root yet (k0 owns src/index.ts); the patch is an internal design note.
 import { backwaterVerdict, gravityDrainCapacity, gravityLimit, gravityVerdict, outfallAuditAt, pumpAgainstInflow, smallestGravityDrain, type GravityCapacityTable, type OutfallAuditReport } from "../../drainage";
 import { ipcCite, isIpcEdition, type IpcEdition, methodCite, defineCalc, round, ipcTables } from "@permitzip/bim-calc";
@@ -52,7 +52,7 @@ export function ipcMinDrainSlope(nominalIn: number): number {
   return TABLE_704_1.find((b) => nominalIn <= b.maxNominalIn + 1e-9)?.inPerFt ?? 0.0625;
 }
 
-const slopeText = (s: number) => (s === 0.0625 ? "1/16" : s === 0.125 ? "1/8" : s === 0.25 ? "1/4" : s === 0.5 ? "1/2" : String(round(s, 4)));
+const slopeText = (s: number) => (s === 0.0625 ? "1/16" : s === 0.125 ? "1/8" : s === 0.25 ? "1/4" : s === 0.5 ? "1/2" : String(s));
 const sizeText = (n: number) => (Number.isInteger(n) ? `${n}` : n === 1.25 ? "1-1/4" : n === 1.5 ? "1-1/2" : n === 2.5 ? "2-1/2" : String(n));
 const ftText = (ft: number) => {
   const sign = ft < 0 ? "-" : "";
@@ -128,7 +128,7 @@ export const buildingSewerCalc = defineCalc({
     const slope = input.building_drain_slope_in_per_ft ?? (size !== null ? ipcMinDrainSlope(size) : null);
     const slopeCite = [ipcCite(ed, "drain_slope")];
     if (input.building_drain_slope_in_per_ft === undefined && size !== null && slope !== null) steps.push({ label: "Slope", detail: `No slope given: ${slopeText(slope)} in/ft, the least slope for ${sizeText(size)} in.`, cite: slopeCite });
-    if (input.building_drain_slope_in_per_ft !== undefined && size !== null && input.building_drain_slope_in_per_ft < ipcMinDrainSlope(size) - 1e-9) {
+    if (input.building_drain_slope_in_per_ft !== undefined && size !== null && !slopeMeets(input.building_drain_slope_in_per_ft, ipcMinDrainSlope(size))) {
       issues.push({ severity: "error", message: `${slopeText(input.building_drain_slope_in_per_ft)} in/ft is below the ${slopeText(ipcMinDrainSlope(size))} in/ft least slope for a ${sizeText(size)} in. drain.`, cite: slopeCite });
     }
 

@@ -2597,6 +2597,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
             actorKind: resolvedActorKind,
             ...(canonicalActor ? { canonicalActor } : {}),
             canWrite: admitted.canWrite,
+            canManage: found.access === "owner",
             reportWriteAccess: true,
             lineage: admitted.lineage,
             ...(verifiedNoteAccountId ? { verifiedNoteAccountId } : {}),

@@ -1,3 +1,4 @@
+import { emForCapHeight, layoutNote, textWidth } from "../annotation/text-layout";
 import type { ViewCommand } from "../commands/views";
 import type { Pen } from "../drawing/sheet";
 import { isPackRefusal } from "../packs/points";
@@ -45,6 +46,8 @@ export interface OneLineSpec {
 }
 
 export interface OneLineTextLine {
+  /** Additional rows needed for word wrap at the measured layout width. */
+  readonly minRows?: number;
   readonly text: string;
   readonly bold?: boolean;
 }
@@ -113,11 +116,24 @@ const LINE_PITCH = ONE_LINE_TEXT_MM * 1.75;
 const CHAR_MM = ONE_LINE_TEXT_MM * 0.8;
 const LABEL_WIDTH = 52;
 
+/** A label can opt into print measurement when word wrapping matters.
+ * Keep the extra rows with the line so placement, hit boxes and masks agree. */
+export function measureOneLineText(lines: readonly OneLineTextLine[], width: number): OneLineTextLine[] {
+  const em = emForCapHeight(ONE_LINE_TEXT_MM);
+  const perLine = Math.max(1, Math.floor(width / CHAR_MM));
+  return lines.map((line) => {
+    if (textWidth(line.bold ? "bold" : "regular", line.text, em) <= width) return line;
+    const printed = layoutNote([{ runs: [line] }], { width, height: null, size: ONE_LINE_TEXT_MM });
+    const rows = printed.lines.length;
+    return rows > Math.max(line.minRows ?? 1, Math.ceil(line.text.length / perLine)) ? { ...line, minRows: rows } : line;
+  });
+}
+
 /** Printed height of a note of these lines at this width, wrapping included. */
 export function oneLineTextHeight(lines: readonly OneLineTextLine[], width = LABEL_WIDTH): number {
   if (lines.length === 0) return 0;
   const perLine = Math.max(1, Math.floor(width / CHAR_MM));
-  const rows = lines.reduce((s, l) => s + Math.max(1, Math.ceil(l.text.length / perLine)), 0);
+  const rows = lines.reduce((s, l) => s + Math.max(l.minRows ?? 1, Math.ceil(l.text.length / perLine)), 0);
   return rows * LINE_PITCH + 1;
 }
 const textHeight = oneLineTextHeight;

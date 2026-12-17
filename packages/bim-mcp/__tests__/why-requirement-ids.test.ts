@@ -41,3 +41,91 @@ describe("bim_query_elements why: requirement ids", () => {
     expect(why["rule:firm.exit_count"]?.items.flatMap((i) => (i.requirement_id ? [i.requirement_id] : []))).toEqual([REQ]);
   });
 });
+
+it("reports direct manual citations only on the anchored part and space in the edited snapshot (#1146)", () => {
+  const base = model();
+  const part = (id: string) => ({ id, kind: "part", version: 1, authoredRev: {}, typeId: "pt", levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 0, rotationDeg: 0, values: {}, mark: id }) as BimElement;
+  const before = { ...base, elements: { ...base.elements, P1: part("P1"), P2: part("P2") } };
+  const add = (m: ModelState, status: "unverified" | "invalidated") => {
+    const result = withUpgradePolicy(() => true, () => executeCommand(m, {
+      type: "add_local_rule",
+      rule: {
+        ruleId: status, title: "Load review", summary: "Check actual demand.", discipline: "electrical",
+        citation: { instrument: "Synthetic Code", edition: "2020", section: "2.3" },
+        appliesAt: { anchors: [{ kind: "element", id: "P1" }, { kind: "space", id: "S1" }] },
+        reads: [], produces: [], manual: true, verification: { status },
+      },
+    } as Command));
+    if (!result.ok) throw new Error(result.error.message);
+    return result.model;
+  };
+  const after = add(add(before, "invalidated"), "unverified");
+  const answers = agentWhy(after, ["P1", "P2", "S1"]);
+  expect(answers.P1?.items).toEqual([{ what: "Synthetic Code 2020 2.3: Load review", because: "The project record marks this manual reference unverified. This query does not verify the edition or assess compliance." }]);
+  expect(answers.S1?.items).toContainEqual(answers.P1?.items[0]);
+  expect(answers.P2?.items).toEqual([]);
+  expect(agentWhy(before, ["P1"]).P1?.items).toEqual([]);
+});
+
+function citeOffice(m: ModelState, ruleId: string, stages?: readonly string[]): ModelState {
+  const result = withUpgradePolicy(() => true, () => executeCommand(m, {
+    type: "add_local_rule",
+    rule: {
+      ruleId, title: "Office review", summary: "Check the office layout.", discipline: "architecture",
+      citation: { instrument: "A Code", edition: "2026", section: ruleId },
+      appliesAt: { anchors: [{ kind: "space", id: "S1" }], ...(stages ? { stages } : {}) },
+      reads: [], produces: [], manual: true, verification: { status: "verified" },
+    },
+  } as Command));
+  if (!result.ok) throw new Error(result.error.message);
+  return result.model;
+}
+
+it("keeps the actionable requirement id when five direct citations sort ahead of its title", () => {
+  let m = model();
+  const original = agentWhy(m, ["S1"]).S1!;
+  for (let i = 1; i <= 5; i++) m = citeOffice(m, `office.${i}`);
+  const answer = agentWhy(m, ["S1"]).S1!;
+  expect(answer.items.map((item) => item.requirement_id)).toContain(REQ);
+  expect(answer.items).toHaveLength(5);
+  expect(answer.more).toBe(original.items.length + original.more);
+  expect(answer.items).toContainEqual({ what: "A Code 2026 office.1: Office review", because: "The project record marks this manual reference verified. This query does not verify the edition or assess compliance." });
+});
+
+it("shows a permit-only citation at permit and keeps it out of the earlier snapshot", () => {
+  const before = citeOffice(model(), "office.permit", ["permit"]);
+  const result = withUpgradePolicy(() => true, () => executeCommand(before, {
+    type: "set_stage_plan", stageSetId: "default", stageSetVersion: "1", currentStageId: "permit",
+  }));
+  if (!result.ok) throw new Error(result.error.message);
+  const citation = { what: "A Code 2026 office.permit: Office review", because: "The project record marks this manual reference verified. This query does not verify the edition or assess compliance." };
+  expect(agentWhy(result.model, ["S1"]).S1?.items).toContainEqual(citation);
+  const earlier = agentWhy(before, ["S1"]).S1!;
+  expect(earlier.items).not.toContainEqual(citation);
+  expect(earlier.items.map((item) => item.requirement_id)).toContain(REQ);
+});
+
+it("distinguishes local amendments and attributes verification to the manual record", () => {
+  const add = (m: ModelState, version: string) => {
+    const result = withUpgradePolicy(() => true, () => executeCommand(m, {
+      type: "add_local_rule",
+      rule: {
+        ruleId: `study.${version}`, title: "Opening width", summary: "Review width.", discipline: "architecture",
+        citation: {
+          instrument: "Synthetic Code", edition: "2020", section: "2.3", jurisdiction: "Example County",
+          adoptedAs: "Ordinance 7", amendment: { id: "W", version },
+        },
+        appliesAt: { anchors: [{ kind: "space", id: "S1" }] },
+        reads: [], produces: [], manual: true, verification: { status: "verified", by: "Example author" },
+      },
+    } as Command));
+    if (!result.ok) throw new Error(result.error.message);
+    return result.model;
+  };
+  const answers = agentWhy(add(add(model(), "a"), "b"), ["S1"]);
+  const refs = answers.S1!.items.filter((i) => i.what.includes("Opening width"));
+  expect(refs).toEqual(["a", "b"].map((version) => ({
+    what: `Synthetic Code 2020 2.3 (Example County, Ordinance 7, amendment W version ${version}): Opening width`,
+    because: "The project record marks this manual reference verified. This query does not verify the edition or assess compliance.",
+  })));
+});

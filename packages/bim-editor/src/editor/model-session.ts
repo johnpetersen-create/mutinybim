@@ -14,7 +14,7 @@ import type { CategoryView, LoadedReference, ModelViewer3D, Pick, ReferenceItemP
 import type { EditorHostCapabilities, EditorReferencesPort } from '@permitzip/bim-editor-host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import type { RevitElementParameters, RevitParametersResponse, UnplacedElementsResponse, UnplacedElementView } from '../contracts/building-model/revit-parameters-contract'
-import { AWAITING_WRITE_ACCESS, MODEL_VIEW_ONLY, connectionProblem, editsPausedMessage, operatorMessage, problemForDenied, type ConnectionProblem } from './operator-messages'
+import { AWAITING_WRITE_ACCESS, MANAGER_ONLY, MODEL_VIEW_ONLY, connectionProblem, editsPausedMessage, operatorMessage, problemForDenied, type ConnectionProblem } from './operator-messages'
 import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches, dragWallFace, nearestPlacementFace,
   newElementId, partLabel, snapHint, snapPoint, snapTargets, type SnapTarget } from './placement'
 import { getAngleSnap, getSnapGridMm, snapDragHint, snapToIncrement, type AngleSnapMode } from './snap-grid'
@@ -548,6 +548,8 @@ export class ModelSession {
   private authority: { readonly url: string; readonly modelId: string } | null = null
   private status: ConnectionStatus = 'connecting'
   private copyCanWrite?: boolean
+  /** Whether the host says this person holds the manager role; undefined when the host does not tell managers apart. */
+  private copyCanManage?: boolean | null // null while waiting for a role-aware host to reconnect
   /**
    * When the oldest question still waiting for any answer went out on the current socket (Date.now ms),
    * null once the server has said anything since. Judged from what we asked, not from wall-clock quiet:
@@ -1202,6 +1204,7 @@ export class ModelSession {
 
   private connect(sync: SyncModule, authority: { url: string; modelId: string }) {
     this.copyCanWrite = undefined
+    this.copyCanManage = undefined
     this.authority = authority
     const restored = readPersistedUndoHistory(authority.modelId, this.actor.id)
     if (this.undoStack.length === 0 && this.redoStack.length === 0 && (restored.undoStack.length > 0 || restored.redoStack.length > 0)) {
@@ -1223,8 +1226,9 @@ export class ModelSession {
       },
       this.actor,
       {
-        onWriteAccess: (canWrite) => {
+        onWriteAccess: (canWrite, canManage) => {
           this.copyCanWrite = canWrite
+          this.copyCanManage = canManage
           this.events.onStatus(this.status)
         },
         onView: (view) => {
@@ -1239,6 +1243,7 @@ export class ModelSession {
           this.status = status
           if (status === 'offline') {
             this.copyCanWrite = undefined
+            if (this.copyCanManage !== undefined) this.copyCanManage = null
             // Presence is keyed by server connection ID. A fresh socket receives a fresh roster.
             this.people.clear()
             this.events.onPresence(new Map())
@@ -1291,6 +1296,19 @@ export class ModelSession {
     this.livenessTimer = setInterval(() => this.checkLiveness(), LIVENESS_CHECK_MS)
     this.armConnectTimer()
     void this.openSocket()
+  }
+
+  /**
+   * Why this person can't change records only a model manager may (the firm's
+   * and the project's check rule settings); null when they may, or when the
+   * host does not tell managers apart. The model server refuses the edit
+   * either way: this only lets the editor say so before anyone tries.
+   */
+  manageBlockedReason(): string | null {
+    // Even a model manager can be limited to viewing another person's private copy.
+    if (this.copyCanManage === null) return AWAITING_WRITE_ACCESS
+    if (this.copyCanWrite === false) return MODEL_VIEW_ONLY
+    return this.copyCanManage === false ? MANAGER_ONLY : null
   }
 
   /** Why Move, Place, Route, Split, drags and nudges are off right now; null while the line is up (or before the model first arrives, which `canEdit` covers). */

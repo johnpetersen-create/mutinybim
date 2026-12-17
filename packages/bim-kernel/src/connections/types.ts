@@ -73,7 +73,7 @@ export interface ServiceLink extends ModelElementBase {
   /** In the order the engineer added them. Feeders have exactly one. */
   readonly members: readonly ServiceEnd[];
   readonly description: string;
-  /** Drawn runs (conduit, pipe) that realise this link, if any. */
+  /** Distinct run segment IDs explicitly assigned to this link. The assignment may cover only part of a route. */
   readonly realizedBy?: readonly ElementId[];
   /** Legacy home of the electrical design; read through `linkDesign(link, "electrical")`, which also finds `design.electrical`. */
   readonly electrical?: ElectricalLinkDesign;

@@ -55,6 +55,14 @@ same person in two tabs, or two agent runs, conflict like anyone else.
 
 - **Native default** (`NativeModelAuthorizer`): members per model with roles
   `viewer` → read, `editor` → read + edit, `manager` → read + edit + issue.
+  A manager also holds the records only a manager may change: catalog record
+  types whose row is marked `managedOnly` (the firm's and the project's check
+  rule settings, `lint_settings`). The sequencer refuses any decided edit that
+  touches one from a connection whose principal has `canManage: false`,
+  whatever command made it (a save, a delete, an undo, a batch, a merge), and
+  an agent holds its person's role. A durable store that rereads roles inside
+  the save (the native authority) checks again there. Reads stay open to
+  everyone who may read the model.
   Its store is an interface; the reference store is in memory. A standalone
   Postgres store is one table:
   `bim.model_members(model_id text, user_id uuid, role text check (role in ('viewer','editor','manager')), primary key (model_id, user_id))`.

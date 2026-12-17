@@ -1,4 +1,6 @@
 import { canonicalJson } from "../canonical";
+import { jurisdictionWords, parseJurisdiction } from "../jurisdiction";
+import { currentStageIdOf } from "../lifecycle/current";
 import { withModelStatePacks } from "../packs/scope";
 import { applyScenarioOverlayToElements, type ScenarioOverlay } from "../requirements/scenario";
 import { spaceOf, spacesOfZone } from "../spaces/space-index";
@@ -7,6 +9,7 @@ import type { BimElement, ElementId, ModelState } from "../types";
 import { quantityDeltasBetween } from "../qto/delta";
 import { isLocatedKind } from "./auxiliary";
 import { ruleKeyOf } from "./compile";
+import { localRules } from "./sources/local";
 import { documentEvidenceOf, type DocumentEvidenceAnchor } from "./document-evidence";
 import { allAnchors, graphStateIn, parseRequirementId, previewStateIn, requirementById, type GraphState } from "./engine";
 import { anchorKeyOf, determinationWords, type AnchorRef } from "./inputs";
@@ -27,6 +30,7 @@ import {
   type RankedAnswer,
   type RankedItem,
   type Requirement,
+  type RuleCitation,
 } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -145,6 +149,20 @@ function asRuleNode(state: GraphState, elements: Elements, node: NodeRef): NodeR
 
 // ── why ────────────────────────────────────────────────────────────────────
 
+/** Keep the local adoption and amendment with the citation. A shared section
+ * number alone cannot distinguish two versions of the same provision. */
+function manualCitationLabel(citation: RuleCitation): string {
+  const { instrument, edition, section, adoptedAs, amendment } = citation;
+  const place = parseJurisdiction(citation.jurisdictionId);
+  const details = [
+    place ? jurisdictionWords(place) : citation.jurisdiction,
+    adoptedAs,
+    amendment && `amendment ${amendment.id} version ${amendment.version}`,
+  ].filter(Boolean).join(", ");
+  const provision = [instrument, edition, section].filter(Boolean).join(" ");
+  return details ? `${provision} (${details})` : provision;
+}
+
 /** Why a node is in the model: the requirements it fulfils, the rules that produced them, the determinations and inputs they were decided from. */
 export function why(model: ModelState, asked: NodeRef, options: GraphQueryOptions = {}): RankedAnswer {
   const limit = options.limit ?? GRAPH_ANSWER_LIMIT;
@@ -228,6 +246,24 @@ export function why(model: ModelState, asked: NodeRef, options: GraphQueryOption
       default: {
         const el = elements[node.id];
         if (!el) break;
+        // documents.addCodeReference anchors a manual citation without producing
+        // a requirement. Keep it distinct from a fulfilled or verified obligation.
+        for (const rule of localRules(elements)) {
+          if (!rule.manual || rule.produces.length || rule.verification.status === "invalidated") continue;
+          if (!rule.appliesAt?.anchors?.some((a) => a.id === el.id && (a.kind === "element" || a.kind === el.kind))) continue;
+          const stages = rule.appliesAt.stages;
+          if (stages?.length) {
+            const stage = currentStageIdOf(elements);
+            if (stage === null || !stages.includes(stage)) continue;
+          }
+          put(`rule:${rule.provider}:${rule.ruleId}`, {
+            node: { kind: "rule", id: rule.ruleId, provider: rule.provider },
+            label: `${manualCitationLabel(rule.citation)}: ${rule.title}`,
+            cause: `The project record marks this manual reference ${rule.verification.status}. This query does not verify the edition or assess compliance.`,
+            // A citation moves no requirements. Keep their actionable ids ahead of it.
+            weight: 0,
+          });
+        }
         if (el.kind === "space" || el.kind === "zone") {
           for (const r of state.requirementsAt({ kind: el.kind, id: el.id })) explain(r, null);
           break;

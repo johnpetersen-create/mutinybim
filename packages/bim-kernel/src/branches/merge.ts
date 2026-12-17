@@ -65,6 +65,7 @@ const GRAPH_COUPLING_MERGE_KEYS = new Set([
   "feeds",
   "served",
   "servedBy",
+  "realizedBy",
   "source",
   "members",
   "host",

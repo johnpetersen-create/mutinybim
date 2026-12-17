@@ -50,6 +50,21 @@ assistant learns the kit instead of a hundred tools.
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
 
+For sheet review, query `kinds: ["drawing_item"]`. Each row identifies its
+shape and `owner_id`. The first point is in paper mm on a sheet or model mm
+in a view, including plans, sections, elevations and details. For a computed
+table, `table_kind` identifies its source. Scoped tables also report
+`table_scope` and, for a level or zone, `table_scope_id`.
+
+The `text` preview contains up to 160 UTF-16 code units of authored text.
+For field blocks this is the template or table caption, before rendering.
+If `text_truncated` is true, use a script with
+`reads: { kinds: ["drawing_item"] }` on the same branch and revision.
+Find the item with `ctx.model.ofKind("drawing_item").find(item => item.id === id)`.
+Read `item.note.paragraphs` for rich text, `item.text` for plain text or
+`item.block.template` for field blocks. Report long text in slices to fit
+report limits.
+
 Add-on packs register more tools on the same server through the extension
 point (`BimToolPack` in `packages/bim-mcp/src/server.ts`), without touching
 the core. Pack membership lives in one place, the `packages/bim-plugin`

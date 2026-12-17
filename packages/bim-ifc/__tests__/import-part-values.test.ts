@@ -443,6 +443,28 @@ describe("a part type no installed add-on ships", () => {
     text = exported(m.head);
   });
 
+  it("preserves a legacy apparent-power rating and a separate real-power field through IFC", async () => {
+    const m = await build(rooftopUnit);
+    const level = ofKind(Object.values(m.head.elements), "level")[0];
+    if (!level) throw new Error("the example has no level");
+    const rated: PartTypeDefinition = {
+      ...definition,
+      typeName: "Rated test unit",
+      typeParams: [
+        ...definition.typeParams,
+        { name: "kva", label: "Apparent rating", kind: "number", unit: "kw" },
+        { name: "kw", label: "Real rating", kind: "number", unit: "kw" },
+      ],
+      typeValues: { ...definition.typeValues, kva: 112.625, kw: 75 },
+    };
+    m.ok({ type: "place_part", partId: "rated", typeId: "test.rated", partType: rated, levelId: level.id, position: { x: 3000, y: 3000 }, mark: "TU-R" });
+    const file = exported(m.head);
+    const back = typeNamed(readBack(file).records, rated.typeName).definition;
+    expect(back.typeValues).toMatchObject({ kva: 112.625, kw: 75 });
+    const values = read(file).products.find((p) => p.name === "TU-R")?.typeValues?.values;
+    expect(values).toContainEqual(expect.objectContaining({ value: 112.625, unit: "kVA" }));
+  });
+
   it("the export keys a value in a standard home when the home alone wouldn't give the parameter back", () => {
     const keys = Object.fromEntries([...text.matchAll(/IFCPROPERTYSINGLEVALUE\('([^']+)',\$,IFCLABEL\('([a-z_]+;[a-z]+;[^']*)'\),\$\)/g)].map((m) => [m[1], m[2]]));
     expect(keys).toMatchObject({

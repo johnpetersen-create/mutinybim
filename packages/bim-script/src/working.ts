@@ -1,7 +1,7 @@
 import { withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import type { ScriptContext } from "./context";
-import type { ScriptBranchAction } from "./output";
+import type { ScriptBranchAction, ScriptRenderRequest } from "./output";
 import { ScriptReadError, type ModelSlice } from "./slice";
 
 /**
@@ -18,6 +18,7 @@ interface Working {
   readonly touchedIds?: () => readonly string[];
   readonly features?: ReadonlySet<string>;
   readonly slice?: ModelSlice;
+  readonly queueAutoCrop?: (request: ScriptRenderRequest, crop: () => ScriptRenderRequest["regionMm"]) => void;
   readonly recordBranchAction?: (action: ScriptBranchAction) => void;
 }
 
@@ -45,6 +46,17 @@ export class ScriptBuildError extends Error {
 function runInWorkingScope<T>(w: Working, fn: () => T): T {
   const run = w.features ? () => withUpgradePolicy((f) => w.features!.has(f), fn) : fn;
   return withPackSet(w.packs, run);
+}
+
+/** Keep the framing rule inside the kit. Pass only data to the render host, never the crop callback. */
+export function queueWorkingRender(
+  ctx: ScriptContext,
+  request: ScriptRenderRequest,
+  crop?: (model: ModelState) => ScriptRenderRequest["regionMm"],
+): void {
+  const w = WORKING.get(ctx);
+  if (!request.regionMm || !crop || !w?.queueAutoCrop) return ctx.render(request);
+  w.queueAutoCrop(request, () => runInWorkingScope(w, () => crop(w.model())));
 }
 
 /** The script's model as it is now (its own edits included), inside the model's add-ons and server feature policy. */

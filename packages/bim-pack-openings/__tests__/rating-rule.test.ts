@@ -119,6 +119,21 @@ describe("rating_not_checked", () => {
     expect(msgOf(m)[0]).toMatch(/rating table Test-only rating table: .+\.$/);
   });
 
+  it("reports conflicting matching rows in either order", () => {
+    const modelWithRows = (rows: number[][]) =>
+      oneDoor({ "arch.fire_resistance": 1 }, "45 min", [saveTable({ ...TEST_RATING_TABLE, rows })]);
+    const lower = [1, 0.6];
+    const higher = [1, 0.9];
+
+    expect(rulesOn(modelWithRows([lower]))).toEqual([]);
+    expect(rulesOn(modelWithRows([higher]))).toEqual([R.doorRatingMismatch]);
+    for (const rows of [[lower, higher], [higher, lower]]) {
+      const m = modelWithRows(rows);
+      expect(rulesOn(m)).toEqual([R.ratingNotChecked]);
+      expect(msgOf(m)[0]).toMatch(/disagree/i);
+    }
+  });
+
   it("a table missing its minimum column, or with a minimum that isn't a number", () => {
     // Batch 14 (Dot's batch 13 check, F8): a missing minimum column is refused at save; stored past that, the check stops.
     const noCol = { ...TEST_RATING_TABLE, columns: [{ key: "wall_rating_hr", label: "Wall" }, { key: "other", label: "Other" }] };

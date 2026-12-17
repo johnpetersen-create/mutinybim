@@ -1,5 +1,5 @@
 import { type BimElement, linkServing, serviceLinkName, type ConductorSet } from "@permitzip/bim-kernel";
-import { linkConstruction } from "../catalog/feeder-types";
+import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
 import { equipmentNameplate, type EquipmentNameplate } from "./equipment";
 import { electricalConnectorIds, electricalConnectorOf, electricalName } from "./systems";
 
@@ -34,6 +34,6 @@ export function equipmentConnectionOf(elements: Elements, partId: string): Equip
     voltage: demand?.voltage ?? null,
     poles: demand?.poles ?? null,
     nameplate: equipmentNameplate(elements, el),
-    circuit: link ? { linkId: link.id, name: serviceLinkName(elements, link), ratingA: link.electrical?.ratingA ?? null, conductors: linkConstruction(elements, link).conductors } : null,
+    circuit: link ? { linkId: link.id, name: serviceLinkName(elements, link), ratingA: electricalLinkDesign(link)?.ratingA ?? null, conductors: linkConstruction(elements, link).conductors } : null,
   };
 }

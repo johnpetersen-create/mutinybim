@@ -22,6 +22,8 @@ regexes = [
   '''^operational_12$''',
   # Station 9 benchmark chain step: a light's sheet-tag-x-y slug compared with key ===, not a credential.
   '''^el2-2-r0-pl03-8-40379-19568$''',
+  # Electrical part value name for the dwelling demand floor area ("electrical." prefix, m2 unit), not a credential.
+  '''^electrical\.demand_floor_area_m2$''',
 ]
 paths = [
   # A WebAuthn assertion recorded from a throwaway test authenticator (public test data).

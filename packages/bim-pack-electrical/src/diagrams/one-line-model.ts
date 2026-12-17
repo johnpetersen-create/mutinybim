@@ -1,4 +1,7 @@
 import { elementsOfKind, pushTo, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { secondaryBond } from "./transformer";
+import { equipmentRole } from "../connections/equipment-role";
+import { distributionOf, ratingKva } from "../connections/systems";
 import type { ElectricalOneLineNode, ElectricalOneLineSpec, OneLineEquipmentKind } from "./one-line-layout";
 
 /**
@@ -24,17 +27,7 @@ export interface OneLineFromModel {
 
 const KIND_WORDS: ReadonlyArray<readonly [RegExp, OneLineEquipmentKind]> = [
   [/switchboard|swbd/i, "switchboard"],
-  [/meter[\s_-]*(stack|center|bank)|multi-?meter/i, "switchboard"],
-  [/motor control|\bmcc\b/i, "mcc"],
-  [/transfer switch|\bats\b/i, "ats"],
-  [/transformer|xfmr/i, "transformer"],
-  [/generator|genset/i, "generator"],
   [/panel/i, "panelboard"],
-  [/fused/i, "fused_disconnect"],
-  [/disconnect|safety switch/i, "disconnect"],
-  [/variable frequency|\bvfd\b/i, "vfd"],
-  [/\bups\b|uninterruptible/i, "ups"],
-  [/meter/i, "meter"],
   [/motor/i, "motor"],
 ];
 
@@ -43,12 +36,11 @@ function value(part: PartInstance, type: PartTypeElement, key: string): string |
   return typeof v === "string" || typeof v === "number" ? v : null;
 }
 
-function ratings(part: PartInstance, type: PartTypeElement): string[] {
+function ratings(part: PartInstance, type: PartTypeElement, kva = value(part, type, "kva")): string[] {
   const out: string[] = [];
   const amps = value(part, type, "bus_rating") ?? value(part, type, "amps") ?? value(part, type, "rating");
   const volts = value(part, type, "voltage");
   const phases = value(part, type, "phases");
-  const kva = value(part, type, "kva");
   const first = [amps !== null ? `${amps}A` : null, volts !== null ? `${volts}V` : null, phases !== null ? `${phases}Ø` : null, kva !== null ? `${kva} kVA` : null].filter(Boolean).join(", ");
   if (first) out.push(first);
   const mains = value(part, type, "mains");
@@ -69,7 +61,7 @@ export function oneLineSpecFromModel(model: ModelState): OneLineFromModel {
     const panelName = value(el, type, "panel_name");
     const name = (typeof panelName === "string" && panelName.trim()) || el.mark || type.definition.typeName;
     const words = `${type.definition.familyName} ${type.definition.typeName}`;
-    const kind = KIND_WORDS.find(([re]) => re.test(words))?.[1] ?? "equipment";
+    const kind = equipmentRole(el, type) ?? KIND_WORDS.find(([re]) => re.test(words))?.[1] ?? "equipment";
     kindsFromNames.push({ name, kind });
     const fed = value(el, type, "fed_from");
     entries.push({ part: el, type, name, kind, fedFrom: typeof fed === "string" ? fed.trim() : "" });
@@ -104,11 +96,17 @@ export function oneLineSpecFromModel(model: ModelState): OneLineFromModel {
         : e.kind === "meter" && kids.length > 1
           ? "switchboard"
           : e.kind;
+    const transformer = kind === "transformer" ? distributionOf(model.elements, e.part) : null;
+    const bond = transformer ? secondaryBond(e.part, e.type, transformer) : null;
+    const kva = kind === "transformer" ? (transformer ? transformer.kva : ratingKva(e.type, e.part)) : undefined;
+    const lines = ratings(e.part, e.type, kva);
+    if (bond?.label) lines.push(bond.label);
     return {
       id: ids.get(e.part.id) ?? e.part.id,
       kind,
       name: e.name,
-      ...(ratings(e.part, e.type).length ? { ratings: ratings(e.part, e.type) } : {}),
+      ...(lines.length ? { ratings: lines } : {}),
+      ...(bond?.ground ? { ground: true } : {}),
       ...(kids.length ? { children: kids.map(node) } : {}),
     };
   };

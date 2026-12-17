@@ -7,6 +7,8 @@ import {
   ForkHistoryError,
   MODEL_SETTINGS_MERGE_ID,
   planCommit,
+  orphanedMarkups,
+  markupOwnerWarning,
   resolveThreeWayMerge,
   settingsAt,
   stateAt,
@@ -280,6 +282,7 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     ...decision.changeset,
     rebased: true,
   };
+  const warning = markupOwnerWarning(orphanedMarkups(decision.model, "whole-model"));
   const autoPart = autoMergedIds.length > 0 ? `, ${autoMergedIds.length} auto-merged` : "";
   const settingsPart =
     settingsMerged.nextSettings !== null
@@ -303,6 +306,6 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     ownChangeset,
     autoMergedIds,
     conflicts: [],
-    message: `Rebased "${branch.name}" onto Main Rev ${mainHead} (from Rev ${oldBase}; ${replayDesc}${autoPart}).`,
+    message: `Rebased "${branch.name}" onto Main Rev ${mainHead} (from Rev ${oldBase}; ${replayDesc}${autoPart}).${warning ? " " + warning : ""}`,
   };
 }

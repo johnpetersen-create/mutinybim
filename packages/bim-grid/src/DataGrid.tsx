@@ -49,7 +49,7 @@ export interface DataGridProps {
   readonly onRedo?: () => void;
   /** Fires when this person starts or stops editing a cell (drives "editing" presence). */
   readonly onEditingChange?: (cell: { rowKey: string; columnId: string } | null) => void;
-  readonly onActiveCellChange?: (cell: { rowKey: string; columnId: string } | null) => void;
+  readonly onActiveCellChange?: (cell: { rowKey: string; columnId: string; editable: boolean } | null) => void;
   readonly onColumnResize?: (columnId: string, width: number) => void;
   /** Shown instead of rows when `rows.count` is 0. */
   readonly emptyState?: ReactNode;
@@ -220,8 +220,12 @@ export function DataGrid(props: DataGridProps) {
       return;
     }
     const column = columns[active.col];
-    if (column) onActiveCellChange({ rowKey: rowKeyAt(active.row), columnId: column.id });
-  }, [active.row, active.col, rowCount, colCount, columns, rowKeyAt, onActiveCellChange]);
+    if (column) onActiveCellChange({
+      rowKey: rowKeyAt(active.row),
+      columnId: column.id,
+      editable: isEditable(column, rows.cellAt(active.row, column.id)),
+    });
+  }, [active.row, active.col, rowCount, colCount, columns, rows, rowKeyAt, onActiveCellChange]);
 
   const focusGrid = useCallback(() => {
     rootRef.current?.focus({ preventScroll: true });
