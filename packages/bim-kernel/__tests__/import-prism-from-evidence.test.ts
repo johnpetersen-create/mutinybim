@@ -122,6 +122,11 @@ describe("prismFromEvidence: from one extrusion", () => {
 });
 
 describe("prismFromEvidence: from faces, every one checked", () => {
+  it("leaves a large multi-level mesh linked at the reader's face and corner limits", () => {
+    const face = Array.from({ length: 64 }, (_, i) => P(Math.cos(i * Math.PI / 32), Math.sin(i * Math.PI / 32), i % 3));
+    expect(prismFromEvidence(faces(Array.from({ length: 4096 }, () => face)))).toBeNull();
+  });
+
   it("reads an L-shaped prism from whole faces far from the origin", () => {
     const far = L.map(([x, y]): Q => [x - 2e6, y + 7e6]);
     const found = prism(faces(prismFaces(far, 100, 1100)), 30);

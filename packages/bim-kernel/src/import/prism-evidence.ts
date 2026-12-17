@@ -61,10 +61,18 @@ export function prismFromEvidence(geometry: ImportGeometry, hintDeg = 0): Eviden
 
 /** A prism from faces: its outline is the bottom's edge, and then every face must lie on that prism, facing out. */
 function prismFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: number): EvidencePrism | string | null {
-  if (faces.length < 5 || faces.some((face) => face.length < 3 || face.some((p) => !finite(p)))) return null;
-  const zs = faces.flat().map((p) => p.z);
-  const z0 = Math.min(...zs), z1 = Math.max(...zs);
-  if (!(z1 - z0 > EPS_MM) || zs.some((z) => Math.abs(z - z0) > EPS_MM && Math.abs(z - z1) > EPS_MM)) return null;
+  if (faces.length < 5) return null;
+  // A mesh can have more corners than a function call accepts as arguments.
+  let z0 = Infinity, z1 = -Infinity;
+  for (const face of faces) {
+    if (face.length < 3) return null;
+    for (const p of face) {
+      if (!finite(p)) return null;
+      z0 = Math.min(z0, p.z);
+      z1 = Math.max(z1, p.z);
+    }
+  }
+  if (!(z1 - z0 > EPS_MM) || faces.some((face) => face.some((p) => Math.abs(p.z - z0) > EPS_MM && Math.abs(p.z - z1) > EPS_MM))) return null;
   // The bottom's outline: the edges of the bottom faces that no other bottom face shares, run round in order.
   const key = (p: Vec2) => `${p.x},${p.y}`;
   const directed = new Map<string, { from: Vec2; to: Vec2 }>();
