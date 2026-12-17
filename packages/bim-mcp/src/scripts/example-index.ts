@@ -32,6 +32,7 @@ export function withExampleTitles<T extends { examples: string[] }>(
  * replace a title unless the topic resolver confirms it reads the same recipe. */
 export function compactTaskHints<T extends { tasks: Record<string, string> }>(
   index: T, resolvesTo: (task: string) => string | undefined, limit = REFERENCE_INDEX_LIMIT,
+  mode: "redundant" | "all" = "all",
 ): T {
   let needed = JSON.stringify(index).length - limit + 1;
   if (needed <= 0) return index;
@@ -48,6 +49,7 @@ export function compactTaskHints<T extends { tasks: Record<string, string> }>(
       return at >= 0;
     });
     const priority = words.length < 2 ? 2 : repeated ? 0 : 1;
+    if (mode === "redundant" && priority !== 0) return [];
     return [{ task, name, saving, priority }];
   }).sort((a, b) => a.priority - b.priority || b.saving - a.saving);
   for (const { task, name, saving } of hints) {
@@ -59,7 +61,7 @@ export function compactTaskHints<T extends { tasks: Record<string, string> }>(
   return { ...index, tasks };
 }
 
-/** When even exact recipe aliases do not fit, spend remaining space on whole
+/** Spend remaining space on whole
  * namespace hints. Always retain each namespace and every top-level lookup. */
 export function compactNamespaceHints<T extends { kit: string[] }>(
   index: T, keys: readonly string[], limit = REFERENCE_INDEX_LIMIT,
@@ -74,4 +76,15 @@ export function compactNamespaceHints<T extends { kit: string[] }>(
     space -= extra;
   }
   return { ...index, kit };
+}
+
+/** Repeated words are cheap to omit. Preserve distinct recipe descriptions
+ * ahead of namespace examples, which are available by namespace lookup.
+ * Use other verified aliases only if the short namespace list still overflows. */
+export function compactReferenceHints<T extends { kit: string[]; tasks: Record<string, string> }>(
+  index: T, keys: readonly string[], resolvesTo: (task: string) => string | undefined, limit = REFERENCE_INDEX_LIMIT,
+): T {
+  const concise = compactTaskHints(index, resolvesTo, limit, "redundant");
+  const short = compactNamespaceHints(concise, keys, limit);
+  return compactTaskHints(short, resolvesTo, limit);
 }

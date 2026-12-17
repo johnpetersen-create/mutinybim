@@ -1,4 +1,4 @@
-import { compactNamespaceHints, compactTaskHints, REFERENCE_INDEX_LIMIT, withExampleTitles } from "./example-index";
+import { compactReferenceHints, REFERENCE_INDEX_LIMIT, withExampleTitles } from "./example-index";
 import { cappedElementIds, stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -2436,12 +2436,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             script_machine: blocked ? { ready: false, message: blocked } : { ready: true },
             ...referenceIndex(helpers.previews !== undefined, catalog.map(formatKitNamespaceLine)),
           }, KIT_EXAMPLES.map(({ title }) => title), REFERENCE_INDEX_LIMIT, (index) => {
-            const compact = compactTaskHints({
+            return compactReferenceHints({
               ...index,
               module: "@permitzip/bim-script: defineScript",
               ...(index.send_once ? { send_once: `script_id; topic:"${SENDING_SCRIPTS.name}"` } : {}),
-            }, (task) => kitTopic(task.toLowerCase())?.name);
-            return compactNamespaceHints(compact, catalog.map((entry) => entry.namespace));
+            }, catalog.map((entry) => entry.namespace), (task) => kitTopic(task.toLowerCase())?.name);
           }));
         };
         if (!args.target_add_ons) return answer();

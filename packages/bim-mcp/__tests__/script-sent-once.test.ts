@@ -14,7 +14,7 @@
  * The runner here answers every run with one fixed output (the real runner is
  * proved by oss-local-end-to-end), so the cases read what the tools sent it.
  */
-import { compactNamespaceHints, compactTaskHints, withExampleTitles } from "../src/scripts/example-index";
+import { compactNamespaceHints, compactReferenceHints, compactTaskHints, withExampleTitles } from "../src/scripts/example-index";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -339,6 +339,19 @@ describe("script-sent-once", () => {
     expect(compactNamespaceHints(index, keys, limit + 1)).toEqual(short);
     expect(compactNamespaceHints(index, keys, limit).kit).toEqual(["routes", index.kit[1], "parts"]);
     expect(index.kit[0]).toBe('routes (5): "duct"');
+  });
+
+  it("spends space on distinct recipe names before optional namespace examples", () => {
+    const tasks = { "load path": "Follow gravity through the frame" };
+    const index = { tasks, kit: ["frame (4): beams"], examples: ["example"] };
+    const resolve = (task: string) => task === "load path" ? tasks[task] : undefined;
+    const short = { ...index, kit: ["frame"] };
+    const size = JSON.stringify(short).length;
+    expect(compactReferenceHints(index, ["frame"], resolve, size + 1)).toEqual(short);
+    const fallback = compactReferenceHints(index, ["frame"], resolve, size);
+    expect(fallback.tasks).toEqual({ "load path": "load path" });
+    expect(JSON.stringify(fallback).length).toBeLessThan(size);
+    expect(compactReferenceHints(index, ["frame"], () => undefined, size).tasks).toEqual(tasks);
   });
 
   it("prefers redundant task hints and only compacts tasks resolving to the same recipe", () => {
