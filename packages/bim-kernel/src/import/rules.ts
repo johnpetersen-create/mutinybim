@@ -38,6 +38,7 @@ import { drawnWidth } from "../routing/pipe/geometry";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
+import { DEPTH_FIELD_OPTION, footingBlock } from "./footing-block";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { unevenLayers } from "./uneven-layers";
@@ -2093,13 +2094,12 @@ const component: ImportRuleDef = {
     if (typeof category !== "string") return fail(`${ctx.cls.label} doesn't say which kind of component it is`);
     const b = readableBounds(p);
     if (!b) return fail(SIZE_UNREAD);
+    if (category === "footing") return footingRecord(p, ctx, level, b);
     const position = roundPlan({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
-    const footing = category === "footing";
-    const prism = footing ? verticalPrism(p.geometry) : null;
-    const turn = (prism && rectangularTurn(p, prism.outline)) ?? uprightTurn(p);
-    const z = footing ? b.max.z : turn ? p.placement?.origin.z : undefined;
+    const turn = uprightTurn(p);
+    const z = turn ? p.placement?.origin.z : undefined;
     const record: Component = {
-      ...(footing ? memberBase(ctx, p, level) : base(ctx, p, level)),
+      ...base(ctx, p, level),
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),
@@ -2111,6 +2111,33 @@ const component: ImportRuleDef = {
     return { ok: true, records: [record] };
   },
 };
+
+/**
+ * A footing as the level block its shape proves to be (`footing-block.ts`), placed at its top; its depth goes to the
+ * field its class names (`depthField`), where its body, quantity and export read it.
+ */
+function footingRecord(p: ImportProduct, ctx: ImportRuleContext, level: Level, b: { readonly min: ImportPoint; readonly max: ImportPoint }): ImportRuleResult {
+  const found = footingBlock(p, b.max.z - b.min.z, (q) => (q.placement && q.placement.zAxis.z >= UPRIGHT_COS ? (Math.atan2(q.placement.xAxis.y, q.placement.xAxis.x) * 180) / Math.PI : null));
+  if ("reason" in found) return fail(found.reason);
+  const { origin, size } = found.block;
+  const position = roundPlan(origin);
+  const deg = Math.round(found.block.rotationDeg * 1000) / 1000;
+  const rotationDeg = ((deg % 360) + 360) % 360;
+  const depthField = ctx.options[DEPTH_FIELD_OPTION];
+  const record = memberBase(ctx, p, level);
+  const component: Component = {
+    ...record,
+    ...(typeof depthField === "string" ? { values: { ...record.values, [depthField]: steady(size.z) } } : {}),
+    kind: "component",
+    category: "footing",
+    typeName: typeNameOf(p, nameOf(p)),
+    position,
+    size: { x: steady(size.x), y: steady(size.y) },
+    rotationDeg,
+    placement: { kind: "point", levelId: level.id, position, offsetMm: round(origin.z + size.z - level.elevationMm), rotationDeg },
+  };
+  return { ok: true, records: [component] };
+}
 
 export const KERNEL_IMPORT_RULES: readonly ImportRuleDef[] = [wall, slab, ceiling, room, column, beam, opening, runSegment, runFitting, part, component, ...KERNEL_LINK_IMPORT_RULES];
 
