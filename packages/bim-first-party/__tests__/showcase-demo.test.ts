@@ -24,6 +24,7 @@ import { S601_WEIGHT_WARNINGS } from "./showcase-precast-weights";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-variants";
 import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
+import { FOOTING_BODY_IDS } from "../src/seed/showcase-footing-bodies";
 import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
 import { REJOIN_DIFFUSER } from "../src/seed/showcase-typical-floor-rejoin";
 import { CHANGE_HEIGHT_REGISTERS } from "../src/seed/showcase-change-height";
@@ -928,6 +929,7 @@ describe("createShowcaseDemoModel", () => {
       "S-502",
       "S-503",
       "S-504",
+      "S-505",
       "S-601",
       regionSheet,
     ].sort());
@@ -1318,7 +1320,8 @@ describe("createShowcaseDemoModel", () => {
     // represented (#1214). S-202 intentionally has no modeled supports.
     // S-601's precast bay (#1226) is left out: the load path doesn't yet follow a tee onto a girder's ledge (#1214),
     // and its concrete members have no catalogue section to weigh. Its seats are checked by struct.bearing_length.
-    const bay = new Set<string>(Object.values(SHOWCASE_PRECAST_BAY_IDS).flat());
+    // S-505's footings (footings of every kind drawn at their thickness) stand under no column, so they carry no load.
+    const bay = new Set<string>([...Object.values(SHOWCASE_PRECAST_BAY_IDS).flat(), ...FOOTING_BODY_IDS]);
     const unsupported = ["s501-dt1", "s501-dt2", "s501-dt3", "s501-sp1", "s501-sp2",
       "ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n"];
     expect(lp.unsupportedBeamEnds.filter((u) => !bay.has(u.beamId)).map((u) => u.beamId).sort()).toEqual(unsupported.flatMap((id) => [id, id]).sort());

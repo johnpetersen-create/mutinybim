@@ -260,6 +260,22 @@ describe("examples: every showcase script runs through the core tools", () => {
       .toEqual(["Beam Concrete Takeoff", "Precast Bay Beam Concrete Takeoff"]);
   }, 180_000);
 
+  it("footing-concrete-volume schedules a pad's and a strip footing's concrete, and a blank for the strip footing with no thickness", async () => {
+    const result = await run("footing-concrete-volume");
+    expect(result.report).toEqual([{
+      label: "Footing concrete takeoff",
+      value: {
+        rows: [
+          { mark: "FV-P1", cubicYards: 1.85 },
+          { mark: "FV-S1", cubicYards: 2.22 },
+          { mark: "FV-S2", cubicYards: null },
+        ],
+        totalCubicYards: Math.round((5 * 5 * 2 + 30 * 2 * 1) / 27 * 100) / 100,
+      },
+    }]);
+    expect(ofKind(result.model, "component").map((c) => field<string>(c, "classId")).sort()).toEqual(["struct.footing", "struct.footing", "struct.footing_pad"]);
+  }, 120_000);
+
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {
     const result = await run("budget-reconciliation");
     expect(result.steps).toBe(0);

@@ -332,6 +332,18 @@ Read the concrete volume of beams drawn as plain beams (cast-in-place, or precas
 
 Uses: `building.beam`, `documents.schedule`, `documents.scheduleRows`, `cost.takeoff`
 
+## Footing concrete volume
+
+Task: footing concrete volume
+
+Read the concrete volume of footings of every kind (pad, strip or wall footings, footings imported from IFC) from a schedule of struct.footing with qto.volume in cubic yards and a total. A footing is drawn in 3D and sections and measured as its plan size × its thickness (struct.footing_thickness_mm, its own or its type's) below its top of footing. A pad footing with no thickness assumes 18 in.; any other footing with none has no body and no volume (a blank cell, never zero). An IfcFooting that is one level rectangular block comes in with the file's depth as its thickness; any other shape stays linked with the reason.
+
+1. building.footing with width, depth, thickness and baseOffset (top of footing below the level); classId: "struct.footing" for a strip or wall footing, the default struct.footing_pad for a pad under a column.
+2. documents.schedule with classes ["struct.footing"] and columns thickness and { path: "qto.volume", unit: "yd3", total: true }; totals: true.
+3. documents.scheduleRows: cells["qto.volume"] is m³ (null when a footing other than a pad states no thickness); totals["qto.volume"] is the sum.
+
+Uses: `building.footing`, `documents.schedule`, `documents.scheduleRows`
+
 ## Precast concrete framing and its concrete volume
 
 Task: precast concrete

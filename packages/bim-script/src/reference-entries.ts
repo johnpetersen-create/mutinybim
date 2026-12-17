@@ -4747,6 +4747,19 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     example: KIT_EXAMPLE_SOURCES["beam-concrete-volume"]!,
   },
   {
+    name: "Footing concrete volume",
+    task: "footing concrete volume",
+    summary: "Read the concrete volume of footings of every kind (pad, strip or wall footings, footings imported from IFC) from a schedule of struct.footing with qto.volume in cubic yards and a total. A footing is drawn in 3D and sections and measured as its plan size × its thickness (struct.footing_thickness_mm, its own or its type's) below its top of footing. A pad footing with no thickness assumes 18 in.; any other footing with none has no body and no volume (a blank cell, never zero). An IfcFooting that is one level rectangular block comes in with the file's depth as its thickness; any other shape stays linked with the reason.",
+    steps: [
+      "building.footing with width, depth, thickness and baseOffset (top of footing below the level); classId: \"struct.footing\" for a strip or wall footing, the default struct.footing_pad for a pad under a column.",
+      "documents.schedule with classes [\"struct.footing\"] and columns thickness and { path: \"qto.volume\", unit: \"yd3\", total: true }; totals: true.",
+      "documents.scheduleRows: cells[\"qto.volume\"] is m³ (null when a footing other than a pad states no thickness); totals[\"qto.volume\"] is the sum.",
+    ],
+    uses: ["building.footing", "documents.schedule", "documents.scheduleRows"],
+    topics: ["footing", "strip footing", "wall footing", "pad footing", "concrete volume", "cubic yards", "qto.volume", "footing schedule", "footing thickness", "struct.footing_thickness_mm", "imported footing", "IfcFooting", "concrete takeoff"],
+    example: KIT_EXAMPLE_SOURCES["footing-concrete-volume"]!,
+  },
+  {
     name: "Precast concrete framing and its concrete volume",
     task: "precast concrete",
     summary: "Draw a precast parking bay (columns, an L-beam, an inverted-tee girder, double tees and spandrels) with the Structural pack's precast catalogue, then read its concrete volume and weight by member class and price it with a private book.",
