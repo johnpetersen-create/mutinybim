@@ -82,6 +82,7 @@ describe("boxFromEvidence", () => {
   });
 
   it.each<[string, ImportGeometry]>([
+    ["a tilted profile with an open loop", extrusion([P(0, 0, 0), P(100, 0, 100), P(100, 100, 100), P(0, 100, 0), P(0, 10, 0)], P(-3000, 0, 3000))],
     ["a skewed push", extrusion([P(0, 0, 0), P(100, 0, 0), P(100, 100, 0), P(0, 100, 0)], P(10, 0, 3000))],
     ["a parallelogram", extrusion([P(0, 0, 0), P(100, 0, 0), P(110, 100, 0), P(10, 100, 0)], P(0, 0, 3000))],
     ["a flat outline", extrusion([P(0, 0, 0), P(100, 0, 0), P(100, 100, 0), P(0, 100, 0)], P(0, 0, 0))],

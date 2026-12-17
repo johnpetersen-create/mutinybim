@@ -116,7 +116,14 @@ export function boxFromEvidence(geometry: ImportGeometry, hintDeg = 0): Evidence
     const square = edges.every((e, i) => edges.every((f, j) => j <= i || Math.abs(dot(e, f)) <= 1e-9 * len(e) * len(f)));
     if (!square || edges.some((e) => len(e) <= EPS_MM)) return null;
     const flat = edges.filter((e) => Math.abs(e.z) <= EPS_MM);
-    if (flat.length !== 2 || !edges.some((e) => plan(e) <= EPS_MM)) return "tilted";
+    if (flat.length !== 2 || !edges.some((e) => plan(e) <= EPS_MM)) {
+      // Unlike a proposed upright box, this diagnostic never reaches matchesPartBox. A single square corner
+      // is also possible on a trapezoid, so prove the opposite edge and the closing point here.
+      const d = solid.base[3]!;
+      if (solid.outerBound || solid.circle || solid.holes || solid.topCuts || len(sub(sub(d, a), sub(c, b))) > EPS_MM
+        || (solid.base[4] && len(sub(solid.base[4], a)) > EPS_MM)) return null;
+      return "tilted";
+    }
     level = longest(flat);
     corners = solid.base.flatMap((p) => [p, { x: p.x + solid.along.x, y: p.y + solid.along.y, z: p.z + solid.along.z }]);
   } else {

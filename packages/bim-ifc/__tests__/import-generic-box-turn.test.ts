@@ -197,6 +197,15 @@ describe("importIfc: what isn't exactly a level box still stays linked", () => {
     expect(linkedReasons(plan)).toEqual([{ reason: TILTED, count: 1 }]);
   });
 
+  it("does not call a leaning trapezoid a tilted box just because its first two edges meet at right angles", () => {
+    const t = start();
+    const body = t.body([t.extrude(t.polygon([[0, 0], [150, 0], [150, 50], [0, 40]]), 2100)]);
+    placed(t, "IFCMEMBER", [9000, 1000, 2000], [1, 0, 1], [0, 1, 0], body, ".MULLION.");
+    const plan = importIfc(t.text(), opts);
+    expect(ofKind(plan.records, "part")).toEqual([]);
+    expect(linkedReasons(plan)).toEqual([{ reason: UNSURE, count: 1 }]);
+  });
+
   it.each<[string, (t: IfcText) => number]>([
     ["a notched outline", (t) => t.extrude(t.polygon([[0, 0], [200, 0], [200, 90], [190, 90], [190, 100], [0, 100]]), 3000)],
     ["a hollow section", (t) => t.extrude(t.add("IFCRECTANGLEHOLLOWPROFILEDEF", ".AREA.,$,$,100.,100.,5.,$,$"), 3000)],
