@@ -81,7 +81,7 @@ describe("prismFromEvidence: from one extrusion", () => {
   });
 
   it("says a prism pushed level lies on its side", () => {
-    expect(prismFromEvidence(extrusion(L.map(([x, y]): Q => [x, 0]), 0, P(0, 0, 0), { base: L.map(([x, y]) => P(0, x, y)), along: P(800, 0, 0) }))).toBe(LYING_PRISM);
+    expect(prismFromEvidence(extrusion(L.map(([x]): Q => [x, 0]), 0, P(0, 0, 0), { base: L.map(([x, y]) => P(0, x, y)), along: P(800, 0, 0) }))).toBe(LYING_PRISM);
   });
 
   it("calls a slanted push, or an outline not level, tilted", () => {

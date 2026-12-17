@@ -293,7 +293,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
         } else {
           const outline = prim.profile.map((q) => world(q.x, q.y));
           // An outline with a notch (an L, a T) is a mesh of itself; a piece is convex, so it would fill the notch.
-          const shape = modeled || mesh || convex(outline) ? null : prismMesh(outline, z + prim.z, z + prim.z + prim.height);
+          const shape: ReturnType<typeof prismMesh> = modeled || mesh || convex(outline) ? null : prismMesh(outline, z + prim.z, z + prim.z + prim.height);
           if (shape) mesh = shape;
           else pieces.push(prism(hull2(outline), z + prim.z, z + prim.z + prim.height));
         }
