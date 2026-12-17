@@ -392,14 +392,33 @@ describe("what a room keeps of the file", () => {
     expect(plan.report.notes.filter((n) => n.startsWith("M1:"))).toEqual([expect.stringMatching(/^M1: its floor is .+ above its level in the file, and a room here sits on its level$/)]);
   });
 
-  it("an opening the file cuts out of it comes in with a note, its area whole", () => {
-    const f = start();
-    const s = space(f, "O1", brep(f, prismFaces(SQ)));
-    const o = f.add("IFCOPENINGELEMENT", `${f.guid()},$,'O',$,$,#${f.place(f.storeyPlacements.get("Level 1") ?? null, f.axis3([1000, 1000, 0]))},#${f.body([f.extrude(f.rect(1000, 1000), H)])},$,.OPENING.`);
-    f.add("IFCRELVOIDSELEMENT", `${f.guid()},$,$,$,#${s},#${o}`);
-    const plan = importIfc(f.text(), opts);
-    expect(rooms(plan).map((r) => r.areaSqM)).toEqual([12]);
-    expect(plan.report.notes).toContain("O1: the file cuts 1 opening out of it, and a room here keeps none, so its area doesn't take it off");
+  it("keeps a room linked when a separate opening makes its net area uncertain", () => {
+    for (const kind of ["Brep", "SweptSolid"]) {
+      const f = start();
+      const body = kind === "Brep" ? brep(f, prismFaces(SQ)) : f.extrude(f.polygon(SQ), H);
+      const s = space(f, "O1", body, [0, 0, 0], kind);
+      const o = f.add("IFCOPENINGELEMENT", `${f.guid()},$,'O',$,$,#${f.place(f.storeyPlacements.get("Level 1") ?? null, f.axis3([1000, 1000, 0]))},#${f.body([f.extrude(f.rect(1000, 1000), H)])},$,.OPENING.`);
+      f.add("IFCRELVOIDSELEMENT", `${f.guid()},$,$,$,#${s},#${o}`);
+      const plan = importIfc(f.text(), opts);
+      expect(rooms(plan)).toEqual([]);
+      expect(linkedReasons(plan)).toContain("the file cuts openings separately, so the room's net floor area can't be verified");
+    }
+  });
+
+  it("subtracts two separate shafts but never subtracts their overlap twice", () => {
+    const withShafts = (dx: number) => {
+      const f = start();
+      const shafts = [SHAFT, SHAFT.map(([x, y]): P2 => [x + dx, y + 500])];
+      const bottom = shafts.map((h) => [...h].reverse().map(([x, y]): P3 => [x, y, 0]));
+      const top = shafts.map((h) => h.map(([x, y]): P3 => [x, y, H]));
+      const walls = shafts.flatMap((h) => sideFaces([...h].reverse(), 0, H));
+      space(f, "1", brep(f, [...prismFaces(SQ), ...walls], new Map([[0, bottom], [1, top]])));
+      return importIfc(f.text(), opts);
+    };
+    expect(rooms(withShafts(1600)).map((r) => r.areaSqM)).toEqual([10]);
+    const overlap = withShafts(500);
+    expect(rooms(overlap)).toEqual([]);
+    expect(linkedReasons(overlap)).toEqual([expect.stringContaining("holes 1 and 2 overlap")]);
   });
 });
 

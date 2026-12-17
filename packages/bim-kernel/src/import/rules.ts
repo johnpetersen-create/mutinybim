@@ -31,7 +31,7 @@ import { elementSolid } from "../drawing/solids";
 import { OPENING_SILL_KEY, OPENING_VOID_ROW } from "../hosting/rows";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { wallBaseAtMm } from "../placement/surface-bind";
-import { areaHolesProblem } from "../placement/area-holes";
+import { areaHolesProblem, areaRingsProblem } from "../placement/area-holes";
 import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { drawnWidth } from "../routing/pipe/geometry";
@@ -612,14 +612,16 @@ const room: ImportRuleDef = {
       return fail(unread ? `its outline is ${unread}` : "its outline couldn't be read as a floor plan");
     }
     const outline = prism.outline.map(roundPlan);
-    // A crossing outline has no one inside: its area would come out wrong (a bow tie's as nothing).
-    if (selfIntersects(outline)) return fail("its outline crosses itself");
+    // Validate the rounded placement as stored. Even a closed shell can describe intersecting shafts.
     const holes = prism.holes.map((h) => h.map(roundPlan));
+    const problem = areaRingsProblem(outline, holes);
+    if (problem) return fail(selfIntersects(outline) ? "its outline crosses itself" : `its floor outline can't be kept (${problem})`);
+    // As with slabs, IfcRelVoidsElement cuts are separate from the prism's own profile holes.
+    if ((p.openings ?? 0) > 0) return fail("the file cuts openings separately, so the room's net floor area can't be verified");
     const net = outlineArea(outline) - holes.reduce((sum, h) => sum + outlineArea(h), 0);
     // A room keeps its outline and area only: say what of the file it doesn't keep, where that matters.
     const off = prism.bottom - level.elevationMm;
     if (Math.abs(off) > ROOM_FLOOR_NOTE_MM) ctx.note(`${nameOf(p)}: its floor is ${lengthText(Math.abs(off))} ${off > 0 ? "above" : "below"} its level in the file, and a room here sits on its level`);
-    if ((p.openings ?? 0) > 0) ctx.note(`${nameOf(p)}: the file cuts ${p.openings} opening${p.openings === 1 ? "" : "s"} out of it, and a room here keeps none, so its area doesn't take ${p.openings === 1 ? "it" : "them"} off`);
     const record: Room = {
       ...base(ctx, p, level),
       kind: "room",
