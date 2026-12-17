@@ -1317,8 +1317,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // A box read from flat faces runs along the one edge its stated length names; with no such edge, which way it runs is unknown.
     if (shape.facedBoxEdges && shape.facedBoxEdges.filter((edge) => runLength !== undefined && Math.abs(edge - runLength) <= FACED_BOX_LENGTH_MM).length !== 1) shape.unread ??= FACED_BOX_UNREAD;
     // A pipe the file names no material for, whose Revit properties do (`revitPipeMaterialOf`).
-    const revitMaterial = pipe && fileMaterial === null && typeof storedRun?.material !== "string" && typeof storedRun?.materialId !== "string" ? revitPipeMaterialOf(sets) : null;
-    const runSizing = labelNominalMm === null || nominalMm !== undefined || storedRun || revitMaterial?.material ? {
+    const revitMaterial = pipe && fileMaterial === null && typeof storedRun?.material !== "string" && typeof storedRun?.materialId !== "string" ? revitPipeMaterialOf(runValues) : undefined;
+    const runSizing = labelNominalMm === null || nominalMm !== undefined || storedRun || revitMaterial === null || revitMaterial?.material ? {
+      ...(revitMaterial === null ? { conflictingMaterialLabels: true } : {}),
       ...(nominalMm !== undefined ? { nominalMm } : {}),
       ...(labelNominalMm === null ? { conflictingNominalLabels: true } : {}),
       ...(typeof labelNominalMm === "number" ? { nominalFromLabel: true } : {}),

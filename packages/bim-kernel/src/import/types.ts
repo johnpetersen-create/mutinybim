@@ -310,6 +310,8 @@ export interface ImportProduct {
     readonly nominalFromLabel?: boolean;
     /** Incompatible label sizes must not silently fall back to the outside diameter. */
     readonly conflictingNominalLabels?: boolean;
+    /** A shared outside diameter cannot distinguish conflicting material names. */
+    readonly conflictingMaterialLabels?: boolean;
   };
   /**
    * The length the file states for a straight run piece, mm, apart from its shape (a base quantity, or another

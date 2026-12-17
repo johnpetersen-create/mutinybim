@@ -8,6 +8,7 @@ import type { ImportGroup, ParamValue } from "@permitzip/bim-kernel";
  * ("PSet_Revit_Mechanical"), and "Material" there or in its type's ("PSet_Revit_Type_Mechanical").
  */
 
+type Property = { readonly set: string; readonly name: string; readonly value: ParamValue };
 type Sets = Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
 
 const MECHANICAL_SET = /^(?:PSet_Revit_)?(?:Type_)?Mechanical$/i;
@@ -69,15 +70,23 @@ const PIPE_MATERIALS: Readonly<Record<string, string>> = {
   "cast iron": "cast_iron",
 };
 
-/**
- * A pipe's material as its Revit properties name it: the file's own words, and the catalog's id for them when they
- * are among Revit's words above (null: match them by name). Null when they name none.
- */
-export function revitPipeMaterialOf(sets: Sets): { readonly material: string | null; readonly words: string } | null {
-  const words = text(sets, "Material");
-  if (!words || /^(?:material|n\/a|<by category>)$/i.test(words)) return null;
-  const key = words.toLowerCase().replace(/\s+/g, " ");
-  return { material: PIPE_MATERIALS[key] ?? null, words };
+/** Compare all material observations before property sets are flattened. As for sizes,
+ * undefined means absent and null means a conflict. A generic plastic label cannot identify a polymer. */
+export function revitPipeMaterialOf(values: readonly Property[]): { readonly material: string | null; readonly words: string } | null | undefined {
+  let first: { material: string | null; words: string } | undefined;
+  let identity: string | undefined;
+  for (const { set, name, value } of values) {
+    if (name !== "Material" || !MECHANICAL_SET.test(set) || typeof value !== "string") continue;
+    const words = value.trim();
+    if (!words || /^(?:material|n\/a|<by category>)$/i.test(words)) continue;
+    const key = words.toLowerCase().replace(/\s+/g, " ");
+    const material = Object.hasOwn(PIPE_MATERIALS, key) ? PIPE_MATERIALS[key] ?? null : null;
+    const current = material ?? key;
+    if (identity !== undefined && current !== identity) return null;
+    identity = current;
+    first ??= { material, words };
+  }
+  return first;
 }
 
 /** Where a straight run piece's length is stated: the standard base quantities, then Revit's own dimensions. */
@@ -112,7 +121,7 @@ const DN_INCHES: Readonly<Record<string, number>> = {
  * Compare every recognized label before property sets with identical names are collapsed.
  * Undefined means no readable size. Null means the labels disagree, so OD cannot settle the size.
  */
-export function revitNominalMm(values: readonly { set: string; name: string; value: ParamValue }[]): number | null | undefined {
+export function revitNominalMm(values: readonly Property[]): number | null | undefined {
   let nominal: number | undefined;
   for (const { set, name, value: label } of values) {
     if (name !== "Size" || !SIZE_SET.test(set)) continue;

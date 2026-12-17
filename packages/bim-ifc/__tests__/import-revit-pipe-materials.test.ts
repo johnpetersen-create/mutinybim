@@ -59,3 +59,37 @@ describe("a pipe's material from its Revit properties", () => {
     expect(p.report.notes.filter((n) => n.startsWith("Pipes the file says"))).toEqual([]);
   });
 });
+
+describe("the material is independent of the order of the file's property sets", () => {
+  it.each([
+    ["Copper", "CPVC", 15.875],
+    ["ABS", "PVC", 48.26],
+    ["Plastic", "PVC", 48.26],
+  ] as const)("keeps conflicting %s and %s labels linked in both orders, even in identically named sets", (left, right, od) => {
+    for (const set of ["Mechanical", "PSet_Revit_Mechanical"]) {
+      for (const [first, second] of [[left, right], [right, left]] as const) {
+        const t = start();
+        const pipe = segment(t, "IFCPIPESEGMENT", "Uncertain", [0, 0, 3000], [3000, 0, 3000], { r: od / 2 });
+        t.pset("Mechanical", [pipe.id], { ...SANITARY, Material: first });
+        t.pset(set, [pipe.id], { Material: second });
+        const p = plan(t);
+        expect(sizes(p)).toEqual([]);
+        expect(linkedReasons(p)).toEqual(["its material labels disagree"]);
+        expect(p.report.pipeSizeReview?.groups ?? []).toEqual([]);
+      }
+    }
+  });
+
+  it("accepts equivalent labels and preserves a directly associated IFC material over conflicting hints", () => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Steel", [0, 0, 3000], [3000, 0, 3000], { r: R_1_5 });
+    const b = segment(t, "IFCPIPESEGMENT", "Waste", [0, 1500, 3000], [3000, 1500, 3000], { r: R_1_5 });
+    t.pset("Mechanical", [a.id, b.id], { ...SANITARY, Material: "Steel" });
+    t.pset("PSet_Revit_Type_Mechanical", [a.id], { Material: "  CARBON  steel " });
+    t.pset("PSet_Revit_Type_Mechanical", [b.id], { Material: "PVC" });
+    material(t, "ABS", [b.id]);
+    const p = plan(t);
+    expect(linkedReasons(p)).toEqual([]);
+    expect(sizes(p)).toEqual([expect.objectContaining({ material: "steel" }), expect.objectContaining({ material: "abs" })]);
+  });
+});
