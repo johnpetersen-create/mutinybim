@@ -731,16 +731,16 @@ export class GeometryReader {
         if (typeof prism === "string" && opts.meshPrisms) prism = this.shellCuts(e.args[0], frame, opts) ?? prism;
         // Failing those, the shared path: its faces, triangles put back together (`fitFaces`).
         if (typeof prism === "string") {
-          const again = this.fitFaces(this.shellFaces(e.args[0], frame), opts);
+          const again = this.fitFaces(this.shellFaces(e.args[0], frame, opts.explainFaces), opts);
           if (again && typeof again !== "string") prism = again;
         } else if (prism && opts.memberSections) prism = roundMemberPrism(prism);
         // A brep says its shell is closed; a room's faces must show it, and enclose the prism's volume (`roomPrismProblem`).
-        if (prism && typeof prism !== "string" && opts.explainFaces) prism = roomPrismProblem(this.shellFaces(e.args[0], frame), prism) ?? prism;
+        if (prism && typeof prism !== "string" && opts.explainFaces) prism = roomPrismProblem(this.shellFaces(e.args[0], frame, true), prism) ?? prism;
         if (prism && typeof prism !== "string") {
           this.pushPrism(prism, out);
           return;
         }
-        if (opts.explainFaces) out.facesWhy ??= roomFacesWhy(this.shellFaces(e.args[0], frame), prism ?? "");
+        if (opts.explainFaces) out.facesWhy ??= roomFacesWhy(this.shellFaces(e.args[0], frame, true), prism ?? "");
         this.brepPoints(e.args[0], frame, out);
         out.unread ??= "a mesh";
         return;
@@ -751,13 +751,13 @@ export class GeometryReader {
         const sets = e.args[0]?.kind === "list" ? e.args[0].items : [];
         // One closed set of faces is a solid like a brep's shell (Revit writes "Compound Ceiling" coverings so): a prism reads as one.
         const prism = sets.length === 1 && (opts.meshPrisms || opts.meshPrismsAlong)
-          ? this.fitFaces(this.shellFaces(sets[0], frame), opts, () => this.shellCuts(sets[0], frame, opts))
+          ? this.fitFaces(this.shellFaces(sets[0], frame, opts.explainFaces), opts, () => this.shellCuts(sets[0], frame, opts))
           : null;
         if (prism && typeof prism !== "string") {
           this.pushPrism(prism, out);
           return;
         }
-        if (opts.explainFaces) out.facesWhy ??= sets.length === 1 ? roomFacesWhy(this.shellFaces(sets[0], frame), prism ?? "") : ROOM_SEPARATE_SOLIDS;
+        if (opts.explainFaces) out.facesWhy ??= sets.length === 1 ? roomFacesWhy(this.shellFaces(sets[0], frame, true), prism ?? "") : ROOM_SEPARATE_SOLIDS;
         for (const set of sets) this.brepPoints(set, frame, out);
         // Several sets: several solids (a joist's chords and webs), none of them the whole member.
         out.unread ??= sets.length > 1 ? SEPARATE_SOLIDS : "a mesh";
@@ -951,9 +951,11 @@ export class GeometryReader {
 
   /**
    * A shell's faces (an IfcClosedShell, IfcOpenShell or IfcConnectedFaceSet of IfcPolyLoop bounds) in world space,
-   * each its loops with the outer bound first. Else, in words, why not.
+   * each its loops with the outer bound first. Else, in words, why not. For a room (`room`), each bound's Orientation
+   * flag is honoured (.F. runs its points the other way), and a face with no IfcFaceOuterBound takes its largest loop
+   * as its outline, as IFC allows a face whose bounds are all IfcFaceBound, listed in any order.
    */
-  shellFaces(shellRef: StepToken | undefined, frame: Frame): MeshFace[] | string {
+  shellFaces(shellRef: StepToken | undefined, frame: Frame, room = false): MeshFace[] | string {
     const shell = this.entity(shellRef);
     const faceRefs = shell?.args[0]?.kind === "list" ? shell.args[0].items : [];
     if (faceRefs.length > MESH_MAX_PIECES) return "too many faces";
@@ -974,7 +976,14 @@ export class GeometryReader {
           if (!q) return "a face that couldn't be read";
           pts.push(apply(frame, q));
         }
-        loops.push(pts);
+        const flag = this.entity(bound)?.args[1];
+        loops.push(room && flag?.kind === "enum" && flag.value === "F" ? pts.reverse() : pts);
+      }
+      if (room && loops.length > 1 && !sorted.some((b) => this.entity(b)?.type === "IFCFACEOUTERBOUND")) {
+        const size = (loop: readonly ImportPoint[]): number => Math.hypot(...Object.values(areaVector(loop)));
+        const largest = loops.reduce((best, loop) => (size(loop) > size(best) ? loop : best));
+        loops.splice(loops.indexOf(largest), 1);
+        loops.unshift(largest);
       }
       faces.push({ loops });
     }

@@ -40,13 +40,25 @@ function prismFaces(outline: readonly P2[], z0 = 0, height = H): P3[][] {
   return [[...outline].reverse().map(([x, y]): P3 => [x, y, z0]), outline.map(([x, y]): P3 => [x, y, z0 + height]), ...sideFaces(outline, z0, height)];
 }
 
+/** How `brep` writes a face's bounds: every one a plain IfcFaceBound, holes listed first, and outlines marked .F. */
+interface BoundsAs {
+  readonly plain?: boolean;
+  readonly holesFirst?: boolean;
+  /** These faces' outlines are written .F. with their points reversed: the same face, written the other way. */
+  readonly flipped?: ReadonlySet<number>;
+  /** These faces' outlines are marked .F. with their points left as they are: the face turned round. */
+  readonly markedOnly?: ReadonlySet<number>;
+}
+
 /** A faceted brep of `faces`; `holes` adds inner loops to a face by its index. */
-function brep(f: IfcText, faces: readonly (readonly P3[])[], holes: ReadonlyMap<number, readonly (readonly P3[])[]> = new Map()): number {
+function brep(f: IfcText, faces: readonly (readonly P3[])[], holes: ReadonlyMap<number, readonly (readonly P3[])[]> = new Map(), as: BoundsAs = {}): number {
   const loop = (pts: readonly P3[]) => f.add("IFCPOLYLOOP", `(${pts.map(([x, y, z]) => `#${f.pt(x, y, z)}`).join(",")})`);
   const ids = faces.map((pts, i) => {
-    const outer = `#${f.add("IFCFACEOUTERBOUND", `#${loop(pts)},.T.`)}`;
-    const inner = (holes.get(i) ?? []).map((hole) => `,#${f.add("IFCFACEBOUND", `#${loop(hole)},.F.`)}`).join("");
-    return f.add("IFCFACE", `(${outer}${inner})`);
+    const flip = as.flipped?.has(i) ?? false;
+    const flag = flip || as.markedOnly?.has(i) ? ".F." : ".T.";
+    const outer = `#${f.add(as.plain ? "IFCFACEBOUND" : "IFCFACEOUTERBOUND", `#${loop(flip ? [...pts].reverse() : pts)},${flag}`)}`;
+    const inner = (holes.get(i) ?? []).map((hole) => `#${f.add("IFCFACEBOUND", `#${loop(hole)},.F.`)}`);
+    return f.add("IFCFACE", `(${(as.holesFirst ? [...inner, outer] : [outer, ...inner]).join(",")})`);
   });
   return f.add("IFCFACETEDBREP", `#${f.add("IFCCLOSEDSHELL", `(${ids.map((id) => `#${id}`).join(",")})`)}`);
 }
@@ -310,7 +322,7 @@ describe("a room's faces must prove one solid of its volume", () => {
     }
   });
 
-  it("a face turned the wrong way encloses the wrong volume, and says so", () => {
+  it("a side turned the wrong way doesn't face like the rest, and says so", () => {
     const faces = prismFaces(SQ);
     faces[3] = [...(faces[3] as P3[])].reverse();
     for (const got of each(faces, ["Brep"])) {
@@ -428,4 +440,28 @@ it("a shaft's hole loops count whichever way the file winds them", () => {
     expect(linkedReasons(plan)).toEqual([]);
     expect(rooms(plan).map((r) => r.areaSqM)).toEqual([13]);
   }
+});
+
+it("a face with no IfcFaceOuterBound takes its largest loop as its outline, whichever it lists first", () => {
+  const walls = sideFaces([...SHAFT].reverse(), 0, H);
+  for (const [holesFirst, flip] of [[false, false], [true, false], [false, true], [true, true]]) {
+    // `flip`: each hole wound like its face's outline. Listed first, a hole was taken as the outline and the real one turned.
+    const loop = (z: number, down: boolean) => (down !== flip ? [...SHAFT].reverse() : SHAFT).map(([x, y]): P3 => [x, y, z]);
+    const f = start();
+    space(f, "1", brep(f, [...prismFaces(L), ...walls], new Map([[0, [loop(0, true)]], [1, [loop(H, false)]]]), { plain: true, holesFirst }));
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(rooms(plan).map((r) => r.areaSqM)).toEqual([13]);
+  }
+});
+
+it("an outline marked .F. runs the other way: written so, it is the room; only marked so, it faces into it", () => {
+  const f = start();
+  space(f, "1", brep(f, prismFaces(SQ), new Map(), { flipped: new Set([0, 3]) }));
+  const plan = importIfc(f.text(), opts);
+  expect(linkedReasons(plan)).toEqual([]);
+  expect(rooms(plan).map((r) => r.areaSqM)).toEqual([12]);
+  const g = start();
+  space(g, "1", brep(g, prismFaces(SQ), new Map(), { markedOnly: new Set([3]) }));
+  expect(linkedReasons(importIfc(g.text(), opts))).toEqual([`its shape is faces that don't all face the same way (some point into the room)${ROOM_RULE}`]);
 });
