@@ -151,6 +151,12 @@ export class LintEngine {
     return this.linkedModels;
   }
 
+  // Two checks on the same warm index may have different linked-model scopes.
+  // Filter each read without mutating or rebuilding the shared index.
+  private linkedFor(config: LintConfig): readonly LinkedModelIndex[] {
+    return config.include_linked ? this.linkedModels : [];
+  }
+
   /** Index every element (cold). */
   build(model: ModelState, linked: readonly LinkedModelIndex[] = this.linkedModels): void {
     this.current = model;
@@ -288,7 +294,7 @@ export class LintEngine {
     // The firm's and the project's rule settings travel with the model: merged here, under the caller's own, so every caller checks alike.
     const config = effectiveLintConfig(model, given.config);
     const opts = config === given.config ? given : { ...given, config };
-    const avail = { model, linked: this.linkedModels, hasNativeCeilings: state.hasNativeCeilings() };
+    const avail = { model, linked: this.linkedFor(config), hasNativeCeilings: state.hasNativeCeilings() };
     const only = opts.onlyRules ? new Set(opts.onlyRules) : null;
     if (only) {
       const known = new Set(this.rules.map((r) => r.id));
@@ -465,13 +471,13 @@ export class LintEngine {
     const model = this.current;
     const config = model ? effectiveLintConfig(model, given) : given;
     return rulesFor(this.rules, config).map((r) => {
-      const reason = model && r.available ? r.available({ model, linked: this.linkedModels, hasNativeCeilings: this.state?.hasNativeCeilings() ?? false }) : null;
+      const reason = model && r.available ? r.available({ model, linked: this.linkedFor(config), hasNativeCeilings: this.state?.hasNativeCeilings() ?? false }) : null;
       return { rule: r.id, pack: r.pack, title: r.title, available: reason === null, reason };
     });
   }
 
   /** "What's here": the level, room and surface under the first changed element, and the nearest named things. */
-  near(ids: readonly string[], radiusMm: number, limit = 6): { level: string | null; room: string | null; host: string | null; within: Array<{ name: string; distanceFt: number; direction: string }> } {
+  near(ids: readonly string[], radiusMm: number, limit = 6, includeLinked = true): { level: string | null; room: string | null; host: string | null; within: Array<{ name: string; distanceFt: number; direction: string }> } {
     const state = this.state;
     const model = this.current;
     if (!state || !model) return { level: null, room: null, host: null, within: [] };
@@ -486,7 +492,7 @@ export class LintEngine {
     const cx = (body.box.min.x + body.box.max.x) / 2;
     const cy = (body.box.min.y + body.box.max.y) / 2;
     const bottom = body.box.min.z;
-    const { room, host } = this.roomAndHost(state, cx, cy, bottom);
+    const { room, host } = this.roomAndHost(state, cx, cy, bottom, includeLinked);
     const changed = new Set(ids);
     // Every body within the radius, in grid order, with no record or name built yet.
     const slots: number[] = [];
@@ -494,7 +500,8 @@ export class LintEngine {
     for (const slot of state.grid.query(growAabb(body.box, radiusMm))) {
       if (slot === body.slot) continue;
       const elementId = state.elementIdAt(slot);
-      if ((elementId && changed.has(elementId)) || state.linkedKindAt(slot) === "space") continue;
+      if (elementId !== null && changed.has(elementId)) continue;
+      if (elementId === null && (!includeLinked || state.linkedKindAt(slot) === "space")) continue;
       const d = state.grid.distanceTo(slot, body.box);
       if (d > radiusMm) continue;
       slots.push(slot);
@@ -527,7 +534,7 @@ export class LintEngine {
    * plan column only when nothing there can hold it. The window's surfaces are the column's, in
    * the column's order, so the answer is the same.
    */
-  private roomAndHost(state: IndexState, x: number, y: number, bottom: number): { room: Surface | null; host: Surface | null } {
+  private roomAndHost(state: IndexState, x: number, y: number, bottom: number, includeLinked: boolean): { room: Surface | null; host: Surface | null } {
     const pick = (surfaces: readonly Surface[]) => {
       const room = surfaces.find((s) => (s.kind === "room" || s.kind === "space") && s.bottom <= bottom + 50 && s.top >= bottom) ?? null;
       let host: Surface | null = null;
@@ -538,29 +545,24 @@ export class LintEngine {
       return { room, host };
     };
     const low = bottom - HOST_WINDOW_MM;
-    const near = pick(this.surfacesIn(state, x, y, low, bottom + 50));
+    const near = pick(this.surfacesIn(state, x, y, low, bottom + 50, includeLinked));
     const hostTop = near.host ? (near.host.kind === "room" || near.host.kind === "space" ? near.host.bottom : near.host.top) : null;
     // Every surface whose floor or top is within [low, bottom + 13] meets the window, so a host found there is the column's.
     if (hostTop !== null && hostTop >= low) return near;
-    return pick(this.surfacesAt(state, x, y));
+    return pick(this.surfacesAt(state, x, y, includeLinked));
   }
 
-  private surfacesIn(state: IndexState, x: number, y: number, z0: number, z1: number): Surface[] {
+  private surfacesIn(state: IndexState, x: number, y: number, z0: number, z1: number, includeLinked: boolean): Surface[] {
     const out: Surface[] = [];
     for (const slot of state.surfaceGrid.query({ min: p3(x, y, z0), max: p3(x, y, z1) })) {
-      const s = state.surfaceAt(slot);
+      const s = state.surfaceAt(slot, includeLinked);
       if (s && pointInPolygon(x, y, s.outline)) out.push(s);
     }
     return out;
   }
 
-  private surfacesAt(state: IndexState, x: number, y: number): Surface[] {
-    const out: Surface[] = [];
-    for (const slot of state.surfaceGrid.query({ min: p3(x, y, -1e12), max: p3(x, y, 1e12) })) {
-      const s = state.surfaceAt(slot);
-      if (s && pointInPolygon(x, y, s.outline)) out.push(s);
-    }
-    return out;
+  private surfacesAt(state: IndexState, x: number, y: number, includeLinked: boolean): Surface[] {
+    return this.surfacesIn(state, x, y, -1e12, 1e12, includeLinked);
   }
 
   private levelNameOf(model: ModelState, el: BimElement): string {
@@ -628,7 +630,7 @@ export class LintEngine {
     const records = new Map<number, BodyRecord | undefined>();
     const recordAt = (slot: number): BodyRecord | undefined => {
       if (records.has(slot)) return records.get(slot);
-      const b = state.bodyAt(slot);
+      const b = state.bodyAt(slot, opts.config.include_linked);
       records.set(slot, b);
       return b;
     };
@@ -647,7 +649,7 @@ export class LintEngine {
       model,
       config: opts.config,
       readIssue: opts.readIssue,
-      linked: this.linkedModels,
+      linked: this.linkedFor(opts.config),
       previous: opts.previous ?? null,
       changed,
       ...(changedKinds ? { changedKinds } : {}),
@@ -662,11 +664,11 @@ export class LintEngine {
       bodiesNear,
       componentsNear: (min, max) => state.componentsNear(min, max),
       obstaclesNear: (box) => recordsAt(state.obstacleSlotsNear(box)),
-      surfacesAt: (x, y) => this.surfacesAt(state, x, y),
+      surfacesAt: (x, y) => this.surfacesAt(state, x, y, opts.config.include_linked),
       surfacesNear: (box) => {
         const out: Surface[] = [];
         for (const slot of state.surfaceGrid.query(box)) {
-          const s = state.surfaceAt(slot);
+          const s = state.surfaceAt(slot, opts.config.include_linked);
           if (s) out.push(s);
         }
         return out;

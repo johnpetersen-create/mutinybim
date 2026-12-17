@@ -9,7 +9,7 @@
  * top of each other on the sheet, feet typed into a note or printed by a live
  * diagram, and a schedule cell that prints a link's label.
  */
-import { DEFAULT_SETTINGS, asElementId, buildSheetSceneFor, buildViewScene, commandSchema, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetProof, withUpgradePolicy, type ModelState, type ScheduleDefinition, type Tag } from "../src";
+import { DEFAULT_SETTINGS, asElementId, buildSheetSceneFor, buildViewScene, commandSchema, dimensionLabels, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetProof, withUpgradePolicy, type DrawingItem, type ModelState, type ScheduleDefinition, type Tag, type ViewElement } from "../src";
 
 import { referenceBuilding } from "./fixtures/electrical-building";
 
@@ -55,6 +55,13 @@ describe("sheetProof", () => {
     expect(collisions(["office-a"])).toEqual([["office-b", "store"]]);
     expect(collisions(["office-b"])).toEqual([["office-a", "store"]]);
     expect(collisions(["office-a", "office-b"])).toEqual([]);
+  });
+
+  it("distinguishes bearing marks from lengths after a turn", () => {
+    expect(imperialUnitIn("S 12° 04′ 09.5″ W")).toBeNull();
+    expect(imperialUnitIn("45°20′30″")).toBeNull();
+    expect(imperialUnitIn("ELBOW 90° 6' TO WALL")).toBe("feet");
+    expect(imperialUnitIn("N 45°30′ E  6′-4″")).toBe("ft-in");
   });
 
   it("estimates a text box from its anchor and cap height", () => {
@@ -120,18 +127,16 @@ describe("sheetProof", () => {
     expect(bad[0]!.message).toMatch(/tag prints "\?"/);
   });
 
-  it("on a metric model, flags a dimension that still prints feet and inches; the imperial model is clean", () => {
+  it("on a metric model, a dimension prints millimetres whether its style names no units or feet and inches; the imperial model is clean", () => {
     let m = withDrains(sheetWithPlan());
-    // dim-0 names no units, so a metric model prints it in mm; dim-1's style names feet and inches.
+    // dim-0 names no units; dim-1's style names feet and inches, which a metric model reads as its pair, millimetres.
     m = run(m, { type: "add_drawing_item", itemId: "dim-0", ownerId: "v-plan", shape: "dimension", points: [{ x: 0, y: 8 * FT }, { x: 20 * FT, y: 8 * FT }], dim: { kind: "linear", direction: "horizontal", offsetMm: 6 } });
     m = run(m, { type: "add_drawing_item", itemId: "dim-1", ownerId: "v-plan", shape: "dimension", points: [{ x: 0, y: 2 * FT }, { x: 20 * FT, y: 2 * FT }], dim: { kind: "linear", direction: "horizontal", offsetMm: 6, style: { units: "ft_in" } } });
     expect(kinds(m, "unit_leak")).toEqual([]);
+    expect(dimensionLabels(m, m.elements["v-plan"] as ViewElement, m.elements["dim-1"] as DrawingItem)).toEqual([`20'-0"`]);
     const metric = run(m, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
-    expect(kinds(metric, "unit_leak").filter((f) => f.ids.includes("dim-0"))).toEqual([]);
-    const leaks = kinds(metric, "unit_leak").filter((f) => f.ids.includes("dim-1"));
-    expect(leaks).toHaveLength(1);
-    expect(leaks[0]!.source).toBe("generated");
-    expect(leaks[0]!.message).toMatch(/metric model prints ft-in \(generated\): "20'-0"" \(dimension dim-1\)/);
+    expect(kinds(metric, "unit_leak").filter((f) => f.ids.includes("dim-0") || f.ids.includes("dim-1"))).toEqual([]);
+    expect(dimensionLabels(metric, metric.elements["v-plan"] as ViewElement, metric.elements["dim-1"] as DrawingItem)).toEqual(["6096"]);
   });
 
   it("flags two different notes placed on top of each other on the sheet itself; one note alone, or the two apart, print clear", () => {

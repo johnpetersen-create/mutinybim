@@ -93,9 +93,12 @@ describe("tag styles: units, prefix and suffix, shared field paths", () => {
     m = run(m, { type: "create_tag_style", styleId: "tst-len", name: "Length", lines: ["{size}", "{length}"], prefix: "(N) ", suffix: " TYP." });
     m = run(m, { type: "add_drawing_item", itemId: "t1", ownerId: "plan", shape: "tag", points: [{ x: 15 * FT, y: 2 * FT }], tag: { elementId: "h-s1", template: "fields", leader: false, styleId: "tst-len" } });
     expect(tagLines(m, item(m, "t1").tag!)).toEqual(['(N) 4" PVC', `30'-0" TYP.`]);
-    m = run(m, { type: "update_tag_style", styleId: "tst-len", units: "mm", suffix: "" });
-    expect(tagLines(m, item(m, "t1").tag!)).toEqual(['(N) 4" PVC', "9144"]);
-    expect(textPrims(m, "plan").map((p) => p.text)).toContain("9144");
+    m = run(m, { type: "update_tag_style", styleId: "tst-len", units: "ft", suffix: "" });
+    expect(tagLines(m, item(m, "t1").tag!)).toEqual(['(N) 4" PVC', "30.0'"]);
+    expect(textPrims(m, "plan").map((p) => p.text)).toContain("30.0'");
+    // Units from the other system read as their pair: millimetres print feet and inches on this imperial model.
+    m = run(m, { type: "update_tag_style", styleId: "tst-len", units: "mm" });
+    expect(tagLines(m, item(m, "t1").tag!)).toEqual(['(N) 4" PVC', `30'-0"`]);
   });
 });
 

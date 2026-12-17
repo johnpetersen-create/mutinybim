@@ -251,10 +251,11 @@ export class IndexState {
     return slot !== undefined && this.grid.has(slot);
   }
 
-  bodyAt(slot: number): BodyRecord | undefined {
+  bodyAt(slot: number, includeLinked = true): BodyRecord | undefined {
     const box = this.grid.box(slot);
     if (!box) return undefined;
     const m = this.linkedModelOf[slot] ?? -1;
+    if (m >= 0 && !includeLinked) return undefined;
     const linkedEl = m >= 0 ? this.linkedModels[m]?.elements[this.linkedIdxOf[slot] ?? 0] : undefined;
     const linkedModel = m >= 0 ? this.linkedModels[m] : undefined;
     const elementId = m >= 0 ? null : (this.keyOf[slot] ?? null);
@@ -414,9 +415,9 @@ export class IndexState {
     return out;
   }
 
-  surfaceAt(slot: number): Surface | undefined {
+  surfaceAt(slot: number, includeLinked = true): Surface | undefined {
     const own = this.surfaces[slot];
-    if (own) return own;
+    if (own || !includeLinked) return own;
     const m = this.surfaceLinkedModelOf[slot] ?? -1;
     if (m < 0) return undefined;
     const model = this.linkedModels[m];

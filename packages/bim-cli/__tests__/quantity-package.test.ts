@@ -92,6 +92,22 @@ test("one saved model yields a placed schedule, exact native units and evidence 
   expect((await makeQuantityPackage(model, options)).bytes).toEqual(zip);
 }, 60_000);
 
+test("imperial handoff pairs schedule headings and totals while keeping native takeoff quantities in SI", async () => {
+  const imperial: ModelState = { ...model, settings: { ...model.settings, unitSystem: "imperial" } };
+  const files = unzipSync((await makeQuantityPackage(imperial, options)).bytes);
+  const report = json(files, "report.json");
+  expect(report.printedSchedule.cells[0].slice(1)).toEqual(["CENTRELINE FT", "NET FACE FT²"]);
+  expect(report.printedSchedule.cells[2]).toEqual(["GRAND TOTAL", "17.82 ft", "155.06 ft²"]);
+  expect(report.lines[0]).toMatchObject({ measure: "qto.area_net", unit: "m2" });
+  expect(report.lines[0].value).toBeCloseTo(14.406, 8);
+  expect(report.lines[1]).toMatchObject({ measure: "qto.length", unit: "m", value: 5.432 });
+  const book = unzipSync(required(files, "quantities.xlsx"));
+  const printed = strFromU8(required(book, "xl/worksheets/sheet2.xml"));
+  expect(printed).toContain("CENTRELINE FT");
+  expect(printed).toContain("155.06 ft²");
+  expect(strFromU8(required(book, "xl/worksheets/sheet3.xml"))).toContain("<v>5.432</v>");
+}, 60_000);
+
 test("does not reserve an output for an outdated snapshot, wrong sheet, or late output collision", async () => {
   for (const [argv, message] of [
     [args.map((item) => item === "1" ? "2" : item), "not requested revision 2"],

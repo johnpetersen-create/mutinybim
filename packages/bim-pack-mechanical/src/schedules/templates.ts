@@ -109,7 +109,7 @@ export const SPACE_THERMAL_LOADS_SCHEDULE = list(
     field("thermal.lighting_w", "LIGHTING W", { unit: "W", precision: { kind: "decimals", digits: 0 }, total: true }),
     field("thermal.plug_load_w", "PLUG / EQUIP W", { unit: "W", precision: { kind: "decimals", digits: 0 }, total: true }),
     field("thermal.load_basis", "BASIS"),
-    field("ventilation.oa_required_cfm", "OA CFM", { unit: "cfm", precision: { kind: "decimals", digits: 0 }, total: true }),
+    field("ventilation.oa_required_cfm", "OA {unit}", { unit: "cfm", precision: { kind: "decimals", digits: 0 }, total: true }),
   ],
   true,
   { itemize: true, sortPath: "number" },

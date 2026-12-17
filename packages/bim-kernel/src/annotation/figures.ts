@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Primitive } from "../drawing/sheet";
+import { estimateTextWidthMm } from "../drawing/table-blocks";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { ModelState, Vec2 } from "../types";
@@ -152,13 +153,19 @@ const LABEL_MM = 2;
 const SMALL_MM = 1.6;
 const DASHES: ReadonlyArray<readonly number[] | undefined> = [undefined, [3, 1.5], [1, 1], [4, 1.5, 1, 1.5], [6, 2]];
 
-/** Helvetica's average glyph width as a share of cap height (a fit estimate; nothing here measures fonts). */
-const GLYPH_PER_CAP = 0.62;
-const textWidth = (text: string, size: number) => text.length * size * GLYPH_PER_CAP;
-const fitText = (text: string, size: number, width: number) => {
-  const max = Math.max(1, Math.floor(width / (size * GLYPH_PER_CAP)));
-  return text.length <= max ? text : `${text.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
-};
+/** Size the legend and fit its text with the same glyph widths used for tables. */
+function fitText(text: string, size: number, width: number, bold = false): string {
+  if (estimateTextWidthMm(text, size, bold) <= width) return text;
+  let room = width - estimateTextWidthMm("…", size, bold);
+  if (room < 0) return "";
+  let prefix = "";
+  for (const ch of text) {
+    room -= estimateTextWidthMm(ch, size, bold);
+    if (room < 0) break;
+    prefix += ch;
+  }
+  return `${prefix.trimEnd()}…`;
+}
 
 /** The part of segment a→b inside the box (Liang–Barsky), or null when none of it is. */
 function clipSegment(a: Vec2, b: Vec2, x0: number, x1: number, y0: number, y1: number): [Vec2, Vec2] | null {
@@ -191,7 +198,7 @@ export function chartPrimitives(data: ChartData, min: Vec2, max: Vec2): Primitiv
   const w = max.x - min.x;
   const h = max.y - min.y;
   out.push({ kind: "rect", at: min, size: { x: w, y: h }, pen: "thin" });
-  const titleSize = Math.min(TITLE_MM, (w - 10) / Math.max(1, data.title.length * GLYPH_PER_CAP));
+  const titleSize = Math.min(TITLE_MM, (w - 10) / Math.max(1, estimateTextWidthMm(data.title, 1, true)));
   out.push({ kind: "text", at: { x: min.x + w / 2, y: min.y + TITLE_MM + 2 }, text: data.title, size: titleSize, anchor: "middle", bold: true });
   const left = min.x + LABEL_MM * 5;
   const right = max.x - 3;
@@ -235,7 +242,7 @@ export function chartPrimitives(data: ChartData, min: Vec2, max: Vec2): Primitiv
   });
   // Legend: inside the plot's top-left corner on a white backing, drawn before markers so operating points & labels stay unobstructed.
   const sample = 6;
-  const legendWidth = Math.min((right - left) * 0.6, sample + 2 + Math.max(0, ...data.series.map((s) => textWidth(s.label, SMALL_MM))) + 2);
+  const legendWidth = Math.min((right - left) * 0.6, sample + 2 + Math.max(0, ...data.series.map((s) => estimateTextWidthMm(s.label, SMALL_MM))) + 2);
   const rowH = SMALL_MM + 1.5;
   const rows = Math.max(0, Math.min(data.series.length, Math.floor((bottom - top - 4) / rowH)));
   let legendBox: { x0: number; y0: number; x1: number; y1: number } | null = null;
@@ -271,8 +278,8 @@ export function chartPrimitives(data: ChartData, min: Vec2, max: Vec2): Primitiv
       else ly = Math.min(bottom - 1.5, legendBox.y1 + SMALL_MM + 1.5);
     }
     const room = toLeft ? lx - left - 1 : right - lx - 1;
-    const label = fitText(m.label, SMALL_MM, room);
-    const lw = textWidth(label, SMALL_MM);
+    const label = fitText(m.label, SMALL_MM, room, true);
+    const lw = estimateTextWidthMm(label, SMALL_MM, true);
     const x0 = toLeft ? lx - lw : lx;
     const x1 = toLeft ? lx : lx + lw;
     for (let attempt = 0; attempt < 12; attempt++) {

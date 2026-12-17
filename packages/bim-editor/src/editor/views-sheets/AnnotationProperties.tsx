@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { DIMENSION_UNITS, TAG_TEMPLATES, TERMINATORS, clearSpotForTag, detailsLinkedToElement, dimensionLabels, documentIndex, formatSeeDetailRef, organizationOf, styleOf, tagHasLeader, tagLines, tagLinkedDetail, tagSituation, tagStyleCategoryOf, tagStyleName, unitSystemOf, type DimSpec, type DrawingItem, type ModelState, type TagSpec, type UnitSystem, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
+import { DIMENSION_UNITS, TAG_TEMPLATES, TERMINATORS, clearSpotForTag, detailsLinkedToElement, dimensionLabels, dimensionUnitStyle, dimensionUnitsOf, documentIndex, formatSeeDetailRef, organizationOf, styleOf, tagHasLeader, tagLines, tagLinkedDetail, tagSituation, tagStyleCategoryOf, tagStyleName, unitSystemOf, type DimSpec, type DrawingItem, type ModelState, type TagSpec, type UnitSystem, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
 import { CopyPlus, ExternalLink } from 'lucide-react'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
@@ -157,13 +157,16 @@ function DimensionFields({ dim, prints, units, canEdit, onDim }: { dim: DimSpec;
       </div>
       <Field>
         <FieldLabel htmlFor="dim-units">Units</FieldLabel>
-        <Select value={style.units} onValueChange={(v) => set({ style: { ...dim.style, units: DIMENSION_UNITS.find((u) => u === v) ?? style.units } })} disabled={!canEdit}>
+        <Select value={style.units} onValueChange={(v) => {
+          const next = dimensionUnitsOf(units).find((u) => u === v)
+          if (next && next !== style.units) set({ style: { ...dim.style, ...dimensionUnitStyle(next, style) } })
+        }} disabled={!canEdit}>
           <SelectTrigger id="dim-units" size="sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
-              {DIMENSION_UNITS.map((u) => (
+              {dimensionUnitsOf(units).map((u) => (
                 <SelectItem key={u} value={u}>
                   {UNIT_LABEL[u]}
                 </SelectItem>

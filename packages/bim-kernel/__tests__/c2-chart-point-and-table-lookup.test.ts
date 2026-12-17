@@ -10,12 +10,14 @@ import {
   asRevision,
   chartKind,
   chartKinds,
+  chartPrimitives,
   evaluateFigure,
   lookupTable1D,
   lookupTable2D,
   type ChartKind,
   type ModelState,
 } from "../src";
+import { estimateTextWidthMm } from "../src/drawing/table-blocks";
 import { PackSet, contribute, definePack, withPackSet } from "../src/packs";
 
 function emptyModel(): ModelState {
@@ -29,6 +31,21 @@ function emptyModel(): ModelState {
 }
 
 describe("CHART_KIND_POINT (kernel.chart_kind)", () => {
+  it.each([90, 300])("fits wide glyphs inside a %d mm chart legend", (width) => {
+    const label = "MM-001 × 1250.5 mm WIDE SAMPLE";
+    const axis = { label: "Sample", min: 0, max: 1, step: 1 };
+    const items = chartPrimitives({
+      title: "Series", x: axis, y: axis, markers: [],
+      series: [{ id: "a", label, points: [] }],
+    }, { x: 0, y: 0 }, { x: width, y: 100 });
+    const legend = items.find((p) => p.kind === "rect" && p.at.x > 0);
+    const entry = items.find((p) => p.kind === "text" && p.text.startsWith("MM-"));
+    if (legend?.kind !== "rect" || entry?.kind !== "text") throw new Error("Missing chart legend");
+    expect(entry.at.x + estimateTextWidthMm(entry.text, entry.size)).toBeLessThanOrEqual(legend.at.x + legend.size.x - 1);
+    if (width === 300) expect(entry.text).toBe(label);
+    else expect(entry.text.endsWith("…")).toBe(true);
+  });
+
   it("resolves live sheet charts contributed by an outside add-on with zero kernel edits", () => {
     const sampleChart: ChartKind = {
       id: "sample.response_curve",

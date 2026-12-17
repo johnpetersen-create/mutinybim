@@ -1,6 +1,6 @@
-import { commandSchema, displayProfileOf, type Command, type ModelState, type ScheduleDefinitionV2, type UnitSystem } from '@permitzip/bim-kernel'
+import { commandSchema, displayProfileOf, scheduleColumnPin, type Command, type ModelState, type ScheduleDefinitionV2, type UnitSystem } from '@permitzip/bim-kernel'
 import { ScheduleDefinitionError, scheduleProfile, V1_SCHEDULE_PROFILE_ID, type RowSet, type ScheduleSession } from '@permitzip/bim-kernel/schedules'
-import { PROFILE_US_FEET_INCHES, type DisplayProfile } from '@permitzip/bim-units'
+import { pinnedForProfile, PROFILE_US_FEET_INCHES, type DisplayProfile } from '@permitzip/bim-units'
 import { createScheduleUnits, type ColumnDisplay, type ScheduleUnits } from '@permitzip/bim-schedules-ui'
 import { activePackSet, withModelPacks, type PackSet } from '@permitzip/bim-kernel/packs'
 import { viewScheduleDefinition } from '../../contracts/bim/schedules/view-definition'
@@ -45,11 +45,17 @@ export function scheduleGridUnits(definition: ScheduleDefinitionV2 | null, units
   const profile = scheduleGridProfile(definition, units)
   if (profile === PROFILE_US_FEET_INCHES) return createScheduleUnits(profile)
   return createScheduleUnits(profile, (column): ColumnDisplay => {
-    const own = definition?.columns.find((c) => c.id === column.id)?.unit
-    // A sub-list column can share a top-level column's id; it carries the definition's unit only if it is that column.
-    const explicit = own !== undefined && own === column.unit ? own : undefined
+    const def = definition?.columns.find((c) => c.id === column.id)
     const kind = column.quantityKind
-    const unit = explicit ?? (kind && profile.kinds[kind] ? undefined : column.unit)
+    // The unit the definition pins, as the sheet prints it: one from the other system reads as its pair (`ft` is `m` here).
+    const pin = scheduleColumnPin(def, column.unit)
+    const pinned = pin && kind ? pinnedForProfile(pin, def?.precision, kind, profile) : undefined
+    // A sub-list column can share a top-level column's id; it carries the definition's unit only if it is that column.
+    if (pinned && (pin === column.unit || pinned.unit === column.unit)) {
+      const precision = pinned.precision ?? column.precision
+      return { unit: pinned.unit, ...(precision ? { precision } : {}) }
+    }
+    const unit = kind && profile.kinds[kind] ? undefined : column.unit
     return { ...(unit ? { unit } : {}), ...(column.precision ? { precision: column.precision } : {}) }
   })
 }

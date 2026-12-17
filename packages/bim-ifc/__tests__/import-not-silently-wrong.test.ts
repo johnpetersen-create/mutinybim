@@ -283,11 +283,16 @@ describe("a building element proxy that isn't a box", () => {
     expect(Object.keys(linked(plan)).join()).toMatch(/isn't a rectangular solid/);
   });
 
-  it("a thin bar drawn on the diagonal of its placement stays linked", () => {
-    // A 4 m x 50 mm bar at 45° in its own placement: its box is about 2.9 m square, 60 times its volume.
+  it("a thin bar drawn on the diagonal of its placement comes in as itself, turned, not as the box around it", () => {
+    // A 4 m x 50 mm bar at 45° in its own placement: its envelope is (4.05 ÷ √2) m square, about 41 times the bar’s volume.
     const plan = proxy((t) => t.body([t.extrude(t.rect(4000, 50, [0, 0], [Math.SQRT1_2, Math.SQRT1_2]), 100)]));
-    expect(ofKind(plan.records, "part")).toHaveLength(0);
-    expect(Object.keys(linked(plan)).join()).toMatch(/isn't a rectangular solid/);
+    const [part] = ofKind(plan.records, "part");
+    expect(part?.rotationDeg).toBeCloseTo(45, 9);
+    expect(part?.position.x).toBeCloseTo(1000, 6);
+    expect(part?.position.y).toBeCloseTo(1000, 6);
+    expect(part?.offsetMm).toBeCloseTo(0, 6);
+    const [box] = ofKind(plan.records, "part_type")[0]?.definition.geometry ?? [];
+    expect(box).toEqual({ kind: "box", center: [0, 0, 50], size: [4000, 50, 100] });
   });
 
   it("an L-shaped piece stays linked", () => {
@@ -390,7 +395,7 @@ describe("trying to break it", () => {
     expect(c?.height).toBeCloseTo(3048, 6);
   });
 
-  it("a box drawn as a mesh turned inside an unturned placement stays linked: the box around it is bigger", () => {
+  it("a box drawn as a mesh turned inside an unturned placement comes in at its own turn, not as the bigger box around it", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     const c = Math.cos(Math.PI / 6), sn = Math.sin(Math.PI / 6);
@@ -399,7 +404,15 @@ describe("trying to break it", () => {
     const coords = t.add("IFCCARTESIANPOINTLIST3D", `(${corners.map(([x, y, z]) => at(x, y, z)).join(",")})`);
     const sides = "(1,9,2),(2,9,3),(3,9,4),(4,9,1),(5,6,7),(5,7,8),(1,2,6),(1,6,5),(2,3,7),(2,7,6),(3,4,8),(3,8,7),(4,1,5),(4,5,8)";
     t.product("Level 1", "IFCBUILDINGELEMENTPROXY", "Turned", [0, 0, 0], t.body([t.add("IFCTRIANGULATEDFACESET", `#${coords},$,.T.,(${sides}),$`)], "Body", "Tessellation"), "$");
-    expect(ofKind(importIfc(t.text(), opts).records, "part")).toHaveLength(0);
+    const plan = importIfc(t.text(), opts);
+    const [part] = ofKind(plan.records, "part");
+    // Its middle: (300, 200) in the file's own frame, turned 30 degrees.
+    expect(part?.rotationDeg).toBeCloseTo(30, 6);
+    expect(part?.position.x).toBeCloseTo(300 * c - 200 * sn, 5);
+    expect(part?.position.y).toBeCloseTo(300 * sn + 200 * c, 5);
+    expect(part?.offsetMm).toBeCloseTo(0, 6);
+    const [box] = ofKind(plan.records, "part_type")[0]?.definition.geometry ?? [];
+    expect(box?.kind === "box" && box.size.map((n) => Math.round(Number(n) * 1000) / 1000)).toEqual([600, 400, 900]);
   });
 
   it("a thin opening running 10 m on through the wall counts only what it cuts from the wall", () => {
