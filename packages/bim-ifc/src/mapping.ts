@@ -65,6 +65,12 @@ const FITTING_ENTITIES: ReadonlySet<string> = new Set(Object.values(RUN_DOMAIN_F
 const GENERAL_FITTING: readonly string[] = ["IfcFlowFitting"];
 const NOT_GENERAL: readonly string[] = [];
 /**
+ * IFC4 furniture: IfcFurnishingElement's own subtypes. IFC2X3 files write the furnishing element; IFC4 tools, and
+ * this exporter, write IfcFurniture. A class homed on the furnishing element takes both.
+ */
+const FURNISHING_SUBTYPES: ReadonlySet<string> = new Set(["IFCFURNITURE", "IFCSYSTEMFURNITUREELEMENT"]);
+const GENERAL_FURNISHING: readonly string[] = ["IfcFurnishingElement"];
+/**
  * The more general entities a product's entity also is, nearest first, for
  * the importer's reverse class map (`ImportProduct.generalEntities`). The
  * other way round from `refine` below: what one class writes as the fitting
@@ -74,6 +80,7 @@ const NOT_GENERAL: readonly string[] = [];
  */
 export function generalEntitiesOf(entity: string, predefinedType: string | null = null): readonly string[] {
   if (FITTING_ENTITIES.has(entity.toUpperCase())) return GENERAL_FITTING;
+  if (FURNISHING_SUBTYPES.has(entity.toUpperCase())) return GENERAL_FURNISHING;
   const homes = partHomes(entity, predefinedType);
   return homes.length > 0 ? homes : NOT_GENERAL;
 }

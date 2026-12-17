@@ -1,5 +1,5 @@
 import { asRoof, INSULATION_THICKNESS, RAFTER_INSULATION_KIND } from "@permitzip/bim-pack-architecture";
-import { isBuildingStoryLevel, roundBore } from "@permitzip/bim-kernel";
+import { componentBaseMm, elementPlacementOf, isBuildingStoryLevel, roundBore, storedComponentHeightMm } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
@@ -1706,6 +1706,65 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /**
+   * A piece of furniture or casework: a box `width` by `depth` centred at `at` on `level`, `height` tall from
+   * `baseOffset` above the floor (an upper cabinet starts above it); returns its id. Without `height` it is drawn
+   * at its category's usual height (furniture 760 mm, casework 900 mm).
+   */
+  furniture(
+    ctx: ScriptContext,
+    spec: {
+      readonly level: string;
+      readonly at: PlanPoint;
+      readonly width: Measure;
+      readonly depth?: Measure;
+      readonly height?: Measure;
+      readonly baseOffset?: Measure;
+      readonly category?: "furniture" | "casework";
+      readonly rotationDeg?: number;
+      readonly label?: string;
+      readonly typeId?: string;
+      readonly values?: Readonly<Record<string, number | string | boolean>>;
+      readonly id?: string;
+    },
+  ): string {
+    const size = sizeMm({ width: spec.width, depth: spec.depth ?? spec.width, height: spec.height });
+    const command: CreateElement = {
+      type: "create_element",
+      elementId: spec.id ?? ctx.id(spec.category === "casework" ? "case" : "furn"),
+      levelId: levelOf(ctx, spec.level),
+      kind: "component",
+      category: spec.category ?? "furniture",
+      placement: {
+        kind: "point",
+        position: planMm(spec.at, "Furniture point"),
+        ...(spec.rotationDeg !== undefined ? { rotationDeg: spec.rotationDeg } : {}),
+      },
+      ...(spec.typeId ? { typeId: spec.typeId } : {}),
+      ...(spec.label ? { label: spec.label } : {}),
+      ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Furniture base offset") } : {}),
+      ...(size ? { size } : {}),
+      ...(spec.values ? { values: spec.values } : {}),
+    };
+    ctx.edit(command);
+    return command.elementId;
+  },
+  /**
+   * Set a piece of furniture's or casework's own height, from its base; its base and plan box stay. Reads the
+   * piece from the working model (bring `component` in `reads.kinds`).
+   */
+  setFurnitureHeight(ctx: ScriptContext, componentId: string, height: Measure): void {
+    const heightMm = mm(height, "Furniture height");
+    const placement = onWorking(ctx, "building.setFurnitureHeight", (model) => {
+      const el = model.elements[componentId];
+      if (el?.kind !== "component") throw new ScriptRunError(`"${componentId}" isn't a piece of furniture or casework in the script slice. Include "component" in reads.kinds.`);
+      const view = elementPlacementOf(model.elements, el);
+      if (!view?.levelKnown || view.placement.kind !== "point") throw new ScriptRunError(`"${componentId}" isn't on a level the script can read. Bring levels into the script (reads.levels).`);
+      // A piece with no height of its own stands on its floor, as it is drawn: keep it there.
+      return storedComponentHeightMm(el) === null ? { ...view.placement, offsetMm: componentBaseMm(el) } : view.placement;
+    });
+    ctx.edit({ type: "set_element_placement", elementId: componentId, placement, heightMm });
   },
   /** A glazed architectural storefront / curtain wall from `from` to `to`; returns its id. */
   curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string }): string {

@@ -8,6 +8,8 @@
  */
 import {
   beamDimensions,
+  componentBaseMm,
+  componentHeightMm,
   rectangularBeamPrism,
   colourNumber,
   columnVerticalSpan,
@@ -52,7 +54,6 @@ import {
   type RunSegment,
   elementEntries, elementTypeValue, elementsOfKind,
   levelOf as kernelLevelOf,
-  KNOWN_COMPONENT_CATEGORIES,
   asCeiling,
   hostSolidBlocks,
   lineJoinsOf,
@@ -1021,9 +1022,9 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       ];
     }
     case "component": {
-      const height = componentHeightMm(el.category);
+      const height = componentHeightMm(el);
       if (height === null) return [];
-      const z = el.category === "ceiling" ? rules.ceilingAboveFloorMm : el.category === "floor_finish" ? 0 : height / 2;
+      const z = el.category === "ceiling" ? rules.ceilingAboveFloorMm : el.category === "floor_finish" ? 0 : componentBaseMm(el) + height / 2;
       return [
         {
           ...base,
@@ -1637,23 +1638,6 @@ function kindShapeSolids(el: BimElement, shape: KindSolidShape, group: RenderGro
 
 /** Thin enough to read as a plane, thick enough to pick; its top is at the plane's height. */
 const MOUNTING_PLANE_THICKNESS_MM = 10;
-
-/** Box height per known component category; null is not drawn in 3D yet. */
-const COMPONENT_HEIGHT_MM: Record<(typeof KNOWN_COMPONENT_CATEGORIES)[number], number | null> = {
-  furniture: 760,
-  casework: 900,
-  ceiling: 20,
-  floor_finish: 10,
-  curtain_panel: null,
-  mullion: null,
-  footing: null,
-};
-const COMPONENT_HEIGHTS: ReadonlyMap<string, number | null> = new Map(Object.entries(COMPONENT_HEIGHT_MM));
-
-/** A newer peer's category (`paving`, `curb`) is kept in the model but not drawn in 3D yet. */
-function componentHeightMm(category: string): number | null {
-  return COMPONENT_HEIGHTS.get(category) ?? null;
-}
 
 export interface SolidsDiff {
   readonly added: Solid[];

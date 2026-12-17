@@ -28,6 +28,7 @@ import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
 import { PART_CATEGORIES, connectorSchema, connectorValuesSchema, type ParamDef, type PartCategory, type PartConnector, type PartTypeDefinition } from "../parts";
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { elementSolid } from "../drawing/solids";
+import { COMPONENT_HEIGHT_MAX_MM, keepsOwnHeight } from "../elements/component-box";
 import { OPENING_SILL_KEY, OPENING_VOID_ROW } from "../hosting/rows";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { wallBaseAtMm } from "../placement/surface-bind";
@@ -1583,15 +1584,17 @@ function boxSeat(seat: PartSeat): PartSeat {
   return { ...seat, origin, box: { min: { x: -size.x / 2, y: -size.y / 2, z: 0 }, max: { x: size.x / 2, y: size.y / 2, z: size.z } } };
 }
 
-/**
- * A seat for an exact box read from its shape (`boxFromEvidence`): at the middle of its bottom, turned as its sides
- * are, the turn nearest the file's own so copies placed alike share a type. "tilted": a box not level and plumb.
- */
-function evidenceSeat(p: ImportProduct): PartSeat | "tilted" | null {
+/** Read the solid's own axes, using the product placement to choose among equivalent turns. */
+function productBox(p: ImportProduct) {
   const own = p.placement;
   // The file's turn: its x axis, or its z axis where the x axis stands upright (a bar placed along its length).
   const hint = [own?.xAxis, own?.zAxis].find((v) => v && Math.hypot(v.x, v.y) > 0.5);
-  const found = boxFromEvidence(p.geometry, hint ? (Math.atan2(hint.y, hint.x) * 180) / Math.PI : 0);
+  return boxFromEvidence(p.geometry, hint ? (Math.atan2(hint.y, hint.x) * 180) / Math.PI : 0);
+}
+
+/** A part sits at the centre of the bottom face of its box. */
+function evidenceSeat(p: ImportProduct): PartSeat | "tilted" | null {
+  const found = productBox(p);
   if (found === null || found === "tilted") return found;
   const a = (found.rotationDeg * Math.PI) / 180;
   const { x, y, z } = found.size;
@@ -2107,22 +2110,33 @@ const component: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    const category = ctx.fields.category ?? ctx.options.category;
+    const category = ctx.fields.category ?? standingCategoryNamed(p, ctx.options.category) ?? ctx.options.category;
     if (typeof category !== "string") return fail(`${ctx.cls.label} doesn't say which kind of component it is`);
     const b = readableBounds(p);
     if (!b) return fail(SIZE_UNREAD);
     if (category === "footing") return footingRecord(p, ctx, level, b);
-    const position = roundPlan({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
-    const turn = uprightTurn(p);
-    const z = turn ? p.placement?.origin.z : undefined;
+    // A standing component exports as a solid. The complete body must match that box,
+    // including any turn inside the product's own frame. A plan envelope is insufficient.
+    const standing = keepsOwnHeight(category);
+    const box = standing ? productBox(p) : null;
+    if (box === "tilted") return fail("the component is tilted out of level and can only turn about the vertical here");
+    if (standing && (!box || p.openings || p.features?.length || !matchesPartBox(p.geometry, box.origin, box.rotationDeg, box.size))) return fail(NOT_A_BOX);
+    const height = box ? steady(box.size.z) : null;
+    if (height !== null && height > COMPONENT_HEIGHT_MAX_MM) return fail(`it is taller than a component may be (over ${lengthText(COMPONENT_HEIGHT_MAX_MM, "metric")})`);
+    const position = roundPlan(box?.origin ?? { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
+    const turn = box ? { size: { x: steady(box.size.x), y: steady(box.size.y) }, rotationDeg: box.rotationDeg } : uprightTurn(p);
+    const size = turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) };
+    if (height !== null && !(height > 0 && size.x > 0 && size.y > 0)) return fail("a component dimension rounds to zero");
+    const z = box ? box.origin.z : turn ? p.placement?.origin.z : undefined;
     const record: Component = {
       ...base(ctx, p, level),
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),
       position,
-      size: turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) },
+      size,
       rotationDeg: turn?.rotationDeg ?? 0,
+      ...(height !== null ? { height } : {}),
       ...(z !== undefined ? { placement: { kind: "point" as const, levelId: level.id, position, offsetMm: round(z - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 } } : {}),
     };
     return { ok: true, records: [record] };
@@ -2154,6 +2168,16 @@ function footingRecord(p: ImportProduct, ctx: ImportRuleContext, level: Level, b
     placement: { kind: "point", levelId: level.id, position, offsetMm: round(origin.z + size.z - level.elevationMm), rotationDeg },
   };
   return { ok: true, records: [component] };
+}
+
+/**
+ * Furniture or casework the file names as a user-defined kind (IFC export writes casework as user-defined furniture
+ * named "casework"), where the class would take it as the other one.
+ */
+function standingCategoryNamed(p: ImportProduct, classCategory: unknown): string | undefined {
+  if (typeof classCategory !== "string" || !keepsOwnHeight(classCategory) || p.predefinedType?.toUpperCase() !== "USERDEFINED") return undefined;
+  const named = p.objectType?.trim().toLowerCase();
+  return named && keepsOwnHeight(named) ? named : undefined;
 }
 
 export const KERNEL_IMPORT_RULES: readonly ImportRuleDef[] = [wall, slab, ceiling, room, column, beam, opening, runSegment, runFitting, part, component, ...KERNEL_LINK_IMPORT_RULES];
