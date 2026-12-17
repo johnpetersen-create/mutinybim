@@ -57,9 +57,15 @@ export function resolveDoorSide(el: BimElement, elements: Elements): 1 | -1 {
   return 1;
 }
 
-/** Standard US door handing (`LH`, `RH`, `LHR`, `RHR`), from explicit `architecture.door_handing` or derived from operation + swing side. */
+/**
+ * Standard US door handing (`LH`, `RH`, `LHR`, `RHR`), from explicit `architecture.door_handing` or, when the door has
+ * none, derived from operation + swing side. A stored handing that isn't text (a number, a flag, an object) can't be
+ * read, so this is null: working one out from the operation instead would put a handing nobody chose in the schedule
+ * and let a check pass on it (#302).
+ */
 export function resolveDoorHanding(el: BimElement, elements: Elements): string | null {
   const explicit = valueOf(el, elements, DOOR_HANDING_KEY);
+  if (explicit !== undefined && explicit !== null && typeof explicit !== "string") return null;
   if (typeof explicit === "string" && explicit.trim() !== "") return explicit.trim().toUpperCase();
   const op = resolveDoorOperation(el, elements);
   const side = resolveDoorSide(el, elements);
