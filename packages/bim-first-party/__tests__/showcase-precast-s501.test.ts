@@ -7,9 +7,9 @@
  * and weight from the takeoff) and the printed sheet, and stay off every
  * other view.
  */
-import { buildSheetSceneFor, buildViewScene, executeCommand, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, sheetProof, takeoffTotals, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, documentIndex, executeCommand, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, sheetProof, tagSituation, takeoffTotals, type ModelState } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
-import { footingUnsupportedAll, PRECAST_SCHEDULE, precastSectionById, profileProperties } from "@permitzip/bim-pack-structural";
+import { doubleTeeOfWidth, footingUnsupportedAll, PRECAST_SCHEDULE, precastSectionById, profileProperties, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { to } from "@permitzip/bim-units";
 import { createShowcaseDemoModel } from "../src/seed";
 import { PRECAST_CROSS_SECTION_VIEW, PRECAST_ELEMENT_IDS, PRECAST_PLAN_VIEW, PRECAST_SCHEDULE_VIEW, PRECAST_SHEET } from "../src/seed/showcase-precast";
@@ -58,10 +58,47 @@ it("schedules each member's designation, concrete volume and weight from the tak
   const bayVolume = (3 * a("12DT30") * 60 + (a("L42/24") + a("IT42/24")) * 36 + 2 * a("SP72/8") * 62) * FT * 1e-3;
   // Plumb ends and vertical depth give the ramp members their plan run in this calculation.
   // Showcase snaps the 59.5 ft run to whole millimetres at placement.
-  const rampVolume = 2 * (a("12DT30") + a("SP60/8")) * Math.round(59.5 * FT) * 1e-3;
+  // The ramp's tees are field-topped 12DT30+3s, DT-R2 cut down to 9'-6" (114 in.).
+  const cut = to((doubleTeeOfWidth(precastSectionById("12DT30+3")!, 114 * 25.4) as PrecastSection).area, "m2");
+  const rampVolume = (a("12DT30+3") + cut + 2 * a("SP60/8")) * Math.round(59.5 * FT) * 1e-3;
   expect(vol).toBeCloseTo(bayVolume + rampVolume, 6);
+  const rampPage = sceneToSvg(buildSheetSceneFor(model, "sheet-s202", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+  expect(rampPage).toContain("PLAN LENGTH FOR PLUMB ENDS");
+  expect(rampPage).not.toContain("MEASURE MEMBERS ALONG THEIR SLOPE");
   const page = sceneToSvg(buildSheetSceneFor(model, PRECAST_SHEET, { projectName: "Showcase" }));
   for (const text of ["12DT30", "IT42/24", "L42/24", "SP72/8", "PC24X24", "PRECAST CONCRETE MEMBER SCHEDULE"]) expect(page).toContain(text);
+});
+
+it("tags each piece with its mark, a double tee's on the tee itself at midspan", () => {
+  const tags = (documentIndex(model).itemsByOwner.get(PRECAST_PLAN_VIEW) ?? []).filter((i) => !i.deleted && i.tag);
+  const byHost = new Map(tags.map((t) => [t.tag!.elementId, t]));
+  // Every beam of the bay (the columns stand on Level 1, below this plan).
+  expect([...byHost.keys()].sort()).toEqual([...beams].sort());
+  const view = model.elements[PRECAST_PLAN_VIEW];
+  if (view?.kind !== "view" || !view.props?.scale) throw new Error("Missing S-501 plan scale");
+  const tee = precastSectionById("12DT30")!;
+  const spacing = to(tee.stemSpacing!, "mm");
+  const stemWidth = to(tee.stemWidthBottom!, "mm");
+  for (const id of ["s501-dt1", "s501-dt2", "s501-dt3"]) {
+    const at = byHost.get(id)!.points[0]!;
+    const el = model.elements[id];
+    if (el?.kind !== "beam" || el.placement?.kind !== "line") throw new Error(`${id} is not a line beam`);
+    const { start, end } = el.placement;
+    // On the tee (it runs north-south): inside its 12 ft flange, at midspan. DT-2's sits off its centreline,
+    // clear of the S-503 cut drawn down it and of the S-501 cut along its west stem.
+    expect(Math.abs(at.x - start.x)).toBeLessThan(6 * FT);
+    expect(Math.abs(at.y - (start.y + end.y) / 2)).toBeLessThan(1 * FT);
+    // Hidden stem lines must miss the entire printed tag, not just its centre.
+    const { box } = tagSituation(model, PRECAST_PLAN_VIEW, byHost.get(id)!)!;
+    for (const side of [-1, 1]) {
+      const x = start.x + side * spacing / 2;
+      expect(box.max.x * view.props.scale < x - stemWidth / 2 || box.min.x * view.props.scale > x + stemWidth / 2).toBe(true);
+    }
+  }
+  for (const t of tags) expect({ id: t.id, clear: tagSituation(model, PRECAST_PLAN_VIEW, t)?.clear }).toEqual({ id: t.id, clear: true });
+  // The sheet prints the marks.
+  const svg = sceneToSvg(buildSheetSceneFor(model, PRECAST_SHEET, { projectName: "Showcase" }));
+  for (const mark of ["DT-1", "DT-2", "DT-3", "IT-1", "LB-1"]) expect(svg).toContain(`>${mark}<`);
 });
 
 it("keeps S-501's labels clear and the bay off the campus sheets", () => {

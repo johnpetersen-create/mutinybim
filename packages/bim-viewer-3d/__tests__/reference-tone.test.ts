@@ -170,6 +170,7 @@ function fakeModel(categoryIds: Record<string, number[]> = {}) {
 }
 
 interface ViewerInternals {
+  addReference: ModelViewer3D["addReference"];
   setReferenceTone: ModelViewer3D["setReferenceTone"];
   select: ModelViewer3D["select"];
   pick: ModelViewer3D["pick"];
@@ -202,6 +203,32 @@ function viewerWith(entries: Record<string, ReturnType<typeof fakeModel>["model"
 }
 
 describe("the viewer applies the tone to the linked model", () => {
+  it("applies the current storey and plan filters when a replacement file arrives", async () => {
+    const { model, calls } = fakeModel({ IFCROOF: [8], IFCSPACE: [9] });
+    const storey = (id: number, ids: number[]) => ({ localId: id, children: ids.map((localId) => ({ localId })) });
+    Object.assign(model, {
+      getCoordinates: async () => [0, 0, 0],
+      getSpatialStructure: async () => ({ category: "IFCBUILDINGSTOREY", children: [storey(1, [7, 8, 9]), storey(2, [10])] }),
+      getItemsData: async () => [{ Name: { value: "Level 1" } }, { Name: { value: "Level 2" } }],
+    });
+    const viewer = viewerWith({});
+    Object.assign(viewer, {
+      referenceRoot: new THREE.Group(),
+      fragments: { load: async () => model, update: async () => undefined },
+      isolatedLevel: "Level 1",
+      mode: "plan",
+      styleReferences: jest.fn(),
+      invalidateShadows: jest.fn(),
+    });
+    await viewer.addReference({ id: "arch", label: "New file", discipline: "architecture", bytes: new ArrayBuffer(8) });
+    expect(calls).toEqual([
+      ["setVisible", undefined, false],
+      ["setVisible", [7, 8, 9], true],
+      ["setVisible", [9], false],
+      ["setVisible", [8], false],
+    ]);
+  });
+
   it("halftone greys and fades the model's own materials; normal puts them back", async () => {
     const { model, base } = fakeModel();
     const viewer = viewerWith({ arch: model });

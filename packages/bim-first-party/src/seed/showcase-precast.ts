@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, ModelState } from "@permitzip/bim-kernel";
+import { planAutoTags, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { to } from "@permitzip/bim-units";
-import { PRECAST_SCHEDULE, precastSectionById } from "@permitzip/bim-pack-structural";
+import { doubleTeeOfWidth, PRECAST_SCHEDULE, precastSectionById } from "@permitzip/bim-pack-structural";
 
 /**
  * S-501: one bay of a precast parking structure drawn from the Structural
@@ -40,13 +40,16 @@ export const PRECAST_ELEMENT_IDS: readonly string[] = [
   "s501-lb1", "s501-it1", "s501-dt1", "s501-dt2", "s501-dt3", "s501-sp1", "s501-sp2",
 ];
 
-function precastSize(section: string) {
-  const row = precastSectionById(section);
-  if (!row) throw new Error(`Missing precast catalogue section ${section}`);
+function precastSize(section: string, flangeWidthMm?: number) {
+  const base = precastSectionById(section);
+  if (!base) throw new Error(`Missing precast catalogue section ${section}`);
+  const row = flangeWidthMm === undefined ? base : doubleTeeOfWidth(base, flangeWidthMm);
+  if (typeof row === "string") throw new Error(row);
   return { widthMm: to(row.width, "mm"), depthMm: to(row.depth, "mm") };
 }
 
-export function showcasePrecastBeam(id: string, section: string, mark: string, from: { x: number; y: number }, to: { x: number; y: number }, baseOffsetMm?: number, levelId = "L2", endOffsetMm?: number): Command {
+/** A precast beam as `building.beam` draws it; `flangeWidthMm` sizes a double tee's flange as `width` does there. */
+export function showcasePrecastBeam(id: string, section: string, mark: string, from: { x: number; y: number }, to: { x: number; y: number }, baseOffsetMm?: number, levelId = "L2", endOffsetMm?: number, flangeWidthMm?: number): Command {
   return {
     type: "create_element",
     elementId: id,
@@ -57,8 +60,8 @@ export function showcasePrecastBeam(id: string, section: string, mark: string, f
     placement: { kind: "line", start: from, end: to },
     ...(baseOffsetMm !== undefined ? { baseOffsetMm } : {}),
     ...(endOffsetMm !== undefined ? { endOffsetMm } : {}),
-    size: precastSize(section),
-    values: { "struct.section": section, "material.id": PRECAST, mark },
+    size: precastSize(section, flangeWidthMm),
+    values: { "struct.section": section, ...(flangeWidthMm !== undefined ? { "struct.flange_width": flangeWidthMm } : {}), "material.id": PRECAST, mark },
   };
 }
 
@@ -98,7 +101,9 @@ export function showcasePrecastSheet(model: ModelState): readonly Command[] {
       name: "Precast bay framing plan",
       viewType: "floor_plan",
       crop: { min: at(-8, -14), max: at(BAY + 12, SPAN + 14) },
-      props: { level: "Level 2", scale: 96, discipline: "structure", detailLevel: "fine", groupDisplay: show },
+      // 3/16 in. to the foot separates the two section heads and leaves
+      // room for DT-2's mark outside the dashed stem lines.
+      props: { level: "Level 2", scale: 64, discipline: "structure", detailLevel: "fine", groupDisplay: show },
     },
     {
       type: "create_view",
@@ -124,12 +129,13 @@ export function showcasePrecastSheet(model: ModelState): readonly Command[] {
         discipline: "structure",
         groupDisplay: show,
         // Along the west stem of DT-2 (3 ft west of its centreline), looking east.
-        section: { start: at(15, -6), end: at(15, SPAN + 12), depthMm: 1 * FT, direction: -1, referencingViewId: PRECAST_PLAN_VIEW, showInDisciplines: ["structure"] },
+        // Stagger the head from the parallel S-503 cut on both plans.
+        section: { start: at(15, -10), end: at(15, SPAN + 12), depthMm: 1 * FT, direction: -1, referencingViewId: PRECAST_PLAN_VIEW, showInDisciplines: ["structure"] },
       },
     },
     { type: "create_view", viewId: PRECAST_SCHEDULE_VIEW, name: "Precast Concrete Member Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: PRECAST_SCHEDULE } },
     { type: "create_sheet", sheetId: PRECAST_SHEET, number: "S-501", name: "PRECAST PARKING BAY", discipline: "structure", group: "Structural", sortOrder: 355 },
-    { type: "place_viewport", viewportId: "vp-s501-plan", sheetId: PRECAST_SHEET, viewId: PRECAST_PLAN_VIEW, center: { x: 170, y: 300 } },
+    { type: "place_viewport", viewportId: "vp-s501-plan", sheetId: PRECAST_SHEET, viewId: PRECAST_PLAN_VIEW, center: { x: 170, y: 255 } },
     { type: "place_viewport", viewportId: "vp-s501-cross", sheetId: PRECAST_SHEET, viewId: PRECAST_CROSS_SECTION_VIEW, center: { x: 520, y: 130 } },
     { type: "place_viewport", viewportId: "vp-s501-long", sheetId: PRECAST_SHEET, viewId: PRECAST_LONG_SECTION_VIEW, center: { x: 520, y: 270 } },
     { type: "place_viewport", viewportId: "vp-s501-schedule", sheetId: PRECAST_SHEET, viewId: PRECAST_SCHEDULE_VIEW, center: { x: 560, y: 430 } },
@@ -148,4 +154,22 @@ export function showcasePrecastSheet(model: ModelState): readonly Command[] {
       ],
     },
   ];
+}
+
+/**
+ * S-501's piece marks: the same automatic placement as documents.autoTag on the
+ * bay's framing plan. Each double tee is one beam as wide as its flange and its
+ * neighbours abut it, so its mark sits on the tee itself at midspan. Narrower
+ * members may carry their marks beside them. Run after `showcasePrecastSheet`.
+ */
+export function showcasePrecastTags(model: ModelState): readonly Command[] {
+  const plan = planAutoTags(model, PRECAST_PLAN_VIEW, { categories: ["beam"], idPrefix: "tag-s501", onlyElementIds: new Set(PRECAST_ELEMENT_IDS), leader: "never" });
+  if (plan.skipped.length > 0) throw new Error(`showcase: S-501 piece marks left untagged: ${plan.skipped.map((s) => `${s.elementId} (${s.reason})`).join("; ")}`);
+  const crossing = plan.items.filter((i) => i.crosses !== undefined);
+  if (crossing.length > 0) throw new Error(`showcase: S-501 piece marks across a grid line or section cut: ${crossing.map((i) => `${i.elementId} (${i.crosses!.join(", ")})`).join("; ")}`);
+  return [{
+    type: "batch_documents",
+    label: "Tag S-501 piece marks",
+    commands: plan.items.map((item) => ({ type: "add_drawing_item", itemId: item.itemId, ownerId: PRECAST_PLAN_VIEW, shape: "tag", points: [item.at], tag: item.tag })),
+  }];
 }
