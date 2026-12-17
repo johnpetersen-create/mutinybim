@@ -1,6 +1,7 @@
 import { OUTLINE_WITH_HOLES, polygonAreaAndCentroid, type ImportExtrusion, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { closedMesh, mergeCoplanar, type MeshFace } from "./mesh-faces";
+import { ROOM_SEPARATE_SOLIDS, closedFaces, roomFacesWhy } from "./room-faces";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
 import { trimmedBox } from "./box-trims";
 import { cappedPrism, clipFootCut, clipTopCut, withFootCut, withTopCut } from "./top-cuts";
@@ -38,6 +39,12 @@ export interface ReadShapeOptions {
    * pushed up the box's height (see `footprintPrism`). For spaces: ArchiCAD writes zones as a box and a footprint.
    */
   readonly footprints?: boolean;
+  /**
+   * With `meshPrisms`: take faces as a prism only when they also close round a solid, and when they aren't one, say
+   * why in a room's words (`facesWhy`, see `room-faces.ts`). For spaces: a room is its floor outline, so faces that
+   * don't prove one upright prism mustn't make one up.
+   */
+  readonly explainFaces?: boolean;
   /**
    * With `meshPrisms`: a brep that isn't such a prism only because thin horizontal slots are cut into it reads as the
    * prism without them (see `slottedPrism`). For walls: ArchiCAD writes some with 3 mm slots cut into them.
@@ -148,6 +155,8 @@ export interface ShapeReading {
   topCut?: boolean;
   /** Planes cutting a solid's foot were read as its foot cuts. Only that: `unread` says anything else that wasn't read. */
   footCut?: boolean;
+  /** With `explainFaces`: why the faces read aren't one upright prism, in a room's words. */
+  facesWhy?: string;
 }
 
 export function numberList(token: StepToken | undefined, dimensions: 2 | 3): token is { readonly kind: "list"; readonly items: readonly Extract<StepToken, { kind: "number" }>[] } {
@@ -705,6 +714,7 @@ export class GeometryReader {
           this.pushPrism(prism, out);
           return;
         }
+        if (opts.explainFaces) out.facesWhy ??= roomFacesWhy(this.faceSetFaces(e, frame), prism ?? "");
         const list = this.entity(e.args[0]);
         const coords = list?.args[0]?.kind === "list" ? list.args[0].items : [];
         for (const c of coords) {
@@ -724,10 +734,13 @@ export class GeometryReader {
           const again = this.fitFaces(this.shellFaces(e.args[0], frame), opts);
           if (again && typeof again !== "string") prism = again;
         } else if (prism && opts.memberSections) prism = roundMemberPrism(prism);
+        // A brep says its shell is closed; a room's faces must show it (a missing face proves no prism).
+        if (prism && typeof prism !== "string" && opts.explainFaces && !closedFaces(this.shellFaces(e.args[0], frame))) prism = "faces that don't close round a solid";
         if (prism && typeof prism !== "string") {
           this.pushPrism(prism, out);
           return;
         }
+        if (opts.explainFaces) out.facesWhy ??= roomFacesWhy(this.shellFaces(e.args[0], frame), prism ?? "");
         this.brepPoints(e.args[0], frame, out);
         out.unread ??= "a mesh";
         return;
@@ -744,6 +757,7 @@ export class GeometryReader {
           this.pushPrism(prism, out);
           return;
         }
+        if (opts.explainFaces) out.facesWhy ??= sets.length === 1 ? roomFacesWhy(this.shellFaces(sets[0], frame), prism ?? "") : ROOM_SEPARATE_SOLIDS;
         for (const set of sets) this.brepPoints(set, frame, out);
         // Several sets: several solids (a joist's chords and webs), none of them the whole member.
         out.unread ??= sets.length > 1 ? SEPARATE_SOLIDS : "a mesh";

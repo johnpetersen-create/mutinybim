@@ -1,0 +1,289 @@
+/**
+ * @jest-environment node
+ *
+ * A space whose body is faces (a faceted brep, a closed surface model, or an IFC4 triangulated face set) instead of
+ * an extrusion converts to a room when the faces close round one upright prism: a flat floor outline, the same flat
+ * top and upright sides. It comes in exactly as the same room extruded, holes and all. A space whose faces slope, step
+ * or don't close stays linked and says which. ArchiCAD writes every space as a brep this way. Synthetic STEP only.
+ *
+ * Fails on main: every such space stayed linked as "its outline is a mesh".
+ */
+import type { Level, Room } from "@permitzip/bim-kernel";
+import { importIfc } from "../src";
+import { hostModel, IfcText } from "./i9-fixtures";
+
+type P3 = readonly [number, number, number];
+type P2 = readonly [number, number];
+
+const opts = { model: hostModel(), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Spaces", disciplines: ["architecture"] };
+
+/** An L-shaped room, 2.5 m tall. */
+const L: P2[] = [[0, 0], [5000, 0], [5000, 2000], [2000, 2000], [2000, 4000], [0, 4000]];
+const H = 2500;
+/** A 1 m square shaft through it. */
+const SHAFT: P2[] = [[500, 500], [1500, 500], [1500, 1500], [500, 1500]];
+
+const SLOPED = "its shape is faces with a sloped ceiling, floor or side, and a room here is one floor outline with upright sides to a flat ceiling";
+const STEPPED = "its shape is faces with a ceiling or floor at more than one height, and a room here is one floor outline with upright sides to a flat ceiling";
+const OPEN = "its shape is faces that don't close round a solid, and a room here is one floor outline with upright sides to a flat ceiling";
+
+/** One upright face per edge of `outline`, from `z0` up by `height`. */
+function sideFaces(outline: readonly P2[], z0: number, height: number): P3[][] {
+  return outline.map(([x, y], i): P3[] => {
+    const [nx, ny] = outline[(i + 1) % outline.length] as P2;
+    return [[x, y, z0], [nx, ny, z0], [nx, ny, z0 + height], [x, y, z0 + height]];
+  });
+}
+
+/** `outline` pushed up from `z0` by `height`: bottom, top and one upright face per edge. */
+function prismFaces(outline: readonly P2[], z0 = 0, height = H): P3[][] {
+  return [[...outline].reverse().map(([x, y]): P3 => [x, y, z0]), outline.map(([x, y]): P3 => [x, y, z0 + height]), ...sideFaces(outline, z0, height)];
+}
+
+/** A faceted brep of `faces`; `holes` adds inner loops to a face by its index. */
+function brep(f: IfcText, faces: readonly (readonly P3[])[], holes: ReadonlyMap<number, readonly (readonly P3[])[]> = new Map()): number {
+  const loop = (pts: readonly P3[]) => f.add("IFCPOLYLOOP", `(${pts.map(([x, y, z]) => `#${f.pt(x, y, z)}`).join(",")})`);
+  const ids = faces.map((pts, i) => {
+    const outer = `#${f.add("IFCFACEOUTERBOUND", `#${loop(pts)},.T.`)}`;
+    const inner = (holes.get(i) ?? []).map((hole) => `,#${f.add("IFCFACEBOUND", `#${loop(hole)},.F.`)}`).join("");
+    return f.add("IFCFACE", `(${outer}${inner})`);
+  });
+  return f.add("IFCFACETEDBREP", `#${f.add("IFCCLOSEDSHELL", `(${ids.map((id) => `#${id}`).join(",")})`)}`);
+}
+
+/** The same faces as one closed IfcFaceBasedSurfaceModel. */
+function surfaceModel(f: IfcText, faces: readonly (readonly P3[])[]): number {
+  const ids = faces.map((pts) => {
+    const loop = f.add("IFCPOLYLOOP", `(${pts.map(([x, y, z]) => `#${f.pt(x, y, z)}`).join(",")})`);
+    return f.add("IFCFACE", `(#${f.add("IFCFACEOUTERBOUND", `#${loop},.T.`)})`);
+  });
+  return f.add("IFCFACEBASEDSURFACEMODEL", `(#${f.add("IFCCONNECTEDFACESET", `(${ids.map((id) => `#${id}`).join(",")})`)})`);
+}
+
+/** The same faces as an IFC4 IfcTriangulatedFaceSet, each face fanned into triangles, shared corners listed once. */
+function triangles(f: IfcText, faces: readonly (readonly P3[])[]): number {
+  const index = new Map<string, number>();
+  const at = (p: P3) => {
+    const k = p.join(",");
+    if (!index.has(k)) index.set(k, index.size + 1);
+    return index.get(k) as number;
+  };
+  const tris = faces.flatMap((pts) => pts.slice(2).map((p, i) => [at(pts[0] as P3), at(pts[i + 1] as P3), at(p)]));
+  const list = f.add("IFCCARTESIANPOINTLIST3D", `(${[...index.keys()].map((k) => `(${k.split(",").map((v) => `${v}.`).join(",")})`).join(",")})`);
+  return f.add("IFCTRIANGULATEDFACESET", `#${list},$,.T.,(${tris.map((t) => `(${t.join(",")})`).join(",")}),$`);
+}
+
+/** A space with one body item, its number `name` and its name `longName`. */
+function space(f: IfcText, name: string, item: number, at: P3 = [0, 0, 0], kind = "Brep", storey = "Level 1", axis?: P3): number {
+  return f.product(storey, "IFCSPACE", name, at, f.body([item], "Body", kind), ".ELEMENT.,.INTERNAL.,$", { tag: `Room ${name}`, ...(axis ? { axis } : {}) });
+}
+
+function start(units: "mm" | "ft" = "mm"): IfcText {
+  const f = IfcText.start(units);
+  f.storey("Level 1", 0);
+  return f;
+}
+
+function rooms(plan: ReturnType<typeof importIfc>): Room[] {
+  return plan.records.filter((r): r is Room => r.kind === "room");
+}
+
+/** What a test compares: everything a room keeps but its ids, which come from the GlobalId. */
+function shapeOf(room: Room | undefined) {
+  return room && { number: room.number, name: room.name, outline: room.outline, areaSqM: room.areaSqM, placement: "placement" in room ? room.placement : undefined };
+}
+
+function linkedReasons(plan: ReturnType<typeof importIfc>): string[] {
+  return plan.report.classes.flatMap((c) => c.linked.flatMap((l) => Array<string>(l.count).fill(l.reason)));
+}
+
+/** The same room, written as an extrusion: what a room drawn as faces must come in as. */
+function extruded(outline: readonly P2[], at: P3 = [0, 0, 0]): Room | undefined {
+  const f = start();
+  space(f, "1", f.extrude(f.polygon(outline), H), at, "SweptSolid");
+  return rooms(importIfc(f.text(), opts))[0];
+}
+
+/** Corners sorted, so loops that start at different corners compare equal. */
+const corners = (loop: readonly { readonly x: number; readonly y: number }[]): string[] => loop.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).sort();
+
+describe("a space drawn as faces that close round one upright prism", () => {
+  it("a faceted brep converts exactly as the same room extruded: number, name, outline and area", () => {
+    const f = start();
+    space(f, "1", brep(f, prismFaces(L)), [3000, 1000, 0]);
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    const [room] = rooms(plan);
+    const want = extruded(L, [3000, 1000, 0]);
+    expect(room?.number).toBe("1");
+    expect(room?.name).toBe("Room 1");
+    expect(room?.areaSqM).toBe(14);
+    expect(corners(room?.outline ?? [])).toEqual(corners(want?.outline ?? []));
+    expect(room?.areaSqM).toBe(want?.areaSqM);
+  });
+
+  it("a closed surface model and an IFC4 triangulated face set convert to the same room", () => {
+    const want = (() => {
+      const f = start();
+      space(f, "1", brep(f, prismFaces(L)));
+      return rooms(importIfc(f.text(), opts))[0];
+    })();
+    for (const [kind, write] of [["SurfaceModel", surfaceModel], ["Tessellation", triangles]] as const) {
+      const f = start();
+      space(f, "1", write(f, prismFaces(L)), [0, 0, 0], kind);
+      const plan = importIfc(f.text(), opts);
+      expect(linkedReasons(plan)).toEqual([]);
+      const [room] = rooms(plan);
+      expect(corners(room?.outline ?? [])).toEqual(corners(want?.outline ?? []));
+      expect(room?.areaSqM).toBe(14);
+    }
+  });
+
+  it("a shaft cut right through it comes back as the room's hole, and its area stays net", () => {
+    const f = start();
+    const holes = new Map([[0, [[...SHAFT].reverse().map(([x, y]): P3 => [x, y, 0])]], [1, [SHAFT.map(([x, y]): P3 => [x, y, H])]]]);
+    space(f, "1", brep(f, [...prismFaces(L), ...sideFaces(SHAFT, 0, H)], holes));
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    const [room] = rooms(plan);
+    expect(room?.areaSqM).toBe(13);
+    expect(room && "placement" in room ? room.placement : null).toMatchObject({ kind: "area", holes: [expect.any(Array)] });
+  });
+
+  it("comes in on the level of the storey that holds it", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    f.storey("Level 2", 3500);
+    space(f, "201", brep(f, prismFaces(L)), [0, 0, 0], "Brep", "Level 2");
+    const plan = importIfc(f.text(), { ...opts, model: hostModel([]) });
+    const level = plan.records.find((r): r is Level => r.kind === "level" && r.name === "Level 2");
+    expect(level?.elevationMm).toBe(3500);
+    expect(rooms(plan).map((r) => r.partition?.level)).toEqual(["Level 2"]);
+  });
+
+  it("reversed faces, a repeated corner and a top split into triangles change nothing", () => {
+    const [bottom, top, ...sides] = prismFaces(L) as [P3[], P3[], ...P3[][]];
+    const fan = top.slice(2).map((p, i): P3[] => [top[0] as P3, top[i + 1] as P3, p]);
+    const variants: P3[][][] = [
+      prismFaces(L).map((face) => [...face].reverse()),
+      [[...bottom, bottom[bottom.length - 1] as P3], top, ...sides],
+      [bottom, ...fan, ...sides],
+    ];
+    for (const faces of variants) {
+      const f = start();
+      space(f, "1", brep(f, faces));
+      const plan = importIfc(f.text(), opts);
+      expect(linkedReasons(plan)).toEqual([]);
+      expect(rooms(plan).map((r) => r.areaSqM)).toEqual([14]);
+    }
+  });
+
+  it("turned, and placed far from the origin, it lands where the file puts it", () => {
+    const far: P3 = [2_500_000, -1_200_000, 0];
+    const f = start();
+    // Turned 30° about the vertical.
+    space(f, "1", brep(f, prismFaces(L)), far, "Brep", "Level 1", [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6), 0]);
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    const [room] = rooms(plan);
+    expect(room?.areaSqM).toBe(14);
+    const c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6);
+    const want = L.map(([x, y]) => ({ x: far[0] + x * c - y * s, y: far[1] + x * s + y * c }));
+    expect(corners(room?.outline ?? [])).toEqual(corners(want));
+  });
+
+  it("in feet it comes in in millimetres", () => {
+    const f = start("ft");
+    // 10 ft x 8 ft, 8 ft tall.
+    space(f, "1", brep(f, prismFaces([[0, 0], [10, 0], [10, 8], [0, 8]], 0, 8)));
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    const [room] = rooms(plan);
+    expect(corners(room?.outline ?? [])).toEqual(corners([{ x: 0, y: 0 }, { x: 3048, y: 0 }, { x: 3048, y: 2438.4 }, { x: 0, y: 2438.4 }]));
+    expect(room?.areaSqM).toBe(7.43);
+  });
+});
+
+describe("a space drawn as faces that aren't one upright prism stays linked and says why", () => {
+  it("a sloped ceiling (an attic room)", () => {
+    const f = start();
+    // A 4 m x 3 m room whose ceiling falls from 2.5 m to 1.5 m across it.
+    const faces: P3[][] = [
+      [[0, 0, 0], [0, 3000, 0], [4000, 3000, 0], [4000, 0, 0]],
+      [[0, 0, 2500], [4000, 0, 1500], [4000, 3000, 1500], [0, 3000, 2500]],
+      [[0, 0, 0], [4000, 0, 0], [4000, 0, 1500], [0, 0, 2500]],
+      [[4000, 0, 0], [4000, 3000, 0], [4000, 3000, 1500], [4000, 0, 1500]],
+      [[4000, 3000, 0], [0, 3000, 0], [0, 3000, 2500], [4000, 3000, 1500]],
+      [[0, 3000, 0], [0, 0, 0], [0, 0, 2500], [0, 3000, 2500]],
+    ];
+    space(f, "attic", brep(f, faces));
+    const plan = importIfc(f.text(), opts);
+    expect(rooms(plan)).toEqual([]);
+    expect(linkedReasons(plan)).toEqual([SLOPED]);
+  });
+
+  it("a ceiling at two heights (a raised pocket over part of it)", () => {
+    const f = start();
+    // The L room, 2.5 m tall, and a 1 m square pocket rising 300 mm above its ceiling.
+    const [bottom, top, ...sides] = prismFaces(L) as [P3[], P3[], ...P3[][]];
+    const pocket = [SHAFT.map(([x, y]): P3 => [x, y, H + 300]), ...sideFaces(SHAFT, H, 300).map((face) => [...face].reverse())];
+    const holes = new Map([[1, [[...SHAFT].reverse().map(([x, y]): P3 => [x, y, H])]]]);
+    space(f, "hall", brep(f, [bottom, top, ...sides, ...pocket], holes));
+    const plan = importIfc(f.text(), opts);
+    expect(rooms(plan)).toEqual([]);
+    expect(linkedReasons(plan)).toEqual([STEPPED]);
+  });
+
+  it("a notch cut into the top of one side", () => {
+    const f = start();
+    // A 4 m x 3 m room with a 200 mm deep, 300 mm tall notch along the top of its y = 0 side.
+    const faces: P3[][] = [
+      [[0, 0, 0], [0, 3000, 0], [4000, 3000, 0], [4000, 0, 0]],
+      [[0, 200, 2500], [4000, 200, 2500], [4000, 3000, 2500], [0, 3000, 2500]],
+      [[0, 0, 2200], [4000, 0, 2200], [4000, 200, 2200], [0, 200, 2200]],
+      [[0, 0, 0], [4000, 0, 0], [4000, 0, 2200], [0, 0, 2200]],
+      [[0, 200, 2200], [4000, 200, 2200], [4000, 200, 2500], [0, 200, 2500]],
+      [[4000, 0, 0], [4000, 3000, 0], [4000, 3000, 2500], [4000, 200, 2500], [4000, 200, 2200], [4000, 0, 2200]],
+      [[4000, 3000, 0], [0, 3000, 0], [0, 3000, 2500], [4000, 3000, 2500]],
+      [[0, 3000, 0], [0, 0, 0], [0, 0, 2200], [0, 200, 2200], [0, 200, 2500], [0, 3000, 2500]],
+    ];
+    space(f, "notched", brep(f, faces));
+    const plan = importIfc(f.text(), opts);
+    expect(rooms(plan)).toEqual([]);
+    expect(linkedReasons(plan)).toEqual([STEPPED]);
+  });
+
+  it("a face missing: one triangle of a split top, or a whole side", () => {
+    const [bottom, top, ...sides] = prismFaces(L) as [P3[], P3[], ...P3[][]];
+    const fan = top.slice(2).map((p, i): P3[] => [top[0] as P3, top[i + 1] as P3, p]);
+    for (const faces of [[bottom, ...fan.slice(1), ...sides], [bottom, top, ...sides.slice(1)]]) {
+      for (const kind of ["Brep", "SurfaceModel", "Tessellation"] as const) {
+        const f = start();
+        const item = kind === "Brep" ? brep(f, faces) : kind === "SurfaceModel" ? surfaceModel(f, faces) : triangles(f, faces);
+        space(f, "gap", item, [0, 0, 0], kind);
+        const plan = importIfc(f.text(), opts);
+        expect(rooms(plan)).toEqual([]);
+        expect(linkedReasons(plan)).toEqual([OPEN]);
+      }
+    }
+  });
+
+  it("two spaces that share a GlobalId both stay linked, as any two products would", () => {
+    const f = start();
+    space(f, "1", brep(f, prismFaces(L)));
+    space(f, "2", brep(f, prismFaces(L)), [10000, 0, 0]);
+    const text = f.text();
+    const ids = [...text.matchAll(/IFCSPACE\('([^']+)'/g)].map((m) => m[1] as string);
+    const plan = importIfc(text.replace(`IFCSPACE('${ids[1]}'`, `IFCSPACE('${ids[0]}'`), opts);
+    expect(rooms(plan)).toEqual([]);
+    expect(linkedReasons(plan)).toEqual([`another object in the file has the same GlobalId (${ids[0]}), so neither can be told apart`, `another object in the file has the same GlobalId (${ids[0]}), so neither can be told apart`]);
+  });
+});
+
+it("a room drawn as faces matches the same room extruded, all it keeps", () => {
+  const f = start();
+  space(f, "1", brep(f, prismFaces(L)));
+  const [room] = rooms(importIfc(f.text(), opts));
+  const want = extruded(L);
+  expect({ ...shapeOf(room), outline: corners(room?.outline ?? []) }).toEqual({ ...shapeOf(want), outline: corners(want?.outline ?? []) });
+});

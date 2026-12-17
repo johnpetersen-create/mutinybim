@@ -600,7 +600,12 @@ const room: ImportRuleDef = {
     if (typeof level === "string") return fail(level);
     // #61: a room's shafts come back with it, as the area placement's holes, so its floor area stays net.
     const prism = holedPrism(p.geometry);
-    if (!prism) return fail(p.geometry.unread ? `its outline is ${p.geometry.unread}` : "its outline couldn't be read as a floor plan");
+    if (!prism) {
+      const { unread } = p.geometry;
+      // Faces read but not one prism (a sloped or stepped ceiling, say): the importer says why in those words.
+      if (unread?.startsWith("faces ")) return fail(`its shape is ${unread}, and a room here is one floor outline with upright sides to a flat ceiling`);
+      return fail(unread ? `its outline is ${unread}` : "its outline couldn't be read as a floor plan");
+    }
     const outline = prism.outline.map(roundPlan);
     const holes = prism.holes.map((h) => h.map(roundPlan));
     const net = outlineArea(outline) - holes.reduce((sum, h) => sum + outlineArea(h), 0);
