@@ -73,6 +73,26 @@ describe("dual-rated (208/230 V) equipment", () => {
     expect(parseRatedVoltages("230 V")).toEqual([230]);
     expect(parseRatedVoltages(460)).toEqual([460]);
     expect(parseRatedVoltages("")).toEqual([]);
+    expect(parseRatedVoltages("208 V / 230 VAC")).toEqual([208, 230]);
+    expect(parseRatedVoltages("24/48")).toEqual([24, 48]);
+    expect(parseRatedVoltages("208 – 230 V / 1 / 60 Hz")).toEqual([208, 230]);
+    for (const unrelated of ["230 V only; not 208", "230 V, 208 W", "AH-208", "12080", "-208", "208/230/1/400", "208/230/3"]) {
+      expect(parseRatedVoltages(unrelated)).toEqual([]);
+    }
+  });
+
+  it("preserves three-phase suffixes and rejects conflicting pole or phase data", () => {
+    const b = building();
+    place(b, "hp3", "HP-3", { ...NAMEPLATE_HEAT_PUMP, typeValues: { voltage: "208/230/3/60", mca: 15, mop: 20 } });
+    expect(equipmentConnectionOf(b.head.elements, "hp3")).toMatchObject({ poles: 3 });
+    expect(b.refused({ type: "create_service_link", linkId: "bad-3", sourceId: "lp208", members: [{ elementId: "hp3" }] })).toMatch(/3-phase/);
+    place(b, "hp4", "HP-4", { ...NAMEPLATE_HEAT_PUMP, typeValues: { ...NAMEPLATE_HEAT_PUMP.typeValues, voltage: "208-230V 3PH 60Hz" } });
+    expect(equipmentConnectionOf(b.head.elements, "hp4")).toBeNull();
+    place(b, "ah3", "AH-3", airHandler(230, "208/230/3/60"));
+    expect(equipmentConnectionOf(b.head.elements, "ah3")).toMatchObject({ voltage: null, poles: null });
+    expect(b.refused({ type: "create_service_link", linkId: "bad-ah", sourceId: "lp208", members: [{ elementId: "ah3" }] })).toMatch(/voltage/);
+    place(b, "ah4", "AH-4", airHandler(230, "230 V only, not 208"));
+    expect(b.refused({ type: "create_service_link", linkId: "bad-ah4", sourceId: "lp208", members: [{ elementId: "ah4" }] })).toMatch(/240 V/);
   });
 
   it("is served by 120/208 V and 120/240 V single-phase panels; a 230 V-only unit on 120/208 V is still refused", () => {

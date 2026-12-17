@@ -319,16 +319,34 @@ export interface ElectricalDemand {
  */
 export const RATED_VOLTAGES_KEY = "electrical.rated_voltages";
 
-/** "208/230", "208-230 V", "208-230/1/60", 230 → the volts it lists, lowest first (three-digit values only, so phase and hertz drop out). */
-export function parseRatedVoltages(value: unknown): number[] {
-  if (typeof value === "number") return Number.isFinite(value) && value > 0 ? [value] : [];
-  if (typeof value !== "string") return [];
-  const out = new Set<number>();
-  for (const m of value.matchAll(/\d{3,4}(?:\.\d+)?/g)) {
-    const v = Number(m[0]);
-    if (Number.isFinite(v) && v >= 100) out.add(v);
+interface NameplateRatings {
+  readonly volts: number[];
+  readonly phase?: number;
+}
+
+/** Accept a complete rating, optionally followed by phase and frequency.
+ * Numbers in unrelated notes must never qualify a unit for a circuit. */
+function nameplateRatings(value: unknown): NameplateRatings {
+  if (typeof value === "number") return { volts: Number.isFinite(value) && value > 0 ? [value] : [] };
+  if (typeof value !== "string") return { volts: [] };
+  const input = value.trim();
+  const suffix = /(?:\/\s*([13])\s*\/\s*|\b([13])\s*ph\s+)(?:50|60)\s*(?:Hz)?$/i.exec(input);
+  const text = suffix ? input.slice(0, suffix.index).trim() : input;
+  // A trailing phase or unsupported frequency is never another voltage.
+  if (/\/\s*[13]\s*(?:\/|$)/.test(text)) return { volts: [] };
+  const volts = new Set<number>();
+  for (const token of text.split(/[-/–]/)) {
+    const match = /^(\d{1,4}(?:\.\d+)?)\s*(?:V(?:AC)?)?$/i.exec(token.trim());
+    const voltage = Number(match?.[1]);
+    if (!Number.isFinite(voltage) || voltage <= 0) return { volts: [] };
+    volts.add(voltage);
   }
-  return [...out].sort((a, b) => a - b);
+  return { volts: [...volts].sort((a, b) => a - b), ...(suffix ? { phase: Number(suffix[1] ?? suffix[2]) } : {}) };
+}
+
+/** "208/230", "208-230 V", "208-230/1/60", 230 → the listed voltages, lowest first. */
+export function parseRatedVoltages(value: unknown): number[] {
+  return nameplateRatings(value).volts;
 }
 
 /** Every voltage a demand is rated at, lowest first. */
@@ -398,7 +416,8 @@ export function electricalConnectorOf(elements: Elements, part: PartInstance, co
   // The device's connection type names its voltage and poles (on its first power connector).
   const ct = connectors[0]?.id === c.id ? connectionTypeOfPart(elements, part) : null;
   if (ct) return { connector: c.id, voltage: electricalFieldsOf(ct).voltage, poles: ct.poles };
-  const listed = ratingsListed(type, part, c.values?.[RATED_VOLTAGES_KEY]);
+  const { volts: listed, phase } = ratingsListed(type, part, c.values?.[RATED_VOLTAGES_KEY]);
+  if (phase !== undefined && (phase === 3) !== (c.poles === 3)) return null;
   const voltage = c.voltage ?? num(type, part, "voltage") ?? (listed.length > 0 ? (listed[listed.length - 1] as number) : null);
   if (voltage === null) return null;
   return demandOf(c.id, voltage, c.poles ?? 1, listed);
@@ -409,14 +428,11 @@ export function electricalConnectorOf(elements: Elements, part: PartInstance, co
  * `electrical.rated_voltages`, else a `rated_voltages` parameter, else a
  * `voltage` parameter written as text with several ("208/230").
  */
-function ratingsListed(type: PartTypeElement, part: PartInstance, onConnector: unknown): number[] {
-  const fromConnector = parseRatedVoltages(onConnector);
-  if (fromConnector.length > 0) return fromConnector;
-  const param = paramValue(type.definition, part.values, "rated_voltages");
-  const fromParam = parseRatedVoltages(param);
-  if (fromParam.length > 0) return fromParam;
+function ratingsListed(type: PartTypeElement, part: PartInstance, onConnector: unknown): NameplateRatings {
+  const param = onConnector ?? paramValue(type.definition, part.values, "rated_voltages");
+  if (param !== undefined && param !== null) return nameplateRatings(param);
   const text = paramValue(type.definition, part.values, "voltage");
-  return typeof text === "string" && !Number.isFinite(Number(text)) ? parseRatedVoltages(text) : [];
+  return typeof text === "string" && !Number.isFinite(Number(text)) ? nameplateRatings(text) : { volts: [] };
 }
 
 /** The electrical connectors of a part, for choosing one when the sender didn't. Equipment with a nameplate voltage but no drawn connector has one: `power`. */
@@ -443,12 +459,13 @@ const EQUIPMENT_CATEGORIES: ReadonlySet<string> = new Set(["mechanical_equipment
  */
 function equipmentConnection(type: PartTypeElement, part: PartInstance): ElectricalDemand | null {
   if (!EQUIPMENT_CATEGORIES.has(type.definition.category)) return null;
-  const listed = ratingsListed(type, part, undefined);
+  const { volts: listed, phase: listedPhase } = ratingsListed(type, part, undefined);
   const voltage = num(type, part, "voltage") ?? (listed.length > 0 ? (listed[listed.length - 1] as number) : null);
   if (voltage === null || voltage <= 0) return null;
   const rated = num(type, part, "mca", "mocp", "mop", "fla", "load_va", "load_w", "watts", "motor_hp", "hp", "heater_kw");
   if (rated === null) return null;
-  const phase = num(type, part, "phases", "phase");
+  const phase = num(type, part, "phases", "phase") ?? listedPhase;
+  if (listedPhase !== undefined && phase !== listedPhase) return null;
   const nominal = nominalVoltage(voltage);
   const poles = phase === 3 ? 3 : phase === 1 ? (nominal === 120 || nominal === 277 || nominal === 347 ? 1 : 2) : nominal !== null && nominal >= 440 ? 3 : nominal === 120 || nominal === 277 ? 1 : 2;
   return demandOf(EQUIPMENT_CONNECTOR, voltage, poles, listed);

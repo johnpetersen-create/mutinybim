@@ -38,5 +38,6 @@ describe("PartBuilder electrical connector voltage", () => {
   it("refuses an empty list or a voltage that isn't volts", () => {
     expect(() => unit().connector("top", { id: "p", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage: [] })).toThrow(/list of them for a dual-rated device/);
     expect(() => unit().connector("top", { id: "p", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage: [208, -1] })).toThrow(/voltage -1 isn't a number of volts/);
+    expect(() => unit().connector("top", { id: "p", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage: [208, undefined as unknown as number] })).toThrow(/voltage undefined isn't a number of volts/);
   });
 });

@@ -674,8 +674,8 @@ function connectorVoltage(voltage: number | readonly number[] | undefined, label
   if (voltage === undefined) return {};
   if (typeof voltage === "number") return { voltage };
   if (!Array.isArray(voltage) || voltage.length === 0) throw new Error(`${label}: voltage is a number of volts, or a list of them for a dual-rated device ([208, 230])`);
-  const bad = voltage.find((v) => typeof v !== "number" || !Number.isFinite(v) || v <= 0);
-  if (bad !== undefined) throw new Error(`${label}: voltage ${String(bad)} isn't a number of volts above 0`);
+  const badIndex = voltage.findIndex((v) => typeof v !== "number" || !Number.isFinite(v) || v <= 0);
+  if (badIndex >= 0) throw new Error(`${label}: voltage ${String(voltage[badIndex])} isn't a number of volts above 0`);
   const ratings = [...new Set(voltage)].sort((a, b) => a - b);
   const highest = ratings[ratings.length - 1] as number;
   if (ratings.length === 1) return { voltage: highest };

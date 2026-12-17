@@ -146,6 +146,8 @@ export interface ImportPort {
    * unit (the reader converts). A rule keeps the ones the connector schema takes. Absent or null: the file gives none.
    */
   readonly rated?: Readonly<Record<string, number>> | null;
+  /** Public connector inputs mapped by the reader, keyed exactly as in the connector schema. */
+  readonly values?: Readonly<Record<string, ParamValue>>;
 }
 
 /** A port's opening: a rectangle (its width and height) or a circle (its diameter), mm. */

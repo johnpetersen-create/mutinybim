@@ -4,7 +4,7 @@ import { createShowcaseDemoModel } from "../src/seed";
 
 const metric = (model: ModelState): ModelState => {
   const r = executeCommand(model, commandSchema.parse({ type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" }));
-  if (!r.ok) throw new Error(r.error);
+  if (!r.ok) throw new Error(r.error.message);
   return r.model;
 };
 /** What a live diagram prints, as every caller reads it: for the model's own units. */
@@ -26,7 +26,7 @@ describe("live diagrams print in the model's units", () => {
     const def = view.props?.diagram;
     if (!def) throw new Error("the DWV riser is not a live diagram");
     const on = executeCommand(imperial, commandSchema.parse({ type: "set_view_properties", viewId: view.id, props: { diagram: { kind: def.kind, hints: { ...(def.hints ?? {}), showCapacity: true } } } }));
-    if (!on.ok) throw new Error(on.error);
+    if (!on.ok) throw new Error(on.error.message);
     const before = texts(on.model, "view-plumb-riser-dwv");
     const after = texts(metric(on.model), "view-plumb-riser-dwv");
     expect(before.some((t) => INCH_SIZE.test(t))).toBe(true);
