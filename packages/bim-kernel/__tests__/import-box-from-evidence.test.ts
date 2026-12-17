@@ -75,6 +75,26 @@ describe("boxFromEvidence", () => {
     expect(box !== "tilted" && box?.rotationDeg).toBe(0);
   });
 
+  it.each([500_000_000, 4_000_000_000])("keeps thin bars exact across a quarter turn at northing %d mm", (northing) => {
+    const origin = P(500_000_000, northing, 0);
+    const size = P(4000, 50, 100);
+    for (let deg = 0.5; deg < 90; deg += 0.5) {
+      const { boxEvidence } = faces(origin, deg, size);
+      if (!boxEvidence || boxEvidence === "extrusion") throw new Error("expected faces");
+      const base = boxEvidence.faces[0]!;
+      const g = extrusion(base, P(0, 0, size.z));
+      expect(matchesPartBox(g, origin, deg, size)).toBe(true);
+      const box = boxFromEvidence(g, deg);
+      if (!box || box === "tilted") throw new Error(`lost the box at ${deg} degrees`);
+      expect(matchesPartBox(g, box.origin, box.rotationDeg, size)).toBe(true);
+      const rounded = (n: number) => Math.round(n * 1e6) / 1e6;
+      const stored = P(rounded(box.size.x), rounded(box.size.y), rounded(box.size.z));
+      expect(matchesPartBox(g, box.origin, box.rotationDeg, stored)).toBe(true);
+      const skew = base.map((p, i) => i === 3 ? P(p.x + 0.00001, p.y, p.z) : p);
+      expect(matchesPartBox(extrusion(skew, P(0, 0, size.z)), box.origin, box.rotationDeg, stored)).toBe(false);
+    }
+  });
+
   it("calls a square box out of level tilted", () => {
     const s = Math.SQRT1_2;
     const g = extrusion([P(0, 0, 0), P(100 * s, 0, 100 * s), P(100 * s, 100, 100 * s), P(0, 100, 0)], P(-3000 * s, 0, 3000 * s));

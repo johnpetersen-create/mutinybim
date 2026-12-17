@@ -113,7 +113,8 @@ export function boxFromEvidence(geometry: ImportGeometry, hintDeg = 0): Evidence
     if (geometry.unread || geometry.extrusions.length !== 1 || !solid || (solid.base.length !== 4 && solid.base.length !== 5)) return null;
     const [a, b, c] = solid.base as [ImportPoint, ImportPoint, ImportPoint];
     const edges = [sub(b, a), sub(c, b), solid.along];
-    const square = edges.every((e, i) => edges.every((f, j) => j <= i || Math.abs(dot(e, f)) <= 1e-9 * len(e) * len(f)));
+    // Bound the shorter edge’s projection on the longer in the same millimetres as the final face check.
+    const square = edges.every((e, i) => edges.every((f, j) => j <= i || Math.abs(dot(e, f)) <= EPS_MM * Math.max(len(e), len(f))));
     if (!square || edges.some((e) => len(e) <= EPS_MM)) return null;
     const flat = edges.filter((e) => Math.abs(e.z) <= EPS_MM);
     if (flat.length !== 2 || !edges.some((e) => plan(e) <= EPS_MM)) {
@@ -143,7 +144,10 @@ export function boxFromEvidence(geometry: ImportGeometry, hintDeg = 0): Evidence
   const angle = (rotationDeg * Math.PI) / 180;
   const cos = Math.cos(angle), sin = Math.sin(angle);
   const min = { x: Infinity, y: Infinity, z: Infinity }, max = { x: -Infinity, y: -Infinity, z: -Infinity };
-  for (const p of corners) {
+  // Rotate local offsets so survey coordinates do not swamp a thin section.
+  const anchor = corners[0]!;
+  for (const point of corners) {
+    const p = sub(point, anchor);
     const u = cos * p.x + sin * p.y, v = cos * p.y - sin * p.x;
     min.x = Math.min(min.x, u); max.x = Math.max(max.x, u);
     min.y = Math.min(min.y, v); max.y = Math.max(max.y, v);
@@ -151,7 +155,7 @@ export function boxFromEvidence(geometry: ImportGeometry, hintDeg = 0): Evidence
   }
   if (![min.x, min.y, min.z, max.x, max.y, max.z].every(Number.isFinite)) return null;
   const u = (min.x + max.x) / 2, v = (min.y + max.y) / 2;
-  return { origin: { x: cos * u - sin * v, y: sin * u + cos * v, z: min.z }, rotationDeg, size: { x: max.x - min.x, y: max.y - min.y, z: max.z - min.z } };
+  return { origin: { x: anchor.x + (cos * u - sin * v), y: anchor.y + (sin * u + cos * v), z: anchor.z + min.z }, rotationDeg, size: { x: max.x - min.x, y: max.y - min.y, z: max.z - min.z } };
 }
 
 const sub = (a: ImportPoint, b: ImportPoint): ImportPoint => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
