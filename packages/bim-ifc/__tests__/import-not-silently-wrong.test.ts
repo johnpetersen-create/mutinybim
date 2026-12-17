@@ -284,7 +284,7 @@ describe("a building element proxy that isn't a box", () => {
   });
 
   it("a thin bar drawn on the diagonal of its placement comes in as itself, turned, not as the box around it", () => {
-    // A 4 m x 50 mm bar at 45° in its own placement: the box around it in plan is about 2.9 m square, 60 times its volume.
+    // A 4 m x 50 mm bar at 45° in its own placement: its envelope is (4.05 ÷ √2) m square, about 41 times the bar’s volume.
     const plan = proxy((t) => t.body([t.extrude(t.rect(4000, 50, [0, 0], [Math.SQRT1_2, Math.SQRT1_2]), 100)]));
     const [part] = ofKind(plan.records, "part");
     expect(part?.rotationDeg).toBeCloseTo(45, 9);
