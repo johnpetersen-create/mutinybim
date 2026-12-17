@@ -1,4 +1,5 @@
 import { qty, type Quantity } from "@permitzip/bim-units";
+import { precastFamiliesText, precastSectionById, sectionKey, type PrecastSection } from "./sections-precast";
 
 /**
  * A small wide-flange catalogue as type data. Values are the AISC Steel
@@ -72,4 +73,30 @@ const BY_ID = new Map(WIDE_FLANGE_SECTIONS.map((s) => [s.id, s]));
 export function sectionById(name: string): WideFlangeSection | null {
   const key = name.trim().toUpperCase().replace(/[×\s]/g, (c) => (c === "×" ? "X" : ""));
   return BY_ID.get(key) ?? null;
+}
+
+/** A member section from either catalogue: a rolled steel wide flange or a precast concrete shape. */
+export type MemberSection = WideFlangeSection | PrecastSection;
+
+/** True for a precast catalogue row. */
+export function isPrecastSection(s: MemberSection | null | undefined): s is PrecastSection {
+  return s !== null && s !== undefined && "family" in s;
+}
+
+/** The wide-flange or precast row a designation names ("W16X26", "12DT30", "IT32/20", "PC24X24"); null when neither catalogue has it. */
+export function memberSectionById(name: string): MemberSection | null {
+  return sectionById(name) ?? precastSectionById(name);
+}
+
+/**
+ * Why a section name can't be used for a member, in words listing the
+ * families available; null when it can. `member` narrows the precast
+ * families to the ones that type that kind (a double tee is no column).
+ */
+export function sectionProblem(name: string, member: "beam" | "column"): string | null {
+  const found = memberSectionById(name);
+  if (found && (!isPrecastSection(found) || found.member === member)) return null;
+  const steel = WIDE_FLANGE_SECTIONS.map((s) => s.id).join(", ");
+  const what = found ? `"${sectionKey(name)}" is a precast ${found.member} section, not a ${member} section` : `"${name}" isn't a section in the Structural catalogue`;
+  return `${what}. A ${member} takes a wide-flange steel section (${steel}) or ${precastFamiliesText(member)}.`;
 }

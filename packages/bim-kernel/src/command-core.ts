@@ -18,6 +18,7 @@ import { authoredShapeField, kindFieldValue, storedField } from "./kinds";
 import { connectorEndsTable } from "./kinds/ends";
 import type { BimElement, Connection, ElementId, ModelSettings, ModelState, Profile, RunSize, Vec2 } from "./types";
 import type { SharedCoordinates, SitePoint } from "./site";
+import type { PortRef } from "./routing/types";
 import type { Command } from "./commands";
 
 export type AuthoredValue = number | string | boolean | Vec2 | Profile | RunSize | SitePoint | SharedCoordinates;
@@ -71,6 +72,12 @@ export interface ExecuteOk {
   readonly summary?: readonly string[];
   /** Issues that were already open before this edit and still are. Absent when the model is valid. */
   readonly openIssues?: readonly ValidationIssue[];
+  /**
+   * Run ends this edit left open (a delete that cut a link), as `checks.openEnds`
+   * counts them. A batch says how many of these are still open after its last
+   * step, so a later step that joins one isn't reported as leaving it open.
+   */
+  readonly leftOpenEnds?: readonly PortRef[];
 }
 
 export interface ExecuteErr {

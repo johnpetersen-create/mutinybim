@@ -23,15 +23,33 @@ export function acceptedKeys(options: readonly z.ZodObject[], type: unknown): re
   return match ? Object.keys(match.shape).filter((k) => k !== "type") : null;
 }
 
+/**
+ * The keys the field at `path` takes: an object's fields, or a record's
+ * enumerated keys (route_run's `fittings` slots), else null.
+ */
+function keysAt(schema: z.ZodType, path: readonly PropertyKey[]): readonly string[] | null {
+  const object = objectAt(schema, path);
+  if (object) return Object.keys(object.shape);
+  const record = schemaAt(schema, path);
+  if (record instanceof z.ZodRecord && record.keyType instanceof z.ZodEnum) return record.keyType.options.map(String);
+  return null;
+}
+
 /** The object schema at `path` inside `schema` (through optional, nullable and array wrappers), or null. */
 function objectAt(schema: z.ZodType, path: readonly PropertyKey[]): z.ZodObject | null {
+  const found = schemaAt(schema, path);
+  return found instanceof z.ZodObject ? found : null;
+}
+
+/** The schema at `path` inside `schema`, through optional, nullable and array wrappers, or null. */
+function schemaAt(schema: z.ZodType, path: readonly PropertyKey[]): z.ZodType | null {
   let cur: z.ZodType = schema;
   for (let i = 0; ; ) {
     if (cur instanceof z.ZodOptional || cur instanceof z.ZodNullable) cur = cur.unwrap() as z.ZodType;
     else if (cur instanceof z.ZodArray && typeof path[i] === "number") {
       cur = cur.element as z.ZodType;
       i++;
-    } else if (i === path.length) return cur instanceof z.ZodObject ? cur : null;
+    } else if (i === path.length) return cur;
     else if (cur instanceof z.ZodObject && typeof path[i] === "string") {
       const next = cur.shape[path[i] as string] as z.ZodType | undefined;
       if (!next) return null;
@@ -101,8 +119,8 @@ export function describeCommandIssue(options: readonly z.ZodObject[], error: z.Z
     if (inner.length > 0) {
       // A key inside one of the command's fields: name the keys that field takes.
       const match = options.find((s) => s.shape.type instanceof z.ZodLiteral && s.shape.type.value === type);
-      const field = match ? objectAt(match, inner) : null;
-      return `${what} doesn't take ${keys}${where}, so nothing was sent rather than dropping ${them}.${field ? ` ${inner.join(".")} takes: ${Object.keys(field.shape).join(", ")}.` : ""}`;
+      const field = match ? keysAt(match, inner) : null;
+      return `${what} doesn't take ${keys}${where}, so nothing was sent rather than dropping ${them}.${field ? ` ${inner.join(".")} takes: ${field.join(", ")}.` : ""}`;
     }
     const accepted = acceptedKeys(options, type);
     return `${what} doesn't take ${keys}${where}, so nothing was sent rather than dropping ${them}.${accepted ? ` It takes: ${accepted.map(unitOf).join(", ")}.` : ""}`;

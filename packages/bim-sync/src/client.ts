@@ -28,7 +28,7 @@ import { clientProtocol, peerHas, PROTOCOL_FEATURES, type Protocol } from "./pro
 import { commandDigest } from "./command-digest";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { SCHEDULE_SERVER_TYPES, type ScheduleClientMessage, type ScheduleServerMessage } from "./schedules/protocol";
-import { BRANCH_SERVER_TYPES, BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
+import { BRANCH_SERVER_TYPES, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE, type MergeClientMessage, type MergeServerMessage } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE, type QuantityDeltaRequest, type QuantityDeltaServerMessage } from "./delta/messages";
@@ -435,6 +435,11 @@ export class SyncClient implements SyncAdapter {
     return peerHas(this.serverProtocol, BRANCHES_SESSIONS_FEATURE);
   }
 
+  /** #1339: the server forks named branches and merges a branch into another branch (its welcome advertised `branches:merge_into`). */
+  mergeIntoAvailable(): boolean {
+    return peerHas(this.serverProtocol, BRANCHES_MERGE_INTO_FEATURE);
+  }
+
   /** The server answers `state_at` and `changed_between` reads. */
   revisionReadsAvailable(): boolean {
     return peerHas(this.serverProtocol, HISTORY_REVISION_READS_FEATURE);
@@ -771,6 +776,7 @@ export class SyncClient implements SyncAdapter {
       case "branches":
       case "branch_saved":
       case "branch_rebase_result":
+      case "branch_merge_into_result":
       case "versions":
       case "version_saved":
       case "version_deleted":
@@ -798,6 +804,7 @@ export class SyncClient implements SyncAdapter {
         this.requests.delete(msg.requestId);
         if (msg.type === "branch_saved" && this.branchRef?.modelId === msg.branch.modelId) this.branchRef = msg.branch;
         if (msg.type === "branch_rebase_result" && msg.status === "rebased" && this.branchRef?.modelId === msg.branch.modelId) this.branchRef = msg.branch;
+        if (msg.type === "branch_merge_into_result" && msg.sourceClosed && this.branchRef?.modelId === msg.source.modelId) this.branchRef = msg.source;
         pending.resolve(msg);
         return;
       }

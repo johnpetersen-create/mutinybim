@@ -363,7 +363,7 @@ describe("routing drainage: slope, flow direction and the fitting each change of
 
   it("a leg too short for its real fittings is refused, creating nothing", () => {
     const why = refusal(m, { type: "route_run", idPrefix: "tight", levelId: "lvl-1", domain: "pipe", size: pvc(4), elevationMm: -4 * FT, system: SAN, points: [{ x: 0, y: -20 * FT }, { x: 10 * FT, y: -20 * FT }, { x: 10 * FT, y: -20 * FT + 8 * IN }, { x: 20 * FT, y: -20 * FT + 8 * IN }] });
-    expect(why).toMatch(/^Leg 2 is 0'-\d+(?: \d+\/\d+)?" long, but the two elbows there need \d+'-\d+(?: \d+\/\d+)?"\. Move the point or pick a shorter fitting\.$/);
+    expect(why).toMatch(/^Leg 2 is 0'-\d+(?: \d+\/\d+)?" long, but the two elbows there need \d+'-\d+(?: \d+\/\d+)?" \(1\/4 bend, long sweep\)\. Move the point or pick a shorter fitting\.$/);
   });
 
   it("Manning's equation by hand: 4\" PVC (4.026\" bore), 1/8\" per ft, n 0.010, half full", () => {

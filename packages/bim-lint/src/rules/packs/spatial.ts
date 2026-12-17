@@ -2,7 +2,7 @@ import { DEDICATED_SPACE_RULE, clearancePurpose, derivedZonesOfHost, derivedZone
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
 import type { BodyRecord } from "../../index-state";
-import { sweepWitnessPieces } from "../../shapes";
+import { convexHull2, sweepWitnessPieces } from "../../shapes";
 import type { LinkedKind } from "../../types";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
@@ -56,6 +56,72 @@ function intruders(ctx: RuleContext, part: PartInstance, box: Aabb): BodyRecord[
   });
 }
 
+/** Linked kinds that can be the same equipment as one of our parts (a consultant's copy of the panel). */
+const LINKED_EQUIPMENT: ReadonlySet<LinkedKind> = new Set(["mep", "other", "furniture"]);
+/** Linked kinds whose plan outline is their real extent: a slab or roof over the zone is in it. */
+const LINKED_SHEETS: ReadonlySet<LinkedKind> = new Set(["slab", "roof"]);
+
+function volume(b: Aabb): number {
+  return Math.max(0, b.max.x - b.min.x) * Math.max(0, b.max.y - b.min.y) * Math.max(0, b.max.z - b.min.z);
+}
+
+/**
+ * How a linked candidate stands to the part, read from what the link index
+ * holds (a box and a plan hull, not the element's shape):
+ * - "same": a linked MEP or proxy element whose box is mostly the part's own
+ *   box, the same equipment drawn in the linked model (a consultant's copy of
+ *   the panel). It is the part, not an obstacle in its zone.
+ * - "surrounds": a linked element, not a slab or roof, whose plan hull holds
+ *   the part's whole footprint. A solid can't wrap round the equipment, so it
+ *   is hollow or runs round it (a wall sweep or soldier course along the
+ *   perimeter, a railing); the hull says nothing of where it really is, so a
+ *   hit on it is unverified.
+ */
+function linkedRelation(ctx: RuleContext, body: BodyRecord, part: PartInstance): "same" | "surrounds" | null {
+  if (!body.linked || !body.linkedKind) return null;
+  const own = ctx.body(part.id)?.box;
+  if (!own || volume(own) <= 0) return null;
+  const b = body.box;
+  if (LINKED_EQUIPMENT.has(body.linkedKind) && volume(b) > 0) {
+    const meet: Aabb = {
+      min: { x: Math.max(own.min.x, b.min.x), y: Math.max(own.min.y, b.min.y), z: Math.max(own.min.z, b.min.z) },
+      max: { x: Math.min(own.max.x, b.max.x), y: Math.min(own.max.y, b.max.y), z: Math.min(own.max.z, b.max.z) },
+    };
+    const small = Math.min(volume(own), volume(b));
+    const large = Math.max(volume(own), volume(b));
+    if (volume(meet) >= 0.5 * small && large <= 8 * small) return "same";
+  }
+  if (LINKED_SHEETS.has(body.linkedKind)) return null;
+  let pieces: readonly Convex[];
+  try {
+    pieces = body.pieces();
+  } catch {
+    return null;
+  }
+  const ring = convexHull2(pieces.flatMap((piece) => piece.points));
+  if (ring.length < 3) return null;
+  const area = Math.abs(ring.reduce((sum, q, i) => {
+    const r = ring[(i + 1) % ring.length]!;
+    return sum + q.x * r.y - r.x * q.y;
+  }, 0)) / 2;
+  const footprint = (own.max.x - own.min.x) * (own.max.y - own.min.y);
+  if (area < 4 * footprint) return null;
+  const sign = Math.sign(ring.reduce((sum, q, i) => {
+    const r = ring[(i + 1) % ring.length]!;
+    return sum + q.x * r.y - r.x * q.y;
+  }, 0));
+  const inside = (x: number, y: number) =>
+    ring.every((q, i) => {
+      const r = ring[(i + 1) % ring.length]!;
+      return sign * ((r.x - q.x) * (y - q.y) - (r.y - q.y) * (x - q.x)) >= -1e-6;
+    });
+  const corners = [[own.min.x, own.min.y], [own.max.x, own.min.y], [own.max.x, own.max.y], [own.min.x, own.max.y]] as const;
+  return corners.every(([x, y]) => inside(x, y)) ? "surrounds" : null;
+}
+
+/** Leads a hit on a linked element whose plan hull wraps the equipment: the finding is kept, unverified. */
+const SURROUNDS_NOTE = "Unverified, its linked outline wraps the equipment: ";
+
 /** Only use pieces to rule out contact when they cover the obstacle. */
 function piecesCoverObstacle(ctx: RuleContext, obstacle: BimElement | undefined): boolean {
   switch (obstacle?.kind) {
@@ -108,6 +174,8 @@ function checkSweptClearance(ctx: RuleContext, part: PartInstance, def: PartType
   if ("refusedAt" in result || !zone || !solid) return;
   const samples: Convex[][] = [];
   for (const body of intruders(ctx, part, solid.box)) {
+    const relation = linkedRelation(ctx, body, part);
+    if (relation === "same") continue;
     const obstacle = body.elementId ? ctx.model.elements[body.elementId] : undefined;
     const rectangularRun = obstacle?.kind === "run_segment" && obstacle.size.shape === "rect";
     let obstaclePieces: readonly Convex[] = [];
@@ -136,7 +204,7 @@ function checkSweptClearance(ctx: RuleContext, part: PartInstance, def: PartType
     const motion = result.uncertified ? "uncertified travel" : "travel";
     const message = witness
       ? `Tested pose ${sweep.param} = ${Math.round(witness.value * 1e6) / 1e6} (${motion}): ${other} is ${lengthText(witness.depth, units)} into ${owner}'s ${name}`
-      : `Possible contact during ${motion} in ${owner}'s ${name} with ${other}. Contact remains unverified.`;
+      : `Possible contact during ${motion} in ${owner}'s ${name} with ${other}. Contact remains unverified.${relation === "surrounds" ? " Its linked plan outline wraps the equipment; check it in 3D." : ""}`;
     ctx.emit({
       rule: "clearance-intrusion",
       severity: witness && clearancePurpose(zone.purpose)?.severity === "error" ? "error" : "warning",
@@ -187,11 +255,13 @@ export const clearanceRules: readonly RuleDef[] = [
         if (!solid) continue;
         for (const body of intruders(ctx, el, solid.box)) {
           if (reported.has(body.key)) continue;
+          const relation = linkedRelation(ctx, body, el);
+          if (relation === "same") continue;
           const m = measurePair([solid.convex], body.pieces(), 0);
           if (m.kind !== "overlap") continue;
           reported.add(body.key);
           const other = body.linked ? `${body.linked.name} (linked)` : ctx.name(body.elementId ?? "");
-          const hard = clearancePurpose(zone.purpose)?.severity === "error";
+          const hard = clearancePurpose(zone.purpose)?.severity === "error" && relation !== "surrounds";
           const cx = (zone.corners[0].x + zone.corners[2].x) / 2;
           const cy = (zone.corners[0].y + zone.corners[2].y) / 2;
           ctx.emit({
@@ -200,7 +270,7 @@ export const clearanceRules: readonly RuleDef[] = [
             elementIds: body.elementId ? [el.id, body.elementId] : [el.id],
             ...(body.linked ? { linked: [body.linked] } : {}),
             at: { level: ctx.levelNameOf(el), x_ft: feet(cx), y_ft: feet(cy), z_ft: feet(zone.bottomMm) },
-            message: clip(`${other} is ${lengthText(m.depthMm, units)} into ${owner}'s ${zone.name.toLowerCase()} (${lengthText(depthOf(zone), units)} ${zone.face})`),
+            message: clip(`${relation === "surrounds" ? SURROUNDS_NOTE : ""}${other} is ${lengthText(m.depthMm, units)} into ${owner}'s ${zone.name.toLowerCase()} (${lengthText(depthOf(zone), units)} ${zone.face})`),
             fix: body.linked
               ? { tool: "bim_move_elements", hint: clip(`move ${owner} so its ${zone.name.toLowerCase()} is clear of ${other}`, 120) }
               : { tool: "bim_move_elements", hint: clip(`move ${other} out of ${owner}'s ${zone.name.toLowerCase()}, or move ${owner}`, 120) },
@@ -238,6 +308,8 @@ export const clearanceRules: readonly RuleDef[] = [
         const cite = zone.cite ?? "its code clause";
         for (const body of intruders(ctx, el, solid.box)) {
           if (reported.has(body.key) || !isForeign(ctx, body, own)) continue;
+          const relation = linkedRelation(ctx, body, el);
+          if (relation === "same") continue;
           const m = measurePair([solid.convex], body.pieces(), 0);
           if (m.kind !== "overlap") continue;
           reported.add(body.key);
@@ -253,11 +325,11 @@ export const clearanceRules: readonly RuleDef[] = [
                   : `within ${depth}`;
           ctx.emit({
             rule: "dedicated-space-intrusion",
-            severity: "error",
+            severity: relation === "surrounds" ? "warning" : "error",
             elementIds: body.elementId ? [el.id, body.elementId] : [el.id],
             ...(body.linked ? { linked: [body.linked] } : {}),
             at: { level: ctx.levelNameOf(el), x_ft: feet(cx), y_ft: feet(cy), z_ft: feet(zone.bottomMm) },
-            message: clip(`${other} is in the dedicated space above ${owner} (${reach}): ${cite}`),
+            message: clip(`${relation === "surrounds" ? SURROUNDS_NOTE : ""}${other} is in the dedicated space above ${owner} (${reach}): ${cite}`),
             fix: { tool: "bim_move_elements", hint: clip(`move ${other} out of the space above ${owner} or above a suspended ceiling, or move ${owner}`, 120) },
           });
         }

@@ -152,6 +152,9 @@ const PORT_SET_CONNECTS: readonly (readonly [string, string])[] = [
 /** The standard port property sets a port's size, flow and voltage are read from (`Pset_DistributionPortTypeDuct`, `…TypePipe`, `…TypeCable` and their kin). */
 const PORT_SETS = "Pset_DistributionPort";
 
+/** `ConductorFunction` values that are a line conductor: an electrical port takes one breaker pole for each. */
+const LINE_CONDUCTOR = /^PHASE_L[123]$/;
+
 /** The standard sets' lengths that say a port's opening. */
 const PORT_LENGTHS: ReadonlySet<string> = new Set(["NominalWidth", "NominalHeight", "NominalDiameter", "OuterDiameter"]);
 
@@ -292,7 +295,32 @@ function groupLink(set: Readonly<Record<string, ParamValue>> | undefined): Impor
     return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
   };
   const positions = (text("Positions") ?? "").split(",").map((p) => Number(p.trim())).filter((n) => Number.isInteger(n) && n > 0);
-  return { adapter: text("Adapter"), role: text("Role"), sourceId: text("Source"), sourcePort: text("SourcePort"), positions };
+  const memberConnectors = byMember(text("MemberConnectors"));
+  const memberPorts = byMember(text("MemberPorts"));
+  return {
+    adapter: text("Adapter"),
+    role: text("Role"),
+    sourceId: text("Source"),
+    sourcePort: text("SourcePort"),
+    positions,
+    ...(memberConnectors ? { memberConnectors } : {}),
+    ...(memberPorts ? { memberPorts } : {}),
+  };
+}
+
+/** A JSON object of text by member GlobalId (`MemberConnectors`, `MemberPorts`), or null when there is none or it can't be read. */
+function byMember(json: string | null): Readonly<Record<string, string>> | null {
+  if (!json) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const out: Record<string, string> = {};
+  for (const [member, v] of Object.entries(parsed)) if (typeof v === "string" && v.trim() !== "") out[member] = v.trim();
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 /** The set the exporter writes on a member placed by a line: which face of its section that line is (`Vertical`). */
@@ -1026,6 +1054,23 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     return out;
   };
+  /**
+   * How many breaker poles an electrical port takes: the line conductors (`PHASE_L1`..`PHASE_L3`) its standard set's
+   * `ConductorFunction` names. Null: no set names any, or two sets disagree.
+   */
+  const portPoles = (pid: number): number | null => {
+    const said = new Set<number>();
+    for (const set of portSets(pid)) {
+      for (const propId of refs(set.args[4])) {
+        const prop = file.entities.get(propId);
+        if (prop?.type !== "IFCPROPERTYENUMERATEDVALUE" || str(prop.args[0]) !== "ConductorFunction") continue;
+        const values = prop.args[2]?.kind === "list" ? prop.args[2].items : [];
+        const lines = new Set(values.map((v) => (str(v) ?? "").trim().toUpperCase()).filter((v) => LINE_CONDUCTOR.test(v)));
+        if (lines.size > 0) said.add(lines.size);
+      }
+    }
+    return said.size === 1 ? ([...said][0] ?? null) : null;
+  };
   /** A port's opening, and the numbers it is rated at, from the standard port property sets. */
   const portFacts = (pid: number, domain: string | null): Pick<ImportPort, "size" | "rated"> => {
     const numbers = portNumbers(pid);
@@ -1057,6 +1102,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     if (flowUnit && flow !== undefined) rated.flow = Math.round(fromSI(flow, flowUnit) * 1e6) / 1e6;
     const volts = inSI("Voltage", "ELECTRICVOLTAGEUNIT");
     if (volts !== undefined) rated.voltage = Math.round(volts * 1e6) / 1e6;
+    const poles = domain === "electrical" ? portPoles(pid) : null;
+    if (poles !== null) rated.poles = poles;
     return { size, ...(Object.keys(rated).length > 0 ? { rated } : {}) };
   };
   const readPort = (pid: number): ImportPort[] => {

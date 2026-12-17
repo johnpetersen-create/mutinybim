@@ -151,7 +151,28 @@ const serviceLink: ImportRuleDef = {
     }
     if (!command.success || command.data.type !== "create_service_link") return fail("the file's values for it aren't ones a link here can have");
     // Every member is still checked, as the command checks each one it is given.
-    const made = plannedServiceLink(records, { ...command.data, members: parts.map((part) => ({ elementId: part.id })) });
+    // The connector of each member the file names (its port first, then its id), so a member with several can be served.
+    const sourceOfPart = new Map<string, string>();
+    for (const id of memberIds) {
+      const part = partOf(id);
+      if (part) sourceOfPart.set(part.id, id);
+    }
+    const connectorFor = (part: PartInstance): string | null => {
+      const sourceId = sourceOfPart.get(part.id);
+      if (!sourceId) return null;
+      const port = said?.memberPorts?.[sourceId];
+      const viaPort = port ? (ctx.connectorOf?.(sourceId, port) ?? null) : null;
+      if (viaPort) return viaPort;
+      // An id is only taken when the part came in with a connector of that id; otherwise the command picks, as before.
+      const named = said?.memberConnectors?.[sourceId];
+      const type = records[part.typeId] ?? ctx.record(part.typeId);
+      return named && type?.kind === "part_type" && type.definition.connectors.some((c) => c.id === named) ? named : null;
+    };
+    const members = parts.map((part) => {
+      const connector = connectorFor(part);
+      return connector ? { elementId: part.id, connector } : { elementId: part.id };
+    });
+    const made = plannedServiceLink(records, { ...command.data, members });
     if (!made.ok) return fail(made.message);
     const link = made.link;
     if (said?.adapter && said.adapter !== linkAdapterId(link)) return fail(`the file says it belongs to the ${said.adapter} network, and what feeds it here is ${linkAdapterId(link)}`);

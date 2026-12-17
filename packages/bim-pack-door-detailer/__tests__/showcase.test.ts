@@ -26,6 +26,8 @@ describe("the Door detailer Showcase doors", () => {
   });
 
   it("keeps every Detailer finding exact, including the single MAG-1 error on DD-6", () => {
+    const doorFindings = findings.filter((f) => f.elementIds.some((id) => id.startsWith("dd-door-")));
+    expect(doorFindings.filter((f) => !OURS.has(f.rule))).toEqual([]);
     const ours = findings.filter((f) => OURS.has(f.rule));
     expect(ours.map((f) => [f.rule, f.severity])).toEqual(Array(4).fill([RULE_IDS.egressModel, "error"]));
     expect(ours.map((f) => [f.elementIds, f.message])).toEqual([

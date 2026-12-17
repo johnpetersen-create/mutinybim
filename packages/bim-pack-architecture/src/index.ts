@@ -6,6 +6,14 @@
  */
 export { checkStairArrival, type StairArrivalResult } from "./stair-arrival";
 export { STAIR_ARRIVAL_RULE } from "./stair-arrival-rule";
+export { DOOR_CLEARANCE_RULE, DOOR_CLEARANCE_RULES, EXTERIOR_DOOR_LANDING_RULE, DOOR_LANDING_BASES, doorLandingOf, type DoorLandingBasis } from "./door-clearance-rule";
+export {
+  BUILDING_CODE_CHECKS, CODE_EDITION, GARAGE_CLEAR_HEIGHT_RULE, GARAGE_OPENNESS_RULE, GARAGE_VEHICLE_BARRIER_RULE, GUARD_HEIGHT_RULE,
+  STAIR_FLIGHT_RISE_RULE, STAIR_HEADROOM_RULE, STAIR_LANDING_RULE, STAIR_RISER_TREAD_RULE, STAIR_WIDTH_RULE, isVehicleSlab, scanEdge, tierOpenness, vehicleDeckGroups,
+  type BuildingCodeCheck, type CodeCheckItem, type CodeMarker, type CodeParams, type CodeStatus, type EdgeScan, type TierOpenness,
+} from "./building-code";
+export { BUILDING_CODE_RULES, BUILDING_CODE_UNVERIFIED_RULE, reviewBuildingCode, type BuildingCodeReviewOptions } from "./building-code-rules";
+export { lintScene, modelScene, spansAt, type CodeScene, type CodeSolid } from "./building-code-geometry";
 export { ARCHITECTURE_PACK, ARCHITECTURE_CONTRIBUTIONS } from "./pack";
 export {
   ARCHITECTURE_LINKED_PLAN_DISPLAY,
@@ -19,7 +27,7 @@ export {
 export { ARCHITECTURE_CLASSES } from "./classes";
 export { encodeGlazingDividers, readGlazingDividers, type GlazingDividers } from "./glazing-dividers";
 export { ARCHITECTURE_PARAMETER_SET, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, DOOR_HANDINGS, DOOR_HANDING_KEY, DOOR_OPERATIONS, DOOR_SWING_DIRECTIONS, DOOR_SWING_KEY, RAILING_STYLES, ROOM_BOUNDING_KEY, SMOKE_BARRIER_KEY, WINDOW_PARTITIONING, WINDOW_PARTITIONING_KEY } from "./parameters";
-export { ARCHITECTURE_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, flipDoorOperation, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
+export { ARCHITECTURE_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, doorLeafSweeps, type DoorLeafSweep, flipDoorOperation, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 export { ARCHITECTURE_KIND_ROWS, ROOF_KIND, STAIR_KIND, ROOF_KIND_ROW, STAIR_KIND_ROW, MAX_RISER_MM, asRoof, asStair, stairGeometry, stairLayout, roofBlocks, roofPlane, roofFacets, roofFaceAt, ROOF_SURFACE_FACE_ROW, type RoofRecord, type StairRecord, type StairForm, type StairTurn, type StairGeometry, type StairLayout, type StairFlightLayout, type StairLandingLayout, type RoofSlope, type RoofFacet } from "./kinds";
 export { RAILING_KIND, RAILING_KIND_ROW, RAILING_STYLE_KEY, RAILING_HEIGHT_KEY, RAILING_POST_SPACING_KEY, RAILING_BALUSTER_SPACING_KEY, RAILING_HANDRAIL_KEY, IBC_COMMERCIAL_GUARD_MM, IBC_RESIDENTIAL_GUARD_MM, IBC_MAX_OPENING_MM, DEFAULT_POST_SPACING_MM, DEFAULT_BALUSTER_SPACING_MM, asRailing, encodeRailingPath, parseRailingPath, railingPath, railingSpec, railingCompliance, railingClassParts, type RailingRecord, type RailingStyle, type RailingSpec, type RailingCompliance } from "./railing";
 export { CREATION_ONLY_VALUES, creationOnlyValueRefusal } from "./creation-only";

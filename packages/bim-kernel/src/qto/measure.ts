@@ -1,9 +1,10 @@
 import { elementClass } from "../categories/element";
+import { statedBeamDimensions } from "../elements/read";
 import { elementTypeValue } from "../elements/types";
 import { elementsOfKind } from "../store";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import { polygonAreaAndCentroid, profileAreaMm2 } from "../placement/geometric-math";
+import { lineLengthsMm, polygonAreaAndCentroid, profileAreaMm2 } from "../placement/geometric-math";
 import { slabSlopeGradient } from "../placement/slab-top";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
@@ -232,14 +233,22 @@ const BEAM_RULE: MeasureRuleDef = {
   id: "kernel.beam",
   label: "Beams",
   kinds: ["beam"],
-  measures: [primary({ ...LENGTH, from: "centreline length, slope included" }), COUNT, MASS_LINEAR],
+  measures: [
+    primary({ ...LENGTH, from: "centreline length, slope included" }),
+    COUNT,
+    { key: "qto.volume", kind: "volume", unit: "m3", from: "width × vertical depth × plan length (its own size, else its type's)", label: "Volume" },
+    MASS_LINEAR,
+  ],
   measure(el, elements) {
     if (el.kind !== "beam") return {};
-    // A sloped beam (a ramp's) is measured along its slope: its ends' heights differ by their offsets.
-    const p = el.placement?.kind === "line" ? el.placement : null;
-    const rise = p && Number.isFinite(p.startOffsetMm) && Number.isFinite(p.endOffsetMm) ? (p.endOffsetMm - p.startOffsetMm) / MM_PER_M : 0;
-    const length = Math.hypot(planLength(el.start, el.end), rise);
+    const { lengthMm, planMm } = lineLengthsMm(el);
+    const length = lengthMm / MM_PER_M;
     const out: Record<string, number> = { "qto.length": length, "qto.count": 1 };
+    // The kernel's beam is a rectangle; a pack rule for a sectioned class (or a named catalogue section) measures its own section.
+    // Its depth is plumb, so a sloped beam's prism is the plan length × that depth. An unstated size has no volume:
+    // the drawing's 200 × 400 mm placeholder is no quantity to price.
+    const size = statedBeamDimensions(elements, el);
+    if (size) out["qto.volume"] = (size.widthMm * size.depthMm * planMm) / (MM2_PER_M2 * MM_PER_M);
     withLinearMass(out, elements, el, length);
     return out;
   },

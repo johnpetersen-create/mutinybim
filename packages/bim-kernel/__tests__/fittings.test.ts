@@ -457,7 +457,7 @@ describe("route_run places the system's fittings", () => {
     // At 9 ft the drop is 6": the route is refused whole, in preview and on commit.
     const tight = fixture();
     const low: Command = { type: "route_run", idPrefix: "trunk", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: 9 * FT, system: SA, points: [], from: { kind: "part", partId: "rtu", connectorId: "supply" }, to: { kind: "part", partId: "sd-a", connectorId: "neck" } };
-    const message = `Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 1/4". Move the point or pick a shorter fitting.`;
+    const message = `Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 1/4" (Smooth radius elbow and Rectangular-to-round transition). Move the point or pick a shorter fitting.`;
     const planned = executeCommand(tight.head, low);
     expect(planned.ok).toBe(false);
     expect(!planned.ok && planned.error).toMatchObject({ code: "min_straight_length", message, elementIds: ["trunk-s3"] });
@@ -470,7 +470,10 @@ describe("route_run places the system's fittings", () => {
     // Two elbows back to back on a 1 ft rise of 14"x10" duct (each reaches 10" into it).
     expect(
       tight.refused("priya", { type: "route_run", idPrefix: "v", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: 10 * FT, system: SA, points: [{ x: 30 * FT, y: 0 }, { x: 40 * FT, y: 0, elevationMm: 11 * FT }, { x: 50 * FT, y: 0 }] }),
-    ).toBe(`Leg 2 is 1'-0" long, but the two elbows there need 1'-8". Move the point or pick a shorter fitting.`);
+    ).toBe(`Leg 2 is 1'-0" long, but the two elbows there need 1'-8" (Smooth radius elbow). Move the point or pick a shorter fitting: fittings.elbow_rect = duct.elbow.mitred (Mitred elbow, no vanes) leaves room.`);
+    // The suggestion is real: the same route with that slot named fits.
+    tight.ok("priya", { type: "route_run", idPrefix: "v", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: 10 * FT, system: SA, fittings: { elbow_rect: { family: "duct.elbow.mitred" } }, points: [{ x: 30 * FT, y: 0 }, { x: 40 * FT, y: 0, elevationMm: 11 * FT }, { x: 50 * FT, y: 0 }] });
+    expect(tight.ids("v-f").map((k) => tight.fit(k).family)).toEqual(["duct.elbow.mitred", "duct.elbow.mitred"]);
   });
 });
 

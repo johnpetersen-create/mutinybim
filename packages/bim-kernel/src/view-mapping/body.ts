@@ -1,4 +1,4 @@
-import { elementSolid, hull2 } from "../drawing/solids";
+import { elementSolid, hull2, meshAabbCorners } from "../drawing/solids";
 import type { RunPoint } from "../routing/types";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { viewMapping, type ViewMapping } from "./mapping";
@@ -41,29 +41,4 @@ export function projectSolidOutline(model: ModelState, mapping: ViewMapping, el:
   }
   if (pts.length === 0) return null;
   return { pts, depth, far };
-}
-
-/** Eight corners of a mesh's axis-aligned box, so a modeled cabinet is pickable and taggable. */
-function meshAabbCorners(positions: ArrayLike<number>): RunPoint[] {
-  let minX = Infinity;
-  let minY = Infinity;
-  let minZ = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  let maxZ = -Infinity;
-  for (let i = 0; i + 2 < positions.length; i += 3) {
-    const x = positions[i]!;
-    const y = positions[i + 1]!;
-    const z = positions[i + 2]!;
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (z < minZ) minZ = z;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-    if (z > maxZ) maxZ = z;
-  }
-  if (!Number.isFinite(minX)) return [];
-  const out: RunPoint[] = [];
-  for (const x of [minX, maxX]) for (const y of [minY, maxY]) for (const z of [minZ, maxZ]) out.push({ x, y, z });
-  return out;
 }

@@ -37,6 +37,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`connect_runs`](#connect_runs) | kernel |
 | [`copy_drawing_items`](#copy_drawing_items) | kernel |
 | [`copy_elements`](#copy_elements) | kernel |
+| [`copy_to_levels`](#copy_to_levels) | kernel |
 | [`create_3d_view`](#create_3d_view) | kernel |
 | [`create_ceiling`](#create_ceiling) | kernel |
 | [`create_element`](#create_element) | kernel |
@@ -491,6 +492,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - ids: string[]
 - newIds: string[]
 - delta: { x: number; y: number }
+
+## copy_to_levels
+
+- ids: string[]
+- targets: { levelId: string; token?: string; idMap?: object }[]
+- fromToken?: string
+- marks?: "clear"|"renumber"
 
 ## create_3d_view
 

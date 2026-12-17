@@ -332,6 +332,13 @@ export interface ImportGroupLink {
   readonly sourcePort: string | null;
   /** The numbered positions it takes on that member. Empty: none, or the file doesn't say. */
   readonly positions: readonly number[];
+  /**
+   * Which connector of each member it serves, by the member's `sourceId`, in the source model's own words (a
+   * connector id). Absent: the file doesn't say; a member with one connector of the link's kind needs none.
+   */
+  readonly memberConnectors?: Readonly<Record<string, string>>;
+  /** The same, as the id of the member's port in the file (`ImportPort.id`): preferred, since a port's connector id is made on import. Absent: the file doesn't say. */
+  readonly memberPorts?: Readonly<Record<string, string>>;
 }
 
 /** A group in the file (an IFC distribution system, a zone): what it is, in the file's own words, and what it holds. */

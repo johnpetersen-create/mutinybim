@@ -177,8 +177,15 @@ export interface FieldDef {
   readonly maxLength?: number;
   readonly writer: FieldWriter;
   readonly deps?: DependencySignature;
-  /** Absent: the kind's rule. */
+  /** How the field's values add across rows; `"none"`: they don't, so a schedule refuses a total on it. Absent: the kind's rule. */
   readonly aggregation?: AggregationRule;
+  /**
+   * The record a value belongs to when many elements carry the same one (every
+   * piece of a vertical run carries the run's own total): its key, or null for
+   * an element that carries its own. A combined row and a total fold such a
+   * value once per key, never once per element (#1291).
+   */
+  readonly sharedBy?: (element: BimElement, ctx: FieldReadContext) => string | null;
   /** Builder grouping, e.g. "Identity", "Electrical". */
   readonly group?: string;
   readonly description?: string;

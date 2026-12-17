@@ -21,6 +21,11 @@ export interface BranchRef {
   readonly createdBy: string;
   readonly createdAt: string;
   readonly state: BranchState;
+  /**
+   * The branch this one was forked from (#1339). Absent: forked from Main.
+   * Older servers and stored branches have none, so they read as children of Main.
+   */
+  readonly parentBranchId?: string;
 }
 
 /** A version someone saved with a name; its history is kept until it is deleted. */

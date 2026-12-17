@@ -568,6 +568,13 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
     }
     list.push(el.id);
   }
+  // Parts on a hidden system's runs leave with it: step 2 would otherwise bring them back as
+  // unrouted equipment. A part also on a shown system is already added by that system in step 1.
+  const partsOfHiddenSystems = new Set<ElementId>();
+  for (const sys of elementsOfKind(elements, "mep_system")) {
+    if (!hidden.has(sys.id)) continue;
+    for (const pId of discoverRoutedSystemEdges(elements, sys, new Set(), runIdsBySystem.get(sys.id) ?? []).partIds) partsOfHiddenSystems.add(pId);
+  }
   const routedKeySet = new Set<string>();
   const orphanPlaceholders: DiagramNode[] = [];
 
@@ -650,7 +657,7 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
 
   // 2. Include unrouted modular HVAC / hydronic equipment parts
   for (const part of elementsOfKind(elements, "part")) {
-    if (hidden.has(part.id)) continue;
+    if (hidden.has(part.id) || partsOfHiddenSystems.has(part.id)) continue;
     if (!isPartHvacRelevant(elements, part)) continue;
     const band = classifyHvacKind(elements, part);
     if (scope.mode === "air" && (band === "hydronic_plant" || band === "hydronic_dist")) continue;

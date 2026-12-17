@@ -1,5 +1,6 @@
 import type { PackClass, PackParameterSet, ServiceRow } from "@permitzip/bim-pack/runtime";
 import { WIDE_FLANGE_SECTIONS } from "./sections";
+import { PRECAST_SECTIONS } from "./sections-precast";
 
 /**
  * The pack's classes, parameters and service row, as data.
@@ -13,12 +14,15 @@ import { WIDE_FLANGE_SECTIONS } from "./sections";
 export const STRUCT_CLASSES: readonly PackClass[] = [
   { id: "struct.beam_steel", label: "Steel beams", discipline: "structure", parent: "struct.beam", ifc: { entity: "IfcBeam", predefinedType: "BEAM", typeEntity: "IfcBeamType", import: { rule: "kernel.beam", options: { sectionNameField: "struct.section" } } }, description: "A rolled steel beam placed along a line, with a section from the catalogue." },
   { id: "struct.column_steel", label: "Steel columns", discipline: "structure", parent: "struct.column", ifc: { entity: "IfcColumn", predefinedType: "COLUMN", typeEntity: "IfcColumnType" }, description: "A rolled steel column placed along a vertical line from its base to its top." },
+  { id: "struct.beam_precast", label: "Precast concrete beams", discipline: "structure", parent: "struct.beam", description: "A precast concrete member placed along a line (double tee, inverted tee, L-beam, rectangular beam or spandrel), with its section from the precast catalogue." },
+  { id: "struct.column_precast", label: "Precast concrete columns", discipline: "structure", parent: "struct.column", description: "A precast concrete column with its section from the precast catalogue." },
   { id: "struct.footing_pad", label: "Pad footings", discipline: "structure", parent: "struct.footing", ifc: { entity: "IfcFooting", predefinedType: "PAD_FOOTING", typeEntity: "IfcFootingType" }, description: "A spread footing under one column, placed at a point." },
   { id: "struct.roof_deck", label: "Roof decks", discipline: "structure", parent: "arch.slab", ifc: { entity: "IfcSlab", predefinedType: "ROOF", typeEntity: "IfcSlabType" }, drawsUnder: "structure", description: "A one-way roof deck over an area, spanning between beams in its span direction." },
   { id: "struct.floor_deck", label: "Floor decks", discipline: "structure", parent: "arch.slab", ifc: { entity: "IfcSlab", predefinedType: "FLOOR", typeEntity: "IfcSlabType" }, drawsUnder: "structure", description: "A one-way floor deck over an area, spanning between beams in its span direction." },
 ];
 
 const MEMBERS = ["struct.beam_steel", "struct.column_steel"];
+const SECTIONED = [...MEMBERS, "struct.beam_precast", "struct.column_precast"];
 
 /** The element kinds a shared section types. */
 export const SECTION_TYPE_KINDS = ["beam", "column"] as const;
@@ -34,7 +38,7 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
   id: "struct.framing",
   label: "Structural framing",
   parameters: [
-    { key: "struct.section", label: "Section", classes: MEMBERS, valueType: "choice", choices: WIDE_FLANGE_SECTIONS.map((s) => s.id), group: "Structural", description: "A wide-flange section from the Structural pack's catalogue.", ifc: { pset: "MutinyBIM_Structural", property: "Section" } },
+    { key: "struct.section", label: "Section", classes: SECTIONED, valueType: "choice", choices: [...WIDE_FLANGE_SECTIONS.map((s) => s.id), ...PRECAST_SECTIONS.map((s) => s.id)], group: "Structural", description: "A wide-flange steel or precast concrete section from the Structural pack's catalogues.", ifc: { pset: "MutinyBIM_Structural", property: "Section" } },
     { key: "struct.grade", label: "Steel grade", classes: MEMBERS, valueType: "choice", choices: ["A992", "A36", "A572 Gr. 50"], group: "Structural", ifc: { pset: "MutinyBIM_Structural", property: "Grade" } },
     { key: "struct.elastic_modulus", label: "Elastic modulus (E)", classes: MEMBERS, valueType: "quantity", kind: "stress", unit: "ksi", group: "Structural", description: "Modulus of elasticity E for elastic bending deflection (e.g. 29,000 ksi for ASTM A992 steel per AISC 360).", ifc: { pset: "MutinyBIM_Structural", property: "ElasticModulus" } },
     { key: "struct.occupancy", label: "Live load use", classes: DECKS, valueType: "text", group: "Structural", description: "The use the deck's live load comes from (struct.roof_ordinary, office_space).", ifc: { pset: "MutinyBIM_Structural", property: "LiveLoadUse" } },

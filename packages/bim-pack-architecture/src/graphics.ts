@@ -150,10 +150,6 @@ function leafIn(hinge: Vec2, toward: Vec2, normal: Vec2, w: number, out: PlanGra
   out.push({ form: "arc", center: hinge, radiusMm: w, startDeg: start, sweepDeg: sweep, pen: "thin", ...(dash ? { dash } : {}) });
 }
 
-function leaf(hinge: Vec2, toward: Vec2, f: OpeningFrame, w: number, out: PlanGraphic[]): void {
-  leafIn(hinge, toward, f.n, w, out);
-}
-
 /** A crisp sliding-direction arrow along `dir` centered at `mid`, `len` long. */
 function slideArrow(mid: Vec2, dir: Vec2, n: Vec2, len: number, out: PlanGraphic[]): void {
   const half = len / 2;
@@ -180,6 +176,57 @@ function bifoldPair(anchor: Vec2, dir: Vec2, f: OpeningFrame, spanW: number, out
   out.push({ form: "line", a: p1, b: add(anchor, mul(dir, spanW)), pen: "thin", dash: "dashed" });
 }
 
+/** One leaf's swept quarter disc in plan: hinged at `hinge`, closed along `toward`, open along `out`, `r` long. */
+export interface DoorLeafSweep {
+  readonly hinge: Vec2;
+  readonly toward: Vec2;
+  readonly out: Vec2;
+  readonly r: number;
+}
+
+/** Operations that move a door some other way than swinging: the plan draws no leaf sweep for them. */
+function swingsNot(op: string): boolean {
+  return op.includes("SLIDING") || op.includes("FOLDING") || op === "ROLLINGUP" || op === "REVOLVING";
+}
+
+/** The swinging leaves the plan draws for an operation, in drawing order; none for a door that slides, folds, rolls or revolves. */
+function swingLeavesOf(f: OpeningFrame, op: string): DoorLeafSweep[] {
+  if (swingsNot(op)) return [];
+  const jamb = Math.min(JAMB_MM, f.width * 0.12);
+  const clearW = Math.max(100, f.width - 2 * jamb);
+  const innerA = add(f.a, mul(f.u, jamb));
+  const innerB = add(f.b, mul(f.u, -jamb));
+  const onFace = (p: Vec2): Vec2 => add(p, mul(f.n, f.face));
+  const onBack = (p: Vec2): Vec2 => add(p, mul(f.n, -f.face));
+  const negU = mul(f.u, -1);
+  const negN = mul(f.n, -1);
+  const at = (hinge: Vec2, toward: Vec2, out: Vec2, r: number): DoorLeafSweep => ({ hinge, toward, out, r });
+  if (op === "DOUBLE_DOOR_DOUBLE_SWING") {
+    // Double-leaf double-acting door: both leaves swing 90° to both sides (+n and -n).
+    return [at(onFace(innerA), f.u, f.n, clearW / 2), at(onFace(innerB), negU, f.n, clearW / 2), at(onBack(innerA), f.u, negN, clearW / 2), at(onBack(innerB), negU, negN, clearW / 2)];
+  }
+  // Single-leaf double-acting doors swing 90° both ways from one jamb.
+  if (op === "DOUBLE_SWING_LEFT") return [at(onFace(innerA), f.u, f.n, clearW), at(onBack(innerA), f.u, negN, clearW)];
+  if (op === "DOUBLE_SWING_RIGHT") return [at(onFace(innerB), negU, f.n, clearW), at(onBack(innerB), negU, negN, clearW)];
+  // Swing + fixed: the active leaf is 60% of the clear opening.
+  if (op === "SWING_FIXED_LEFT") return [at(onFace(innerA), f.u, f.n, clearW * 0.6)];
+  if (op === "SWING_FIXED_RIGHT") return [at(onFace(innerB), negU, f.n, clearW * 0.6)];
+  if (op.startsWith("DOUBLE_DOOR")) return [at(onFace(innerA), f.u, f.n, clearW / 2), at(onFace(innerB), negU, f.n, clearW / 2)];
+  if (op.endsWith("RIGHT")) return [at(onFace(innerB), negU, f.n, clearW)];
+  return [at(onFace(innerA), f.u, f.n, clearW)];
+}
+
+/**
+ * The leaf sweeps the plan draws for a door, so a check tests the swing that is drawn: hinged on the face of the
+ * side it opens to (both sides for a double-acting door), as wide as the clear opening (half for a pair, 60% for
+ * the active leaf of a swing + fixed door). Empty for a door that slides, folds, rolls or revolves; null when the
+ * door has no readable host line.
+ */
+export function doorLeafSweeps(el: BimElement, elements: Elements): readonly DoorLeafSweep[] | null {
+  const f = frameOf(el, elements);
+  return f ? swingLeavesOf(f, resolveDoorOperation(el, elements)) : null;
+}
+
 export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   classId: "arch.door",
   label: "Door swing",
@@ -192,9 +239,7 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const innerA = add(f.a, mul(f.u, jamb));
     const innerB = add(f.b, mul(f.u, -jamb));
     const onFace = (p: Vec2): Vec2 => add(p, mul(f.n, f.face));
-    const onBack = (p: Vec2): Vec2 => add(p, mul(f.n, -f.face));
     const negU = mul(f.u, -1);
-    const negN = mul(f.n, -1);
     const out: PlanGraphic[] = [];
 
     // White opening mask across wall thickness so wall fill never bleeds into the doorway.
@@ -287,39 +332,13 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
       const diag2 = add(mul(f.u, d), mul(f.n, -d));
       out.push({ form: "line", a: add(f.centre, mul(diag1, -1)), b: add(f.centre, diag1), pen: "medium" });
       out.push({ form: "line", a: add(f.centre, mul(diag2, -1)), b: add(f.centre, diag2), pen: "medium" });
-    } else if (op === "DOUBLE_DOOR_DOUBLE_SWING") {
-      // Double-leaf double-acting door: both leaves swing 90° to both sides (+n and -n)
-      leafIn(onFace(innerA), f.u, f.n, clearW / 2, out);
-      leafIn(onFace(innerB), negU, f.n, clearW / 2, out);
-      leafIn(onBack(innerA), f.u, negN, clearW / 2, out);
-      leafIn(onBack(innerB), negU, negN, clearW / 2, out);
-    } else if (op === "DOUBLE_SWING_LEFT") {
-      // Single-leaf double-acting door hinged on left jamb, swinging 90° both ways
-      leafIn(onFace(innerA), f.u, f.n, clearW, out);
-      leafIn(onBack(innerA), f.u, negN, clearW, out);
-    } else if (op === "DOUBLE_SWING_RIGHT") {
-      // Single-leaf double-acting door hinged on right jamb, swinging 90° both ways
-      leafIn(onFace(innerB), negU, f.n, clearW, out);
-      leafIn(onBack(innerB), negU, negN, clearW, out);
-    } else if (op === "SWING_FIXED_LEFT" || op === "SWING_FIXED_RIGHT") {
-      // Active swinging leaf (60%) + mullion + fixed closed sidelite/panel (40%)
-      const activeW = clearW * 0.6;
-      const fixedW = clearW - activeW;
-      const panelT = Math.min(DOOR_LEAF_THICK_MM, 36);
-      if (op === "SWING_FIXED_LEFT") {
-        leaf(onFace(innerA), f.u, f, activeW, out);
-        out.push({ form: "polyline", points: boxPoly(innerA, f.u, f.n, activeW, clearW, -panelT / 2, panelT / 2), closed: true, pen: "medium", fill: "#e6e4df" });
-      } else {
-        leaf(onFace(innerB), negU, f, activeW, out);
-        out.push({ form: "polyline", points: boxPoly(innerA, f.u, f.n, 0, fixedW, -panelT / 2, panelT / 2), closed: true, pen: "medium", fill: "#e6e4df" });
-      }
-    } else if (op.startsWith("DOUBLE_DOOR")) {
-      leaf(onFace(innerA), f.u, f, clearW / 2, out);
-      leaf(onFace(innerB), negU, f, clearW / 2, out);
-    } else if (op.endsWith("RIGHT")) {
-      leaf(onFace(innerB), negU, f, clearW, out);
     } else {
-      leaf(onFace(innerA), f.u, f, clearW, out);
+      // Every swinging operation: the leaves come from the same function the door clearance check reads.
+      for (const l of swingLeavesOf(f, op)) leafIn(l.hinge, l.toward, l.out, l.r, out);
+      const panelT = Math.min(DOOR_LEAF_THICK_MM, 36);
+      // Swing + fixed: the fixed, closed sidelite or panel (40%) beside the active leaf.
+      if (op === "SWING_FIXED_LEFT") out.push({ form: "polyline", points: boxPoly(innerA, f.u, f.n, clearW * 0.6, clearW, -panelT / 2, panelT / 2), closed: true, pen: "medium", fill: "#e6e4df" });
+      if (op === "SWING_FIXED_RIGHT") out.push({ form: "polyline", points: boxPoly(innerA, f.u, f.n, 0, clearW - clearW * 0.6, -panelT / 2, panelT / 2), closed: true, pen: "medium", fill: "#e6e4df" });
     }
     mark(f, ctx.elements, el.id, out);
     return out;

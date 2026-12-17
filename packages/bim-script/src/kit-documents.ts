@@ -234,6 +234,7 @@ import {
   type ColumnValues,
   type NativeStageDateRebaseReview,
   type RowSet,
+  type ScheduleReads,
   type ScheduleBaselinePin,
   type ScheduleRebasePreview,
   type StyledGanttReview,
@@ -256,7 +257,7 @@ import { drafting, type DetailViewSpec } from "./kit-drafting";
 import { onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
-import { ScriptReadError, sliceAsModel, sliceHoldsAll } from "./slice";
+import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
 
 /**
@@ -332,9 +333,10 @@ export interface ClassScheduleSpec {
   readonly groups?: readonly (string | { readonly path: string; readonly header?: boolean; readonly footer?: boolean; readonly totals?: boolean })[];
   /**
    * A grand total row, and a total on every column whose field adds up (area, occupants, airflow,
-   * `qto.length`, `qto.area`, `qto.volume`). With `itemize: false`, each combined or grouped row also shows
+   * `qto.length`, `qto.area`, `qto.volume`, `stack.dfu`). With `itemize: false`, each combined or grouped row also shows
    * that column's aggregate over its own elements (a piece-mark row of 4 pieces shows their summed volume),
-   * never `<varies>`, and a total cell on a row of several elements can't be typed into.
+   * never `<varies>`, and a total cell on a row of several elements can't be typed into. A stack's DFU counts
+   * once per stack.
    */
   readonly totals?: boolean;
   /**
@@ -1964,13 +1966,32 @@ function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
   throw new ScriptRunError(`Schedule view "${view.name}" has no definition yet.`);
 }
 
-function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string) {
+function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string, slice?: ModelSlice) {
+  let session: ReturnType<typeof openScheduleWithFallback>;
   try {
-    return openScheduleWithFallback(model, def, { viewId, revision: model.revision });
+    session = openScheduleWithFallback(model, def, { viewId, revision: model.revision });
   } catch (err) {
     if (err instanceof ScheduleDefinitionError) throw new ScriptRunError(`This schedule can't be built: ${err.problems.map((p) => p.message).join(" ")}`);
     throw err;
   }
+  const issue = slice ? scheduleReadIssue(slice, def.name, session.reads?.()) : null;
+  if (issue) throw new ScriptReadError(issue);
+  return session;
+}
+
+/**
+ * Why a schedule can't be read on this slice, naming what to add to `reads`; null when the slice holds
+ * every kind its rows and fields read (#1289). The engine is the one the sheet prints through, so on
+ * the whole model a script and the sheet read the same value; on part of it, a stack's fixture units
+ * (or any value walked over the model) come out smaller with no sign they are, so refuse instead.
+ */
+export function scheduleReadIssue(slice: Pick<ModelSlice, "complete" | "reads">, name: string, reads: ScheduleReads | undefined): string | null {
+  if (!reads || slice.complete || slice.reads.all) return null;
+  const why = `so its values could differ from what the sheet prints`;
+  if (reads.whole) return `Schedule "${name}" reads the whole model, and this script's reads bring only part of it, ${why}. Set reads: { all: true } and run the script again.`;
+  const missing = reads.kinds.filter((kind) => !sliceHoldsAll(slice, kind));
+  if (missing.length === 0) return null;
+  return `Schedule "${name}" reads every ${reads.kinds.join(", ")} element, and this script's reads don't bring them all (missing ${missing.join(", ")}), ${why}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds, or set reads: { all: true }, and run the script again.`;
 }
 
 /** Options for placing a keynote (Plan Reference Note) tag on an element in a view. */
@@ -3163,7 +3184,7 @@ export const documents = {
       const view = viewIn(model, schedule, "schedule view");
       if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
       const def = storedDefinition(view);
-      const session = openRows(model, def, view.id);
+      const session = openRows(model, def, view.id, sliceOf(ctx));
       return rowsOut(
         view.name,
         session.window(Math.max(0, window.offset ?? 0), Math.min(Math.max(1, window.limit ?? 200), 2000)),
@@ -3184,7 +3205,7 @@ export const documents = {
     const planned = onWorking(ctx, "documents.editScheduleCells", (model) => {
       const view = viewIn(model, schedule, "schedule view");
       if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
-      const session = openRows(model, storedDefinition(view), view.id);
+      const session = openRows(model, storedDefinition(view), view.id, sliceOf(ctx));
       const columns = session.rows().columns;
       const commands: Command[] = [];
       const affected = new Set<string>();

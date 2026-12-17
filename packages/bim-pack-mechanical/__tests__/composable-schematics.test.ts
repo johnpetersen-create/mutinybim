@@ -790,4 +790,34 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
       expect(updatedAhu?.lines.some((l) => l.text.includes("8,500 CFM"))).toBe(true);
     });
   });
+
+  it("hides the parts on a hidden system's runs instead of listing them as unrouted equipment", () => {
+    const elements: Record<string, BimElement> = {};
+    const add = (el: BimElement) => {
+      elements[el.id] = el;
+    };
+    add(makePartType("pt-ahu", modularAhuDef()));
+    add(makePartType("pt-vav", vavReheatDef()));
+    add(makePartType("pt-sd", diffuserDef()));
+    add(makeSystem("sys-sa", "Supply Air 1", "duct", "supply_air"));
+    add(makeSystem("sys-detail", "Detail sheet supply", "duct", "supply_air"));
+    // AHU-1 feeds VAV-101 on the shown system; VAV-101 feeds SD-9 on a system a detail sheet draws on its own.
+    const ahu = makePart("ahu-1", "pt-ahu", "AHU-1", { supply_cfm: 4000 }, { sa_out: { elementId: asElementId("duct-main"), port: "start" } });
+    const vav = makePart("vav-1", "pt-vav", "VAV-101", { max_cfm: 1200 }, {
+      inlet: { elementId: asElementId("duct-main"), port: "end" },
+      outlet: { elementId: asElementId("duct-detail"), port: "start" },
+    });
+    const sd = makePart("sd-9", "pt-sd", "SD-9", { airflow: 600 }, { neck: { elementId: asElementId("duct-detail"), port: "end" } });
+    const ductMain = makeDuctSegment("duct-main", "sys-sa", 500, 300, { elementId: ahu.id, port: "sa_out" }, { elementId: vav.id, port: "inlet" }, 1200);
+    const ductDetail = makeDuctSegment("duct-detail", "sys-detail", 300, 200, { elementId: vav.id, port: "outlet" }, { elementId: sd.id, port: "neck" }, 600);
+    for (const el of [ahu, vav, sd, ductMain, ductDetail]) add(el);
+
+    withPackSet(testPackSet(), () => {
+      expect(hvacSystemSchematicGraph(elements).roots.map((r) => r.name)).toEqual(expect.arrayContaining(["AHU-1", "VAV-101", "SD-9"]));
+      const names = hvacSystemSchematicGraph(elements, { hidden: ["sys-detail"] }).roots.map((r) => r.name);
+      // SD-9 is only on the hidden system and leaves with it; VAV-101 is also on the shown system and stays.
+      expect(names).toEqual(expect.arrayContaining(["AHU-1", "VAV-101"]));
+      expect(names).not.toContain("SD-9");
+    });
+  });
 });

@@ -1,5 +1,5 @@
 import type { Vec2 } from "../types";
-import type { AreaPlacement, LinePlacement, PathPlacement, PathSegment } from "./geometric";
+import type { AreaPlacement, GeometricPlacement, LinePlacement, PathPlacement, PathSegment } from "./geometric";
 
 /**
  * Measuring the geometric placements (`geometric.ts`): path length, the point
@@ -204,6 +204,17 @@ export interface PlacedPoint {
   readonly y: number;
   /** Above the placement's level. */
   readonly z: number;
+}
+
+/**
+ * Length along a member and distance between its plumb end planes. Sweeping
+ * a vertical profile through a rise adds length but no material to the solid.
+ */
+export function lineLengthsMm(line: { readonly start: Vec2; readonly end: Vec2; readonly placement?: GeometricPlacement }): { readonly planMm: number; readonly lengthMm: number } {
+  const planMm = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
+  const p = line.placement;
+  const rise = p?.kind === "line" && Number.isFinite(p.startOffsetMm) && Number.isFinite(p.endOffsetMm) ? p.endOffsetMm - p.startOffsetMm : 0;
+  return { planMm, lengthMm: rise === 0 ? planMm : Math.hypot(planMm, rise) };
 }
 
 /**

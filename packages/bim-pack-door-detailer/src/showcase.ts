@@ -20,7 +20,7 @@ import { DETAILING_TYPE } from "./ids";
 export interface DetailerShowcaseOptions {
   /** The level the walls and doors go on. The host's own level; the commands don't create one. */
   readonly levelId: string;
-  /** The first wall's start point, in millimetres; each following wall is 3 m further south. Default 0, -4000 (clear of the Openings sheet's wall at 0, 0). */
+  /** The first wall's start point, in millimetres; each following wall is 3 m further south. Defaults to a separate strip south of the Showcase planting and the Openings wall. */
   readonly origin?: { readonly x: number; readonly y: number };
   /** Prefix for every id the commands create. Default "dd". */
   readonly idPrefix?: string;
@@ -40,7 +40,8 @@ export const DETAILER_SHOWCASE_DOORS = {
 /** The commands that add the doors. Every call returns new objects. */
 export function doorDetailerShowcaseCommands(options: DetailerShowcaseOptions): readonly Record<string, unknown>[] {
   const { levelId } = options;
-  const { x, y } = options.origin ?? { x: 0, y: -4000 };
+  // The landscaped frontage includes shrubs inside the old second door landing.
+  const { x, y } = options.origin ?? { x: 0, y: -22_000 };
   const p = options.idPrefix ?? "dd";
   const mark = (n: number) => (p === "dd" ? `DD-${n}` : `DD-${n} [${p}]`);
   const wall = `${p}-wall`;

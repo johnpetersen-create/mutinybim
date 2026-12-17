@@ -130,6 +130,8 @@ proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
 
 Topics: branch, branches, merge, propose merge, pull request, hosted branch
 
+Search phrases: merge branch, merge a branch into main, propose branch merge, send branch for review, merge to main
+
 <details><summary>Example script</summary>
 
 ```ts
@@ -186,7 +188,9 @@ Requests closing a finished or abandoned hosted branch by id, composite `<model>
 close(ctx: ScriptContext, spec: BranchCloseSpec): void
 ```
 
-Topics: close, close branches, closing branches, close hosted branches, finished, abandon, abandoned, archive, retire, read-only, keep history
+Topics: close, finished, abandon, abandoned, archive, retire, read-only, keep history
+
+Search phrases: close branch, close a branch, close hosted branch, close a hosted branch, branch close, close the branch, closing a branch, close branches, closing branches, close hosted branches
 
 <details><summary>Example script</summary>
 

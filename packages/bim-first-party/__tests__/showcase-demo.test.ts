@@ -20,8 +20,11 @@ import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, ELECTRICAL_SCRIPT_READS, e
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
+import { S601_WEIGHT_WARNINGS } from "./showcase-precast-weights";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-variants";
+import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
+import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
 import { AIRFLOW_GRILLES, AIRFLOW_SYSTEM } from "../src/seed/showcase-air-terminal-airflow";
 import { highestRoofTopAt, technicalRoomFitSchedule } from "@permitzip/bim-kernel";
 import { SHOWCASE_TECHNICAL_ROOM_FIT } from "../src/seed/showcase-technical-room";
@@ -594,8 +597,8 @@ describe("createShowcaseDemoModel", () => {
     };
 
     const l1CeilingLights = parts.filter((p) => partCategory(p) === "lighting_fixture" && p.levelId === "L1" && !p.host);
-    // The building's terminals: the M-401 bath exhaust grilles are a detail outside it.
-    const detail = new Set<string>(AIRFLOW_GRILLES);
+    // The M-401 grilles and M-205 diffusers are standalone examples outside the campus.
+    const detail = new Set<string>([...AIRFLOW_GRILLES, ...TYPICAL_FLOOR_DIFFUSERS]);
     const l1AirTerminals = parts.filter((p) => partCategory(p) === "air_terminal" && p.levelId === "L1" && !detail.has(p.id));
     expect(l1CeilingLights.length).toBeGreaterThanOrEqual(10);
     expect(l1AirTerminals.length).toBe(7);
@@ -783,7 +786,7 @@ describe("createShowcaseDemoModel", () => {
     expect(lp1Loads.demand.demandVa).toBeCloseTo(lp1Standard.demand.demandVa, 6);
     const scene = buildSheetSceneFor(model, "sheet-e204", { projectName: "MutinyBIM Showcase" });
     expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
-    // What a person reads on the printed sheets: each schedule's Demand line and the note that says there are three.
+    // What a person reads on the printed sheets: each schedule's Demand line and the inventory-only comparison.
     const printedDemandLines = (sheetScene: typeof scene) =>
       sheetScene.primitives.flatMap((p) => (p.kind === "text" && p.text.startsWith("Demand:") ? [p] : []));
     const e204Lines = printedDemandLines(scene);
@@ -799,7 +802,9 @@ describe("createShowcaseDemoModel", () => {
     }
     const note = model.elements["note-e204-demand-profiles"];
     const noteText = JSON.stringify(note);
-    expect(noteText).toContain("All three schedules read panel HP-1");
+    expect(noteText).toContain("All four schedules read panel HP-1");
+    expect(scene.primitives.some((p) => p.kind === "text" && p.text.includes("Inventory only"))).toBe(true);
+    expect(scene.primitives.some((p) => p.kind === "text" && p.text.includes("INVENTORY SUBTOTAL"))).toBe(true);
     expect(noteText).not.toContain("Both schedules");
   });
 
@@ -814,6 +819,7 @@ describe("createShowcaseDemoModel", () => {
       "A-106",
       "A-107",
       "A-1076",
+      "A-1080",
       "A-151",
       "A-201",
       "A-301",
@@ -835,6 +841,7 @@ describe("createShowcaseDemoModel", () => {
       "E-202",
       "E-203",
       "E-204",
+      "E-205",
       "G-023",
       "G-024",
       "G-025",
@@ -856,6 +863,7 @@ describe("createShowcaseDemoModel", () => {
       "M-202",
       "M-203",
       "M-204",
+      "M-205",
       "M-301",
       "M-302",
       "M-303",
@@ -868,6 +876,9 @@ describe("createShowcaseDemoModel", () => {
       "P-104",
       "P-105",
       "P-106",
+      "P-107",
+      "P-109",
+      "P-110",
       "P-501",
       "Q-001",
       "Q-005",
@@ -879,8 +890,11 @@ describe("createShowcaseDemoModel", () => {
       "S-201",
       "S-202",
       "S-301",
+      "S-501",
       "S-502",
+      "S-503",
       "S-504",
+      "S-601",
     ]);
 
     const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
@@ -925,6 +939,16 @@ describe("createShowcaseDemoModel", () => {
         expect(verticalExtents("showcase-sill-inherited")).toEqual([1100, 2600]);
         expect(scene.primitives.length).toBeGreaterThan(10);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("NO INSTANCE SILL OVERRIDE");
+      } else if (sh.number === "P-109") {
+        // One plan of two short walls, two doors and the demo pipes and sinks, with its note: a sparse sheet.
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("PIPES AND FIXTURES IN FRONT OF DOORS");
+        expect(text).toContain("P109-1");
+      } else if (sh.number === "A-1080") {
+        // One small parking deck in plan beside the printed building-code results.
+        expect(scene.primitives.length).toBeGreaterThan(20);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("IBC 2021 GEOMETRY CHECK");
       } else if (sh.number === "M-203") {
         // One small riser plan (#1247): the riser, three takeoffs and their caps, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
@@ -1208,16 +1232,19 @@ describe("createShowcaseDemoModel", () => {
 
     // 2. Full gravity load path: Roof & Floor decks + RTU-1 equipment weight → Beams → Columns → Pad Footings
     const lp = structuralLoadPath(model);
-    // The campus frame bears on columns everywhere. The S-202 ramp (#1208) shows sloped framing only: its supports aren't modeled, and the walk says so.
-    expect(lp.unsupportedBeamEnds.filter((u) => !u.beamId.startsWith("ramp-"))).toEqual([]);
-    expect(new Set(lp.unsupportedBeamEnds.map((u) => u.beamId))).toEqual(new Set(["ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n"]));
-    // Precast members have no steel catalogue section, so the walk names the ramp's four and counts no self-weight for them.
-    expect(lp.problems.filter((p) => !/^(DT-R\d|SP-[SN])'s section/.test(p))).toEqual([]);
-    expect(lp.problems).toHaveLength(4);
+    // S-501's tee-on-ledge and face-hung spandrel bearings are not yet
+    // represented (#1214). S-202 intentionally has no modeled supports.
+    // S-601's precast bay (#1226) is left out: the load path doesn't yet follow a tee onto a girder's ledge (#1214),
+    // and its concrete members have no catalogue section to weigh. Its seats are checked by struct.bearing_length.
+    const bay = new Set<string>(Object.values(SHOWCASE_PRECAST_BAY_IDS).flat());
+    const unsupported = ["s501-dt1", "s501-dt2", "s501-dt3", "s501-sp1", "s501-sp2",
+      "ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n"];
+    expect(lp.unsupportedBeamEnds.filter((u) => !bay.has(u.beamId)).map((u) => u.beamId).sort()).toEqual(unsupported.flatMap((id) => [id, id]).sort());
+    expect([...lp.problems].sort()).toEqual(S601_WEIGHT_WARNINGS);
     expect(lp.beams.length).toBeGreaterThanOrEqual(68);
-    expect(lp.columns.length).toBe(48);
-    expect(lp.footings.length).toBe(39);
-    for (const f of lp.footings) {
+    expect(lp.columns.filter((c) => !bay.has(c.id)).length).toBe(52); // 48 campus columns + S-501's four PC24X24s
+    expect(lp.footings.filter((f) => !bay.has(f.id)).length).toBe(43); // 39 campus pads + S-501's four
+    for (const f of lp.footings.filter((x) => !bay.has(x.id))) {
       expect(f.load.total).toBeGreaterThan(0);
     }
     // RTU-1 (620 lb operating weight on East Roof) transfers into East Studio footings

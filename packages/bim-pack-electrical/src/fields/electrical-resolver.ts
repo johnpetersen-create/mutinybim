@@ -578,7 +578,7 @@ function computedDistributionField(elements: Elements, part: PartInstance, info:
   // The connected-only fallback carries VA through the engine but has no
   // calculated demand. Let tags and one-lines use the connected fields.
   const demand = field.startsWith("demand_");
-  if (demand && report.rules.placeholder) return EMPTY;
+  if (demand && (report.rules.placeholder || report.demand.sizingHold)) return EMPTY;
   const calculated = demand || field === "capacity" || field === "capacity_a";
   if (refused && calculated) return EMPTY;
   // A bare tag has no schedule footer to identify a subtotal. Suppress both

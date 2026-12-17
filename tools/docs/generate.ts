@@ -96,6 +96,7 @@ function kitPages(files: Files): void {
       "```",
       "",
       ...(e.topics.length ? [`Topics: ${e.topics.join(", ")}`, ""] : []),
+      ...(e.searchPhrases?.length ? [`Search phrases: ${e.searchPhrases.join(", ")}`, ""] : []),
       "<details><summary>Example script</summary>",
       "",
       "```ts",

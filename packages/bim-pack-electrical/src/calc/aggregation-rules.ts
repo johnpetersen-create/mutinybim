@@ -263,7 +263,7 @@ function profileDemand(nec: NecEdition, profile: DemandProfile, input: DemandInp
   const lines: DemandLine[] = out.rows.map((r) => ({ key: r.key, label: r.label, units: r.units, connectedVa: r.connected, demandVa: r.demand, factor: r.factor, basis: r.basis, cite: r.cite.map((c) => c.text) }));
   const adder = profile.lines.find((l) => l.kind === "largest_adder");
   const motor = adder ? out.rows.find((r) => r.key === adder.key) : undefined;
-  const sizingA = ampsFromVa(q(out.sizing, "VA"), q(input.system.lineToLine, "V"), input.system.phases);
+  const sizingA = out.sizing === null ? null : ampsFromVa(q(out.sizing, "VA"), q(input.system.lineToLine, "V"), input.system.phases);
   return {
     lines,
     ...(areaBasis ? { areaBasis } : {}),
@@ -271,8 +271,9 @@ function profileDemand(nec: NecEdition, profile: DemandProfile, input: DemandInp
     demandVa: out.demand,
     continuousVa: out.continuous,
     sizingVa: out.sizing,
+    ...(out.sizingHold ? { sizingHold: out.sizingHold } : {}),
     largestMotor: motor && adder && adder.kind === "largest_adder" && adder.factor > 0 ? { label: motor.basis, va: motor.demand / adder.factor, adderVa: motor.demand } : null,
-    minimumDeviceA: out.sizing > 0 ? nextStandardRating(nec, sizingA) : null,
+    minimumDeviceA: sizingA !== null && sizingA > 0 ? nextStandardRating(nec, sizingA) : null,
     notes: [...out.facts.map((f) => `${f.label}: ${f.value} ${f.unit}${f.given ? (fromNode.has(f.name) ? ` (set on ${input.node})` : "") : " (the profile's default)"}.`), ...ownNotes, ...out.notes],
   };
 }

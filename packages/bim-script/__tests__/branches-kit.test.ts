@@ -7,6 +7,8 @@ import {
   kitDeclarations,
   parseScriptOutput,
   runScript,
+  queryKitNamespace,
+  referenceTopic,
   searchReference,
   sliceModel,
   type SliceBranchInfo,
@@ -301,6 +303,25 @@ describe("bim-script branches kit (#672)", () => {
     await expect(runScript(twoBranchActions, { slice, values: {}, scriptHash: "sha256:two" })).rejects.toThrow(
       "at most one branch action per run",
     );
+  });
+
+  it("keeps common branch actions discoverable alongside exact close requests", () => {
+    expect(searchReference("branch", 8).map((hit) => hit.name)).toEqual(
+      expect.arrayContaining(["branches.create", "branches.checkout", "branches.proposeMerge"]),
+    );
+    for (const query of ["close  branch", "how do I close a branch", "close my branch", "branch-close"]) {
+      expect(searchReference(query)[0]?.name).toBe("branches.close");
+    }
+    expect(searchReference("close pipe branch")[0]?.name).toMatch(/^routes\./);
+    for (const query of ["merge branch", "merge a branch into main", "propose branch merge", "send branch for review", "merge to main"]) {
+      expect(searchReference(query)[0]?.name).toBe("branches.proposeMerge");
+    }
+    for (const phrase of ["close branch", "close a branch", "close hosted branch", "close a hosted branch", "branch close", "close the branch", "closing a branch", "close branches", "closing branches", "close hosted branches"]) {
+      expect(searchReference(phrase.toUpperCase() + "?")[0]?.name).toBe("branches.close");
+      expect(queryKitNamespace("branches", phrase)?.functions[0]?.name).toBe("branches.close");
+      // A direct topic lookup still prefers the existing recipe when both are tagged.
+      expect(referenceTopic(phrase)?.name).toBe(phrase === "close branch" ? "Hosted model branching" : "branches.close");
+    }
   });
 
   it("surfaces branches kit functions and recipe in reference search and kitDeclarations", () => {

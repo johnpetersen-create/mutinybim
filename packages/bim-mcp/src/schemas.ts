@@ -36,10 +36,11 @@ export const PROJECT_SCHEMAS: CoreSchemas = {
 /** The one workspace a local server has. */
 export const LOCAL_PROJECT_ID = "local";
 
-const localProject = z.string().min(1).max(200).default(LOCAL_PROJECT_ID).describe("Workspace (this server has one: local).");
+// The local default is already in the schema for each tool.
+const localProject = z.string().min(1).max(200).default(LOCAL_PROJECT_ID);
 
 export const LOCAL_SCHEMAS: CoreSchemas = {
-  reads: { project_id: localProject, model_id: MODEL_ID.describe("Model id.") },
+  reads: { project_id: localProject, model_id: MODEL_ID },
   scripts: { project_id: localProject },
 };
 

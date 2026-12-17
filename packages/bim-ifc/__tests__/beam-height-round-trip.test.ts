@@ -160,13 +160,28 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
 
   it("lands every showcase beam with its section, its top and its bottom where they were", () => {
     const showcase = createShowcaseDemoModel("beam-height-showcase");
-    // The campus's steel framing; the sloped precast ramp on S-202 (#1208) is not steel.
-    const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam" && e.classId === "struct.beam_steel");
-    expect(originals).toHaveLength(72);
+    // S-501's seven and S-202's four precast members go out as their real outline, a mesh, and come back linked: #1217.
+    const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam" && e.classId !== "struct.beam_precast");
+    // S-503's two RB24/16 tie beams are plain beams whose type names the section; they go out as boxes and come back
+    // as precast beams, since the importer reads the catalogue section they name.
+    // S-601 adds two girder and two double-tee envelopes, each a plain rectangular sweep.
+    const bay = originals.filter((e) => e.id.startsWith("pc-"));
+    expect(bay.map((e) => e.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
+    expect(originals).toHaveLength(78);
     const { back, after, of } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 72, linked: [] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 11 }] });
     for (const before of originals) {
       const got = of(before.id);
+      if (bay.includes(before)) {
+        expect(got.widthMm).toBe(before.widthMm);
+        expect(got.depthMm).toBe(before.depthMm);
+      }
+      if (before.id.startsWith("s501-tb")) {
+        // Plain tie beams return as catalogue meshes. Verify placement as well as both body heights.
+        expect(got.placement).toMatchObject({ kind: "line", startOffsetMm: expect.closeTo(3 * 304.8, 3), endOffsetMm: expect.closeTo(3 * 304.8, 3) });
+        expect(elementTypeValue(after.elements, got, "struct.section")).toBe("RB24/16");
+      }
       expect(elementTypeValue(after.elements, got, "struct.section")).toBe(elementTypeValue(showcase.elements, before, "struct.section"));
       expect(Math.abs(bodyHeights(after, got).top - bodyHeights(showcase, before).top)).toBeLessThan(1);
       expect(Math.abs(bodyHeights(after, got).bottom - bodyHeights(showcase, before).bottom)).toBeLessThan(1);

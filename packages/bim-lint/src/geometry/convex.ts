@@ -165,6 +165,50 @@ export function aabbOfPoints(points: readonly P3[]): Aabb {
   return { min: p3(x0, y0, z0), max: p3(x1, y1, z1) };
 }
 
+/**
+ * Where the vertical line through plan point (x, y) passes through a convex
+ * piece: the lowest and highest z inside it, or null when the line misses.
+ * A convex piece is the intersection of the slabs between its two support
+ * planes along each face direction, so its face normals are all it takes
+ * (pieces built by `loftConvex`, `prismConvex`, `boxConvex` and `hullConvex`
+ * keep every face direction). Used to read a deck's top, a beam's underside
+ * or a guard's top at a point without building a mesh.
+ */
+export function verticalSpan(piece: Convex, x: number, y: number, eps = 1e-6): { readonly lo: number; readonly hi: number } | null {
+  if (piece.points.length === 0) return null;
+  let lo = -Infinity;
+  let hi = Infinity;
+  for (const n of piece.normals) {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const p of piece.points) {
+      const d = n.x * p.x + n.y * p.y + n.z * p.z;
+      if (d < min) min = d;
+      if (d > max) max = d;
+    }
+    const c = n.x * x + n.y * y;
+    if (Math.abs(n.z) < 1e-9) {
+      if (c < min - eps || c > max + eps) return null;
+      continue;
+    }
+    const a = (min - c) / n.z;
+    const b = (max - c) / n.z;
+    lo = Math.max(lo, Math.min(a, b));
+    hi = Math.min(hi, Math.max(a, b));
+    if (lo > hi + eps) return null;
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+    // No face leans out of the vertical: the piece is flat in plan. Read its height from its points.
+    lo = Infinity;
+    hi = -Infinity;
+    for (const p of piece.points) {
+      if (p.z < lo) lo = p.z;
+      if (p.z > hi) hi = p.z;
+    }
+  }
+  return { lo, hi: Math.max(lo, hi) };
+}
+
 export function unionAabb(a: Aabb, b: Aabb): Aabb {
   return { min: p3(Math.min(a.min.x, b.min.x), Math.min(a.min.y, b.min.y), Math.min(a.min.z, b.min.z)), max: p3(Math.max(a.max.x, b.max.x), Math.max(a.max.y, b.max.y), Math.max(a.max.z, b.max.z)) };
 }

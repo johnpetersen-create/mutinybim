@@ -2,7 +2,7 @@ import { elementsOfKind, kindsWrittenSince, paramValue } from "@permitzip/bim-ke
 import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtime";
 import type { BimElement, ElementId, ModelState, Vec2 } from "@permitzip/bim-kernel/types";
 import { fromCanonical, qty, type Quantity } from "@permitzip/bim-units";
-import { sectionById, type WideFlangeSection } from "./sections";
+import { memberSectionById, type MemberSection } from "./sections";
 
 /**
  * The structural frame as the pack reads it from a model: beams and columns
@@ -41,7 +41,7 @@ export interface FrameBeam {
   readonly startZMm: number;
   readonly endZMm: number;
   readonly sectionName: string;
-  readonly section: WideFlangeSection | null;
+  readonly section: MemberSection | null;
   /** Explicit modulus of elasticity E read from the beam or its type (`struct.elastic_modulus`, ksi); null when absent (never defaulted). */
   readonly elasticModulus: Quantity<"stress"> | null;
 }
@@ -61,7 +61,7 @@ export interface FrameSupportColumn {
 
 export interface FrameColumn extends FrameSupportColumn {
   readonly sectionName: string;
-  readonly section: WideFlangeSection | null;
+  readonly section: MemberSection | null;
 }
 
 export interface FrameFooting {
@@ -225,7 +225,7 @@ function read(elements: Elements): Frame {
     const sectionName = typedText(elements, b, STRUCT_KEYS.section) ?? b.sectionName;
     const rawE = elementTypeValue(elements, b, STRUCT_KEYS.elasticModulus);
     const elasticModulus = typeof rawE === "number" && Number.isFinite(rawE) && rawE > 0 ? qty("stress", rawE, "ksi") : null;
-    beams.push({ id: b.id, label: nameOf(b, b.id), levelId: p.levelId, start: b.start, end: b.end, startZMm: at.z0 + p.startOffsetMm, endZMm: at.z0 + p.endOffsetMm, sectionName, section: sectionById(sectionName), elasticModulus });
+    beams.push({ id: b.id, label: nameOf(b, b.id), levelId: p.levelId, start: b.start, end: b.end, startZMm: at.z0 + p.startOffsetMm, endZMm: at.z0 + p.endOffsetMm, sectionName, section: memberSectionById(sectionName), elasticModulus });
   }
 
   for (const c of elementsOfKind(elements, "column")) {
@@ -235,7 +235,7 @@ function read(elements: Elements): Frame {
       continue;
     }
     const sectionName = typedText(elements, c, STRUCT_KEYS.section) ?? "";
-    columns.push({ ...column, sectionName, section: sectionById(sectionName) });
+    columns.push({ ...column, sectionName, section: memberSectionById(sectionName) });
   }
 
   for (const k of elementsOfKind(elements, "component")) {

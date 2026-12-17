@@ -61,6 +61,8 @@ export interface ComputeBranchRebaseInput {
   /** Peer-read policy for gated schema features (defaults to this server's advertised protocol). */
   readonly upgradePolicy?: UpgradePolicy;
   readonly now?: () => string;
+  /** #1339: what the line rebased onto is called in messages ("Main", or a parent branch's name in quotes). Default "Main". */
+  readonly ontoName?: string;
 }
 
 export type ComputedBranchRebase =
@@ -108,6 +110,7 @@ function touchedIds(changesets: readonly Changeset[]): ElementId[] {
 
 export async function computeBranchRebase(input: ComputeBranchRebaseInput): Promise<ComputedBranchRebase> {
   const { branch, mainHeadModel, branchHeadModel, mainHistory, branchHistory, actor, now } = input;
+  const onto = input.ontoName ?? "Main";
   if (!branchAcceptsEdits(branch.state)) {
     throw new BranchRefusal(branchClosedMessage(branch.state));
   }
@@ -125,7 +128,7 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
       mainHead,
       autoMergedIds: [],
       conflicts: [],
-      message: `Branch "${branch.name}" is already up to date with Main (Rev ${mainHead}).`,
+      message: `Branch "${branch.name}" is already up to date with ${onto} (Rev ${mainHead}).`,
     };
   }
 
@@ -209,7 +212,7 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
       mainHead,
       autoMergedIds,
       conflicts: allConflicts,
-      message: `Cannot rebase "${branch.name}" onto Main Rev ${mainHead}: ${allConflicts.length} conflict${allConflicts.length === 1 ? "" : "s"} found. Nothing was changed.`,
+      message: `Cannot rebase "${branch.name}" onto ${onto} Rev ${mainHead}: ${allConflicts.length} conflict${allConflicts.length === 1 ? "" : "s"} found. Nothing was changed.`,
     };
   }
 
@@ -231,7 +234,7 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
       ownChangeset: null,
       autoMergedIds,
       conflicts: [],
-      message: `Rebased "${branch.name}" onto Main Rev ${mainHead} (fast-forward from Rev ${oldBase}).`,
+      message: `Rebased "${branch.name}" onto ${onto} Rev ${mainHead} (fast-forward from Rev ${oldBase}).`,
     };
   }
 
@@ -248,7 +251,7 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
           type: "merge_branch_part",
           branchModelId: branch.modelId,
           discipline: "rebase",
-          label: `Rebase "${branch.name}" onto Main Rev ${mainHead}`.slice(0, 160),
+          label: `Rebase "${branch.name}" onto ${onto} Rev ${mainHead}`.slice(0, 160),
         },
       },
       now,
@@ -274,7 +277,7 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
       mainHead,
       autoMergedIds,
       conflicts: [{ elementId: conflictEl, words: decision.error.message }],
-      message: `Cannot rebase "${branch.name}" onto Main Rev ${mainHead}: ${decision.error.message}`,
+      message: `Cannot rebase "${branch.name}" onto ${onto} Rev ${mainHead}: ${decision.error.message}`,
     };
   }
 
@@ -306,6 +309,6 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     ownChangeset,
     autoMergedIds,
     conflicts: [],
-    message: `Rebased "${branch.name}" onto Main Rev ${mainHead} (from Rev ${oldBase}; ${replayDesc}${autoPart}).${warning ? " " + warning : ""}`,
+    message: `Rebased "${branch.name}" onto ${onto} Rev ${mainHead} (from Rev ${oldBase}; ${replayDesc}${autoPart}).${warning ? " " + warning : ""}`,
   };
 }

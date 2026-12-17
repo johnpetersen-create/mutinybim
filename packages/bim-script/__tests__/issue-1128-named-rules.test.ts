@@ -67,7 +67,7 @@ describe("checks.rules: the rule ids a script can name", () => {
     const { output } = await exec(await longTrapArmModel(), script);
     expect(report<number>(output, "all")).toBeGreaterThan(100);
     expect(report<unknown[]>(output, "trap")).toEqual([
-      { id: "trap-arm-length", title: "Fixture drain longer from trap weir to vent than its trap size allows (IPC 909.1 / Table 909.1)", severity: "error", defaultSeverity: "error", version: 1, pack: "systems", source: "addon", scope: "system", rulesets: ["default", "issue"], inRuleset: true, enabled: true, setBy: [], parameters: [] },
+      { id: "trap-arm-length", title: "Fixture drain longer from trap weir to vent than its trap size allows (IPC 909.1 / Table 909.1)", severity: "error", defaultSeverity: "error", version: 1, pack: "systems", source: "addon", scope: "system", rulesets: ["default", "issue"], inRuleset: true, enabled: true, setBy: [], parameters: [], limits: "plumbing.getCodeRules(ctx).venting (set with plumbing.configureCodeRules)" },
     ]);
     const coordination = report<string[]>(output, "coordination");
     expect(coordination).toContain("clash-hard");

@@ -3400,7 +3400,7 @@ A schedule's rows as numbers and formatted display strings, on the model as the 
 scheduleRows(ctx: ScriptContext, schedule: string, window?: ScheduleRowsOptions): ScheduleRows
 ```
 
-Topics: schedule rows, read a schedule, window schedule, totals, displayTotals, display units, formatted schedule, room areas, schedule values
+Topics: schedule rows, read a schedule, window schedule, totals, displayTotals, display units, formatted schedule, room areas, schedule values, script and sheet disagree, reads slice, missing kinds
 
 <details><summary>Example script</summary>
 

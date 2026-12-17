@@ -2,7 +2,7 @@ import { spaceOf } from "@permitzip/bim-kernel/spaces";
 import { roomOf, paramValue, resolveConnectors, elementsOfKind, type BimElement, type ModelState, type PartInstance, type PartTypeElement, linkServing, linksFedFrom, occupiedPositions, serviceLinkName, type ServiceLink, type ServiceRole, typicalMultiplier, organizationOf, phaseCreatedOf } from "@permitzip/bim-kernel";
 import { electricalLinkDesign } from "../catalog/feeder-types";
 import { electricalAdapter } from "./adapter";
-import { distributionOf, electricalConnectorIds, electricalConnectorOf, electricalName, phaseOfSlot, voltageSystemLabel, PHASE_NAMES, type DistributionKind } from "./systems";
+import { distributionOf, electricalConnectorIds, electricalConnectorOf, electricalName, feedsDistribution, phaseOfSlot, voltageSystemLabel, PHASE_NAMES, type DistributionKind } from "./systems";
 
 /**
  * Read model for the electrical workflow: the panel view (slots, circuits,
@@ -116,7 +116,7 @@ export function describeCircuit(elements: Elements, link: ServiceLink): PanelCir
     const part = partOf(elements, m.elementId);
     return { elementId: m.elementId, connector: m.connector, name: part ? memberName(elements, part) : m.elementId, ...(part?.planned !== undefined ? { notPlaced: true as const } : {}) };
   });
-  const fed = link.role === "feeder" ? members[0] : undefined;
+  const fed = feedsDistribution(elements, link) ? members[0] : undefined;
   const typical = fed ? typicalMultiplier(elements, elements[fed.elementId], source ?? undefined).count : 1;
   return {
     linkId: link.id,

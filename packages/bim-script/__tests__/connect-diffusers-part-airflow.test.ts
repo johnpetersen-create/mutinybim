@@ -30,7 +30,7 @@ installFirstPartyAddOns();
 
 const GRILLE = "type:exhaust-grille-6x6";
 
-/** A library exhaust grille drawn without an `airflow` instance parameter or a connector flow (the 6271 grilles). */
+/** A library exhaust grille drawn without an `airflow` instance parameter or a connector flow. */
 function bareGrille(): PartTypeDefinition {
   const base = builtinPartType("builtin:exhaust-grille-12@1")?.definition;
   if (!base) throw new Error("no built-in exhaust grille");

@@ -8,7 +8,10 @@
  */
 import { collectRiserElements, validateModel, type ElementId, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { MOVED_STACK_AS_DRAWN, MOVED_STACK_BY_MM, MOVED_STACK_DRAIN, MOVED_STACK_MOVED, MOVED_STACK_SHEET, MOVED_STACK_SYSTEM, MOVED_STACK_VIEW, MOVED_STACK_VIEWPORT } from "../src/seed/showcase-moved-stack";
+import {
+  MOVED_STACK_AS_DRAWN, MOVED_STACK_BY_MM, MOVED_STACK_DRAIN, MOVED_STACK_LEGS, MOVED_STACK_LEGS_BY_MM, MOVED_STACK_LEGS_EAST_FT, MOVED_STACK_LEGS_NORTH_FT, MOVED_STACK_LEGS_WYE_FT,
+  MOVED_STACK_MOVED, MOVED_STACK_SHEET, MOVED_STACK_SYSTEM, MOVED_STACK_VIEW, MOVED_STACK_VIEWPORT,
+} from "../src/seed/showcase-moved-stack";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -104,9 +107,37 @@ describe("Showcase P-104: a stack moved with its lateral on a sloped drain (#111
       expect(view?.kind === "view" && view.props?.diagram?.hints?.hidden).toContain(MOVED_STACK_SYSTEM);
     }
     const pieces = Object.values(m.elements).filter((el) => (el.kind === "run_segment" || el.kind === "run_fitting") && el.systemId === MOVED_STACK_SYSTEM);
-    // The drain, and for each stack 8 pipes (5 plumb, 2 stubs, the lateral) and 5 fittings (2 takeoffs, the elbow at the foot, the wye and the cleanout).
-    expect(pieces.length).toBe(1 + 2 * 13);
+    // The drain, and for stacks A and B 8 pipes (5 plumb, 2 stubs, the lateral) and 5 fittings (2 takeoffs, the elbow at the foot, the wye and the cleanout).
+    // Stack C: 7 pipes (4 plumb, a stub, two lateral legs) and 5 fittings (the stub's takeoff, two elbows, the wye and the cleanout).
+    expect(pieces.length).toBe(1 + 2 * 13 + 12);
     for (const el of pieces) expect("groupId" in el && el.groupId).toBe("group-p104-moved-stack");
+  });
+
+  it("stack C's lateral of two legs took up a diagonal move: each leg 1 ft longer on its slope, the wye where it was drawn (#1266)", () => {
+    const north = seg(`${MOVED_STACK_LEGS}-lateral-s1`);
+    const east = seg(`${MOVED_STACK_LEGS}-lateral-s2`);
+    const plan = (s: RunSegment) => Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y);
+    expect(plan(north)).toBeCloseTo(MOVED_STACK_LEGS_NORTH_FT * FT + MOVED_STACK_LEGS_BY_MM.y, 2);
+    expect(plan(east)).toBeCloseTo(MOVED_STACK_LEGS_EAST_FT * FT + MOVED_STACK_LEGS_BY_MM.x, 2);
+    for (const leg of [north, east]) expect(slope(leg)).toBeCloseTo(0.25 / 12, 5);
+    const wye = fit(`${MOVED_STACK_LEGS}-lateral-f3`);
+    expect(wye.label).toBe("Combination wye & 1/8 bend");
+    expect(wye.host?.segmentId).toBe(`${MOVED_STACK_DRAIN}-s1`);
+    expect(wye.position.x - seg(`${MOVED_STACK_DRAIN}-s1`).start.x).toBeCloseTo(MOVED_STACK_LEGS_WYE_FT * FT, 2);
+    const stack = seg(`${MOVED_STACK_LEGS}-l1-s1`);
+    expect(stack.start.x - wye.position.x).toBeCloseTo(MOVED_STACK_LEGS_EAST_FT * FT + MOVED_STACK_LEGS_BY_MM.x, 2);
+    expect(stack.start.y - wye.position.y).toBeCloseTo(MOVED_STACK_LEGS_NORTH_FT * FT + MOVED_STACK_LEGS_BY_MM.y, 2);
+    // The plumb piece at the foot took up the 2 ft of rise the legs gained.
+    const foot = seg(`${MOVED_STACK_LEGS}-lateral-s3`);
+    expect(foot.start.z).toBeCloseTo(east.end.z, 3);
+    expect(foot.end.z).toBe(stack.start.z);
+    // The cleanout on the east leg stayed 2 ft past the turn, on the leg's centreline and slope.
+    const cleanout = fit(`${MOVED_STACK_LEGS}-co`);
+    expect(cleanout.host?.segmentId).toBe(east.id);
+    const along = { x: cleanout.position.x - east.start.x, y: cleanout.position.y - east.start.y, z: cleanout.position.z - east.start.z };
+    expect(Math.hypot(along.x, along.y, along.z)).toBeCloseTo(2 * FT, 2);
+    expect(along.y).toBeCloseTo(0, 3);
+    expect(along.z / along.x).toBeCloseTo(slope(east), 5);
   });
 
   it("leaves no finding on its own pieces", () => {

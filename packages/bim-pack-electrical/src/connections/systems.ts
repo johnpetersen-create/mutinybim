@@ -1,4 +1,4 @@
-import { FormulaError, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
+import { FormulaError, linkAdapterId, linkServing, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, type ServiceLink, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 
 /**
@@ -253,6 +253,49 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
     return { kind, name, system, supply: system, spaces: null, busA, mainA, kva, input, alternateInput, port: "load", ocpdRole: "passthrough" };
   }
   return { kind, name, system, supply: system, spaces: spaces !== null ? Math.floor(spaces) : null, busA, mainA, kva, input, alternateInput: null, port: "bus", ocpdRole: "branch_ocpd" };
+}
+
+/**
+ * The distribution equipment a link carries power on to, whose own loads
+ * pass up through the link: a feeder's fed node, or a bus link (a cross-bus
+ * to a switchboard section, a circuit to a disconnect) stored as a branch
+ * with that one piece of equipment as its only member. Null for a branch
+ * circuit to loads. A generator is never fed through a branch: a circuit to
+ * it serves its own accessories (block heater, battery charger).
+ */
+export function fedDistributionOf(elements: Elements, link: ServiceLink): PartInstance | null {
+  const m = link.members[0];
+  const part = m ? elements[m.elementId] : undefined;
+  if (link.role === "feeder") return part?.kind === "part" ? part : null;
+  if (link.members.length !== 1 || part?.kind !== "part") return null;
+  const info = distributionOf(elements, part);
+  return info && info.kind !== "generator" ? part : null;
+}
+
+/** Whether a link feeds distribution equipment (see `fedDistributionOf`): its load is the fed node's, not its members' own. */
+export function feedsDistribution(elements: Elements, link: ServiceLink): boolean {
+  return link.role === "feeder" || fedDistributionOf(elements, link) !== null;
+}
+
+/**
+ * The electrical link that supplies a piece of distribution equipment: the
+ * one serving its input connector, else, when no connector is named as the
+ * input (a switchboard section with several bus connectors), the one
+ * electrical link from other distribution equipment that serves it alone.
+ */
+export function distributionSupplyLink(elements: Elements, part: PartInstance, info: DistributionInfo): ServiceLink | null {
+  if (info.input) return linkServing(elements, part.id, info.input);
+  if (info.kind === "generator") return null;
+  let found: ServiceLink | null = null;
+  for (const id of Object.values(part.served ?? {})) {
+    const link = elements[id];
+    if (link?.kind !== "service_link" || linkAdapterId(link) !== "electrical" || fedDistributionOf(elements, link)?.id !== part.id) continue;
+    const source = elements[link.source.elementId];
+    if (source?.kind !== "part" || !distributionOf(elements, source)) continue;
+    if (found && found.id !== link.id) return null;
+    found = link;
+  }
+  return found;
 }
 
 /** What one electrical connector of a part needs from its source. */

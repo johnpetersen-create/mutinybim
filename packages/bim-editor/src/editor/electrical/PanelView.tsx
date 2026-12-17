@@ -394,12 +394,12 @@ function PanelTotals({ panel, nec, targets, canEdit }: { readonly panel: ReturnT
         {showDemand && (
           <>
             <span data-testid="panel-view-demand">
-              {report.rules.placeholder ? 'Demand (no code)' : override?.used ? 'Demand' : 'NEC demand'}: <span className="font-medium tabular-nums">{kva(d.demandVa)} kVA, {amps(report.demandA)}</span>
+              {d.sizingHold ? 'Inventory subtotal' : report.rules.placeholder ? 'Demand (no code)' : override?.used ? 'Demand' : 'NEC demand'}: <span className="font-medium tabular-nums">{kva(d.demandVa)} kVA, {amps(report.demandA)}</span>
             </span>
-            <span>
+            {d.sizingVa !== null && report.sizingA !== null && <span>
               Sized for: <span className="font-medium tabular-nums">{kva(d.sizingVa)} kVA, {amps(report.sizingA)}</span>
               {d.minimumDeviceA ? ` (at least a ${d.minimumDeviceA} A device)` : ''}
-            </span>
+            </span>}
           </>
         )}
         {report.perPhase.map((p) => (
@@ -439,7 +439,8 @@ function PanelTotals({ panel, nec, targets, canEdit }: { readonly panel: ReturnT
           {d.lines.map((l) => `${l.label}: ${kva(l.connectedVa)} → ${kva(l.demandVa)} kVA (${l.basis})`).join(' · ')}
         </p>
       )}
-      {showDemand && (
+      {d.sizingHold && <p data-testid="panel-view-sizing-hold">{d.sizingHold.message}</p>}
+      {showDemand && !d.sizingHold && (
         <>
           <p data-testid="panel-view-capacity">{report.capacity.reason}</p>
           <CapacityTargetLine reading={spareCapacityReading(report.capacity, targets?.sources)} targets={targets} canEdit={canEdit} testId="spare-capacity" />

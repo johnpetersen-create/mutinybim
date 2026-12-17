@@ -1,5 +1,6 @@
 import {
   extractLinkedOpenings,
+  linkedPlanFrame,
   extractLinkedSpaces,
   extractLinkedWalls,
   snapToLinkedWallFace,
@@ -336,4 +337,18 @@ describe("linked finish stations across IFC revisions", () => {
     expect(extractLinkedWalls([source], { cutZMm: 1300 })).toEqual([]);
     expect(extractLinkedWalls([source], { elevationMm: 0 })).toHaveLength(1);
   });
+});
+
+it.each([0, 37, 90, 143])("preserves the shared footprint frame at %d degrees", (angle) => {
+  const shape = rotatedRectHull(6100, -1250, 915, 150, angle);
+  const el = { globalId: "window", ifcClass: "IfcWindow", name: "W-1", kind: "window", ...shape };
+  const frame = linkedPlanFrame(el)!;
+  const [opening] = extractLinkedOpenings([{ modelId: "link", label: "Link", elements: [el] }]);
+  expect(frame.center.x).toBeCloseTo(6100, 6);
+  expect(frame.center.y).toBeCloseTo(-1250, 6);
+  expect(frame.lengthMm).toBeCloseTo(915, 6);
+  expect(frame.thicknessMm).toBeCloseTo(150, 6);
+  const rad = angle * Math.PI / 180;
+  expect(Math.abs(Math.cos(rad) * frame.unitDir.x + Math.sin(rad) * frame.unitDir.y)).toBeCloseTo(1, 8);
+  expect(opening).toMatchObject({ center: { x: 6100, y: -1250 }, widthMm: 915 });
 });

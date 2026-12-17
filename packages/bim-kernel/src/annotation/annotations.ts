@@ -1042,7 +1042,7 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
   if (el.kind === "run_segment") {
     switch (name) {
       case "size":
-        return sizeLabel(el.size);
+        return sizeLabel(el.size, system);
       case "size_with_insulation":
         return insulatedSizeLabel(el.size, el.insulation);
       case "material":
@@ -1072,7 +1072,7 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
   }
   if (el.kind === "run_fitting") {
     const port = el.ports[0];
-    if (name === "size" && port) return sizeLabel(port.size);
+    if (name === "size" && port) return sizeLabel(port.size, system);
     if (name === "size_with_insulation" && port) return insulatedSizeLabel(port.size, el.insulation);
     if (name === "material" && port?.size.shape === "pipe") return pipeMaterialOf(port.size).label;
     if (name === "material_code" && port?.size.shape === "pipe") return pipeMaterialShortCode(port.size);
@@ -1279,16 +1279,17 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
     switch (template) {
       case "duct_size":
       case "pipe_size":
+        // A size tag prints like the run's own drawn label, in the model's units.
         if (el.kind === "run_segment") {
-          if (el.flex) return [`${sizeLabel(el.size)} FLEX`];
-          return [`${sizeLabel(el.size)}${verticalRunTagSuffix(model, el)}`];
+          if (el.flex) return [`${sizeLabel(el.size, unitSystemOf(model))} FLEX`];
+          return [`${sizeLabel(el.size, unitSystemOf(model))}${verticalRunTagSuffix(model, el)}`];
         }
         return [addOnTagText(el, model.elements) ?? (mark || "?")];
       case "gas_pipe": {
         // A gas segment tag: size and developed length of the piece (`1" 3 LF`); off gas pipe, a size tag.
         const text = el.kind === "run_segment" ? fieldText(model.elements, el.id, "gas.tag") : "";
         if (text) return [text];
-        if (el.kind === "run_segment") return [sizeLabel(el.size)];
+        if (el.kind === "run_segment") return [sizeLabel(el.size, unitSystemOf(model))];
         return [mark || "?"];
       }
       case "duct_size_insulation":

@@ -205,13 +205,28 @@ export function sourceTradeOf(elements: Elements, part: PartInstance): { adapter
   return null;
 }
 
+/**
+ * How a part is named in connection text: its name as a source in a trade
+ * ("MS-2"), else a trade's name for it (`TradeAdapter.displayName`), else its
+ * mark, else its id.
+ */
+export function connectionPartName(elements: Elements, part: PartInstance): string {
+  const asSource = sourceTradeOf(elements, part)?.info.name;
+  if (asSource) return asSource;
+  for (const adapter of adapterTable().values()) {
+    const name = adapter.displayName?.(elements, part);
+    if (name) return name;
+  }
+  return part.mark || part.id;
+}
+
 /** How a link is named on drawings: the source and its positions ("L1-1,3,5"), else the source and what it feeds. */
 export function serviceLinkName(elements: Elements, link: ServiceLink): string {
   const source = partOf(elements, link.source.elementId);
-  const sourceName = source ? (sourceTradeOf(elements, source)?.info.name ?? (source.mark || source.id)) : link.source.elementId;
+  const sourceName = source ? connectionPartName(elements, source) : link.source.elementId;
   if (link.source.positions.length > 0) return `${sourceName}-${[...link.source.positions].sort((a, b) => a - b).join(",")}`;
   const first = link.members[0];
   const member = first ? partOf(elements, first.elementId) : null;
-  const memberName = member ? (sourceTradeOf(elements, member)?.info.name ?? (member.mark || member.id)) : "";
+  const memberName = member ? connectionPartName(elements, member) : "";
   return memberName ? `${sourceName} to ${memberName}` : sourceName;
 }

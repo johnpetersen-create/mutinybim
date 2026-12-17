@@ -1,4 +1,4 @@
-import type { BimElement, PartInstance, MemberCandidate, SourceInfo, TradeAdapter, ServiceRole } from "@permitzip/bim-kernel";
+import { paramValue, type BimElement, type PartInstance, type MemberCandidate, type SourceInfo, type TradeAdapter, type ServiceRole } from "@permitzip/bim-kernel";
 import { bestBalancedGroup, membersVa } from "./balance";
 import { equipmentNameplate } from "./equipment";
 import { hasPositions, distributionOf, electricalConnectorIds, electricalConnectorOf, electricalName, feederRefusal, hotConductors, loadRefusal, phaseOfSlot, PHASE_NAMES, type DistributionInfo } from "./systems";
@@ -19,6 +19,12 @@ export const electricalAdapter: TradeAdapter = {
     const d = distributionOf(elements, part);
     if (!d) return null;
     return { name: d.name, port: d.port, spaces: hasPositions(d.kind) ? d.spaces : "none", input: d.input, ...(d.alternateInput ? { alternateInputs: [d.alternateInput] } : {}) };
+  },
+
+  displayName(elements, part) {
+    const type = elements[part.typeId];
+    const named = type?.kind === "part_type" ? paramValue(type.definition, part.values, "panel_name") : undefined;
+    return typeof named === "string" && named.trim() !== "" ? named.trim() : part.mark || null;
   },
 
   connectors(elements, part) {

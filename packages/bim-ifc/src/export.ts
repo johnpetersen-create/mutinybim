@@ -346,7 +346,12 @@ interface PortFacts {
   /** CFM at a duct port, GPM at a pipe port. */
   readonly flow?: number;
   readonly voltage?: number;
+  /** Electrical only: the breaker poles a load connector takes (1, 2 or 3). */
+  readonly poles?: number;
 }
+
+/** Function of each conductor a cable port with this many poles connects, as `Pset_DistributionPortTypeCable` names them: a device's line terminals. */
+const POLE_CONDUCTORS = ["PHASE_L1", "PHASE_L2", "PHASE_L3"] as const;
 
 function sizeFacts(s: RunSize): PortFacts {
   return s.shape === "rect" || s.shape === "oval" ? { width: s.width, height: s.height } : { diameter: s.shape === "round" ? s.diameter : s.shape === "pipe" ? s.nominalMm : s.tradeSizeMm };
@@ -1456,11 +1461,16 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const vAlign = p?.vertical ?? "top";
       const zShift = vAlign === "bottom" ? depth : vAlign === "center" ? depth / 2 : 0;
       const isSloped = Math.abs(endOff - startOff) > 1e-3;
-      const placement = isSloped
+      // A class whose body is a mesh (a precast tee's or inverted tee's outline swept along the beam) writes that mesh, not the box around it.
+      const meshes = classParts && len > 1e-3 ? classParts.flatMap((part) => (part.shape.form === "mesh" ? [part.shape] : [])) : [];
+      // Its corners are in the storey's frame (plan x, y; z above the storey), so it is placed at the storey's origin.
+      const meshBody = meshes.length > 0 && meshes.length === classParts?.length ? geo.meshes(meshes.map((m) => ({ positions: m.positionsMm, indices: m.indices })), false) : null;
+      const placement = isSloped || meshBody
         ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }))
         : geo.placement(frame, geo.turned({ x: el.start.x, y: el.start.y, z: startOff + zShift - depth }, (Math.atan2(dy, dx) * 180) / Math.PI));
-      const body =
-        len > 0
+      const body = meshBody
+        ? meshBody
+        : len > 0
           ? isSloped
             ? geo.plumbSweep(
                 { x: el.start.x, y: el.start.y, z: startOff + zShift - depth / 2 },
@@ -1816,7 +1826,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   // Size and flow go in the IFC 4.3 standard port sets, by the port's kind. Ports with the same values share one set.
   const portSets = new Map<string, { readonly ref: StepRef; readonly guid: string; readonly ports: StepRef[] }>();
   const describePort = (port: StepRef, kind: string | undefined, facts: PortFacts) => {
-    const props: Array<PropertyInput & { readonly kind: "number" }> = [];
+    const props: PropertyInput[] = [];
     const length = (name: string, value: number | undefined, measure: "IFCPOSITIVELENGTHMEASURE" | "IFCNONNEGATIVELENGTHMEASURE") => {
       if (value !== undefined && value > 0) props.push({ kind: "number", name, value: Math.round(value * 1e6) / 1e6, unit: "mm", measure });
     };
@@ -1838,10 +1848,16 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     } else if (kind === "CABLE") {
       setName = "Pset_DistributionPortTypeCable";
       design("Voltage", facts.voltage, "V");
+      // Its poles, as the line conductors it takes (L1, L2, L3): without them a 2-pole 208 V or a 3-phase 480 V load
+      // comes back as a 1-pole one, and no panel can serve it. Left out when the connector doesn't say.
+      const poles = facts.poles;
+      if (poles !== undefined && Number.isInteger(poles) && poles >= 1 && poles <= POLE_CONDUCTORS.length) {
+        props.push({ kind: "enum", name: "ConductorFunction", values: POLE_CONDUCTORS.slice(0, poles) });
+      }
     } else return;
     if (props.length === 0) return;
     // To a millionth, so 3 in computed two ways (76.2 and 76.19999999999999) is one size.
-    const key = `${setName}|${props.map((p) => `${p.name}=${Math.round(p.value * 1e6) / 1e6}`).join("|")}`;
+    const key = `${setName}|${props.map((p) => `${p.name}=${p.kind === "number" ? Math.round(p.value * 1e6) / 1e6 : p.kind === "enum" ? p.values.join("+") : String(p.value)}`).join("|")}`;
     let shared = portSets.get(key);
     if (!shared) {
       const bag = new PropertyBag();
@@ -1953,7 +1969,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const [dx, dy, dz] = mountPoint(el.mount, c.direction);
         const across = def?.widthAxis ? mountPoint(el.mount, def.widthAxis) : null;
         const placement = host.placement ? geo.placement(host.placement, geo.facing({ x, y, z }, { x: dx, y: dy, z: dz }, across ? { x: across[0], y: across[1], z: across[2] } : undefined)) : null;
-        const facts: PortFacts = c.shape === "rect" ? { width: c.width, height: c.height, flow: c.flow, voltage: c.voltage } : { diameter: c.diameter, flow: c.flow, voltage: c.voltage };
+        const facts: PortFacts = c.shape === "rect" ? { width: c.width, height: c.height, flow: c.flow, voltage: c.voltage, poles: c.poles } : { diameter: c.diameter, flow: c.flow, voltage: c.voltage, poles: c.poles };
         writePort(el.id, c.id, c.label, def?.flowDirection, c.domain, c.systemKind, placement, facts);
       }
       for (const [connector, link] of Object.entries(el.links ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) connections.push([`${el.id}|${connector}`, `${link.elementId}|${link.port}`]);
@@ -2231,6 +2247,21 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       // The source's own name for its output (a board's bus), not an IfcDistributionPort: left out when a stored link has none.
       if (typeof link.source.port === "string" && link.source.port !== "") bag.set("MutinyBIM_Circuit", { kind: "text", name: "SourcePort", value: link.source.port });
     }
+    // Which connector of each member the link serves, by the member's GlobalId: a member with several (a switchboard
+    // section's three bus connectors) can't be served without it. `MemberPorts` names the connector's own
+    // IfcDistributionPort in this file; `MemberConnectors` its id here, for one the file has no port for.
+    const memberConnectors: Array<readonly [string, string]> = [];
+    const memberPorts: Array<readonly [string, string]> = [];
+    for (const m of link.members) {
+      const member = products.get(m.elementId);
+      if (!member || typeof m.connector !== "string" || m.connector === "") continue;
+      memberConnectors.push([member.guid, m.connector]);
+      const port = ports.get(`${m.elementId}|${m.connector}`);
+      if (port) memberPorts.push([member.guid, port.guid]);
+    }
+    const byGuid = (pairs: Array<readonly [string, string]>): string => JSON.stringify(Object.fromEntries([...pairs].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
+    if (memberConnectors.length > 0) bag.set("MutinyBIM_Circuit", { kind: "text", name: "MemberConnectors", value: byGuid(memberConnectors) });
+    if (memberPorts.length > 0) bag.set("MutinyBIM_Circuit", { kind: "text", name: "MemberPorts", value: byGuid(memberPorts) });
     const cls = primaryClass(registry, index, link);
     for (const field of cls && fields.getClass(cls.id) ? fields.fieldsFor(cls.id) : []) {
       if (!field.ifc || !field.read) continue;

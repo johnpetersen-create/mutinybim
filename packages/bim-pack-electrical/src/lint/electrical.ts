@@ -329,7 +329,7 @@ const loadEvidenceReview: RuleDef = {
       if (!link.incomplete) continue;
       if (link.feeds && engine.loads(ctx.model, link.feeds)?.links.some((child) => child.incomplete)) continue;
       const unknown = link.members.filter((m) => !m.demolished && m.from === "none");
-      const reason = link.role === "feeder" ? "verify the downstream load or assign an estimate" : "record the missing device VA or a verified zero";
+      const reason = link.feeds ? "verify the downstream load or assign an estimate" : "record the missing device VA or a verified zero";
       ctx.emit({
         rule: "electrical.load_evidence",
         severity: "warning",

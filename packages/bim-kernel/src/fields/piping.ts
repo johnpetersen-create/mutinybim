@@ -92,9 +92,9 @@ export function resolvePipingField(elements: Elements, elementId: string, path: 
   const lengthFt = segmentLength3(seg) / FT;
   switch (path.slice("pipe.".length)) {
     case "size":
-      return out(seg.size.shape === "pipe" ? Math.round((seg.size.nominalMm / IN) * 1000) / 1000 : nominalSizeText(seg.size), nominalSizeText(seg.size));
+      return out(seg.size.shape === "pipe" ? Math.round((seg.size.nominalMm / IN) * 1000) / 1000 : nominalSizeText(seg.size, units), nominalSizeText(seg.size, units));
     case "size_full":
-      return out(sizeLabel(seg.size), sizeLabel(seg.size));
+      return out(sizeLabel(seg.size, units), sizeLabel(seg.size, units));
     case "material": {
       if (seg.size.shape !== "pipe") return out(null, "");
       const label = pipeMaterialOf(seg.size).label;

@@ -12,6 +12,8 @@ const Y = 250_000;
 export const AIRFLOW_SYSTEM = "sys-m401-ea";
 export const AIRFLOW_RUN = "m401-ea";
 export const AIRFLOW_GRILLES = ["m401-eg-1", "m401-eg-2", "m401-eg-3"] as const;
+/** EG-1 to EG-3: the grilles' marks. */
+export const AIRFLOW_GRILLE_MARKS = AIRFLOW_GRILLES.map((_, i) => `EG-${i + 1}`);
 export const AIRFLOW_TYPE_ID = "showcase:exhaust-grille-6x6@1";
 export const AIRFLOW_SHEET = "sheet-m401";
 export const AIRFLOW_VIEW = "view-m401-airflow";
@@ -70,7 +72,7 @@ export function showcaseAirTerminalAirflowRuns(): readonly Command[] {
         levelId: level,
         position: pt(X0 + Math.round((8 + 10 * i) * FT), Y + Math.round(4 * FT)),
         offsetMm: Math.round(9 * FT),
-        mark: `EG-${i + 1}`,
+        mark: AIRFLOW_GRILLE_MARKS[i],
       }),
     ),
     ...AIRFLOW_GRILLES.map((id): Command => ({ type: "set_element_values", elementIds: [id], values: { "mechanical.airflow": AIRFLOW_BATH_CFM } })),

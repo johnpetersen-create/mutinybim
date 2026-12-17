@@ -57,6 +57,22 @@ export const BEAM_SCHEDULE = list(
   "mark",
 );
 
+/** Precast members with their catalogue designation and the takeoff's concrete volume and weight (true section area × plan length for plumb-ended beams). */
+export const PRECAST_SCHEDULE = list(
+  "PRECAST CONCRETE MEMBER SCHEDULE",
+  ["struct.beam_precast", "struct.column_precast"],
+  [
+    field("mark", "MARK"),
+    field("section", "SECTION"),
+    field("level", "LEVEL"),
+    field("depth", "DEPTH"),
+    field("qto.length", "LENGTH"),
+    field("qto.volume", "CONCRETE"),
+    field("qto.mass", "WEIGHT"),
+  ],
+  "mark",
+);
+
 export const FOOTING_SCHEDULE = list(
   "PAD FOOTING SCHEDULE",
   ["struct.footing"],
@@ -89,5 +105,6 @@ const template = (key: string, definition: ScheduleDefinitionV2, description: st
 export const STRUCTURAL_SCHEDULE_TEMPLATES: readonly LibraryRow[] = [
   template("column_schedule", COLUMN_SCHEDULE, "Every structural column with its mark, AISC section, grade, base/top levels, height, and live gravity load."),
   template("beam_schedule", BEAM_SCHEDULE, "Every structural beam with its mark, AISC section, grade, level, span, depth, maximum moment, end reaction, live-load and total-load elastic deflection, and their calculated L/Δ ratios."),
+  template("precast_schedule", PRECAST_SCHEDULE, "Every precast concrete beam, tee, spandrel and column with its mark, catalogue section, level, depth, length, concrete volume and weight from the true section."),
   template("footing_schedule", FOOTING_SCHEDULE, "Every pad footing with its mark, plan dimensions, thickness, and service-level dead, live, equipment, and total gravity loads."),
 ];

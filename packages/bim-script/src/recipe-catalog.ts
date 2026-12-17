@@ -32,6 +32,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Cap an open duct or pipe end": { stage: "model" },
   "Pipe routing": { stage: "model", packs: ["plumbing_gas"] },
   "Trim a vent dead leg back to its tee": { stage: "model", packs: ["plumbing_gas"] },
+  "Grade a vent header back to its stack": { stage: "model", packs: ["plumbing_gas"] },
   "Tap a branch next to a datum level on a riser": { stage: "model", packs: ["mechanical"] },
   "Tags": { stage: "document" },
   "Dimensions": { stage: "document" },
@@ -46,6 +47,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Prestressed precast member check": { stage: "check", packs: ["struct"] },
   "Receptacles by code spacing": { stage: "model", packs: ["electrical"] },
   "Room and space schedules": { stage: "document" },
+  "Stack DFU schedule": { stage: "document", packs: ["plumbing_gas"] },
   "Read a schedule's numbers": { stage: "document" },
   "Piece-mark schedule with summed quantities": { stage: "document", packs: ["struct"] },
   "Rebalance a panel": { stage: "model", packs: ["electrical"] },
@@ -73,6 +75,8 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "CAD link": { stage: "exchange" },
   "Hosted model branching": { stage: "setup" },
   "Photorealistic rendering, PBR materials & walkthroughs": { stage: "document" },
+  "Precast concrete framing and its concrete volume": { stage: "model", packs: ["struct"] },
+  "Beam concrete volume": { stage: "document", packs: ["struct"] },
 };
 
 /** Leave unclassified recipes available through exact topic search. Coverage is enforced by a catalogue test. */

@@ -40,7 +40,7 @@ assistant learns the kit instead of a hundred tools.
 
 | Tool | What it does |
 | --- | --- |
-| `bim_script_reference` | Start here, once per conversation. A short index: the workflow, the kit's functions by name, whether scripts can run here. Then `search` a topic, `topic` for one function or recipe whole, `command` for one command's fields, `example` for a whole script. |
+| `bim_script_reference` | Start here, once per conversation. A short index: the workflow, the kit's functions by name, whether scripts can run here. Use `namespace` to browse one part of the kit. If you get `next_offset`, repeat the same lookup with that value as `offset`. Use `search` to narrow the list, `topic` for one function or recipe whole, `command` for one command's fields, `example` for a whole script. |
 | `bim_check_output` | Lint and syntax of a script with line numbers, kit functions and commands that don't exist, what its reads would send, or the kernel's checks on an output. Runs nothing. |
 | `bim_run_script` | Runs a script and checks its output: a preview. Saves nothing; returns what would change, `apply_with` and the script's `script_id`. |
 | `bim_apply_output` | Lands the preview as one undo step after you approve. Re-runs the script, with what the preview ran with, and lands only exactly what was previewed. |

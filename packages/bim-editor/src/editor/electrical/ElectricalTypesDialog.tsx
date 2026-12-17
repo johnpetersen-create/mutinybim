@@ -611,6 +611,10 @@ function DemandProfilesTab({ model, canEdit, editBlocked, submit, edition }: Com
         <TextField id="dp-by" label="Decided by" value={draft.by} placeholder="J. Rivera, PE" onChange={(v) => set({ by: v })} />
         <Choice id="dp-edition" label="Code edition" value={draft.edition} options={NEC_EDITIONS.map((y) => ({ value: y, label: `NEC ${y}` }))} onChange={(v) => setDraft(rebase(model, draft, { edition: v }, editing ?? undefined))} />
         <Choice id="dp-base" label="Starts from" value={draft.base} options={bases.some((b) => b.value === draft.base) ? bases : [...bases, { value: draft.base, label: draft.base }]} onChange={(v) => setDraft(rebase(model, draft, { base: v }, editing ?? undefined))} />
+        <Field orientation="horizontal" className="col-span-2 items-center">
+          <Checkbox id="dp-inventory" checked={draft.inventoryOnly ?? false} onCheckedChange={(v) => set({ inventoryOnly: v === true })} />
+          <FieldLabel htmlFor="dp-inventory" className="text-xs font-normal">Inventory only (withhold device and feeder sizing)</FieldLabel>
+        </Field>
         <TextField id="dp-description" label="Description" value={draft.description} onChange={(v) => set({ description: v })} />
       </FieldGroup>
       {typeof baseProblem === 'string' ? (

@@ -125,7 +125,7 @@ describe("importIfc brings a part's connection points back (#65)", () => {
     const { plan, pairs } = roundTrip(await build(electricalRoom));
     const panel = pairs.find((p) => p.was.mark === "LP-1");
     const panelType = plan.records.find((r) => r.id === panel?.got.typeId);
-    expect(panelType?.kind === "part_type" ? panelType.definition.connectors : null).toEqual([{ id: "feeder", label: "Feeder", domain: "electrical", systemKind: "power", position: [0, 0, 762], direction: [0, 0, 1], shape: "none", voltage: 208 }]);
+    expect(panelType?.kind === "part_type" ? panelType.definition.connectors : null).toEqual([{ id: "feeder", label: "Feeder", domain: "electrical", systemKind: "power", position: [0, 0, 762], direction: [0, 0, 1], shape: "none", voltage: 208, poles: 2 }]);
     const receptacles = pairs.filter((p) => p.was.mark !== "LP-1");
     // Turned onto all four walls, each with its connector at the same point of the part: one part type still.
     expect(new Set(receptacles.map((p) => p.got.rotationDeg))).toEqual(new Set([0, 90, 180, 270]));

@@ -1918,7 +1918,9 @@ export const plumbing = {
    * `stack` is any one piece of it, the route that drew it, or a named stack's
    * id, number or name. The lateral from its foot keeps its slope and its
    * takeoff follows the building drain's fall; the vertical piece at the foot
-   * takes up the change in height. Branches that go on to fixtures follow by
+   * takes up the change in height. A lateral of several legs takes up the
+   * move in the legs that run the way the stack moves, each on its own slope,
+   * and its takeoff stays. Branches that go on to fixtures follow by
    * the kernel's move rules, which refuse with the reason when one cannot.
    * Reads: `run_segment`, `run_fitting`, `part` (and `vertical_run` to find a
    * stack by its number or name).
