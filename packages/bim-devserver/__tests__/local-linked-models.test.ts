@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { chmod, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -27,8 +27,8 @@ const fakeConverter = (fail = false): LinkedConverter => ({ fragPath }) => ({
   cancel: () => undefined,
 });
 
-async function serve(dir: string, convert: LinkedConverter) {
-  const store = new LocalLinkedModels({ dir, servesProject: (id) => id === projectId, convert });
+async function serve(dir: string, convert: LinkedConverter, uploadStartGraceMs?: number) {
+  const store = new LocalLinkedModels({ dir, servesProject: (id) => id === projectId, convert, ...(uploadStartGraceMs === undefined ? {} : { uploadStartGraceMs }) });
   const handle = store.handler();
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
@@ -39,7 +39,7 @@ async function serve(dir: string, convert: LinkedConverter) {
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const get = (href: string, init?: RequestInit) => fetch(new URL(href, origin), init);
   const demo = createDemoLinkedModels('Priya', (href, init) => get(String(href), init));
-  return { get, demo, close: async (settle = true) => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())); if (settle) await store.idle(); } };
+  return { store, get, demo, close: async (settle = true) => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())); if (settle) await store.idle(); } };
 }
 
 async function waitFor<T>(read: () => Promise<T>, done: (v: T) => boolean): Promise<T> {
@@ -246,6 +246,58 @@ describe('local linked models', () => {
       await link(s.demo, IFC);
       await waitFor(() => list(s.demo), (l) => l.references[0]?.versions[0]?.status === 'ready');
     } finally { await s.close(); }
+  });
+
+  it('takes no second file once the first has arrived, and keeps the first', async () => {
+    const s = await serve(dir, fakeConverter());
+    try {
+      const started = await (await s.demo.linkedModels.startUpload!({ projectId, request: { fileName: 'House.ifc', bytes: IFC.length, label: 'House', discipline: 'architecture' } })).json() as { versionId: string };
+      const address = `/api/local/linked-models/upload/${started.versionId}`;
+      expect((await s.get(address, { method: 'PUT', body: IFC })).status).toBe(200);
+      const other = Buffer.from('A'.repeat(IFC.length));
+      expect((await s.get(address, { method: 'PUT', body: other })).status).toBe(409);
+      await s.demo.linkedModels.convert!({ projectId, versionId: started.versionId });
+      await waitFor(() => list(s.demo), (l) => l.references[0]?.versions[0]?.status === 'ready');
+      expect(await files(dir)).toEqual([`${IFC_SHA}.frag`, `${IFC_SHA}.ifc`]);
+    } finally { await s.close(); }
+  });
+
+  it('lets a person clear an upload whose file never came, and takes back a link it could not save', async () => {
+    const s = await serve(dir, fakeConverter(), 0);
+    try {
+      const started = await (await s.demo.linkedModels.startUpload!({ projectId, request: { fileName: 'Never.ifc', bytes: IFC.length, label: 'Never', discipline: 'architecture' } })).json() as { referenceId: string; versionId: string };
+      const waiting = await list(s.demo);
+      // Offered Upload again (or Unlink), not left waiting with no way out.
+      expect(waiting.references[0]!.versions[0]).toMatchObject({ status: 'abandoned', error: expect.stringMatching(/didn't finish/) });
+      expect((await s.get(`/api/local/linked-models/upload/${started.versionId}`, { method: 'PUT', body: IFC })).status).toBe(409);
+      expect((await s.demo.linkedModels.unlink({ projectId, referenceId: started.referenceId })).ok).toBe(true);
+      expect((await list(s.demo)).references).toEqual([]);
+
+      await chmod(dir, 0o500);
+      const refused = await s.demo.linkedModels.startUpload!({ projectId, request: { fileName: 'House.ifc', bytes: IFC.length, label: 'House', discipline: 'architecture' } });
+      await chmod(dir, 0o700);
+      expect(refused.status).toBe(500);
+      expect(((await refused.json()) as { error: string }).error).toMatch(/couldn't be saved/);
+      expect((await list(s.demo)).references).toEqual([]);
+    } finally {
+      await chmod(dir, 0o700);
+      await s.close();
+    }
+  });
+
+  it("turns linking off, without stopping the server, when its folder can't be set up", async () => {
+    const locked = path.join(dir, 'locked');
+    await mkdir(locked);
+    await chmod(locked, 0o500);
+    try {
+      const s = await serve(path.join(locked, 'links'), fakeConverter());
+      try {
+        expect(await s.store.available()).toBe(false);
+        const answer = await s.get('/api/local/linked-models/list?projectId=local-demo');
+        expect(answer.status).toBe(503);
+        expect(((await answer.json()) as { error: string }).error).toMatch(/off on this local server/);
+      } finally { await s.close(); }
+    } finally { await chmod(locked, 0o700); }
   });
 
   it('reads the header like an IFC file, with or without a byte-order mark', () => {

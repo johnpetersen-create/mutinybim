@@ -637,10 +637,12 @@ async function main() {
     : null;
   // Linked IFC files and their 3D conversions, kept in one folder per checkout (BIM_DEV_LINKED_DIR to choose it).
   const linkedDir = process.env.BIM_DEV_LINKED_DIR ?? path.join(tmpdir(), "mutinybim-linked-models", createHash("sha256").update(root).digest("hex").slice(0, 16));
-  const linkedModels = editor && !externalAuthority
-    ? new (await import("./linked-models")).LocalLinkedModels({ dir: linkedDir, servesProject: (id) => id === mainModelId }).handler()
+  const linkedStore = editor && !externalAuthority
+    ? new (await import("./linked-models")).LocalLinkedModels({ dir: linkedDir, servesProject: (id) => id === mainModelId })
     : null;
-  if (linkedModels) console.log(`[bim-devserver] linked IFC files are kept in ${linkedDir} (nothing there is deleted automatically; delete the folder to free the space)`);
+  // A folder that can't be set up turns linking off (the store logs why); the rest of the demo runs.
+  const linkedModels = linkedStore && await linkedStore.available() ? linkedStore.handler() : null;
+  if (linkedModels) console.log(`[bim-devserver] linked IFC files are kept in ${linkedDir} (unlinking keeps them and nothing there is deleted automatically; delete the folder to free the space)`);
   const server = createServer((req, res) => {
     handle(req, res, clientJs, css, firmParts, drawingSets, linkedModels).catch((err) => {
       console.error("[bim-devserver] request failed", { path: req.url?.split("?")[0], err });

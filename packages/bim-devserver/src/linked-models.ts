@@ -37,6 +37,8 @@ const CONVERT_HEAP_MB = 3072;
 
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SHA_RE = /^[0-9a-f]{64}$/;
+/** An upload whose file hasn't started arriving this long after it was started never will (the editor sends it at once). */
+const UPLOAD_START_GRACE_MS = 2 * 60 * 1000;
 const loopback = (ip: string | undefined) => ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
 
 /** As the editor reads them: `failed` offers Try again, `abandoned` offers Upload again. */
@@ -201,6 +203,8 @@ export interface LocalLinkedModelsOptions {
   /** Whether this server serves the project a page asks about. */
   readonly servesProject: (projectId: string) => boolean;
   readonly convert?: LinkedConverter;
+  /** How long a started upload may wait for its file before it counts as abandoned (tests shorten it). */
+  readonly uploadStartGraceMs?: number;
 }
 
 function send(res: ServerResponse, status: number, body: unknown): true {
@@ -236,12 +240,17 @@ export class LocalLinkedModels {
   private running: { readonly versionId: string; cancel(): void } | null = null;
   private readonly convert: LinkedConverter;
   private readonly ready: Promise<void>;
+  /** False when the folder couldn't be set up: linking is off, and the rest of the demo runs. */
+  private usable = true;
 
   constructor(private readonly options: LocalLinkedModelsOptions) {
     this.filesDir = path.join(options.dir, "files");
     this.manifestFile = path.join(options.dir, "linked-models.json");
     this.convert = options.convert ?? childProcessConverter;
-    this.ready = this.load();
+    this.ready = this.load().catch((err: unknown) => {
+      this.usable = false;
+      console.error(`[bim-devserver/linked] linking IFC files is off: the folder ${options.dir} couldn't be set up. Choose another with BIM_DEV_LINKED_DIR.`, err);
+    });
   }
 
   private async load(): Promise<void> {
@@ -286,6 +295,12 @@ export class LocalLinkedModels {
   }
 
   /** Settles once no conversion is running and every save of the list is on disk. */
+  /** Whether linking works here (its folder could be set up). Settles once the folder is read. */
+  async available(): Promise<boolean> {
+    await this.ready;
+    return this.usable;
+  }
+
   async idle(): Promise<void> {
     await this.ready;
     await this.pumping;
@@ -327,9 +342,24 @@ export class LocalLinkedModels {
     return null;
   }
 
+  /** Uploads started long ago whose file never began to arrive: shown with Upload again (or unlink), not left waiting. */
+  private async settleStaleUploads(): Promise<void> {
+    const cutoff = Date.now() - (this.options.uploadStartGraceMs ?? UPLOAD_START_GRACE_MS);
+    let changed = false;
+    for (const v of this.manifest.references.flatMap((r) => r.versions)) {
+      if (v.status === "awaiting_upload" && !this.uploading.has(v.id) && Date.parse(v.createdAt) <= cutoff) {
+        v.status = "abandoned";
+        v.error = "The upload didn't finish. Upload the file again, or unlink it.";
+        changed = true;
+      }
+    }
+    if (changed) await this.save().catch(() => undefined);
+  }
+
   /** The panel's list (`LinkedModelsResponse`). */
   async list(projectId: string) {
     await this.ready;
+    await this.settleStaleUploads();
     return {
       canEdit: true,
       revitModel: null,
@@ -410,18 +440,27 @@ export class LocalLinkedModels {
       suppliedBy: { name: input.byName?.trim() || "You", organization: supplier },
     };
     let ref: StoredReference;
+    let stored = version;
     if (request.referenceId) {
       const existing = this.references(projectId).find((r) => r.id === request.referenceId);
       if (!existing) return { status: 404, body: { error: "That linked model isn't here any more. Reload the page." } };
       ref = existing;
-      ref.versions.unshift({ ...version, number: (ref.versions[0]?.number ?? 0) + 1 });
+      stored = { ...version, number: (ref.versions[0]?.number ?? 0) + 1 };
+      ref.versions.unshift(stored);
     } else {
       const contributor = request.contributor && (request.contributor.organization || request.contributor.contact)
         ? { organization: request.contributor.organization || null, contact: request.contributor.contact || null } : null;
       ref = { id: randomUUID(), projectId, label: request.label, disciplines, contributor, currentVersionId: null, versions: [version], adjustment: ZERO, adjustedAt: null };
       this.manifest.references.push(ref);
     }
-    await this.save();
+    try {
+      await this.save();
+    } catch (err) {
+      // Not on disk, so not started: take it back rather than leave a half-made link.
+      this.dropVersion(ref, stored);
+      console.error("[bim-devserver/linked] saving a new upload failed", { referenceId: ref.id, err });
+      return { status: 500, body: { error: "The linked models list couldn't be saved on this computer. Check there is free space, then link it again." } };
+    }
     console.log("[bim-devserver/linked] upload started", { referenceId: ref.id, versionId: version.id, bytes: request.bytes });
     return { status: 200, body: { referenceId: ref.id, versionId: version.id, sourcePath: `upload/${version.id}` } };
   }
@@ -435,8 +474,8 @@ export class LocalLinkedModels {
   async receive(req: IncomingMessage, versionId: string): Promise<{ status: number; body: unknown }> {
     await this.ready;
     const found = this.manifest.references.flatMap((ref) => ref.versions.map((version) => ({ ref, version }))).find((x) => x.version.id === versionId);
-    // Checked and claimed with no wait in between, so two requests can't both pass.
-    if (!found || found.version.status !== "awaiting_upload" || this.uploading.has(versionId)) {
+    // Checked and claimed with no wait in between; a version whose file already arrived takes no second one.
+    if (!found || found.version.status !== "awaiting_upload" || found.version.bytes !== null || this.uploading.has(versionId)) {
       req.resume();
       return { status: 409, body: { error: "This upload isn't waiting for a file. Start linking the model again." } };
     }
@@ -488,7 +527,8 @@ export class LocalLinkedModels {
       req.resume();
       await rm(part, { force: true }).catch(() => undefined);
       const message = err instanceof ConvertFailed ? err.message : "The file couldn't be saved on this computer. Check there is free space, then link it again.";
-      if (!(err instanceof ConvertFailed)) console.error("[bim-devserver/linked] saving an upload failed", { versionId: version.id, err });
+      if (req.destroyed && !(err instanceof ConvertFailed)) console.log("[bim-devserver/linked] the upload stopped: the page closed the connection", { versionId: version.id });
+      else if (!(err instanceof ConvertFailed)) console.error("[bim-devserver/linked] saving an upload failed", { versionId: version.id, err });
       this.dropVersion(ref, version);
       await this.save();
       return { status: err instanceof ConvertFailed ? 400 : 500, body: { error: message } };
@@ -613,6 +653,10 @@ export class LocalLinkedModels {
   handler() {
     return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
       if (!url.pathname.startsWith(LINKED_ROUTE)) return false;
+      if (!(await this.available())) {
+        req.resume();
+        return send(res, 503, { error: "Linking IFC files is off on this local server: its folder couldn't be set up. See the dev server's log." });
+      }
       if (!loopback(req.socket.remoteAddress) || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
         || (req.headers.origin && req.headers.origin !== url.origin) || req.headers["sec-fetch-site"] === "cross-site") {
         req.resume();
