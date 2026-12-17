@@ -3283,6 +3283,8 @@ export interface RoutingZoneRule {
   readonly appliesTo: { readonly domains?: readonly ("duct" | "pipe" | "conduit" | "profile")[]; readonly discipline?: string; readonly services?: readonly string[]; readonly systems?: readonly string[]; readonly materials?: readonly string[]; readonly elementClasses?: readonly string[] };
   readonly allowedZones: readonly RoutingZoneKind[]; readonly disallowedWallTags?: readonly string[];
   readonly exemptSpacePatterns?: readonly string[]; readonly plenumClearanceMm?: number; readonly wallCavityToleranceMm?: number;
+  /** Require continuous coverage and this gap in mm between the wrapped run and modeled side faces. Zero accepts a flush fit. */
+  readonly wallFaceClearanceMm?: number;
 }
 export interface RoutingZoneViolation {
   readonly code: "routing_zone_violation" | "routing_zone_disallowed_wall"; readonly severity: "error" | "warning" | "info";

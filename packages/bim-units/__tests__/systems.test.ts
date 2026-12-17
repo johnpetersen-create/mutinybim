@@ -14,6 +14,9 @@ describe("a pinned unit reads in the profile's system", () => {
     expect(unitForProfile("psf", "area_load", PROFILE_METRIC_MM)).toBe("kPa");
     expect(unitForProfile("MBH", "thermal_power", PROFILE_METRIC_MM)).toBe("kW");
     expect(unitForProfile("hp", "power_mechanical", PROFILE_METRIC_MM)).toBe("kW");
+    expect(unitForProfile("ton_r", "thermal_power", PROFILE_METRIC_MM)).toBe("kW");
+    expect(unitForProfile("cfm/ft2", "airflow_per_area", PROFILE_METRIC_MM)).toBe("L/s/m2");
+    expect(unitForProfile("cfm/occ", "airflow_per_person", PROFILE_METRIC_MM)).toBe("L/s/occ");
   });
 
   it("pairs a metric pin with the profile's own US unit when it is one of the pairs", () => {
@@ -23,6 +26,7 @@ describe("a pinned unit reads in the profile's system", () => {
     expect(unitForProfile("m/s", "velocity", PROFILE_US_FEET_INCHES)).toBe("ft/min");
     expect(unitForProfile("m", "length", PROFILE_US_DECIMAL_FEET)).toBe("ft");
     expect(unitForProfile("mm", "length", PROFILE_US_FEET_INCHES)).toBe("in");
+    expect(unitForProfile("L/s/occ", "airflow_per_person", PROFILE_US_FEET_INCHES)).toBe("cfm/occ");
   });
 
   it("keeps a pin from the profile's own system, and one both systems use", () => {

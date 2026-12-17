@@ -3,6 +3,7 @@ import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtim
 import type { BimElement, ElementId, ModelState, Vec2 } from "@permitzip/bim-kernel/types";
 import { fromCanonical, qty, type Quantity } from "@permitzip/bim-units";
 import { memberSectionById, type MemberSection } from "./sections";
+import { withFlangeWidth } from "./sections-precast";
 
 /**
  * The structural frame as the pack reads it from a model: beams and columns
@@ -19,6 +20,8 @@ import { memberSectionById, type MemberSection } from "./sections";
 /** Parameter keys the pack reads and writes. */
 export const STRUCT_KEYS = {
   section: "struct.section",
+  /** A double tee's flange width, mm, where it isn't its section's nominal width. */
+  flangeWidth: "struct.flange_width",
   elasticModulus: "struct.elastic_modulus",
   occupancy: "struct.occupancy",
   /** The baseline Structural set's operating weight (bim-library parameter-sets.ts), stored on the part as `weight` in pounds. */
@@ -27,6 +30,11 @@ export const STRUCT_KEYS = {
 
 /** Where `struct.operating_weight` is stored on a part (the baseline set's storage name), and its stored unit. */
 export const OPERATING_WEIGHT_STORAGE = { name: "weight", unit: "lb" } as const;
+
+/** A member's section at its stored flange width (a double tee cut down or cast wider), else as catalogued. */
+function sectionAt(sec: MemberSection | null, flangeWidthMm: unknown): MemberSection | null {
+  return sec ? withFlangeWidth(sec, flangeWidthMm) : null;
+}
 
 /** Standard gravity (ISO 80000-3; the lbf definition), turning a mass into its weight. */
 export const STANDARD_GRAVITY = 9.80665;
@@ -225,7 +233,7 @@ function read(elements: Elements): Frame {
     const sectionName = typedText(elements, b, STRUCT_KEYS.section) ?? b.sectionName;
     const rawE = elementTypeValue(elements, b, STRUCT_KEYS.elasticModulus);
     const elasticModulus = typeof rawE === "number" && Number.isFinite(rawE) && rawE > 0 ? qty("stress", rawE, "ksi") : null;
-    beams.push({ id: b.id, label: nameOf(b, b.id), levelId: p.levelId, start: b.start, end: b.end, startZMm: at.z0 + p.startOffsetMm, endZMm: at.z0 + p.endOffsetMm, sectionName, section: memberSectionById(sectionName), elasticModulus });
+    beams.push({ id: b.id, label: nameOf(b, b.id), levelId: p.levelId, start: b.start, end: b.end, startZMm: at.z0 + p.startOffsetMm, endZMm: at.z0 + p.endOffsetMm, sectionName, section: sectionAt(memberSectionById(sectionName), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)), elasticModulus });
   }
 
   for (const c of elementsOfKind(elements, "column")) {

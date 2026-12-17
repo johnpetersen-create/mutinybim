@@ -22,6 +22,7 @@ export {
 } from "./render";
 export * from "./table-spec";
 export * from "./table-block";
+export { tableUnits } from "./table-units";
 export { blockFieldChoices, type BlockFieldChoice } from "./fields";
 export { calcBlockInputSchema, fieldBlockSpecSchema } from "./schema";
 export { BLOCKS_CALC_FEATURE, renderCalcBlock, type CalcBlockContext } from "./calc-block";

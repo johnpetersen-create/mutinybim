@@ -1,3 +1,4 @@
+import { lengthText, type UnitSystem } from "@permitzip/bim-kernel";
 import { qty, to, type Quantity } from "@permitzip/bim-units";
 
 /**
@@ -16,6 +17,11 @@ import { qty, to, type Quantity } from "@permitzip/bim-units";
  *
  * Designations:
  * - `12DT30`: double tee, 12 ft wide, 30 in. deep (pretopped, 4 in. flange).
+ * - `12DT34+3`: field-topped double tee, 12 ft wide, 34 in. deep with a 2 in.
+ *   flange, for a 3 in. topping cast on site. The topping is its own floor: the
+ *   section is the precast piece only. (`+2` and `+3` for every double tee.)
+ *   A tee's flange can be cut down or cast wider than its nominal width with
+ *   `doubleTeeOfWidth`; its stems stay where they are.
  * - `IT32/20`: inverted tee, 32 in. deep, 20 in. web, a 6 in. × 12 in. ledge each side.
  *   (An `IT42/24` carries a 30 in. tee on its ledge with the two tops flush.)
  * - `L32/20`: L-beam, 32 in. deep, 20 in. web, one 6 in. × 12 in. ledge. The ledge is on
@@ -66,6 +72,8 @@ export interface PrecastSection {
   readonly webWidth?: Quantity<"length">;
   readonly ledgeWidth?: Quantity<"length">;
   readonly ledgeHeight?: Quantity<"length">;
+  /** A field-topped double tee: the site-cast topping it is made for (not part of the outline). */
+  readonly toppingThickness?: Quantity<"length">;
   readonly source: string;
   readonly verified: boolean;
 }
@@ -119,7 +127,7 @@ function row(
   widthIn: number,
   depthIn: number,
   outlineIn: readonly (readonly [number, number])[],
-  dims: Partial<Record<"flangeThickness" | "stemWidthBottom" | "stemWidthTop" | "stemSpacing" | "webWidth" | "ledgeWidth" | "ledgeHeight", number>> = {},
+  dims: Partial<Record<"flangeThickness" | "stemWidthBottom" | "stemWidthTop" | "stemSpacing" | "webWidth" | "ledgeWidth" | "ledgeHeight" | "toppingThickness", number>> = {},
 ): PrecastSection {
   const profile = ccw(inches(outlineIn));
   const p = profileProperties(profile);
@@ -148,26 +156,52 @@ function row(
   }) as PrecastSection;
 }
 
-/** A double tee: `w` ft wide, `d` in. deep, `tf` flange, stems `sb` wide at the bottom and `st` under the flange, `s` in. apart. */
-function doubleTee(widthFt: number, d: number, tf: number, sb: number, st: number, s: number): PrecastSection {
-  const w = widthFt * 12;
+/** A double tee's outline, inches: a `w` wide flange `tf` thick over two stems `s` apart, `sb` wide at the bottom and `st` under the flange, `d` deep overall. */
+function teeOutline(w: number, d: number, tf: number, sb: number, st: number, s: number): (readonly [number, number])[] {
   const h = w / 2;
   const c = s / 2;
-  const outline: (readonly [number, number])[] = [
+  // At the minimum width the stem and flange share a corner on each side.
+  const overhang = w - (s + st) > 1e-10;
+  return [
     [-h, 0],
     [-h, -tf],
-    [-c - st / 2, -tf],
+    ...(overhang ? [[-c - st / 2, -tf] as const] : []),
     [-c - sb / 2, -d],
     [-c + sb / 2, -d],
     [-c + st / 2, -tf],
     [c - st / 2, -tf],
     [c - sb / 2, -d],
     [c + sb / 2, -d],
-    [c + st / 2, -tf],
+    ...(overhang ? [[c + st / 2, -tf] as const] : []),
     [h, -tf],
     [h, 0],
   ];
-  return row(`${widthFt}DT${d}`, "double_tee", w, d, outline, { flangeThickness: tf, stemWidthBottom: sb, stemWidthTop: st, stemSpacing: s });
+}
+
+/** A pretopped double tee: `w` ft wide, `d` in. deep, `tf` flange, stems `sb` wide at the bottom and `st` under the flange, `s` in. apart. */
+function doubleTee(widthFt: number, d: number, tf: number, sb: number, st: number, s: number): PrecastSection {
+  const w = widthFt * 12;
+  return row(`${widthFt}DT${d}`, "double_tee", w, d, teeOutline(w, d, tf, sb, st, s), { flangeThickness: tf, stemWidthBottom: sb, stemWidthTop: st, stemSpacing: s });
+}
+
+/** A field-topped tee's flange, in.: thin, since the site-cast topping is the deck. */
+const FIELD_TOPPED_FLANGE = 2;
+
+/**
+ * The same tee made for a `topping` in. site-cast topping: a 2 in. flange over
+ * stems that run up to it (their taper carried on), the same overall depth.
+ */
+function fieldTopped(base: PrecastSection, topping: number): PrecastSection {
+  const inch = (q: Quantity<"length"> | undefined) => (q ? to(q, "in") : 0);
+  const [w, d, tf, sb, st, s] = [inch(base.width), inch(base.depth), inch(base.flangeThickness), inch(base.stemWidthBottom), inch(base.stemWidthTop), inch(base.stemSpacing)];
+  const st2 = sb + ((st - sb) * (d - FIELD_TOPPED_FLANGE)) / (d - tf);
+  return row(`${base.id}+${topping}`, "double_tee", w, d, teeOutline(w, d, FIELD_TOPPED_FLANGE, sb, st2, s), {
+    flangeThickness: FIELD_TOPPED_FLANGE,
+    stemWidthBottom: sb,
+    stemWidthTop: st2,
+    stemSpacing: s,
+    toppingThickness: topping,
+  });
 }
 
 const LEDGE_W = 6;
@@ -215,13 +249,18 @@ function rect(id: string, family: PrecastFamily, width: number, depth: number, c
   return row(id, family, width, depth, outline, family === "column" ? {} : { webWidth: width });
 }
 
-export const PRECAST_SECTIONS: readonly PrecastSection[] = Object.freeze([
-  // Pretopped double tees: 4 in. flange; stems taper from the bottom up.
+// Pretopped double tees: 4 in. flange; stems taper from the bottom up.
+const PRETOPPED_TEES = [
   doubleTee(10, 24, 4, 5.75, 7.75, 60),
   doubleTee(10, 26, 4, 5.75, 7.75, 60),
   doubleTee(12, 30, 4, 5.75, 8.25, 72),
   doubleTee(12, 34, 4, 5.75, 8.75, 72),
   doubleTee(15, 34, 4, 7.75, 9.75, 90),
+];
+
+export const PRECAST_SECTIONS: readonly PrecastSection[] = Object.freeze([
+  // Each pretopped tee, then the same form field-topped: a 2 in. flange, for a 2 in. or 3 in. topping.
+  ...PRETOPPED_TEES.flatMap((t) => [t, fieldTopped(t, 2), fieldTopped(t, 3)]),
   invertedTee(24, 20),
   invertedTee(28, 20),
   invertedTee(32, 20),
@@ -257,6 +296,55 @@ const BY_ID = new Map(PRECAST_SECTIONS.map((s) => [s.id, s]));
 /** The precast catalogue row for a designation, or null. */
 export function precastSectionById(name: string): PrecastSection | null {
   return BY_ID.get(sectionKey(name)) ?? null;
+}
+
+/** Narrowest and widest flange a double tee can have, mm: edges flush with the stems' outer faces, and an overhang no longer than the clear space between the stems. */
+export function doubleTeeWidthRange(sec: PrecastSection): { readonly minMm: number; readonly maxMm: number } | null {
+  if (sec.family !== "double_tee" || !sec.stemSpacing || !sec.stemWidthTop) return null;
+  const s = to(sec.stemSpacing, "mm");
+  const st = to(sec.stemWidthTop, "mm");
+  return { minMm: s + st, maxMm: 3 * s - st };
+}
+
+/** A section at a stored flange width (a number of mm, as `struct.flange_width` holds it): the sized tee, else the section as it is (no width, not a double tee, or a width it can't have). */
+export function withFlangeWidth<S extends object>(sec: S, widthMm: unknown): S | PrecastSection {
+  if (!("family" in sec) || sec.family !== "double_tee" || typeof widthMm !== "number") return sec;
+  const sized = doubleTeeOfWidth(sec as unknown as PrecastSection, widthMm);
+  return typeof sized === "string" ? sec : sized;
+}
+
+const WIDTH_CACHE = new Map<string, PrecastSection>();
+const WIDTH_CACHE_LIMIT = 1024;
+
+/**
+ * A double tee with its flange `widthMm` wide, both edges moved alike and the
+ * stems where they were (a tee cut down to fit a bay, or cast wider): the
+ * outline, area, weight and properties follow. The catalogue row itself when
+ * the width is its own; a reason in words when the row isn't a double tee or
+ * the flange would miss its stems or overhang more than the space between them.
+ */
+export function doubleTeeOfWidth(sec: PrecastSection, widthMm: number, units?: UnitSystem): PrecastSection | string {
+  const range = doubleTeeWidthRange(sec);
+  if (!range) return `${sec.id} isn't a double tee, so it has no flange width to set.`;
+  if (!Number.isFinite(widthMm) || widthMm <= 0) return `A flange width must be a positive length.`;
+  if (Math.abs(widthMm - to(sec.width, "mm")) < 1e-9) return sec;
+  // BIMScript stores lengths to 0.001 mm. Accept rounding at a limit only,
+  // then use the exact limit so the outline never folds back over a stem.
+  const rounding = 0.0005;
+  if (widthMm < range.minMm - rounding) return `${sec.id}'s flange can't be narrower than its stems' outer faces. Use at least ${lengthText(range.minMm, units, { round: "up" })}.`;
+  if (widthMm > range.maxMm + rounding) return `${sec.id}'s flange can't overhang its stems by more than the space between them. Use at most ${lengthText(range.maxMm, units, { round: "down" })}.`;
+  const actualMm = Math.max(range.minMm, Math.min(widthMm, range.maxMm));
+  const key = `${sec.id}@${actualMm}`;
+  const hit = WIDTH_CACHE.get(key);
+  if (hit) return hit;
+  const inch = (q: Quantity<"length"> | undefined) => (q ? to(q, "in") : 0);
+  const w = actualMm / IN;
+  const [d, tf, sb, st, s] = [inch(sec.depth), inch(sec.flangeThickness), inch(sec.stemWidthBottom), inch(sec.stemWidthTop), inch(sec.stemSpacing)];
+  const topping = sec.toppingThickness ? { toppingThickness: inch(sec.toppingThickness) } : {};
+  const out = row(sec.id, "double_tee", w, d, teeOutline(w, d, tf, sb, st, s), { flangeThickness: tf, stemWidthBottom: sb, stemWidthTop: st, stemSpacing: s, ...topping });
+  if (WIDTH_CACHE.size >= WIDTH_CACHE_LIMIT) WIDTH_CACHE.clear();
+  WIDTH_CACHE.set(key, out);
+  return out;
 }
 
 const FAMILY_WORDS: Readonly<Record<PrecastFamily, string>> = {

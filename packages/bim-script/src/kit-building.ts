@@ -113,7 +113,7 @@ import {
   DOOR_OPERATION_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
   encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
 } from "@permitzip/bim-pack-architecture";
-import { isPrecastSection, memberSectionById, sectionProblem, STRUCTURAL_MATERIAL, type MemberSection } from "@permitzip/bim-pack-structural";
+import { doubleTeeOfWidth, isPrecastSection, memberSectionById, sectionProblem, STRUCTURAL_MATERIAL, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, to as qtyIn, type Measure } from "@permitzip/bim-units";
@@ -207,17 +207,29 @@ function memberSection(name: string, member: "beam" | "column"): MemberSection {
   return found;
 }
 
-/** Avoid storing a second, contradictory section for readers of the member's dimensions. */
-function checkPrecastSize(section: MemberSection | null, spec: { readonly width?: Measure; readonly depth?: Measure; readonly classId?: string }): void {
-  if (!isPrecastSection(section)) return;
+/**
+ * Avoid storing a second, contradictory section for readers of the member's
+ * dimensions. A double tee's `width` is its flange width (cut down or cast
+ * wider, the stems where they are): the sized tee is returned, or the width
+ * is refused in words.
+ */
+function checkPrecastSize(ctx: ScriptContext, section: MemberSection | null, spec: { readonly width?: Measure; readonly depth?: Measure; readonly classId?: string }): PrecastSection | null {
+  if (!isPrecastSection(section)) return null;
   const expected = `struct.${section.member}_precast`;
   if (spec.classId !== undefined && spec.classId !== expected) throw new ScriptRunError(`building.${section.member}: ${section.id} needs class ${expected}.`);
+  let sized: PrecastSection = section;
+  if (section.family === "double_tee" && spec.width !== undefined) {
+    const tee = doubleTeeOfWidth(section, mm(spec.width, "Flange width"), onWorkingIfAny(ctx, unitSystemOf));
+    if (typeof tee === "string") throw new ScriptRunError(`building.beam: ${tee}`);
+    sized = tee;
+  }
   for (const key of ["width", "depth"] as const) {
     const input = spec[key];
-    if (input !== undefined && mm(input, key) !== mm(measure("length", qtyIn(section[key], "mm"), "mm"), key)) {
+    if (input !== undefined && mm(input, key) !== mm(measure("length", qtyIn(sized[key], "mm"), "mm"), key)) {
       throw new ScriptRunError(`building.${section.member}: ${section.id} sets its own ${key}. Omit ${key} or use the catalogue dimension.`);
     }
   }
+  return sized;
 }
 
 /** A floor's slope as the kernel stores it (`rise` per unit run toward `directionDeg`), or an error in words. A zero pitch is a flat floor. */
@@ -1528,7 +1540,7 @@ export const building = {
     },
   ): string {
     const sec = spec.section !== undefined ? memberSection(spec.section, "column") : null;
-    checkPrecastSize(sec, spec);
+    checkPrecastSize(ctx, sec, spec);
     const precast = isPrecastSection(sec) ? sec : null;
     const size = sizeMm({
       width: spec.width ?? (precast ? measure("length", qtyIn(precast.width, "mm"), "mm") : undefined),
@@ -1568,7 +1580,7 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
-  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth`, AISC `section` or precast concrete `section` (`12DT30`, `IT32/20`, `L32/20`, `RB36/24`, `SP72/8`), `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. An unknown section is refused. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). */
+  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth`, AISC `section` or precast concrete `section` (`12DT30`, field-topped `12DT34+3`, `IT32/20`, `L32/20`, `RB36/24`, `SP72/8`; a double tee's `width` is its flange width), `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. An unknown section is refused. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). */
   beam(
     ctx: ScriptContext,
     spec: {
@@ -1594,9 +1606,11 @@ export const building = {
       readonly id?: string;
     },
   ): string {
+    if (spec.values?.["struct.flange_width"] !== undefined) throw new ScriptRunError("building.beam: set a double tee's flange width with width and section so its dimensions can be checked.");
     const sec = spec.section !== undefined ? memberSection(spec.section, "beam") : null;
-    checkPrecastSize(sec, spec);
-    const precast = isPrecastSection(sec) ? sec : null;
+    const precast = checkPrecastSize(ctx, sec, spec);
+    // A double tee at other than its nominal width keeps the width as its flange width.
+    const flangeWidthMm = precast && precast.family === "double_tee" && precast !== sec ? mm(measure("length", qtyIn(precast.width, "mm"), "mm"), "Flange width") : undefined;
     const material = spec.material ?? (precast ? STRUCTURAL_MATERIAL.precastConcrete : undefined);
     if (spec.baseOffset !== undefined && spec.startOffset !== undefined) throw new Error("Give the beam's start height as baseOffset or startOffset, not both.");
     const startOffset = spec.startOffset ?? spec.baseOffset;
@@ -1608,6 +1622,7 @@ export const building = {
             ...(spec.values ?? {}),
             ...(material ? { [MATERIAL_ID_KEY]: material } : {}),
             ...(sec ? { "struct.section": sec.id } : {}),
+            ...(flangeWidthMm !== undefined ? { "struct.flange_width": flangeWidthMm } : {}),
             ...(spec.grade ? { "struct.grade": spec.grade } : {}),
             ...(spec.elasticModulus ? { "struct.elastic_modulus": ksi(spec.elasticModulus, "Elastic modulus (E)") } : {}),
             ...(spec.camber ? { "struct.camber": mm(spec.camber, "Beam camber") } : {}),

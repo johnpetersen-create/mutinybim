@@ -8,7 +8,7 @@
  */
 import { buildSheetSceneFor, evaluateScheduleV2, fieldProviderRegistry, measureElement, measureRuleFor, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
-import { precastSectionById, structuralLoadPath } from "@permitzip/bim-pack-structural";
+import { doubleTeeOfWidth, precastSectionById, structuralLoadPath, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { to } from "@permitzip/bim-units";
 import { S601_WEIGHT_WARNINGS } from "./showcase-precast-weights";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -46,7 +46,9 @@ it("schedules every precast beam's volume with a grand total, and no steel", () 
   const a = (id: string) => to(precastSectionById(id)!.area, "m2");
   const bay = (3 * a("12DT30") * 60 + (a("L42/24") + a("IT42/24")) * 36 + 2 * a("SP72/8") * 62 + 2 * a("RB24/16") * 36) * FT * 1e-3;
   // The ramp has plumb profiles. Its 59.5 ft plan run snaps to whole mm.
-  const hand = bay + 2 * (a("12DT30") + a("SP60/8")) * Math.round(59.5 * FT) * 1e-3;
+  // The ramp's field-topped 12DT30+3s, DT-R2 cut down to 9'-6" (114 in.).
+  const cut = to((doubleTeeOfWidth(precastSectionById("12DT30+3")!, 114 * 25.4) as PrecastSection).area, "m2");
+  const hand = bay + (a("12DT30+3") + cut + 2 * a("SP60/8")) * Math.round(59.5 * FT) * 1e-3;
   const measured = ids.reduce((s, id) => s + measureElement(model.elements, model.elements[id]!)!.values["qto.volume"]!, 0);
   expect(measured).toBeCloseTo(hand, 9);
   const vol = rows.values.get("qto.volume");
