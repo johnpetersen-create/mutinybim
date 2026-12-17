@@ -200,8 +200,6 @@ function isProductKind(kind: string): boolean {
   return row !== undefined && kindNatureOf(row) === "physical";
 }
 
-/** A ceiling's board, drawn up from its height: the thickness the 3D view draws (the kernel states none). */
-
 /** A run's section as a swept profile: a rectangle for rect and oval duct, a circle for round duct, pipe and conduit. */
 function sectionOf(s: RunSize): Section {
   return s.shape === "rect" || s.shape === "oval" ? { width: s.width, height: s.height } : s.shape === "round" ? { diameter: s.diameter } : s.shape === "pipe" ? { diameter: s.nominalMm } : { diameter: s.tradeSizeMm };
