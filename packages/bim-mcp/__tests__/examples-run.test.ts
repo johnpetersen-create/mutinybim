@@ -16,7 +16,7 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { builtinPartType, executeCommand, fieldText, lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { builtinPartType, elementsAabb, executeCommand, fieldText, lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
@@ -169,6 +169,14 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.report).toEqual([{ label: "Undo exercise wall membership", value: expect.objectContaining({
       present: true, storedGroup: "bulk-review-target", storedPhase: "phase-esc-1",
     }) }]);
+  }, 120_000);
+
+  it("undo-own-revision inspects the untouched Showcase fixture without saving (#1335)", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["undo-own-revision"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Undo exercise", value: expect.objectContaining({ wallPresent: true, mine: [] }) }]);
   }, 120_000);
 
   it("beam-concrete-volume schedules plain beams' concrete: rectangles, a named section, and a blank for the unsized beam", async () => {
@@ -404,6 +412,24 @@ describe("examples: every showcase script runs through the core tools", () => {
       { label: "Clashes the new pipes are in", value: [near[0]?.elements] },
       { label: "Whole model", value: expect.objectContaining({ total: 2, by_rule: { "clash-hard": 2 } }) },
     ]);
+  }, 120_000);
+
+  it("pipe-iso-in-context fits its 3D view to the branch and leaves the other pipes out (#1279)", async () => {
+    const { model, report } = await run("pipe-iso-in-context");
+    const { view, fitted, leftOut } = report?.[0]?.value as { view: string; fitted: string[]; leftOut: string[] };
+    const v = model.elements[view];
+    if (!v || v.kind !== "view") throw new Error("no 3D view");
+    const box = v.props!.cropBox3d!;
+    const inside = (id: string) => {
+      const b = elementsAabb(model, [id])!;
+      return b.min.x >= box.center.x - box.halfSize.x - 1 && b.max.x <= box.center.x + box.halfSize.x + 1 &&
+        b.min.y >= box.center.y - box.halfSize.y - 1 && b.max.y <= box.center.y + box.halfSize.y + 1 &&
+        b.min.z >= box.center.z - box.halfSize.z - 1 && b.max.z <= box.center.z + box.halfSize.z + 1;
+    };
+    expect(fitted.every(inside)).toBe(true);
+    expect(leftOut.some(inside)).toBe(false);
+    expect(v.props!.camera3d!.target).toEqual(box.center);
+    expect(v.props!.camera3d!.eye.x).toBeGreaterThan(box.center.x);
   }, 120_000);
 
   it("stair-arrival checks the gap across the exit and saves the restored opening", async () => {

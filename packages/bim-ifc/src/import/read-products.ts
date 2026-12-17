@@ -43,6 +43,8 @@ export interface IfcReadOptions {
   readonly isCancelled?: () => boolean;
   /** Keep bounded per-object read failures for a proposal receipt. */
   readonly collectObjectEvidence?: boolean;
+  /** Stream every unreadable occurrence before aggregation, without growing the bounded receipt. */
+  readonly onUnreadable?: (stepId: number, entity: string, reason: string) => void;
 }
 
 export class IfcReadCancelled extends Error {
@@ -1212,6 +1214,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
           ? `${label} refers to #${placementRef.id}, which is not a placement`
           : `the placement of ${label} refers to #${placementRef.id}, which is missing from the file`;
       }
+      opts.onUnreadable?.(e.id, entity, reason);
       unreadable.push({ entity, count: 1, reason, classHint: { predefinedType, objectType, ...(general.length > 0 ? { generalEntities: general } : {}) } });
       if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) {
         const detail = placementRef?.kind !== "ref" ? "it has no placement reference in the file"
@@ -1258,6 +1261,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     if (incomplete) shape.unread ??= `a ${e.type === "IFCROOF" ? "roof" : "stair"} with incomplete or repeated parts`;
     const parts = made && !incomplete ? [...made] : [];
     if (!hasShape && e.args[6]?.kind !== "ref" && !incomplete && parts.length === 0) {
+      opts.onUnreadable?.(e.id, entity, noShape);
       shapeless.set(entity, (shapeless.get(entity) ?? 0) + 1);
       if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(unreadableObjects, { sourceId, entity, name }, { outcome: "unreadable", reason: noShape });
       continue;

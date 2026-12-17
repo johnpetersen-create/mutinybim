@@ -320,6 +320,18 @@ export interface PlumbingPipeSizeChange {
   readonly applied: boolean;
   readonly zoneId?: string;
   readonly governs?: string;
+  /** What the pipe is sized as: "stack", "branch_vent", "vent_stack" (906.1: stack vents, vent stacks and headers)… */
+  readonly role?: string;
+  /** What it carries, in words: "24 DFU vented, 69.8 ft developed length, serving the 4\" stack (vent header joining stack 1, stack 2)". */
+  readonly carries?: string;
+  /** Vent: "stack_vent", "vent_stack", "vent_header" (904.5), or a 906.2 "individual_vent", "branch_vent" or "relief_vent". */
+  readonly ventKind?: "stack_vent" | "vent_stack" | "vent_header" | "individual_vent" | "branch_vent" | "relief_vent";
+  /** Vent: the DFU it is sized on (a stack vent or header: the stacks' DFU at their base, as `plumbing.manageStack` lists them). */
+  readonly dfu?: number;
+  /** Vent: the developed length it is sized on, ft (906.1 note a; 904.5 from the base of the most distant stack). */
+  readonly developedLengthFt?: number;
+  /** Vent: the drainage stacks a stack vent, vent stack or header serves ("stack 1", or "the stack at <pipe id>"). */
+  readonly stacks?: readonly string[];
 }
 
 export interface PlumbingSizeSystemResult {
@@ -808,6 +820,8 @@ const INLINE_BACKFLOW_PART_MAP: Readonly<Record<string, string>> = {
   backwater_valve: "builtin:plumbing-backwater-valve@1",
 };
 
+const VENT_KINDS: ReadonlySet<string> = new Set(["stack_vent", "vent_stack", "vent_header", "individual_vent", "branch_vent", "relief_vent"]);
+
 function parseProposalsFromDetail(detail: unknown): PlumbingPipeSizeChange[] {
   const rec = asRecord(detail);
   const rawProposals = Array.isArray(rec?.proposals) ? rec.proposals : [];
@@ -833,6 +847,12 @@ function parseProposalsFromDetail(detail: unknown): PlumbingPipeSizeChange[] {
       applied: false,
       ...(zoneId ? { zoneId } : {}),
       ...(typeof p.governs === "string" ? { governs: p.governs } : {}),
+      ...(typeof p.role === "string" ? { role: p.role } : {}),
+      ...(typeof p.carries === "string" ? { carries: p.carries } : {}),
+      ...(typeof p.ventKind === "string" && VENT_KINDS.has(p.ventKind) ? { ventKind: p.ventKind as NonNullable<PlumbingPipeSizeChange["ventKind"]> } : {}),
+      ...(typeof p.dfu === "number" ? { dfu: p.dfu } : {}),
+      ...(typeof p.developedLengthFt === "number" ? { developedLengthFt: p.developedLengthFt } : {}),
+      ...(Array.isArray(p.stacks) ? { stacks: p.stacks.filter((x): x is string => typeof x === "string") } : {}),
     });
   }
   return out;

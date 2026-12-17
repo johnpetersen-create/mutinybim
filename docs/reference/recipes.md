@@ -511,6 +511,16 @@ An electrical one-line drawn from a distribution you describe, or a live one-lin
 
 Uses: `documents.oneLine`, `documents.place`
 
+## Swap a terminal for a different neck size
+
+Task: duct routing
+
+Change a grille, register or diffuser to a type with a different neck size and resize the straight run that ends on it, in one edit with no transition. `equipment.changeType` alone is refused when the new neck doesn't fit the run (`profile_incompatible`, "it needs a transition"), and `routes.resize` alone leaves the old terminal behind a transition; `routes.resize` with `retypeEnd: { part, type }` does both at once. The part keeps its place, mark and connection; one undo step reverts both.
+
+1. routes.resize(ctx, { segments: <the branch's straight pieces>, size: <the new neck size>, retypeEnd: { part: <terminal id>, type: <type id whose neck takes that size> } }).
+
+Uses: `routes.resize`, `equipment.changeType`
+
 ## Size ducts from airflow
 
 Task: duct sizing
@@ -733,8 +743,9 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 4. Switch branches with `branches.checkout(ctx, { target })` (branch id, exact name, or `"main"`), pull newer parent updates into the current branch with `branches.rebase(ctx)` (`branches.rebaseFromMain(ctx)` is the older name), and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.
 5. For trades that integrate before Main, start each trade's branch from a shared branch with `branches.create(ctx, { name, from })` and bring each into it with `branches.mergeInto(ctx, { source, target })`. A person approves every merge; mergeInto never targets Main, which only changes through `branches.proposeMerge`.
 6. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
+7. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
 
-Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`
+Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`
 
 ## Photorealistic rendering, PBR materials & walkthroughs
 

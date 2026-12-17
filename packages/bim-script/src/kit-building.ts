@@ -119,6 +119,7 @@ export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } fro
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { partTypeRef } from "./part-type-ref";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
 export type { NativeSubsystemRecipe, NativeSubsystemReceipt } from "@permitzip/bim-kernel";
@@ -2776,15 +2777,7 @@ export const equipment = {
   changeType(ctx: ScriptContext, spec: { readonly parts: string | readonly string[]; readonly type: string }): void {
     const ids = typeof spec.parts === "string" ? [spec.parts] : [...spec.parts];
     if (ids.length === 0) throw new ScriptRunError("equipment.changeType needs at least one part.");
-    const known = onWorkingIfAny(ctx, (model) => model.elements[spec.type] !== undefined) ?? ctx.model.find(spec.type) !== undefined;
-    const libraryDefinition = known ? undefined : (builtinPartType(spec.type)?.definition ?? ctx.model.libraryPart(spec.type));
-    if (!known && !libraryDefinition) throw new ScriptRunError(`Part type "${spec.type}" isn't in this model or the starter library.`);
-    const command: SetPartType = {
-      type: "set_part_type",
-      partIds: ids,
-      typeId: spec.type,
-      ...(libraryDefinition ? { partType: libraryDefinition } : {}),
-    };
+    const command: SetPartType = { type: "set_part_type", partIds: ids, ...partTypeRef(ctx, spec.type, "equipment.changeType") };
     ctx.edit(command);
   },
 

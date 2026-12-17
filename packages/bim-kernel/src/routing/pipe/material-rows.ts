@@ -18,6 +18,8 @@ export interface PipeMaterialRow {
   readonly label: string;
   /** Short trade abbreviation used in pipe tags and schedules (e.g. `"C"` for copper, `"CI"` for cast iron, `"CS"` for black steel). */
   readonly code?: string;
+  /** For materials sold without separate product rows, nominal inch sizes with a DN designation. */
+  readonly dnSizesIn?: readonly number[];
   /** What the kernel's own tables use for it. */
   readonly fallback: PipeMaterial;
   readonly description?: string;

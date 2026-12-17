@@ -6,7 +6,7 @@
  * wye followed the drain's fall and its lateral kept its slope; the other is
  * the control, untouched.
  */
-import { collectRiserElements, validateModel, type ElementId, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { collectRiserElements, tagLines, validateModel, type ElementId, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import {
   MOVED_STACK_AS_DRAWN, MOVED_STACK_BY_MM, MOVED_STACK_DRAIN, MOVED_STACK_LEGS, MOVED_STACK_LEGS_BY_MM, MOVED_STACK_LEGS_EAST_FT, MOVED_STACK_LEGS_NORTH_FT, MOVED_STACK_LEGS_WYE_FT,
@@ -93,6 +93,16 @@ describe("Showcase P-104: a stack moved with its lateral on a sloped drain (#111
       expect(cleanout.position.x).toBeCloseTo(lateral.end.x, 3);
       expect(lateral.end.y - cleanout.position.y).toBeCloseTo(18 * IN, 0);
       expect(cleanout.position.z).toBeCloseTo(lateral.start.z + (cleanout.position.y - lateral.start.y) * slope(lateral), 2);
+    }
+  });
+
+  it("keeps a live size and slope on both legs of stack C in metric and imperial views", () => {
+    for (const [direction, segment] of [["north", "s1"], ["east", "s2"]] as const) {
+      const item = m.elements[`tag-p104-lateral-c-${direction}`];
+      if (item?.kind !== "drawing_item" || !item.tag) throw new Error(`Missing stack C ${direction} tag`);
+      expect(item.tag.elementId).toBe(`${MOVED_STACK_LEGS}-lateral-${segment}`);
+      expect(tagLines(m, item.tag)?.[0]).toBe('3"');
+      expect(tagLines({ elements: m.elements, settings: { unitSystem: "metric" } }, item.tag)).toEqual(["DN80", "2.08%"]);
     }
   });
 

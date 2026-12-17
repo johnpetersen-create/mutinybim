@@ -895,7 +895,7 @@ export interface ProfileViewInputSpec {
 /** A saved 3D view with optional camera (`fovDeg`, `lookFrom`, `eye`/`target`), projection, and 3D crop box. */
 export interface View3dSpec extends Camera3dSpec {
   readonly name: string;
-  /** Fit the 3D crop box to these element ids, grown out to nearby levels and grid lines. */
+  /** Fit the 3D crop box to these element ids, grown out to nearby levels and grid lines. The camera (`lookFrom`, default south-west) aims at the fitted box. */
   readonly fitElements?: readonly string[];
   /** Fit the 3D crop box to this typed 3D region. */
   readonly fitRegion?: { readonly min: Point3Spec; readonly max: Point3Spec };
@@ -2661,11 +2661,14 @@ export const documents = {
   /** A saved 3D view with its 3D crop box, projection, and camera (`lookFrom` preset or explicit `eye`/`target`, `fovDeg` 5–120°, `orthoHeight`). Returns the view's id. */
   view3d(ctx: ScriptContext, spec: View3dSpec): string {
     const viewId = spec.id ?? ctx.id("view3d");
-    const hasCamera = spec.lookFrom !== undefined || spec.eye !== undefined || spec.target !== undefined || spec.up !== undefined || spec.fovDeg !== undefined || spec.orthoHeight !== undefined;
+    // An explicit eye, target, up or height places the camera here; otherwise the kernel aims it
+    // at the crop box it fits (the script's slice may lack the levels and grid lines the fit grows to).
+    const placesCamera = spec.eye !== undefined || spec.target !== undefined || spec.up !== undefined || spec.orthoHeight !== undefined;
+    if (spec.fovDeg !== undefined) validFovDeg(spec.fovDeg);
     const resolved = onWorking(ctx, "documents.view3d", (model) => {
       const { box, cropBox, fit } = cropBoxForCreate(model, spec);
       const base = spec.lookFrom ? cameraLookingFrom(box, spec.lookFrom) : defaultCamera(box);
-      const camera = hasCamera ? cameraFromSpec(base, spec) : undefined;
+      const camera = placesCamera ? cameraFromSpec(base, spec) : undefined;
       return { cropBox, fit, camera };
     });
     ctx.edit({
@@ -2673,6 +2676,8 @@ export const documents = {
       viewId,
       name: spec.name,
       ...(resolved.camera ? { camera: resolved.camera } : {}),
+      ...(!resolved.camera && spec.lookFrom ? { lookFrom: spec.lookFrom } : {}),
+      ...(!resolved.camera && spec.fovDeg !== undefined ? { fovDeg: spec.fovDeg } : {}),
       ...(spec.projection ? { projection: spec.projection } : {}),
       ...(resolved.cropBox ? { cropBox: resolved.cropBox } : {}),
       ...(resolved.fit ? { fit: resolved.fit } : {}),
@@ -5130,11 +5135,14 @@ export const documents = {
     sheetRef: string,
     opts: {
       readonly label?: string;
+      /** Paper millimetres from the image's top-left corner, not model millimetres. */
       readonly regionMm?: RenderBox;
       readonly includeMarkups?: boolean;
       readonly includeResolvedMarkups?: boolean;
       readonly monochromeSheet?: boolean;
       readonly highlightIds?: readonly string[];
+      /** Saved 3D views: draw linked models (the architect's IFC) as halftone context. Default true. */
+      readonly linkedModels?: boolean;
       readonly dpi?: number;
       readonly maxPx?: number;
     } = {},
@@ -5162,6 +5170,7 @@ export const documents = {
         ...(opts.includeResolvedMarkups ? { includeResolvedMarkups: true } : {}),
         ...(opts.monochromeSheet !== undefined ? { monochromeSheet: opts.monochromeSheet } : {}),
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
+        ...(opts.linkedModels === false ? { linkedModels: false } : {}),
         ...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
         ...(opts.maxPx !== undefined ? { maxPx: opts.maxPx } : {}),
       };
@@ -5169,17 +5178,24 @@ export const documents = {
     ctx.render(req);
     return req;
   },
-  /** Queues a view PNG image to be rasterized by the host and attached to `bim_run_script`'s answer. */
+  /**
+   * Queues a view PNG image to be rasterized by the host and attached to `bim_run_script`'s answer.
+   * `regionMm` is in PAPER mm of the view's printed frame (not model mm). A saved 3D view prints
+   * from its camera, clipped to its 3D crop box, with linked models as halftone context.
+   */
   renderView(
     ctx: ScriptContext,
     viewRef: string,
     opts: {
       readonly label?: string;
+      /** Paper millimetres from the image's top-left corner, not model millimetres (use `modelRegion` or `around` to crop by the model). */
       readonly regionMm?: RenderBox;
       readonly modelRegion?: RenderBox;
       readonly around?: readonly string[];
       readonly padding?: Measure;
       readonly highlightIds?: readonly string[];
+      /** Saved 3D views: draw linked models (the architect's IFC) as halftone context. Default true. */
+      readonly linkedModels?: boolean;
       readonly dpi?: number;
       readonly maxPx?: number;
     } = {},
@@ -5209,6 +5225,7 @@ export const documents = {
         ...(opts.modelRegion ? { modelRegionMm: renderBox(opts.modelRegion, "modelRegion", true) } : {}),
         ...(opts.around ? { aroundIds: [...opts.around], ...(opts.padding ? { aroundPadMm: mm(opts.padding, "padding") } : {}) } : {}),
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
+        ...(opts.linkedModels === false ? { linkedModels: false } : {}),
         ...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
         ...(opts.maxPx !== undefined ? { maxPx: opts.maxPx } : {}),
       };

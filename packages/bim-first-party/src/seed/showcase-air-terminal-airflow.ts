@@ -9,6 +9,7 @@ const FT = 304.8;
 const X0 = 320_000;
 const Y = 250_000;
 
+export const AIRFLOW_GROUP = "group-m401-airflow";
 export const AIRFLOW_SYSTEM = "sys-m401-ea";
 export const AIRFLOW_RUN = "m401-ea";
 export const AIRFLOW_GRILLES = ["m401-eg-1", "m401-eg-2", "m401-eg-3"] as const;
@@ -82,7 +83,7 @@ export function showcaseAirTerminalAirflowRuns(): readonly Command[] {
 
 /** M-401 with the plan of the run and grilles and an air device schedule whose CFM column reads each grille's design airflow. Run after `showcaseAirTerminalAirflowRuns`. */
 export function showcaseAirTerminalAirflowSheet(ids: readonly string[]): readonly Command[] {
-  const groupId = "group-m401-airflow";
+  const groupId = AIRFLOW_GROUP;
   return [
     { type: "create_group", groupId, name: "M-401 Air terminal design airflow", description: "Three bath exhaust grilles on an ERV exhaust run, shown only on M-401.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids: [...ids], groupId },
@@ -90,7 +91,7 @@ export function showcaseAirTerminalAirflowSheet(ids: readonly string[]): readonl
     {
       type: "create_view",
       viewId: AIRFLOW_VIEW,
-      name: "Bath exhaust grilles on the ERV exhaust run",
+      name: "Bath exhaust grilles on ERV",
       viewType: "floor_plan",
       crop: { min: pt(X0 - 600, Y - 900), max: pt(X0 + Math.round(36 * FT) + 600, Y + Math.round(4 * FT) + 900) },
       props: { level: "Level 1", discipline: "mechanical", scale: 48, groupDisplay: { [groupId]: "show" } },
@@ -105,7 +106,7 @@ export function showcaseAirTerminalAirflowSheet(ids: readonly string[]): readonl
         scheduleV2: {
           ...AIR_DEVICE_SCHEDULE,
           name: "BATH EXHAUST GRILLES",
-          filters: [{ path: "mark", op: "contains", value: "EG-" }],
+          filters: [...AIR_DEVICE_SCHEDULE.filters, { path: "group_id", op: "equals", value: AIRFLOW_GROUP }],
         },
       },
     },

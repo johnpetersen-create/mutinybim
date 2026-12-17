@@ -59,7 +59,8 @@ export interface ElementSolid {
 
 const ROUND_SAMPLES = 16;
 const DEFAULT_WALL_HEIGHT_MM = 10 * 304.8;
-const BUILDING_ROLE: SolidRole = "architecture";
+/** The role building elements (walls, slabs, linked-model context) draw with: halftone, receding. */
+export const BUILDING_ROLE: SolidRole = "architecture";
 
 const cross3 = (a: RunPoint, b: RunPoint): RunPoint => p3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
 const lift = (p: RunPoint, dz: number): RunPoint => p3(p.x, p.y, p.z + dz);

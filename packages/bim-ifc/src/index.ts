@@ -15,3 +15,4 @@ export { measureOf, type IfcMeasure } from "./units";
 export { GeometryReader, IfcReadCancelled, boundsOf, hostFrame, importIfc, lengthScale, readIfcSource, schemaEntity, type Frame, type IfcImportInput, type IfcReadOptions } from "./import";
 export { IFC_EXPORT_TARGET, IFC_IMPORT_SOURCE, type IfcTargetOutput } from "./formats";
 export { scoreIfcExport, type IfcExportScore, type IfcKindCount, type IfcScoreFinding, type IfcScoreFindingKind, type ScoreIfcExportOptions } from "./export-score";
+export { IFC_IMPORT_SCORE_FORMAT, IFC_IMPORT_SCORE_LIMITS, compareIfcImportScores, isIfcImportScore, scoreIfcImport, type IfcImportFit, type IfcImportOutcome, type IfcImportScore, type IfcImportScoreChange, type IfcImportScoreComparison, type IfcImportScoreCounts, type IfcImportScoreObject, type IfcImportShapes, type IfcShapeMeasure, type ScoreIfcImportOptions } from "./import-score";

@@ -9,6 +9,7 @@ const X0 = 350_000;
 const Y0 = 250_000;
 const at = (dx: number, dy: number) => pt(Math.round(X0 + dx * FT), Math.round(Y0 + dy * FT));
 
+export const TYPICAL_FLOOR_GROUP = "group-m205-typical-floors";
 export const TYPICAL_FLOOR_SYSTEM = "sys-m205-typical-supply";
 export const TYPICAL_FLOOR_DIFFUSERS = ["m205-sd-1b-1", "m205-sd-1b-2"] as const;
 /** The diffusers' marks on Level 1 (unit 1B) and on their Level 2 copies (unit 2B, renumbered by the copy). */
@@ -65,7 +66,7 @@ export function showcaseTypicalFloorCopy(model: ModelState): readonly Command[] 
 
 /** The group, a plan per level side by side, the sheet and its note. Run after `showcaseTypicalFloorCopy`. */
 export function showcaseTypicalFloorSheet(model: ModelState): readonly Command[] {
-  const groupId = "group-m205-typical-floors";
+  const groupId = TYPICAL_FLOOR_GROUP;
   const ids = Object.values(model.elements)
     .filter((el) => (el.kind === "part" || el.kind === "run_segment" || el.kind === "run_fitting" || el.kind === "ceiling") && /^m205-/.test(el.id))
     .map((el) => el.id);

@@ -3,7 +3,9 @@ import { lengthText, unitSystemOf } from "../display-units";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { KernelError, TrackedReader } from "../model";
 import { draftElements } from "../store";
-import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
+import { asElementId, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
+import { partTypeDefinitionSchema } from "../parts";
+import { partTypeFor, retypeParts } from "../part-retype";
 import { chooseFitting, roomForFittings } from "./commands";
 import { refitForSize } from "./fitting-follow";
 import { familyMismatch, fittingFamily, paramIssue, resolveParams } from "./fittings/library";
@@ -63,6 +65,18 @@ export const stretchCommandSchemas = [
      * its branch following. Refused when the branch can't follow (it runs straight to a fixture). Absent: refuse and say how far to slide.
      */
     slideHosted: z.boolean().optional(),
+    /**
+     * Change the type of the part joined to an end of the stretch in the same edit: a terminal swapped for one
+     * whose connector takes the new size. Its connector then meets the new size directly and no transition is
+     * placed. Refused when the part isn't joined to a resized piece, or when the new type's connector still
+     * doesn't fit the new size (pick a type that does, or leave this out to get a transition).
+     */
+    retypeEnd: z.object({
+      partId: idSchema,
+      typeId: idSchema,
+      /** The type's definition, when the model does not have this type yet (it is pinned into the model). */
+      partType: partTypeDefinitionSchema.optional(),
+    }).optional(),
   }),
   z.object({
     type: z.literal("drag_run"),
@@ -346,6 +360,27 @@ function insertTransition(ctx: Ctx, seg: RunSegment, end: "start" | "end", outsi
   return f;
 }
 
+/**
+ * `retypeEnd`: the part must be joined to an end of a piece being resized.
+ * It takes the new type in the working copy (the shared `set_part_type`
+ * step), so the end check below sees its new connector.
+ */
+function retypeEndPart(ctx: Ctx, stretch: ReadonlySet<ElementId>, ask: NonNullable<Extract<StretchCommand, { type: "resize_stretch" }>["retypeEnd"]>): { part: PartInstance; note: string | null } {
+  const el = current(ctx, asElementId(ask.partId));
+  if (el.kind !== "part") refuse("wrong_kind", `${ask.partId} isn't a placed part; retypeEnd names the part at the end of the run`, [el.id]);
+  const joined = [...stretch].some((id) => {
+    const seg = ctx.working[id];
+    return seg?.kind === "run_segment" && (seg.links.start?.elementId === el.id || seg.links.end?.elementId === el.id);
+  });
+  if (!joined) refuse("invalid_value", `${partLabelOf(ctx.working, el)} isn't joined to a piece being resized; include the straight piece that ends on it`, [el.id, ...stretch]);
+  const touch = (id: ElementId) => void ctx.touched.add(id);
+  const type = partTypeFor(ctx.reader, ctx.working, touch, ask, "use");
+  const changed = retypeParts(ctx.reader, ctx.working, touch, [el], type);
+  const part = ctx.working[el.id];
+  if (part?.kind !== "part") refuse("element_not_found", `${ask.partId} does not exist`, [el.id]);
+  return { part, note: changed.length > 0 ? `Changed ${partLabelOf(ctx.working, part)} to ${type.definition.familyName}, ${type.definition.typeName}` : null };
+}
+
 /** A possible slide beats any shortfall. When neither layout fits, compare the missing straight pipe. */
 function noWorseThanBefore(before: HostedSlidePlan, plan: HostedSlidePlan): boolean {
   if (!before.ok) return plan.ok || plan.needMm - plan.haveMm <= before.needMm - before.haveMm + 0.5;
@@ -408,6 +443,9 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
     authored.push({ elementId: seg.id, field: "size", value: size });
   }
   const inStretch = (id: ElementId | undefined) => id !== undefined && stretch.has(id);
+  // The part at the end takes its new type before the ends are judged, so its new connector meets the new size.
+  const retyped = cmd.retypeEnd ? retypeEndPart(ctx, stretch, cmd.retypeEnd) : undefined;
+  if (retyped?.note) summary.push(retyped.note);
 
   let added = 0;
   let dropped = 0;
@@ -441,6 +479,9 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
         const fit = connectorRunFit(conn.connector, size);
         if (fit === "direct") continue;
         if (typeof fit === "object") refuse("profile_incompatible", fit.refused, [seg.id, other.id]);
+        if (retyped?.part.id === other.id) {
+          refuse("profile_incompatible", `${partLabelOf(ctx.working, other)}'s ${conn.connector.label.toLowerCase()} on ${type.definition.typeName} doesn't fit ${sizeLabel(size)}; pick a type whose ${conn.connector.label.toLowerCase()} takes ${sizeLabel(size)}, or resize without retypeEnd to place a transition`, [seg.id, other.id]);
+        }
         const f = insertTransition(ctx, seg, end, old, size, cmd.transition);
         added += 1;
         if (f.family) transitionFamilies.add(f.family);

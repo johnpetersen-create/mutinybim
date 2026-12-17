@@ -15,6 +15,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./ifc-import": "./src/ifc-import.ts",
+    "./native-geometry": "./src/native-geometry.ts",
     "./light": "./src/light.ts",
     "./pan-buttons": "./src/pan-buttons.ts",
     "./wheel-zoom": "./src/wheel-zoom.ts",

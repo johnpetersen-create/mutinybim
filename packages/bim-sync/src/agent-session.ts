@@ -1,4 +1,4 @@
-import { executeCommand, type Actor, type BranchRef, type Command, type CommandError, type Connection, type ElementId, type Interest, type ModelState } from "@permitzip/bim-kernel";
+import { executeCommand, type Actor, type BranchRef, type Changeset, type Command, type CommandError, type Connection, type ElementId, type Interest, type ModelState } from "@permitzip/bim-kernel";
 import { SyncClient, type BranchRequest, type LineageRequest, type MergeRequest } from "./client";
 import type { BranchServerMessage } from "./branches/protocol";
 import type { LineageServerMessage } from "./lineages/protocol";
@@ -41,6 +41,9 @@ export function builtinWebSocketFactory(): AgentSocketFactory {
     return { send: (data) => ws.send(data), close: () => ws.close() };
   };
 }
+
+/** Said when an undo needs history from a model server that doesn't serve `undo_history`. */
+export const UNDO_HISTORY_UNAVAILABLE = "This model server can't read its history for an undo yet; undo the change in the editor instead.";
 
 export class AgentSessionError extends Error {
   constructor(
@@ -138,7 +141,13 @@ export class AgentSession {
     private readonly client: SyncClient,
     private readonly timeoutMs: number,
     private readonly fullModel: boolean,
+    private readonly actor: Actor,
   ) {}
+
+  /** Who this session edits as (the run's agent actor): an undo may take back only this actor's own revisions. */
+  actorId(): string {
+    return this.actor.id;
+  }
 
   /** Connect, sign in and wait for the model (or the area asked for). */
   static open(opts: AgentSessionOptions): Promise<AgentSession> {
@@ -183,7 +192,7 @@ export class AgentSession {
           fail(new AgentSessionError("closed", `The model server closed the connection: ${reason}`));
         },
       });
-      session = new AgentSession(client, timeoutMs, opts.interest === undefined);
+      session = new AgentSession(client, timeoutMs, opts.interest === undefined, opts.actor);
     });
   }
 
@@ -224,6 +233,32 @@ export class AgentSession {
     return this.client.request(msg);
   }
 
+  /** The model server answers `undo_history` here, so a fresh session can undo an earlier change (#1335). */
+  undoHistoryAvailable(): boolean {
+    return this.client.undoHistoryAvailable();
+  }
+
+  /**
+   * This session's model's (on a branch, this branch's) committed changesets
+   * from `revision` to the head, read from the server; or the reason in words.
+   * `recent`: from the oldest change the server keeps at or after `revision` instead.
+   */
+  async undoHistory(revision: number, opts: { readonly recent?: boolean } = {}): Promise<{ readonly ok: true; readonly changesets: readonly Changeset[] } | { readonly ok: false; readonly reason: string }> {
+    if (!this.client.undoHistoryAvailable()) return { ok: false, reason: UNDO_HISTORY_UNAVAILABLE };
+    const answer = await this.request({ type: "undo_history", revision, ...(opts.recent ? { recent: true } : {}) });
+    if (answer.type === "undo_history_result") return { ok: true, changesets: answer.changesets };
+    return { ok: false, reason: answer.type === "request_refused" ? answer.reason : UNDO_HISTORY_UNAVAILABLE };
+  }
+
+  /** Before an undo: the client learns the history it is decided on, when it didn't see it live. Null when ready. */
+  private async readUndoHistory(revision: number): Promise<string | null> {
+    if (this.client.committed(revision) || !this.client.undoHistoryAvailable()) return null;
+    const read = await this.undoHistory(revision);
+    if (!read.ok) return read.reason;
+    this.client.rememberHistory(read.changesets);
+    return null;
+  }
+
   /** Read, create or compare copies under the same authorization as the editor. */
   lineageRequest(msg: LineageRequest): Promise<LineageServerMessage> {
     if (this.closedReason) return Promise.reject(new AgentSessionError("closed", `The model server closed the connection: ${this.closedReason}`));
@@ -247,6 +282,10 @@ export class AgentSession {
    */
   async edit(command: Command, opts: { readonly idempotencyKey: string; readonly baseRevision?: number }): Promise<AgentEditResult> {
     if (this.closedReason) throw new AgentSessionError("closed", `The model server closed the connection: ${this.closedReason}`);
+    if (command.type === "undo") {
+      const refused = await this.readUndoHistory(command.revision);
+      if (refused) return { status: "refused", code: "undo_refused", message: refused, elementIds: [], latestRevision: this.revision() };
+    }
     const model = this.model();
     const planned = this.predict(model, command);
     const changedIds = planned.ok ? [...planned.changedIds, ...planned.removedIds] : [];
@@ -311,7 +350,8 @@ export class AgentSession {
   /** Decide locally the way the server will: gated record shapes (new service rows, zone bounds, view category overrides) only when the server advertised them. */
   private predict(model: ModelState, command: Command) {
     const server = this.client.serverProtocolOf();
-    return decideWithUpgrades(command, (feature) => peerHas(server, feature), () => executeCommand(model, command));
+    // An undo is decided on the history the client holds (read from the server first when it didn't see it live).
+    return decideWithUpgrades(command, (feature) => peerHas(server, feature), () => executeCommand(model, command, command.type === "undo" ? this.client.undoContext() : {}));
   }
 
   /** What the server advertised it stores, as an upgrade policy: a host's own preview decides gated shapes the way the server will (round 9 lane Q9). */

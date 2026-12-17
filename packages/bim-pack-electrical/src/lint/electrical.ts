@@ -4,7 +4,7 @@ import { fedFromTextMismatch, fedFromTextUnlinked } from "../connections/fed-fro
 import { electricalEngineForNode, electricalNodeDisplayReport, NODE_DEMAND_PROFILE_KEY } from "../fields/rules-registry";
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
-import { containsPoint, evaluateDiagram, lengthText, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
+import { containsPoint, elementsOfKind, evaluateDiagram, lengthText, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
@@ -275,10 +275,8 @@ const disconnectRules: readonly RuleDef[] = [
         el.values.disconnect_required === false ||
         el.values.local_disconnect === "not_required"
       ) return;
-      const link = Object.values(ctx.model.elements).find(
-        (cand) =>
-          cand.kind === "service_link" &&
-          cand.members.some((m) => m.elementId === el.id),
+      const link = elementsOfKind(ctx.model.elements, "service_link").find(
+        (cand) => cand.members.some((m) => m.elementId === el.id),
       );
       if (!link || link.kind !== "service_link") return;
       const sourceId = typeof link.source === "string" ? link.source : "elementId" in link.source ? link.source.elementId : null;

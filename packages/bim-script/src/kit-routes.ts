@@ -40,6 +40,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { runReachability, type ReachableFromOptions, type RunReachability } from "./kit-reachability";
 import { onWorking } from "./working";
+import { partTypeRef } from "./part-type-ref";
 
 /**
  * `routes`: the kit's route helpers. Each one builds the kernel's own
@@ -344,11 +345,19 @@ export interface ResizeRunsOptions {
   readonly transition?: Extract<Command, { type: "resize_stretch" }>["transition"];
   /** Pipe: slide hosted fittings (branch tees and wyes, valves, cleanouts) the least they need to clear the fittings beside them at the new size. */
   readonly slideHosted?: boolean;
+  /**
+   * Swap the part at the end of the resized run for another type in the same
+   * edit: a grille or diffuser whose neck takes the new size. The part keeps
+   * its place, mark and connection, and no transition is placed. `type` is a
+   * type id in the model, the starter library or the firm library. Refused
+   * when the part isn't on a resized piece, or the new neck still doesn't fit.
+   */
+  readonly retypeEnd?: { readonly part: string; readonly type: string };
   readonly id?: string;
 }
 
 const RESIZE_OPTIONS = knownOptionKeys<ResizeRunsOptions>({
-  segments: true, size: true, from: true, to: true, transition: true, slideHosted: true, id: true,
+  segments: true, size: true, from: true, to: true, transition: true, slideHosted: true, retypeEnd: true, id: true,
 });
 
 export interface SlopeRunOptions {
@@ -604,9 +613,15 @@ export const routes = {
    * fitting beside it, the edit is refused and says which fitting to slide,
    * which way and how far; `slideHosted: true` slides it that distance, with
    * its branch following, and refuses when the branch runs straight to a fixture.
+   * `retypeEnd: { part, type }` swaps the terminal at the run's end for a type
+   * whose neck takes the new size, in the same edit, with no transition.
    */
   resize(ctx: ScriptContext, opts: ResizeRunsOptions): void {
     assertKnownOptions(opts, RESIZE_OPTIONS, "routes.resize");
+    const retype = opts.retypeEnd;
+    if (retype !== undefined && (typeof retype.part !== "string" || typeof retype.type !== "string")) {
+      throw new ScriptRunError("routes.resize: retypeEnd takes { part, type }: the part's id and the type to change it to.");
+    }
     ctx.edit({
       type: "resize_stretch",
       idPrefix: opts.id ?? ctx.id("resize"),
@@ -616,6 +631,7 @@ export const routes = {
       ...(opts.to !== undefined ? { toMm: mm(opts.to, "Stretch end") } : {}),
       ...(opts.transition !== undefined ? { transition: opts.transition } : {}),
       ...(opts.slideHosted !== undefined ? { slideHosted: opts.slideHosted } : {}),
+      ...(retype !== undefined ? { retypeEnd: { partId: retype.part, ...partTypeRef(ctx, retype.type, "routes.resize retypeEnd") } } : {}),
     });
   },
 

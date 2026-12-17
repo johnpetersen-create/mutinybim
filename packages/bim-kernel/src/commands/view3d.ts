@@ -13,7 +13,9 @@ import {
   boxPlanRect,
   boxTurnedTo,
   camera3dSchema,
+  cameraLookingFrom,
   cropBox3dSchema,
+  LOOK_FROM,
   defaultCamera,
   elementsAabb,
   modelAabb,
@@ -43,8 +45,16 @@ export const view3dCommandSchemas = [
     type: z.literal("create_3d_view"),
     viewId: id,
     name,
-    /** Where it looks from; absent: from the south-west and above, at its crop box. */
+    /** Where it looks from; absent: from `lookFrom` (else the south-west and above), at its crop box. */
     camera: camera3dSchema.optional(),
+    /**
+     * Without `camera`: look at the view's own crop box (as fitted here) from
+     * this side, so the camera frames exactly what the box keeps. A caller that
+     * reads only part of the model can't work the fitted box out itself.
+     */
+    lookFrom: z.enum(LOOK_FROM).optional(),
+    /** Without `camera`: the lens angle, degrees. */
+    fovDeg: z.number().finite().min(5).max(120).optional(),
     projection: z.enum(VIEW_PROJECTIONS).optional(),
     /** Its crop box; absent: fitted to `fit`, else the whole model (`extent` when the caller knows the linked models too). */
     cropBox: cropBox3dSchema.optional(),
@@ -122,6 +132,12 @@ function roundCamera(c: View3dCamera): View3dCamera {
   return { eye: r(c.eye), target: r(c.target), up: { x: round(c.up.x / len, 6), y: round(c.up.y / len, 6), z: round(c.up.z / len, 6) }, fovDeg: round(c.fovDeg, 3), orthoHeightMm: round(c.orthoHeightMm) };
 }
 
+/** Looking at the box from a side (default: the south-west and above), with an optional lens angle. */
+function aimedCamera(box: CropBox3d, lookFrom: (typeof LOOK_FROM)[number] | undefined, fovDeg: number | undefined): View3dCamera {
+  const camera = lookFrom ? cameraLookingFrom(box, lookFrom) : defaultCamera(box);
+  return roundCamera(fovDeg !== undefined ? { ...camera, fovDeg } : camera);
+}
+
 /** The box a fit asks for. */
 function fittedBox(model: ModelState, fit: "selection" | "model", ids: readonly string[] | undefined, region: Aabb3 | undefined, extent: Aabb3 | undefined, viewId: string, angleDeg: number): CropBox3d {
   if (fit === "model") return boxAroundAabb(extent ?? modelAabb(model), angleDeg);
@@ -153,6 +169,7 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
         if (existing) fail(`That person already has a working 3D view ("${existing.name}"). Change its crop box instead.`, [existing.id], "already_exists");
       }
       if (command.cropBox && command.fit) fail("Send a crop box or ask to fit it, not both.", [command.viewId]);
+      if (command.camera && (command.lookFrom || command.fovDeg !== undefined)) fail("Send a camera or say where to look from, not both.", [command.viewId]);
       const box = command.cropBox
         ? normalizeBox(command.cropBox)
         : command.fit
@@ -162,7 +179,7 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
         scale: DEFAULT_PLAN_SCALE,
         detailLevel: "medium",
         cropBox3d: box,
-        camera3d: command.camera ? roundCamera(command.camera) : defaultCamera(box),
+        camera3d: command.camera ? roundCamera(command.camera) : aimedCamera(box, command.lookFrom, command.fovDeg),
         ...(command.projection ? { projection: command.projection } : {}),
         ...(command.cropView === false ? { cropView: false } : {}),
         ...(command.showCropBox === false ? { showCropBox: false } : {}),

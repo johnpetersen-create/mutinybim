@@ -15,6 +15,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them).
 - [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main).
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
+- [`branches.ownRevisions`](#branchesownrevisions): Your own saved revisions on this branch, newest first, from the history the script declared with `reads: { undo: true }` (the branch's last 100 saves) or `reads: { undo: <revision> }` (from that revision on): each with its command, label, time, element count and whether a standing undo took it back.
+- [`branches.undo`](#branchesundo): Undo one of your own saved revisions on this branch (default: your newest one that isn't an undo and still stands): the kernel's collaborative undo, previewed like any result (restored, edited and removed elements listed, original ids kept) and applied through `bim_apply_output` as one undo step.
 
 ## branches.current
 
@@ -276,6 +278,68 @@ export default defineScript({
     }
     branches.close(ctx, { target: done.id, reason: "Carried into the unified branch" });
     ctx.label(`Close branch "${done.name}"`);
+  },
+});
+```
+
+</details>
+
+## branches.ownRevisions
+
+Your own saved revisions on this branch, newest first, from the history the script declared with `reads: { undo: true }` (the branch's last 100 saves) or `reads: { undo: <revision> }` (from that revision on): each with its command, label, time, element count and whether a standing undo took it back. Empty when the host read no history.
+
+```ts
+ownRevisions(ctx: ScriptContext): readonly { readonly revision: number; readonly command: string; readonly label?: string; readonly committedAt: string; readonly elements: number; readonly undone: boolean }[]
+```
+
+Topics: history, revision, revisions, my changes, own changes, saved result, undo
+
+Search phrases: my saved revisions, my own revisions, what did I save, my last save, revisions I saved
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { undo: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("My saved revisions", branches.ownRevisions(ctx).slice(0, 10));
+  },
+});
+```
+
+</details>
+
+## branches.undo
+
+Undo one of your own saved revisions on this branch (default: your newest one that isn't an undo and still stands): the kernel's collaborative undo, previewed like any result (restored, edited and removed elements listed, original ids kept) and applied through `bim_apply_output` as one undo step. Declare `reads: { undo: true }` (or `{ undo: <revision> }`) and make it the script's only edit. Refused, with the kernel's words, when the revision isn't yours or anyone changed the same elements since; undo several revisions newest first. Same as `ctx.edit({ type: "undo", revision })`. Returns the revision undone.
+
+```ts
+undo(ctx: ScriptContext, spec?: { readonly revision?: number }): number
+```
+
+Topics: undo, revert, roll back, rollback, take back, restore, original ids, history, revision
+
+Search phrases: undo my change, undo my last save, undo a saved script result, undo revision, revert my revision, take back my change, undo an agent save, roll back my edit
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { undo: true },
+  parameters: {},
+  run(ctx) {
+    const [latest] = branches.ownRevisions(ctx).filter((r) => r.command !== "undo" && !r.undone);
+    if (!latest) {
+      ctx.report("Nothing of yours to undo", branches.ownRevisions(ctx));
+      return;
+    }
+    const revision = branches.undo(ctx, { revision: latest.revision });
+    ctx.label(`Undo Rev ${revision}`);
   },
 });
 ```

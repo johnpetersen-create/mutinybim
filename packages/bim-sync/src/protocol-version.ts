@@ -17,7 +17,7 @@ import { ANNOTATION_TEXT_STYLES_FEATURE, DRAFTING_CAD_STANDARDS_FEATURE, DRAFTIN
 import { ELEMENTS_CREATE_FEATURE, PIPES_OPEN_SPECS_FEATURE, ROUTING_PROFILE_FEATURE, ROUTING_TAP_FACES_FEATURE, SPACES_BOUNDED_FEATURE, SPACES_NESTED_FEATURE, SPACES_SEPARATORS_FEATURE } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import { LINEAGES_DELTA_FEATURE, LINEAGES_GRANTS_FEATURE } from "./lineages/features";
-import { BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, HISTORY_REVISION_READS_FEATURE } from "./branches/protocol";
+import { BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE } from "./branches/protocol";
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
@@ -125,6 +125,8 @@ export const PROTOCOL_FEATURES = {
   branchesMerge: MERGE_FEATURE,
   /** `state_at` and `changed_between` history reads. */
   historyRevisionReads: HISTORY_REVISION_READS_FEATURE,
+  /** `undo_history`: committed changesets from a revision onward on this copy, for a script's undo (#1335). */
+  historyUndoReads: HISTORY_UNDO_READS_FEATURE,
   /** `quantity_delta` between two revisions or Main and a branch. */
   historyQuantityDelta: QUANTITY_DELTA_FEATURE,
   /** Round 9 B9: `branch_state` when this session's branch is closed or merged (here or elsewhere). Served with branches; a client reads it. */

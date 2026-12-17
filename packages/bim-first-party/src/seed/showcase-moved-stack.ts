@@ -147,6 +147,8 @@ export function showcaseMovedStackSheet(model: ModelState): readonly Command[] {
       { id: "drain", element: `${MOVED_STACK_DRAIN}-s1`, at: pt(X0 + 14 * FT, Y0 - 1.6 * FT), t: 0.45 },
       { id: "lateral-a", element: `${MOVED_STACK_AS_DRAWN}-lateral-s1`, at: pt(X0 + 4.2 * FT, Y0 + 3 * FT), t: 0.5 },
       { id: "lateral-b", element: `${MOVED_STACK_MOVED}-lateral-s1`, at: pt(X0 + 25 * FT, Y0 + 3 * FT), t: 0.5 },
+      { id: "lateral-c-north", element: `${MOVED_STACK_LEGS}-lateral-s1`, at: pt(X0 + 27.8 * FT, Y0 + 1.5 * FT), t: 0.5 },
+      { id: "lateral-c-east", element: `${MOVED_STACK_LEGS}-lateral-s2`, at: pt(X0 + 29 * FT, Y0 + 6.5 * FT), t: 0.5 },
     ].map(({ id, element, at, t }): Command => ({
       type: "add_drawing_item", itemId: `tag-p104-${id}`, ownerId: MOVED_STACK_VIEW, shape: "tag", points: [at],
       tag: { elementId: element, template: "fields", fields: ["pipe.size", "pipe.slope"], leader: true, anchorT: t, mask: true },

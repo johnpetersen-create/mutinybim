@@ -33,7 +33,11 @@ export default defineScript({
       name: "Stack DFU Schedule",
       classes: ["mep.pipe"],
       columns: ["system", "stack.level_range", "stack.floors", "stack.dfu", "stack.wsfu"],
-      filters: [{ path: "stack.level_range", op: "present" }],
+      filters: [
+        { path: "stack.level_range", op: "present" },
+        // Match G-026. The three stacks on P-111 are a separate worked example.
+        { path: "group_id", op: "not_equals", value: "group-p109-vent-header" },
+      ],
       sort: ["system", "stack.level_range"],
       groups: [
         { path: "system", header: false, footer: false },

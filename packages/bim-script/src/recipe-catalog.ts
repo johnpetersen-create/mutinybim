@@ -34,6 +34,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Trim a vent dead leg back to its tee": { stage: "model", packs: ["plumbing_gas"] },
   "Grade a vent header back to its stack": { stage: "model", packs: ["plumbing_gas"] },
   "Tap a branch next to a datum level on a riser": { stage: "model", packs: ["mechanical"] },
+  "Swap a terminal for a different neck size": { stage: "model", packs: ["mechanical"] },
   "Tags": { stage: "document" },
   "Dimensions": { stage: "document" },
   "Checks and lint": { stage: "check" },

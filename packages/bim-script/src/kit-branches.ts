@@ -1,6 +1,7 @@
 import type { ScriptContext } from "./context";
 import type { ScriptBranchRebaseResolution } from "./output";
-import type { SliceBranchInfo } from "./slice";
+import { undoneRevisions } from "@permitzip/bim-kernel";
+import type { ScriptUndoHistory, SliceBranchInfo } from "./slice";
 import { ScriptBuildError, recordBranchAction, workingSlice } from "./working";
 
 /**
@@ -17,9 +18,31 @@ import { ScriptBuildError, recordBranchAction, workingSlice } from "./working";
  * Branch lifecycle actions (`create`, `checkout`, `rebase`, `rebaseFromMain`, `mergeInto`, `proposeMerge`, `close`)
  * are mutually exclusive with model edits and part-type definitions: run a branch
  * action in its own script first, then run edit scripts on that branch.
+ *
+ * `branches.undo` is an edit, not a lifecycle action: it takes back one of your
+ * own saved revisions on this branch (#1335) and must be the script's only edit.
  */
 
 export { ScriptBuildError };
+
+/** One of your own saved revisions on this branch, from the history `reads.undo` read (newest first). */
+export interface OwnRevision {
+  readonly revision: number;
+  /** The command the revision saved (`batch_edits` for a script result, `undo` for an undo). */
+  readonly command: string;
+  /** The script result's label when it had one. */
+  readonly label?: string;
+  readonly committedAt: string;
+  /** Elements the revision wrote or removed. */
+  readonly elements: number;
+  /** A standing undo has taken it back. */
+  readonly undone: boolean;
+}
+
+export interface BranchUndoSpec {
+  /** One of your own saved revisions; default: your newest one that isn't an undo and still stands. */
+  readonly revision?: number;
+}
 
 export interface BranchCreateSpec {
   readonly name: string;
@@ -119,6 +142,50 @@ export const branches = {
   list(ctx: ScriptContext): readonly SliceBranchInfo[] {
     const known = workingSlice(ctx, "branches.list")?.branches;
     return known ? [...known] : [];
+  },
+
+  /**
+   * Your own saved revisions on this branch, newest first, from the history the
+   * script declared with `reads: { undo: true }` (or `{ undo: <revision> }`).
+   */
+  ownRevisions(ctx: ScriptContext): readonly OwnRevision[] {
+    const read = undoRead(ctx, "branches.ownRevisions");
+    const undone = undoneRevisions(read.history);
+    return read.history
+      .filter((cs) => cs.actor.id === read.actorId)
+      .sort((a, b) => b.revision - a.revision)
+      .map((cs) => {
+        const label = "label" in cs.command && typeof cs.command.label === "string" ? cs.command.label : undefined;
+        return {
+          revision: cs.revision,
+          command: cs.command.type,
+          ...(label ? { label } : {}),
+          committedAt: cs.committedAt,
+          elements: new Set([...cs.elements.map((el) => el.id), ...(cs.removedIds ?? [])]).size,
+          undone: undone.has(cs.revision),
+        };
+      });
+  },
+
+  /**
+   * Undo one of your own saved revisions on this branch (#1335): the kernel's
+   * collaborative undo, previewed like any result and applied as one undo step.
+   * Run it alone (no other edits in the script). Elements come back with their
+   * original ids. Refused when the revision isn't yours or anyone changed the
+   * same elements since. Returns the revision undone.
+   */
+  undo(ctx: ScriptContext, spec?: BranchUndoSpec): number {
+    let revision = spec?.revision;
+    if (revision !== undefined && (typeof revision !== "number" || !Number.isInteger(revision) || revision < 1)) {
+      throw new ScriptBuildError("branches.undo: revision must be a whole revision number of 1 or more.");
+    }
+    if (revision === undefined) {
+      const latest = branches.ownRevisions(ctx).find((r) => r.command !== "undo" && !r.undone);
+      if (!latest) throw new ScriptBuildError("branches.undo: none of your own saved revisions on this branch is left to undo in the history this run read.");
+      revision = latest.revision;
+    }
+    ctx.edit({ type: "undo", revision });
+    return revision;
   },
 
   /** Requests creating a new hosted branch (from Main, the current branch, or `from` another branch) and switching this thread onto it. */
@@ -259,3 +326,13 @@ export const branches = {
     });
   },
 };
+
+/** The history `reads.undo` gave this run, or a build error saying what to declare. */
+function undoRead(ctx: ScriptContext, helper: string): Extract<ScriptUndoHistory, { readonly history: unknown }> {
+  const slice = workingSlice(ctx, helper);
+  if (slice?.reads.undo === undefined) throw new ScriptBuildError(`${helper}: declare reads: { undo: true } so the host reads this branch's recent history.`);
+  // An older host reads no history: nothing of yours is in it (an undo step then says so in words).
+  const read = slice.undo ?? { actorId: "", history: [] };
+  if ("refused" in read) throw new ScriptBuildError(`${helper}: ${read.refused}`);
+  return read;
+}

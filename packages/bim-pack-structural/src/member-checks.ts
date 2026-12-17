@@ -438,6 +438,15 @@ function membersReadIssue(rule: string): RuleDef["partialReadIssue"] {
   };
 }
 
+// Both checks read adjacent solids. Cover the entire configurable seat gap
+// when a support moves, including edits that remove the previous seat.
+const MEMBER_OBSTACLES = { kinds: ["beam", "column", "wall", "slab"], paddingMm: SEAT_PARAMS.seat_gap_in.max * MM_PER_IN } as const;
+
+// The load path also associates a column by its top level, even when its
+// physical top is far below a beam. A moved or deleted column can therefore
+// change a gap error to a free-end warning anywhere in the edit scope.
+const SUPPORT_OBSTACLES = { ...MEMBER_OBSTACLES, fullScopeOn: ["column"] } as const;
+
 export function memberClashRule(pack: string): RuleDef {
   return {
     id: MEMBER_CLASH_RULE_ID,
@@ -445,6 +454,8 @@ export function memberClashRule(pack: string): RuleDef {
     pack,
     coordinationGroup: "structure",
     hardClash: true,
+    pairsOnly: true,
+    pairObstacles: MEMBER_OBSTACLES,
     severity: "error",
     title: "Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab",
     scope: "element",
@@ -464,6 +475,8 @@ export function bearingLengthRule(pack: string): RuleDef {
     version: 1,
     pack,
     coordinationGroup: "structure",
+    pairsOnly: true,
+    pairObstacles: SUPPORT_OBSTACLES,
     severity: "error",
     title: "Beam end seated on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in. for beams and stemmed members), or stopping short of the column the load path counts under it",
     scope: "element",
@@ -481,6 +494,8 @@ export function beamEndUnsupportedRule(pack: string): RuleDef {
     version: 1,
     pack,
     coordinationGroup: "structure",
+    pairsOnly: true,
+    pairObstacles: SUPPORT_OBSTACLES,
     severity: "warning",
     title: "Beam end bearing on nothing: no seat, no member it frames into and no column the load path finds under it (it may be a cantilever)",
     scope: "element",

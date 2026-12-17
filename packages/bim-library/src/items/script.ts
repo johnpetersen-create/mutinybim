@@ -84,6 +84,12 @@ export const scriptReadsSchema = z
     footprint: z.boolean().optional(),
     /** Linked IFC/architectural reference geometry (`ctx.model.linkedWalls`, `linkedOpenings`, `linkedSpaces`, `linkedElements`, `snapToLinkedWall`). */
     linked: z.boolean().optional(),
+    /**
+     * History for `ctx.edit({ type: "undo", revision })` (#1335): a revision number reads this
+     * branch's history from that revision on; `true` reads its recent history (the last 100 saves).
+     * The host reads it on the script's branch; the slice also holds every element it touched.
+     */
+    undo: z.union([z.number().int().min(1), z.literal(true)]).optional(),
   })
   .strict();
 export type ScriptReads = z.infer<typeof scriptReadsSchema>;

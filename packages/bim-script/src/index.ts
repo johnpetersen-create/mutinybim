@@ -4,6 +4,8 @@ export { scriptRefusalOf, scriptRefusalSchema, type ScriptRefusal } from "./refu
 export {
   SLICE_FORMAT,
   MAX_SLICE_LIBRARY_PARTS,
+  MAX_SLICE_UNDO_CHANGESETS,
+  RECENT_UNDO_CHANGESETS,
   modelAddOns,
   modelSliceSchema,
   ScriptReadError,
@@ -23,6 +25,7 @@ export {
   type SliceBranchInfo,
   type SliceModelOptions,
   type SliceReader,
+  type ScriptUndoHistory,
 } from "./slice";
 export * from "./output";
 export * from "./context";
@@ -51,7 +54,7 @@ export * from "./kit-mechanical";
 export * from "./kit-thermal";
 export * from "./kit-civil";
 export * from "./kit-rendering";
-export { branches, MERGE_INTO_MAIN_SCRIPT_ERROR, type BranchCheckoutSpec, type BranchCloseSpec, type BranchCreateSpec, type BranchMergeIntoSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution, type BranchRebaseSpec } from "./kit-branches";
+export { branches, MERGE_INTO_MAIN_SCRIPT_ERROR, type OwnRevision, type BranchUndoSpec, type BranchCheckoutSpec, type BranchCloseSpec, type BranchCreateSpec, type BranchMergeIntoSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution, type BranchRebaseSpec } from "./kit-branches";
 export * from "./self-clash";
 export * from "./native-first-check";
 export * from "./lint";

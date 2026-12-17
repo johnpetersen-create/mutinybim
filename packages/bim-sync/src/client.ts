@@ -28,7 +28,7 @@ import { clientProtocol, peerHas, PROTOCOL_FEATURES, type Protocol } from "./pro
 import { commandDigest } from "./command-digest";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { SCHEDULE_SERVER_TYPES, type ScheduleClientMessage, type ScheduleServerMessage } from "./schedules/protocol";
-import { BRANCH_SERVER_TYPES, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
+import { BRANCH_SERVER_TYPES, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE, type MergeClientMessage, type MergeServerMessage } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE, type QuantityDeltaRequest, type QuantityDeltaServerMessage } from "./delta/messages";
@@ -445,6 +445,11 @@ export class SyncClient implements SyncAdapter {
     return peerHas(this.serverProtocol, HISTORY_REVISION_READS_FEATURE);
   }
 
+  /** The server answers `undo_history` (its welcome advertised `history:undo_reads`). */
+  undoHistoryAvailable(): boolean {
+    return peerHas(this.serverProtocol, HISTORY_UNDO_READS_FEATURE);
+  }
+
   /** The server answers `coverage_check` from its own history (its welcome advertised `history:coverage_read`). */
   coverageAvailable(): boolean {
     return peerHas(this.serverProtocol, HISTORY_COVERAGE_READ_FEATURE);
@@ -782,6 +787,7 @@ export class SyncClient implements SyncAdapter {
       case "version_deleted":
       case "state_at_result":
       case "changed_between_result":
+      case "undo_history_result":
       case "history_log_result":
       case "coverage_result":
       case "request_refused":
@@ -851,8 +857,26 @@ export class SyncClient implements SyncAdapter {
     return this.history.find((cs) => cs.revision === revision) ?? null;
   }
 
+  /**
+   * Keep committed changesets read from the server (`undo_history`), so an undo
+   * of a change this client didn't see is predicted as the server decides it.
+   * Only revisions already applied here; ones this client holds stay as they are.
+   */
+  rememberHistory(changesets: readonly Changeset[]): void {
+    const head = this.confirmedRevision();
+    const known = new Set(this.history.map((cs) => cs.revision));
+    const added = changesets.filter((cs) => cs.revision <= head && !known.has(cs.revision));
+    if (added.length === 0) return;
+    this.history = [...this.history, ...added].sort((a, b) => a.revision - b.revision);
+  }
+
   private commandContext(): { history: readonly Changeset[]; actorId: string } {
     return { history: this.history, actorId: this.actor.id };
+  }
+
+  /** What this client decides an undo on (its kept history and actor), so a wrapper predicts it as `submit` does. */
+  undoContext(): { readonly history: readonly Changeset[]; readonly actorId: string } {
+    return this.commandContext();
   }
 
   /** What the server advertised in its welcome (undefined: a server from before round 5). */

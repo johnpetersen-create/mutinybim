@@ -196,6 +196,14 @@ describe("base fields on a class a library adds", () => {
     expect(registry.field("fp.sprinkler_head", "mark")?.writer).toEqual({ kind: "command", command: "set_parameters", argument: "mark" });
   });
 
+  it("reads a library element's model group by stable ID and honors the General fallback", () => {
+    const field = registry.field("fp.sprinkler_head", "group_id");
+    const sp = head("sp1", "SP-1", 5 * FT);
+    expect(field?.read?.(sp, { elements })).toBe("grp-general");
+    expect(field?.read?.({ ...sp, groupId: "grp-new" }, { elements })).toBe("grp-new");
+    expect(field?.read?.({ ...sp, groupId: "removed" }, { elements })).toBe("grp-general");
+  });
+
   it("walks to the room and the level as relationships", () => {
     const inRoom = registry.relationship("in_room");
     const contains = registry.relationship("contains");

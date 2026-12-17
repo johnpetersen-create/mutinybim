@@ -47,9 +47,15 @@ ${body}
   };
 }
 
+// Build the immutable baseline once. Each test still seeds its own server,
+// so applied notes, decisions and opt-in permissions cannot cross tests.
+let showcase: ReturnType<typeof createShowcaseDemoModel>;
+beforeAll(() => {
+  showcase = createShowcaseDemoModel();
+});
+
 async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {}) {
   const models = startInMemoryModelServer();
-  const showcase = createShowcaseDemoModel();
   await models.seed(showcase);
   const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto", ...(opts.includePrivateNotes ? { includePrivateNotes: true } : {}) });
   const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });

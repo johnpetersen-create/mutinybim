@@ -12,6 +12,7 @@ import { evaluateScheduleV2, type ModelState, type ScheduleDefinitionV2 } from "
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { resolveStackField, stackOwnerOf } from "@permitzip/bim-pack-plumbing";
 import { createShowcaseDemoModel } from "../src/seed";
+import { VENT_HEADER_GROUP } from "../src/seed/showcase-vent-header";
 
 describe("Showcase G-026: stack schedule over building stories, DFU once per stack", () => {
   let m: ModelState;
@@ -21,6 +22,15 @@ describe("Showcase G-026: stack schedule over building stories, DFU once per sta
     const view = m.elements["sched-plumbing-riser-loads"];
     if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("no G-026 stack schedule");
     def = view.props.scheduleV2;
+  });
+
+  it("keeps the three worked stacks on P-111 separately schedulable", () => {
+    const study: ScheduleDefinitionV2 = {
+      ...def,
+      filters: [{ path: "stack.level_range", op: "present" }, { path: "group_id", op: "equals", value: VENT_HEADER_GROUP }],
+    };
+    const rows = openScheduleWithFallback(m, study, { viewId: "study-only", revision: m.revision }).rows();
+    expect(rows.totals?.get("dfu")?.value).toBe(24);
   });
 
   it("prints building stories only, and a DFU total that is each stack's DFU summed once", () => {

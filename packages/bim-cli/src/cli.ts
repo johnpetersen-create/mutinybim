@@ -77,6 +77,10 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
     --first-ids <id,id,...> --second-ids <id,id,...> --search-mm <n> [--section-z-mm <n>]
                                                 inspect selected cross-source clashes in the common saved datum, without model edits
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
+  score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes]
+                                                how an IFC file comes in, per object: native, redrawn or linked and why, and how
+                                                far each native body is from the original (10 mm, 2%); exit 1 when worse than --against
+  score compare <before.json> <after.json>      exit 1 when a number got worse
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
   export quantities <file> --selection <pairs.json> --revision <n> --out <file.zip>
@@ -101,7 +105,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 class Refusal extends Error {}
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "member", "main", "native"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "member", "main", "native", "no-shapes"]);
 
 export interface Parsed {
   readonly positional: readonly string[];
@@ -627,6 +631,8 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         out(result, JSON.stringify(result, null, 2));
         return result.status === "matches_reviewed_fields" ? 0 : 1;
       }
+      case "score":
+        return await (await import("./import-score")).runScoreCommand(io, parsed, out);
       case "examples":
         return cmdExamples(out);
       default:

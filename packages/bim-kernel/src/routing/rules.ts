@@ -1,7 +1,7 @@
 import type { ConnectorDomain } from "../parts";
 import { activeServiceRegistry, serviceById, serviceRoutingRules, type ServiceRegistry } from "../services/registry";
 import type { Discipline } from "../types";
-import { defaultPipeSpec, pipeRow, pipeSpecLabel } from "./pipe/specs";
+import { defaultPipeSpec } from "./pipe/specs";
 import { pipeMaterialOf } from "./pipe/material-rows";
 import { nominalText } from "./pipe/nominal-size";
 import type { FittingType, RunDomain, RunSize } from "./types";
@@ -221,7 +221,7 @@ export const inchSizeText = inches;
 
 /** A pipe's nominal size alone, as risers and tags print it (`1½"`, or `DN40` in metric); other runs print their full size. */
 export function nominalSizeText(size: RunSize, unitSystem?: "imperial" | "metric"): string {
-  return size.shape === "pipe" ? nominalText(size.nominalMm, unitSystem, inches) : sizeLabel(size, unitSystem);
+  return size.shape === "pipe" ? nominalText(size, unitSystem, inches) : sizeLabel(size, unitSystem);
 }
 
 const MATERIAL_LABEL: Readonly<Record<string, string>> = {
@@ -251,10 +251,9 @@ export function sizeLabel(size: RunSize, unitSystem?: "imperial" | "metric"): st
     case "round":
       return metric ? `${mmInt(size.diameter)}Ø` : `${inches(size.diameter)}Ø`;
     case "pipe": {
-      const spec = size.spec ? (pipeRow(size)?.designation ?? pipeSpecLabel(size.spec)) : "";
       // A pack's material prints its own name (kept by id when this host lacks the pack); a built-in its usual word.
       const material = size.materialId !== undefined ? pipeMaterialOf(size).label : (MATERIAL_LABEL[size.material] ?? size.material);
-      return `${nominalText(size.nominalMm, unitSystem, inches)}${spec ? ` ${spec}` : ""} ${material}`;
+      return `${nominalText(size, unitSystem, inches, true)} ${material}`;
     }
     case "conduit":
       return `${inches(size.tradeSizeMm)} ${size.conduitType.toUpperCase()}`;

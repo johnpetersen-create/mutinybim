@@ -7,5 +7,6 @@ export * from "./coverage";
 export * from "./registry";
 export * from "./rebase";
 export * from "./service";
+export * from "./undo-history";
 export * from "./in-memory";
 export * from "./merge-into";

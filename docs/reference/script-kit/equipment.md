@@ -517,7 +517,7 @@ export default defineScript({
 
 ## equipment.changeType
 
-Points placed equipment at another type. Each part stays where it is, with its mark and its connections. The new type supplies the geometry, the parameters and, for electrical equipment, the single-line symbol.
+Points placed equipment at another type. Each part stays where it is, with its mark and its connections. The new type supplies the geometry, the parameters and, for electrical equipment, the single-line symbol. A terminal whose new neck doesn't fit its run is refused; swap it with its run in one edit with `routes.resize({ retypeEnd })` (example `swap-terminal-neck-size`).
 
 ```ts
 changeType(ctx: ScriptContext, spec: { parts: string | readonly string[]; type: string }): void

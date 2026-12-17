@@ -1758,7 +1758,11 @@ export default defineScript({
       name: "Stack DFU Schedule",
       classes: ["mep.pipe"],
       columns: ["system", "stack.level_range", "stack.floors", "stack.dfu", "stack.wsfu"],
-      filters: [{ path: "stack.level_range", op: "present" }],
+      filters: [
+        { path: "stack.level_range", op: "present" },
+        // Match G-026. The three stacks on P-111 are a separate worked example.
+        { path: "group_id", op: "not_equals", value: "group-p109-vent-header" },
+      ],
       sort: ["system", "stack.level_range"],
       groups: [
         { path: "system", header: false, footer: false },
@@ -4965,6 +4969,78 @@ export default defineScript({
 });
 ```
 
+## Swap terminal neck size
+
+A kitchen exhaust grille E2 with a 4"x4" inlet on a 4"x4" branch, swapped for the 50 CFM grille whose inlet is 6"x4". routes.resize with retypeEnd resizes the branch and changes E2's type in one edit: E2 keeps its place, mark and connection, and no transition is placed.
+
+Run it: `npm run example -- swap-terminal-neck-size`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/swap-terminal-neck-size.ts`](../../packages/bim-script/examples/swap-terminal-neck-size.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Swap a terminal for a different neck size, with its branch, in one edit.
+ *
+ * A kitchen exhaust grille E2 (4"x4" inlet) sits at the end of a 4"x4"
+ * branch. To balance the ERV it is swapped for the 50 CFM grille of the same
+ * family, whose inlet is 6"x4". Retyping the grille alone is refused (its new
+ * inlet doesn't fit the 4"x4" branch), and resizing the branch alone leaves
+ * the grille behind a transition. `routes.resize` with `retypeEnd` does both
+ * at once: the branch becomes 6"x4", E2 takes the new type with its place,
+ * mark and connection, and no transition is placed. One edit, one undo step.
+ *
+ * Run it: `npm run example -- swap-terminal-neck-size`.
+ */
+import { building, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+/** A 12x12 ceiling exhaust grille with a rectangular inlet `width` x 4 in. */
+function grille(width: number, cfm: number) {
+  const part = parts.part("Exhaust grille, ceiling", { type: `12x12, ${width}"x4" inlet, ${cfm} CFM`, category: "air_terminal" });
+  part.box({ length: inch(12), width: inch(12), height: inch(2) });
+  part.connector("top", { id: "inlet", label: "Inlet", domain: "duct", systemKind: "exhaust_air", shape: "rect", width: inch(width), height: inch(4) });
+  return part.build();
+}
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Swap a kitchen exhaust grille for the next neck size up and resize its branch in the same edit." },
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    ctx.edit({ type: "save_part_types", label: "Kitchen exhaust grilles", types: [
+      { typeId: "example.eg-4x4", definition: grille(4, 25) },
+      { typeId: "example.eg-6x4", definition: grille(6, 50) },
+    ] });
+
+    // A 4"x4" exhaust branch at 10 ft ending on grille E2 in the ceiling at 9 ft.
+    const e2 = equipment.place(ctx, { level, type: "example.eg-4x4", at: at(14, 6), height: ft(9), mark: "E2" });
+    const branch = routes.along(ctx, {
+      id: "ea-e2",
+      level,
+      domain: "duct",
+      size: routes.rect(inch(4), inch(4)),
+      system: { id: "ea-erv", kind: "exhaust_air", name: "ERV exhaust" },
+      height: ft(10),
+      points: [at(0, 0), at(14, 0)],
+      to: e2.connector("inlet"),
+    });
+    // Over the grille the branch turns down to its inlet: three straight pieces, two elbows.
+    const segments = [1, 2, 3].map((n) => branch.segment(n));
+
+    // The swap: the branch takes 6"x4" and E2 takes the 6"x4" grille, in one edit.
+    routes.resize(ctx, { segments, size: routes.rect(inch(6), inch(4)), retypeEnd: { part: e2.id, type: "example.eg-6x4" } });
+
+    const swapped = ctx.model.find(e2.id);
+    ctx.report("swap", { part: e2.id, type: swapped?.kind === "part" ? swapped.typeId : null, segments });
+    ctx.label("E2 swapped for the 50 CFM 6\"x4\" grille; its branch is 6\"x4\" with no transition");
+  },
+});
+```
+
 ## Service runs
 
 Read the HP-1 feeder's assigned conduit and the unassigned transformer feeder. Preview clearing or restoring the HP-1 coordination span without rewiring the panels.
@@ -5140,6 +5216,72 @@ export default defineScript({
       effectivePhase: el ? el.phaseCreated ?? "phase-new" : null,
       activeGroup: active?.activeGroupId ?? "grp-general",
       activePhase: active?.activePhaseId ?? "phase-new",
+    });
+  },
+});
+```
+
+## Undo your own saved revision
+
+On Showcase E-001, save a change (delete the isolated review wall), then undo your own saved revision from a script: the preview restores the wall with its original id and approval lands one undo step. Another person's revision, or one someone changed since, is refused.
+
+Run it: `npm run example -- undo-own-revision --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/undo-own-revision.ts`](../../packages/bim-script/examples/undo-own-revision.ts).
+
+```ts
+/**
+ * Save a change, then undo your own saved revision from a script (#1335).
+ *
+ * Use a disposable Showcase. "inspect" (the default) reads the review wall on
+ * sheet E-001 and your saved revisions and saves nothing. Run "save" to
+ * delete the wall and approve it. Then run "undo" (revision 0 takes back your
+ * newest save that still stands, or name one): the preview lists the wall
+ * restored with its original id, and approving lands one undo step. Only your
+ * own revisions can be undone; the undo is refused when anyone has changed
+ * the same elements since. An undo is the only edit in its script.
+ *
+ * Read-only start: npm run example -- undo-own-revision --showcase
+ */
+import { branches, defineScript } from "@permitzip/bim-script";
+
+const wall = "group-review-already";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["group-review-already", "sheet-e001"], undo: true },
+  notes: { publicNote: "Save a change to a synthetic Showcase wall, then undo the agent's own saved revision." },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "Read the wall and your saved revisions" },
+        { value: "save", label: "Save a change: delete the isolated review wall" },
+        { value: "undo", label: "Undo your own saved revision" },
+      ],
+    },
+    revision: { type: "number", label: "Revision to undo (0: your newest that still stands)", integer: true, min: 0, default: 0 },
+  },
+  run(ctx, { step, revision }) {
+    if (ctx.model.find("sheet-e001")?.kind !== "sheet") {
+      if (step !== "inspect") throw new Error("Use a disposable copy of the Showcase model.");
+      ctx.report("Exercise needs Showcase", "Open a disposable Showcase copy and start with sheet E-001.");
+      return;
+    }
+    const present = ctx.model.find(wall)?.kind === "wall";
+    if (step === "save") {
+      if (!present) throw new Error("The review wall is already gone; run the undo step first.");
+      ctx.edit({ type: "delete_elements", ids: [wall], policy: "refuse" });
+      ctx.label("Delete the isolated Showcase review wall");
+      return;
+    }
+    if (step === "undo") {
+      const undone = branches.undo(ctx, revision > 0 ? { revision } : undefined);
+      ctx.label(`Undo Rev ${undone}`);
+      return;
+    }
+    ctx.report("Undo exercise", {
+      revision: ctx.model.revision,
+      wallPresent: present,
+      mine: branches.ownRevisions(ctx).slice(0, 5),
     });
   },
 });
@@ -7329,6 +7471,142 @@ export default defineScript({
 });
 ```
 
+## Vent header joining three stacks
+
+Three bath stacks whose stack vents join one vent header to a single roof terminal, and plumbing.sizeSystem's vent proposal: each stack vent sized by Table 906.1 on its stack's DFU at the base and its developed length to the open air (906.1), the header on the sum of the stacks and the length from the base of the most distant stack (904.5), each pipe naming its ventKind.
+
+Run it: `npm run example -- vent-header-stacks`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/vent-header-stacks.ts`](../../packages/bim-script/examples/vent-header-stacks.ts).
+
+```ts
+/**
+ * Three bath stacks whose stack vents join one vent header to a single roof
+ * terminal, sized by the plumbing code (VPC / IPC 2021):
+ *
+ * - 906.1: each stack vent is sized from Table 906.1 on the DFU connected to
+ *   its stack (the total at the stack's base, the number
+ *   `plumbing.manageStack` lists, not just the fixtures above the vent
+ *   connection) and its developed length from the vent connection to the open
+ *   air (note a). Never less than half the stack, never under 1-1/4 in.
+ * - 904.5: the header, where the stack vents join and run to the open air at
+ *   one point, is sized per 906.1 on the sum of the DFU of every stack
+ *   connected and the longest developed length from the base of the most
+ *   distant stack to the terminal, as a direct extension of one stack.
+ *
+ * `plumbing.sizeSystem` says what each vent pipe is sized as (`ventKind`:
+ * stack_vent, vent_stack, vent_header, or a 906.2 individual, branch or
+ * relief vent) and the DFU and developed length it read. It only proposes
+ * here (`apply` is off), and it never offers a size below 906.1 / 906.2.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- vent-header-stacks`.
+ */
+import { defineScript, units, routes, building, plumbing } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const pipe = (inches: number) => routes.pipe(inch(inches), "pvc");
+const MM_PER_FT = 304.8;
+
+/** A route's pieces in order: the kernel names them `<prefix>-s1`, `-s2`, … */
+function piecesOf(ctx: { readonly model: { find(id: string): { readonly kind: string } | null | undefined } }, run: { segment(n: number): string }): string[] {
+  const out: string[] = [];
+  for (let i = 1; i <= 64 && ctx.model.find(run.segment(i))?.kind === "run_segment"; i++) out.push(run.segment(i));
+  return out;
+}
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "Size three stack vents and the vent header that joins them (VPC 906.1, 904.5)." },
+  reads: { levels: true, calc: ["plumbing.size_system"] },
+  parameters: {},
+  run(ctx) {
+    // Reuse the project's floors; only a fresh model needs example ones.
+    const levels = ctx.model.levels();
+    const first = levels.find((l) => l.name === "Level 1") ?? levels[0];
+    const ground = first?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const baseMm = first?.elevationMm ?? 0;
+    const floorsMm = [baseMm, baseMm + 10 * MM_PER_FT, baseMm + 20 * MM_PER_FT];
+    for (const [i, mm] of floorsMm.entries()) {
+      if (i > 0 && !levels.some((l) => Math.abs(l.elevationMm - mm) < 1)) building.level(ctx, { name: `Vent header demo ${i + 1}`, elevation: units.mm(mm) });
+    }
+    const topMm = floorsMm[2]! + 10 * MM_PER_FT; // the stacks' tops, at the roof framing
+    const x0 = 0;
+    const y0 = 0;
+
+    const sanitary = { id: ctx.id("san-hdr"), kind: "sanitary", name: "Sanitary, bath stacks" } as const;
+    const vent = { id: ctx.id("vent-hdr"), kind: "vent", name: "Vent, bath stacks" } as const;
+
+    // One bath group per floor on each stack: 5 DFU (IPC Table 709.1 bathroom group, 1.6 gpf closet), 3 in. waste.
+    const template = building.loadTemplate(ctx, {
+      key: ctx.id("SAN-BATH-HDR"),
+      name: "Bath group",
+      description: "Water closet, lavatory and tub: 5 DFU, 3 in. waste connection",
+      items: [{ label: "Bath group", service: "sanitary", values: { dfu: 5, sizes: { w: '3"' } } }],
+    });
+
+    // The building drain under Level 1, falling west to the street; each stack rises from a wye on it.
+    const drain = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(4), system: sanitary, height: ft(-3), slope: { rise: inch(0.125), per: ft(1) }, flow: "against_points", points: [{ x: ft(x0 - 10), y: ft(y0) }, { x: ft(x0 + 32), y: ft(y0) }] });
+    // 1/8 in per ft is the code's least slope for 3 in. and larger: say so before laying 4 in. pipe at it.
+    plumbing.setSystemDesign(ctx, sanitary.id, { slopes: [{ maxNominalIn: 2.5, inPerFt: 0.25 }, { maxNominalIn: 12, inPerFt: 0.125 }] });
+    const stackXs = [0, 15, 30];
+    const stacks = stackXs.map((sx, i) => {
+      // A short lateral off the drain to the stack's foot, then the stack up to the roof framing.
+      const lateral = routes.branch(ctx, { level: ground, domain: "pipe", size: pipe(4), system: sanitary, trunk: drain.segment(1), slope: { rise: inch(0.125), per: ft(1) }, points: [{ x: ft(x0 + sx), y: ft(y0) }, { x: ft(x0 + sx), y: ft(y0 + 4) }] });
+      const riser = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(4), system: sanitary, from: routes.atRunEnd(piecesOf(ctx, lateral).at(-1) ?? lateral.segment(1), "end"), turnAtStart: true, points: [{ x: ft(x0 + sx), y: ft(y0 + 4), height: units.mm(topMm - baseMm) }] });
+      return { name: String.fromCharCode(65 + i), x: x0 + sx, y: y0 + 4, riser };
+    });
+
+    // A bath group's 3 in. branch 1 ft below each floor above the first, and one on the first floor.
+    const anchors: Array<{ hostId: string; mark: string }> = [];
+    for (const s of stacks) {
+      for (const [f, floorMm] of floorsMm.entries()) {
+        const heightMm = floorMm - baseMm + 4 * MM_PER_FT;
+        const piece = piecesOf(ctx, s.riser).find((id) => {
+          const seg = ctx.model.find(id);
+          if (seg?.kind !== "run_segment") return false;
+          const lo = Math.min(seg.start.z as number, seg.end.z as number);
+          const hi = Math.max(seg.start.z as number, seg.end.z as number);
+          return lo < heightMm && heightMm < hi && Math.abs((seg.start.x as number) - (seg.end.x as number)) < 1;
+        });
+        if (!piece) throw new Error(`No piece of stack ${s.name} at ${Math.round(heightMm / MM_PER_FT)} ft.`);
+        const branch = routes.branch(ctx, { level: ground, domain: "pipe", size: pipe(3), system: sanitary, trunk: piece, height: units.mm(heightMm), slope: { rise: inch(0.25), per: ft(1) }, points: [{ x: ft(s.x), y: ft(s.y) }, { x: ft(s.x + 6), y: ft(s.y) }] });
+        anchors.push({ hostId: branch.segment(1), mark: `${s.name}-${f + 1}01` });
+      }
+    }
+    building.placeTemplateLoads(ctx, { template: template.key, instances: anchors.map((a) => ({ anchor: { kind: "run_end", hostId: a.hostId, port: "end" }, service: "sanitary", mark: a.mark, note: "Bath group" })) });
+
+    // Name the stacks in the catalog (VH-1..3, clear of a project's own numbers); its DFU at the base is what 906.1 sizes each stack vent on.
+    plumbing.manageStack(ctx, { action: "name", stacks: stacks.map((s, i) => ({ pipeId: s.riser.segment(1), number: `VH-${i + 1}`, name: `Bath stack ${s.name}` })) });
+
+    // Stack vents: each stack carries on above its top as vent, drawn 1-1/2 in. (too small, on purpose).
+    // The middle one, B, rises to the single roof terminal; A and C stop under the header.
+    const ventIn = 1.5;
+    const topOf = (s: (typeof stacks)[number]) => piecesOf(ctx, s.riser).at(-1) ?? s.riser.segment(1);
+    const ventHeight = (feetAboveTop: number) => units.mm(topMm - baseMm + feetAboveTop * MM_PER_FT);
+    const [stackA, stackB, stackC] = stacks as [(typeof stacks)[number], (typeof stacks)[number], (typeof stacks)[number]];
+    const ventA = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(ventIn), system: vent, height: ventHeight(9), from: routes.atRunEnd(topOf(stackA), "end"), points: [{ x: ft(stackA.x), y: ft(stackA.y) }] });
+    const ventB = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(ventIn), system: vent, height: ventHeight(14), from: routes.atRunEnd(topOf(stackB), "end"), points: [{ x: ft(stackB.x), y: ft(stackB.y) }] });
+    const ventC = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(ventIn), system: vent, height: ventHeight(9), from: routes.atRunEnd(topOf(stackC), "end"), points: [{ x: ft(stackC.x), y: ft(stackC.y) }] });
+    // The header (904.5): off B's riser at 10 ft above the stacks, over to A's and C's stack vents.
+    for (const [s, v] of [[stackA, ventA], [stackC, ventC]] as const) {
+      routes.branch(ctx, { level: ground, domain: "pipe", size: pipe(ventIn), system: vent, trunk: ventB.segment(1), height: ventHeight(10), points: [{ x: ft(stackB.x), y: ft(stackB.y) }, { x: ft(s.x), y: ft(s.y) }], to: routes.atRunEnd(v.segment(1), "end") });
+    }
+
+    // Size the vent system. Proposes only; pass apply: true to write the sizes.
+    const sized = plumbing.sizeSystem(ctx, { system: vent.id, plumbingEdition: "2021" });
+    if (!sized.ok) throw new Error(sized.reason ?? "Vent sizing failed.");
+    const header = sized.proposals.filter((p) => p.ventKind === "vent_header");
+    const stackVents = sized.proposals.filter((p) => p.ventKind === "stack_vent");
+    ctx.report("Vent header joining three stacks", {
+      dfuVented: sized.totalLoad ?? null,
+      errors: sized.issues.filter((i) => i.severity === "error").map((i) => i.message),
+      vents: sized.proposals.map((p) => ({ pipe: p.segmentId, kind: p.ventKind, dfu: p.dfu, developedFt: p.developedLengthFt, stacks: p.stacks, drawn: p.currentLabel, needed: p.proposedLabel, change: p.change, governs: p.governs })),
+    });
+    ctx.label(`Vent header: ${stackVents.length} stack vent pipes and ${header.length} header pipe(s); header sized on ${header[0]?.dfu ?? "?"} DFU from ${header[0]?.stacks?.length ?? 0} stacks.`);
+  },
+});
+```
+
 ## Export 3D object
 
 Air handler in a room with fine GLB/OBJ exports (isolated unit + room).
@@ -8312,6 +8590,77 @@ export default defineScript({
       ctx.note({ publicNote: "Drew test pipes and checked only the clashes near the new ones." });
     }
     ctx.label("Check clashes near new pipes");
+  },
+});
+```
+
+## Pipe iso in the context of the building
+
+Fits a saved 3D view to three cold-water pipes (`fitElements`), looks from the south-east and renders it: the camera aims at the fitted box, the picture clips to it, and linked architectural IFC draws as halftone context. Pipes in the next bay and on the floor above stay out. `regionMm` on a render is paper mm, not model mm.
+
+Run it: `npm run example -- pipe-iso-in-context`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/pipe-iso-in-context.ts`](../../packages/bim-script/examples/pipe-iso-in-context.ts).
+
+```ts
+/**
+ * A coordination iso of a few pipes in the context of the building: fit a
+ * saved 3D view to the pipes, look from the south-east, and render it.
+ *
+ * The view's 3D crop box is fitted to the three cold-water pipes (grown out
+ * to the levels and grid lines around them), the camera aims at that box,
+ * and the picture is clipped to it: the far equipment run and the floor above
+ * stay out. On a model with a linked architectural IFC, the host draws the
+ * linked walls inside the box as halftone context (`linkedModels: false`
+ * leaves them out). `regionMm` on a render is in PAPER millimetres of the
+ * printed view, not model millimetres, so this script frames the pipes with
+ * the view's own fit instead.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- pipe-iso-in-context`.
+ */
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system", "wall", "grid"] },
+  parameters: {},
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
+    for (const level of [l1, l2]) {
+      building.walls(ctx, { level, points: [at(0, 0), at(80, 0), at(80, 40), at(0, 40)], closed: true, thickness: inch(8), height: ft(12) });
+    }
+    building.grid(ctx, { level: l1, label: "1", from: at(0, -5), to: at(0, 45) });
+    building.grid(ctx, { level: l1, label: "2", from: at(30, -5), to: at(30, 45) });
+    building.grid(ctx, { level: l1, label: "3", from: at(80, -5), to: at(80, 45) });
+
+    // The pipes the iso is about: a cold-water branch in the west bay, 9 ft up.
+    const branch = routes.along(ctx, {
+      level: l1, domain: "pipe", size: routes.pipe(inch(1), "copper"), height: ft(9),
+      system: { id: "iso-dcw", kind: "domestic_cold_water", name: "DCW" },
+      points: [at(4, 10), at(20, 10), at(20, 30), at(26, 30)],
+    });
+    // Unrelated work the picture must leave out: a pipe in the east bay and one on Level 2.
+    const east = routes.along(ctx, {
+      level: l1, domain: "pipe", size: routes.pipe(inch(2), "copper"), height: ft(9),
+      system: { id: "iso-dhw", kind: "domestic_hot_water", name: "DHW" },
+      points: [at(50, 10), at(75, 10)],
+    });
+    const above = routes.along(ctx, {
+      level: l2, domain: "pipe", size: routes.pipe(inch(2), "copper"), height: ft(9),
+      system: { id: "iso-dcw-2", kind: "domestic_cold_water", name: "DCW L2" },
+      points: [at(4, 20), at(26, 20)],
+    });
+
+    const pipes = [branch.segment(1), branch.segment(2), branch.segment(3)];
+    const iso = documents.view3d(ctx, { name: "DCW branch iso", fitElements: pipes, lookFrom: "south_east", projection: "orthographic", id: "iso-dcw-branch" });
+    documents.renderView(ctx, iso, { label: "DCW branch iso", maxPx: 1400 });
+
+    ctx.report("Iso", { view: iso, fitted: pipes, leftOut: [east.segment(1), above.segment(1)] });
+    ctx.note({ publicNote: "Coordination iso of the DCW branch, fitted to its pipes." });
+    ctx.label("DCW branch iso");
   },
 });
 ```

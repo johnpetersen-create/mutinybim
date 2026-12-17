@@ -6,7 +6,8 @@
  * Level 2 as unit 2B by one `copy_to_levels`. M-205 shows both plans.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { buildSheetSceneFor, sceneToSvg, validateModel, type BimElement, type Ceiling, type PartInstance, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
+import { buildSheetSceneFor, DEFAULT_GROUP_ID, executeCommand, sceneToSvg, scheduleV2Paper, validateModel, type BimElement, type Ceiling, type PartInstance, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { TYPICAL_FLOOR_MAIN, TYPICAL_FLOOR_SHEET, TYPICAL_FLOOR_VIEWPORTS, TYPICAL_FLOOR_VIEWS } from "../src/seed/showcase-typical-floors";
 
 const FT = 304.8;
@@ -36,6 +37,29 @@ describe("Showcase M-205: copy a unit to a typical floor (#1275)", () => {
       expect(detail).toContain(mark);
       expect(building).not.toContain(mark);
     }
+  });
+
+  it("counts only building air devices on M-101, even when a project uses the same type and mark as a study", () => {
+    const view = m.elements["view-sched-air"];
+    if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("missing M-101 air device schedule");
+    const def = view.props.scheduleV2;
+    const members = (model: typeof m) => {
+      const rows = openScheduleWithFallback(model, def, { viewId: view.id, revision: model.revision }).rows();
+      return rows.rowElementIds?.flat().sort();
+    };
+    const building = ["eg-1", "eg-2", "rg-1", "rg-2", "sd-1", "sd-2", "sd-3", "sd-4"];
+    expect(members(m)).toEqual(building);
+    const paper = scheduleV2Paper(m, def);
+    if (paper.kind !== "list") throw new Error("expected an air device list");
+    expect(paper.table.evaluated.rows.map((row) => [row[0], row[3]])).toEqual([
+      ["EG-1", "2 ea"], ["RG-1", "2 ea"], ["SD-1", "4 ea"], ["GRAND TOTAL", "8 ea"],
+    ]);
+
+    // Only membership changes. These devices keep their original marks, types and levels.
+    const ids = ["m205-sd-2b-1", "m401-eg-1"];
+    const moved = executeCommand(m, { type: "assign_elements_to_group", ids, groupId: DEFAULT_GROUP_ID });
+    if (!moved.ok) throw new Error(moved.error.message);
+    expect(members(moved.model)).toEqual([...building, ...ids].sort());
   });
 
   it("keeps heights above each floor and renumbers the marks", () => {

@@ -58,7 +58,14 @@ export type ScriptImageRenderer = (
   args: { project_id: string; model_id?: string },
   model: ModelState,
   requests: readonly ScriptRenderRequest[],
+  /** What the tool loaded for these renders: the linked models a saved 3D view draws as context (`renderScriptRequests` `linked3d`). */
+  context?: ScriptRenderContext,
 ) => Promise<readonly ScriptRenderedImage[]>;
+
+/** What `bim_run_script` hands an image renderer besides the model. */
+export interface ScriptRenderContext {
+  readonly linkedSources?: readonly LinkedSurfaceSource[];
+}
 
 /** One exported 3D/BIM file produced for a script's `ctx.export` / `documents.exportModel` request. */
 export interface ScriptExportedFile {

@@ -1,4 +1,7 @@
-import type { UnitSystem } from "../../display-units";
+import { metricStockSizeText, type UnitSystem } from "../../display-units";
+import type { RunSize } from "../types";
+import { pipeMaterialRow } from "./material-rows";
+import { pipeSpec, type PipeProduct, type PipeProductSize } from "./specs";
 
 /**
  * Metric nominal size (DN, ISO 6708) for the inch nominal sizes below 4".
@@ -20,6 +23,7 @@ const DN_BELOW_4_IN: ReadonlyArray<readonly [inches: number, dn: number]> = [
 ];
 
 const IN = 25.4;
+const NOMINAL_TOLERANCE_IN = 0.001;
 
 /**
  * The DN of a nominal size stored in mm. Sizes are stored as inches × 25.4 (3" is 76.2), so
@@ -28,10 +32,10 @@ const IN = 25.4;
  */
 export function nominalDn(nominalMm: number): number {
   const inches = nominalMm / IN;
-  const listed = DN_BELOW_4_IN.find(([i]) => Math.abs(i - inches) < 0.001);
+  const listed = DN_BELOW_4_IN.find(([i]) => Math.abs(i - inches) < NOMINAL_TOLERANCE_IN);
   if (listed) return listed[1];
   const whole = Math.round(inches);
-  if (whole >= 4 && Math.abs(whole - inches) < 0.001) return whole * 25;
+  if (whole >= 4 && Math.abs(whole - inches) < NOMINAL_TOLERANCE_IN) return whole * 25;
   return Math.round(nominalMm);
 }
 
@@ -47,7 +51,35 @@ export function nominalDnText(nominalMm: number): string {
   return `DN${nominalDn(nominalMm)}`;
 }
 
-/** A nominal size in the model's units: inches as people say them (`1½"`) or DN (`DN40`). */
-export function nominalText(nominalMm: number, units: UnitSystem | undefined, inchText: (mm: number) => string): string {
-  return units === "metric" ? nominalDnText(nominalMm) : inchText(nominalMm);
+type PipeSize = Extract<RunSize, { shape: "pipe" }>;
+
+/** Resolve both label parts against the exact material. A fallback for hydraulic
+ * dimensions cannot supply a different product's size or dimension ratio. */
+export function nominalText(size: PipeSize, units: UnitSystem | undefined, inchText: (mm: number) => string, includeSpec = false): string {
+  if (units !== "metric" && !(includeSpec && size.spec)) return inchText(size.nominalMm);
+  const product = pipeSpec(size.materialId ?? size.material, size.spec);
+  const inches = size.nominalMm / IN;
+  const row = product?.sizes.find((r) => Math.abs(r.nominalIn - inches) < NOMINAL_TOLERANCE_IN);
+  const nominal = units === "metric" ? metricDesignation(size, product, row) : undefined;
+  const label = nominal ?? inchText(size.nominalMm);
+  if (!includeSpec || !size.spec) return label;
+  const spec = row?.designation ?? product?.specLabel ?? size.spec.replace(/_/g, " ");
+  return spec ? `${label} ${spec}` : label;
+}
+
+function metricDesignation(size: PipeSize, product: PipeProduct | null, row: PipeProductSize | undefined): string | undefined {
+  if (row && product?.metricNominal === "dn") return nominalDnText(row.nominalIn * IN);
+  if (product?.metricNominal === "label" && row?.label) return row.label;
+  const inches = size.nominalMm / IN;
+  if (!product && size.materialId !== undefined && size.spec === undefined) {
+    const material = pipeMaterialRow(size.materialId);
+    if (material?.fallback === size.material) {
+      const listed = material.dnSizesIn?.find((n) => Math.abs(n - inches) < NOMINAL_TOLERANCE_IN);
+      if (listed !== undefined) return nominalDnText(listed * IN);
+    }
+  }
+  // The inch formatter rounds to eighths. Keep raw metric inputs such as
+  // 110 mm exact instead of rounding to 4⅜" or asserting a catalogue DN.
+  if (Math.abs(inches - Math.round(inches * 8) / 8) >= NOMINAL_TOLERANCE_IN) return metricStockSizeText(size.nominalMm);
+  return undefined;
 }

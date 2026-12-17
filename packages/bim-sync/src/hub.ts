@@ -32,7 +32,9 @@ import { actorColor, type ActorRef, type ScheduleServerMessage } from "./schedul
 import { ScheduleSubscriptions, type ScheduleMetrics } from "./schedules/subscriptions";
 import type { Sequencer } from "./sequencer";
 import { StaleLeaseError, type CommitOutcome } from "./store";
-import { BRANCHES_MERGE_INTO_FEATURE, BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_UNAVAILABLE, HISTORY_REVISION_READS_FEATURE, isBranchClientMessage } from "./branches/protocol";
+import { BRANCHES_MERGE_INTO_FEATURE, BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_UNAVAILABLE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, isBranchClientMessage } from "./branches/protocol";
+import { BranchRefusal } from "./branches/registry";
+import { answerUndoHistory } from "./branches/undo-history";
 import type { PrincipalLineage } from "./authorization";
 import { isLineageClientMessage, LINEAGE_OLDER_SERVER_WORDS, LINEAGES_ROLES_FEATURE } from "./lineages/protocol";
 import type { LineageService } from "./lineages/service";
@@ -237,6 +239,7 @@ export class SyncHub {
     // Each feature is advertised only by a hub that serves it.
     const served = [
       ...(options.readSaveReceipt ? [PROTOCOL_FEATURES.saveReceipts] : []),
+      HISTORY_UNDO_READS_FEATURE,
       ...(options.branches ? [BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE] : []),
       ...(options.branches?.servesCoverage() ? [HISTORY_COVERAGE_READ_FEATURE] : []),
       ...(options.branches?.servesMergeInto() ? [BRANCHES_MERGE_INTO_FEATURE] : []),
@@ -443,6 +446,17 @@ export class SyncHub {
       this.sendTo(conn, { type: "denied", reason: "Sign in to this project first" });
       return;
     }
+    if (msg.type === "undo_history" && !this.options.branches) {
+      // Main with no branch service: the history is this hub's own sequencer's (#1335).
+      const read = { headRevision: async () => (await this.sequencer.head()).revision, changesBetween: async (from: number, to: number) => (await this.sequencer.changesSince(from)).filter((cs) => cs.revision <= to) };
+      const reply = await answerUndoHistory(msg.requestId, msg.revision, read, null, (head) => this.visibleRevision(conn.id, head), msg.recent === true).catch((err: unknown) => {
+        if (err instanceof BranchRefusal) return { type: "request_refused" as const, requestId: msg.requestId, reason: err.message };
+        throw err;
+      });
+      const why = reply.type === "undo_history_result" ? this.unreadableHistory(conn.id, reply.changesets) : null;
+      this.sendTo(conn, why ? { type: "request_refused", requestId: msg.requestId, reason: why } : reply);
+      return;
+    }
     if (isBranchClientMessage(msg)) {
       const branches = this.options.branches;
       const reply = branches ? await branches.handle(msg, principal, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
@@ -455,7 +469,9 @@ export class SyncHub {
       }
       const why = reply.type === "state_at_result"
         ? this.unreadablePartType(conn.id, Object.values(reply.elements).filter((el) => el !== null)) // full-scan-ok: bounded history reply for requested ids, including tombstones
-        : null;
+        : reply.type === "undo_history_result"
+          ? this.unreadableHistory(conn.id, reply.changesets)
+          : null;
       this.sendTo(conn, why ? { type: "request_refused", requestId: msg.requestId, reason: why } : reply);
       return;
     }
@@ -996,6 +1012,17 @@ export class SyncHub {
     const definitions = commandPartDefinitions(out.command);
     if (definitions === null) return "This change carries an unreadable part definition. Reload the page to open the current model.";
     return this.unreadablePartType(connectionId, [...out.elements, ...Object.values(out.before ?? {}).filter((el): el is BimElement => el !== null)], definitions);
+  }
+
+  /** Why this connection can't be sent these whole changesets (an `undo_history` answer), records and before-images both, or null. */
+  private unreadableHistory(connectionId: string, changesets: readonly Changeset[]): string | null {
+    for (const cs of changesets) {
+      const definitions = commandPartDefinitions(cs.command);
+      if (definitions === null) return "This history carries an unreadable part definition. Reload the page to open the current model.";
+      const why = this.unreadablePartType(connectionId, [...cs.elements, ...Object.values(cs.before ?? {}).filter((el): el is BimElement => el !== null)], definitions);
+      if (why) return why;
+    }
+    return null;
   }
 
   /**

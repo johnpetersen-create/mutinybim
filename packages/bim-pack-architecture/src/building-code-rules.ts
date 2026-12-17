@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { BimElement, ModelState } from "@permitzip/bim-kernel";
+import { recordsOfKinds, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { resolveRuleConfig, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 import { BUILDING_CODE_CHECKS, type BuildingCodeCheck, type CodeCheckItem, type CodeParams, type CodeStatus, type Once } from "./building-code";
 import { lintScene, modelScene } from "./building-code-geometry";
@@ -100,8 +100,9 @@ export function reviewBuildingCode(model: ModelState, options: BuildingCodeRevie
   };
   const only = options.rules ? new Set(options.rules) : null;
   const ids = options.ids ? new Set(options.ids) : null;
-  const subjects = Object.values(model.elements)
-    .filter((el): el is BimElement => !!el && (!ids || ids.has(el.id)))
+  const subjectKinds = [...new Set(BUILDING_CODE_CHECKS.filter((c) => !only || only.has(c.id)).flatMap((c) => c.kinds))];
+  const subjects = recordsOfKinds(model.elements, subjectKinds)
+    .filter((el): el is BimElement => !ids || ids.has(el.id))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const out: CodeCheckItem[] = [];
   const seen = new Set<string>();

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { canonicalJson, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import type { ModelSlice, ScriptOutput } from "@permitzip/bim-script";
+import { landingOf, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
 
 /**
@@ -69,7 +69,8 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
     const changed = new Set<string>();
     const previewCtx = { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } };
     for (const batch of output.batches) {
-      const applied = withUpgradePolicy((f) => features.has(f), () => executeCommand(model, batch, previewCtx));
+      const landing = landingOf(batch, previewCtx, slice.undo);
+      const applied = withUpgradePolicy((f) => features.has(f), () => executeCommand(model, landing.command, landing.context));
       if (!applied.ok) return { refused: applied.error.message, kernel_code: applied.error.code, element_ids: [...applied.error.elementIds] };
       for (const id of applied.changedIds) changed.add(id);
       for (const id of applied.removedIds) changed.add(id);

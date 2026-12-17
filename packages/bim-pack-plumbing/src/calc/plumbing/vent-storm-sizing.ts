@@ -5,7 +5,8 @@ import type { CalcStep, Citation } from "@permitzip/bim-calc";
 import { isAirAdmittanceVent } from "../../checks/venting";
 import { absZ, changeFindings, checkSlopePrecision, labelOf, lengthFt, MM_PER_FT, proposalOf, segOf } from "./sizing-common";
 import { ventByTable } from "./vent-table";
-import type { PipeSizeProposal, PipeSizingFinding, PipeSizingRole, PipeSystemSizing, SizingOutcome, systemSizingMode } from "./system-sizing";
+import { stackAt, type StackView } from "../../plumbing/stacks";
+import type { PipeSizeProposal, PipeSizingFinding, PipeSizingRole, PipeSystemSizing, SizingOutcome, systemSizingMode, VentKind } from "./system-sizing";
 
 /** Vents are read with the drains they relieve: a vent takeoff on a drain is followed onto that drain. */
 const runNeighbours = (elements: Parameters<typeof systemRunNeighbours>[0], node: string): string[] => systemRunNeighbours(elements, node, { acrossSystems: true });
@@ -162,9 +163,19 @@ interface SanitaryView {
 
 /** Where a vent connection drains: a sanitary walk node, the units it brings, and in which walk. */
 interface Served {
+  readonly node: Node;
   readonly dfu: number;
   readonly sanitary: { readonly view: SanitaryView; readonly walk: PipeLoadWalk; readonly node: Node } | null;
+  /** The drainage stack the connection's drain reaches first on its way to the outfall, if any. */
+  readonly stack: StackView | null;
+  /** The vent joins that stack's own pipe (a stack vent or vent stack connection), not a fixture or a horizontal drain. */
+  readonly onStack: boolean;
+  /** The vent joins a horizontal drain directly (a relief vent). */
+  readonly onDrain: boolean;
 }
+
+/** A stack vent rises from the top of the stack: a vent joining within this of the stack's top continues it. */
+const STACK_TOP_TOLERANCE_MM = 300;
 
 function sanitaryViews(model: ModelState, sanitarySizing: (systemId: string) => PipeSystemSizing | null): SanitaryView[] {
   const out: SanitaryView[] = [];
@@ -188,6 +199,85 @@ function sanitaryViews(model: ModelState, sanitarySizing: (systemId: string) => 
 function findSanitary(views: readonly SanitaryView[], match: (walk: PipeLoadWalk, n: Node) => boolean): Served["sanitary"] {
   for (const view of views) for (const walk of view.walks) for (const n of walk.walk.order) if (match(walk, n)) return { view, walk, node: n };
   return null;
+}
+
+/**
+ * The drainage stacks sanitary walk nodes belong to, read from the same stack
+ * catalog `plumbing.manageStack` lists (its DFU at the base is what 906.1
+ * sizes a stack vent on). `own` is the stack a node is part of; `via` the
+ * first stack a node's drain reaches on its way to the outfall. Memoised per
+ * model read, so each pipe is looked up once.
+ */
+function stackFinder(model: ModelState) {
+  const byElement = new Map<string, StackView | null>();
+  const own = (n: Node): StackView | null => {
+    if (n.includes("#")) return null;
+    const el = model.elements[n];
+    if (el?.kind !== "run_segment" && el?.kind !== "run_fitting") return null;
+    let s = byElement.get(n);
+    if (s === undefined) {
+      s = stackAt(model.elements, n as ElementId);
+      byElement.set(n, s);
+    }
+    return s;
+  };
+  const viaMemo = new Map<PipeLoadWalk, Map<Node, StackView | null>>();
+  const via = (walk: PipeLoadWalk, n: Node): StackView | null => {
+    let memo = viaMemo.get(walk);
+    if (!memo) viaMemo.set(walk, (memo = new Map()));
+    const path: Node[] = [];
+    let found: StackView | null = null;
+    for (let a: Node | null | undefined = n; a !== null && a !== undefined; a = walk.walk.parent.get(a)) {
+      const known = memo.get(a);
+      if (known !== undefined) {
+        found = known;
+        break;
+      }
+      path.push(a);
+      const s = own(a);
+      if (s) {
+        found = s;
+        break;
+      }
+    }
+    for (const p of path) memo.set(p, found);
+    return found;
+  };
+  return { own, via };
+}
+
+/**
+ * The units on the stacks a vent serves: each stack's DFU at its base (the
+ * stack catalog's number); a stack the catalog can't total counts the units
+ * vented on it instead.
+ */
+function sumStackDfu(stacksServed: readonly StackView[], served: readonly Served[]): number {
+  let sum = 0;
+  for (const s of stacksServed) {
+    const base = s.dfuAtBase;
+    sum += base !== null && base > 0 ? base : served.filter((x) => x.stack?.key === s.key).reduce((t, x) => t + x.dfu, 0);
+  }
+  return sum;
+}
+
+/**
+ * A stack's diameter for 906.1: the larger of what is drawn and what its
+ * sizing requires, along its whole height. Reading the drawn size keeps a
+ * vent from being cut below half a stack that stays as drawn.
+ */
+function stackDiameter(model: ModelState, s: StackView, proposedBySeg: ReadonlyMap<string, number>): number {
+  let inches = s.sizeIn ?? 0;
+  for (const id of s.chain.pieces) {
+    const seg = model.elements[id];
+    if (seg?.kind !== "run_segment") continue;
+    inches = Math.max(inches, nominalInOf(seg.size), proposedBySeg.get(id) ?? 0);
+  }
+  return inches;
+}
+
+/** A stack's name in a sentence: its number when it has one. */
+function stackName(s: StackView): string {
+  return s.number ? `stack ${s.number}` : `the stack at ${s.key}`;
 }
 
 /** The sanitary pipe where every served connection's drain comes together, its size (as the sizing requires it, else drawn) and role. */
@@ -215,7 +305,8 @@ function drainServed(model: ModelState, served: readonly Served[]): { readonly s
       const p = view.sizing?.proposals.find((x) => x.segmentId === seg.id);
       // Drains without sizing proposals still have a drawn size and a stack axis.
       const role: PipeSizingRole | null = p?.role ?? (vertical(seg) ? "stack" : null);
-      return { segment: seg, inches: p?.proposedIn ?? nominalInOf(seg.size), role };
+      // The larger of what is drawn and what its sizing requires: a 3" drain that only needs 1-1/2" is still a 3" drain to vent.
+      return { segment: seg, inches: Math.max(p?.proposedIn ?? 0, nominalInOf(seg.size)), role };
     }
     return null;
   };
@@ -246,6 +337,10 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
     pushTo(pointIdsOn, end.elementId, lp.id);
   }
   const views = sanitaryViews(model, sanitarySizing);
+  const stacks = stackFinder(model);
+  // The size each drain pipe requires (its sizing proposal), to read a stack at no less than that.
+  const proposedBySeg = new Map<string, number>();
+  for (const v of views) for (const p of v.sizing?.proposals ?? []) proposedBySeg.set(p.segmentId, p.proposedIn);
   const inSystem = (n: Node) => members.has(n);
   // A node is walked into when it is this vent's piping, a fixture's vent end, or a load point on the vent; another system's pipe is a vent connection to it.
   const walkable = (n: Node): boolean => {
@@ -312,7 +407,7 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
     }
     const rootNode = root.node;
     const tree = treeFrom(model, nodes, rootNode, (n) => inSystem(n) || n === rootNode, (n) => pointIdsOn.get(n) ?? []);
-    // What each connection beyond the vent brings.
+    // What each connection beyond the vent brings, and the drainage stack its drain reaches.
     const served = new Map<Node, Served>();
     for (const n of tree.order) {
       if (n === tree.root || inSystem(n)) continue;
@@ -326,14 +421,16 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
               return other?.kind === "load_point" && other.id !== el.id && other.mark === mark;
             })
           : null;
-        served.set(n, { dfu, sanitary });
+        served.set(n, { node: n, dfu, sanitary, stack: sanitary ? stacks.via(sanitary.walk, sanitary.node) : null, onStack: false, onDrain: false });
       } else if (n.includes("#")) {
         const partId = pipeNodeId(n);
         const sanitary = findSanitary(views, (_w, s) => s.includes("#") && pipeNodeId(s) === partId);
-        served.set(n, { dfu: sanitary ? (sanitary.walk.own.get(sanitary.node) ?? 0) : 0, sanitary });
+        served.set(n, { node: n, dfu: sanitary ? (sanitary.walk.own.get(sanitary.node) ?? 0) : 0, sanitary, stack: sanitary ? stacks.via(sanitary.walk, sanitary.node) : null, onStack: false, onDrain: false });
       } else if (el?.kind === "run_segment" || el?.kind === "run_fitting") {
         const sanitary = findSanitary(views, (_w, s) => s === n);
-        served.set(n, { dfu: sanitary ? (sanitary.walk.load.get(sanitary.node) ?? 0) : 0, sanitary });
+        // A vent on a stack's own pipe vents the stack; on a horizontal drain it relieves that drain.
+        const own = sanitary ? stacks.own(n) : null;
+        served.set(n, { node: n, dfu: sanitary ? (sanitary.walk.load.get(sanitary.node) ?? 0) : 0, sanitary, stack: own ?? (sanitary ? stacks.via(sanitary.walk, sanitary.node) : null), onStack: own !== null, onDrain: sanitary !== null && own === null });
       }
     }
     // Developed length from the open air to where the walk enters each node (a branch counts from where it leaves its pipe, not the pipe's far end).
@@ -354,7 +451,8 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
       const seg = segOf(model, n);
       at.set(n, seg ? nearestEnd(model, seg, attach) : attach);
     }
-    const farEnd = (n: Node) => (d0.get(n) ?? 0) + (segOf(model, n)?.systemId === system.id ? lengthFt(segOf(model, n) as RunSegment) : 0);
+    const isVentPipe = (n: Node) => segOf(model, n)?.systemId === system.id;
+    const farEnd = (n: Node) => (d0.get(n) ?? 0) + (isVentPipe(n) ? lengthFt(segOf(model, n) as RunSegment) : 0);
     const beyond = new Map<Node, { readonly served: Served[]; readonly farFt: number }>();
     for (let i = tree.order.length - 1; i >= 0; i--) {
       const n = tree.order[i];
@@ -370,58 +468,132 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
       }
       beyond.set(n, { served: list, farFt: far });
     }
-    const rootBeyond = beyond.get(tree.root);
-    totalVented += (rootBeyond?.served ?? []).reduce((sum, s) => sum + s.dfu, 0);
-    longest = Math.max(longest, rootBeyond?.farFt ?? 0);
-    // Stack vents and vent stacks: vertical vents serving a stack. Their developed length runs to the open air (906.1 note a); every other vent's runs to the vent stack or stack vent it joins (906.3).
+    const pieceStacks = new Map<string, StackView>();
+    let pieceLoose = 0;
+    for (const s of served.values()) {
+      if (s.stack) pieceStacks.set(s.stack.key, s.stack);
+      else if (!s.onDrain) pieceLoose += s.dfu;
+    }
+    const pieceDrainMax = Math.max(0, ...[...served.values()].filter((s) => s.onDrain).map((s) => s.dfu));
+    totalVented += pieceStacks.size > 0 || pieceDrainMax > 0 ? Math.max(sumStackDfu([...pieceStacks.values()], [...served.values()]) + pieceLoose, pieceDrainMax) : (beyond.get(tree.root)?.served ?? []).reduce((sum, s) => sum + s.dfu, 0);
+    longest = Math.max(longest, beyond.get(tree.root)?.farFt ?? 0);
+    // 906.1 vents: a vent pipe that a stack's own pipe vents through (a stack vent or vent stack, and a 904.5 header where
+    // several join), a vertical vent where the drains it serves come together in a stack, a vent stack in the stack catalog
+    // serving a stack, and every pipe that carries one of those on to the open air.
     const drainOf = new Map<Node, ReturnType<typeof drainServed>>();
-    const isStackVent = new Set<Node>();
-    for (const n of tree.order) {
-      const seg = segOf(model, n);
+    const stackClass = new Set<Node>();
+    for (let i = tree.order.length - 1; i >= 0; i--) {
+      const n = tree.order[i];
+      // Fittings on the vent pass a stack vent through (an elbow in a header is part of it).
+      if (n === undefined || !inSystem(n)) continue;
       const b = beyond.get(n);
-      if (!seg || seg.systemId !== system.id || !b || b.served.length === 0) continue;
+      if (!b || b.served.length === 0) continue;
+      const carriesStackVent = (tree.children.get(n) ?? []).some((k) => stackClass.has(k));
+      const onStack = b.served.some((s) => s.onStack);
+      const seg = isVentPipe(n) ? (segOf(model, n) as RunSegment) : null;
+      if (!seg) {
+        if (carriesStackVent || onStack) stackClass.add(n);
+        continue;
+      }
       const drain = drainServed(model, b.served);
       drainOf.set(n, drain);
-      if (vertical(seg) && drain?.role === "stack") isStackVent.add(n);
+      const ventStackRun = vertical(seg) && b.served.some((s) => s.stack !== null) && stacks.own(n) !== null;
+      if (carriesStackVent || onStack || (vertical(seg) && drain?.role === "stack") || ventStackRun) stackClass.add(n);
     }
+    // 906.1 note a: a stack vent or vent stack's developed length runs from its vent connection to the open air.
+    const classFar = new Map<Node, number>();
+    for (let i = tree.order.length - 1; i >= 0; i--) {
+      const n = tree.order[i];
+      if (n === undefined || !stackClass.has(n)) continue;
+      let far = farEnd(n);
+      for (const k of tree.children.get(n) ?? []) {
+        if (stackClass.has(k)) far = Math.max(far, classFar.get(k) ?? 0);
+        const s = served.get(k);
+        if (s && (s.onStack || s.onDrain)) far = Math.max(far, d0.get(k) ?? 0);
+      }
+      classFar.set(n, far);
+    }
+    // Every other vent's developed length runs to the vent stack or stack vent it joins (906.3).
     const joinsAt = new Map<Node, number>();
     for (const n of tree.order) {
       const p = tree.parent.get(n);
-      joinsAt.set(n, p === null || p === undefined ? 0 : isStackVent.has(p) && !isStackVent.has(n) ? (d0.get(n) ?? 0) : (joinsAt.get(p) ?? 0));
+      joinsAt.set(n, p === null || p === undefined ? 0 : stackClass.has(p) && !stackClass.has(n) ? (d0.get(n) ?? 0) : (joinsAt.get(p) ?? 0));
     }
     for (const n of tree.order) {
-      const seg = segOf(model, n);
-      if (!seg || seg.systemId !== system.id) continue;
+      if (!isVentPipe(n)) continue;
+      const seg = segOf(model, n) as RunSegment;
       const b = beyond.get(n);
       if (!b || b.served.length === 0) continue;
-      const dfu = b.served.reduce((sum, s) => sum + s.dfu, 0);
-      const stackVent = isStackVent.has(n);
-      const developed = Math.max(b.farFt, farEnd(n)) - (stackVent ? 0 : (joinsAt.get(n) ?? 0));
       const drain = drainOf.get(n) ?? null;
       const label = labelOf(model, seg);
-      const carries = `${round(dfu, 2)} DFU vented, ${round(developed, 1)} ft developed length${drain ? `, serving the ${nominalLabel(drain.inches)}" ${drain.role === "stack" ? "stack" : "drain"}` : ""}`;
       let inches: number;
       let governs: string;
       let role: PipeSizingRole;
-      if (stackVent && drain) {
-        anyStack = true;
+      let ventKind: VentKind;
+      let dfu: number;
+      let developed: number;
+      let carries: string;
+      let stackNames: string[] = [];
+      if (stackClass.has(n)) {
         role = "vent_stack";
-        const t = ventByTable(drain.inches, dfu, developed);
+        anyStack = true;
+        const byKey = new Map<string, StackView>();
+        for (const s of b.served) if (s.stack) byKey.set(s.stack.key, s.stack);
+        const served906 = [...byKey.values()].sort((x, y) => (x.number ?? x.key).localeCompare(y.number ?? y.key, undefined, { numeric: true }));
+        stackNames = served906.map(stackName);
+        const loose = b.served.filter((s) => s.stack === null && !s.onDrain).reduce((sum, s) => sum + s.dfu, 0);
+        const drainMax = Math.max(0, ...b.served.filter((s) => s.onDrain).map((s) => s.dfu));
+        // 906.1: the units connected to the stack, at its base; a vent tied into a drain counts at least what that drain carries.
+        dfu = served906.length > 0 ? Math.max(sumStackDfu(served906, b.served) + loose, drainMax) : b.served.reduce((sum, s) => sum + s.dfu, 0);
+        const sized = served906.map((s) => stackDiameter(model, s, proposedBySeg));
+        const largest = Math.max(drain?.inches ?? 0, ...sized);
+        if (served906.length >= 2) {
+          ventKind = "vent_header";
+          // 904.5: from the base of the most distant stack to the open air, as a direct extension of one stack.
+          let far = classFar.get(n) ?? farEnd(n);
+          for (const s of b.served) {
+            if (!s.onStack || !s.stack) continue;
+            const z = at.get(s.node)?.z ?? s.stack.chain.bottomMm;
+            far = Math.max(far, (d0.get(s.node) ?? 0) + Math.max(0, z - s.stack.chain.bottomMm) / MM_PER_FT);
+          }
+          developed = far;
+        } else {
+          const top = b.served.some((s) => s.onStack && s.stack !== null && (at.get(s.node)?.z ?? -Infinity) >= s.stack.chain.topMm - STACK_TOP_TOLERANCE_MM);
+          ventKind = top ? "stack_vent" : "vent_stack";
+          developed = Math.max(classFar.get(n) ?? 0, farEnd(n));
+        }
+        // A header is sized as one stack carrying them all: the table's stack row is never smaller than one that lists that many units.
+        const rowStack = ventKind === "vent_header" ? Math.max(largest, ipcTables.TABLE_906_1.find((r) => r.stackIn >= largest - 1e-9 && r.dfu >= dfu - 1e-9)?.stackIn ?? largest) : largest;
+        const kindWords = ventKind === "vent_header" ? `vent header joining ${stackNames.join(", ")}` : ventKind === "stack_vent" ? "stack vent" : "vent stack";
+        carries = `${round(dfu, 2)} DFU vented, ${round(developed, 1)} ft developed length, serving the ${nominalLabel(largest)}" stack (${kindWords}${ventKind !== "vent_header" && stackNames.length === 1 ? `, ${stackNames[0]}` : ""})`;
+        if (largest <= 0) {
+          findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: `The ${label}: the stack it vents has no size, so Table 906.1 can't be read` });
+          continue;
+        }
+        const t = ventByTable(rowStack, dfu, developed);
         if ("reason" in t) {
           findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: `The ${label}: ${t.reason}` });
           continue;
         }
-        inches = Math.max(t.inches, drain.inches / 2, VENT_MIN_IN);
-        governs = inches > t.inches + 1e-9 ? `906.1: half the ${nominalLabel(drain.inches)}" stack, 1-1/4" least` : `Table 906.1 (${nominalLabel(t.row.stackIn)}" stack, ${t.row.dfu} DFU row)`;
+        inches = Math.max(t.inches, largest / 2, VENT_MIN_IN);
+        const table = `Table 906.1 (${nominalLabel(t.row.stackIn)}" stack, ${t.row.dfu} DFU row)`;
+        governs = inches > t.inches + 1e-9 ? `906.1: half the ${nominalLabel(largest)}" stack, 1-1/4" least` : ventKind === "vent_header" ? `904.5 header, ${table}` : table;
       } else {
         role = "branch_vent";
-        const required = TABLE_710_1_2.find((r) => r.branch >= dfu - 1e-9)?.nominalIn ?? null;
-        if (required === null) {
+        dfu = b.served.reduce((sum, s) => sum + s.dfu, 0);
+        developed = Math.max(b.farFt, farEnd(n)) - (joinsAt.get(n) ?? 0);
+        const relief = b.served.some((s) => s.onDrain);
+        ventKind = relief ? "relief_vent" : b.served.length === 1 ? "individual_vent" : "branch_vent";
+        carries = `${round(dfu, 2)} DFU vented, ${round(developed, 1)} ft developed length${drain ? `, serving the ${nominalLabel(drain.inches)}" ${drain.role === "stack" ? "stack" : "drain"}` : ""}`;
+        const byTable = TABLE_710_1_2.find((r) => r.branch >= dfu - 1e-9)?.nominalIn ?? null;
+        if (byTable === null && !(relief && drain)) {
           findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: `The ${label}: ${round(dfu, 2)} DFU is beyond Table 710.1(2), so 906.2 has no drain to halve` });
           continue;
         }
+        // A relief vent's drain is the one it is tied into, at the size that drain requires.
+        const required = relief && drain ? Math.max(byTable ?? 0, drain.inches) : (byTable ?? 0);
         const half = Math.max(required / 2, VENT_MIN_IN);
-        governs = half > required / 2 + 1e-9 ? '906.2: 1-1/4" least' : `906.2: half the ${nominalLabel(required)}" drain Table 710.1(2) requires`;
+        governs = half > required / 2 + 1e-9 ? '906.2: 1-1/4" least' : `906.2: half the ${nominalLabel(required)}" drain ${relief && drain && drain.inches >= (byTable ?? 0) ? "it relieves" : "Table 710.1(2) requires"}`;
         inches = half;
         if (developed > VENT_UPSIZE_OVER_FT) {
           const base = listedAtLeast(seg, half) ?? half;
@@ -439,7 +611,7 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
         findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: `The ${label}'s product doesn't come as large as ${nominalLabel(inches)}"` });
         continue;
       }
-      proposals.push(proposalOf(seg, label, role, listed, carries, governs));
+      proposals.push({ ...proposalOf(seg, label, role, listed, carries, governs), ventKind, dfu: round(dfu, 2), developedLengthFt: round(developed, 1), ...(stackNames.length > 0 ? { stacks: stackNames } : {}) });
     }
     for (const [n, s] of served) {
       if (s.sanitary === null && s.dfu > 0) findings.push({ code: "walk", severity: "warning", elementId: n.includes("#") ? pipeNodeId(n) : n, message: `${labelFor(model, n)} vents a fixture whose drain isn't in a sanitary system, so the drain it serves is unknown; vents there are sized on 906.2 alone` });
@@ -451,7 +623,8 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
     const n = valveEnds.size;
     steps.push({ label: "Air admittance valves", detail: `${n} valve${n === 1 ? " ends" : "s end"} this vent. Sizing does not check ${n === 1 ? "its" : "their"} installation: the air-admittance-valve-check rule checks branch, height, vent size and a vent to the open air (918.3.1, 918.4, 918.7); listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review.`, cite: [ipcCite(ipc, "aav_branch"), ipcCite(ipc, "aav_location"), ipcCite(ipc, "aav_open_air")] });
   }
-  if (anyStack) steps.push({ label: "Stack vents and vent stacks", detail: "Table 906.1 by the stack's size, the units vented and the developed length; at least half the stack and 1-1/4 in.", cite: [ipcCite(ipc, "vent_stack")] });
+  if (anyStack) steps.push({ label: "Stack vents and vent stacks", detail: "Table 906.1 by the stack's size (drawn or required, the larger), the units on the stack at its base and the developed length from the vent connection to the open air; at least half the stack and 1-1/4 in.", cite: [ipcCite(ipc, "vent_stack")] });
+  if (proposals.some((p) => p.ventKind === "vent_header")) steps.push({ label: "Vent headers", detail: "Where stack vents or vent stacks join a header to one terminal: Table 906.1 on the sum of the stacks' units and the longest developed length from the base of the most distant stack to the open air, as a direct extension of one stack.", cite: [ipcCite(ipc, "vent_header"), ipcCite(ipc, "vent_stack")] });
   steps.push({ label: "Other vents", detail: `Half the drain Table 710.1(2) requires for the units vented, 1-1/4 in. at least, one size up over ${VENT_UPSIZE_OVER_FT} ft`, cite: [ipcCite(ipc, "vent_branch"), ipcCite(ipc, "branch_stack")] });
   changeFindings(proposals, findings);
   return {

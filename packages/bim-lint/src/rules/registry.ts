@@ -122,11 +122,20 @@ export interface RuleDef {
   /** Specific owners to recheck when their named targets change, including deleted target ids. */
   readersOf?(index: Pick<IndexState, "wallsAttachedTo">, changedIds: readonly string[]): Iterable<BimElement>;
   /**
-   * The rule only reports clash pairs measured from the element (see
-   * RuleContext.pairsFrom), so when `pairsFrom` is set it has nothing to say
-   * about an element outside it and the engine doesn't call it there.
+   * Restrict the rule to pair subjects (see RuleContext.pairsFrom), except
+   * for edits whose declared dependencies reach the whole edit scope.
    */
   readonly pairsOnly?: boolean;
+  /** Obstacles whose edits must also recheck nearby pair subjects, even when
+   * the obstacle runs pair rules itself. Supply the maximum search distance
+   * beyond the normal clash tolerance, in millimetres. */
+  readonly pairObstacles?: {
+    readonly kinds: readonly LintElementKind[];
+    readonly paddingMm?: number;
+    /** Recheck this rule across the existing edit scope when any of these
+     * kinds change. Use for associations that need no physical contact. */
+    readonly fullScopeOn?: readonly LintElementKind[];
+  };
   /**
    * Where the rule runs among the others, lower first (built-in groups are
    * 100–1200 in steps of 100). A rule without one runs after every ranked

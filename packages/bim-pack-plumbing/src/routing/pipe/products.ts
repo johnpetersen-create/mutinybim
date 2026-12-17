@@ -220,6 +220,9 @@ function product(s: StoredSpec): PipeProduct {
     services: s.services,
     sizes: s.sizes,
     ...(s.nominalBodyReviewToleranceMm === undefined ? {} : { nominalBodyReviewToleranceMm: s.nominalBodyReviewToleranceMm }),
+    // PP-R stores the inch size it replaces, but is ordered by its metric OD.
+    // CSST labels are approximate manufacturer EHDs, not nominal designations.
+    ...(s.material === "csst" ? {} : { metricNominal: s.material === "pp_r" ? "label" : "dn" }),
     roughnessMm: s.roughnessMm,
     hazenWilliamsC: s.hazenWilliamsC,
     manningN: s.manningN,
