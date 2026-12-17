@@ -987,6 +987,8 @@ export const checks = {
    * Evaluate configurable spatial containment & routing-zone policy rules (layered
    * `addon -> firm -> project` plus any ad-hoc `rules` passed here) across matching
    * run segments using an O(N) 2D spatial grid over walls, ceilings, slabs and spaces.
+   * Set wallFaceClearanceMm on a rule to check the outside width including wrap
+   * along the entire segment. Check framing, openings and fittings separately.
    */
   routingZones(ctx: ScriptContext, options: RoutingZonesSpec = {}): RoutingZoneReport {
     return onWorking(ctx, "checks.routingZones", (model) =>

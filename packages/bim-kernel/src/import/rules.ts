@@ -31,7 +31,7 @@ import { elementSolid } from "../drawing/solids";
 import { OPENING_SILL_KEY, OPENING_VOID_ROW } from "../hosting/rows";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { wallBaseAtMm } from "../placement/surface-bind";
-import { areaHolesProblem } from "../placement/area-holes";
+import { areaHolesProblem, areaRingsProblem } from "../placement/area-holes";
 import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { drawnWidth } from "../routing/pipe/geometry";
@@ -41,6 +41,7 @@ import { boxFromEvidence, matchesPartBox } from "./box-evidence";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { unevenLayers } from "./uneven-layers";
+import { selfIntersects } from "../spaces/space-geometry";
 import { cutBody, cutFoot, cutTop, highestFoot, withoutTopCuts, type CutBody } from "./wall-top";
 import { FOOT_CUTS, OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTION, type ImportExtrusion, type ImportFeature, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
@@ -592,6 +593,9 @@ const ceiling: ImportRuleDef = {
   },
 };
 
+/** A room whose floor is further than this from its level gets a report note, mm. */
+const ROOM_FLOOR_NOTE_MM = 10;
+
 const room: ImportRuleDef = {
   id: "kernel.room",
   label: "Rooms",
@@ -601,10 +605,23 @@ const room: ImportRuleDef = {
     if (typeof level === "string") return fail(level);
     // #61: a room's shafts come back with it, as the area placement's holes, so its floor area stays net.
     const prism = holedPrism(p.geometry);
-    if (!prism) return fail(p.geometry.unread ? `its outline is ${p.geometry.unread}` : "its outline couldn't be read as a floor plan");
+    if (!prism) {
+      const { unread } = p.geometry;
+      // Faces read but not one prism (a sloped or stepped ceiling, say): the importer says why in those words.
+      if (unread?.startsWith("faces ")) return fail(`its shape is ${unread}, and a room here is one floor outline with upright sides to a flat ceiling`);
+      return fail(unread ? `its outline is ${unread}` : "its outline couldn't be read as a floor plan");
+    }
     const outline = prism.outline.map(roundPlan);
+    // Validate the rounded placement as stored. Even a closed shell can describe intersecting shafts.
     const holes = prism.holes.map((h) => h.map(roundPlan));
+    const problem = areaRingsProblem(outline, holes);
+    if (problem) return fail(selfIntersects(outline) ? "its outline crosses itself" : `its floor outline can't be kept (${problem})`);
+    // As with slabs, IfcRelVoidsElement cuts are separate from the prism's own profile holes.
+    if ((p.openings ?? 0) > 0) return fail("the file cuts openings separately, so the room's net floor area can't be verified");
     const net = outlineArea(outline) - holes.reduce((sum, h) => sum + outlineArea(h), 0);
+    // A room keeps its outline and area only: say what of the file it doesn't keep, where that matters.
+    const off = prism.bottom - level.elevationMm;
+    if (Math.abs(off) > ROOM_FLOOR_NOTE_MM) ctx.note(`${nameOf(p)}: its floor is ${lengthText(Math.abs(off))} ${off > 0 ? "above" : "below"} its level in the file, and a room here sits on its level`);
     const record: Room = {
       ...base(ctx, p, level),
       kind: "room",

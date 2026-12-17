@@ -15,6 +15,7 @@ import {
   elementValues,
   exampleFoldingLeaves,
   END_INVERT_KEY,
+  evaluateRoutingZones,
   executeCommand,
   extractLinkedWalls,
   lineStyleFor,
@@ -4047,7 +4048,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "add_field_block",
       itemId: "blk-m301-psych",
       sheetId: "sheet-m301",
-      at: { x: 45, y: 208 },
+      at: { x: 45, y: 270 },
       block: {
         template: "Psychrometric design conditions and coil check",
         title: "PSYCHROMETRIC DESIGN CONDITIONS & COIL SCHEDULE",
@@ -7942,6 +7943,15 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  // Snapshot the actual L1 header against the nominal wall faces without
+  // adding a blanket wall-only policy to unrelated distribution runs.
+  const headerId = dcwL1Header();
+  const headerCheck = evaluateRoutingZones(m, {
+    segmentIds: [headerId], onlyRuleIds: ["sample.header"],
+    rules: [{ id: "sample.header", label: "Wet wall fit", severity: "warning",
+      citation: { source: "Showcase coordination example" }, appliesTo: { domains: ["pipe"] },
+      allowedZones: ["wall_cavity"], wallFaceClearanceMm: 5 }],
+  });
   // Sheet G-027 (#1128): the project's own check rule settings, kept in the model as the "Project"
   // `lint_settings` record, so every check of the Showcase (the Coordination pane, a script, the tool
   // server) starts from them. The sheet prints the same settings the record holds.
@@ -7949,7 +7959,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "save_catalog_entry", entry: { type: "lint_settings", name: "Project", note: SHOWCASE_RULE_SETTINGS_NOTE, rules: SHOWCASE_RULE_SETTINGS } },
     { type: "create_sheet", sheetId: "sheet-g027-rules", number: "G-027", name: "CHECK RULE SETTINGS", discipline: "general", group: "Coordination", sortOrder: 814 },
     { type: "add_drawing_item", itemId: "g027-frame", ownerId: "sheet-g027-rules", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
-    { type: "add_drawing_item", itemId: "g027-hdr-rule", ownerId: "sheet-g027-rules", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    { type: "add_drawing_item", itemId: "g027-hdr-rule", ownerId: "sheet-g027-rules", shape: "line", points: [{ x: 20, y: 36 }, { x: 336, y: 36 }] },
     { type: "create_text_note", itemId: "note-g027-rules", ownerId: "sheet-g027-rules", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
       paragraphs: [
         { runs: [{ text: "PROJECT CHECK RULE SETTINGS  •  KEPT IN THE MODEL", bold: true }] },
@@ -7963,6 +7973,10 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "• Set them in Manage, Coordination, Rules (open a rule), or from a script with checks.configureRules. List them with checks.rules." }] },
         { runs: [{ text: "• A script's change is a staged edit: nothing is saved until a person approves the preview." }] },
         { runs: [{ text: `• Basis: ${SHOWCASE_RULE_SETTINGS_NOTE}` }] },
+        { runs: [{ text: "" }] },
+        { runs: [{ text: "WET WALL   /   L1 COLD WATER HEADER AT SETUP", bold: true }] },
+        { runs: [{ text: `${headerId}   •   ${headerCheck.checkedSegments === 0 ? "Unchecked" : headerCheck.violations.length ? "Review route" : "Fits"}   •   Sample allowance of 5 mm from the outside surface to each wall face.` }] },
+        { runs: [{ text: "Run checks.routingZones with wallFaceClearanceMm set to 5. Review fittings and framing separately." }] },
       ],
     },
   ]);

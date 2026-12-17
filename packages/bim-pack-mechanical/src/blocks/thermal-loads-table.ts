@@ -22,6 +22,8 @@ import {
   type BlockTableDef,
   type ElementId,
   type LoadPointElement,
+  tableUnits,
+  type BlockTableModel,
   type ModelState,
   type PartInstance,
   type QuantityBag,
@@ -235,7 +237,7 @@ function spaceDisplayLabel(elements: Elements, b: SpaceAnalyticalBoundaries): st
   return b.spaceNumber ? `${b.spaceNumber} ${b.spaceName}`.trim() : b.spaceName || b.spaceId;
 }
 
-function formatSiteLine(model: Pick<ModelState, "elements">): string {
+function formatSiteLine(model: BlockTableModel): string {
   const site = siteOf(model);
   const label = site.location?.label ?? "Unassigned site (sea-level default)";
   const cz = site.climate?.climateZone ? `Climate Zone ${site.climate.climateZone}` : "Climate Zone —";
@@ -245,7 +247,8 @@ function formatSiteLine(model: Pick<ModelState, "elements">): string {
   const baroKpa = convert(baroPa, "Pa", "kPa");
   const baroPsi = convert(baroPa, "Pa", "psi");
   const baroInHg = convert(baroPa, "Pa", "inHg");
-  return `Site: ${label} · ${cz}${station} · Elev. ${fmtInt(elevFt)} ft · ISA Barometric Pressure ${fmtFixed(baroKpa, 2)} kPa (${fmtFixed(baroPsi, 2)} psia / ${fmtFixed(baroInHg, 2)} in.Hg)`;
+  const elev = tableUnits(model)("ft", "length", 0);
+  return `Site: ${label} · ${cz}${station} · Elev. ${elev.text(elevFt)} ${elev.symbol} · ISA Barometric Pressure ${fmtFixed(baroKpa, 2)} kPa${elev.same ? ` (${fmtFixed(baroPsi, 2)} psia / ${fmtFixed(baroInHg, 2)} in.Hg)` : ""}`;
 }
 
 const HVAC_LOADS_HEADER = [
@@ -261,13 +264,24 @@ const HVAC_LOADS_HEADER = [
   "ft²/Ton",
 ].join(" | ");
 
+/** The metric schedule: SI loads in kW, airflow in L/s, and cooling density in W/m² in place of ft²/ton. */
+function metricHvacLoadsHeader(area: string, load: string, air: string): string {
+  return ["Space", `Floor Area (${area})`, "Ext Wall / WWR", `Cooling Sens (${load})`, `Cooling Lat (${load})`, `Cooling Total (${load})`, `Heating (${load})`, `Supply (${air})`, "W/m²"].join(" | ");
+}
+
+/** Cooling per floor area, W/m², from Btu/h and ft²: `—` with no load or no floor. */
+function coolingDensityText(coolingBtuh: number | null, floorFt2: number): string {
+  const floorM2 = convert(floorFt2, "ft2", "m2");
+  return coolingBtuh === null || floorM2 <= 1e-6 ? "—" : fmtInt(convert(coolingBtuh, "Btu/h", "W") / floorM2);
+}
+
 /**
  * Renders the live space-by-space HVAC Heating & Cooling Loads schedule block
  * combining 3D analytical boundaries (`extractModelAnalyticalBoundaries`) and
  * per-space calculated HVAC `load_point` records.
  */
 export function renderHvacLoadsTable(
-  model: Pick<ModelState, "elements">,
+  model: BlockTableModel,
   scope: ThermalTableScope = { kind: "model" },
 ): RenderedBlock {
   const fullModel = asFullModel(model);
@@ -288,7 +302,15 @@ export function renderHvacLoadsTable(
   }
 
   const allLoads = elementsOfKind(elements, "load_point");
-  const lines: string[] = [HVAC_LOADS_HEADER];
+  const unitOf = tableUnits(model);
+  const area = unitOf("ft2", "area", 0);
+  const load = unitOf("Btu/h", "thermal_power", 0, 2);
+  const air = unitOf("cfm", "flow_air", 0);
+  const vol = unitOf("ft3", "volume", 0);
+  const metric = !area.same;
+  const lines: string[] = [metric ? metricHvacLoadsHeader(area.symbol, load.symbol, air.symbol) : HVAC_LOADS_HEADER];
+  const wallCell = (wallFt2: number, pct: number): string =>
+    wallFt2 > 0.5 ? `${area.text(wallFt2)} ${area.symbol} / ${fmtFixed(pct, 0)}%` : `0 ${area.symbol} / —`;
 
   let totalFloorFt2 = 0;
   let totalVolumeFt3 = 0;
@@ -360,22 +382,20 @@ export function renderHvacLoadsTable(
     if (shown.includes(b)) {
       const tons = loads.coolingTotalBtuh !== null ? convert(loads.coolingTotalBtuh, "Btu/h", "ton_r") : null;
       const ft2PerTon = tons !== null && tons > 1e-6 ? floorFt2 / tons : null;
-      const extWwrCell =
-        extWallFt2 > 0.5 ? `${fmtInt(extWallFt2)} ft² / ${fmtFixed(wwrPct, 0)}%` : "0 ft² / —";
       const badge = b.isConvex ? "" : " [NC]";
 
       lines.push(
         [
           `${label}${badge}`,
-          fmtInt(floorFt2),
-          extWwrCell,
-          fmtIntOrDash(loads.coolingSensibleBtuh),
-          fmtIntOrDash(loads.coolingLatentBtuh),
-          fmtIntOrDash(loads.coolingTotalBtuh),
-          fmtFixedOrDash(tons, 2),
-          fmtIntOrDash(loads.heatingTotalBtuh),
-          fmtIntOrDash(loads.supplyCfm),
-          fmtIntOrDash(ft2PerTon),
+          area.text(floorFt2),
+          wallCell(extWallFt2, wwrPct),
+          load.text(loads.coolingSensibleBtuh),
+          load.text(loads.coolingLatentBtuh),
+          load.text(loads.coolingTotalBtuh),
+          ...(metric ? [] : [fmtFixedOrDash(tons, 2)]),
+          load.text(loads.heatingTotalBtuh),
+          air.text(loads.supplyCfm),
+          metric ? coolingDensityText(loads.coolingTotalBtuh, floorFt2) : fmtIntOrDash(ft2PerTon),
         ].join(" | "),
       );
     }
@@ -388,15 +408,15 @@ export function renderHvacLoadsTable(
   lines.push(
     [
       "TOTAL / SUMMARY",
-      fmtInt(totalFloorFt2),
-      totalExtWallFt2 > 0.5 ? `${fmtInt(totalExtWallFt2)} ft² / ${fmtFixed(totalWwrPct, 0)}%` : "0 ft² / —",
-      fmtIntOrDash(anySens ? totalSensBtuh : null),
-      fmtIntOrDash(anyLat ? totalLatBtuh : null),
-      fmtIntOrDash(anyCool ? totalCoolBtuh : null),
-      fmtFixedOrDash(totalTons, 2),
-      fmtIntOrDash(anyHeat ? totalHeatBtuh : null),
-      fmtIntOrDash(anySupply ? totalSupplyCfm : null),
-      fmtIntOrDash(totalFt2PerTon),
+      area.text(totalFloorFt2),
+      wallCell(totalExtWallFt2, totalWwrPct),
+      load.text(anySens ? totalSensBtuh : null),
+      load.text(anyLat ? totalLatBtuh : null),
+      load.text(anyCool ? totalCoolBtuh : null),
+      ...(metric ? [] : [fmtFixedOrDash(totalTons, 2)]),
+      load.text(anyHeat ? totalHeatBtuh : null),
+      air.text(anySupply ? totalSupplyCfm : null),
+      metric ? coolingDensityText(anyCool ? totalCoolBtuh : null, totalFloorFt2) : fmtIntOrDash(totalFt2PerTon),
     ].join(" | "),
   );
 
@@ -406,10 +426,10 @@ export function renderHvacLoadsTable(
 
   if (anyCool || anyHeat || anySupply) {
     const parts: string[] = [];
-    if (anyCool && totalTons !== null) parts.push(`Cooling ${fmtInt(totalCoolBtuh)} Btu/h (${fmtFixed(totalTons, 2)} tons)`);
-    if (anyHeat) parts.push(`Heating ${fmtInt(totalHeatBtuh)} Btu/h`);
-    if (anySupply) parts.push(`Supply ${fmtInt(totalSupplyCfm)} CFM`);
-    parts.push(`Volume ${fmtInt(totalVolumeFt3)} ft³`);
+    if (anyCool && totalTons !== null) parts.push(metric ? `Cooling ${load.text(totalCoolBtuh)} ${load.symbol}` : `Cooling ${fmtInt(totalCoolBtuh)} Btu/h (${fmtFixed(totalTons, 2)} tons)`);
+    if (anyHeat) parts.push(`Heating ${load.text(totalHeatBtuh)} ${load.symbol}`);
+    if (anySupply) parts.push(`Supply ${air.text(totalSupplyCfm)} ${air.symbol}`);
+    parts.push(`Volume ${vol.text(totalVolumeFt3)} ${vol.symbol}`);
     lines.push(`Result: ${parts.join(" · ")}`);
   } else {
     lines.push("Result: No thermal load_point calculations recorded on spaces in this scope yet.");
@@ -539,7 +559,20 @@ function stateFromDesignCondition(
   };
 }
 
-function formatPsychStateRow(pointLabel: string, basisLabel: string, state: PsychrometricState): string {
+function formatPsychStateRow(metric: boolean, pointLabel: string, basisLabel: string, state: PsychrometricState): string {
+  // SI moist-air enthalpy uses the 0 °C datum. Converting Btu/lb directly
+  // would carry over the IP 0 °F datum and overstate every absolute value.
+  if (metric) {
+    return [
+      pointLabel,
+      basisLabel,
+      fmtFixed(state.dryBulbC, 1),
+      fmtFixed(state.wetBulbC, 1),
+      fmtFixed(state.dewPointC, 1),
+      fmtFixed(convert(state.humidityRatioKgPerKg, "kg/kg", "g/kg"), 2),
+      fmtFixed(state.enthalpyKJPerKg, 1),
+    ].join(" | ");
+  }
   const dbF = convert(state.dryBulbC, "degC", "degF");
   const wbF = convert(state.wetBulbC, "degC", "degF");
   const dpF = convert(state.dewPointC, "degC", "degF");
@@ -592,7 +625,7 @@ const PSYCH_STATE_HEADER = [
  * Multi-Zone Ventilation schedule block at the model's ISA site barometric pressure.
  */
 export function renderPsychrometricCoilTable(
-  model: Pick<ModelState, "elements">,
+  model: BlockTableModel,
   scope: ThermalTableScope = { kind: "model" },
 ): RenderedBlock {
   const fullModel = asFullModel(model);
@@ -738,54 +771,53 @@ export function renderPsychrometricCoilTable(
       ? coilProcess(oaDoas.state, laState, convert(designOaCfm, "cfm", "m3/s"))
       : null;
 
-  const lines: string[] = [PSYCH_STATE_HEADER];
-  lines.push(formatPsychStateRow("OA — Summer DB (RTU)", summerDbCond.label, oaSummer.state));
-  if (oaDoas && doasEnthCond) {
-    lines.push(formatPsychStateRow("OA — Peak Enthalpy (DOAS)", doasEnthCond.label, oaDoas.state));
-  }
+  const unitOf = tableUnits(model);
+  const power = unitOf("Btu/h", "thermal_power", 0, 2);
+  const capacity = unitOf("ton_r", "thermal_power", 2);
+  const air = unitOf("cfm", "flow_air", 0);
+  const condensate = unitOf("lb/h", "mass_flow", 1);
+  const metric = !power.same;
+  const flow = (cfm: number): string => `${air.text(cfm)} ${air.symbol}`;
+  const capacityText = (tons: number, ipDigits = 2): string =>
+    fmtFixed(convert(tons, "ton_r", capacity.unit), metric ? 2 : ipDigits);
+  const temperature = (state: PsychrometricState, degF: number): string =>
+    metric ? `${fmtFixed(state.dryBulbC, 1)}°C` : `${degF}°F`;
+  const lines = [metric
+    ? "State Point | Basis / Condition | DB (°C) | WB (°C) | DP (°C) | W (g/kg) | h (kJ/kg)"
+    : PSYCH_STATE_HEADER];
+  const stateRow = (label: string, basis: string, state: PsychrometricState): void => {
+    lines.push(formatPsychStateRow(metric, label, basis, state));
+  };
+  stateRow("OA — Summer DB (RTU)", summerDbCond.label, oaSummer.state);
+  if (oaDoas && doasEnthCond) stateRow("OA — Peak Enthalpy (DOAS)", doasEnthCond.label, oaDoas.state);
   if (oaWinter && winterCond) {
-    lines.push(
-      formatPsychStateRow(
-        "OA — Winter Heating",
-        oaWinter.assumedRh ? `${winterCond.label} (50% RH ref)` : winterCond.label,
-        oaWinter.state,
-      ),
-    );
+    stateRow("OA — Winter Heating", oaWinter.assumedRh ? `${winterCond.label} (50% RH ref)` : winterCond.label, oaWinter.state);
   }
-  lines.push(formatPsychStateRow("RA — Indoor Return", `${INDOOR_COOLING_DB_F}°F / ${INDOOR_COOLING_RH * 100}% RH Design`, raState));
-  lines.push(
-    formatPsychStateRow(
-      "MA — Mixed Air",
-      `${fmtFixed(oaPct, 0)}% OA (${fmtInt(designOaCfm)} CFM) / ${fmtFixed(raPct, 0)}% RA`,
-      mixed.state,
-    ),
-  );
-  lines.push(
-    formatPsychStateRow(
-      "LA — Leaving Coil",
-      `${LEAVING_COIL_DB_F}°F / ${Math.round(LEAVING_COIL_RH * 100)}% RH Leaving`,
-      laState,
-    ),
-  );
+  stateRow("RA — Indoor Return", `${temperature(raState, INDOOR_COOLING_DB_F)} / ${INDOOR_COOLING_RH * 100}% RH Design`, raState);
+  stateRow("MA — Mixed Air", `${fmtFixed(oaPct, 0)}% OA (${flow(designOaCfm)}) / ${fmtFixed(raPct, 0)}% RA`, mixed.state);
+  stateRow("LA — Leaving Coil", `${temperature(laState, LEAVING_COIL_DB_F)} / ${Math.round(LEAVING_COIL_RH * 100)}% RH Leaving`, laState);
 
   // Subtable: Coil Load, Equipment Capacity Verification, and Multi-Zone ASHRAE 62.1 Ev / Vot
   lines.push("Section: COOLING COIL, EQUIPMENT & ASHRAE 62.1 MULTI-ZONE VERIFICATION");
   lines.push("Check / Parameter | Calculated / Design | Unit | Basis / Rated Verification");
   lines.push(
-    `Coil Sensible Load | ${fmtInt(coilSensBtuh)} | Btu/h | MA→LA @ ${fmtInt(designSupplyCfm)} CFM (SHR ${fmtFixed(coil.sensibleHeatRatio, 2)})`,
+    `Coil Sensible Load | ${power.text(coilSensBtuh)} | ${power.symbol} | MA→LA @ ${flow(designSupplyCfm)} (SHR ${fmtFixed(coil.sensibleHeatRatio, 2)})`,
   );
   lines.push(
-    `Coil Latent Load | ${fmtInt(coilLatBtuh)} | Btu/h | Condensate ${fmtFixed(condensateLbHr, 1)} lb/h`,
+    `Coil Latent Load | ${power.text(coilLatBtuh)} | ${power.symbol} | Condensate ${condensate.text(condensateLbHr)} ${condensate.symbol}`,
   );
-  lines.push(
-    `Coil Total Load | ${fmtInt(coilTotBtuh)} | Btu/h | ${fmtFixed(coilTons, 2)} tons (1.08→${fmtFixed(coil.sensibleFactorIp, 2)}, 4.5→${fmtFixed(coil.totalFactorIp, 2)})`,
-  );
+  // On SI sheets show the dry-air mass flow and enthalpy drop used by the
+  // coil calculation instead of the density-corrected IP shortcut factors.
+  const coilBasis = metric
+    ? `${fmtFixed(coil.dryAirMassFlowKgPerS, 3)} kg/s × ${fmtFixed(Math.abs(coil.entering.enthalpyKJPerKg - coil.leaving.enthalpyKJPerKg), 2)} kJ/kg`
+    : `${fmtFixed(coilTons, 2)} tons (1.08→${fmtFixed(coil.sensibleFactorIp, 2)}, 4.5→${fmtFixed(coil.totalFactorIp, 2)})`;
+  lines.push(`Coil Total Load | ${power.text(coilTotBtuh)} | ${power.symbol} | ${coilBasis}`);
 
   if (doasCoil) {
     const doasTotBtuh = Math.abs(convert(doasCoil.totalWatts, "W", "Btu/h"));
-    const doasTons = convert(doasTotBtuh, "Btu/h", "ton_r");
+    const doasCapacity = metric ? "" : `${fmtFixed(convert(doasTotBtuh, "Btu/h", "ton_r"), 2)} tons @ `;
     lines.push(
-      `DOAS Peak-Enthalpy OA Load | ${fmtInt(doasTotBtuh)} | Btu/h | ${fmtFixed(doasTons, 2)} tons @ ${fmtInt(designOaCfm)} CFM OA (SHR ${fmtFixed(doasCoil.sensibleHeatRatio, 2)})`,
+      `DOAS Peak-Enthalpy OA Load | ${power.text(doasTotBtuh)} | ${power.symbol} | ${doasCapacity}${flow(designOaCfm)} OA (SHR ${fmtFixed(doasCoil.sensibleHeatRatio, 2)})`,
     );
   }
 
@@ -797,7 +829,7 @@ export function renderPsychrometricCoilTable(
     const utilPct = ratedTons > 0 ? (governingTons / ratedTons) * 100 : 0;
     const statusWord = governingTons <= ratedTons + 1e-6 ? "MEETS" : "EXCEEDS";
     lines.push(
-      `${unitMark} Cooling Capacity Check | ${fmtFixed(governingTons, 2)} / ${fmtFixed(ratedTons, 2)} | tons | ${unitTitle} (${fmtFixed(utilPct, 0)}% util — ${statusWord})`,
+      `${unitMark} Cooling Capacity Check | ${capacityText(governingTons)} / ${capacityText(ratedTons)} | ${capacity.symbol} | ${unitTitle} (${fmtFixed(utilPct, 0)}% util — ${statusWord})`,
     );
   }
 
@@ -806,17 +838,16 @@ export function renderPsychrometricCoilTable(
     lines.push(
       `ASHRAE 62.1 Multi-Zone Ev | ${fmtFixed(multiZone.ev, 3)} | — | Critical: ${critLabel} (Xs = ${multiZone.xs !== null ? fmtFixed(multiZone.xs, 3) : "—"})`,
     );
-    const oaCheckText =
-      multiZone.unitOutdoorAirCfm !== null
-        ? `${fmtInt(multiZone.votCfm)} / ${fmtInt(multiZone.unitOutdoorAirCfm)}`
-        : fmtInt(multiZone.votCfm);
-    const oaBasis =
-      multiZone.unitComparison === "meets"
-        ? `Vou = ${fmtInt(multiZone.vouCfm)} CFM, Vps = ${fmtInt(multiZone.vpsCfm)} CFM (MEETS, +${fmtInt(multiZone.unitMarginCfm ?? 0)} CFM)`
-        : multiZone.unitComparison === "short"
-          ? `Vou = ${fmtInt(multiZone.vouCfm)} CFM, Vps = ${fmtInt(multiZone.vpsCfm)} CFM (SHORT by ${fmtInt(Math.abs(multiZone.unitMarginCfm ?? 0))} CFM)`
-          : `Vou = ${fmtInt(multiZone.vouCfm)} CFM, Vps = ${fmtInt(multiZone.vpsCfm)} CFM`;
-    lines.push(`ASHRAE 62.1 Required Intake Vot | ${oaCheckText} | CFM | ${oaBasis}`);
+    const oaCheckText = multiZone.unitOutdoorAirCfm !== null
+      ? `${air.text(multiZone.votCfm)} / ${air.text(multiZone.unitOutdoorAirCfm)}`
+      : air.text(multiZone.votCfm);
+    const oaCheck = multiZone.unitComparison === "meets"
+      ? ` (MEETS, +${flow(multiZone.unitMarginCfm ?? 0)})`
+      : multiZone.unitComparison === "short"
+        ? ` (SHORT by ${flow(Math.abs(multiZone.unitMarginCfm ?? 0))})`
+        : "";
+    const oaBasis = `Vou = ${flow(multiZone.vouCfm)}, Vps = ${flow(multiZone.vpsCfm)}${oaCheck}`;
+    lines.push(`ASHRAE 62.1 Required Intake Vot | ${oaCheckText} | ${air.symbol} | ${oaBasis}`);
   } else if (unit) {
     unresolved.push("multi_zone_ventilation");
     lines.push(
@@ -828,13 +859,14 @@ export function renderPsychrometricCoilTable(
   const summaryBits: string[] = [];
   if (ratedTons !== null) {
     summaryBits.push(
-      `${unitMark} (${unitTitle}) ${fmtFixed(ratedTons, 1)}-ton rated vs. ${fmtFixed(governingTons, 2)} tons ${governingLabel} (${fmtFixed(coilTons, 2)} tons coil, SHR ${fmtFixed(coil.sensibleHeatRatio, 2)})`,
+      `${unitMark} (${unitTitle}) ${capacityText(ratedTons, 1)}${metric ? ` ${capacity.symbol}` : "-ton"} rated vs. ${capacityText(governingTons)} ${capacity.symbol} ${governingLabel} (${capacityText(coilTons)} ${capacity.symbol} coil, SHR ${fmtFixed(coil.sensibleHeatRatio, 2)})`,
     );
   } else {
-    summaryBits.push(`Coil load ${fmtInt(coilTotBtuh)} Btu/h (${fmtFixed(coilTons, 2)} tons, SHR ${fmtFixed(coil.sensibleHeatRatio, 2)})`);
+    const tons = metric ? "" : `${fmtFixed(coilTons, 2)} tons, `;
+    summaryBits.push(`Coil load ${power.text(coilTotBtuh)} ${power.symbol} (${tons}SHR ${fmtFixed(coil.sensibleHeatRatio, 2)})`);
   }
   if (multiZone && multiZone.ev !== null && multiZone.votCfm !== null) {
-    summaryBits.push(`ASHRAE 62.1 Ev = ${fmtFixed(multiZone.ev, 3)}, Vot = ${fmtInt(multiZone.votCfm)} CFM`);
+    summaryBits.push(`ASHRAE 62.1 Ev = ${fmtFixed(multiZone.ev, 3)}, Vot = ${flow(multiZone.votCfm)}`);
   }
   lines.push(`Result: ${summaryBits.join("; ")}.`);
 
@@ -842,11 +874,11 @@ export function renderPsychrometricCoilTable(
     const marginTons = ratedTons - governingTons;
     if (marginTons >= -1e-6) {
       lines.push(
-        `PASS: ${unitMark} (${unitTitle}) ${fmtFixed(ratedTons, 1)} tons >= ${fmtFixed(governingTons, 2)} tons ${governingLabel} (+${fmtFixed(Math.max(0, marginTons), 2)} tons reserve).`,
+        `PASS: ${unitMark} (${unitTitle}) ${capacityText(ratedTons, 1)} ${capacity.symbol} >= ${capacityText(governingTons)} ${capacity.symbol} ${governingLabel} (+${capacityText(Math.max(0, marginTons))} ${capacity.symbol} reserve).`,
       );
     } else {
       lines.push(
-        `FAIL: ${unitMark} (${unitTitle}) ${fmtFixed(ratedTons, 1)} tons < ${fmtFixed(governingTons, 2)} tons ${governingLabel} (short ${fmtFixed(Math.abs(marginTons), 2)} tons).`,
+        `FAIL: ${unitMark} (${unitTitle}) ${capacityText(ratedTons, 1)} ${capacity.symbol} < ${capacityText(governingTons)} ${capacity.symbol} ${governingLabel} (short ${capacityText(Math.abs(marginTons))} ${capacity.symbol}).`,
       );
     }
   }
@@ -854,16 +886,17 @@ export function renderPsychrometricCoilTable(
   if (multiZone && multiZone.ev !== null && multiZone.votCfm !== null && multiZone.unitOutdoorAirCfm !== null) {
     if (multiZone.unitComparison === "meets") {
       lines.push(
-        `PASS: ${unitMark} OA intake ${fmtInt(multiZone.unitOutdoorAirCfm)} CFM >= ASHRAE 62.1 Vot ${fmtInt(multiZone.votCfm)} CFM (Ev = ${fmtFixed(multiZone.ev, 3)}, critical zone: ${multiZone.criticalZoneName ?? "—"}).`,
+        `PASS: ${unitMark} OA intake ${flow(multiZone.unitOutdoorAirCfm)} >= ASHRAE 62.1 Vot ${flow(multiZone.votCfm)} (Ev = ${fmtFixed(multiZone.ev, 3)}, critical zone: ${multiZone.criticalZoneName ?? "—"}).`,
       );
     } else if (multiZone.unitComparison === "short") {
       lines.push(
-        `FAIL: ${unitMark} OA intake ${fmtInt(multiZone.unitOutdoorAirCfm)} CFM < ASHRAE 62.1 Vot ${fmtInt(multiZone.votCfm)} CFM (short ${fmtInt(Math.abs(multiZone.unitMarginCfm ?? 0))} CFM).`,
+        `FAIL: ${unitMark} OA intake ${flow(multiZone.unitOutdoorAirCfm)} < ASHRAE 62.1 Vot ${flow(multiZone.votCfm)} (short ${flow(Math.abs(multiZone.unitMarginCfm ?? 0))}).`,
       );
     }
   }
 
   lines.push(formatSiteLine(model));
+  if (metric) lines.push("Reference: Moist-air enthalpy in kJ/kg of dry air, ASHRAE SI datum at 0 °C.");
   lines.push(
     "Reference: ASHRAE Fundamentals Ch. 1 (Hyland–Wexler) moist-air psychrometrics at ISA site pressure; ASHRAE 62.1-2019 Normative Appendix A multi-zone Ev.",
   );
