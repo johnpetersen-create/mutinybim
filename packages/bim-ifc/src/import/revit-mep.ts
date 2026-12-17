@@ -1,4 +1,4 @@
-import type { ImportGroup, ParamValue } from "@permitzip/bim-kernel";
+import { inchesOfDn, type ImportGroup, type ParamValue } from "@permitzip/bim-kernel";
 
 /**
  * What Revit writes on each pipe, duct and fitting in its own property sets, read where the IFC objects for it are
@@ -111,11 +111,6 @@ export function statedRunLengthMm(lengths: Readonly<Record<string, Readonly<Reco
 const SIZE_SET = /^(?:PSet_Revit_)?Dimensions$/i;
 /** Revit's DN or inch label. Decimal and fractional inches must agree before a body is matched by OD. */
 const SIZE_LABEL = /^\s*(?:(\d+(?:\.\d+)?)\s*mm|(?:(\d*\.\d+|\d+)|(?:(\d+)\s+)?(\d+)\/(\d+))\s*["″])\s*(?:[øØ⌀]|\\X\\F8|\\X\\D8|\\X2\\(?:00F8|00D8|2300)\\X0\\)?\s*$/;
-/** The nominal pipe size, inches, of each metric DN a Revit metric project names it by. */
-const DN_INCHES: Readonly<Record<string, number>> = {
-  6: 1 / 8, 8: 1 / 4, 10: 3 / 8, 15: 1 / 2, 20: 3 / 4, 25: 1, 32: 1.25, 40: 1.5, 50: 2, 65: 2.5, 80: 3, 90: 3.5,
-  100: 4, 125: 5, 150: 6, 200: 8, 250: 10, 300: 12, 350: 14, 400: 16,
-};
 
 /**
  * Compare every recognized label before property sets with identical names are collapsed.
@@ -127,10 +122,10 @@ export function revitNominalMm(values: readonly Property[]): number | null | und
     if (name !== "Size" || !SIZE_SET.test(set)) continue;
     const m = typeof label === "string" ? SIZE_LABEL.exec(label) : null;
     if (!m) continue;
-    const inches = m[1] !== undefined ? DN_INCHES[Number(m[1])]
+    const inches = m[1] !== undefined ? inchesOfDn(Number(m[1]))
       : m[2] !== undefined ? Number(m[2])
       : Number(m[3] ?? 0) + Number(m[4]) / Number(m[5]);
-    if (inches === undefined || inches <= 0 || !Number.isFinite(inches * 25.4)) continue;
+    if (inches === null || inches <= 0 || !Number.isFinite(inches * 25.4)) continue;
     const mm = Number((inches * 25.4).toPrecision(15));
     if (nominal !== undefined && nominal !== mm) return null;
     nominal = mm;

@@ -5,7 +5,7 @@
  * contradicts its listed outside diameter of 15.875 mm. With no label 12.7 mm is the listed OD for ⅜ in.
  */
 import type { RunSegment } from "@permitzip/bim-kernel";
-import { importIfc } from "../src";
+import { importIfc, scoreIfcImport } from "../src";
 import { hostModel } from "./i9-fixtures";
 import { READ, linkedReasons, material, plan, segment, start } from "./revit-mep-fixtures";
 
@@ -53,6 +53,20 @@ describe("a pipe's Revit size label", () => {
     expect(nominals(p)).toEqual([]);
     expect(linkedReasons(p)).toEqual(["its size labels give different nominal diameters"]);
     expect(p.report.pipeSizeReview?.total ?? 0).toBe(0);
+  });
+
+  it("uses the kernel DN mapping above DN400 before an outside diameter can settle the size", () => {
+    const t = start();
+    // The 15.875 mm OD alone matches half-inch copper. DN450 explicitly says 18 inches.
+    for (const [i, labels] of [["450 mm"], ["450 mm", "15 mm"], ["15 mm", "450 mm"]].entries()) {
+      const pipe = segment(t, "IFCPIPESEGMENT", "Oversize " + i, [0, i * 1000, 3000], [3000, i * 1000, 3000], { r: 15.875 / 2 });
+      t.pset("Mechanical", [pipe.id], { ...COLD, Material: "Copper" });
+      for (const [j, Size] of labels.entries()) t.pset(j ? "PSet_Revit_Dimensions" : "Dimensions", [pipe.id], { Size });
+    }
+    expect(nominals(plan(t))).toEqual([]);
+    const score = scoreIfcImport(t.text(), { fileName: "oversize.ifc", host: hostModel() });
+    expect(score.counts).toMatchObject({ native: 0, linked: 3 });
+    expect(score.objects.filter((o) => o.reason === "its size labels give different nominal diameters")).toHaveLength(2);
   });
 
   it.each(['1/2"', "15 mmø"])("accepts matching decimal and %s labels", (label) => {
