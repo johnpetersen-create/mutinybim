@@ -110,7 +110,11 @@ export class IfcText {
     const head = `${this.guid()},$,'${name}',$,${opts.objectType ? `'${opts.objectType}'` : "$"},#${p},${shape ? `#${shape}` : "$"},${opts.tag ? `'${opts.tag}'` : "$"}`;
     const id = this.add(entity, rest ? `${head},${rest}` : head);
     const s = this.storeys.get(storey);
-    if (s) this.contained.set(s, [...(this.contained.get(s) ?? []), id]);
+    if (s) {
+      const members = this.contained.get(s);
+      if (members) members.push(id);
+      else this.contained.set(s, [id]);
+    }
     return id;
   }
 

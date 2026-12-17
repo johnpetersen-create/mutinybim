@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
+import { BRANCH_SEPARATOR, DEFAULT_SETTINGS, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
 import type { ScriptExportRequest } from "@permitzip/bim-script";
 import type { ModelAccess, ModelArgs, ScriptExportedFile, ScriptToolHost } from "../host";
 import { exportScriptRequests } from "./export-files";
@@ -66,6 +66,31 @@ export function exportedFileFields(files: readonly ScriptExportedFile[]): Record
   };
 }
 
+/**
+ * The model a run read, as an export target: its branch copy `<base>~<branch>`
+ * when the run read a branch, else Main. The caller may name the base model
+ * with `branch: "<name>"` or rely on the thread's current branch; the run
+ * already resolved that, so an export follows the run, never the thread's
+ * branch at export time. Hosts authorize and store the file against this id.
+ */
+export function exportSourceArgs(args: ExportTarget & { readonly branch?: string }, sourceModelId: string): ExportTarget & { readonly branch?: string } {
+  if (!args.model_id) {
+    // Only a standalone part library can be exported without a model destination.
+    if (sourceModelId !== "library") throw new Error("Give a saved model to receive these files.");
+    return { project_id: args.project_id };
+  }
+  const selected = parseBranchModelId(args.model_id);
+  const copy = parseBranchModelId(sourceModelId);
+  const branch = args.branch?.trim();
+  const main = branch?.toLowerCase() === "main";
+  if (!sourceModelId || (!copy && sourceModelId.includes(BRANCH_SEPARATOR))
+    || (selected ? sourceModelId !== args.model_id : (copy?.baseModelId ?? sourceModelId) !== args.model_id)
+    || (branch && (main ? !!copy : !copy || (parseBranchModelId(branch) && branch !== sourceModelId)))) {
+    throw new Error("The export source is not the selected model or copy. Preview the export again.");
+  }
+  return { project_id: args.project_id, model_id: sourceModelId, ...(!copy ? { branch: "main" } : {}) };
+}
+
 /** Load the full authorized saved model, never a partial slice or a replay of proposed edits. */
 export async function confirmedExportModel(
   helpers: ScriptToolHost,
@@ -73,7 +98,8 @@ export async function confirmedExportModel(
   args: ModelArgs,
   basis: { readonly modelId: string; readonly revision: number },
 ): Promise<ModelState> {
-  return helpers.withModel(extra, { project_id: args.project_id, model_id: args.model_id }, async (session) => {
+  const source = exportSourceArgs(args, basis.modelId);
+  return helpers.withModel(extra, { project_id: args.project_id, model_id: source.model_id ?? args.model_id, ...(source.branch ? { branch: source.branch } : {}) }, async (session) => {
     const model = session.model();
     if (model.revision !== basis.revision || model.modelId !== basis.modelId) {
       throw new Error("The exact saved revision is no longer the current model. Preview the export again.");
@@ -90,10 +116,13 @@ export async function writeScriptExports(
   requests: readonly ScriptExportRequest[],
   approvedWrite: boolean,
 ): Promise<readonly ScriptExportedFile[]> {
-  const issue = helpers.exportDestinationIssue?.(args);
+  // Name the exact model the files come from: a branch copy, not the base id the caller passed.
+  const source = exportSourceArgs(args, model.modelId);
+  const target: ExportTarget = { project_id: args.project_id, ...(source.model_id ? { model_id: source.model_id } : {}) };
+  const issue = helpers.exportDestinationIssue?.(target);
   if (issue) throw new Error(issue);
   return helpers.exportFiles
-    ? helpers.exportFiles(extra, args, model, requests, { approvedWrite })
+    ? helpers.exportFiles(extra, target, model, requests, { approvedWrite })
     : exportScriptRequests(model, requests);
 }
 

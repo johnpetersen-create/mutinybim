@@ -65,6 +65,8 @@ import {
   siteBarometricPressurePa,
   siteElevationMm,
   siteOf,
+  siteCrsWouldChange,
+  SITE_ID,
   sha256HexOf,
   starterConnectionType,
   starterElementType,
@@ -916,6 +918,16 @@ export interface SiteCrsSpec {
   readonly linearUnit?: SiteLinearUnit;
   readonly gridScaleFactor?: number;
   readonly benchmarks?: readonly SiteBenchmarkSpec[];
+  /**
+   * Project zero's elevation in the vertical datum: `ft(15)` with
+   * `verticalDatum: "NAVD88"` makes project zero read 15.00' NAVD88, so
+   * views set to datum elevations print contours, spot grades and FFE in NAVD88.
+   * Benchmarks record surveyed monuments; they don't move project zero.
+   * Moves the project vertically on the site (`set_project_origin`,
+   * `relocate_project`); model coordinates and the site's easting and
+   * northing stay put.
+   */
+  readonly projectBaseElevation?: Measure;
 }
 
 /** Query elevation and slope at a plan point across registered terrain/grading surfaces. */
@@ -1075,7 +1087,27 @@ export const building = {
           }
         : {}),
     };
-    ctx.edit({ type: "set_site_crs", crs });
+    if (spec.projectBaseElevation === undefined) {
+      ctx.edit({ type: "set_site_crs", crs });
+      return;
+    }
+    const site = onWorking(ctx, "building.setSiteCrs", (model) => {
+      const slice = sliceOf(ctx);
+      if (slice && !sliceHoldsAll(slice, "site") && !model.elements[SITE_ID] && spec.verticalDatum) {
+        throw new ScriptReadError('building.setSiteCrs needs the site to set projectBaseElevation. Add "site" to reads.kinds.');
+      }
+      return siteOf(model);
+    });
+    const datum = spec.verticalDatum ?? site.crs?.verticalDatum;
+    if (!datum?.trim() || /[\r\n]/.test(datum)) throw new ScriptRunError("building.setSiteCrs: projectBaseElevation needs a verticalDatum.");
+    // set_project_origin takes the shared elevation of the base point. The
+    // point may have been moved vertically away from project zero.
+    const elevation = mm(spec.projectBaseElevation, "Project zero elevation") + site.basePoint.z;
+    if (!Number.isFinite(elevation)) throw new ScriptRunError("building.setSiteCrs: projectBaseElevation must be finite.");
+    if (siteCrsWouldChange(site.crs, crs)) ctx.edit({ type: "set_site_crs", crs });
+    if (Math.abs(site.basePointShared.elevation - elevation) > 1e-6) {
+      ctx.edit({ type: "set_project_origin", mode: "relocate_project", shared: { ...site.basePointShared, elevation } });
+    }
   },
   /** Reads the project site's projected CRS, datum, grid scale factor, and benchmarks (`null` if unset). */
   siteCrs(ctx: ScriptContext): SiteCrs | null {

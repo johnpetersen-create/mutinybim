@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { scriptParameterSchema } from "@permitzip/bim-library";
-import { COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
+import { COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, editDistance, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
 import { PACK_READ_POINT, activePackSet, isFirstPartyPackId } from "@permitzip/bim-kernel/packs";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
 import { OPT_IN_EXAMPLE_SOURCES } from "./examples.generated";
@@ -956,17 +956,6 @@ export function searchCommands(query: string, limit = 6): readonly CommandEntry[
     .sort((a, b) => b.score - a.score || a.entry.type.localeCompare(b.entry.type))
     .slice(0, limit)
     .map((h) => h.entry);
-}
-
-/** Edits (insert, delete, substitute) that turn `a` into `b`. */
-function editDistance(a: string, b: string): number {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i += 1) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j += 1) row.push(Math.min((prev[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)));
-    prev = row;
-  }
-  return prev[b.length] ?? 0;
 }
 
 /** Names a few letters away from `want` (a typo: `rotate_element`), closest first. */
@@ -2122,6 +2111,7 @@ export interface NativeSubsystemAssemblyReceipt {
   readonly boundaries: readonly (NativeSubsystemReceipt["interfaces"][number] & { readonly fromSubsystem: string; readonly toSubsystem: string })[];
   readonly members: NativeSubsystemReceipt["members"];
 }
+/** A point on a sheet: paper mm from the sheet's top-left corner (x right, y down). */
 export interface SheetPoint { readonly x: Measure; readonly y: Measure }
 export type Dim = number | { param: string; scale?: number; add?: number } | { formula: string };
 export type Length = Measure | Dim;
@@ -4281,6 +4271,8 @@ export interface SiteCrsSpec {
   readonly horizontalDatum?: string; readonly verticalDatum?: string;
   readonly linearUnit?: "m" | "ft" | "ftUS"; readonly gridScaleFactor?: number;
   readonly benchmarks?: readonly SiteCrsBenchmarkSpec[];
+  /** Project zero's vertical datum elevation (e.g. 15.00' NAVD88); easting and northing stay. */
+  readonly projectBaseElevation?: Measure;
 }
 export interface ReflexVertex {
   readonly index: number;
@@ -4786,6 +4778,16 @@ export interface CivilSweptPathSpec {
   readonly clearanceBufferFt?: number; readonly stepFt?: number;
 }
 export interface CivilSiteComplianceSpec { readonly stageId?: string; readonly iteLandUseCode?: string; }
+export type CivilSitePlanMode = "off" | "site_plan" | "grading" | "esc" | "landscaping" | "utilities" | "photometrics";
+export interface CivilSitePlanGraphicsSpec {
+  readonly mode?: CivilSitePlanMode; readonly maskBuildingInterior?: boolean;
+  readonly showMetesAndBounds?: boolean; readonly showParkingStriping?: boolean; readonly showSweptPath?: boolean;
+  readonly escStageId?: string; readonly showLegend?: boolean;
+  /** Flat slab whose top is the finished floor. Pass null to clear the selection. */
+  readonly finishedFloorSlabId?: string | null;
+  /** "datum" reads a tied vertical datum. "project" (default) reads project elevations. */
+  readonly elevations?: "datum" | "project";
+}
 export interface CivilZoningRequirementsSpec {
   readonly parcelNumber?: string; readonly zoningDistrict?: string; readonly deedRef?: string;
   readonly maxFar?: number; readonly maxImperviousPct?: number; readonly minOpenSpacePct?: number;
@@ -5536,6 +5538,40 @@ export interface CameraPath {
     readonly fovDeg: number; readonly easing?: CameraPathEasing; readonly label?: string; readonly atmosphere?: ViewAtmosphere;
   }[];
 }
+export interface FlythroughShotInput {
+  readonly view?: string;
+  readonly eye?: readonly [Measure, Measure, Measure]; readonly target?: readonly [Measure, Measure, Measure];
+  readonly fovDeg?: number; readonly travelSec?: number; readonly holdSec?: number;
+  readonly caption?: string; readonly label?: string; readonly easing?: CameraPathEasing; readonly atmosphere?: ViewAtmosphere;
+}
+export interface FlythroughTitleCardInput {
+  readonly title: string; readonly subtitle?: string; readonly durationSec?: number; readonly atShot?: number | "end";
+}
+export interface FlythroughSoundtrackInput {
+  readonly uri: string; readonly title?: string; readonly credit?: string; readonly volume?: number;
+  readonly startOffsetSec?: number; readonly fadeInSec?: number; readonly fadeOutSec?: number;
+}
+export interface FlythroughSpecInput {
+  readonly id?: string; readonly name: string; readonly fps?: number;
+  readonly shots: readonly FlythroughShotInput[];
+  readonly titleCards?: readonly FlythroughTitleCardInput[];
+  readonly soundtrack?: FlythroughSoundtrackInput | null;
+  readonly atmosphere?: ViewAtmosphere;
+}
+export interface SavedFlythroughInfo {
+  readonly id: string; readonly name: string; readonly fps: number; readonly durationSec: number;
+  readonly atmosphere?: ViewAtmosphere;
+  readonly shots: readonly {
+    readonly label?: string; readonly caption?: string; readonly timeSec: number; readonly holdSec?: number;
+    readonly fovDeg: number;
+    readonly easing?: CameraPathEasing;
+    readonly atmosphere?: ViewAtmosphere;
+    readonly eyeMm: { readonly x: number; readonly y: number; readonly z: number };
+    readonly targetMm: { readonly x: number; readonly y: number; readonly z: number };
+  }[];
+  readonly titleCards: readonly { readonly title: string; readonly subtitle?: string; readonly durationSec: number; readonly atShot: number }[];
+  readonly soundtrack?: FlythroughSoundtrackInput;
+}
 export interface RenderingExportGlbSummaryOptions {
   readonly detail?: "coarse" | "medium" | "fine"; readonly includeBase64?: boolean;
   readonly maxBase64Chars?: number; readonly elementIds?: readonly string[];
@@ -5695,6 +5731,8 @@ export function referenceMarkdown(): string {
     "Generated from the kit and the kernel's command schemas. A script imports only `@permitzip/bim-script`, reads only what it declares, and returns edits or part types; nothing lands until a person approves it.",
     "",
     "Workflow: reference → write → check → run (preview) → Approve.",
+    "",
+    "A namespace function takes the script context first, as its signature below says: `rendering.setSiteContext(ctx, spec)`, `building.wall(ctx, spec)`. The bound form `rendering(ctx).setSiteContext(spec)` takes ctx once, up front. A call that leaves ctx out is flagged by the check and stopped in the run.",
     "",
     "## Start here: whole example scripts",
     "",

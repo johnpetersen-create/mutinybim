@@ -196,8 +196,11 @@ export function resolveBranchTarget(
 
   const composite = parseBranchModelId(target);
   if (composite) {
-    const byComposite = branches.find((b) => b.branchId === composite.branchId);
+    // A composite identifies one specific copy. Never reinterpret an old or
+    // foreign id as a branch of this model or as a replacement branch's name.
+    const byComposite = branches.find((b) => b.modelId === target);
     if (byComposite) return { ok: true, branchId: byComposite.branchId, branch: byComposite };
+    return { ok: false, message: "That branch isn't available on this model. Check branches.list(ctx) and preview again." };
   }
 
   const lower = target.toLowerCase();

@@ -46,6 +46,7 @@
       "@permitzip/bim-sync/note-locks": ["../../packages/bim-sync/src/note-locks.ts"],
       "@permitzip/bim-sync/branch-limits": ["../../packages/bim-sync/src/branches/limits.ts"],
       "@permitzip/bim-sync/lineages": ["../../packages/bim-sync/src/lineages/index.ts"],
+      "@permitzip/bim-sync/import-land": ["../../packages/bim-sync/src/branches/import-land.ts"],
       "@permitzip/bim-ifc": ["../../packages/bim-ifc/src/index.ts"],
       "@permitzip/bim-units": ["../../packages/bim-units/src/index.ts"],
       "@permitzip/bim-units/kinds": ["../../packages/bim-units/src/kind-point.ts"],

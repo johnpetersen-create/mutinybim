@@ -20,6 +20,7 @@ import { nativeRevocation, NativeSignedOut } from './native-signout'
 import { createDemoFirmParts } from './local-firm-parts'
 import { createDemoDrawingSets } from './local-drawing-sets'
 import { createDemoLinkedModels } from './local-linked-models'
+import { createDemoProposals } from './local-proposals'
 import { createDemoReferenceUnderlays } from './quantity-reference'
 import { registerOptInAddOns } from './opt-in-addons'
 
@@ -91,7 +92,8 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     firmParts,
     drawingSets: config.authority === 'in-process' && config.drawingSets ? createDemoDrawingSets(displayName) : undefined,
     underlays: config.authority === 'in-process' && projectId === 'showcase-demo' ? createDemoReferenceUnderlays() : undefined,
-    linked: config.authority === 'in-process' && config.linkedModels ? createDemoLinkedModels(displayName) : undefined,
+    linked: config.authority === 'in-process' && config.linkedModels
+      ? { ...createDemoLinkedModels(displayName), ifcImport: createDemoProposals({ userId, displayName }) } : undefined,
     ...(external ? { token: external.token, requireWriteGrant: external.requireWriteGrant } : {}),
     connectHint: 'Connect your own AI to this model with the tool server (docs/CONNECT-AN-AGENT.md).',
   })

@@ -35,10 +35,20 @@ export interface GradingContourOptions {
   readonly minLabelChainLengthMm?: number;
   /** Label only major contours when true; default false (labels majors and sufficiently long minors). */
   readonly labelMajorsOnly?: boolean;
+  /**
+   * Added to the surface's model elevations before contours are chosen and
+   * labelled (mm): project zero's reading in the site's vertical datum
+   * (`civilElevationFrame`). Contours then fall on whole datum feet or metres
+   * and labels print datum elevations. Default 0: project elevations.
+   */
+  readonly elevationOffsetMm?: number;
 }
 
 export interface GradingContourChain {
+  /** The contour's model elevation (mm above project zero). */
   readonly elevationMm: number;
+  /** The elevation its label prints (mm): `elevationMm` plus `elevationOffsetMm`. */
+  readonly labelElevationMm: number;
   readonly isMajor: boolean;
   readonly label: string;
   readonly points: readonly Vec2[];
@@ -291,11 +301,14 @@ export function extractGradingContourChains(
   const smoothPasses = Math.max(0, Math.min(3, Math.round(options?.smoothPasses ?? 1)));
 
   const pts = surfacePointsMm(surface);
+  const offsetMm = Number.isFinite(options?.elevationOffsetMm) ? (options?.elevationOffsetMm ?? 0) : 0;
+  // Contour levels are chosen on the printed (datum) elevations, then cut at the model elevation underneath.
   let minZ = Infinity;
   let maxZ = -Infinity;
   for (const p of pts) {
-    if (p.z < minZ) minZ = p.z;
-    if (p.z > maxZ) maxZ = p.z;
+    const z = p.z + offsetMm;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
   }
   if (!Number.isFinite(minZ) || !Number.isFinite(maxZ)) return [];
 
@@ -306,18 +319,20 @@ export function extractGradingContourChains(
 
   const chains: GradingContourChain[] = [];
   for (let idx = firstIdx; idx <= lastIdx; idx++) {
-    const zMm = idx * minorIntervalMm;
+    const labelZMm = idx * minorIntervalMm;
+    const zMm = labelZMm - offsetMm;
     const isMajor = ((idx % majorEvery) + majorEvery) % majorEvery === 0;
     const segs = contourLevelSegments(pts, surface.faces, zMm);
     if (segs.length === 0) continue;
     const rawChains = chainContourSegments(segs);
-    const label = formatContourLabel(zMm, imperial, isExisting);
+    const label = formatContourLabel(labelZMm, imperial, isExisting);
     for (const raw of rawChains) {
       const smoothed = chaikinSmooth(raw.points, raw.closed, smoothPasses);
       const len = polylineLength(smoothed, raw.closed);
       if (len < 1e-3) continue;
       chains.push({
         elevationMm: zMm,
+        labelElevationMm: labelZMm,
         isMajor,
         label,
         points: smoothed,

@@ -1,3 +1,5 @@
+import { guardKitNamespaces } from "./kit-ctx";
+
 export * from "./define";
 export * from "./determinism";
 export { scriptRefusalOf, scriptRefusalSchema, type ScriptRefusal } from "./refusal";
@@ -59,6 +61,7 @@ export { branches, MERGE_INTO_MAIN_SCRIPT_ERROR, type OwnRevision, type BranchUn
 export * from "./self-clash";
 export * from "./native-first-check";
 export * from "./lint";
+export { ctxFirstKitCalls, type CtxFirstKitCall } from "./kit-ctx";
 export * from "./reference";
 export * from "./recipe-catalog";
 export * from "./starters";
@@ -68,3 +71,6 @@ export type { HandoffSnapshot, HandoffSourcePin, HandoffSourceReceipt, HandoffVa
 
 export type { NativeSubsystemAssembly, NativeSubsystemAssemblyReceipt } from "@permitzip/bim-kernel";
 export { stairArrivalDependencies } from "./stair-reads";
+
+// Every ctx-first namespace function says so when a script leaves ctx out (kit-ctx.ts).
+guardKitNamespaces();

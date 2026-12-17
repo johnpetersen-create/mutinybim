@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { building, equipment, routes, units, type ScriptContext } from "../src";
 
-const dummyCtx = {} as ScriptContext;
+const dummyCtx = { edit: jest.fn() } as unknown as ScriptContext;
 
 describe("shared assertKnownOptions across script-kit authoring helpers", () => {
   it("refuses misspelled options on building.wall, building.door, building.window, equipment.place, and routes.along", () => {

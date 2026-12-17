@@ -7,10 +7,11 @@
 import * as THREE from "three";
 import CameraControls from "camera-controls";
 import { FragmentsModels, type FragmentsModel } from "@thatopen/fragments";
-import { asElementId, DEFAULT_SITE, elementEntries, isIdentityMaterialUvTransform, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, findLevelByName, normalizeLevelName, samePoint } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_SITE, elementEntries, isIdentityMaterialUvTransform, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type Flythrough, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, findLevelByName, normalizeLevelName, samePoint } from "@permitzip/bim-kernel";
 import { atmosphereStateFromView, viewAtmosphereFromState } from "./view-atmosphere-sync";
 import { captureViewerStill, type StillCaptureProgress, type StillCaptureResult } from "./still-capture";
-import { recordCameraFlythrough, type FlythroughProgress, type FlythroughResult } from "./camera-path";
+import { recordCameraFlythrough, type FlythroughHost, type FlythroughProgress, type FlythroughResult } from "./camera-path";
+import { recordFlythroughStoryboard, type FlythroughStoryboardResult } from "./flythrough-storyboard";
 import { PlanarReflectionController } from "./planar-reflections";
 import { SurfaceDecalRenderer } from "./surface-decals";
 import {
@@ -2138,11 +2139,34 @@ export class ModelViewer3D {
       readonly signal?: AbortSignal;
     },
   ): Promise<FlythroughResult> {
+    return this.withFlythroughHost((host) => recordCameraFlythrough(host, path, opts));
+  }
+
+  /**
+   * Record a saved presentation flythrough (`ViewProps.flythrough`): camera
+   * moves and holds, captions and title cards burned into every frame, and the
+   * soundtrack mixed into the WebM when it loads (`soundtrackProblem` says why not).
+   */
+  async recordFlythroughStoryboard(
+    flythrough: Flythrough,
+    opts?: {
+      readonly mode?: "auto" | "video" | "frames";
+      readonly width?: number;
+      readonly height?: number;
+      readonly onProgress?: (p: FlythroughProgress) => void;
+      readonly signal?: AbortSignal;
+      readonly soundtrackBaseUrl?: string;
+    },
+  ): Promise<FlythroughStoryboardResult> {
+    return this.withFlythroughHost((host) => recordFlythroughStoryboard(host, flythrough, opts));
+  }
+
+  private async withFlythroughHost<T>(record: (host: FlythroughHost) => Promise<T>): Promise<T> {
     const prevAtmosphere = this.atmosphere;
     const prevMode = this.mode;
     if (this.mode !== "3d") this.setMode("3d");
     try {
-      return await recordCameraFlythrough(
+      return await record(
         {
           getCanvas: () => this.renderer.domElement,
           getSize: () => {
@@ -2191,8 +2215,6 @@ export class ModelViewer3D {
             this.renderer.render(this.scene, cam);
           },
         },
-        path,
-        opts,
       );
     } finally {
       this.setAtmosphere(prevAtmosphere);
