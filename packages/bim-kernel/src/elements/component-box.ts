@@ -1,3 +1,4 @@
+import { fineLengthText, metricStockSizeText, type UnitSystem } from "../display-units";
 import type { Component, ComponentCategory, KNOWN_COMPONENT_CATEGORIES } from "../types";
 
 /**
@@ -38,6 +39,12 @@ export const COMPONENT_HEIGHT_MAX_MM = 100_000;
 export function roundedComponentHeightMm(mm: number): number | null {
   const h = Math.round(mm * 10) / 10;
   return h > 0 ? h : null;
+}
+
+/** A refused input is below storage precision. Don't round it up to a valid inch value in the message. */
+export function componentHeightRefusal(name: string, mm: number, units: UnitSystem): string {
+  const input = units === "metric" ? metricStockSizeText(mm) : "the entered height";
+  return `${name} needs a height of at least ${fineLengthText(0.1, units)} after rounding. Here ${input} rounds to 0.`;
 }
 
 /** Whether a component of this category keeps a height of its own. */

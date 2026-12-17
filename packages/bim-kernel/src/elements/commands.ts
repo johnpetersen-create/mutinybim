@@ -7,7 +7,7 @@ import { activeClassRegistry } from "../registry";
 import { builtinRegistry } from "../registry/builtin";
 import { recognizes } from "../registry/recognition";
 import { kindRowOf } from "../kinds/rows";
-import { keepsOwnHeight, roundedComponentHeightMm, storedComponentHeightMm } from "./component-box";
+import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm, storedComponentHeightMm } from "./component-box";
 import { withPackParameters } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
@@ -577,7 +577,7 @@ function applyElementType(
       const x = size.widthMm !== undefined ? roundDim(size.widthMm) : named.size.x;
       const y = size.depthMm !== undefined ? roundDim(size.depthMm) : size.widthMm !== undefined ? roundDim(size.widthMm) : named.size.y;
       const sized = { ...named, size: { x, y } };
-      const next = typeHeightMm !== undefined ? withComponentHeight(base.kind === "component" ? base : sized, sized, typeHeightMm) : sized;
+      const next = typeHeightMm !== undefined ? withComponentHeight(base.kind === "component" ? base : sized, sized, typeHeightMm, model) : sized;
       return { next, resized: x !== named.size.x || y !== named.size.y || next.height !== named.height };
     }
     case "column": {
@@ -689,9 +689,9 @@ function levelName(reader: TrackedReader, id: ElementId): string {
  * its floor, whatever offset it stored (older imports stored the placement origin),
  * so that offset goes to 0. An edit that gives a different offset sets the base.
  */
-function withComponentHeight(before: Component, next: Component, heightMm: number): Component {
+function withComponentHeight(before: Component, next: Component, heightMm: number, model: ModelState): Component {
   const height = roundedComponentHeightMm(heightMm);
-  if (height === null) refuse("invalid_value", `${coreElementName(next)} needs a height of at least 0.1 mm; ${heightMm} mm rounds to 0`, [next.id]);
+  if (height === null) refuse("invalid_value", componentHeightRefusal(coreElementName(next), heightMm, unitSystemOf(model)), [next.id]);
   const was = before.placement;
   const p = next.placement;
   if (storedComponentHeightMm(before) !== null || was?.kind !== "point" || p?.kind !== "point" || p.offsetMm !== was.offsetMm || p.offsetMm === 0) return { ...next, height };
@@ -731,7 +731,7 @@ function withTopOrHeight(reader: TrackedReader, el: CoreElement, heightMm: numbe
   if (heightMm === undefined) return el;
   if (el.kind === "component") {
     if (!keepsOwnHeight(el.category)) refuse("invalid_value", `${name} keeps no height of its own; only furniture and casework do`, [el.id]);
-    return withComponentHeight(before.kind === "component" ? before : el, el, heightMm);
+    return withComponentHeight(before.kind === "component" ? before : el, el, heightMm, reader.model);
   }
   if (!row) refuse("invalid_value", `${name} takes no height`, [el.id]);
   const next = row.withHeight(el, Math.round(heightMm));
@@ -1031,7 +1031,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         // Unbound now: the body profile its surfaces gave goes with them.
         const next = tied.kind === "wall" && tied.bodyProfile !== undefined && !surfaceBoundPlacement(tied) ? withoutProfile(tied) : tied;
         write(el, next);
-        summary = p.kind === "line" && p.topSurface ? `${coreElementName(el)}'s top now runs to ${surfaceBindingWords(p.topSurface)}` : (p.kind === "line" || p.kind === "point") && p.topLevelId !== undefined ? `${coreElementName(el)} now runs up to ${levelName(reader, p.topLevelId)}` : command.heightMm !== undefined ? `${coreElementName(el)} is now ${lengthText(Math.round(command.heightMm), unitSystemOf(model))} tall${el.kind === "component" ? "" : ", not tied to a level"}` : `Placed ${coreElementName(el)} as ${p.kind === "area" ? "an area" : `a ${p.kind}`}`;
+        summary = p.kind === "line" && p.topSurface ? `${coreElementName(el)}'s top now runs to ${surfaceBindingWords(p.topSurface)}` : (p.kind === "line" || p.kind === "point") && p.topLevelId !== undefined ? `${coreElementName(el)} now runs up to ${levelName(reader, p.topLevelId)}` : command.heightMm !== undefined ? `${coreElementName(el)} is now ${next.kind === "component" && next.height !== undefined ? fineLengthText(next.height, unitSystemOf(model)) : lengthText(Math.round(command.heightMm), unitSystemOf(model))} tall${el.kind === "component" ? "" : ", not tied to a level"}` : `Placed ${coreElementName(el)} as ${p.kind === "area" ? "an area" : `a ${p.kind}`}`;
         break;
       }
       case "set_element_thickness": {

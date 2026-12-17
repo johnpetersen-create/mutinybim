@@ -123,14 +123,16 @@ describe("editing a component's height", () => {
     m.ok({ type: "set_element_type", elementIds: ["pad"], typeId: "tall-case" });
     expect(component(m.head, "pad").height).toBeUndefined();
   });
-  it("refuses a height that rounds to 0, which would read as no height, on create, edit and retype", () => {
+  it.each(["imperial", "metric"] as const)("explains a height that rounds to 0 in %s on create, edit and retype", (unitSystem) => {
     const m = room();
-    expect(m.refused({ type: "create_element", elementId: "tiny", levelId: "L1", kind: "component", category: "furniture", placement: { kind: "point", position: { x: 0, y: 5000 } }, size: { widthMm: 500, depthMm: 500, heightMm: 0.04 } })).toMatch(/at least 0\.1 mm; 0\.04 mm rounds to 0/);
+    if (unitSystem === "metric") m.ok({ type: "set_model_unit_system", expected: "imperial", unitSystem });
+    const reason = unitSystem === "metric" ? /at least 0\.1 mm.*0\.04 mm rounds to 0/ : /at least 0\.004".*entered height rounds to 0/;
+    expect(m.refused({ type: "create_element", elementId: "tiny", levelId: "L1", kind: "component", category: "furniture", placement: { kind: "point", position: { x: 0, y: 5000 } }, size: { widthMm: 500, depthMm: 500, heightMm: 0.04 } })).toMatch(reason);
     const table = component(m.head, "table");
     if (table.placement?.kind !== "point") throw new Error("no point");
-    expect(m.refused({ type: "set_element_placement", elementId: "table", placement: table.placement, heightMm: 0.04 })).toMatch(/rounds to 0/);
+    expect(m.refused({ type: "set_element_placement", elementId: "table", placement: table.placement, heightMm: 0.04 })).toMatch(reason);
     m.ok({ type: "create_element_type", typeId: "flat", name: "Flat", forKinds: ["component"], size: { widthMm: 600, depthMm: 600, heightMm: 0.04 } });
-    expect(m.refused({ type: "set_element_type", elementIds: ["table"], typeId: "flat" })).toMatch(/rounds to 0/);
+    expect(m.refused({ type: "set_element_type", elementIds: ["table"], typeId: "flat" })).toMatch(reason);
     expect(component(m.head, "table").height).toBe(740);
     // 0.05 rounds up to 0.1, which is a height.
     m.ok({ type: "set_element_placement", elementId: "table", placement: table.placement, heightMm: 0.05 });

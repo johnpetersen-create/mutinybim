@@ -1,14 +1,12 @@
 'use client'
 
-import { componentBaseMm, componentHeightMm, elementPlacementOf, keepsOwnHeight, storedComponentHeightMm, unitSystemOf, type BimElement, type ModelState } from '@permitzip/bim-kernel'
+import { componentBaseMm, componentHeightMm, elementPlacementOf, fineLengthText, keepsOwnHeight, storedComponentHeightMm, unitSystemOf, type BimElement, type ModelState } from '@permitzip/bim-kernel'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
-import { parseFeet, parseLengthMm } from '../parse-feet'
+import { parseLengthMm } from '../parse-feet'
 import { feetInches } from '../placement'
 import type { SubmitCommand } from '../views-sheets/types'
-
-const FT_MM = 304.8
 
 type Props = {
   readonly model: ModelState
@@ -26,7 +24,11 @@ type Props = {
 export function ComponentHeightField({ model, el, submit, editBlocked, notify }: Props): ReactNode {
   const units = unitSystemOf(model)
   const height = el.kind === 'component' ? componentHeightMm(el) : null
-  const shown = height === null ? '' : feetInches(height, units)
+  // Keep the usual feet/inches display when it represents the stored value.
+  const usual = height === null ? '' : feetInches(height, units)
+  const parse = (value: string) => parseLengthMm(value.replace(/'\s*-\s*/, "' "), units)
+  const readback = parse(usual)
+  const shown = height !== null && (readback === null || Math.abs(readback - height) >= 0.05) ? fineLengthText(height, units) : usual
   const [text, setText] = useState(shown)
   const [why, setWhy] = useState<string | null>(null)
   const [synced, setSynced] = useState(shown)
@@ -39,15 +41,14 @@ export function ComponentHeightField({ model, el, submit, editBlocked, notify }:
   const own = storedComponentHeightMm(el) !== null
   const commit = () => {
     if (text.trim() === shown) return setWhy(null)
-    const typed = units === 'metric' ? parseLengthMm(text, units) : parseFeet(text.replace(/'\s*-\s*/, "' "))
-    if (typed === null || !(typed > 0)) return setWhy(`"${text.trim()}" doesn't read as a height. ${units === 'metric' ? 'Type millimetres or metres: 750, 0.75 m.' : `Type feet and inches: 2'-6", 2 ft 6 in, 30".`}`)
-    const heightMm = units === 'metric' ? typed : typed * FT_MM
+    const heightMm = parse(text)
+    if (heightMm === null || !(heightMm > 0)) return setWhy(`"${text.trim()}" doesn't read as a height. ${units === 'metric' ? 'Type millimetres or metres: 750, 0.75 m.' : `Type feet and inches: 2'-6", 2 ft 6 in, 30".`}`)
     const view = elementPlacementOf(model.elements, el)
     const point = view?.levelKnown && view.placement.kind === 'point' ? view.placement : null
     if (!point) return setWhy(`This ${what} isn't on a level of this model, so its height can't be set here.`)
     // A piece that keeps no height yet stands on its floor: start it there, as it is drawn now.
     const placement = own ? point : { ...point, offsetMm: componentBaseMm(el) }
-    const err = submit({ type: 'set_element_placement', elementId: el.id, placement, heightMm: Math.round(heightMm * 10) / 10 }, `Set the ${what}'s height`)
+    const err = submit({ type: 'set_element_placement', elementId: el.id, placement, heightMm }, `Set the ${what}'s height`)
     if (err) {
       console.error('[ComponentHeightField] height refused', { elementId: el.id, err })
       setWhy(err)

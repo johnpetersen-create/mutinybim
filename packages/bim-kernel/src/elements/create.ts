@@ -24,7 +24,7 @@ import { MARK_MAX_LENGTH, asElementId, type BimElement, type Beam, type Column, 
 import { ELEMENTS_CREATE_FEATURE } from "./create-feature";
 import { ELEMENT_TYPES_FEATURE, isCoreElement, peerReads, type CoreElement } from "./feature";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
-import { keepsOwnHeight, roundedComponentHeightMm } from "./component-box";
+import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm } from "./component-box";
 import { WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { upgradeToElementCore } from "./upgrade";
 
@@ -526,7 +526,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
     const category = input.category ?? "furniture";
     const ownHeightMm = keepsOwnHeight(category) ? size.heightMm : undefined;
     const height = ownHeightMm !== undefined ? roundedComponentHeightMm(ownHeightMm) : null;
-    if (ownHeightMm !== undefined && height === null) refuse("invalid_value", `${article(words(input.kind))} needs a height of at least 0.1 mm; ${ownHeightMm} mm rounds to 0`, [eid]);
+    if (ownHeightMm !== undefined && height === null) refuse("invalid_value", componentHeightRefusal(article(words(input.kind)), ownHeightMm, unitSystemOf(d.reader.model)), [eid]);
     const component: Component = {
       ...base,
       ...core,
