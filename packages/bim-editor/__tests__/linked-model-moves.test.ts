@@ -172,4 +172,73 @@ describe('a linked model that moves or changes version while the 3D view is open
     expect(h.placed.get('duplex')).toEqual(at(6, 8))
     expect(h.downloads).toHaveLength(1)
   })
+
+  it('finishes both queued moves of a loaded reference under a 2D drawing before resuming 3D', async () => {
+    const h = harness()
+    await h.session.syncReferences([ref(null)])
+    h.session.set2dDrawingActive(true)
+    const moving = h.session.syncReferences([ref(at(1, 1))])
+    await h.session.syncReferences([ref(at(20, -30))])
+    await moving
+    h.session.set2dDrawingActive(false)
+    await h.session.resume3dReferences()
+    expect(h.placed.get('duplex')).toEqual(at(20, -30))
+    expect(h.viewer.setMarkers).toHaveBeenLastCalledWith('duplex', [{ id: '7', position: [21, 0, 28], level: 'Level 1' }])
+    expect(h.downloads).toHaveLength(1)
+  })
+
+  it('loads the latest version when the superseded download fails', async () => {
+    const h = harness()
+    jest.mocked(h.port.bytes).mockImplementationOnce(async () => {
+      await h.held.promise
+      throw new Error('obsolete file')
+    })
+    const first = h.session.syncReferences([ref(null)])
+    await h.session.syncReferences([ref(at(4, 6), 'v2')])
+    h.held.resolve()
+    await first
+    expect(h.placed.get('duplex')).toEqual(at(4, 6))
+    expect(h.downloads).toEqual([ref(null, 'v2').url])
+  })
+
+  it('draws a pending marker response at the latest position of the same file', async () => {
+    const h = harness()
+    const read = jest.mocked(h.port.read).getMockImplementation()!
+    jest.mocked(h.port.read).mockImplementationOnce(async (...args) => {
+      await h.held.promise
+      return read(...args)
+    })
+    await h.session.syncReferences([ref(null)])
+    await h.session.syncReferences([ref(at(20, -30))])
+    h.held.resolve()
+    await settle()
+    expect(h.viewer.setMarkers).toHaveBeenCalledTimes(1)
+    expect(h.viewer.setMarkers).toHaveBeenCalledWith('duplex', [{ id: '7', position: [21, 0, 28], level: 'Level 1' }])
+  })
+
+  it('clears the previous marker status even when a parked reference loses its parameter source', async () => {
+    const h = harness()
+    await h.session.syncReferences([ref(null)])
+    await settle()
+    await h.session.suspend3dReferences()
+    const { parametersSource: _source, ...replacement } = ref(null, 'v2')
+    await h.session.syncReferences([replacement])
+    expect(h.events.onUnplaced).toHaveBeenLastCalledWith('duplex', { status: 'unavailable' })
+    expect(h.downloads).toHaveLength(1)
+  })
+
+  it.each(['unavailable', 'error'])('ignores a late %s marker response from a replaced version', async (status) => {
+    const h = harness()
+    jest.mocked(h.port.read).mockImplementationOnce(async () => {
+      await h.held.promise
+      if (status === 'error') throw new Error('obsolete parameters')
+      return { ok: true, status: 200, json: async () => ({ available: false }), text: async () => '' }
+    })
+    await h.session.syncReferences([ref(null)])
+    await h.session.syncReferences([ref(at(4, 6), 'v2')])
+    await settle()
+    h.held.resolve()
+    await settle()
+    expect(h.events.onUnplaced).toHaveBeenLastCalledWith('duplex', { status: 'ready', count: 1 })
+  })
 })
