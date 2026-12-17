@@ -248,6 +248,45 @@ describe('local linked models', () => {
     } finally { await s.close(); }
   });
 
+  it('drops only the incomplete replacement after a declared length mismatch', async () => {
+    const s = await serve(dir, fakeConverter());
+    try {
+      const { started } = await link(s.demo, IFC);
+      await s.store.idle();
+      const replacement = await s.demo.linkedModels.startUpload!({ projectId, request: {
+        referenceId: started.referenceId, fileName: 'Short.ifc', bytes: IFC.length + 1, label: 'House', discipline: 'architecture',
+      } });
+      const { sourcePath } = await replacement.json() as { sourcePath: string };
+      expect((await s.get(`/api/local/linked-models/${sourcePath}`, { method: 'PUT', body: IFC })).status).toBe(413);
+      const [house] = (await list(s.demo)).references;
+      expect(house?.versions.map((v) => v.id)).toEqual([started.versionId]);
+      expect(house?.currentVersionId).toBe(started.versionId);
+    } finally { await s.close(); }
+  });
+
+  it('refuses late bytes after unlinking an upload that never began', async () => {
+    const s = await serve(dir, fakeConverter());
+    try {
+      const started = await s.demo.linkedModels.startUpload!({ projectId, request: { fileName: 'Late.ifc', bytes: IFC.length, label: 'Late', discipline: 'architecture' } });
+      const { referenceId, sourcePath } = await started.json() as { referenceId: string; sourcePath: string };
+      expect((await s.demo.linkedModels.unlink({ projectId, referenceId })).ok).toBe(true);
+      expect((await s.get(`/api/local/linked-models/${sourcePath}`, { method: 'PUT', body: IFC })).status).toBe(409);
+      expect(await files(dir)).toEqual([]);
+    } finally { await s.close(); }
+  });
+
+  it('does not replace a damaged stored link list with an empty project', async () => {
+    await mkdir(path.join(dir, 'files'));
+    await writeFile(path.join(dir, 'files', 'unrelated.part'), 'keep');
+    await writeFile(path.join(dir, 'linked-models.json'), '{');
+    const s = await serve(dir, fakeConverter());
+    try {
+      expect(await s.store.available()).toBe(false);
+      expect(await files(dir)).toEqual(['unrelated.part']);
+      expect((await s.demo.linkedModels.list({ projectId }, {})).status).toBe(503);
+    } finally { await s.close(); }
+  });
+
   it('takes no second file once the first has arrived, and keeps the first', async () => {
     const s = await serve(dir, fakeConverter());
     try {

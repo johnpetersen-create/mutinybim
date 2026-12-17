@@ -122,7 +122,8 @@ export const childProcessConverter: LinkedConverter = ({ ifcPath, fragPath }) =>
       clearTimeout(timer);
       reject(err);
     });
-    child.once("exit", (code, signal) => {
+    // The final JSON line may still be draining from stdout when the process exits.
+    child.once("close", (code, signal) => {
       clearTimeout(timer);
       if (stopped) return reject(new ConvertFailed(stopped));
       const last = out.trim().split("\n").pop() ?? "";
@@ -257,18 +258,16 @@ export class LocalLinkedModels {
     await mkdir(this.filesDir, { recursive: true });
     // Half-written files from a server that stopped mid-upload or mid-conversion: never used, so removed.
     for (const name of await readdir(this.filesDir)) {
-      if (name.endsWith(".part")) await rm(path.join(this.filesDir, name), { force: true });
+      const upload = name.endsWith(".part") && ID_RE.test(name.slice(0, -5));
+      const conversion = name.endsWith(".frag.part") && SHA_RE.test(name.slice(0, -10));
+      if (upload || conversion) await rm(path.join(this.filesDir, name), { force: true });
     }
     if (!existsSync(this.manifestFile)) return;
-    try {
-      const raw = JSON.parse(await readFile(this.manifestFile, "utf8")) as Manifest;
-      if (raw?.version !== 2 || !Array.isArray(raw.references)) throw new Error("unknown manifest shape");
-      this.manifest = raw;
-    } catch (err) {
-      console.error("[bim-devserver/linked] the linked models list could not be read; starting with none", { file: this.manifestFile, err });
-      this.manifest = { version: 2, references: [] };
-      return;
-    }
+    // Treat an unreadable list like an unusable folder. Starting with an empty
+    // list would let the next upload overwrite the project's existing links.
+    const raw = JSON.parse(await readFile(this.manifestFile, "utf8")) as Manifest;
+    if (raw?.version !== 2 || !Array.isArray(raw.references)) throw new Error("unknown manifest shape");
+    this.manifest = raw;
     let changed = false;
     for (const ref of [...this.manifest.references]) {
       for (const v of [...ref.versions]) {
@@ -294,13 +293,13 @@ export class LocalLinkedModels {
     if (ref.versions.length === 0) this.manifest.references = this.manifest.references.filter((r) => r !== ref);
   }
 
-  /** Settles once no conversion is running and every save of the list is on disk. */
   /** Whether linking works here (its folder could be set up). Settles once the folder is read. */
   async available(): Promise<boolean> {
     await this.ready;
     return this.usable;
   }
 
+  /** Settles once no conversion is running and every save of the list is on disk. */
   async idle(): Promise<void> {
     await this.ready;
     await this.pumping;
@@ -334,8 +333,10 @@ export class LocalLinkedModels {
     return this.manifest.references.filter((r) => r.projectId === projectId && !r.unlinkedAt);
   }
 
-  private findVersion(projectId: string, versionId: string): { ref: StoredReference; version: StoredVersion } | null {
-    for (const ref of this.references(projectId)) {
+  /** File routes carry only the version ID. Resolve them against live, served projects too. */
+  private findVersion(versionId: string, projectId?: string): { ref: StoredReference; version: StoredVersion } | null {
+    for (const ref of this.manifest.references) {
+      if (ref.unlinkedAt || (projectId !== undefined && ref.projectId !== projectId) || !this.options.servesProject(ref.projectId)) continue;
       const version = ref.versions.find((v) => v.id === versionId);
       if (version) return { ref, version };
     }
@@ -473,7 +474,7 @@ export class LocalLinkedModels {
    */
   async receive(req: IncomingMessage, versionId: string): Promise<{ status: number; body: unknown }> {
     await this.ready;
-    const found = this.manifest.references.flatMap((ref) => ref.versions.map((version) => ({ ref, version }))).find((x) => x.version.id === versionId);
+    const found = this.findVersion(versionId);
     // Checked and claimed with no wait in between; a version whose file already arrived takes no second one.
     if (!found || found.version.status !== "awaiting_upload" || found.version.bytes !== null || this.uploading.has(versionId)) {
       req.resume();
@@ -482,6 +483,8 @@ export class LocalLinkedModels {
     const declared = Number(req.headers["content-length"] ?? "-1");
     if (declared > MAX_LINKED_IFC_BYTES || (declared >= 0 && declared !== found.version.declaredBytes)) {
       req.resume();
+      this.dropVersion(found.ref, found.version);
+      await this.save();
       return { status: 413, body: { error: "This file isn't the size that was announced, or is over 150 MB." } };
     }
     this.uploading.add(versionId);
@@ -510,11 +513,13 @@ export class LocalLinkedModels {
           }
           if (head.length < 1024) head = Buffer.concat([head, b.subarray(0, 1024 - head.length)]);
           hash.update(b);
-          await file.write(b);
+          // writeFile completes short writes before the next chunk is hashed.
+          await file.writeFile(b);
         }
       } finally {
         await file.close();
       }
+      if (ref.unlinkedAt) throw new ConvertFailed("This model was unlinked while the upload was arriving.");
       if (bytes === 0) throw new ConvertFailed("That file is empty.");
       if (bytes !== version.declaredBytes) throw new ConvertFailed("The upload stopped before the whole file arrived. Link the model again.");
       if (!looksLikeIfc(head)) throw new ConvertFailed("This isn't an IFC file (it doesn't start like one). Export the model as IFC, then link it.");
@@ -541,7 +546,7 @@ export class LocalLinkedModels {
 
   async queueConvert(projectId: string, versionId: string): Promise<{ status: number; body: unknown }> {
     await this.ready;
-    const found = this.findVersion(projectId, versionId);
+    const found = this.findVersion(versionId, projectId);
     if (!found) return { status: 404, body: { error: "That linked model version isn't here any more. Reload the page." } };
     const { version } = found;
     if (version.status === "queued" || version.status === "converting") return { status: 200, body: { ok: true } };
@@ -565,7 +570,7 @@ export class LocalLinkedModels {
     if (this.running) return;
     const versionId = this.queue.shift();
     if (!versionId) return;
-    const found = this.manifest.references.flatMap((ref) => ref.versions.map((version) => ({ ref, version }))).find((x) => x.version.id === versionId);
+    const found = this.findVersion(versionId);
     if (!found || found.version.status !== "queued" || found.version.sha256 === null) return this.pump();
     const { ref, version } = found;
     const sha256 = found.version.sha256;
@@ -643,8 +648,8 @@ export class LocalLinkedModels {
   async fragFile(versionId: string): Promise<string | null> {
     await this.ready;
     if (!ID_RE.test(versionId)) return null;
-    const version = this.manifest.references.filter((r) => !r.unlinkedAt).flatMap((r) => r.versions).find((v) => v.id === versionId && v.status === "ready");
-    if (!version?.sha256) return null;
+    const version = this.findVersion(versionId)?.version;
+    if (version?.status !== "ready" || !version.sha256) return null;
     const file = this.fragPath(version.sha256);
     return existsSync(file) ? file : null;
   }
