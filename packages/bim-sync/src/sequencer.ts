@@ -1,4 +1,4 @@
-import { canonicalJson, planCommit, type Changeset, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type UpgradePolicy } from "@permitzip/bim-kernel";
+import { canonicalJson, managedRecordsChanged, planCommit, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type UpgradePolicy } from "@permitzip/bim-kernel";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { isPipelinedStore, type DecidedCommit, type PipelinedCommitStore } from "./group-commit";
 import { PipelineBrokenError, StaleLeaseError, keyReusedOutcome, mergeHistory, withoutCommandDigest, type CommitOutcome, type CommitStore, type StoreHeadSnapshot } from "./store";
@@ -32,7 +32,17 @@ type DurableListener = (durableRevision: number, committed: readonly Changeset[]
 /** Why edits are refused right now, or null when they are accepted. */
 export type WriteGate = () => string | null;
 /** A socket that already observed a downgrade can only recover an old decision or record a refusal. */
-type SubmissionContext = ServerCommandContext & { readonly readOnlyReason?: string };
+type SubmissionContext = ServerCommandContext & {
+  readonly readOnlyReason?: string;
+  /** The person does not hold the manager role: an edit touching a manager-only record is refused, whatever command made it. */
+  readonly managerRequired?: true;
+};
+
+/** Why an edit that touches manager-only records is refused, naming the role it needs. */
+export function managerOnlyRefusal(records: readonly ManagedRecordChange[]): string {
+  const labels = [...new Set(records.map((r) => r.label.toLowerCase()))];
+  return `Only a model manager can change the ${labels.join(" and ")} (${records.map((r) => r.id).join(", ")}). You can edit this model but are not one of its managers; ask a manager to make this change.`;
+}
 
 export interface GroupCommitOptions {
   /** Off: one durable write per commit, decided inside it (the store's `transact`). Default on when the store supports it. */
@@ -233,9 +243,15 @@ export class Sequencer {
     return (head: ModelState, sinceBase: readonly Changeset[]): CommitDecision => {
       const refusal = server.readOnlyReason ?? this.writeGate();
       if (refusal !== null) return { ok: false, error: { code: "forbidden", message: refusal, elementIds: [] } };
-      return decideWithUpgrades(request.command, this._upgradePolicy, () =>
+      const decision = decideWithUpgrades(request.command, this._upgradePolicy, () =>
         planCommit(head, sinceBase, request, undefined, earlier ? mergeHistory(earlier, sinceBase) : sinceBase, server),
       );
+      // Decided against what the edit actually changes, so an undo, a batch or a merge is held to the same rule as a save.
+      if (decision.ok && server.managerRequired) {
+        const managed = managedRecordsChanged(decision.changeset);
+        if (managed.length > 0) return { ok: false, error: { code: "forbidden", message: managerOnlyRefusal(managed), elementIds: managed.map((r) => r.id) } };
+      }
+      return decision;
     };
   }
 

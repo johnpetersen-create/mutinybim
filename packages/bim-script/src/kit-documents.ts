@@ -1,5 +1,6 @@
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
+import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
 import {
   reviewTitleBlockFields,
   reviewedDraftTitleFields,
@@ -198,6 +199,7 @@ export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, Deliver
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
 import {
   mapConstructionActivities as reviewStageLinks,
+  nativeStageDateRebaseInput,
   normalizeScheduleDefinitionV2,
   openScheduleWithFallback,
   pinApprovedSchedule as pinPlannedBaseline,
@@ -206,11 +208,13 @@ import {
   readStyledGanttLayout,
   reviewStyledGantt as reviewWorkbookGantt,
   SCHEDULE_VARIES_TEXT,
+  reviewNativeStageDateRebase,
   scheduleProfile,
   scheduleV1ToV2,
   ScheduleDefinitionError,
   type ActivityStageMap,
   type ColumnValues,
+  type NativeStageDateRebaseReview,
   type RowSet,
   type ScheduleBaselinePin,
   type ScheduleRebasePreview,
@@ -2216,6 +2220,8 @@ export interface UnderlaySummary {
   readonly externalDrawingCount?: number;
 }
 
+export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
+
 export const documents = {
   /**
    * Preview exact-audience dates without changing the model or sending anything.
@@ -2273,6 +2279,11 @@ export const documents = {
     return { ...assessExternalPlot(expected, evidence), evidenceOrigin: "supplied_measurements_only" as const };
   },
 
+  componentCatalogDigest,
+  /** Report exact measured points and their declared tested extent without interpolation. */
+  reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery) {
+    return reviewComponentRatings(structuredClone(catalog), structuredClone(request));
+  },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
     const viewId = input.id ?? ctx.id("takeoff");
@@ -3069,9 +3080,29 @@ export const documents = {
     catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
   },
   /** Preview a new working implementation anchor with preparation held fixed. No dates are applied. */
-  previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown }): ScheduleRebasePreview {
+  previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown; readonly logic?: unknown }): ScheduleRebasePreview {
     try { return reviewPlannedRebase(input); }
     catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
+  },
+  /** Read an exact native date candidate from saved stages without adding an edit. */
+  reviewNativeStageDateRebase(ctx: ScriptContext, input: unknown): NativeStageDateRebaseReview {
+    const slice = sliceOf(ctx);
+    if (!slice || (!slice.complete && !slice.reads.kinds?.includes("construction_stage"))) {
+      throw new ScriptRunError('Read the "construction_stage" kind to check the native stage dependencies.');
+    }
+    try { return reviewNativeStageDateRebase(sliceAsModel(slice), input); }
+    catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
+  },
+  /** Queue the exact reviewed native dates for the usual human approval. Does not publish the schedule. */
+  applyNativeStageDateRebase(ctx: ScriptContext, input: unknown, reviewedDigest: string): NativeStageDateRebaseReview {
+    const review = documents.reviewNativeStageDateRebase(ctx, input);
+    if (review.status === "blocked" || review.digest !== reviewedDigest) {
+      throw new ScriptRunError("The rebase is blocked or no longer matches the saved review. Review it again before applying dates.");
+    }
+    if (review.status === "ready") {
+      ctx.edit({ type: "apply_construction_stage_date_rebase", input: nativeStageDateRebaseInput.parse(input), reviewedDigest });
+    }
+    return review;
   },
   /** Re-evaluate the exact cell range exported by `mutiny schedule gantt --evidence`; never reads a file or writes a model. */
   reviewStyledGantt(cells: unknown, layout: unknown): StyledGanttReview {

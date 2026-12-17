@@ -11,3 +11,8 @@ export function linkLoad(model: ModelState, linkId: string): LinkLoad | null {
   if (link?.kind !== 'service_link') return null
   return connected.report(model, link.source.elementId)?.links.find((l) => l.linkId === linkId) ?? null
 }
+
+/** A panel can carry connected VA from assigned loads before its first circuit is drawn. */
+export function hasAssignedLoad(elements: ModelState['elements'], nodeId: string): boolean {
+  return (connected.loads({ elements }, nodeId)?.estimates?.va ?? 0) > 0
+}

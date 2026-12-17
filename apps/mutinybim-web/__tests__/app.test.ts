@@ -499,6 +499,51 @@ test("private copy creators can grant, change and revoke named access without ch
   } finally { for (const session of sessions) session.close(); }
 }, 60_000);
 
+test("only the hosted model owner manages stored check rules, while shared editors can still edit the model", async () => {
+  await start();
+  const ownerEmail = "rules-owner@example.test";
+  const editorEmail = "rules-editor@example.test";
+  const owner = await signUp(ownerEmail);
+  const editor = await signUp(editorEmail);
+  const modelId = await makeModel(owner, "Check settings");
+  const manager = (await app!.db.userByEmail(ownerEmail))!;
+  const member = (await app!.db.userByEmail(editorEmail))!;
+  seedTeamShare(path.join(dataDir, "accounts.sqlite"), {
+    id: "review", name: "Review", ownerId: manager.id, memberId: member.id, modelId, role: "edit",
+  });
+
+  for (const [user, cookie, canManage] of [[manager, owner, true], [member, editor, false]] as const) {
+    let welcome: unknown;
+    const session = await AgentSession.open({
+      url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId,
+      actor: { id: user.id, kind: "human", name: user.display_name }, timeoutMs: 10_000,
+      socketFactory: (url, handles) => {
+        const ws = new WebSocket(url, { headers: { cookie } });
+        ws.on("open", handles.onOpen);
+        ws.on("message", (data) => {
+          const message = JSON.parse(data.toString());
+          if (message.type === "welcome") welcome = message;
+          handles.onMessage(data.toString());
+        });
+        ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+        ws.on("error", (error) => handles.onClose(error.message));
+        return ws;
+      },
+    });
+    try {
+      expect(welcome).toMatchObject({ canWrite: true, canManage });
+      const save = await session.edit({
+        type: "save_catalog_entry", entry: { type: "lint_settings", name: "Project", rules: { "clash-soft": { severity: canManage ? "error" : "warning" } } },
+      }, { idempotencyKey: canManage ? "owner-save-settings" : "editor-save-settings" });
+      expect(save).toMatchObject(canManage ? { status: "saved" } : { status: "refused", code: "forbidden" });
+      if (!canManage) {
+        expect(session.model().elements["etype:lint:PROJECT"]).toMatchObject({ entry: { rules: { "clash-soft": { severity: "error" } } } });
+        expect(await session.edit({ type: "create_level", levelId: "ordinary-edit", name: "Upper floor", elevationMm: 5000 }, { idempotencyKey: "editor-other-change" })).toMatchObject({ status: "saved" });
+      }
+    } finally { session.close(); }
+  }
+}, 60_000);
+
 test("only the verified author can release reviewed determination wording, with authority history across restart", async () => {
   await start();
   const ownerEmail = "note-owner@example.test";

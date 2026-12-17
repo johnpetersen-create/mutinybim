@@ -1,4 +1,4 @@
-import { connectionTypeOf, connectorRoleOf, paramValue, resolveConnectors, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSourceNode, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, gravityOutfallNode, loadPointLoads, loadPointLabel, loadPointQuantities, partConnectionTypeLoad, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
+import { slopeMeets, connectionTypeOf, connectorRoleOf, paramValue, resolveConnectors, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSourceNode, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, gravityOutfallNode, loadPointLoads, loadPointLabel, loadPointQuantities, partConnectionTypeLoad, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
 import type { BimElement, ElementId, ModelState, PartInstance, MepSystem, RunFitting, RunSegment, RunSize } from "@permitzip/bim-kernel";
 import { ipcTables } from "@permitzip/bim-calc";
 import { isHeaterInlet } from "../../load-points/water-heater";
@@ -906,7 +906,7 @@ function drainage(elements: Elements, system: MepSystem, walk: Walk, load: Reado
       velocity = manningVelocityAt(q, idIn, s, nMan).velocityFps;
     }
     const table = design.capacityTable ?? [];
-    const rows = table.filter((t) => Math.abs(t.nominalIn - nominal) < 1e-3 && (vertical ? t.inPerFt === undefined : t.inPerFt !== undefined && slope !== null && t.inPerFt <= slope + 1e-6));
+    const rows = table.filter((t) => Math.abs(t.nominalIn - nominal) < 1e-3 && (vertical ? t.inPerFt === undefined : t.inPerFt !== undefined && slope !== null && slopeMeets(el, t.inPerFt)));
     const tableMax = rows.length > 0 ? Math.max(...rows.map((t) => t.maxDfu)) : null;
     const utilisation = capacity > 0 ? q / capacity : q > 0 ? Number.POSITIVE_INFINITY : 0;
     const ok = (capacity > 0 || q === 0) && utilisation <= 1 + 1e-9 && (tableMax === null || dfu <= tableMax);

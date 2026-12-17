@@ -50,7 +50,8 @@ export function serviceNeighbours(el: BimElement | undefined): ElementId[] {
   return [];
 }
 
-/** What a link authored: source, positions and members, as one comparable value (intents and conflict checks). */
+/** What a link authored: source, positions, members and physical assignments, as one comparable value (intents and conflict checks). */
 export function serviceFingerprint(link: ServiceLink): string {
-  return `${link.source.elementId}:${link.source.positions.join(",")}|${link.members.map((m) => `${m.elementId}#${m.connector}`).join(",")}`;
+  const ends = `${link.source.elementId}:${link.source.positions.join(",")}|${link.members.map((m) => `${m.elementId}#${m.connector}`).join(",")}`;
+  return link.realizedBy?.length ? `${ends}|${JSON.stringify(link.realizedBy)}` : ends;
 }

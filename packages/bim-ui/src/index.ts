@@ -16,3 +16,4 @@ export { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, 
 export { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 export { cn } from "./ui/cn";
 export { ScrollStrip } from "./ui/scroll-strip";
+export { Switch } from "./ui/switch";

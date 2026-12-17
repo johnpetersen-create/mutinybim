@@ -35,6 +35,18 @@ export type IpcClause =
   | "vent_stack"
   | "vent_branch"
   | "vent_length"
+  | "vent_header"
+  | "vent_drain_back"
+  | "vent_rise"
+  | "vent_connection_height"
+  | "trap_to_vent"
+  | "trap_arm_fall"
+  | "wet_vent_horizontal"
+  | "wet_vent_dry_connection"
+  | "aav_branch"
+  | "aav_location"
+  | "aav_open_air"
+  | "fixture_trap"
   | "rainfall"
   | "storm_leader"
   | "storm_drain";
@@ -59,6 +71,18 @@ const CLAUSES: Readonly<Record<IpcClause, string>> = {
   vent_stack: "906.1, Table 906.1",
   vent_branch: "906.2",
   vent_length: "906.3",
+  vent_header: "904.5",
+  vent_drain_back: "905.2",
+  vent_rise: "905.4",
+  vent_connection_height: "905.5",
+  trap_to_vent: "909.1, Table 909.1",
+  trap_arm_fall: "909.2",
+  wet_vent_horizontal: "912.1",
+  wet_vent_dry_connection: "912.2.1",
+  aav_branch: "918.3.1",
+  aav_location: "918.4",
+  aav_open_air: "918.7",
+  fixture_trap: "1002.1",
   rainfall: "1106.1",
   storm_leader: "Table 1106.2(1)",
   storm_drain: "Table 1106.3",

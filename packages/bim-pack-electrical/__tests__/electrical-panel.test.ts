@@ -1,8 +1,8 @@
 /**
  * @jest-environment node
  */
-import { builtinPartType, executeCommand, type PartInstance } from "@permitzip/bim-kernel";
-import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, distributionEquipment, distributionOf, defaultCircuitDescription, electricalConnections, panelSchedule, polesForMembers, slotChoiceLabel, slotChoices } from "@permitzip/bim-pack-electrical";
+import { builtinPartType, executeCommand, resolveField, withUpgradePolicy, type PartInstance } from "@permitzip/bim-kernel";
+import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, distributionEquipment, distributionOf, defaultCircuitDescription, electricalConnections, equipmentConnectionOf, panelSchedule, polesForMembers, slotChoiceLabel, slotChoices } from "@permitzip/bim-pack-electrical";
 import { Building, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 function part(b: Building, id: string): PartInstance {
@@ -18,6 +18,38 @@ function withReceptacles(n: number): Building {
 }
 
 describe("panel view read model", () => {
+  it("shows one active breaker at both ends of the feeder, including after clearing it", () => {
+    const b = referenceDistribution();
+    const ratings = () => [
+      panelSchedule(b.head.elements, "mdp")?.circuits.find((c) => c.linkId === "f-h1")?.ratingA,
+      panelSchedule(b.head.elements, "h1")?.fedBy?.ratingA,
+    ];
+    expect(ratings()).toEqual([225, 225]);
+    withUpgradePolicy(() => true, () => {
+      b.ok({ type: "edit_service_link", linkId: "f-h1", design: { electrical: { ratingA: 200 } } });
+      expect(ratings()).toEqual([200, 200]);
+      b.ok({ type: "edit_service_link", linkId: "f-h1", electrical: { ratingA: null } });
+      expect(ratings()).toEqual([null, null]);
+    });
+  });
+
+  it("uses the active branch override for the load and falls back to the member after a clear", () => {
+    const b = withReceptacles(1);
+    b.ok({ type: "create_service_link", linkId: "c1", sourceId: "l1", members: [{ elementId: "r1" }], electrical: { loadClass: "motor", ratingA: 20 } });
+    const load = () => new ElectricalLoadEngine(CONNECTED_LOAD_ONLY).loads(b.head, "l1")?.links[0]?.members[0];
+    expect(load()?.loadClass).toBe("motor");
+    withUpgradePolicy(() => true, () => {
+      b.ok({ type: "edit_service_link", linkId: "c1", design: { electrical: { loadClass: "lighting", ratingA: 15 } } });
+      expect(load()).toMatchObject({ loadClass: "lighting", classFrom: "circuit" });
+      expect(resolveField(b.head.elements, "c1", "load_class").text).toBe("lighting");
+      expect(equipmentConnectionOf(b.head.elements, "r1")?.circuit?.ratingA).toBe(15);
+      b.ok({ type: "edit_service_link", linkId: "c1", electrical: { loadClass: null, ratingA: null } });
+      expect(load()?.loadClass).toBe("receptacle");
+      expect(resolveField(b.head.elements, "c1", "load_class").text).toBe("Receptacles");
+      expect(equipmentConnectionOf(b.head.elements, "r1")?.circuit?.ratingA).toBeNull();
+    });
+  });
+
   it("puts a new circuit of four receptacles on L1's lowest free slot and shows it in every slot row", () => {
     const b = withReceptacles(4);
     b.ok({ type: "create_service_link", linkId: "c1", sourceId: "l1", members: [1, 2, 3, 4].map((i) => ({ elementId: `r${i}` })), description: "Office receptacles" });

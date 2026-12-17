@@ -248,6 +248,23 @@ function planeAngleUnitRadians(api: IfcApi, modelId: number): number {
   return 1;
 }
 
+function directBodyItems(api: IfcApi, modelId: number, product: unknown): Set<number> {
+  const result = new Set<number>();
+  const shape = refOf(field(product, "Representation"));
+  if (shape === undefined) return result;
+  for (const r of listOf(field(line(api, modelId, shape), "Representations"))) {
+    const id = refOf(r);
+    if (id === undefined) continue;
+    const rep = line(api, modelId, id);
+    if (stringOf(field(rep, "RepresentationIdentifier"))?.toLowerCase() !== "body") continue;
+    for (const item of listOf(field(rep, "Items"))) {
+      const entity = refOf(item);
+      if (entity !== undefined) result.add(entity);
+    }
+  }
+  return result;
+}
+
 /**
  * Measure web-ifc's mesh normalisation N (raw IFC units, Z-up -> metres, Y-up).
  *
@@ -268,24 +285,37 @@ export function deriveModelFrame(api: IfcApi, modelId: number): IfcModelFrame {
     readonly origin: Vec3 | null;
   }
   const samples: Sample[] = [];
-  for (const type of FRAME_SAMPLE_TYPES) {
+  const sampleType = (type: number, limit: number, directOnly = false): void => {
     const ids = api.GetLineIDsWithType(modelId, type);
-    for (let i = 0; i < ids.size() && samples.length < 60; i++) {
+    const count = directOnly ? Math.min(ids.size(), 60) : ids.size();
+    for (let i = 0; i < count && samples.length < limit; i++) {
       const id = ids.get(i);
-      const placement = refOf(field(line(api, modelId, id), "ObjectPlacement"));
+      const product = line(api, modelId, id);
+      const placement = refOf(field(product, "ObjectPlacement"));
       if (placement === undefined) continue;
+      const body = directOnly ? directBodyItems(api, modelId, product) : undefined;
+      if (body?.size === 0) continue;
       const world = mat4(api.GetWorldTransformMatrix(modelId, placement));
       const mesh = api.GetFlatMesh(modelId, id);
-      for (let g = 0; g < mesh.geometries.size(); g++) {
+      for (let g = 0; g < mesh.geometries.size() && samples.length < limit; g++) {
         const pg = mesh.geometries.get(g);
         const item = pg.geometryExpressID;
         const isExtrusion = typeName(api, modelId, item) === "IFCEXTRUDEDAREASOLID";
+        if (body && (!isExtrusion || !body.has(item))) continue;
         const authored = isExtrusion ? multiply(world, placement3d(api, modelId, refOf(field(line(api, modelId, item), "Position")))) : world;
         const flat = mat4(pg.flatTransformation);
         const k = multiply(flat, invertAffine(authored));
         samples.push({ linear: [...k.slice(0, 12), 0, 0, 0, 1], flat, geometryId: item, origin: isExtrusion ? apply(authored, 0, 0, 0) : null });
       }
     }
+  };
+  for (const type of FRAME_SAMPLE_TYPES) sampleType(type, 60);
+  // A clipped wall can have no direct extrusion to verify its translation.
+  // Only direct body extrusions are safe controls here. Mapped symbols have
+  // additional transforms that the product placement alone cannot explain.
+  if (!samples.some((s) => s.origin !== null)) {
+    const limit = samples.length + 60;
+    for (const type of [WebIFC.IFCDOOR, WebIFC.IFCWINDOW]) sampleType(type, limit, true);
   }
   if (!samples.length) throw new Error("No placed element geometry to derive the mesh frame from");
   let best: Mat4 = samples[0]?.linear ?? [];
@@ -328,7 +358,8 @@ export function deriveModelFrame(api: IfcApi, modelId: number): IfcModelFrame {
     const tol = 0.005;
     if ([0, 1, 2].every((a) => (o[a] ?? 0) * unit.metres >= (lo[a] ?? 0) - tol && (o[a] ?? 0) * unit.metres <= (hi[a] ?? 0) + tol)) contained += 1;
   }
-  if (!withOrigin.length || contained < Math.ceil(withOrigin.length * 0.8)) {
+  if (!withOrigin.length) throw new Error("No direct extrusion origins to verify the linked IFC mesh placement");
+  if (contained < Math.ceil(withOrigin.length * 0.8)) {
     throw new Error(`Mesh positions do not match authored placements (${contained}/${withOrigin.length} extrusion origins inside their meshes): a recentering or unit is being applied`);
   }
   return {

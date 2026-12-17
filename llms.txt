@@ -39,6 +39,7 @@ The core MCP server (`/mcp`) lists at most 10 tools by default; all other single
 - [Edit commands](docs/reference/commands.md): every command ctx.edit takes, with its fields
 - [Calcs](docs/reference/calcs.md): every calculation ctx.calc runs
 - [Pack reads](docs/reference/reads.md): every read ctx.read runs
+- [Check rules](docs/reference/check-rules.md): every check (lint) rule with its pack, default severity and parameters
 - [Tool server tools](docs/reference/mcp-tools.md): every MCP tool, by family
 - [Add-ons](docs/reference/add-ons.md): the trade add-ons and what each contributes
 

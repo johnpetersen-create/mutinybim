@@ -49,8 +49,13 @@ export function isConductorSize(value: string): value is ConductorSize {
 
 /** Accepts "12", "#12", "12 AWG", "1/0", "250", "250 kcmil", "250MCM". */
 export function parseConductorSize(text: string): ConductorSize | null {
-  const t = text.trim().toLowerCase().replace(/^#/, "").replace(/\s{0,32}(awg|kcmil|mcm)$/, "").trim();
-  return isConductorSize(t) ? t : null;
+  const token = text.trim().toLowerCase().replace(/^#/, "");
+  const unit = token.match(/(awg|kcmil|mcm)$/)?.[0];
+  const t = unit ? token.slice(0, -unit.length).trim() : token;
+  if (!isConductorSize(t)) return null;
+  // A bare schedule label is allowed. Explicit units must agree with the row.
+  if (unit && (unit !== "awg") !== isKcmil(t)) return null;
+  return t;
 }
 
 export const materialLabel = (m: ConductorMaterial): string => (m === "copper" ? "Cu" : "Al");

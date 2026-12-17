@@ -90,23 +90,40 @@ const ADDED_PLUMBING_DWV_VENTS = [
   "island-vent-check",
   "stack-vent-check",
   "unvented-fixture-trap",
+  "vent-takeoff-below-centerline",
+];
+
+/** Plumbing venting layout rules (#1128: IPC 904.5, 905.2, 905.4, 905.5, 909.1, 909.2, 912.1, 912.2.1, 918), after the WS-2 code rules. */
+const ADDED_PLUMBING_VENT_LAYOUT = [
+  "trap-arm-length",
+  "trap-arm-fall",
+  "fixture-drain-vertical-before-vent",
+  "wet-vent-order",
+  "wet-vent-connections",
+  "dry-vent-rise",
+  "vent-drain-back",
+  "air-admittance-valve-check",
+  "vent-header-sizing",
 ];
 
 describe("c6x-lint-order", () => {
   it("runs every rule in the batch 5c order, each unchanged", () => {
     const now = activeLintRules()
-      .filter((r) => !ADDED_AFTER_5C.includes(r.id) && !ADDED_ROUND_14.includes(r.id) && !ADDED_PLUMBING_WS2.includes(r.id) && !ADDED_PLUMBING_DWV_VENTS.includes(r.id) && !ADDED_PHOTOMETRICS.includes(r.id) && !ADDED_CIVIL.includes(r.id) && !ADDED_WS6.includes(r.id) && !ADDED_PRINT_PROOF.includes(r.id) && r.id !== OPEN_RUN_END && r.id !== OPEN_PART_CONNECTOR && r.id !== ORPHANED_FITTING && r.id !== PENETRATION && !ADDED_ENVELOPE.includes(r.id) && !ADDED_JUNCTIONS.includes(r.id))
+      .filter((r) => r.id !== "feeder-raceway") // Project modeling threshold, after the load group (#1158).
+      .filter((r) => !ADDED_AFTER_5C.includes(r.id) && !ADDED_ROUND_14.includes(r.id) && !ADDED_PLUMBING_WS2.includes(r.id) && !ADDED_PLUMBING_DWV_VENTS.includes(r.id) && !ADDED_PLUMBING_VENT_LAYOUT.includes(r.id) && !ADDED_PHOTOMETRICS.includes(r.id) && !ADDED_CIVIL.includes(r.id) && !ADDED_WS6.includes(r.id) && !ADDED_PRINT_PROOF.includes(r.id) && r.id !== OPEN_RUN_END && r.id !== OPEN_PART_CONNECTOR && r.id !== ORPHANED_FITTING && r.id !== PENETRATION && !ADDED_ENVELOPE.includes(r.id) && !ADDED_JUNCTIONS.includes(r.id))
       .map((r): Row => [r.id, r.severity, r.pack, r.version, r.reads, r.title]);
+    expect(activeLintRules().filter((r) => r.id === "feeder-raceway").map(lintRuleRank)).toEqual([710]);
     // Conduit checks are add-on rules between distribution and shared loads.
-    // Keep every baseline row intact and check the two new rows in place.
+    // Keep every baseline row intact and check the new rows in place.
     const firstLoad = BATCH_5C.findIndex(([id]) => id === "load-unserved");
     expect(firstLoad).toBeGreaterThan(0);
     const conduit: readonly Row[] = [
       ["conduit-bend-radius", "error", "electrical", 1, undefined, "Conduit or SE cable bend radius below minimum or unverifiable"],
       ["conduit-size-unlisted", "warning", "electrical", 1, undefined, "Conduit or SE cable segment uses an unlisted trade size"],
+      ["conduit-fill", "warning", "electrical", 1, ["service_link", "service_catalog", "determination"], "Assigned conduit exceeds its fill limit or cannot be verified"],
     ];
     expect(now).toEqual([...BATCH_5C.slice(0, firstLoad), ...conduit, ...BATCH_5C.slice(firstLoad)]);
-    expect(activeLintRules().filter((r) => conduit.some(([id]) => r.id === id)).map(lintRuleRank)).toEqual([650, 650]);
+    expect(activeLintRules().filter((r) => conduit.some(([id]) => r.id === id)).map(lintRuleRank)).toEqual([650, 650, 650]);
   });
 
   it("runs the rules added after 5c together, after the typicals' group", () => {
@@ -122,6 +139,20 @@ describe("c6x-lint-order", () => {
     expect(ALL_RULES.map((r) => r.id)).not.toContain("not-fed");
     expect(ALL_RULES.map((r) => r.id)).not.toContain("sewer-floor-needs-pump");
     expect(ALL_RULES.map((r) => r.id)).not.toContain("zone-pressure-off-target");
+  });
+
+  it("runs the venting layout rules together, straight after the plumbing code rules, each with its own version", () => {
+    const rules = activeLintRules();
+    const ids = rules.map((r) => r.id);
+    const at = ids.indexOf(ADDED_PLUMBING_VENT_LAYOUT[0] as string);
+    expect(ids.slice(at, at + ADDED_PLUMBING_VENT_LAYOUT.length)).toEqual(ADDED_PLUMBING_VENT_LAYOUT);
+    expect(ids.indexOf("backflow-protection-insufficient")).toBeLessThan(at);
+    expect(ids.indexOf("unvented-fixture-trap")).toBeLessThan(at);
+    for (const r of rules.slice(at, at + ADDED_PLUMBING_VENT_LAYOUT.length)) {
+      expect(r.version).toBe(1);
+      expect(r.pack).toBe("systems");
+      expect(lintRuleRank(r)).toBe(915);
+    }
   });
 
   it("runs round 14's add-on rules where their add-ons' groups run, moving no 5c rule", () => {

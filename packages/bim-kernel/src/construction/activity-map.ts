@@ -4,7 +4,7 @@ import { canonicalJson } from "../canonical";
 import { sourceDocumentPinSchema, worksheetCellRangeSchema, type SourceDocumentPin } from "../graph/document-evidence";
 import { takeoffTotals, type TakeoffTotal } from "../qto/takeoff";
 import type { ModelState } from "../types";
-import { isConstructionStage, stageMembersOf } from "./members";
+import { constructionStageRecordDigest, isConstructionStage, stageMembersOf } from "./members";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/);
 const text = z.string().trim().min(1).max(200);
@@ -179,7 +179,7 @@ export function mapConstructionActivities(model: ModelState, input: unknown, cov
       continue;
     }
     const { name, plannedStart, plannedFinish } = element.stage;
-    stages.set(stageId, { status: "found", stageId, recordVersion: element.version, recordDigest: contentDigest(element), name,
+    stages.set(stageId, { status: "found", stageId, recordVersion: element.version, recordDigest: constructionStageRecordDigest(element), name,
       ...(plannedStart ? { plannedStart } : {}), ...(plannedFinish ? { plannedFinish } : {}),
       visibleMemberCount: members.get(stageId)?.size ?? 0, quantities: measured.get(stageId) ?? [] });
   }

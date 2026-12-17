@@ -79,6 +79,13 @@ describe("drainage lint pack", () => {
     expect(byRule(b.head).has("building-drain-over-capacity")).toBe(false);
   });
 
+  it("keeps the specified grade in the lint message when it misses the quarter-inch column", () => {
+    const b = new DrainageBuilding();
+    b.manhole({ invertFt: -12, confidence: "verified", sizeIn: 4, slope: 0.249998 });
+    b.rows("wc", 50, 4);
+    expect(byRule(b.head).get("building-drain-over-capacity")).toEqual(['200 DFU (whole building) on a 4" drain at 0.249998"/ft; that size carries 180 at that slope (IPC Table 710.1(1))']);
+  });
+
   it("7329: 79 DFU of unpiped rows on a 4\" drain at 1/4\"/ft passes", () => {
     const b = new DrainageBuilding();
     b.manhole({ invertFt: -12, confidence: "verified", sizeIn: 4, slope: 0.25 });

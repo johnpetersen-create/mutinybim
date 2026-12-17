@@ -52,6 +52,8 @@ interface Props {
   readonly model: ModelState | null
   /** Null when the person can accept findings; else why not. */
   readonly acceptBlocked: string | null
+  /** Why the check rule settings are read-only for this person (not a model manager); null or absent when they may change them. */
+  readonly manageBlocked?: string | null
   readonly onSelect: (ids: readonly string[]) => void
   readonly onClose: () => void
   /** Questions and assumptions pinned to the model, listed above the findings. */
@@ -272,7 +274,7 @@ function UnmatchedRow({ acceptance, blocked, onRetract }: { acceptance: Acceptan
 /** Estimated height of one finding cluster in the list, px. */
 const FINDING_ROW_PX = 96
 
-export function CoordinationPane({ projectId, modelId, model, acceptBlocked, onSelect, onClose, questions, submittals, title = 'Coordination', needs, submit, onToggleStrictProvenance }: Props) {
+export function CoordinationPane({ projectId, modelId, model, acceptBlocked, manageBlocked = null, onSelect, onClose, questions, submittals, title = 'Coordination', needs, submit, onToggleStrictProvenance }: Props) {
   const { state, config, setConfig, accept, retract, saveSettings, retry } = useCoordinationFrom(useEditorHost().data.coordination, projectId, modelId, model)
   const [view, setView] = useState<PaneView>('needs')
   const [rulesExpanded, setRulesExpanded] = useState(false)
@@ -364,6 +366,7 @@ export function CoordinationPane({ projectId, modelId, model, acceptBlocked, onS
             onToggleStrictProvenance={onToggleStrictProvenance}
             canEdit={acceptBlocked === null}
             blockedReason={acceptBlocked ?? undefined}
+            manageBlocked={manageBlocked}
           />
         ) : null}
         {needs && view === 'storybook' ? <ProvenanceStorybook model={model} onSelect={onSelect} /> : null}
@@ -450,6 +453,7 @@ export function CoordinationPane({ projectId, modelId, model, acceptBlocked, onS
             onToggleStrictProvenance={onToggleStrictProvenance}
             canEdit={acceptBlocked === null}
             blockedReason={acceptBlocked ?? undefined}
+            manageBlocked={manageBlocked}
           />
         ) : null}
 

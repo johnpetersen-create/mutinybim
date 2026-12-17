@@ -22,6 +22,12 @@ const lane = z.strictObject({ id, label: text, parentId: id.optional(), unit: z.
 const shared = { id, revision: id, anchor: z.strictObject({ id, date }), lanes: z.array(lane).min(1).max(MAX_LANES) };
 const approval = z.strictObject({ ...shared, status: z.literal("approved") });
 const proposal = z.strictObject({ ...shared, status: z.literal("proposed"), basedOn: pin });
+const activityKey = z.strictObject({ laneId: id, bandId: id });
+const dependency = z.strictObject({
+  id, from: activityKey, to: activityKey, relation: z.enum(["FS", "SS", "FF", "SF"]),
+  lag: z.strictObject({ days: z.number().int().min(-2400).max(2400), calendar: z.enum(["calendar_days", "business_days", "project_calendar"]) }),
+});
+const scheduleLogic = z.strictObject({ proposal: pin, dependencies: z.array(dependency).min(1).max(MAX_BANDS) });
 
 export type ScheduleBaselinePin = Readonly<z.infer<typeof pin>>;
 type Approved = z.infer<typeof approval>;
@@ -50,11 +56,26 @@ export type ScheduleRebaseChange = Readonly<Band> & {
   readonly after: ScheduleCalendarWindow;
   readonly effect: "preserved_pre_implementation" | "unchanged_implementation" | "shifted_implementation" | "unresolved";
   readonly overlappingPreparationId?: string;
+  readonly dependencyDelayPeriods?: number;
 };
+
+type Dependency = z.infer<typeof dependency>;
+type ActivityKey = z.infer<typeof activityKey>;
+export type ScheduleLogicBlocker = {
+  readonly kind: "unmapped_activity" | "cycle_or_depends_on_cycle" | "unsupported_calendar" |
+    "unresolved_activity_window" | "unresolved_dependency" | "fixed_preparation" | "dependency_outside_calendar";
+  readonly activity?: Readonly<ActivityKey>;
+  readonly dependencyId?: string;
+};
+export interface ScheduleLogicReview {
+  readonly digest: string;
+  readonly blockers: readonly ScheduleLogicBlocker[];
+}
 
 export interface ScheduleRebasePreview {
   readonly format: "mutiny-schedule-rebase-preview-v1";
   readonly status: "preview_only" | "review_required";
+  readonly logic?: ScheduleLogicReview;
   readonly approved: { readonly pin: ScheduleBaselinePin; readonly anchor: Readonly<Approved["anchor"]>; readonly lanes: readonly ScheduleRebaseLane<ScheduleRebaseBand>[] };
   readonly proposed: { readonly pin: ScheduleBaselinePin; readonly basedOn: ScheduleBaselinePin; readonly anchor: Readonly<Proposed["anchor"]>; readonly requestedAnchor: string;
     readonly lanes: readonly (ScheduleRebaseLane<ScheduleRebaseChange> & { readonly rebasedOrigin: string | null })[] };
@@ -131,7 +152,7 @@ function origins(lanes: ReadonlyMap<string, Lane>, anchor: string): (axis: Lane)
   return resolve;
 }
 
-function windowAt(source: string | null, axis: Lane, range: Band): ScheduleCalendarWindow {
+function windowAt(source: string | null, axis: Pick<Lane, "unit">, range: Band): ScheduleCalendarWindow {
   if (!source) return { kind: "unresolved", reason: "lane_anchor_outside_calendar" };
   const start = shift(source, range.start, axis.unit);
   if (!start) return { kind: "unresolved", reason: "start_outside_calendar" };
@@ -165,8 +186,124 @@ function laneAt<R>(axis: Lane, origin: string | null, bands: readonly R[]): Sche
   return { id: axisId, label, ...(parentId ? { parentId } : {}), unit, offset: relativeOffset, origin, bands };
 }
 
+type ProposedLane = ScheduleRebasePreview["proposed"]["lanes"][number];
+interface Timing {
+  readonly key: ActivityKey;
+  readonly row: ScheduleRebaseChange;
+  readonly lane: ProposedLane;
+}
+
+function timingKey({ laneId, bandId }: ActivityKey): string {
+  return JSON.stringify([laneId, bandId]);
+}
+
+function addDays(date: string, days: number): string | null {
+  return dateText(new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY));
+}
+
+function endpointSteps(endpoint: string, earliest: string, unit: Lane["unit"]): number | null {
+  if (endpoint >= earliest) return 0;
+  if (unit === "week") return Math.ceil((Date.parse(earliest) - Date.parse(endpoint)) / (7 * DAY));
+  const monthIndex = (day: string) => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7));
+  const elapsedMonths = monthIndex(earliest) - monthIndex(endpoint);
+  const sameMonth = shift(endpoint, elapsedMonths, "month");
+  if (sameMonth === null) return null;
+  return elapsedMonths + (sameMonth < earliest ? 1 : 0);
+}
+
+function rebaseEffect(phase: ScheduleRebaseChange["phase"], before: ScheduleRebaseChange["before"],
+  after: ScheduleRebaseChange["after"]): ScheduleRebaseChange["effect"] {
+  if (before.kind === "unresolved" || after.kind === "unresolved") return "unresolved";
+  if (phase === "pre_implementation") return "preserved_pre_implementation";
+  return before.start === after.start && before.endExclusive === after.endExclusive ? "unchanged_implementation" : "shifted_implementation";
+}
+
+function scheduleDependencies(
+  lanes: readonly ProposedLane[], logic: z.infer<typeof scheduleLogic>,
+): { readonly lanes: readonly ProposedLane[]; readonly blockers: readonly ScheduleLogicBlocker[] } {
+  const timings = new Map<string, Timing>();
+  const inbound = new Map<string, Dependency[]>();
+  const outbound = new Map<string, string[]>();
+  const remaining = new Map<string, number>();
+  const blocked = new Set<string>();
+  const changed = new Map<string, ScheduleRebaseChange>();
+  const blockers: ScheduleLogicBlocker[] = [];
+  for (const lane of lanes) for (const row of lane.bands) {
+    const key = { laneId: lane.id, bandId: row.id };
+    timings.set(timingKey(key), { key, row, lane });
+  }
+  const linkIds = new Set<string>();
+  for (const link of logic.dependencies) {
+    if (linkIds.has(link.id)) throw new Error(`The schedule repeats dependency ${link.id}.`);
+    linkIds.add(link.id);
+    const from = timingKey(link.from), to = timingKey(link.to);
+    const fromKnown = timings.has(from), toKnown = timings.has(to);
+    if (!fromKnown || !toKnown) {
+      if (!fromKnown) blockers.push({ kind: "unmapped_activity", activity: link.from, dependencyId: link.id });
+      if (!toKnown) blockers.push({ kind: "unmapped_activity", activity: link.to, dependencyId: link.id });
+      if (toKnown) blocked.add(to);
+      continue;
+    }
+    const before = inbound.get(to) ?? [];
+    before.push(link);
+    inbound.set(to, before);
+    const after = outbound.get(from) ?? [];
+    after.push(to);
+    outbound.set(from, after);
+    remaining.set(to, (remaining.get(to) ?? 0) + 1);
+  }
+  const queue = [...timings.keys()].filter((key) => !remaining.has(key));
+  const done = new Set<string>();
+  for (let i = 0; i < queue.length; i++) {
+    const key = queue[i]!, timing = timings.get(key)!;
+    const { row, lane } = timing;
+    done.add(key);
+    let periods = 0;
+    for (const link of inbound.get(key) ?? []) {
+      const priorKey = timingKey(link.from);
+      const prior = (changed.get(priorKey) ?? timings.get(priorKey)!.row).after;
+      const proposed = row.after;
+      const stop = (kind: ScheduleLogicBlocker["kind"]) => {
+        blockers.push({ kind, activity: timing.key, dependencyId: link.id });
+        blocked.add(key);
+      };
+      if (link.lag.calendar !== "calendar_days") { stop("unsupported_calendar"); continue; }
+      if (blocked.has(priorKey) || prior.kind !== "dated") { stop("unresolved_dependency"); continue; }
+      if (proposed.kind !== "dated") { stop("unresolved_activity_window"); continue; }
+      const earliest = addDays(link.relation[0] === "F" ? prior.endExclusive : prior.start, link.lag.days);
+      if (!earliest) { stop("dependency_outside_calendar"); continue; }
+      const current = link.relation[1] === "F" ? proposed.endExclusive : proposed.start;
+      if (current >= earliest) continue;
+      if (row.phase === "pre_implementation") { stop("fixed_preparation"); continue; }
+      const steps = endpointSteps(current, earliest, lane.unit);
+      if (steps === null || steps > 2400) { stop("dependency_outside_calendar"); continue; }
+      periods = Math.max(periods, steps);
+    }
+    if (periods > 0 && !blocked.has(key)) {
+      const after = windowAt(lane.rebasedOrigin, lane, { ...row, start: row.start + periods, endExclusive: row.endExclusive + periods });
+      if (after.kind !== "dated") {
+        blockers.push({ kind: "dependency_outside_calendar", activity: timing.key });
+        blocked.add(key);
+      } else {
+        changed.set(key, { ...row, after, effect: rebaseEffect(row.phase, row.before, after), dependencyDelayPeriods: periods });
+      }
+    }
+    for (const next of outbound.get(key) ?? []) {
+      const count = remaining.get(next)! - 1;
+      remaining.set(next, count);
+      if (count === 0) queue.push(next);
+    }
+  }
+  for (const [key, { key: activity }] of timings) {
+    if (!done.has(key)) blockers.push({ kind: "cycle_or_depends_on_cycle", activity });
+  }
+  return { blockers, lanes: lanes.map((lane) => ({
+    ...lane, bands: lane.bands.map((row) => changed.get(timingKey({ laneId: lane.id, bandId: row.id })) ?? row),
+  })) };
+}
+
 /** Review only. No observation, model change, or approval can be produced by this function. */
-export function previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown }): ScheduleRebasePreview {
+export function previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown; readonly logic?: unknown }): ScheduleRebasePreview {
   const approved = parsed(approval, input.approved, "Approved baseline");
   const proposed = parsed(proposal, input.proposed, "Working proposal");
   const targetAnchor = parsed(date, input.targetAnchor, "Requested implementation anchor");
@@ -176,6 +313,11 @@ export function previewScheduleRebase(input: { readonly approved: unknown; reado
   }
   if (approved.id === proposed.id && approved.revision === proposed.revision) throw new Error("Keep the approved and proposed snapshots at distinct revisions or IDs.");
   if (approved.anchor.id !== proposed.anchor.id) throw new Error("The approved and proposed snapshots must name the same anchor.");
+  const proposedPin = digest(proposed);
+  const logic = input.logic === undefined ? undefined : parsed(scheduleLogic, input.logic, "Schedule dependencies");
+  if (logic && (logic.proposal.id !== proposedPin.id || logic.proposal.revision !== proposedPin.revision || logic.proposal.digest !== proposedPin.digest)) {
+    throw new Error("Schedule dependencies must cite the exact working proposal ID, revision and digest.");
+  }
   const approvedOrigin = origins(indexLanes(approved), approved.anchor.date);
   const proposedIndex = indexLanes(proposed);
   const priorOrigin = origins(proposedIndex, proposed.anchor.date);
@@ -190,27 +332,31 @@ export function previewScheduleRebase(input: { readonly approved: unknown; reado
     });
     return laneAt(axis, origin, bands);
   });
-  const proposedLanes = proposed.lanes.map((axis) => {
+  const anchorLanes = proposed.lanes.map((axis) => {
     const origin = priorOrigin(axis), rebasedOrigin = nextOrigin(axis);
     const rows = axis.bands.map((range): ScheduleRebaseChange => {
       const before = windowAt(origin, axis, range);
       const after = range.phase === "pre_implementation" ? { ...before } : windowAt(rebasedOrigin, axis, range);
-      const effect = before.kind === "unresolved" || after.kind === "unresolved" ? "unresolved"
-        : range.phase === "pre_implementation" ? "preserved_pre_implementation"
-        : before.start === after.start && before.endExclusive === after.endExclusive ? "unchanged_implementation" : "shifted_implementation";
+      const effect = rebaseEffect(range.phase, before, after);
       if (effect === "unresolved") needsReview = true;
       return { ...range, before, after, effect };
     });
-    const overlaps = preparationOverlap(rows);
-    const bands = rows.map((row): ScheduleRebaseChange => {
+    return { ...laneAt(axis, origin, rows), rebasedOrigin };
+  });
+  const result = logic ? scheduleDependencies(anchorLanes, logic) : undefined;
+  if (result?.blockers.length) needsReview = true;
+  const proposedLanes = (result?.lanes ?? anchorLanes).map((axis) => {
+    const overlaps = preparationOverlap(axis.bands);
+    const bands = axis.bands.map((row): ScheduleRebaseChange => {
       const hit = row.effect === "shifted_implementation" && row.after.kind === "dated" ? overlaps(row.after) : undefined;
       if (!hit) return row;
       needsReview = true;
       return { ...row, overlappingPreparationId: hit };
     });
-    return { ...laneAt(axis, origin, bands), rebasedOrigin };
+    return { ...axis, bands };
   });
   return { format: "mutiny-schedule-rebase-preview-v1", status: needsReview ? "review_required" : "preview_only",
+    ...(logic && result ? { logic: { digest: `sha256:${sha256HexOf(canonicalJson(logic))}`, blockers: result.blockers } } : {}),
     approved: { pin: approvedPin, anchor: approved.anchor, lanes: approvedLanes },
-    proposed: { pin: digest(proposed), basedOn: proposed.basedOn, anchor: proposed.anchor, requestedAnchor: targetAnchor, lanes: proposedLanes } };
+    proposed: { pin: proposedPin, basedOn: proposed.basedOn, anchor: proposed.anchor, requestedAnchor: targetAnchor, lanes: proposedLanes } };
 }

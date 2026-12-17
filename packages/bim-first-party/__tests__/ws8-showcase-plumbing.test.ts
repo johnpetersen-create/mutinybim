@@ -31,7 +31,9 @@ import {
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import {
   GAS_SIZING_TEMPLATE_ID,
+  VENT_LAYOUT_RULES,
   WATER_PRESSURE_LOSS_TEMPLATE_ID,
+  analyzeVentLayout,
   gasNetwork,
   sizeGasSystem,
   waterReportOf,
@@ -43,6 +45,26 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
   const eng = new LintEngine(activeLintRules());
   eng.build(model, []);
   const findings = eng.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } });
+
+  it("requires proof of the shared stack outlet for all three P-001 valves", () => {
+    const elements = { ...model.elements };
+    delete elements["p001-aav-roof"];
+    const unverified = analyzeVentLayout({ elements, settings: model.settings }).findings.filter((f) => f.rule === "air-admittance-valve-check");
+    expect(unverified.map((f) => [f.code, f.elementIds])).toEqual([
+      ["aav_open_air_unverified", ["p001-aav-valve", "p001-aav-valve-tee", "p001-aav-valve-top"]],
+    ]);
+  });
+
+  it("flags only AAV-3 when its branch loses the physical connection to the stack", () => {
+    const disconnected = withUpgradePolicy(() => true, () =>
+      executeCommand(model, { type: "delete_elements", ids: ["p001-aav-lav2-f3"], policy: "disconnect" }),
+    );
+    if (!disconnected.ok) throw new Error(disconnected.error.message);
+    const findings = analyzeVentLayout(disconnected.model).findings.filter((f) => f.rule === "air-admittance-valve-check");
+    expect(findings.map((f) => [f.code, f.elementIds])).toEqual([
+      ["aav_no_open_air_vent", ["p001-aav-valve-tee"]],
+    ]);
+  });
 
   it("passes kernel validation with 0 plumbing hard/self/soft run clashes and 0 structural pipe clashes", () => {
     expect(validateModel(model)).toEqual([]);
@@ -85,9 +107,23 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
       "vtr-air-intake-clearance",
       "backflow-protection-missing",
       "backflow-protection-insufficient",
+      // DWV and venting (IPC 708, 901, 912 to 916) and the venting layout rules of #1128 (IPC 904.5, 905, 909, 912, 918).
+      "cleanout-required-missing",
+      "wet-vent-sizing",
+      "circuit-vent-check",
+      "island-vent-check",
+      "unvented-fixture-trap",
+      // Stack venting (IPC 910 / 913): the lavatory and sink drops are fixture drains and the water closets are wet vented (#1147).
+      "stack-vent-check",
+      ...VENT_LAYOUT_RULES,
     ]);
     const plumbingHits = findings.filter((f) => plumbingRuleIds.has(f.rule));
-    expect(plumbingHits).toEqual([]);
+    // None is intended. The P-001 air admittance valve detail drains to a stack whose stack vent goes through a roof
+    // to the open air (IPC 918.7); a finding here is a regression.
+    expect(plumbingHits.map((f) => [f.rule, f.severity, f.subject, f.elementIds])).toEqual([]);
+    // Every one of those rules ran: none is missing from the rule set the check used.
+    const ran = new Set(activeLintRules().map((r) => r.id));
+    expect([...plumbingRuleIds].filter((id) => !ran.has(id))).toEqual([]);
 
     const plumbingSheetIds = new Set(["sheet-p001", "sheet-p101", "sheet-p102", "sheet-p103", "sheet-p501"]);
     const plumbingSheetLayoutIssues = findings.filter(
@@ -441,6 +477,26 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     expect(unventedHits).toEqual([]);
     expect(model.elements["co-stack-base"]?.kind).toBe("run_fitting");
     expect(model.elements["co-stack-l2"]?.kind).toBe("run_fitting");
+
+    // 3b. P-102 venting check (#1128): the note says what the venting rules read on this model, and the design is what it says.
+    const ventNote = model.elements["note-p102-venting-check"];
+    const ventNoteText = ventNote?.kind === "drawing_item" ? JSON.stringify(ventNote) : "";
+    expect(ventNoteText).toContain("VENTING CHECK (IPC CHAPTER 9)");
+    expect(ventNoteText).toContain("9 fixtures, 9 venting layout rules, no findings.");
+    expect(ventNoteText).toMatch(/Horizontal wet vent \(912\): WC-1, WC-2, WC-3, WC-4/);
+    const venting = analyzeVentLayout(model);
+    // No venting finding, the P-001 valve detail included: its drain has a stack vent to the open air (IPC 918.7).
+    expect(venting.findings.map((f) => [f.code, f.anchorId, f.systemId])).toEqual([]);
+    expect(Object.fromEntries(venting.fixtures.map((f) => [f.mark, f.ventedBy]))).toEqual({ "WC-1": "wet", "WC-2": "wet", "WC-3": "wet", "WC-4": "wet", "L-1": "own", "L-2": "own", "L-3": "own", "L-4": "own", "KS-1": "own", "KS-AAV": "dry" });
+    // The kitchenette sink joins the building drain downstream of the last wet-vented fixture on Level 1 (IPC 912.1): WC-1 at 4'-0", KS-1 at 3'-1".
+    const drainJoint = (prefix: string) => Object.values(model.elements).find((el) => el.kind === "run_fitting" && el.id.startsWith(`${prefix}-`) && el.host?.segmentId === "san-main-s1");
+    const ksJoint = drainJoint("san-ks1");
+    const wc1Joint = drainJoint("san-wc1");
+    expect(ksJoint?.kind === "run_fitting" && wc1Joint?.kind === "run_fitting" && (ksJoint.host?.s ?? 0) > (wc1Joint.host?.s ?? Infinity)).toBe(true);
+    // The vent stack has no capped leg below the Level 1 branch vent (IPC 905.2): its foot turns into the branch.
+    const stackFoot = model.elements["vent-stack-s1"];
+    expect(stackFoot?.kind === "run_segment" && stackFoot.links.start !== undefined && stackFoot.branches.length === 0).toBe(true);
+    expect(model.elements["co-ks-bend"]?.kind).toBe("run_fitting");
 
     // 4. P-101 Water Pressure Loss calc table: explicit engineering evidence (zero "from the model") and zero right-edge text overflow!
     const p101Scene = buildSheetSceneFor(model, "sheet-p101", { projectName: "MutinyBIM Showcase" });

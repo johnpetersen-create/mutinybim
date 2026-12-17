@@ -44,6 +44,15 @@ export interface CatalogEntryTypeRow {
   trade?(entry: object): string;
   /** What names a record of this type, so a rename follows and a delete refuses while it is used. Absent: nothing names one. (Round 12, additive.) */
   readonly references?: CatalogEntryReferences;
+  /**
+   * Only a model manager may add, change or remove records of this type (a
+   * project-wide standard everyone's work is checked against). A host that
+   * knows roles refuses any edit that touches one from anyone else, whatever
+   * command makes it (a save, a delete, an undo, a batch, a merge), and an
+   * agent acting for someone holds that person's role. Absent: anyone who may
+   * edit the model. (Additive.)
+   */
+  readonly managedOnly?: boolean;
 }
 
 /** An element that names a catalog record. */
@@ -106,4 +115,29 @@ export function catalogEntryRow(type: string): CatalogEntryTypeRow | null {
 /** Every catalog record type the set in force reads, in row order. */
 export function catalogEntryRows(): readonly CatalogEntryTypeRow[] {
   return [...activePackSet().memo(TABLE_KEY, tableOf).values()];
+}
+
+/** A record the edit touches that only a model manager may change. */
+export interface ManagedRecordChange {
+  readonly id: ElementId;
+  /** What a person calls the record type ("Check rule settings"). */
+  readonly label: string;
+}
+
+/** The managed catalog records (`managedOnly` rows) that a decided edit adds, changes or removes. */
+export function managedRecordsChanged(changeset: { readonly elements: readonly BimElement[]; readonly removedIds?: readonly ElementId[]; readonly before?: Readonly<Record<string, BimElement | null>> }): readonly ManagedRecordChange[] {
+  const out = new Map<string, ManagedRecordChange>();
+  const look = (el: BimElement | null | undefined) => {
+    if (el?.kind !== "service_catalog") return;
+    const entry: object = el.entry;
+    const type = "type" in entry && typeof entry.type === "string" ? entry.type : undefined;
+    const row = type ? catalogEntryRow(type) : null;
+    if (row?.managedOnly && !out.has(el.id)) out.set(el.id, { id: el.id, label: row.label });
+  };
+  for (const el of changeset.elements) {
+    look(el);
+    look(changeset.before?.[el.id]);
+  }
+  for (const id of changeset.removedIds ?? []) look(changeset.before?.[id]);
+  return [...out.values()];
 }

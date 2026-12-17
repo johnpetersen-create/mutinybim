@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { textWidth } from "./text-layout";
 import { registerSchemaStep, schemaSteps, type SchemaStep } from "../schema-version/registry";
 import type { DrawingItem } from "../documents";
-import type { Primitive } from "../drawing/sheet";
+import type { Primitive, SheetScene } from "../drawing/sheet";
+import { printedTextOverlap } from "../drawing/printed-text";
 import type { Vec2 } from "../types";
 
 /**
@@ -226,18 +228,386 @@ export function smoothStrokeSvgPath(points: readonly Vec2[], closed = false): st
   return segs.join(" ");
 }
 
+/** A review note prints black on a white mask, like every other word on the sheet, whatever the ink colour of its mark. */
+export const MARKUP_LABEL_COLOR = "#000000";
+/** Hairline frame (paper mm) around a note's white mask, so it reads as a note box rather than a gap in the linework. */
+export const MARKUP_LABEL_FRAME_MM = 0.18;
+/** Courier em size (mm) whose capitals stand about 2.5 mm tall on paper (Courier capitals are 0.562 em). */
+const MARKUP_LABEL_FONT_MM = 4.4;
+const MARKUP_LABEL_STEP_MM = 5.4;
+const MARKUP_LABEL_PAD_MM = 1.5;
+const MARKUP_LABEL_MAX_COLUMNS = 40;
+/** Clear space kept between a label and the ink it explains. */
+const MARKUP_LABEL_GAP_MM = 2;
+/** Strokes with the same note this close together are one hand-drawn mark (an X, a word, a circle with its leader) and print one label. */
+const MARKUP_LABEL_GROUP_GAP_MM = 15;
+/** How far (mm) a label may step away from its mark, in `MARKUP_LABEL_RING_STEP_MM` steps, looking for a clear spot. */
+const MARKUP_LABEL_RING_STEP_MM = 6;
+const MARKUP_LABEL_RINGS = 6;
+
+/** Shared paper layout. Courier advances 0.6 em in both PDF and SVG. */
+export interface MarkupLabel {
+  /** No clear position found. Print Proof reports these to the reviewer. */
+  readonly coversText?: true;
+  /** Display-only connections to the shared mask, identified by their source strokes for live erasure. */
+  readonly leaders?: readonly { readonly markupId: string; readonly from: Vec2; readonly to: Vec2 }[];
+  /** The shelf extension for an individual callout. */
+  readonly leader?: readonly [Vec2, Vec2];
+  readonly at: Vec2;
+  readonly width: number;
+  readonly height: number;
+  readonly fontSize: number;
+  readonly lines: readonly string[];
+  readonly step: number;
+  readonly pad: number;
+  /** The strokes this one label speaks for; the first is the stroke whose primitive carries it. */
+  readonly markupIds?: readonly string[];
+}
+
+interface LabelBox {
+  readonly width: number;
+  readonly height: number;
+  readonly lines: readonly string[];
+}
+
+function markupNoteText(item: Pick<DrawingItem, "markup">): string | undefined {
+  const text = item.markup?.note?.trim().replace(/\s+/g, " ");
+  return text ? text : undefined;
+}
+
+/**
+ * Wrap a note to the label column, breaking a word only when it is longer than a whole line.
+ * Widths take the larger of Courier's fixed advance and the sheet font's measured width: the
+ * PNG renderer maps monospace to Liberation Sans, where a wide letter runs past Courier's advance.
+ */
+function markupLabelBox(text: string, paper: Vec2): LabelBox {
+  const advance = MARKUP_LABEL_FONT_MM * 0.6;
+  const measure = (s: string) => Math.max(s.length * advance, textWidth("regular", s, MARKUP_LABEL_FONT_MM));
+  const available = Math.min(MARKUP_LABEL_MAX_COLUMNS * advance, paper.x - 2 * MARKUP_LABEL_PAD_MM - 4);
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/)) {
+    if (line && measure(line + " " + word) > available) {
+      lines.push(line);
+      line = "";
+    }
+    if (line) line += " ";
+    for (const ch of word) {
+      if (line && measure(line + ch) > available) {
+        lines.push(line);
+        line = "";
+      }
+      line += ch;
+    }
+  }
+  if (line) lines.push(line);
+  let widest = advance;
+  for (const l of lines) widest = Math.max(widest, measure(l));
+  return { lines, width: widest + 2 * MARKUP_LABEL_PAD_MM, height: lines.length * MARKUP_LABEL_STEP_MM + 2 * MARKUP_LABEL_PAD_MM };
+}
+
+function finishLabel(box: LabelBox, at: Vec2, markupIds?: readonly string[]): MarkupLabel {
+  return {
+    at,
+    width: box.width,
+    height: box.height,
+    lines: box.lines,
+    fontSize: MARKUP_LABEL_FONT_MM,
+    step: MARKUP_LABEL_STEP_MM,
+    pad: MARKUP_LABEL_PAD_MM,
+    ...(markupIds ? { markupIds } : {}),
+  };
+}
+
+const fitOnPaper = (v: number, limit: number) => Math.max(2, Math.min(v, limit - 2));
+
+/** Where a script callout's text sits: on the free end of its shelf, away from the arrow. */
+function calloutShelfSpot(item: Pick<DrawingItem, "points" | "markup">, box: LabelBox): Vec2 | undefined {
+  const first = item.points[0];
+  if (item.markup?.markupKind !== "callout" || !first) return undefined;
+  const left = first.x < (item.points[1]?.x ?? first.x);
+  return { x: left ? first.x - box.width - MARKUP_LABEL_GAP_MM : first.x + MARKUP_LABEL_GAP_MM, y: first.y - box.height - MARKUP_LABEL_GAP_MM };
+}
+
+/**
+ * The label for one markup taken alone: its note wrapped beside the stroke and kept on
+ * the paper. A whole sheet goes through `layoutMarkupLabels`, which also keeps labels
+ * clear of other marks and of each other.
+ */
+export function markupLabel(item: Pick<DrawingItem, "points" | "markup">, paper: Vec2): MarkupLabel | undefined {
+  const text = markupNoteText(item);
+  if (!text) return undefined;
+  const bounds = markupBounds(item);
+  if (!bounds) return undefined;
+  const box = markupLabelBox(text, paper);
+  const { width, height } = box;
+  const first = item.points[0]!;
+  const shelfSpot = calloutShelfSpot(item, box);
+  let x = shelfSpot ? shelfSpot.x : bounds.max.x + MARKUP_LABEL_GAP_MM;
+  let y = shelfSpot ? shelfSpot.y : bounds.min.y;
+  // If the shelf runs out of paper, keep its label above or below the whole leader.
+  if (shelfSpot && (x < 2 || x + width > paper.x - 2)) {
+    const above = bounds.min.y - height - MARKUP_LABEL_GAP_MM;
+    y = above >= 2 ? above : bounds.max.y + MARKUP_LABEL_GAP_MM;
+  }
+  // Clamping a right-hand label can hide its own mark. Try the other edges first.
+  if (!shelfSpot && x + width > paper.x - 2) {
+    const beside = bounds.min.x - width - MARKUP_LABEL_GAP_MM;
+    if (beside >= 2) {
+      x = beside;
+    } else {
+      x = (bounds.min.x + bounds.max.x - width) / 2;
+      const above = bounds.min.y - height - MARKUP_LABEL_GAP_MM;
+      y = above >= 2 ? above : bounds.max.y + MARKUP_LABEL_GAP_MM;
+    }
+  }
+  const edgeY = shelfSpot ? first.y : bounds.max.y;
+  return finishLabel(box, { x: fitOnPaper(x, paper.x - width), y: fitOnPaper(y < 2 ? edgeY + MARKUP_LABEL_GAP_MM : y, paper.y - height) });
+}
+
+interface Rect {
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+}
+
+const rectsTouch = (a: Rect, b: Rect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
+function rectGap(a: Rect, b: Rect): number {
+  return Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.y0 - b.y1, b.y0 - a.y1));
+}
+
+/** Drawing, grouping and picking must agree about the last edge of the stroke. */
+function isClosedMarkup(item: Pick<DrawingItem, "markup">): boolean {
+  const spec = item.markup;
+  return spec?.smartShape === "circle" || spec?.smartShape === "rect" || spec?.markupKind === "cloud";
+}
+
+// Overlapping bounds alone can join distant diagonal strokes. For disjoint
+// segments the minimum distance is attained at an endpoint of one of them.
+function strokesInReach(a: DrawingItem, b: DrawingItem): boolean {
+  const radius = (s: DrawingItem) => (s.markup?.widthMm ?? DEFAULT_MARKER_WIDTH_MM) / 2;
+  const reachSq = (MARKUP_LABEL_GROUP_GAP_MM + radius(a) + radius(b)) ** 2;
+  const count = (s: DrawingItem) => isClosedMarkup(s) ? s.points.length : Math.max(1, s.points.length - 1);
+  const side = (p: Vec2, q: Vec2, v: Vec2) => (q.x - p.x) * (v.y - p.y) - (q.y - p.y) * (v.x - p.x);
+  for (let i = 0; i < count(a); i++) {
+    const p = a.points[i]!;
+    const q = a.points[(i + 1) % a.points.length]!;
+    for (let j = 0; j < count(b); j++) {
+      const r = b.points[j]!;
+      const s = b.points[(j + 1) % b.points.length]!;
+      if (side(p, q, r) * side(p, q, s) < 0 && side(r, s, p) * side(r, s, q) < 0) return true;
+      if (pointToSegmentDistSq(p, r, s) <= reachSq || pointToSegmentDistSq(q, r, s) <= reachSq ||
+          pointToSegmentDistSq(r, p, q) <= reachSq || pointToSegmentDistSq(s, p, q) <= reachSq) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * One label per review mark on a sheet, in paper mm, for every writer of that sheet
+ * (editor overlay, SVG/PNG, PDF) so they all put the same words in the same place.
+ *
+ * - Strokes that carry the same note and status and sit within 15 mm of one another are
+ *   one hand-drawn mark and share a single label.
+ * - A script callout's label sits on its shelf end. Any other label takes the nearest
+ *   spot beside its mark (right, below, left, above, then stepping outward) that stays
+ *   on the paper and clear of every other mark's ink and every label already placed.
+ * - Resolved marks are left out unless `includeResolved` is set, as their strokes are.
+ */
+export function layoutMarkupLabels(
+  items: readonly DrawingItem[],
+  paper: Vec2,
+  opts: { readonly includeResolved?: boolean; readonly base?: SheetScene } = {},
+): MarkupLabel[] {
+  interface Noted {
+    readonly item: DrawingItem;
+    readonly key: string;
+    readonly rect: Rect;
+  }
+  // Most sheets carry no notes: leave before measuring a single stroke.
+  if (!items.some((item) => item.markup?.note)) return [];
+  const inks: Rect[] = [];
+  const noted: Noted[] = [];
+  for (const item of items) {
+    if (item.deleted || item.shape !== "markup" || !item.markup || item.points.length === 0) continue;
+    if (item.markup.status === "resolved" && !opts.includeResolved) continue;
+    const b = markupBounds(item);
+    if (!b) continue;
+    const rect: Rect = { x0: b.min.x, y0: b.min.y, x1: b.max.x, y1: b.max.y };
+    inks.push(rect);
+    const text = markupNoteText(item);
+    if (text) noted.push({ item, key: `${item.markup.status}\n${text}`, rect });
+  }
+  if (noted.length === 0) return [];
+
+  // Group strokes of one mark: same note and status, within reach of one another (transitively).
+  const byKey = new Map<string, Noted[]>();
+  for (const n of noted) {
+    const list = byKey.get(n.key);
+    if (list) list.push(n);
+    else byKey.set(n.key, [n]);
+  }
+  const groups: Noted[][] = [];
+  for (const list of byKey.values()) {
+    const parent = list.map((_, i) => i);
+    const find = (i: number): number => {
+      while (parent[i] !== i) {
+        parent[i] = parent[parent[i]!]!;
+        i = parent[i]!;
+      }
+      return i;
+    };
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        if (find(i) !== find(j) && rectGap(list[i]!.rect, list[j]!.rect) <= MARKUP_LABEL_GROUP_GAP_MM &&
+            strokesInReach(list[i]!.item, list[j]!.item)) parent[find(j)] = find(i);
+      }
+    }
+    const byRoot = new Map<number, Noted[]>();
+    for (let i = 0; i < list.length; i++) {
+      const root = find(i);
+      const g = byRoot.get(root);
+      if (g) g.push(list[i]!);
+      else byRoot.set(root, [list[i]!]);
+    }
+    groups.push(...byRoot.values());
+  }
+  // Keep the order the marks were drawn in, so an earlier mark's label never moves when a later one is added.
+  const order = new Map(noted.map((n, i) => [n.item.id as string, i]));
+  groups.sort((a, b) => order.get(a[0]!.item.id)! - order.get(b[0]!.item.id)!);
+
+  const covers = opts.base ? printedTextOverlap(opts.base) : undefined;
+  const placed: Rect[] = [];
+  const labels: MarkupLabel[] = [];
+  const margin = 2 + MARKUP_LABEL_FRAME_MM / 2;
+  const onPaper = (r: Rect) => r.x0 >= margin && r.y0 >= margin && r.x1 <= paper.x - margin && r.y1 <= paper.y - margin;
+  const clearOf = (r: Rect, others: readonly Rect[]) => {
+    for (const o of others) if (rectsTouch(r, o)) return false;
+    return true;
+  };
+  for (const group of groups) {
+    const first = group[0]!;
+    const text = first.key.slice(first.key.indexOf("\n") + 1);
+    const box = markupLabelBox(text, paper);
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const n of group) {
+      if (n.rect.x0 < x0) x0 = n.rect.x0;
+      if (n.rect.y0 < y0) y0 = n.rect.y0;
+      if (n.rect.x1 > x1) x1 = n.rect.x1;
+      if (n.rect.y1 > y1) y1 = n.rect.y1;
+    }
+    const { width: w, height: h } = box;
+    const at = (x: number, y: number): Rect => {
+      const left = Math.round(x * 100) / 100;
+      const top = Math.round(y * 100) / 100;
+      return { x0: left, y0: top, x1: left + w, y1: top + h };
+    };
+    const spots: Rect[] = [];
+    const shelf = group.length === 1 && first.item.markup?.markupKind === "callout" ? first.item.points[0] : undefined;
+    if (shelf) {
+      const single = markupLabel(first.item, paper)!;
+      // The other side of the shelf keeps nearby callouts paired with their own notes.
+      spots.push(at(single.at.x, single.at.y), at(single.at.x, shelf.y + MARKUP_LABEL_GAP_MM));
+    }
+    // Keep the mask frame inside the printable margin when sliding along a sheet edge.
+    const align = (v: number, limit: number) => fitOnPaper(v - MARKUP_LABEL_FRAME_MM / 2, limit - MARKUP_LABEL_FRAME_MM) + MARKUP_LABEL_FRAME_MM / 2;
+    const ys = [y0, (y0 + y1 - h) / 2, y1 - h].map(y => align(y, paper.y - h));
+    const xs = [x0, (x0 + x1 - w) / 2, x1 - w].map(x => align(x, paper.x - w));
+    for (let ring = 0; ring < MARKUP_LABEL_RINGS; ring++) {
+      const e = MARKUP_LABEL_GAP_MM + ring * MARKUP_LABEL_RING_STEP_MM;
+      for (const y of ys) spots.push(at(x1 + e, y));
+      for (const x of xs) spots.push(at(x, y1 + e));
+      for (const y of ys) spots.push(at(x0 - e - w, y));
+      for (const x of xs) spots.push(at(x, y0 - e - h));
+    }
+    // Keep at least a frame width between masks. Score the rounded positions that actually print.
+    const fit = (r: Rect) => at(align(r.x0, paper.x - w), align(r.y0, paper.y - h));
+    const bestFit = () => {
+      // No clear slot in the local rings. Include both page edges, then minimise
+      // the area hidden by this mask, keeping the earliest candidate on ties.
+      const near = spots[0]!;
+      const options = [near, at(near.x0, 0), at(near.x0, paper.y), at(0, near.y0), at(paper.x, near.y0), ...spots.slice(1)];
+      let best = fit(near);
+      let least = Infinity;
+      for (const candidate of options) {
+        const r = fit(candidate);
+        let hidden = 0;
+        for (const p of placed) {
+          if (!rectsTouch(r, p)) continue;
+          hidden += (Math.min(r.x1, p.x1) - Math.max(r.x0, p.x0)) * (Math.min(r.y1, p.y1) - Math.max(r.y0, p.y0));
+          if (hidden >= least) break;
+        }
+        if (hidden < least) { best = r; least = hidden; }
+        if (!hidden) break;
+      }
+      return best;
+    };
+    const clear = (r: Rect) => onPaper(r) && clearOf(r, placed) && clearOf(r, inks) && !covers?.(r);
+    // A callout inside a wide table can outgrow every local ring. Search
+    // along the four axes, keeping its original shelf and drawn arrow.
+    const beyondTable = () => {
+      if (!covers) return undefined;
+      const near = spots[0]!;
+      const step = Math.max(MARKUP_LABEL_RING_STEP_MM, Math.max(paper.x, paper.y) / 160);
+      for (let d = step; d <= Math.max(paper.x, paper.y); d += step) {
+        const candidate = [at(near.x0 + d, near.y0), at(near.x0 - d, near.y0),
+          at(near.x0, near.y0 + d), at(near.x0, near.y0 - d)].find(clear);
+        if (candidate) return candidate;
+      }
+      return undefined;
+    };
+    const local = spots.find(clear);
+    const distant = local ? undefined : beyondTable();
+    const spot =
+      local ?? distant ??
+      spots.find((r) => onPaper(r) && clearOf(r, placed) && !covers?.(r)) ??
+      spots.find((r) => onPaper(r) && clearOf(r, placed) && clearOf(r, inks)) ??
+      spots.find((r) => onPaper(r) && clearOf(r, placed)) ??
+      bestFit();
+    const gap = 2 * MARKUP_LABEL_FRAME_MM;
+    placed.push({ x0: spot.x0 - gap, x1: spot.x1 + gap, y0: spot.y0 - gap, y1: spot.y1 + gap });
+    const result = finishLabel(box, { x: spot.x0, y: spot.y0 }, group.map((n) => n.item.id as string));
+    const label = covers?.(spot) ? { ...result, coversText: true as const } : result;
+    const sources = group.filter(({ item }) => item.markup?.markupKind === "callout");
+    if (!sources.length && distant) sources.push(first);
+    const leaders = sources.map(({ item }) => {
+      const from = item.points[0]!;
+      const to = { x: Math.max(spot.x0, Math.min(from.x, spot.x1)), y: Math.max(spot.y0, Math.min(from.y, spot.y1)) };
+      return { markupId: item.id, from, to };
+    });
+    if (shelf) labels.push({ ...label, leaders, leader: [shelf, leaders[0]!.to] });
+    else labels.push(leaders.length ? { ...label, leaders } : label);
+  }
+  return labels;
+}
+
 /**
  * Emit `SheetScene` primitives for one sheet markup item.
  * Resolved markups are omitted unless `includeResolved` is true.
  * Addressed markups receive a classic translucent yellow-line under-glow so
  * the human can backcheck completed redlines at a glance.
  */
-export function markupToPrimitives(item: DrawingItem, opts: { readonly includeResolved?: boolean } = {}): Primitive[] {
+export function markupToPrimitives(
+  item: DrawingItem,
+  opts: {
+    readonly includeResolved?: boolean;
+    /** Paper size: label this markup on its own, beside its stroke. */
+    readonly paper?: Vec2;
+    /** A label already laid out for the whole sheet (`layoutMarkupLabels`); wins over `paper`. */
+    readonly label?: MarkupLabel;
+  } = {},
+): Primitive[] {
   if (item.deleted || item.shape !== "markup" || !item.markup || item.points.length === 0) return [];
   const spec = item.markup;
   if (spec.status === "resolved" && !opts.includeResolved) return [];
-  const closed = spec.smartShape === "circle" || spec.smartShape === "rect" || spec.markupKind === "cloud";
+  const closed = isClosedMarkup(item);
   const sharp = spec.smartShape === "rect" || spec.smartShape === "line";
+  const label = opts.label ?? (opts.paper ? markupLabel(item, opts.paper) : undefined);
   const out: Primitive[] = [];
   if (spec.status === "addressed") {
     out.push({
@@ -262,6 +632,7 @@ export function markupToPrimitives(item: DrawingItem, opts: { readonly includeRe
     ...(sharp ? { sharp: true } : {}),
     preserveColor: true,
     markupId: item.id,
+    ...(label ? { markupLabel: label } : {}),
   });
   return out;
 }
@@ -678,8 +1049,7 @@ export function hitTestMarkup(item: Pick<DrawingItem, "points" | "markup">, at: 
     const p = pts[0];
     return p !== undefined && (p.x - at.x) * (p.x - at.x) + (p.y - at.y) * (p.y - at.y) <= reachSq;
   }
-  const closed = item.markup?.smartShape === "circle" || item.markup?.smartShape === "rect";
-  const count = closed ? pts.length : pts.length - 1;
+  const count = isClosedMarkup(item) ? pts.length : pts.length - 1;
   for (let i = 0; i < count; i++) {
     const a = pts[i];
     const b = pts[(i + 1) % pts.length];

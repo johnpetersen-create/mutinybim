@@ -30,7 +30,7 @@ import { AddonComponent } from './contributions/AddonComponent'
 import { componentContributions } from './contributions/registry'
 import { RAIL_SECTION } from './contributions/slots'
 import type { RailSectionProps } from './contributions/types'
-import { NewViewOrSheetMenu, ViewsSheetsPanel } from './views-sheets/ViewsSheetsPanel'
+import { NewViewOrSheetMenu, ViewsSheetsPanel } from './views-sheets/LazyViewsSheetsPanel'
 import { ChecklistRailButton } from './checklist/ChecklistRailButton'
 
 // Off the page's first download (`ui.first_chunk.kb`): the linked-models list (and its link, import and IFC dialogs), rooms list, parts and route drawers load on demand.

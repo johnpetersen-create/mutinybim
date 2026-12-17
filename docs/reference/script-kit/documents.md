@@ -6,6 +6,8 @@ Views, sheets, schedules, tags, notes, dimensions and the rest of a drawing set.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`documents.componentCatalogDigest`](#documentscomponentcatalogdigest): Pin one retained component catalog.
+- [`documents.reviewComponentRatings`](#documentsreviewcomponentratings): Compare exactly matching variant and measured conditions.
 - [`documents.reviewAudienceDates`](#documentsreviewaudiencedates): Preview dates explicitly scoped for one receiving audience.
 - [`documents.issueVariantPlan`](#documentsissuevariantplan): Preview the named inclusion list of native plan walls and static paper notes on the working model.
 - [`documents.deliverableMatrix`](#documentsdeliverablematrix): Expand the declared deliveries by phase and discipline.
@@ -104,6 +106,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.mapConstructionActivities`](#documentsmapconstructionactivities): Review many-to-many links from pinned activity records to native construction stages.
 - [`documents.pinApprovedSchedule`](#documentspinapprovedschedule): Pin the exact existing approved planning snapshot (ID, revision and canonical SHA-256).
 - [`documents.previewScheduleRebase`](#documentspreviewschedulerebase): Review a new implementation anchor without changing the model or the approved schedule.
+- [`documents.reviewNativeStageDateRebase`](#documentsreviewnativestagedaterebase): Review planned-date candidates for explicitly mapped implementation activities.
+- [`documents.applyNativeStageDateRebase`](#documentsapplynativestagedaterebase): Queue an exact previously reviewed native date mapping for normal human approval.
 - [`documents.reviewStyledGantt`](#documentsreviewstyledgantt): Read weekly or monthly planned bands from retained workbook cells, using the explicit layout and RGB legend.
 - [`documents.addQuestion`](#documentsaddquestion): Record an RFI, assumption, or field-verify question anchored to model elements or a plan point.
 - [`documents.addSubmittal`](#documentsaddsubmittal): Record a vendor submittal package offered for model elements and requirement references.
@@ -144,6 +148,104 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.formSchedule`](#documentsformschedule): A form schedule view (panel, switchboard, feeder, lighting_controls, pipe_insulation, gas_equipment, gas_connections…) with the add-on's built-in form, filled live from the model; pass `element` or `elementId` (an element id string or `{ id }` handle) for bound schedules, optional `rules` (a load read's rules.id) for code demand factors, and optional `graphics` (`SheetTableGraphics`) for border, dividers, headerFill, zebraStripe, and titleAlign.
 - [`documents.detailView`](#documentsdetailview): Creates a 2D CAD drafting detail view (default scale 16 = 3/4" = 1'-0").
 - [`documents.profileView`](#documentsprofileview): Creates a station-elevation profile view with differential horizontal and vertical scales (e.g. `horizontalScale: 600, verticalScale: 60` for `1" = 50' H, 1" = 5' V`), ground/HGL series, multi-invert structure shafts, sloped pipe runs, projected crossing ellipses, and bottom data bands.
+
+## documents.componentCatalogDigest
+
+Pin one retained component catalog. Unit kinds, each reported bound and its exact conditions are checked; a digest does not verify certification.
+
+```ts
+componentCatalogDigest(catalog: ComponentCatalog): string
+```
+
+Topics: catalog, component, performance, rating, source pin
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents, type ComponentCatalog } from "@permitzip/bim-script";
+
+const source = { id: "synthetic-datasheet", revision: "01", digest: "sha256:" + "1".repeat(64), sourceLine: "Example!6" };
+const conditions = { mode: "heating", ambient: { value: 7, unit: "degC" }, inletTemperature: null, pressure: null,
+  installation: { environment: "exterior", orientation: "horizontal", mounting: "freestanding" } } as const;
+const catalog: ComponentCatalog = { format: "mutiny-component-catalog/v1", id: "synthetic-catalog", revision: "01", variants: [
+  { id: "small-variant", componentId: "example-source", modelVariant: "small", family: "heat_provider", ratings: [
+    { id: "small-tested-output", source, metric: "heating_output", basis: "test", conditions,
+      range: { unit: "kW", minimum: 8, typical: 9, maximum: 10 }, uncertainty: { value: 250, unit: "W" },
+      testedExtent: { ambient: { lower: { value: -7, unit: "degC" }, upper: { value: 12, unit: "degC" } } } },
+    { id: "small-nameplate", source: { ...source, sourceLine: "Example!7" }, metric: "real_power_input", basis: "nameplate", conditions,
+      range: { unit: "kW", minimum: null, typical: 4, maximum: null } },
+  ] },
+] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const result = documents.reviewComponentRatings({ catalog, digest: documents.componentCatalogDigest(catalog) }, {
+      variantId: "small-variant", purpose: "design_comparison", conditions, metrics: ["heating_output", "real_power_input"],
+    });
+    ctx.report("Component measured conditions", result);
+    const colder = documents.reviewComponentRatings({ catalog, digest: documents.componentCatalogDigest(catalog) }, {
+      variantId: "small-variant", purpose: "design_comparison",
+      conditions: { ...conditions, ambient: { value: -20, unit: "degC" } }, metrics: ["heating_output"],
+    });
+    ctx.report("Outside the tested extent", colder);
+  },
+});
+```
+
+</details>
+
+## documents.reviewComponentRatings
+
+Compare exactly matching variant and measured conditions. Preserve the measured bounds with uncertainty, exact installation and tested extent. A missing sample stays unresolved, even inside that extent. No model edits or suitability conclusion.
+
+```ts
+reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery): ComponentRatingReview
+```
+
+Topics: catalog evidence, component ratings, performance, range, operating conditions, design comparison, nameplate lookup, manufacturer ratings, sample pressure
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents, type ComponentCatalog } from "@permitzip/bim-script";
+
+const source = { id: "synthetic-datasheet", revision: "01", digest: "sha256:" + "1".repeat(64), sourceLine: "Example!6" };
+const conditions = { mode: "heating", ambient: { value: 7, unit: "degC" }, inletTemperature: null, pressure: null,
+  installation: { environment: "exterior", orientation: "horizontal", mounting: "freestanding" } } as const;
+const catalog: ComponentCatalog = { format: "mutiny-component-catalog/v1", id: "synthetic-catalog", revision: "01", variants: [
+  { id: "small-variant", componentId: "example-source", modelVariant: "small", family: "heat_provider", ratings: [
+    { id: "small-tested-output", source, metric: "heating_output", basis: "test", conditions,
+      range: { unit: "kW", minimum: 8, typical: 9, maximum: 10 }, uncertainty: { value: 250, unit: "W" },
+      testedExtent: { ambient: { lower: { value: -7, unit: "degC" }, upper: { value: 12, unit: "degC" } } } },
+    { id: "small-nameplate", source: { ...source, sourceLine: "Example!7" }, metric: "real_power_input", basis: "nameplate", conditions,
+      range: { unit: "kW", minimum: null, typical: 4, maximum: null } },
+  ] },
+] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const result = documents.reviewComponentRatings({ catalog, digest: documents.componentCatalogDigest(catalog) }, {
+      variantId: "small-variant", purpose: "design_comparison", conditions, metrics: ["heating_output", "real_power_input"],
+    });
+    ctx.report("Component measured conditions", result);
+    const colder = documents.reviewComponentRatings({ catalog, digest: documents.componentCatalogDigest(catalog) }, {
+      variantId: "small-variant", purpose: "design_comparison",
+      conditions: { ...conditions, ambient: { value: -20, unit: "degC" } }, metrics: ["heating_output"],
+    });
+    ctx.report("Outside the tested extent", colder);
+  },
+});
+```
+
+</details>
 
 ## documents.reviewAudienceDates
 
@@ -2881,13 +2983,13 @@ export default defineScript({
 
 ## documents.proofSheet
 
-Print Proof: check one sheet against the model that printed it. Reports labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, and lengths a metric model prints in feet and inches. Read-only; needs reads: { all: true }.
+Print Proof: check one sheet against the model that printed it. Reports review notes that cover printed text when no clear spot was found, labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, and lengths a metric model prints in feet and inches. Read-only; needs reads: { all: true }.
 
 ```ts
 proofSheet(ctx: ScriptContext, sheet: string, spec?: { projectName?: string; labelsOnly?: boolean; maxFindings?: number }): ProofSheetReport
 ```
 
-Topics: sheets, print proof, labels, collisions, units, checks
+Topics: sheets, print proof, labels, collisions, review label overlap, markup covers text, hidden schedule values, units, checks
 
 <details><summary>Example script</summary>
 
@@ -3186,7 +3288,7 @@ A schedule's rows as numbers and formatted display strings, on the model as the 
 scheduleRows(ctx: ScriptContext, schedule: string, window?: ScheduleRowsOptions): ScheduleRows
 ```
 
-Topics: schedule rows, read a schedule, totals, displayTotals, display units, formatted schedule, room areas, schedule values
+Topics: schedule rows, read a schedule, window schedule, totals, displayTotals, display units, formatted schedule, room areas, schedule values
 
 <details><summary>Example script</summary>
 
@@ -3334,10 +3436,10 @@ export default defineScript({
 
 ## documents.previewScheduleRebase
 
-Review a new implementation anchor without changing the model or the approved schedule. Weekly lanes shift by whole calendar weeks and monthly lanes keep their day if it exists. Offsets are relative to the parent lane's date or the common anchor. Preparatory intervals keep their prior dates. Missing dates and overlaps with preparation call for review, not automatic changes.
+Review a new implementation anchor without changing the model or the approved schedule. Weekly lanes shift by whole calendar weeks and monthly lanes keep their day if it exists. Offsets are relative to the parent lane's date or the common anchor. Preparatory intervals keep their prior dates. An exact-proposal dependency list can delay successors on their own lanes. Missing dates, cycles and fixed preparation conflicts call for review.
 
 ```ts
-previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown }): ScheduleRebasePreview
+previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown; readonly logic?: unknown }): ScheduleRebasePreview
 ```
 
 Topics: schedule, rebase, weekly, monthly, nested schedule, planned periods, baseline, implementation anchor
@@ -3372,7 +3474,12 @@ export default defineScript({
   },
   run(ctx, v) {
     const proposed = { id: approved.id, revision: "working-2", status: "proposed", anchor, basedOn: documents.pinApprovedSchedule(approved), lanes: [main, supplier] };
-    const report = documents.previewScheduleRebase({ approved, proposed, targetAnchor: v.requested_anchor });
+    const input = { approved, proposed, targetAnchor: v.requested_anchor };
+    const exact = documents.previewScheduleRebase(input);
+    const report = documents.previewScheduleRebase({ ...input, logic: { proposal: exact.proposed.pin, dependencies: [{
+      id: "assembly-before-install", from: { laneId: "main", bandId: "assembly" }, to: { laneId: "supplier", bandId: "install" },
+      relation: "FS", lag: { days: 0, calendar: "calendar_days" },
+    }] } });
     ctx.report("Planned-only schedule rebase", report);
     if (!v.preview_sample_sheet) return;
     ctx.note({ publicNote: "Add a synthetic note illustrating a schedule rebase preview. No approved or planned dates are changed." });
@@ -3381,10 +3488,62 @@ export default defineScript({
     const when = (window: (typeof report.proposed.lanes)[number]["bands"][number]["after"]) => window.kind === "dated"
       ? `${window.start} to ${window.endExclusive}` : "unresolved";
     const lines = report.proposed.lanes.flatMap((lane) => lane.bands.map((range) =>
-      `${range.label}: ${when(range.before)} → ${when(range.after)}${range.phase === "pre_implementation" ? " (held fixed)" : ""}`));
+      `${range.label}: ${when(range.before)} → ${when(range.after)}${range.phase === "pre_implementation" ? " (held fixed)" : range.dependencyDelayPeriods ? " (waits for its prerequisite)" : ""}`));
     drafting.note(ctx, { view: sheet, at: { x: units.mm(90), y: units.mm(120) }, width: units.mm(380), textHeight: units.mm(4),
       text: ["SYNTHETIC REBASE  /  PLANNED ONLY", `Baseline: ${report.approved.pin.revision}; working: ${report.proposed.pin.revision}`,
         `Requested implementation anchor: ${report.proposed.requestedAnchor}; period ends are exclusive.`, ...lines].join("\n") });
+  },
+});
+```
+
+</details>
+
+## documents.reviewNativeStageDateRebase
+
+Review planned-date candidates for explicitly mapped implementation activities. Read all construction stages for connected native dependency checks. The review pins the source snapshots, mapping and saved stage records without making edits.
+
+```ts
+reviewNativeStageDateRebase(ctx: ScriptContext, input: unknown): NativeStageDateRebaseReview
+```
+
+Topics: stage dates, baseline, schedule, approval, dependencies, schedule dependency
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["construction_stage"] },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Native dates", "Supply the approved and proposed snapshots, target anchor, mapping source and exact lane/band/stage IDs to documents.reviewNativeStageDateRebase. No date changes are made by review.");
+  },
+});
+```
+
+</details>
+
+## documents.applyNativeStageDateRebase
+
+Queue an exact previously reviewed native date mapping for normal human approval. All stage and schedule pins and graph blockers are rechecked on apply, with no change to baseline, progress, membership or other stages.
+
+```ts
+applyNativeStageDateRebase(ctx: ScriptContext, input: unknown, reviewedDigest: string): NativeStageDateRebaseReview
+```
+
+Topics: stage dates, baseline, schedule, approval, dependencies
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["construction_stage"] },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Apply dates", "Pass the same mapping and the separately retained review digest to documents.applyNativeStageDateRebase, then approve the resulting native planned-date preview.");
   },
 });
 ```

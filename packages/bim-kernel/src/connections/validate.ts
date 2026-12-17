@@ -63,6 +63,16 @@ function linkIssues(elements: Elements, link: Extract<BimElement, { kind: "servi
   if (link.role === "feeder" && link.members.length > 1) {
     issues.push({ code: "invalid_value", message: `${name} is a feeder with ${link.members.length} members; a feeder feeds one piece of equipment`, elementIds: [link.id] });
   }
+  const assigned = new Set<ElementId>();
+  for (const id of link.realizedBy ?? []) {
+    const target = elements[id];
+    if (target?.kind !== "run_segment") {
+      issues.push({ code: target ? "wrong_kind" : "element_not_found", message: `${name} needs run segment ${id}. Clear or replace the assignment on ${link.id} first.`, elementIds: [link.id, id] });
+    } else if (assigned.has(id)) {
+      issues.push({ code: "invalid_value", message: `${name} lists run segment ${id} twice`, elementIds: [link.id, id] });
+    }
+    assigned.add(id);
+  }
   const seen = new Set<string>();
   for (const m of link.members) {
     const key = `${m.elementId}#${m.connector}`;

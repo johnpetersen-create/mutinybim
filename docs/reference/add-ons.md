@@ -31,19 +31,19 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Diagram graphs | 3 |
 | Diagram layouts | 2 |
 | Disciplines | 1 |
-| Element classes | 2 |
+| Element classes | 3 |
 | Field providers | 1 |
 | Field resolvers | 1 |
 | Fitting families | 5 |
 | Form schedules | 10 |
 | Link-type catalogs | 1 |
-| Lint rules | 13 |
+| Lint rules | 15 |
 | Load sections | 1 |
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 12 |
-| Parameter sets | 3 |
+| Pack reads | 14 |
+| Parameter sets | 4 |
 | Position policies | 1 |
 | Preview calculations | 1 |
 | Proposers | 1 |
@@ -66,7 +66,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Agent tools | 3 |
 | Block tables | 1 |
 | Built-in part types | 53 |
-| Calculation sheets | 4 |
+| Calculation sheets | 5 |
 | Calculations | 15 |
 | Catalog record types | 2 |
 | Commands | 4 |
@@ -84,7 +84,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Form schedules | 3 |
 | Gravity outfalls | 1 |
 | Linked model categories in plans | 2 |
-| Lint rules | 29 |
+| Lint rules | 39 |
 | Load sections | 3 |
 | Materials | 15 |
 | Measure rules | 1 |
@@ -97,6 +97,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Serves relationships | 1 |
 | Service inline codes | 12 |
 | Services | 15 |
+| Services that branch off other services | 1 |
 | Sheet chart kinds | 2 |
 | Starter connection types | 47 |
 | System words | 1 |
@@ -136,7 +137,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Network adapters | 1 |
 | Network couplings | 3 |
 | Outdoor-air readers | 1 |
-| Pack reads | 2 |
+| Pack reads | 3 |
 | Parameter sets | 1 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
@@ -234,7 +235,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Lint rules | 25 |
 | Materials | 13 |
 | Network adapters | 1 |
-| Pack reads | 10 |
+| Pack reads | 12 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Services | 7 |

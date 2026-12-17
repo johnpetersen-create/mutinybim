@@ -11,8 +11,11 @@ import {
   HOST_VOID_POINT,
   hostedIds,
   isLiveElement,
+  LINT_SETTINGS_FIRM_ID,
+  LINT_SETTINGS_PROJECT_ID,
   ORGANIZATION_ROUTING_ZONES_ID,
   relianceOfRecord,
+  serviceLinksByRun,
   slabCutKinds,
   snapToLinkedWallFace,
   surfaceBoundPlacement,
@@ -396,7 +399,27 @@ export function sliceModel(
   // Walk explicit references even across storeys. A levels catalogue alone
   // must not pull in every stair in an unrelated script.
   if (!whole) {
+    // A fitting or a service link can bring a segment into the slice even
+    // when the script never named the segment. Its owners still guard deletion.
+    let owners: ReturnType<typeof serviceLinksByRun> | undefined;
+    const addRunOwners = (span: Extract<BimElement, { kind: "run_segment" }>) => {
+      owners ??= serviceLinksByRun(model.elements);
+      for (const link of owners.get(span.id) ?? []) elements[link.id] = link;
+    };
+    for (const span of Object.values(elements)) if (span.kind === "run_segment") addRunOwners(span);
     const selected = Object.values(elements).filter(el => el.kind !== "level" || ids.has(el.id) || options.arrivalLevelReaders);
+    // An ordinary service edit revalidates its existing assignments. Keep just those
+    // segments in scope, even when the script only asked for parts and service links.
+    for (const link of selected) {
+      if (link.kind !== "service_link") continue;
+      for (const id of link.realizedBy ?? []) {
+        const span = model.elements[id];
+        if (span?.kind === "run_segment" && !elements[id]) {
+          elements[id] = span;
+          addRunOwners(span);
+        }
+      }
+    }
     for (const dep of stairArrivalDependencies(model, selected)) elements[dep.id] = dep;
   }
   const missingArrivalSlabs = new Set<string>();
@@ -515,6 +538,12 @@ export function sliceModel(
   const routingZonesEl = model.elements[ORGANIZATION_ROUTING_ZONES_ID];
   if (routingZonesEl?.kind === "organization" && !routingZonesEl.deleted && !elements[routingZonesEl.id]) {
     elements[routingZonesEl.id] = routingZonesEl;
+  }
+  // The model's stored check rule settings (firm, project) come along by id, so `checks.clashes`,
+  // `checks.rules` and `checks.configureRules` see the same rules whatever the script's reads name.
+  for (const settingsId of [LINT_SETTINGS_FIRM_ID, LINT_SETTINGS_PROJECT_ID]) {
+    const settingsEl = model.elements[settingsId];
+    if (settingsEl?.kind === "service_catalog" && !elements[settingsEl.id]) elements[settingsEl.id] = settingsEl;
   }
   // Always hydrate model-level Code Study / jurisdiction determinations (so calcs honor adopted
   // editions automatically) plus active determinations anchored to elements or systems already
@@ -695,6 +724,7 @@ export interface SliceReader {
   /** The element when present in the slice, else undefined (no error: for "is it there yet?"). */
   find(id: string): BimElement | undefined;
   /** Every element of a kind the reads name. */
+  ofKind<K extends BimElement["kind"]>(kind: K): Extract<BimElement, { kind: K }>[];
   ofKind(kind: string): BimElement[];
   /** Every live level in the slice, sorted ascending by `elevationMm`. */
   levels(): Level[];
@@ -853,6 +883,12 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
   const reads = slice.reads;
   const all = () => Object.values(current().elements).filter(isLiveElement);
   const sources = (): readonly LinkedSurfaceSource[] => slice.linkedSources ?? [];
+  function ofKind<K extends BimElement["kind"]>(kind: K): Extract<BimElement, { kind: K }>[];
+  function ofKind(kind: string): BimElement[];
+  function ofKind(kind: string): BimElement[] {
+    if (!reads.all && !reads.kinds?.includes(kind) && !(kind === "level" && reads.levels)) throw new ScriptReadError(`This script lists every ${kind}, which its reads don't name. Add "${kind}" to reads.kinds.`);
+    return all().filter((e) => e.kind === kind);
+  }
   return {
     revision: slice.revision,
     get(id) {
@@ -864,10 +900,7 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
       const el = current().elements[id];
       return isLiveElement(el) ? el : undefined;
     },
-    ofKind(kind) {
-      if (!reads.all && !reads.kinds?.includes(kind) && !(kind === "level" && reads.levels)) throw new ScriptReadError(`This script lists every ${kind}, which its reads don't name. Add "${kind}" to reads.kinds.`);
-      return all().filter((e) => e.kind === kind);
-    },
+    ofKind,
     levels() {
       if (!reads.all && !reads.levels && !reads.kinds?.includes("level")) {
         throw new ScriptReadError('This script reads the levels, which its reads don\'t name. Set reads.levels to true (or include "level" in reads.kinds).');

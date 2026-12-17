@@ -81,6 +81,18 @@ describe("bim-script reference auto-discovery coverage", () => {
     expect(incomplete).toEqual([]);
   });
 
+  it("keeps long descriptions discoverable when a namespace shows a shorter preview", () => {
+    const name = "documents.proofSheet";
+    const entry = KIT_ENTRIES.find((row) => row.name === name)!;
+    const preview = queryKitNamespace("documents")?.functions.find((row) => row.name === name)?.summary;
+    expect(preview).toMatch(/[.!?] …$/);
+    expect(entry.summary.startsWith(preview!.slice(0, -2))).toBe(true);
+    expect(sdk.referenceTopic(name)?.summary).toBe(entry.summary);
+    expect(queryKitNamespace("documents", "disagree")?.functions).toContainEqual(
+      expect.objectContaining({ name, summary: entry.summary, signature: entry.signature }),
+    );
+  });
+
   it("derives compact O(namespaces) catalog lines and progressive namespace queries directly from KIT_ENTRIES", () => {
     const catalog = kitNamespaceCatalog();
     const byNs = new Map(catalog.map((c) => [c.namespace, c]));

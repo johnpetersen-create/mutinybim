@@ -1,6 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  layoutNote,
+  layoutOneLine,
+  ONE_LINE_TEXT_MM,
+  oneLineTextHeight,
+  withUpgradePolicy,
   buildSheetSceneFor,
   buildViewScene,
   builtinPartTypes,
@@ -329,3 +334,52 @@ describe("acceptance: warehouse fire pump service", () => {
   });
 });
 
+
+describe("live transformer secondary", () => {
+  it("reserves wrapped rows in a horizontal label and keeps the next bus clear", () => {
+    const ratings = ["112.5 KVA", "480V Δ - 208Y/120V", "3/0 AWG STRANDED COPPER GEC - BOND AT FIRST DISCONNECT"];
+    const { items } = layoutOneLine({ roots: [
+      { id: "h1", kind: "panelboard", name: "H1" },
+      { id: "t1", kind: "transformer", name: "T1", ratings },
+    ] }, { orientation: "horizontal" });
+    const tag = items.find((i) => i.nodeId === "t1" && i.shape === "text");
+    const bus = items.find((i) => i.nodeId === "h1" && i.shape === "line" && i.weight === "heavy");
+    if (tag?.shape !== "text" || bus?.shape !== "line") throw new Error("Missing transformer label or panel bus");
+    const printed = layoutNote(tag.lines.map((line) => ({ runs: [line] })), { width: tag.widthMm, height: null, size: ONE_LINE_TEXT_MM });
+    expect(oneLineTextHeight(tag.lines, tag.widthMm)).toBeGreaterThanOrEqual(printed.height);
+    expect(Math.min(...bus.points.map((p) => p.y))).toBeGreaterThan(tag.at.y + 3.5);
+  });
+
+  it("shows only the secondary branch when the transformer also has a surge protector", () => {
+    const { items } = layoutOneLine({ roots: [{ id: "t1", kind: "transformer", name: "T1", spd: true, ground: true }] });
+    const symbols = items.flatMap((i) => i.shape === "component" ? [i.symbolId] : []);
+    expect(symbols).toContain("elec_surge_protector");
+    expect(symbols).not.toContain("elec_ground");
+  });
+
+  it("requires a location before drawing a bond and keeps the connected feeders unchanged", () => {
+    const b = withOneLine();
+    const items = () => evaluateDiagram(b.head.elements, view(b, "v-one-line"))!.items;
+    const baseline = items().length;
+    expect(texts(b)).toContain("VERIFY BOND LOCATION");
+    const set = (choice: string, size = "#2 Cu") => withUpgradePolicy(() => true, () => b.ok({
+      type: "set_element_values", elementIds: ["t1"],
+      values: { "electrical.secondary_bond": choice, "electrical.grounding_electrode_conductor": size },
+    }));
+    set("At transformer");
+    expect(texts(b)).toContain("#2 CU GEC");
+    expect(items().length).toBeGreaterThan(baseline);
+    expect(texts(b)).not.toContain("VERIFY BOND LOCATION");
+    set("At first disconnect", "#2 Cu GEC");
+    expect(texts(b)).toContain("#2 CU GEC - BOND AT FIRST DISCONNECT");
+    expect(items()).toHaveLength(baseline);
+    expect(texts(b)).not.toContain("#2 CU GEC");
+    set("Hide");
+    expect(texts(b).join(" ")).not.toContain("GEC");
+    set("Automatic", "1/0 AWG Cu");
+    expect(texts(b)).toContain("1/0 AWG CU GEC - VERIFY BOND LOCATION");
+    expect(items()).toHaveLength(baseline);
+    expect(resolveField(b.head.elements, "l1", "supply.source.name").text).toBe("T1");
+    expect(withUpgradePolicy(() => true, () => b.refused({ type: "set_element_values", elementIds: ["h1"], values: { "electrical.secondary_bond": "At transformer" } }))).toContain("isn't a parameter");
+  });
+});

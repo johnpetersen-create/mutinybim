@@ -98,6 +98,9 @@ import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
+import { materialFlow } from "./kit-material-flow";
+import { compareMaterialFlowAlternatives } from "./kit-material-flow-alternatives";
+export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } from "./kit-material-flow-alternatives";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
@@ -848,6 +851,9 @@ function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T
 }
 
 export const building = {
+  /** Review named handling routes and equipment against saved plan footprints. */
+  materialFlow,
+  compareMaterialFlowAlternatives,
   /** Sets the model's display unit system (`"imperial"` or `"metric"`). No-op when the model already uses `unitSystem`; otherwise emits `set_model_unit_system`. */
   setUnitSystem(ctx: ScriptContext, unitSystem: "imperial" | "metric"): void {
     if (unitSystem !== "imperial" && unitSystem !== "metric") {

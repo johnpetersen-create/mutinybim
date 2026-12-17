@@ -220,29 +220,52 @@ export interface FillResult {
   readonly cite: readonly Citation[];
 }
 
-export function conduitFill(nec: NecEdition, type: ConduitType, conductors: readonly FillConductor[]): FillResult {
+function fillInventory(nec: NecEdition, type: ConduitType, conductors: readonly FillConductor[]) {
   const t = nec.tables;
   const missing: string[] = [];
   let area = 0;
   let n = 0;
   for (const c of conductors) {
-    const a = t.CONDUCTOR_AREAS[c.insulation][c.size];
+    const a = t.CONDUCTOR_AREAS[c.insulation]?.[c.size];
     if (a === undefined) missing.push(`${sizeLabel(c.size)} ${c.insulation}`);
     else area += a * c.count;
     n += c.count;
   }
   const pct = n === 1 ? t.FILL_PERCENT.one : n === 2 ? t.FILL_PERCENT.two : t.FILL_PERCENT.overTwo;
-  const usable = (s: ConduitSize) => (n > 2 ? s.fill40In2 : (s.totalIn2 * pct) / 100);
-  const conduit = missing.length > 0 ? null : (t.CONDUIT_AREAS[type].find((s) => usable(s) >= area - 1e-9) ?? null);
   return {
     conductors: n,
     areaIn2: area,
     fillPercent: pct,
-    conduit,
-    usedPct: conduit ? (area / conduit.totalIn2) * 100 : null,
     missing,
     cite: [necCite(nec, "conductor_areas"), necCite(nec, "fill_percent", `${pct}% for ${n === 1 ? "one conductor" : n === 2 ? "two conductors" : "over two conductors"}`), necCite(nec, "conduit_areas", conduitLabel(type))],
   };
+}
+
+// For over two conductors use Table 4's printed column, including its rounding.
+function allowableAreaIn2(size: ConduitSize, fill: ReturnType<typeof fillInventory>): number {
+  return fill.conductors > 2 ? size.fill40In2 : (size.totalIn2 * fill.fillPercent) / 100;
+}
+
+export function conduitFill(nec: NecEdition, type: ConduitType, conductors: readonly FillConductor[]): FillResult {
+  const fill = fillInventory(nec, type, conductors);
+  const conduit = fill.missing.length ? null : nec.tables.CONDUIT_AREAS[type].find((s) => allowableAreaIn2(s, fill) >= fill.areaIn2 - 1e-9) ?? null;
+  return { ...fill, conduit, usedPct: conduit ? (fill.areaIn2 / conduit.totalIn2) * 100 : null };
+}
+
+/** Ordinary individual conductors only. Check the specified Table 4 row, never
+ * the minimum selected by sizing. Built-in table values need licensed review. */
+export function installedConduitFill(nec: NecEdition, type: ConduitType, metricDesignator: number, conductors: readonly FillConductor[]) {
+  const unknown = (reason: string) => ({ status: "unverified" as const, reason });
+  const conduit = nec.tables.CONDUIT_AREAS[type].find((s) => s.metric === metricDesignator);
+  if (!conduit) return unknown(`No Table 4 row for ${conduitLabel(type)} metric designator ${metricDesignator}.`);
+  if (!conductors.length || conductors.some((c) => !Number.isSafeInteger(c.count) || c.count < 1)) {
+    return unknown("A complete inventory with positive conductor counts is required.");
+  }
+  const fill = fillInventory(nec, type, conductors);
+  if (fill.missing.length) return unknown(`No Table 5 area for ${fill.missing.join(", ")}.`);
+  const allowedIn2 = allowableAreaIn2(conduit, fill);
+  const status = fill.areaIn2 > allowedIn2 + 1e-9 ? "over_limit" as const : "within_limit" as const;
+  return { ...fill, status, conduit, allowedIn2, usedPct: 100 * fill.areaIn2 / conduit.totalIn2 };
 }
 
 export function conduitLabel(type: ConduitType): string {

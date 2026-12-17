@@ -489,6 +489,11 @@ disconnects any whose role changed. Only the model owner shares, renames or
 deletes. Invitations apply to native hosted models only; a linked host's
 models keep that host's own sharing.
 
+For hosted models, the model owner is the model manager. Only the owner
+can change the firm and project check rules stored in that model. Shared
+editors can read the settings and switch checks on or off for their own
+session. Assistants use the role of the person they act for.
+
 For a private working copy, use **Manage → Copies → New copy** and choose
 **Private option**. Its creator can use **Private copies** in the hosted
 editor bar to name model members by their confirmed email. A share gives that

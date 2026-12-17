@@ -105,7 +105,7 @@ function recognizerFor(categories: CategoryRegistry): Recognizer {
   return out;
 }
 
-const classCache = new WeakMap<CategoryRegistry, WeakMap<BimElement, ClassId | null>>();
+const classCache = new WeakMap<CategoryRegistry, WeakMap<BimElement, { type: BimElement | undefined; id: ClassId | null }>>();
 
 /** The most specific class that recognizes the element (deepest in the class tree; the first registered on a tie), or null. */
 export function elementClass(elements: Elements, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): ClassId | null {
@@ -114,10 +114,11 @@ export function elementClass(elements: Elements, el: BimElement, categories: Cat
     perRegistry = new WeakMap();
     classCache.set(categories, perRegistry);
   }
-  const hit = perRegistry.get(el);
-  if (hit !== undefined) return hit;
-  const r = recognizerFor(categories);
+  // Reloading a type can reclassify its placements without replacing their objects.
   const type = el.kind === "part" ? elements[el.typeId] : undefined;
+  const hit = perRegistry.get(el);
+  if (hit && hit.type === type) return hit.id;
+  const r = recognizerFor(categories);
   const candidates = [...(r.byKind.get(el.kind) ?? []), ...(type?.kind === "part_type" ? (r.byPartCategory.get(type.definition.category) ?? []) : []), ...r.anyKind];
   let best: ClassId | null = null;
   let bestDepth = -1;
@@ -139,7 +140,7 @@ export function elementClass(elements: Elements, el: BimElement, categories: Cat
     bestDepth = d;
     bestConditions = conds;
   }
-  perRegistry.set(el, best);
+  perRegistry.set(el, { type, id: best });
   return best;
 }
 

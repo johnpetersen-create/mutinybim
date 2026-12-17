@@ -1,4 +1,4 @@
-import type { LinkedSurfaceSource } from "@permitzip/bim-kernel";
+import { checkRuleOverridesSchema, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import type { Aabb, Convex, P3 } from "./geometry/convex";
 
@@ -50,6 +50,13 @@ export interface Finding {
   /** Plain words, at most 160 characters. */
   readonly message: string;
   readonly fix?: { readonly tool: string; readonly hint: string };
+  /**
+   * The severity the rule itself gave this finding, when a stored or session
+   * setting changed it. Absent: the finding is as the rule reports it.
+   */
+  readonly severityFrom?: Severity;
+  /** Who changed it, lowest layer first ("firm", "project", "session"). Present with `severityFrom`. */
+  readonly setBy?: readonly ("firm" | "project" | "session")[];
   /** The rule's version, so a finding is a ledger `FindingRef` (round 11 F11): a decision against another version re-opens. Absent: "1". */
   readonly ruleVersion?: string;
 }
@@ -58,6 +65,11 @@ export interface Finding {
  * The session's lint settings, set once (bim_lint_configure or the
  * Coordination panel), never per call. Snake case: this is what the agent
  * and the settings table see.
+ *
+ * `rule_overrides` is this session's own layer of per-rule settings (off or
+ * on, severity, parameters). The model keeps two more layers, the firm's and
+ * the project's (`lint_settings` catalog records); a check merges firm, then
+ * project, then this (`effectiveLintConfig`).
  */
 export const lintConfigSchema = z
   .object({
@@ -70,9 +82,17 @@ export const lintConfigSchema = z
     max_findings: z.number().int().min(1).max(8).default(8),
     snapshot: z.enum(SNAPSHOT_MODES).default("off"),
     disabled_rules: z.array(z.string().min(1).max(60)).max(40).default([]),
+    rule_overrides: checkRuleOverridesSchema.optional(),
   })
   .strict();
-export type LintConfig = z.infer<typeof lintConfigSchema>;
+/** One rule's setting in a session's settings: the same shape the model stores (`checkRuleOverrideSchema`), read-only. */
+export interface LintRuleOverride {
+  readonly enabled?: boolean;
+  readonly severity?: Severity;
+  readonly params?: Readonly<Record<string, number | string | boolean | readonly string[]>>;
+  readonly note?: string;
+}
+export type LintConfig = Omit<z.infer<typeof lintConfigSchema>, "rule_overrides"> & { readonly rule_overrides?: Readonly<Record<string, LintRuleOverride>> };
 
 export const DEFAULT_LINT_CONFIG: LintConfig = lintConfigSchema.parse({});
 

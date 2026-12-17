@@ -13,6 +13,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.atConnector`](#routesatconnector): A route end at a placed part's connector (equipment, a fixture, a device).
 - [`routes.atRunEnd`](#routesatrunend): A route end at an open end of a run (continue a duct or pipe).
 - [`routes.openRect`](#routesopenrect): An open rectangular section with explicit wall thickness.
+- [`routes.assignServiceRuns`](#routesassignserviceruns): Assign or replace the physical run segments of a service link, such as a feeder's conduit.
+- [`routes.catalogKey`](#routescatalogkey): Compare service catalog names and marks the way the model does.
+- [`routes.serviceDesign`](#routesservicedesign): Read a service link's current design for its active adapter.
+- [`routes.serviceRuns`](#routesserviceruns): Read the run segment IDs assigned to a service link, including edits in this script.
 - [`routes.reviewSelection`](#routesreviewselection): Review explicit native route pieces on a system using the kernel's existing connection checks.
 - [`routes.along`](#routesalong): A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it.
 - [`routes.conduit`](#routesconduit): A conduit size: trade size and type (`"emt" | "rmc" | "imc" | "pvc" | "fmc"`).
@@ -120,7 +124,7 @@ A pipe size: nominal diameter and material.
 pipe(nominal: Measure, material: PipeMaterial): RunSize
 ```
 
-Topics: pipe, piping, size, water
+Topics: pipe size, pipe, piping, size, water
 
 <details><summary>Example script</summary>
 
@@ -246,6 +250,218 @@ export default defineScript({
 
 </details>
 
+## routes.assignServiceRuns
+
+Assign or replace the physical run segments of a service link, such as a feeder's conduit. Read the link, its endpoint parts and the run segments. Pass distinct run_segment IDs or [] to clear before deleting a segment. Services can share a segment. This does not connect ports or check continuity, capacity or fill.
+
+```ts
+assignServiceRuns(ctx: ScriptContext, linkId: string, segmentIds: readonly string[]): void
+```
+
+Topics: service link, feeder, circuit, conduit, raceway, assign, replace, clear, realizedBy
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Run npm run example -- service-runs --showcase on a disposable Showcase.
+ * Inspect first, then preview clearing or restoring the overhead EMT span.
+ * No drops, complete route, fill or code compliance are inferred.
+ */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    step: {
+      type: "choice", label: "Feeder assignment", default: "inspect",
+      choices: [
+        { value: "inspect", label: "Inspect assigned segments" },
+        { value: "clear", label: "Clear the HP-1 assignment" },
+        { value: "restore", label: "Assign the HP-1 span" },
+      ],
+    },
+  },
+  run(ctx, { step }) {
+    const feeder = "fdr-hp1";
+    const segment = "hp1-raceway-s1";
+    if (!ctx.model.find(feeder) || !ctx.model.find(segment) || !ctx.model.find("fdr-t1")) {
+      if (step !== "inspect") throw new Error("Use a disposable Showcase with the HP-1 span.");
+      ctx.report("Service runs", "Open Showcase to inspect HP-1 and T-1.");
+      return;
+    }
+    if (step === "clear" || step === "restore") {
+      ctx.note({ publicNote: step === "clear"
+        ? "Remove the HP-1 span assignment for coordination review. Keep the physical raceway."
+        : "Restore the HP-1 overhead span assignment for coordination. Drops remain unmodeled." });
+      routes.assignServiceRuns(ctx, feeder, step === "clear" ? [] : [segment]);
+    }
+    ctx.report("Assigned spans only", {
+      hp1: routes.serviceRuns(ctx, feeder),
+      transformer: routes.serviceRuns(ctx, "fdr-t1"),
+    });
+  },
+});
+```
+
+</details>
+
+## routes.catalogKey
+
+Compare service catalog names and marks the way the model does. The key ignores letter case, surrounding spaces and repeated spaces. Keep the original mark for display.
+
+```ts
+catalogKey(name: string): string
+```
+
+Topics: service catalog, mark, name, match, feeder
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Edit the shared F225 type on Showcase E-101. The feeder count comes from
+ * the links. An explicit set of conductors on an individual link stays put.
+ * Run with: npm run example -- feeder-schedule --showcase
+ */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["service_catalog", "service_link"] },
+  parameters: {},
+  run(ctx) {
+    const mark = "F225";
+    const matches = (value: unknown) => typeof value === "string" && routes.catalogKey(value) === mark;
+    const entry = ctx.model.ofKind("service_catalog").map((record) => record.entry).find((value) =>
+      value && typeof value === "object" && "type" in value && value.type === "feeder_type" && "mark" in value && matches(value.mark)
+    );
+    const feeders = ctx.model.ofKind("service_link").filter((link) => {
+      if (link.role !== "feeder") return false;
+      const data = routes.serviceDesign(ctx, link.id, "electrical");
+      return data && typeof data === "object" && "feederType" in data && matches(data.feederType);
+    });
+    ctx.report("Feeders using " + mark, feeders.map((link) => link.id));
+    if (!entry || typeof entry !== "object" || !feeders.some((link) => link.id === "fdr-hp1") || !feeders.some((link) => link.id === "fdr-lp1")) {
+      ctx.report("No edits", "Open Showcase to edit F225 on the HP-1 and LP-1 feeders.");
+      return;
+    }
+    // Change only the description. Keep both raceways and the sizing basis.
+    ctx.note({ publicNote: "Update the remarks on the shared Showcase feeder type." });
+    ctx.edit({ type: "save_catalog_entry", entry: { ...entry, type: "feeder_type", description: "Panel feeders to HP-1 and LP-1" } });
+  },
+});
+```
+
+</details>
+
+## routes.serviceDesign
+
+Read a service link's current design for its active adapter. A different adapter or absent design returns undefined. A replacement, even an empty one, wins over legacy electrical fields. Read the service_link first and check the returned fields before use.
+
+```ts
+serviceDesign(ctx: ScriptContext, linkId: string, adapter: string): unknown
+```
+
+Topics: service link, active design, adapter, feeder type, service design
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Edit the shared F225 type on Showcase E-101. The feeder count comes from
+ * the links. An explicit set of conductors on an individual link stays put.
+ * Run with: npm run example -- feeder-schedule --showcase
+ */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["service_catalog", "service_link"] },
+  parameters: {},
+  run(ctx) {
+    const mark = "F225";
+    const matches = (value: unknown) => typeof value === "string" && routes.catalogKey(value) === mark;
+    const entry = ctx.model.ofKind("service_catalog").map((record) => record.entry).find((value) =>
+      value && typeof value === "object" && "type" in value && value.type === "feeder_type" && "mark" in value && matches(value.mark)
+    );
+    const feeders = ctx.model.ofKind("service_link").filter((link) => {
+      if (link.role !== "feeder") return false;
+      const data = routes.serviceDesign(ctx, link.id, "electrical");
+      return data && typeof data === "object" && "feederType" in data && matches(data.feederType);
+    });
+    ctx.report("Feeders using " + mark, feeders.map((link) => link.id));
+    if (!entry || typeof entry !== "object" || !feeders.some((link) => link.id === "fdr-hp1") || !feeders.some((link) => link.id === "fdr-lp1")) {
+      ctx.report("No edits", "Open Showcase to edit F225 on the HP-1 and LP-1 feeders.");
+      return;
+    }
+    // Change only the description. Keep both raceways and the sizing basis.
+    ctx.note({ publicNote: "Update the remarks on the shared Showcase feeder type." });
+    ctx.edit({ type: "save_catalog_entry", entry: { ...entry, type: "feeder_type", description: "Panel feeders to HP-1 and LP-1" } });
+  },
+});
+```
+
+</details>
+
+## routes.serviceRuns
+
+Read the run segment IDs assigned to a service link, including edits in this script. An unassigned feeder returns []. Read the service_link first. A listed conduit can represent a partial route.
+
+```ts
+serviceRuns(ctx: ScriptContext, linkId: string): readonly string[]
+```
+
+Topics: service link, feeder, circuit, conduit, raceway, read, assigned, realizedBy
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Run npm run example -- service-runs --showcase on a disposable Showcase.
+ * Inspect first, then preview clearing or restoring the overhead EMT span.
+ * No drops, complete route, fill or code compliance are inferred.
+ */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    step: {
+      type: "choice", label: "Feeder assignment", default: "inspect",
+      choices: [
+        { value: "inspect", label: "Inspect assigned segments" },
+        { value: "clear", label: "Clear the HP-1 assignment" },
+        { value: "restore", label: "Assign the HP-1 span" },
+      ],
+    },
+  },
+  run(ctx, { step }) {
+    const feeder = "fdr-hp1";
+    const segment = "hp1-raceway-s1";
+    if (!ctx.model.find(feeder) || !ctx.model.find(segment) || !ctx.model.find("fdr-t1")) {
+      if (step !== "inspect") throw new Error("Use a disposable Showcase with the HP-1 span.");
+      ctx.report("Service runs", "Open Showcase to inspect HP-1 and T-1.");
+      return;
+    }
+    if (step === "clear" || step === "restore") {
+      ctx.note({ publicNote: step === "clear"
+        ? "Remove the HP-1 span assignment for coordination review. Keep the physical raceway."
+        : "Restore the HP-1 overhead span assignment for coordination. Drops remain unmodeled." });
+      routes.assignServiceRuns(ctx, feeder, step === "clear" ? [] : [segment]);
+    }
+    ctx.report("Assigned spans only", {
+      hp1: routes.serviceRuns(ctx, feeder),
+      transformer: routes.serviceRuns(ctx, "fdr-t1"),
+    });
+  },
+});
+```
+
+</details>
+
 ## routes.reviewSelection
 
 Review explicit native route pieces on a system using the kernel's existing connection checks. Report tracked sizes, fitting families, disjoint components, intentionally open ports and missing inputs. This does not claim clearance, ratings, fabrication or valid export.
@@ -303,13 +519,13 @@ export default defineScript({
 
 ## routes.along
 
-A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: "passthrough"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. Every leg is at least the shortest straight piece: the model's setting (150 mm by default) for duct and conduit, and for pipe one outside diameter when that is less (a close nipple, as in the 90 mm stub of 1-1/2" PVC in dwv-fitting-rules), as long as the fittings at its ends fit; the refusal gives the leg and the length it needs. `capEnd: true` closes the run's free end with a cap (an end cap). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: "vertical"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: "60" | "45" | "22.5"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch).
+A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Conduit bodies use the product outside diameter where known. IMC uses an upper bound. Where no diameter is listed, the body shows the trade size only. Check actual clearances separately. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: "passthrough"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. Every leg is at least the shortest straight piece: the model's setting (150 mm by default) for duct and conduit, and for pipe one outside diameter when that is less (a close nipple, as in the 90 mm stub of 1-1/2" PVC in dwv-fitting-rules), as long as the fittings at its ends fit; the refusal gives the leg and the length it needs. `capEnd: true` closes the run's free end with a cap (an end cap). From one vertical end to another directly above or below it that faces back at it (a riser's open top, a part connector such as an air admittance valve's `vent_in`, or a top/bottom takeoff), pass `points: []` and no `height`: the run goes straight between them, with a reducer where the sizes differ (example `aav-trap-arm`, valve AAV-2). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: "vertical"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: "60" | "45" | "22.5"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch).
 
 ```ts
 along(ctx: ScriptContext, spec: RouteSpec): RouteHandle
 ```
 
-Topics: route, duct, pipe, run, slope, drain, sanitary, gravity, pumped, force main, sump pump, lifted discharge, passthrough, conduit, rise, 60 degree, 22.5 degree, offset, cap, end cap, close the end, shortest straight piece, minimum straight length, short stub, trap arm, close nipple
+Topics: draw a pipe, route, duct, pipe, run, slope, drain, sanitary, gravity, pumped, force main, sump pump, lifted discharge, passthrough, conduit, rise, 60 degree, 22.5 degree, offset, cap, end cap, close the end, shortest straight piece, minimum straight length, short stub, trap arm, close nipple, riser top, vertical connector, run height, straight up into connector, air admittance valve
 
 <details><summary>Example script</summary>
 
@@ -329,13 +545,13 @@ export default defineScript({
 
 ## routes.conduit
 
-A conduit size: trade size and type (`"emt" | "rmc" | "imc" | "pvc" | "fmc"`). Route it with `routes.along({ domain: "conduit", system: { kind: "power" } })` (also lighting, data, fire alarm, and site electric `civil.electric_site` / telecom `civil.telecom`). The Electrical add-on refuses a trade size the type isn't listed in (EMT and IMC 1/2" to 4", RMC and PVC to 6", FMC 1/2" to 4"), bends any angle up to 90° at the NEC Chapter 9 Table 2 radius for the size (`fittings: { elbow_round: { family: "conduit.bend", params: { method: "one_shot" } } }` for one-shot and full shoe benders; `"other"`, the larger radius, by default), refuses a run bending more than 360° in all (pull points), and refuses branches: end a run at a box and route on from it. `ctx.read("electrical.conduit_products", { type })` lists sizes, outside diameters and bend radii. Built-in values need checking for permit work.
+A conduit size: trade size and type (`"emt" | "rmc" | "imc" | "pvc" | "fmc"`). Route it with `routes.along({ domain: "conduit", system: { kind: "power" } })` (also lighting, data, fire alarm, and site electric `civil.electric_site` / telecom `civil.telecom`). The Electrical add-on refuses a trade size the type isn't listed in (EMT and IMC 1/2" to 4", RMC and PVC to 6", FMC 1/2" to 4"), bends any angle up to 90° at the NEC Chapter 9 Table 2 radius for the size (`fittings: { elbow_round: { family: "conduit.bend", params: { method: "one_shot" } } }` for one-shot and full shoe benders; `"other"`, the larger radius, by default), and refuses branches. The 360° limit follows connected segments and fittings through continuations and straight joins. The check stops at equipment ports. Verify pull points separately. `ctx.read("electrical.conduit_products", { type })` lists sizes, OD sources, bend radii and full internal areas in square inches. PVC shows both Schedule 40 and Schedule 80. Select the matching area explicitly. Built-in values need checking for permit work.
 
 ```ts
 conduit(tradeSize: Measure, type: ConduitType): RunSize
 ```
 
-Topics: conduit, raceway, emt, rmc, imc, pvc, fmc, trade size, bend, bend radius, one shot, pull point, 360 degrees, site electric, telecom, stub-up
+Topics: conduit, raceway, internal area, outside diameter, Schedule 40, Schedule 80, emt, rmc, imc, pvc, fmc, trade size, bend, bend radius, one shot, pull point, 360 degrees, site electric, telecom, stub-up
 
 <details><summary>Example script</summary>
 
@@ -345,14 +561,14 @@ Topics: conduit, raceway, emt, rmc, imc, pvc, fmc, trade size, bend, bend radius
  * Site conduit and a buried duct bank (synthetic "Sample Warehouse" site).
  *
  * The script reads the Electrical add-on's conduit table (trade sizes, outside
- * diameters and NEC Chapter 9 Table 2 bend radii), then routes:
+ * diameters, full internal areas and NEC Chapter 9 Table 2 bend radii), then routes:
  * - a 2 x 3 duct bank of 4" PVC, 3 ft below grade, from a pad-mounted
  *   transformer location to the building, turning 60° and 30° on the way;
  *   every way bends at its own minimum radius;
  * - one way's 90° stub-up into the building's electrical room;
  * - a 3/4" EMT branch circuit run overhead inside, bent with a one-shot
  *   bender, with a 30° kick around a column.
- * It puts a site power plan of the routes on sheet E-102.
+ * It puts a site power plan of the routes on sheet E-105.
  *
  * Built-in values (trade sizes, bend radii, 360° between pull points) need
  * checking for permit work. Run it: `npm run example -- duct-bank`.
@@ -368,23 +584,28 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
-    const table = ctx.read<{ products: readonly { type: string; sizes: readonly { trade: string; outsideDiameterMm: number | null; bendRadiusMm: { oneShot: number | null; other: number | null } }[] }[] }>("electrical.conduit_products", { type: "pvc" });
-    const pvc4 = table.products[0]?.sizes.find((s) => s.trade === '4"');
-    ctx.report("4 in. PVC", pvc4 ?? "not tabulated");
+    // The route stores generic PVC. Compare both internal areas before specifying a schedule.
+    const table = ctx.read<{ products: readonly {
+      outsideDiameterSource: string | null; internalAreaSource: string | null;
+      sizes: readonly { trade: string; outsideDiameterMm: number | null; internalAreas: readonly { type: string; totalIn2: number }[] }[];
+    }[] }>("electrical.conduit_products", { type: "pvc" });
+    const pvc = table.products[0];
+    const pvc4 = pvc?.sizes.find((s) => s.trade === '4"');
+    ctx.report("4 in. PVC", { size: pvc4, outsideDiameterSource: pvc?.outsideDiameterSource, internalAreaSource: pvc?.internalAreaSource });
 
     // The duct bank: 2 rows x 3 columns of 4" PVC at 7.5 in. centres, its centre 3 ft below grade.
     const service = { id: "site-power", kind: "power", name: "Site power" } as const;
     const bank = routes.ductBank(ctx, {
-      id: "db-1", level, size: routes.conduit(units.in(4), "pvc"), system: service,
+      id: "db-2", level, size: routes.conduit(units.in(4), "pvc"), system: service,
       rows: 2, columns: 3, spacing: units.in(7.5), height: ft(-3),
       points: [at(-60, -40), at(-60, -10), at(-30, 7.32), at(-10, 7.32)],
     });
-    ctx.report("Duct bank DB-1", { ways: bank.ways.length, width: bank.width, depth: bank.depth });
+    ctx.report("Duct bank DB-2", { ways: bank.ways.length, width: bank.width, depth: bank.depth });
 
     // Way r1c2 rises into the electrical room: a 90° bend up to 1 ft above the floor.
     const riser = bank.ways.find((w) => w.row === 1 && w.column === 2);
     if (riser) {
-      routes.along(ctx, { id: "db-1-stub", level, domain: "conduit", size: routes.conduit(units.in(4), "pvc"), system: service,
+      routes.along(ctx, { id: "db-2-stub", level, domain: "conduit", size: routes.conduit(units.in(4), "pvc"), system: service,
         from: routes.atRunEnd(riser.segment(3), "end"), points: [at(-4, 7.32), { ...at(-4, 7.32), height: ft(1) }] });
     }
 
@@ -397,9 +618,10 @@ export default defineScript({
     });
 
     const plan = documents.planView(ctx, { level, name: "Site power plan", scale: 96, discipline: "electrical" });
-    const sheet = documents.sheet(ctx, { number: "E-102", name: "Site power and duct bank" });
+    const sheet = documents.sheet(ctx, { number: "E-105", name: "Site power and duct bank" });
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(280) });
-    ctx.label(`Duct bank DB-1 (${bank.ways.length} ways of 4" PVC), a stub-up and a 3/4" EMT run`);
+    ctx.note({ publicNote: "Compare Schedule 40 and 80 internal areas and demonstrate 4-inch PVC spacing in the sample warehouse duct bank." });
+    ctx.label(`Duct bank DB-2 (${bank.ways.length} ways of 4" PVC), a stub-up and a 3/4" EMT run`);
   },
 });
 ```
@@ -424,14 +646,14 @@ Topics: duct bank, ductbank, underground, below grade, buried, encased, conduit,
  * Site conduit and a buried duct bank (synthetic "Sample Warehouse" site).
  *
  * The script reads the Electrical add-on's conduit table (trade sizes, outside
- * diameters and NEC Chapter 9 Table 2 bend radii), then routes:
+ * diameters, full internal areas and NEC Chapter 9 Table 2 bend radii), then routes:
  * - a 2 x 3 duct bank of 4" PVC, 3 ft below grade, from a pad-mounted
  *   transformer location to the building, turning 60° and 30° on the way;
  *   every way bends at its own minimum radius;
  * - one way's 90° stub-up into the building's electrical room;
  * - a 3/4" EMT branch circuit run overhead inside, bent with a one-shot
  *   bender, with a 30° kick around a column.
- * It puts a site power plan of the routes on sheet E-102.
+ * It puts a site power plan of the routes on sheet E-105.
  *
  * Built-in values (trade sizes, bend radii, 360° between pull points) need
  * checking for permit work. Run it: `npm run example -- duct-bank`.
@@ -447,23 +669,28 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
-    const table = ctx.read<{ products: readonly { type: string; sizes: readonly { trade: string; outsideDiameterMm: number | null; bendRadiusMm: { oneShot: number | null; other: number | null } }[] }[] }>("electrical.conduit_products", { type: "pvc" });
-    const pvc4 = table.products[0]?.sizes.find((s) => s.trade === '4"');
-    ctx.report("4 in. PVC", pvc4 ?? "not tabulated");
+    // The route stores generic PVC. Compare both internal areas before specifying a schedule.
+    const table = ctx.read<{ products: readonly {
+      outsideDiameterSource: string | null; internalAreaSource: string | null;
+      sizes: readonly { trade: string; outsideDiameterMm: number | null; internalAreas: readonly { type: string; totalIn2: number }[] }[];
+    }[] }>("electrical.conduit_products", { type: "pvc" });
+    const pvc = table.products[0];
+    const pvc4 = pvc?.sizes.find((s) => s.trade === '4"');
+    ctx.report("4 in. PVC", { size: pvc4, outsideDiameterSource: pvc?.outsideDiameterSource, internalAreaSource: pvc?.internalAreaSource });
 
     // The duct bank: 2 rows x 3 columns of 4" PVC at 7.5 in. centres, its centre 3 ft below grade.
     const service = { id: "site-power", kind: "power", name: "Site power" } as const;
     const bank = routes.ductBank(ctx, {
-      id: "db-1", level, size: routes.conduit(units.in(4), "pvc"), system: service,
+      id: "db-2", level, size: routes.conduit(units.in(4), "pvc"), system: service,
       rows: 2, columns: 3, spacing: units.in(7.5), height: ft(-3),
       points: [at(-60, -40), at(-60, -10), at(-30, 7.32), at(-10, 7.32)],
     });
-    ctx.report("Duct bank DB-1", { ways: bank.ways.length, width: bank.width, depth: bank.depth });
+    ctx.report("Duct bank DB-2", { ways: bank.ways.length, width: bank.width, depth: bank.depth });
 
     // Way r1c2 rises into the electrical room: a 90° bend up to 1 ft above the floor.
     const riser = bank.ways.find((w) => w.row === 1 && w.column === 2);
     if (riser) {
-      routes.along(ctx, { id: "db-1-stub", level, domain: "conduit", size: routes.conduit(units.in(4), "pvc"), system: service,
+      routes.along(ctx, { id: "db-2-stub", level, domain: "conduit", size: routes.conduit(units.in(4), "pvc"), system: service,
         from: routes.atRunEnd(riser.segment(3), "end"), points: [at(-4, 7.32), { ...at(-4, 7.32), height: ft(1) }] });
     }
 
@@ -476,9 +703,10 @@ export default defineScript({
     });
 
     const plan = documents.planView(ctx, { level, name: "Site power plan", scale: 96, discipline: "electrical" });
-    const sheet = documents.sheet(ctx, { number: "E-102", name: "Site power and duct bank" });
+    const sheet = documents.sheet(ctx, { number: "E-105", name: "Site power and duct bank" });
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(280) });
-    ctx.label(`Duct bank DB-1 (${bank.ways.length} ways of 4" PVC), a stub-up and a 3/4" EMT run`);
+    ctx.note({ publicNote: "Compare Schedule 40 and 80 internal areas and demonstrate 4-inch PVC spacing in the sample warehouse duct bank." });
+    ctx.label(`Duct bank DB-2 (${bank.ways.length} ways of 4" PVC), a stub-up and a 3/4" EMT run`);
   },
 });
 ```
@@ -487,13 +715,13 @@ export default defineScript({
 
 ## routes.branch
 
-The kernel places a tap, tee or wye where the branch leaves the trunk (level run, sloped drain, or round/rectangular vertical riser). For a side branch on a level trunk, put the first point within its drawn width in plan (on single-line pipe, on the centreline). With `face: "top" | "bottom"`, pass `height` below/above the face plus horizontal waypoints to drop/rise straight out of the trunk face and turn horizontally with a 90° elbow (or omit `points` when connecting directly to a vertically aligned `to` connector); pass `offset` to shift across the face from centreline. For a pipe side branch, use `angleDeg: 45` for a lateral wye or `angleDeg: 90` for a square takeoff. A 45° wye enters the trunk pointing downstream, so draw its first leg heading back upstream at 45° to the trunk (a leg drawn that way is taken as a wye without `angleDeg`); a leg aimed any other way is refused with the point to aim at. Pick SMACNA duct tee families via `fittings: { branch_rect: { family: "duct.tee.rect_vanes" | "duct.tee.bullhead" | "duct.wye.pants" | "duct.tee.rect" } }`. Pass `pumped: true` for pressurized/lifted discharge on gravity systems.
+The kernel places a tap, tee or wye where the branch leaves the trunk (level run, sloped drain, or round/rectangular vertical riser). For a side branch on a level trunk, put the first point within its drawn width in plan (on single-line pipe, on the centreline). With `face: "top" | "bottom"`, pass `height` below/above the face plus horizontal waypoints to drop/rise straight out of the trunk face and turn horizontally with a 90° elbow (or omit `points` when connecting directly to a vertically aligned `to` connector); pass `offset` to shift across the face from centreline. For a pipe side branch, use `angleDeg: 45` for a lateral wye or `angleDeg: 90` for a square takeoff. A 45° wye enters the trunk pointing downstream, so draw its first leg heading back upstream at 45° to the trunk (a leg drawn that way is taken as a wye without `angleDeg`); a leg aimed any other way is refused with the point to aim at. A branch is on its trunk's system, except where the branch's service names the trunk's: a `vent` run may leave (or end on) a sanitary, grease waste or indirect waste pipe, which is how an air admittance valve (AAV) joins the trap arm it vents: `routes.branch({ trunk: <trap arm>, face: "top", system: { id, kind: "vent" }, to: routes.atConnector(<valve>, "vent_in"), … })`, as the `aav-trap-arm` example does. On a vertical riser, `face: "top"` with `to` (no points) goes on up out of its top straight into the connector directly above: an open top rises straight up; a top that is a two-way elbow (the riser turning into its trap arm) first becomes the system's tee (`elbow_to_tee` with `runOn: "shortest"`, the riser running on 100 mm past the branch or farther to clear a larger tee), then the vent rises through a reducer where the sizes differ (valve AAV-3 in `aav-trap-arm`; the script reads `run_segment` and `run_fitting`). A top joined to anything else is refused in words. The same allowance lets a vent run continue from the open top of a drainage stack (the stack vent): `routes.along({ system: { id, kind: "vent" }, from: routes.atRunEnd(<stack segment>, "end"), … })`, through a reducer when the vent is smaller. `routes.connectInto` joins a vent run's open end to a drain when the drain is named (`into: <segment id>`); `into: "nearest"` keeps to the end's own system. Take a dry vent off the top of a horizontal drain. A side or bottom takeoff is flagged under IPC 905.3 and cannot protect the trap. The `air-admittance-valve-check` rule checks the valve’s branch, floor, height, vent length and access to open air through the drainage system (IPC 918.3.1, 918.4, 918.7). Verify listing, access, ventilation and location separately (IPC 918.1, 918.5, 918.8). The `aav-trap-arm` example demonstrates the valve connection only. A sanitary run onto the valve's vent connector stays refused. Afterwards `checks.openEnds` lists no open vent inlet, `plumbing.sizeSystem` on the vent system reads the fixture units vented, and the vent riser starts at the valve instead of printing NO SOURCE CONNECTED. Pick SMACNA duct tee families via `fittings: { branch_rect: { family: "duct.tee.rect_vanes" | "duct.tee.bullhead" | "duct.wye.pants" | "duct.tee.rect" } }`. Pass `pumped: true` for pressurized/lifted discharge on gravity systems.
 
 ```ts
 branch(ctx: ScriptContext, spec: Omit<RouteSpec, "points" | "turnAtStart"> & { trunk: string; face?: "top" | "bottom"; offset?: Measure; angleDeg?: 45 | 90; points?: RouteSpec["points"] }): RouteHandle
 ```
 
-Topics: branch, tee, tap, wye, combo wye, 45 degree, angleDeg, takeoff, vertical drop, top face, bottom face, bottom tap, top tap, face tap, rooftop duct, SMACNA, turning vanes, bullhead tee, pants wye, twin-elbow, rectangular riser, pumped, force main
+Topics: branch, tee, tap, wye, combo wye, 45 degree, angleDeg, takeoff, vertical drop, top face, bottom face, bottom tap, top tap, face tap, rooftop duct, SMACNA, turning vanes, bullhead tee, pants wye, twin-elbow, rectangular riser, pumped, force main, vent off sanitary, vent off sanitary pipe, vent takeoff, air admittance valve, AAV, trap arm, island sink vent, riser top elbow, elbow to tee, sanitary tee on riser, vent up out of riser, branch it on that system, continue it on that system, stack vent, vent_in, NO SOURCE CONNECTED
 
 <details><summary>Example script</summary>
 

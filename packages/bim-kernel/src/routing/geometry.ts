@@ -18,8 +18,11 @@ export function unit3(a: RunPoint): RunPoint {
   return l === 0 ? p3(0, 0, 0) : scale3(a, 1 / l);
 }
 
+/** Stored run coordinates use whole micrometres. */
+export const RUN_POINT_UNITS_PER_MM = 1000;
+
 function r(v: number): number {
-  return Math.round(v * 1000) / 1000;
+  return Math.round(v * RUN_POINT_UNITS_PER_MM) / RUN_POINT_UNITS_PER_MM;
 }
 
 export function round3(a: RunPoint): RunPoint {
@@ -43,6 +46,12 @@ export function angleBetween(a: RunPoint, b: RunPoint): number {
 }
 
 export const isVertical = (d: RunPoint): boolean => Math.abs(d.x) < 1e-6 && Math.abs(d.y) < 1e-6 && Math.abs(d.z) > 0;
+
+/** Test an unnormalized leg in millimetres. The plan residual allowed for a
+ * plumb piece is independent of the tolerance between mating connectors. */
+export function isPlumbLeg(delta: RunPoint): boolean {
+  return Math.hypot(delta.x, delta.y) < 0.01 && Math.abs(delta.z) >= 0.01;
+}
 
 export function segmentAxis(seg: Pick<RunSegment, "start" | "end">): RunPoint {
   return unit3(sub3(seg.end, seg.start));
@@ -75,8 +84,27 @@ export function worldConnector(part: PartInstance, c: ResolvedConnector): WorldC
   return { connector: c, position: round3(p3(plan.x, plan.y, part.offsetMm + position[2])), direction: d };
 }
 
-/** Does a part connector take a run of this size? Rectangular connectors take either orientation. */
+/** Optional material restriction on a size-specific port. Unspecified ports keep their existing size rules. */
+export const CONNECTOR_RUN_MATERIAL = "kernel.run_material";
+
+/** Only a dimensional mismatch may be resolved by the router's ordinary transition. */
+export function connectorRunFit(c: ResolvedConnector, size: RunSize): "direct" | "transition" | { refused: string } {
+  const required = c.values?.[CONNECTOR_RUN_MATERIAL];
+  if (required !== undefined) {
+    const actual = size.shape === "pipe" ? size.material : size.shape === "conduit" ? size.conduitType : undefined;
+    if (actual !== required) {
+      return { refused: `${c.label} requires ${String(required).toUpperCase()} and cannot take ${(actual ?? size.shape).toUpperCase()}` };
+    }
+  }
+  return connectorDimensionsFit(c, size) ? "direct" : "transition";
+}
+
 export function connectorAccepts(c: ResolvedConnector, size: RunSize): boolean {
+  return connectorRunFit(c, size) === "direct";
+}
+
+/** Rectangular connectors take either orientation. */
+function connectorDimensionsFit(c: ResolvedConnector, size: RunSize): boolean {
   const close = (a: number | undefined, b: number) => a !== undefined && Math.abs(a - b) < 0.5;
   switch (c.shape) {
     case "none":
@@ -112,9 +140,13 @@ export interface PortInfo {
 }
 
 export function segmentPort(seg: RunSegment, port: string): PortInfo | null {
-  if (port === "start") return { position: seg.start, direction: dir3(sub3(seg.start, seg.end)), size: seg.size, link: seg.links.start };
-  if (port === "end") return { position: seg.end, direction: dir3(sub3(seg.end, seg.start)), size: seg.size, link: seg.links.end };
-  return null;
+  if (port !== "start" && port !== "end") return null;
+  const position = seg[port];
+  const delta = sub3(position, port === "start" ? seg.end : seg.start);
+  // Normalize only after classifying the stored piece, or a short plumb leg
+  // can incorrectly acquire a sloping connector from rounding in plan.
+  const direction = isPlumbLeg(delta) ? p3(0, 0, Math.sign(delta.z)) : dir3(delta);
+  return { position, direction, size: seg.size, link: seg.links[port] };
 }
 
 export function fittingPort(f: RunFitting, port: string): RunPort | null {

@@ -603,6 +603,11 @@ Round 13 wave 0. Every point is trade-neutral: the kernel names no building kind
   (`x`, `y`, `z`, in the owner's local frame) and optional `rotationDeg`
   (counter-clockwise about its z axis). Absent: the owner's origin and axes.
   This positions metadata parts without duplicating the owner's body.
+  Set `useOwnerBody: true` on one part related by `IfcRelAggregates` to carry
+  the owner's existing shape once. Omit `placement` so the part uses its owner's
+  origin and axes. The owner stays in its storey. The part receives the shape
+  only after the relationships are written successfully. A row without this
+  flag keeps the shape on the owner.
   `IfcRelationEndpoint` accepts a string or `{ synthetic: key }` for both
   `relating` and `related`. A tagged endpoint resolves only in the synthetic
   object map, so a real record with the same id cannot capture the reference.
@@ -1022,6 +1027,15 @@ own words. Every name is trade-neutral.
   or its refusal, and writes nothing. `importChunks` keeps a link in one chunk with its source and
   members; `withoutDropped` takes a dropped member off a link and a dropped link's name off the
   parts, and drops a link whose source is dropped (`linksLostWith` gives the reason for the report).
+
+- 1.14.0 (Dec 16 2026), additive. A fitting family may supply
+  `FittingFamilyRow.runEnvelope(size)` for trade-sized runs of its declared
+  shapes, independently of elbow defaults. Return null for products outside
+  the catalog. Conflicting answers retain nominal geometry, regardless of
+  registration order. A supported product returns
+  `{ diameterMm, basis: "standard" | "upper_bound" }` or null. The body uses
+  that diameter through straights, bends and caps. Missing or invalid values
+  retain nominal geometry. Port sizes and centreline bend radii stay nominal.
 
 - 1.14.0 (Nov 28 2026), additive: an element-kind row may derive an IFC
   occurrence subtype with `ifcPredefinedType(el, cls)`, returning `{ entity,

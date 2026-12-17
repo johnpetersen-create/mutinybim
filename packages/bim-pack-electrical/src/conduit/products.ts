@@ -1,3 +1,4 @@
+import { necTables, type ConduitType as AreaTable } from "@permitzip/bim-calc";
 import type { ConduitType, RunSize } from "@permitzip/bim-kernel";
 
 /**
@@ -67,6 +68,15 @@ const BEND_RADIUS_IN: Readonly<Record<number, readonly [number, number]>> = {
 const NPS_OD_IN: Readonly<Record<number, number>> = { 0.5: 0.84, 0.75: 1.05, 1: 1.315, 1.25: 1.66, 1.5: 1.9, 2: 2.375, 2.5: 2.875, 3: 3.5, 3.5: 4, 4: 4.5, 5: 5.563, 6: 6.625 };
 const EMT_OD_IN: Readonly<Record<number, number>> = { 0.5: 0.706, 0.75: 0.922, 1: 1.163, 1.25: 1.51, 1.5: 1.74, 2: 2.197, 2.5: 2.875, 3: 3.5, 3.5: 4, 4: 4.5 };
 
+/** A standard OD or conservative spacing envelope, independent of the internal area. */
+interface RacewayDimensions {
+  readonly outsideInches: Readonly<Record<number, number>>;
+  readonly basis: "standard" | "upper_bound";
+  readonly source: string;
+  /** Chapter 9 Table 4 profiles, without choosing a schedule for an unspecified PVC run. */
+  readonly areaTables: readonly AreaTable[];
+}
+
 export interface ConduitProduct {
   readonly type: ConduitType;
   readonly name: string;
@@ -77,6 +87,7 @@ export interface ConduitProduct {
   readonly maxInches: number;
   /** Rigid enough to be encased in a duct bank. */
   readonly ductBank: boolean;
+  readonly dimensions?: RacewayDimensions;
   /** True for cable assemblies routed on the conduit domain (Type SER/SEU service-entrance cable, NEC 338) rather than raceways. */
   readonly isCable?: boolean;
   /** Centerline bend multiplier for the verified cable outside diameter, pending licensed review. */
@@ -84,10 +95,18 @@ export interface ConduitProduct {
 }
 
 export const CONDUIT_PRODUCTS: readonly ConduitProduct[] = [
-  { type: "emt", name: "Electrical metallic tubing (EMT)", article: "358", minInches: 0.5, maxInches: 4, ductBank: false },
-  { type: "rmc", name: "Rigid metal conduit (RMC)", article: "344", minInches: 0.5, maxInches: 6, ductBank: true },
-  { type: "imc", name: "Intermediate metal conduit (IMC)", article: "342", minInches: 0.5, maxInches: 4, ductBank: true },
-  { type: "pvc", name: "Rigid PVC conduit (PVC)", article: "352", minInches: 0.5, maxInches: 6, ductBank: true },
+  { type: "emt", name: "Electrical metallic tubing (EMT)", article: "358", minInches: 0.5, maxInches: 4, ductBank: false,
+    dimensions: { outsideInches: EMT_OD_IN, basis: "standard", source: "ANSI C80.3", areaTables: ["emt"] },
+  },
+  { type: "rmc", name: "Rigid metal conduit (RMC)", article: "344", minInches: 0.5, maxInches: 6, ductBank: true,
+    dimensions: { outsideInches: NPS_OD_IN, basis: "standard", source: "ANSI C80.1", areaTables: [] },
+  },
+  { type: "imc", name: "Intermediate metal conduit (IMC)", article: "342", minInches: 0.5, maxInches: 4, ductBank: true,
+    dimensions: { outsideInches: NPS_OD_IN, basis: "upper_bound", source: "ANSI C80.1 RMC envelope for IMC clearance only", areaTables: [] },
+  },
+  { type: "pvc", name: "Rigid PVC conduit (PVC)", article: "352", minInches: 0.5, maxInches: 6, ductBank: true,
+    dimensions: { outsideInches: NPS_OD_IN, basis: "standard", source: "NEMA TC 2 Schedule 40 PVC", areaTables: ["pvc40", "pvc80"] },
+  },
   { type: "fmc", name: "Flexible metal conduit (FMC)", article: "348", minInches: 0.5, maxInches: 4, ductBank: false },
   { type: "ser", name: "Service-entrance cable, round (Type SER)", article: "338", minInches: 0.75, maxInches: 3, ductBank: false, isCable: true, minBendMultiple: 5.5 },
   { type: "seu", name: "Service-entrance cable, unarmored (Type SEU)", article: "338", minInches: 0.75, maxInches: 3, ductBank: false, isCable: true, minBendMultiple: 5.5 },
@@ -99,9 +118,14 @@ export function conduitProduct(type: string): ConduitProduct | null {
   return CONDUIT_PRODUCTS.find((p) => p.type === type) ?? null;
 }
 
+/** Match the stored nominal size once for routing, product dimensions and code-table reads. */
+export function conduitTradeSize(tradeSizeMm: number) {
+  return CONDUIT_TRADE_SIZES.find((t) => Math.abs(t.inches * MM_PER_IN - tradeSizeMm) < 0.5) ?? null;
+}
+
 /** The listed trade size (inches) a stored size is, or null when it isn't one. */
 export function conduitTradeInches(tradeSizeMm: number): number | null {
-  return CONDUIT_TRADE_SIZES.find((t) => Math.abs(t.inches * MM_PER_IN - tradeSizeMm) < 0.5)?.inches ?? null;
+  return conduitTradeSize(tradeSizeMm)?.inches ?? null;
 }
 
 function tradeLabel(inches: number): string {
@@ -158,14 +182,38 @@ export function racewayMinBendRadiusMm(size: RunSize, method: ConduitBendMethod 
   return conduitBendRadiusMm(size.tradeSizeMm, method);
 }
 
-/** Outside diameter in millimetres (an upper bound for IMC), or null where it isn't tabulated (FMC, SER, SEU). */
-export function conduitOutsideDiameterMm(size: RunSize): number | null {
+function sizedProduct(size: RunSize) {
   if (size.shape !== "conduit") return null;
-  if (size.conduitType === "fmc" || size.conduitType === "ser" || size.conduitType === "seu") return null;
-  const inches = conduitTradeInches(size.tradeSizeMm);
-  if (inches === null) return null;
-  const od = size.conduitType === "emt" ? EMT_OD_IN[inches] : NPS_OD_IN[inches];
-  return od === undefined ? null : Math.round(od * MM_PER_IN * 1000) / 1000;
+  const product = conduitProduct(size.conduitType);
+  const trade = conduitTradeSize(size.tradeSizeMm);
+  if (!trade || !product?.dimensions || trade.inches < product.minInches || trade.inches > product.maxInches) return null;
+  return { trade, dimensions: product.dimensions };
+}
+
+/** Routed outside diameter and its evidence. A clearance bound cannot establish physical fit. */
+export function conduitEnvelope(size: RunSize): { readonly diameterMm: number; readonly basis: "standard" | "upper_bound" } | null {
+  const row = sizedProduct(size);
+  if (!row) return null;
+  const { outsideInches, basis } = row.dimensions;
+  const od = outsideInches[row.trade.inches];
+  if (od === undefined || (basis !== "standard" && basis !== "upper_bound")) return null;
+  const diameterMm = Math.round(od * MM_PER_IN * 1000) / 1000;
+  return Number.isFinite(diameterMm) && diameterMm > 0 ? { diameterMm, basis } : null;
+}
+
+/** The spacing envelope, including conservative bounds where supported. */
+export function conduitOutsideDiameterMm(size: RunSize): number | null {
+  return conduitEnvelope(size)?.diameterMm ?? null;
+}
+
+/** Full tabulated areas in square inches. These are neither allowed fill nor a manufacturer's measured bore. */
+export function conduitInternalAreas(size: RunSize): readonly { readonly type: AreaTable; readonly totalIn2: number }[] {
+  const row = sizedProduct(size);
+  if (!row) return [];
+  return row.dimensions.areaTables.flatMap((type) => {
+    const area = necTables.CONDUIT_AREAS[type].find((candidate) => candidate.metric === row.trade.metric);
+    return area ? [{ type, totalIn2: area.totalIn2 }] : [];
+  });
 }
 
 /** The most bending a run may have between pull points, degrees. */

@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./adapter";
 export * from "./model";
+export * from "./realized";
 export * from "./commands";
 export * from "./validate";
 export * from "./aggregate";

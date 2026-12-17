@@ -1,4 +1,4 @@
-import { SERVICES_REGISTRY_FEATURE, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
+import { SERVICES_REGISTRY_FEATURE, type ServiceBranchDef, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
 
 /**
  * Plumbing and gas's service rows (round 12 P12 move handshake): what flows in
@@ -74,3 +74,13 @@ export const PLUMBING_SERVICE_SOLVERS: Readonly<Record<string, string>> = {
 export function serviceSolverOf(serviceId: string): string | undefined {
   return PLUMBING_SERVICE_SOLVERS[serviceId] ?? PLUMBING_SERVICE_ROWS.find((r) => r.id === serviceId)?.solver;
 }
+
+/**
+ * A vent pipe may take off the drain it relieves: the vent leaves a fixture
+ * drain or stack through a fitting on that drain (an individual vent off a
+ * trap arm, an air admittance valve's riser). Drains never branch off vents.
+ */
+export const PLUMBING_SERVICE_BRANCHES: readonly ServiceBranchDef[] = [
+  // A vent continues end to end only from the top of a stack (a stack vent), never from a drain's low or level end.
+  { id: "plumbing_gas.vent", serviceId: "vent", branchesFrom: ["sanitary", "grease_waste", "indirect_waste"], continuesFrom: "upright_top" },
+];

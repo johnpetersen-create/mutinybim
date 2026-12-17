@@ -18,6 +18,7 @@ import { legacyLinkShape, linkAdapterId, linkDesign } from "../src/connections/t
 import { LINKS_DESIGN_FEATURE } from "../src/services/types";
 import "../src/services/write-gate";
 import { DrainageBuilding } from "./drainage-fixtures";
+import { referenceDistribution } from "./fixtures/electrical-building";
 
 function link(extra: Partial<ServiceLink>): ServiceLink {
   return {
@@ -84,5 +85,45 @@ describe("writers emit the new shape only to peers advertising links:design", ()
   it("an untouched legacy link is left exactly as stored", () => {
     const old = link({ electrical: { ratingA: 20 } });
     expect(decide(old, false)).toBe(old);
+  });
+});
+
+describe("edits follow the active adapter design", () => {
+  function withDesign(design: ServiceLink["design"]) {
+    const b = referenceDistribution();
+    const feeder = b.el("f-h1");
+    if (feeder.kind !== "service_link") throw Error("Missing feeder");
+    b.head = { ...b.head, elements: { ...b.head.elements, [feeder.id]: { ...feeder, design } } };
+    return b;
+  }
+
+  it("sets and clears without reviving legacy data, preserves other keys, and undoes in one step", () => {
+    const design = { electrical: { feederType: "ACTIVE", lengthFt: 20, extension: "keep" }, extra: { load: 3 } };
+    const b = withDesign(design);
+    withUpgradePolicy(() => true, () => {
+      const change = b.ok({ type: "edit_service_link", linkId: "f-h1", electrical: { feederType: "NEXT", lengthFt: null } });
+      expect(b.el("f-h1")).toMatchObject({ electrical: { feederType: "F225" }, design: { extra: design.extra } });
+      expect(linkDesign(b.el("f-h1") as ServiceLink, "electrical")).toEqual({ feederType: "NEXT", extension: "keep" });
+      b.ok({ type: "undo", revision: change.revision });
+      expect(b.el("f-h1")).toMatchObject({ electrical: { feederType: "F225" }, design });
+    });
+  });
+
+  it("clears the last field on a current and an older peer", () => {
+    for (const upgraded of [true, false]) {
+      const b = withDesign({ electrical: { feederType: "ACTIVE" } });
+      withUpgradePolicy(() => upgraded, () => b.ok({ type: "edit_service_link", linkId: "f-h1", electrical: { feederType: null } }));
+      const next = b.el("f-h1") as ServiceLink;
+      expect(linkDesign(next, "electrical")).toEqual({});
+      expect(next.design !== undefined).toBe(upgraded);
+    }
+  });
+
+  it("keeps a legacy-only link in shape and refuses competing replacements", () => {
+    const b = referenceDistribution();
+    b.ok({ type: "edit_service_link", linkId: "f-h1", electrical: { feederType: "NEXT" } });
+    expect(b.el("f-h1")).toMatchObject({ electrical: { feederType: "NEXT", ratingA: 225 } });
+    expect(b.el("f-h1")).not.toHaveProperty("design");
+    expect(b.refused({ type: "edit_service_link", linkId: "f-h1", electrical: { feederType: "A" }, design: { electrical: { feederType: "B" } } })).toMatch(/one place/);
   });
 });

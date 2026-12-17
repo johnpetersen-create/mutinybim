@@ -202,16 +202,35 @@ function wrapTextToWidth(text: string, widthMm: number, textSizeMm: number, bold
   return lines.length > 0 ? lines : [""];
 }
 
-function computeColumnWidths(headers: readonly string[], rows: ReadonlyArray<readonly string[]>, totalWidthMm: number, textSizeMm = 1.9): number[] {
+/**
+ * Widens any column whose header has a word that would not fit on one line
+ * (`VALUE` in a narrow calc block), taking the room from the `donors` (the
+ * columns that wrap words anyway) in proportion to what each has to spare.
+ * Widths are unchanged when every header word already fits or the donors have
+ * nothing to give.
+ */
+function withHeaderWordRoom(widths: readonly number[], headers: readonly string[], textSizeMm: number, padXMm: number, donors: readonly number[]): number[] {
+  const need = headers.map((h) => Math.max(0, ...h.split(/\s+/).map((w) => estimateTextWidthMm(w.toUpperCase(), textSizeMm, true))) + padXMm * 2 + 0.05);
+  const short = widths.map((w, i) => (donors.includes(i) ? 0 : Math.max(0, need[i]! - w)));
+  const shortfall = short.reduce((a, b) => a + b, 0);
+  if (shortfall <= 0) return [...widths];
+  const spare = widths.map((w, i) => (donors.includes(i) ? Math.max(0, w - need[i]!) : 0));
+  const spareSum = spare.reduce((a, b) => a + b, 0);
+  if (spareSum < shortfall) return [...widths];
+  return widths.map((w, i) => w + short[i]! - (shortfall * spare[i]!) / spareSum);
+}
+
+function computeColumnWidths(headers: readonly string[], rows: ReadonlyArray<readonly string[]>, totalWidthMm: number, textSizeMm = 1.9, padXMm = 1.6): number[] {
   const cols = headers.length;
   if (cols === 4 && /^line$/i.test(headers[0] ?? "") && /^how$/i.test(headers[3] ?? "")) {
-    // Standard 4-column calculation layout: Line / Value / Unit / Basis (extra room for explicit basis evidence)
-    return [
+    // Standard 4-column calculation layout: Line / Value / Unit / Basis (extra room for explicit basis evidence).
+    // A narrow block still keeps each header word whole: Line and How give up the room.
+    return withHeaderWordRoom([
       totalWidthMm * 0.34,
       totalWidthMm * 0.13,
       totalWidthMm * 0.09,
       totalWidthMm * 0.44,
-    ];
+    ], headers, textSizeMm, padXMm, [0, 3]);
   }
   const weights = headers.map((h, ci) => {
     const longestHeaderWord = Math.max(...h.split(/\s+/).map((w) => w.length), 0);
@@ -292,7 +311,7 @@ export function renderStructuredTablePrimitives(
   const requestedWidth = g?.maxWidthMm ?? opts.widthMm ?? 175;
   const maxAllowedWidth = opts.maxRightXMm !== undefined ? Math.max(85, opts.maxRightXMm - origin.x) : requestedWidth;
   const widthMm = Math.round(Math.min(requestedWidth, maxAllowedWidth) * 100) / 100;
-  const colWidths = computeColumnWidths(table.headers, table.rows, widthMm, baseTextSize);
+  const colWidths = computeColumnWidths(table.headers, table.rows, widthMm, baseTextSize, Math.max(0.6, Math.min(6, g?.cellPaddingMm ?? 1.6)));
   const colLefts: number[] = [];
   let accX = origin.x;
   for (const w of colWidths) {

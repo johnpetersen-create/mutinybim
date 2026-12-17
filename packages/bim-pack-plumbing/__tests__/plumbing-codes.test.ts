@@ -212,6 +212,18 @@ describe("drains, heaters, interceptors, meters", () => {
     expect(value(r, "pass")).toBe(false);
   });
 
+  it("never increases a specified slope to reach a capacity or size", () => {
+    const check = (grade: number) => run("plumbing.size_drain", { role: "building_drain", dfu: 200, slope_in_per_ft: grade, actual_in: 4 });
+    expect(value(check(0.25), "pass")).toBe(true);
+    for (const grade of [0.249, 0.249998]) {
+      expect(value(check(grade), "pass")).toBe(false);
+      expect(value(check(grade), "size_nominal_in")).toBeGreaterThan(4);
+    }
+    const short = run("plumbing.size_drain", { role: "building_drain", dfu: 100, slope_in_per_ft: 0.124998, actual_in: 4 });
+    expect(value(short, "pass")).toBe(false);
+    expect(value(short, "size_nominal_in")).toBeGreaterThan(4);
+  });
+
   it("DFU from Table 709.1 names; a floor sink asks for its rating", () => {
     const r = run("plumbing.size_drain", { role: "horizontal_branch", fixtures: [{ fixture: "Lavatory", quantity: 2 }, { fixture: "Water closet, public (1.6 gpf)", quantity: 2 }] });
     expect([value(r, "dfu"), value(r, "size_in")]).toEqual([10, "2-1/2"]);

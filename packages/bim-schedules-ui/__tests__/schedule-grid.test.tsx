@@ -60,8 +60,46 @@ describe("ScheduleGrid", () => {
     expect(cellIn(grid, 0, 5)).toHaveTextContent("199,000");
   });
 
+  it("warns before typing in shared fields and distinguishes an instance's Type assignment", async () => {
+    const { connection } = setup(3);
+    const grid = await ready();
+    const status = screen.getByRole("status");
+    moveTo(grid, 0, 1);
+    expect(status).toHaveTextContent("Instance edit");
+    moveTo(grid, 0, 4);
+    expect(status).toHaveTextContent(/Type edit.*Gas input.*every instance.*outside this schedule/);
+    fireEvent.keyDown(grid, { key: "2" });
+    const input = within(grid).getByRole("textbox");
+    expect(input).toHaveValue("2");
+    expect(status).toHaveTextContent("Type edit");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(connection.sent).toHaveLength(0);
+    moveTo(grid, 0, 5);
+    expect(status).not.toHaveTextContent(/Type edit|Instance edit/);
+  });
+
+  it("cancels pending confirmation if editing is blocked and keeps rows readable without allowing paste", async () => {
+    const { connection, rerender } = setup();
+    const grid = await ready();
+    moveTo(grid, 0, 4);
+    typeInto(grid, "250");
+    await screen.findByRole("alertdialog");
+    rerender(<ScheduleGrid connection={connection} target={{ viewId: "sched-water-heaters" }} title="Water heater schedule" editBlocked="Read-only model." />);
+    const locked = await ready();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Read-only model.");
+    expect(cellIn(locked, 0, 4)).toHaveAccessibleDescription("Locked: Read-only model.");
+    expect(cellIn(locked, 0, 5)).toHaveAccessibleDescription(/Calculated by/);
+    moveTo(locked, 0, 0);
+    fireEvent.paste(locked, { clipboardData: { getData: () => "WH-99" } });
+    fireEvent.keyDown(locked, { key: "F2" });
+    expect(within(locked).queryByRole("textbox")).toBeNull();
+    await screen.findByRole("dialog");
+    expect(connection.sent).toHaveLength(0);
+  });
+
   it("a type-scope edit asks first: 'Changes all 14 parts of type WH-1', Cancel focused, Cancel changes nothing", async () => {
-    const { connection } = setup();
+    const { connection } = setup(3); // Preview counts include parts outside these three rows.
     const grid = await ready();
     moveTo(grid, 0, 4);
     typeInto(grid, "250");
@@ -75,6 +113,10 @@ describe("ScheduleGrid", () => {
     expect(connection.sent).toHaveLength(0);
     expect(cellIn(grid, 0, 4)).toHaveTextContent("199");
     expect(screen.getByRole("status")).toHaveTextContent("Not changed.");
+    moveTo(grid, 0, 0);
+    fireEvent.keyDown(grid, { key: "F2" });
+    expect(screen.getByRole("status")).toHaveTextContent("Instance edit");
+    expect(screen.getByRole("status")).not.toHaveTextContent("Not changed.");
   });
 
   it("confirming a type-scope edit sends one batch and every row of that type updates, formula column included", async () => {
@@ -191,6 +233,7 @@ describe("ScheduleGrid", () => {
     expect(cellIn(grid, 1, 6)).toHaveAccessibleDescription("Load.");
     expect(cellIn(grid, 1, 2)).toHaveAccessibleDescription(/^Length from source\. Locked: Measured along the piping/);
     moveTo(grid, 1, 6);
+    expect(screen.getByRole("status")).toHaveTextContent(/Instance edit.*Load/);
     typeInto(grid, "4");
     await waitFor(() => expect(cellIn(grid, 0, 6)).toHaveTextContent("8.5"));
   });

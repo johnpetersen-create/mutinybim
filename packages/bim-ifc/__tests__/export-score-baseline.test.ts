@@ -20,7 +20,7 @@ const TIME_STAMP = "2026-12-10T00:00:00Z";
  * P5: IfcSlab -> 0, IfcStairFlight -> 0).
  */
 const MAX_BASELINE = {
-  bodilessSilent: 38,
+  bodilessSilent: 35,
   bodilessWarned: 12,
   unplaced: 8,
   boxedSteel: 120,
@@ -31,7 +31,7 @@ const MAX_BASELINE = {
 const MAX_BODILESS_SILENT_BY_ENTITY: Readonly<Record<string, number>> = {
   IfcSpatialZone: 25,
   IfcGeographicElement: 8,
-  IfcSlab: 3,
+  IfcSlab: 0,
   IfcStairFlight: 2,
 };
 
@@ -46,7 +46,8 @@ const MIN_ROUND_TRIP: Readonly<Record<string, number>> = {
   ceiling: 3,
   room: 2,
   slab: 24,
-  "architecture.roof": 2,
+  // Every Showcase roof, the P-001 detail's included (#1112), comes back from its ROOF slab part.
+  "architecture.roof": 4,
   mep_system: 18,
   part: 351,
   part_type: 74,

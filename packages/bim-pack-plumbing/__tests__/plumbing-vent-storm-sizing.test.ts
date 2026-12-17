@@ -162,6 +162,17 @@ describe("storm sizing (VPC 1106)", () => {
     expect(storm.rainfallInPerHr).toBe(4);
   });
 
+  it.each([0.125, 0.25])("credits only a confirmed storm column when the endpoints miss %f in/ft by one micron", (grade) => {
+    const model = roof(4);
+    const main = model.elements["st-s1"];
+    if (main?.kind !== "run_segment") throw new Error("missing storm main");
+    const end = { ...main.end, z: Math.round((main.start.z + grade * 40 * IN) * 1000 - 1) / 1000 };
+    const s = size({ ...model, elements: { ...model.elements, [main.id]: { ...main, end } } }, "sys-st");
+    expect(s.findings).toContainEqual(expect.objectContaining({ code: "slope_precision", elementId: main.id }));
+    if (grade === 0.125) expect(proposal(s, main.id)).toBeUndefined();
+    else expect(proposal(s, main.id)?.governs).toBe("Table 1106.3 at 0.125 in/ft");
+  });
+
   it("refuses a horizontal drain past Table 1106.3's 6 in/h, in words", () => {
     const s = size(roof(7), "sys-st");
     expect(s.findings.some((f) => f.code === "no_size_fits" && /beyond Table 1106\.3's 6 in\/h/.test(f.message))).toBe(true);

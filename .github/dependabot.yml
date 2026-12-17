@@ -68,5 +68,5 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     ignore:
-      - dependency-name: node
+      - dependency-name: docker/library/node
         update-types: ["version-update:semver-major"]

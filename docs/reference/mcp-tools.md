@@ -80,7 +80,7 @@ Input: `project_id`, `model_id`, `schedule`?, `definition`?, `offset`?, `limit`?
 
 ### bim_list_part_types
 
-Part types you can place, in every discipline: the model's own types first, then the starter library's. Each lists its type values, the instance parameters you can set (with units and choices) and its connectors. Also returns the model's levels. Read this before bim_place_part.
+Read before bim_place_part. All disciplines: model types then starter types, with type values, editable instance parameters (units/choices), connectors and model levels.
 
 Input: `project_id`, `model_id`, `category`?, `search`?, `limit`?
 
@@ -176,7 +176,7 @@ Input: `project_id`, `model_id`, `name`, `expected_revision`, `sheets`?, `add_re
 
 ### bim_place_part
 
-Place any part (equipment, air terminal, receptacle, panel, light, plumbing fixture…) on a level at a plan position in feet. No location: the part is planned (exists for circuits, schedules and the one-line, waits in Not placed yet). part_id draws a planned part, or with unplace takes one off the drawing. A starter-library or firm-library type (from_firm_library) is added to the model with the part. Values are checked against the type's parameters; a bad value is refused with the reason.
+Place any part on a level at plan coordinates in feet. Without a location it stays in Not placed yet, available to circuits, schedules and one-lines. part_id places a planned part; unplace removes it from the drawing. Starter or firm-library types (from_firm_library) join the model. Parameter values are validated; refusals explain why.
 
 Input: `project_id`, `model_id`, `level`?, `zone`?, `base_revision`?, `type_id`?, `part_id`?, `unplace`?, `from_firm_library`?, `level_id`?, `x_ft`?, `y_ft`?, `level_hint`?, `space_hint`?, `note`?, `height_above_level_ft`?, `rotation_deg`?, `mark`?, `values`?, `mount`?, `on_plane_id`?, `intakes`?, `discipline`?, `equipment_list`?
 
@@ -200,13 +200,13 @@ Input: `project_id`, `model_id`, `level`?, `zone`?, `base_revision`?, `element_i
 
 ### bim_delete_elements
 
-Delete parts, levels or other elements. If anything depends on them (tags, connections, parts on a level), the default refuses and lists them; choose disconnect or cascade to say what happens. The result says exactly what was removed.
+Delete elements. Dependencies (tags, connections, level's parts) cause refusal and a list by default; choose disconnect or cascade to proceed. Returns exactly what was removed.
 
 Input: `project_id`, `model_id`, `level`?, `zone`?, `base_revision`?, `element_ids`, `if_dependents`?
 
 ### bim_set_parameters
 
-Set a part's own values (scope instance) or its type's values, shared by every part of that type (scope type). Values are validated; type values can't be set at instance scope.
+Set validated values: scope instance for this part, scope type for all parts of its type. Type values require type scope.
 
 Input: `project_id`, `model_id`, `level`?, `zone`?, `base_revision`?, `element_id`, `scope`, `values`?, `mark`?, `mount`?, `intakes`?
 
@@ -218,19 +218,19 @@ Input: `project_id`, `model_id`, `level`?, `zone`?, `base_revision`?, `dx_ft`, `
 
 ### bim_lint_configure
 
-Once per session: how each saved edit's `lint` block checks (defaults: tolerance 0.5 in., clearances 1 in. services / 2 in. structure, radius 10 ft; snapshot after_edit adds a picture). Saved per thread (for=me: your model default). Returns settings and rules not available.
+Set saved-edit lint once per session. Defaults: 0.5 in. tolerance, clearances 1 in. services / 2 in. structure, 10 ft radius; after_edit adds a picture. Per thread (for=me: your model default). Returns settings and unavailable rules.
 
-Input: `project_id`, `model_id`, `ruleset`?, `tolerance_in`?, `soft_clearance_in`?, `structure_clearance_in`?, `scope_radius_ft`?, `include_linked`?, `max_findings`?, `snapshot`?, `disabled_rules`?, `for`?, `reset`?
+Input: `project_id`, `model_id`, `ruleset`?, `tolerance_in`?, `soft_clearance_in`?, `structure_clearance_in`?, `scope_radius_ft`?, `include_linked`?, `max_findings`?, `snapshot`?, `disabled_rules`?, `rule_overrides`?, `for`?, `reset`?
 
 ### bim_lint_check
 
-Every finding on the model, a level, or around ids, with the ruleset and tolerance used. Required (include_linked) before calling anything clash-free; ruleset issue before issuing. 25 a page.
+Findings for model, level or ids, with ruleset/tolerance; 25/page. Require include_linked before claiming clash-free, ruleset issue before issuing.
 
 Input: `project_id`, `model_id`, `ids`?, `level`?, `ruleset`?, `include_linked`?, `include_accepted`?, `offset`?
 
 ### bim_status_snapshot
 
-End of a batch: counts, findings by rule, this thread's last edits, up to 3 small pictures (last-edited plan, sheet, a 3D view, or those named). Say what you see.
+End a batch: counts, findings by rule, thread's last edits; up to 3 pictures (last-edited plan, sheet, 3D or named views). Say what you see.
 
 Input: `project_id`, `model_id`, `views`?, `sheets`?, `max_images`?
 

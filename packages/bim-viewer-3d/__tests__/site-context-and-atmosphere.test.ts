@@ -392,7 +392,7 @@ describe("SiteContextRenderer", () => {
       mode: "plan", scene, siteContextRenderer: site, controls, makeControls: () => controls,
       perspective: new THREE.PerspectiveCamera(), ortho: new THREE.OrthographicCamera(),
       last3dTarget: new THREE.Vector3(), planUpDeg: 0, pointerClaims: new Set(), carryControlState: noop,
-      palette: {}, references: new Map(), fragments: { update: noop }, walk: { stop: noop },
+      palette: {}, references: new Map(), fragments: { update: noop, models: { materials: { list: new Map() } } }, walk: { stop: noop },
       releaseCameraMode: noop, setPlanCategoriesVisible: noop, applyClipping: noop, placeMarkers: noop,
       nativeRoot: new THREE.Group(), travelGhostRoot: new THREE.Group(), nativeEntries: [], nativeEntriesByElement: new Map(),
       instanceLookup: new Map(), instanceSlotsByElement: new Map(), authoredLevels: null,

@@ -1,5 +1,5 @@
-import { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
-import { fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
+import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { parameterUnit, fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { boxClass, generalEntitiesOf, isPhysicalEntity } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
@@ -257,7 +257,7 @@ const OWN_SETS = "MutinyBIM_";
  */
 function unstatedUnit(parameter: ImportValueParameter): string | null {
   if (parameter.kind !== "number") return null;
-  const unit = paramUnitBinding(parameter.unit)?.unit;
+  const unit = paramUnitBinding(parameterUnit(parameter))?.unit;
   if (!unit) return null;
   const type = measureOf(1, unit).unitType;
   return type === null || type === "COUNTUNIT" ? unit : null;
@@ -310,6 +310,9 @@ function statedClassOf(set: Readonly<Record<string, ParamValue>> | undefined): s
   return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
 }
 
+/** What a stair is drawn from: its flights, and its slabs (landings, whatever type the file gives them). */
+const isFlightOrLanding = (e: ReadEntity | undefined): boolean => e?.type === "IFCSTAIRFLIGHT" || e?.type === "IFCSLAB" || e?.type === "IFCSLABSTANDARDCASE";
+
 /** A predefined type that says nothing: left out, or NOTDEFINED. */
 const unset = (predefined: string | null): boolean => predefined === null || predefined === "NOTDEFINED";
 
@@ -354,6 +357,23 @@ function ownIndex(entity: string, name: string): number | null {
   return i >= 0 ? 8 + i : null;
 }
 
+/** The occurrence's own counts and dimensions are independent of any common property set. */
+function flightAttributes(e: ReadEntity, scale: number): Record<string, Measure> {
+  const attrs: Record<string, Measure> = {};
+  for (const key of ["NumberOfRisers", "NumberOfTreads", "RiserHeight", "TreadLength"]) {
+    const index = ownIndex("IfcStairFlight", key);
+    const v = index === null ? null : value(e.args[index]);
+    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    attrs[key] = key === "RiserHeight" || key === "TreadLength" ? measure("length", v * scale, "mm") : measure("count", v, "ea");
+  }
+  return attrs;
+}
+
+/** Revit's own length unit, which some of its exports write a flight's lengths in whatever unit the file states. */
+const REVIT_FOOT_MM = 304.8;
+
+const fromRevit = (app: ReadEntity): boolean => [app.args[2], app.args[3]].some((name) => /\brevit\b/i.test(str(name) ?? ""));
+
 const OPENING_ENUMS = {
   IfcDoor: { attribute: "OperationType", userDefined: "UserDefinedOperationType", type: "IFCDOORTYPE", style: "IFCDOORSTYLE", styleIndex: 8 },
   // The retired window style called its partitioning "OperationType", after ConstructionType.
@@ -394,6 +414,16 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     byType.set(e.type, list);
   }
   const all = (type: string): readonly ReadEntity[] => byType.get(type) ?? [];
+  // A federated file can name several applications. Prefer the occurrence's authoring application.
+  const applications = all("IFCAPPLICATION");
+  const revitOnly = applications.length > 0 && applications.every(fromRevit);
+  const revitFeet = (e: ReadEntity): boolean => {
+    if (Math.abs(scale - REVIT_FOOT_MM) <= 1e-6) return false;
+    const history = file.entities.get(refs(e.args[1])[0] ?? -1);
+    if (history?.type !== "IFCOWNERHISTORY") return revitOnly;
+    const app = file.entities.get(refs(history.args[6])[0] ?? refs(history.args[1])[0] ?? -1);
+    return app?.type === "IFCAPPLICATION" && fromRevit(app);
+  };
   let itemStyles: ReturnType<typeof stylesByItem> | undefined;
   const gid = (id: number): string | null => {
     const e = file.entities.get(id);
@@ -409,24 +439,28 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   });
   const storeyIds = new Set(all("IFCBUILDINGSTOREY").map((s) => s.id));
   const parent = new Map<number, number>();
-  const roofParts = new Map<number, Set<string>>();
-  const incompleteRoofs = new Set<number>();
+  // The parts of a roof or a stair, by id: its rule reads one with no shape of its own from them.
+  const madeParts = new Map<number, Set<string>>();
+  const incompleteWholes = new Set<number>();
   for (const r of all("IFCRELAGGREGATES")) {
     const whole = refs(r.args[4])[0] ?? -1;
     const related = r.args[5];
     const ids = refs(related);
     for (const child of ids) parent.set(child, whole);
-    if (file.entities.get(whole)?.type !== "IFCROOF") continue;
-    // A partial list can turn the remaining half of a gable into a complete shed.
-    const parts = roofParts.get(whole) ?? new Set<string>();
-    roofParts.set(whole, parts);
-    if (related?.kind !== "list" || !ids.length || related.items.length !== ids.length) incompleteRoofs.add(whole);
+    const made = file.entities.get(whole)?.type;
+    if (made !== "IFCROOF" && made !== "IFCSTAIR") continue;
+    // A partial list can turn the remaining half of a gable into a complete shed, or of a stair into a shorter one.
+    const parts = madeParts.get(whole) ?? new Set<string>();
+    madeParts.set(whole, parts);
+    if (related?.kind !== "list" || !ids.length || related.items.length !== ids.length) incompleteWholes.add(whole);
     for (const id of ids) {
       const part = gid(id);
-      if (!part?.trim() || parts.has(part)) incompleteRoofs.add(whole);
-      else parts.add(part);
+      if (!part?.trim() || parts.has(part)) incompleteWholes.add(whole);
+      else if (made === "IFCROOF" || isFlightOrLanding(file.entities.get(id))) parts.add(part);
     }
   }
+  const stairsOfFlights = new Set<number>();
+  for (const [child, whole] of parent) if (madeParts.has(whole) && file.entities.get(child)?.type === "IFCSTAIRFLIGHT") stairsOfFlights.add(whole);
   // An element other elements are aggregated into (a curtain wall, a ramp, a roof of slabs) is what they make up.
   const wholes = new Set(parent.values());
   const drawnWholes = new Set<number>();
@@ -1103,10 +1137,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const local = placement.type === "IFCLOCALPLACEMENT";
     if (!local) shape.unread ??= "placed on a grid or alignment";
     const hasShape = shape.extrusions.length > 0 || shape.points.length > 0;
-    // A roof with no shape of its own is made of its parts (its slabs): the roof rule reads them.
-    const incomplete = !hasShape && incompleteRoofs.has(e.id);
-    if (incomplete) shape.unread ??= "a roof with incomplete or repeated parts";
-    const parts = !hasShape && !incomplete && e.type === "IFCROOF" ? [...(roofParts.get(e.id) ?? [])] : [];
+    // A roof with no shape of its own is made of its parts (its slabs), and a stair of its flights and landings: the rule reads them.
+    const made = !hasShape && (e.type === "IFCROOF" || (e.type === "IFCSTAIR" && stairsOfFlights.has(e.id))) ? madeParts.get(e.id) : undefined;
+    const incomplete = made !== undefined && incompleteWholes.has(e.id);
+    if (incomplete) shape.unread ??= `a ${e.type === "IFCROOF" ? "roof" : "stair"} with incomplete or repeated parts`;
+    const parts = made && !incomplete ? [...made] : [];
     if (!hasShape && e.args[6]?.kind !== "ref" && !incomplete && parts.length === 0) {
       shapeless.set(entity, (shapeless.get(entity) ?? 0) + 1);
       if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(unreadableObjects, { sourceId, entity, name }, { outcome: "unreadable", reason: noShape });
@@ -1187,13 +1222,14 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
       groupIds: groupsOf.get(e.id) ?? [],
-      geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null), ...(evidence ? { boxEvidence: evidence } : {}) },
+      geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null), ...(evidence ? { boxEvidence: evidence } : {}) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
       ...(enumAttributes ? { enumAttributes } : {}),
+      ...(entity === "IfcStairFlight" ? { measuredAttributes: flightAttributes(e, scale), ...(revitFeet(e) ? { measuredAttributeAlternatives: [flightAttributes(e, REVIT_FOOT_MM)] } : {}) } : {}),
       ...(opening && Object.keys(opening.ratios).length > 0 ? { ratios: opening.ratios } : {}),
       ...(opening && Object.keys(opening.measured).length > 0 ? { measuredProperties: opening.measured } : {}),
       ...(lengths ? { lengths } : {}),

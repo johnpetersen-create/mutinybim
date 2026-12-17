@@ -448,6 +448,11 @@ describe('WS-7 Step 4: Unified Interactive Schedule Viewer for formSchedule', ()
     })
     m = run(m, { type: 'set_parameters', id: 'eq-1', scope: 'instance', mark: 'ET-1', values: { notes: 'Basement' } })
 
+    // This instance is not shown in the form, but shares the edited type.
+    m = run(m, {
+      type: 'place_part', partId: 'eq-2', typeId: 'type-et', partType: def,
+      levelId: 'lvl-1', position: { x: 1200, y: 0 }, offsetMm: 0, rotationDeg: 0,
+    })
     const formDef: FormScheduleDefinition = {
       kind: 'test_gas_equipment',
       template: {
@@ -459,6 +464,7 @@ describe('WS-7 Step 4: Unified Interactive Schedule Viewer for formSchedule', ()
           columns: [
             { heading: 'MARK', value: '{mark}', align: 'left' },
             { heading: 'NOTES', value: '{param.notes}', align: 'left' },
+            { heading: 'VOLUME', value: '{param.volume_gal}', align: 'left' },
           ],
         },
         notes: [],
@@ -550,12 +556,26 @@ describe('WS-7 Step 4: Unified Interactive Schedule Viewer for formSchedule', ()
     fireEvent.click(screen.getByTestId('form-row-locate-0'))
     expect(onShowInModel).toHaveBeenCalledWith(['eq-1'])
 
+    fireEvent.click(screen.getByTestId('form-cell-edit-0-2'))
+    expect(screen.getByText(/Type parameter.*Updates 2 instances/)).toBeVisible()
+    const shared = screen.getByTestId('form-cell-input-0-2')
+    fireEvent.change(shared, { target: { value: 'bad value' } })
+    fireEvent.keyDown(shared, { key: 'Enter' })
+    expect(screen.getByRole('alert')).toHaveTextContent('must be a number')
+    expect(submit).not.toHaveBeenCalled()
+    fireEvent.change(shared, { target: { value: '8' } })
+    fireEvent.keyDown(shared, { key: 'Enter' })
+    expect(submit).toHaveBeenCalledWith(
+      { type: 'set_parameters', id: 'eq-1', scope: 'type', values: { volume_gal: 8 } },
+      expect.stringContaining('Gas Equipment Schedule'),
+    )
     // Inline edit of editable mark cell
     const binding = editableFieldOfTemplate(m, 'eq-1', '{mark}')
     expect(binding?.kind).toBe('mark')
     expect(formCellEditCommand(binding!, 'ET-2')).toEqual({ type: 'set_parameters', id: 'eq-1', scope: 'instance', mark: 'ET-2' })
 
     fireEvent.click(screen.getByTestId('form-cell-edit-0-0'))
+    expect(screen.queryByText(/Type parameter/)).toBeNull()
     const input = screen.getByTestId('form-cell-input-0-0')
     fireEvent.change(input, { target: { value: 'ET-2' } })
     fireEvent.keyDown(input, { key: 'Enter' })

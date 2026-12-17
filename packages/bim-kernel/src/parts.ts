@@ -1,4 +1,4 @@
-import { fromSI, isLegacyParamUnit, isUnitCode, kindsOfUnit, LEGACY_PARAM_UNIT_SUFFIXES, LEGACY_PARAM_UNITS, PARAM_UNIT_BINDINGS, toSI, UNITS, type Kind, type UnitBinding, type UnitCode } from "@permitzip/bim-units";
+import { parameterUnit, fromSI, isLegacyParamUnit, isUnitCode, kindsOfUnit, LEGACY_PARAM_UNIT_SUFFIXES, LEGACY_PARAM_UNITS, PARAM_UNIT_BINDINGS, toSI, UNITS, type Kind, type UnitBinding, type UnitCode } from "@permitzip/bim-units";
 import { z } from "zod";
 import type { ClassId, ParameterDef } from "./registry/types";
 import type { Discipline, ParamValue, PartInstance, PartTypeElement, Vec2 } from "./types";
@@ -192,7 +192,7 @@ export function parameterOfParamDef(p: ParamDef, scope: "instance" | "type", cla
     case "angle":
       return { ...base, valueType: "quantity", kind: "angle", unit: "deg", storedUnit: "deg" };
     case "number": {
-      const b = paramUnitBinding(p.unit) ?? PARAM_UNIT_BINDINGS.none;
+      const b = paramUnitBinding(parameterUnit(p)) ?? PARAM_UNIT_BINDINGS.none;
       return { ...base, valueType: "quantity", kind: b.kind, unit: b.unit, storedUnit: b.unit };
     }
     case "boolean":
@@ -1519,7 +1519,8 @@ export function formatParam(def: ParamDef | undefined, value: ParamValue): strin
   if (typeof value === "string") return value;
   if (def?.kind === "length") return formatLengthImperial(value);
   if (def?.kind === "angle") return `${Math.round(value * 100) / 100}°`;
-  const unit = def?.unit ?? "none";
+  const unit = def ? parameterUnit(def) ?? "none" : "none";
+  if (isUnitCode(unit) && kindsOfUnit(unit).includes("power_apparent")) return `${value}${unitSuffix(unit)}`;
   const rounded = Math.abs(value) >= 100 ? Math.round(value) : Math.round(value * 100) / 100;
   return `${rounded}${unitSuffix(unit)}`;
 }

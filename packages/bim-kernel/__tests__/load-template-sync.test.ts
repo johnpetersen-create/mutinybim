@@ -15,6 +15,7 @@ import {
   loadPointQuantities,
   loadPointsOfTemplate,
   loadPointTotals,
+  loadTemplateNames,
   loadTemplateOf,
   loadValueOf,
   modelSpaceLocator,
@@ -295,5 +296,66 @@ describe("load_template syncing linked load_point instances (#656)", () => {
       },
     };
     expect(loadPointFindings(orphaned).some((f) => f.code === "load_template_missing")).toBe(true);
+  });
+});
+
+describe("a load template keeps what its connections are, not only what they add up to (#1114)", () => {
+  const build = () => {
+    const h = new Harness();
+    h.ok({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    h.ok({ type: "save_connection_type", entry: { designator: "WC-1", trade: "plumbing", description: "Water closet, flush tank", quantities: { wsfu_cold: 2.2, wsfu_total: 2.2, dfu: 4, sizes: { cw: '1/2"', w: '3"', v: '2"' } } } });
+    h.ok({ type: "save_connection_type", entry: { designator: "LAV-1", trade: "plumbing", description: "Lavatory", quantities: { wsfu_cold: 0.7, wsfu_hot: 0.7, wsfu_total: 1.0, dfu: 1, sizes: { cw: '3/8"', hw: '3/8"', w: '1-1/4"', v: '1-1/4"' } } } });
+    h.ok({
+      type: "save_catalog_entry",
+      entry: {
+        type: "load_template",
+        key: "BATH",
+        name: "Typical bath group",
+        description: "Water closet, two lavatories and a tub",
+        items: [
+          { connectionType: "WC-1", count: 1 },
+          { connectionType: "LAV-1", count: 2 },
+          { count: 1, service: "sanitary", label: "Tub waste", values: { dfu: 2, sizes: { w: '1-1/2"' } } },
+          { count: 1, service: "power", label: "Unit electrical demand", values: { va: 1500 } },
+        ],
+      },
+    });
+    h.ok({ type: "create_load", loads: [{ id: "lp-san", anchor: { kind: "none" }, templateKey: "BATH", service: "sanitary" }, { id: "lp-pwr", anchor: { kind: "none" }, templateKey: "BATH", service: "power" }] } as Command);
+    return h;
+  };
+
+  it("fixture units add; the connection sizes are the largest of each kind among the items counted", () => {
+    const h = build();
+    const all = resolveLoadTemplate(h.head.elements, "BATH");
+    expect(all?.bag.dfu).toBe(8);
+    expect(all?.bag.sizes).toEqual({ cw: '1/2"', hw: '3/8"', w: '3"', v: '2"' });
+    // A sanitary load point of the template reads its 3 in. waste connection like a plain water closet point would.
+    expect(loadPointQuantities(h.head.elements, h.head.elements["lp-san"] as never).sizes?.w).toBe('3"');
+    expect(loadPointTotals(h.head.elements, h.head.elements["lp-san"] as never).dfu).toBe(8);
+  });
+
+  it("pairs each sanitary size with its own quantity before multiplying by the item count", () => {
+    const h = build();
+    const rows: [string | undefined, number][] = [];
+    loadTemplateNames(h.head.elements, "BATH", "sanitary", (sizes, values) => rows.push([sizes?.w, values.dfu]));
+    expect(rows).toEqual([['3"', 4], ['1-1/4"', 1], ['1-1/2"', 2]]);
+  });
+
+  it("names what it stands for on a service: item labels and connection type descriptions", () => {
+    const h = build();
+    expect(loadTemplateNames(h.head.elements, "BATH", "sanitary")).toEqual(["Water closet, flush tank", "Lavatory", "Tub waste"]);
+    expect(loadTemplateNames(h.head.elements, "BATH")).toEqual(["Water closet, flush tank", "Lavatory", "Tub waste", "Unit electrical demand"]);
+    expect(loadTemplateNames(h.head.elements, "NOPE", "sanitary")).toEqual([]);
+    expect(loadTemplateNames(h.head.elements, undefined)).toEqual([]);
+  });
+
+  it("control: an item that names another service adds neither its size nor its name", () => {
+    const h = build();
+    h.ok({
+      type: "save_catalog_entry",
+      entry: { type: "load_template", key: "LAVS", name: "Lavatory pair", description: "", items: [{ connectionType: "LAV-1", count: 2, service: "sanitary" }, { connectionType: "WC-1", count: 1, service: "cold_water" }] },
+    });
+    expect(resolveLoadTemplate(h.head.elements, "LAVS", { service: "sanitary" })?.bag.sizes?.w).toBe('1-1/4"');
+    expect(loadTemplateNames(h.head.elements, "LAVS", "sanitary")).toEqual(["Lavatory"]);
   });
 });

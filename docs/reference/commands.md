@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 239 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 240 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -18,6 +18,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`add_submittal`](#add_submittal) | kernel |
 | [`align_elements`](#align_elements) | kernel |
 | [`answer_question`](#answer_question) | kernel |
+| [`apply_construction_stage_date_rebase`](#apply_construction_stage_date_rebase) | kernel |
 | [`assign_elements_to_group`](#assign_elements_to_group) | kernel |
 | [`attach_part_to_load_point`](#attach_part_to_load_point) | kernel |
 | [`attach_record_evidence`](#attach_record_evidence) | kernel |
@@ -355,6 +356,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - links?: { kind: string; ref: string }[]
 - reliesOn?: { elementIds?: string[]; requirementRefs?: string[] }
 - at?: string
+
+## apply_construction_stage_date_rebase
+
+- input: { modelId: string; mappingSource: { id: string; revision: string; digest: string }; approved: unknown; proposed: unknown; targetAnchor: unknown; logic?: unknown; stages: { stageId: string; laneId: string; bandId: string }[] }
+- reviewedDigest: string
 
 ## assign_elements_to_group
 
@@ -941,6 +947,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - positions?: number[]
 - description?: string
 - electrical?: { ratingA?: number | null; frameA?: number | null; loadClass?: string | null; conductors?: { sets: number; phaseSize: string; neutralSize?: string; groundSize?: string; material: "cu"|"al" } | null; lengthFt?: number | null; feederType?: string | null }
+- realizedBy?: string[]
 - sourcePort?: string
 - design?: object
 
@@ -1013,6 +1020,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - through: string
 - idPrefix: string
 - face?: "top"|"bottom"
+- runOn?: "shortest"
 
 ## ensure_starter_level
 

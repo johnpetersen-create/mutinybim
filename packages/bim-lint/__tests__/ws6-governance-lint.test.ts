@@ -221,6 +221,12 @@ describe("equipment-requirements-drift rule", () => {
     expect(hits[0]?.elementIds).toEqual(["eq-1"]);
     expect(hits[0]?.message).toMatch(/EQ-1/);
     expect(hits[0]?.message).toMatch(/service_a/);
+    // Explicitly choosing the declared severity must also cover escalated findings.
+    const config = { ...DEFAULT_LINT_CONFIG, rule_overrides: { "equipment-requirements-drift": { severity: "warning" as const } } };
+    const listed = inspectLintRules(ALL_RULES, config).find((rule) => rule.id === "equipment-requirements-drift");
+    expect(listed).toMatchObject({ severity: "warning", hasOverride: true });
+    expect(engine.check({ config }).find((f) => f.id === hits[0]?.id)?.severity).toBe("warning");
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG }).find((f) => f.id === hits[0]?.id)?.severity).toBe("error");
   });
 
   it("stays quiet when modeled values and connected services satisfy req_baseline", () => {

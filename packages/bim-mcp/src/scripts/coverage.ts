@@ -30,7 +30,7 @@ export const LEGACY_TOOL_SCRIPT_EQUIVALENTS: Readonly<Record<string, string>> = 
   bim_delete_elements: "ctx.edit: delete_elements",
   bim_set_parameters: "ctx.edit: set_parameters",
   bim_move_wall: "ctx.edit: move_wall",
-  bim_lint_check: "checks.clashes(ctx, { ruleset })",
+  bim_lint_check: "checks.clashes(ctx, { ruleset, onlyRules })",
 
   // drafting (17 covered)
   bim_list_view_annotations: "bim_query_elements (drawing items of a view)",

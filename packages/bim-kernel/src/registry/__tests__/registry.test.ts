@@ -9,7 +9,7 @@ import { SCHEDULE_CATEGORIES } from "../../documents";
 import { PART_CATEGORIES } from "../../parts";
 import { asElementId } from "../../types";
 import { BUILTIN_CLASSES, PART_CATEGORY_CLASSES, SCHEDULE_CATEGORY_CLASSES, builtinRegistry, builtinRegistryBuilder } from "../builtin";
-import { buildClassIndex } from "../recognition";
+import { buildClassIndex, partRecognitionCondition, recognizes } from "../recognition";
 import { createRegistryBuilder } from "../registry";
 import { RegistryError, type FieldDef } from "../types";
 import type { UnitCatalog } from "../units";
@@ -159,6 +159,24 @@ describe("class recognition", () => {
     expect(index.classesOf(asElementId("L-1"))).toEqual(["mep.plumbing_fixture"]);
     expect(index.elementsOf("mep.equipment").map((e) => e.id)).toEqual(["WH-1"]);
     expect(index.elementsOf("mep.plumbing_fixture").map((e) => e.id)).toEqual(["WH-1", "L-1"]);
+  });
+
+  it("evaluates only a registered part test, never a copy supplied as data", () => {
+    const rule = partRecognitionCondition("zz.pump", (part, type) => part.mark === "P1" && type.definition.typeName === "Pump");
+    const cls = { id: "zz.pump", label: "Pump", discipline: "general", source: "provider:pack:zz" as const };
+    const registry = builtinRegistryBuilder()
+      .addClass({ ...cls, recognize: { partCategories: ["mechanical_equipment"], where: [rule] } })
+      .addClass({ ...cls, id: "zz.copy", recognize: { partCategories: ["mechanical_equipment"], where: [JSON.parse(JSON.stringify(rule))] } })
+      .build();
+    const elements = {
+      type: { id: "type", kind: "part_type", definition: { category: "mechanical_equipment", typeName: "Pump" } },
+      part: { id: "part", kind: "part", typeId: "type", mark: "P1" },
+    } as unknown as Parameters<typeof buildClassIndex>[1]["elements"];
+    const classes = buildClassIndex(registry, { elements }).classesOf(asElementId("part"));
+    expect(classes).toContain("zz.pump");
+    expect(classes).not.toContain("zz.copy");
+    expect(recognizes(registry.getClass("zz.pump")!, elements.part!, elements)).toBe(true);
+    expect(recognizes(registry.getClass("zz.copy")!, elements.part!, elements)).toBe(false);
   });
 
   it("skips a malformed stored part_type whose definition is missing without crashing recognition", () => {

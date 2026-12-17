@@ -4,8 +4,10 @@ export type ShowcaseMarkupCommand = Extract<Command, { type: "add_sheet_markup" 
 
 /**
  * Seeded sheet review markups for the MutinyBIM showcase model (`createShowcaseDemoModel`).
- * Saved from live showcase rev 595 (19 strokes). Five open strokes carry a written reviewer
- * `note` naming the one change it asks for, so an agent reading the sheet knows what to do.
+ * Saved from live showcase rev 595 (19 strokes). Every stroke carries a written reviewer
+ * `note`, so a person holding a printed check set and an agent reading the sheet both know
+ * what each mark means. A hand-drawn mark is several strokes (the two strokes of an X, the
+ * letters of "EF?"): they share one note, and the sheet prints it once beside the mark.
  */
 export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
   {
@@ -64,7 +66,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:34:52.496Z"
+      "createdAt": "2026-11-26T00:34:52.496Z",
+      "note": "This last stretch of the return main only carries the 700 CFM from RG-2. Downsize it from 16x12 to 12x10."
     }
   },
   {
@@ -87,7 +90,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:34:54.670Z"
+      "createdAt": "2026-11-26T00:34:54.670Z",
+      "note": "This return grille has no mark. Give it the mark RG-2 so it can be tagged and scheduled."
     }
   },
   {
@@ -150,7 +154,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:34:58.740Z"
+      "createdAt": "2026-11-26T00:34:58.740Z",
+      "note": "This return grille has no mark. Give it the mark RG-2 so it can be tagged and scheduled."
     }
   },
   {
@@ -201,7 +206,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:35:14.553Z"
+      "createdAt": "2026-11-26T00:35:14.553Z",
+      "note": "Reviewer wrote \"EF?\" with an arrow into MEP / ELECTRICAL 101. Does this room need an exhaust fan? Confirm, and show one on this plan if it does."
     }
   },
   {
@@ -228,7 +234,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:35:15.828Z"
+      "createdAt": "2026-11-26T00:35:15.828Z",
+      "note": "Reviewer wrote \"EF?\" with an arrow into MEP / ELECTRICAL 101. Does this room need an exhaust fan? Confirm, and show one on this plan if it does."
     }
   },
   {
@@ -259,7 +266,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:35:17.115Z"
+      "createdAt": "2026-11-26T00:35:17.115Z",
+      "note": "Reviewer wrote \"EF?\" with an arrow into MEP / ELECTRICAL 101. Does this room need an exhaust fan? Confirm, and show one on this plan if it does."
     }
   },
   {
@@ -286,7 +294,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:35:18.390Z"
+      "createdAt": "2026-11-26T00:35:18.390Z",
+      "note": "Reviewer wrote \"EF?\" with an arrow into MEP / ELECTRICAL 101. Does this room need an exhaust fan? Confirm, and show one on this plan if it does."
     }
   },
   {
@@ -313,7 +322,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:35:19.657Z"
+      "createdAt": "2026-11-26T00:35:19.657Z",
+      "note": "Reviewer wrote \"EF?\" with an arrow into MEP / ELECTRICAL 101. Does this room need an exhaust fan? Confirm, and show one on this plan if it does."
     }
   },
   {
@@ -340,7 +350,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:35:21.065Z"
+      "createdAt": "2026-11-26T00:35:21.065Z",
+      "note": "Reviewer wrote \"EF?\" with an arrow into MEP / ELECTRICAL 101. Does this room need an exhaust fan? Confirm, and show one on this plan if it does."
     }
   },
   {
@@ -379,7 +390,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:35:23.211Z"
+      "createdAt": "2026-11-26T00:35:23.211Z",
+      "note": "Reviewer wrote \"EF?\" with an arrow into MEP / ELECTRICAL 101. Does this room need an exhaust fan? Confirm, and show one on this plan if it does."
     }
   },
   {
@@ -398,7 +410,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:35:23.919Z"
+      "createdAt": "2026-11-26T00:35:23.919Z",
+      "note": "Reviewer wrote \"EF?\" with an arrow into MEP / ELECTRICAL 101. Does this room need an exhaust fan? Confirm, and show one on this plan if it does."
     }
   },
   {
@@ -449,7 +462,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:35:26.219Z"
+      "createdAt": "2026-11-26T00:35:26.219Z",
+      "note": "Reviewer wrote \"EF?\" with an arrow into MEP / ELECTRICAL 101. Does this room need an exhaust fan? Confirm, and show one on this plan if it does."
     }
   },
   {
@@ -512,7 +526,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:33:55.753Z"
+      "createdAt": "2026-11-26T00:33:55.753Z",
+      "note": "Emergency downlight F1-9 sits about 8\" east of exit door D105. Move it west so it is centered on the door."
     }
   },
   {
@@ -571,7 +586,8 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "widthMm": 2.4,
       "status": "open",
       "author": "local-you",
-      "createdAt": "2026-11-26T00:33:58.079Z"
+      "createdAt": "2026-11-26T00:33:58.079Z",
+      "note": "EX-2, 2'-4\" north of F1-10, is a combo exit sign with its own emergency heads. Change F1-10 to a standard F1 downlight with no battery pack."
     }
   }
 ];

@@ -1,5 +1,5 @@
 import type { BimElement, MepSystem, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef } from "@permitzip/bim-kernel";
-import { resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, minSlopeFor, serviceOf, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isVerticalLeg, nominalInOf, slopeInPerFt, turnOrientation } from "@permitzip/bim-kernel";
+import { resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, minSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isVerticalLeg, nominalInOf, slopeInPerFt, turnOrientation } from "@permitzip/bim-kernel";
 
 /**
  * Drainage rules: slope on horizontal drains, which fittings may change the
@@ -150,7 +150,11 @@ export function slopeIssue(elements: Elements, seg: RunSegment): string | null {
   const inches = nominalInOf(seg.size);
   const need = minSlopeFor(inches, system.design?.pipe);
   const has = slopeInPerFt(seg);
-  if (has + 1e-3 >= need) return null;
+  const grade = slopeAssessment(seg, need);
+  // The routing command checks an explicit input before drawing. An ambiguous
+  // pair of rounded endpoints is drawable, but sizing withholds the higher
+  // table column and asks for verification.
+  if (grade !== "below") return null;
   const name = runLabel(elements, seg);
   return has < 1e-3
     ? `The ${name} is level; ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}. Slope it (set_slope), or change the system's slope rule`

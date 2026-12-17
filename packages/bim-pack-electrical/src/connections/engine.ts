@@ -1,6 +1,6 @@
-import { elementsOfKind, type BimElement, type ElementId, type ModelState, type PartInstance, combineNode, catalogElementId, linkServing, serviceLinkName, type ConductorSet, type ServiceLink, rotatesPhases, rotationCounts, typicalMultiplier, loadIndexOf } from "@permitzip/bim-kernel";
+import { elementsOfKind, type BimElement, type ElementId, type ModelState, type PartInstance, combineNode, catalogElementId, linkAdapterId, linkServing, serviceLinkName, type ConductorSet, type ServiceLink, rotatesPhases, rotationCounts, typicalMultiplier, loadIndexOf } from "@permitzip/bim-kernel";
 import { branchRefusal, electricalAdapter } from "./adapter";
-import { linkConstruction } from "../catalog/feeder-types";
+import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
 import { acrossFeeder, demandLoads, EMPTY_INVENTORY, inventoryMonoid, memberInventory, scaleInventory, type Inventory } from "./inventory";
 import { electricalLoadOf, type MemberLoad } from "./loads";
 import { estimatesAt, type EstimateShare, type NodeEstimates } from "./estimates";
@@ -125,6 +125,16 @@ function phasesOf(link: ServiceLink, system: VoltageSystem, poles: number): numb
   return Array.from({ length: Math.min(poles, hotConductors(system)) }, (_, i) => i);
 }
 
+/** Keep load dependencies and supply reports on the same adapter record as linkConstruction. */
+function reportDesign(link: ServiceLink) {
+  const e = electricalLinkDesign(link);
+  return {
+    feederType: typeof e?.feederType === "string" ? e.feederType : null,
+    ratingA: typeof e?.ratingA === "number" ? e.ratingA : null,
+    lengthFt: typeof e?.lengthFt === "number" ? e.lengthFt : null,
+  };
+}
+
 export class ElectricalLoadEngine {
   private readonly cache = new Map<string, CacheEntry>();
   private readonly demands = new WeakMap<NodeLoads, DemandResult>();
@@ -188,7 +198,7 @@ export class ElectricalLoadEngine {
       for (const linkId of part.feeds ?? []) {
         const link = elements[linkId];
         deps.push([linkId, link]);
-        if (link?.kind !== "service_link" || link.trade !== "electrical") continue;
+        if (link?.kind !== "service_link" || linkAdapterId(link) !== "electrical") continue;
         links.push(this.linkLoad(elements, part, info, link, deps, children, stack));
       }
       const estimates = estimatesAt(elements, nodeId, hotConductors(info.system), deps);
@@ -204,9 +214,9 @@ export class ElectricalLoadEngine {
   }
 
   private linkLoad(elements: Elements, source: PartInstance, info: DistributionInfo, link: ServiceLink, deps: Array<readonly [string, BimElement | undefined]>, children: Array<readonly [string, NodeLoads]>, stack: Set<string>): LinkLoad {
-    const e = link.electrical;
-    if (e?.feederType) {
-      const ftId = catalogElementId("feeder_type", e.feederType);
+    const { feederType, ratingA, lengthFt } = reportDesign(link);
+    if (feederType) {
+      const ftId = catalogElementId("feeder_type", feederType);
       deps.push([ftId, elements[ftId]]);
     }
     const built = linkConstruction(elements, link);
@@ -216,10 +226,10 @@ export class ElectricalLoadEngine {
       role: link.role,
       description: link.description,
       positions: link.source.positions,
-      ratingA: e?.ratingA ?? null,
+      ratingA,
       conductors: built.conductors,
-      lengthFt: e?.lengthFt ?? null,
-      feederType: e?.feederType ?? null,
+      lengthFt,
+      feederType,
     };
     if (link.role === "feeder") {
       const m = link.members[0];
@@ -532,26 +542,26 @@ export function effectiveOcpdFor(
 function supplyOf(elements: Elements, part: PartInstance, info: DistributionInfo): Supply | null {
   const link = info.input ? linkServing(elements, part.id, info.input) : null;
   const source = link ? elements[link.source.elementId] : undefined;
-  if (!link || source?.kind !== "part") return null;
+  if (!link || linkAdapterId(link) !== "electrical" || source?.kind !== "part") return null;
   const sourceInfo = distributionOf(elements, source);
   if (!sourceInfo) return null;
-  const e = link.electrical;
+  const { feederType, ratingA } = reportDesign(link);
   const built = linkConstruction(elements, link);
   const poles = link.source.positions.length;
   const device =
     sourceInfo.ocpdRole === "integral_ocpd"
-      ? (sourceInfo.mainA ?? e?.ratingA) !== null && (sourceInfo.mainA ?? e?.ratingA) !== undefined
-        ? ` via ${sourceInfo.mainA ?? e?.ratingA} A fuses`
+      ? (sourceInfo.mainA ?? ratingA) !== null
+        ? ` via ${sourceInfo.mainA ?? ratingA} A fuses`
         : ""
-      : sourceInfo.ocpdRole === "branch_ocpd" && e?.ratingA !== undefined
-        ? ` via ${e.ratingA} A ${poles > 0 ? `${poles}-pole ` : ""}breaker`
+      : sourceInfo.ocpdRole === "branch_ocpd" && ratingA !== null
+        ? ` via ${ratingA} A ${poles > 0 ? `${poles}-pole ` : ""}breaker`
         : "";
-  const text = `${sourceInfo.name}${device}${e?.feederType ? ` (${e.feederType})` : ""}`;
+  const text = `${sourceInfo.name}${device}${feederType ? ` (${feederType})` : ""}`;
   return {
     link,
     source,
     sourceInfo,
-    supply: { linkId: link.id, sourceId: source.id, sourceName: sourceInfo.name, name: serviceLinkName(elements, link), positions: link.source.positions, ratingA: e?.ratingA ?? null, poles, conductors: built.conductors, feederType: e?.feederType ?? null, text },
+    supply: { linkId: link.id, sourceId: source.id, sourceName: sourceInfo.name, name: serviceLinkName(elements, link), positions: link.source.positions, ratingA, poles, conductors: built.conductors, feederType, text },
   };
 }
 
@@ -568,11 +578,11 @@ function capacityOf(rules: ElectricalRules, part: PartInstance, info: Distributi
     limits.push({ kind: "transformer", amps: a, description: `its ${info.kva} kVA ${info.kind === "generator" ? "generator " : ""}rating (${amps(a)} at ${voltageSystemLabel(info.system)})`, at: part.id, cite: [] });
   }
   if (s) {
-    const { link, source, sourceInfo } = s;
-    const rating = link.electrical?.ratingA;
-    if (rating !== undefined) limits.push({ kind: "feeding_breaker", amps: rating * supplyToOutput, description: `the ${amps(rating)} breaker in ${sourceInfo.name} that feeds it${supplyToOutput !== 1 ? ` (${amps(rating)} at ${voltageSystemLabel(info.supply)})` : ""}`, at: source.id, cite: [] });
+    const { source, sourceInfo } = s;
+    const rating = s.supply.ratingA;
+    if (rating !== null) limits.push({ kind: "feeding_breaker", amps: rating * supplyToOutput, description: `the ${amps(rating)} breaker in ${sourceInfo.name} that feeds it${supplyToOutput !== 1 ? ` (${amps(rating)} at ${voltageSystemLabel(info.supply)})` : ""}`, at: source.id, cite: [] });
     const c = s.supply.conductors;
-    const amp = c ? rules.conductorAmpacity(c, rating ?? null) : null;
+    const amp = c ? rules.conductorAmpacity(c, rating) : null;
     if (c && amp) {
       limits.push({ kind: "feeder_conductors", amps: amp.amps * supplyToOutput, description: `its feeder conductors (${c.sets > 1 ? `${c.sets} sets of ` : ""}#${c.phaseSize} ${c.material.toUpperCase()}, ${amps(amp.amps)}: ${amp.basis})`, at: source.id, cite: amp.cite });
     }
@@ -690,7 +700,7 @@ function buildNodeReport(engine: ElectricalLoadEngine, cache: Map<string, Report
   const s = supplyOf(elements, part, info);
   const up = s && !seen.has(s.source.id) ? buildNodeReport(engine, cache, model, s.source.id, seen) : null;
   const prior = cache.get(nodeId);
-  const mark = s?.link.electrical?.feederType;
+  const mark = s?.supply.feederType;
   const feederTypeRecord = mark ? elements[catalogElementId("feeder_type", mark)] : undefined;
   if (prior && prior.loads === loads && prior.supplyLink === (s?.link ?? null) && prior.up === up && prior.feederTypeRecord === feederTypeRecord) return prior.report;
   const demand = engine.demand(loads);

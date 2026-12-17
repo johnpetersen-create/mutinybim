@@ -1,11 +1,16 @@
-import { elementsOfKind, isVerticalLeg, loadPointQuantities, loadPointTotals, mergePipeDesign, nominalInOf, runNeighbours, slopeInPerFt, specOfSize, type ElementId, type MepSystem, type ModelState, type RunSegment, runEndOf } from "@permitzip/bim-kernel";
+import { elementsOfKind, isVerticalLeg, loadPointQuantities, loadPointTotals, mergePipeDesign, nominalInOf, primaryQuantity, runNeighbours as systemRunNeighbours, slopeAssessment, slopeColumn, slopeInPerFt, specOfSize, type ElementId, type MepSystem, type ModelState, type RunSegment, runEndOf } from "@permitzip/bim-kernel";
 import { pipeLoadWalk, pipeNodeId, type PipeLoadWalk, type PipeWarning } from "../../routing/pipe/hydraulics";
 import { nominalLabel, methodCite, ipcCite, type IpcEdition, round, ipcTables } from "@permitzip/bim-calc";
 import type { CalcStep, Citation } from "@permitzip/bim-calc";
-import { absZ, changeFindings, labelOf, lengthFt, MM_PER_FT, proposalOf, segOf } from "./sizing-common";
+import { isAirAdmittanceVent } from "../../checks/venting";
+import { absZ, changeFindings, checkSlopePrecision, labelOf, lengthFt, MM_PER_FT, proposalOf, segOf } from "./sizing-common";
+import { ventByTable } from "./vent-table";
 import type { PipeSizeProposal, PipeSizingFinding, PipeSizingRole, PipeSystemSizing, SizingOutcome, systemSizingMode } from "./system-sizing";
 
-const { NOT_IN_LIBRARY, STORM_MIN_SLOPE_IN_PER_FT, TABLE_1106_2_1, TABLE_1106_3, TABLE_1106_3_SLOPES, TABLE_710_1_2, TABLE_906_1, TABLE_906_1_VENT_IN, VENT_MIN_IN, VENT_UPSIZE_OVER_FT } = ipcTables;
+/** Vents are read with the drains they relieve: a vent takeoff on a drain is followed onto that drain. */
+const runNeighbours = (elements: Parameters<typeof systemRunNeighbours>[0], node: string): string[] => systemRunNeighbours(elements, node, { acrossSystems: true });
+
+const { NOT_IN_LIBRARY, STORM_MIN_SLOPE_IN_PER_FT, TABLE_1106_2_1, TABLE_1106_3, TABLE_1106_3_SLOPES, TABLE_710_1_2, TABLE_906_1_VENT_IN, VENT_MIN_IN, VENT_UPSIZE_OVER_FT } = ipcTables;
 
 /**
  * Vent and storm sizing on the same path as water and sanitary
@@ -16,7 +21,7 @@ const { NOT_IN_LIBRARY, STORM_MIN_SLOPE_IN_PER_FT, TABLE_1106_2_1, TABLE_1106_3,
  * connections lie beyond it from the open air. What it vents is their
  * drainage fixture units; the drain it serves is where their drains come
  * together in the sanitary system; its developed length runs from the
- * farthest of those connections to the open air.
+ * farthest of those connections to the chosen sizing endpoint.
  * - A vertical vent serving a stack (a stack vent or vent stack): Table
  *   906.1 by the stack's size, the units vented and the developed length;
  *   never less than half the stack or 1-1/4 in. (906.1).
@@ -164,7 +169,8 @@ interface Served {
 function sanitaryViews(model: ModelState, sanitarySizing: (systemId: string) => PipeSystemSizing | null): SanitaryView[] {
   const out: SanitaryView[] = [];
   for (const s of elementsOfKind(model.elements, "mep_system")) {
-    if (s.systemKind !== "sanitary") continue;
+    // Vent takeoffs can also land on grease or indirect waste. Storm flow is in gpm.
+    if (primaryQuantity(s.systemKind) !== "dfu") continue;
     const design = mergePipeDesign(undefined, s.design?.pipe);
     const seen = new Set<string>();
     const walks: PipeLoadWalk[] = [];
@@ -207,7 +213,9 @@ function drainServed(model: ModelState, served: readonly Served[]): { readonly s
       const seg = segOf(model, a);
       if (!seg) continue;
       const p = view.sizing?.proposals.find((x) => x.segmentId === seg.id);
-      return { segment: seg, inches: p?.proposedIn ?? nominalInOf(seg.size), role: p?.role ?? null };
+      // Drains without sizing proposals still have a drawn size and a stack axis.
+      const role: PipeSizingRole | null = p?.role ?? (vertical(seg) ? "stack" : null);
+      return { segment: seg, inches: p?.proposedIn ?? nominalInOf(seg.size), role };
     }
     return null;
   };
@@ -218,17 +226,6 @@ function drainServed(model: ModelState, served: readonly Served[]): { readonly s
     if (d && (!best || d.inches > best.inches)) best = d;
   }
   return best;
-}
-
-function ventByTable(stackIn: number, dfu: number, developedFt: number): { readonly inches: number; readonly row: { readonly stackIn: number; readonly dfu: number } } | { readonly reason: string } {
-  const stackRow = TABLE_906_1.map((r) => r.stackIn).find((s) => s >= stackIn - 1e-9);
-  if (stackRow === undefined) return { reason: `a ${nominalLabel(stackIn)}" stack is beyond Table 906.1` };
-  const row = TABLE_906_1.find((r) => r.stackIn === stackRow && r.dfu >= dfu - 1e-9);
-  if (!row) return { reason: `${round(dfu, 2)} DFU on a ${nominalLabel(stackRow)}" stack is beyond Table 906.1` };
-  const i = row.maxFt.findIndex((ft) => ft !== null && ft >= developedFt - 1e-9);
-  const inches = i >= 0 ? TABLE_906_1_VENT_IN[i] : undefined;
-  if (inches === undefined) return { reason: `no vent in Table 906.1 reaches ${round(developedFt, 1)} ft for ${row.dfu} DFU on a ${nominalLabel(row.stackIn)}" stack` };
-  return { inches, row };
 }
 
 export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdition, mode: Mode, sanitarySizing: (systemId: string) => PipeSystemSizing | null): SizingOutcome {
@@ -265,6 +262,8 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
   let totalVented = 0;
   let longest = 0;
   let noTerminal = false;
+  // Valves among the endpoints. Their installation and the system's vent to the open air are the lint rule's (air-admittance-valve-check).
+  const valveEnds = new Set<string>();
   let anyStack = false;
   for (const start of [...members].sort()) {
     if (covered.has(start)) continue;
@@ -283,7 +282,7 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
       for (const id of pointIdsOn.get(n) ?? []) nodes.add(id);
     }
     for (const n of nodes) covered.add(n);
-    // The open air: the highest open pipe end (no link, no load point), or a terminal fitting with no drain connection (a vent through the roof).
+    // Size from the highest open pipe end or terminal without a drain connection. A valve need not open to the outdoors.
     let root: { node: Node; z: number } | null = null;
     for (const n of nodes) {
       const seg = segOf(model, n);
@@ -296,8 +295,9 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
       } else if (n.includes("#")) {
         const part = model.elements[pipeNodeId(n)];
         const type = part?.kind === "part" ? model.elements[part.typeId] : undefined;
-        const drains = type?.kind === "part_type" && type.definition.connectors.some((c) => c.systemKind === "sanitary" || c.systemKind === "storm");
+        const drains = type?.kind === "part_type" && type.definition.connectors.some((c) => primaryQuantity(c.systemKind) === "dfu" || c.systemKind === "storm");
         if (part?.kind === "part" && !drains) {
+          if (isAirAdmittanceVent(model.elements, n, part.levelId)) valveEnds.add(part.id);
           const level = model.elements[part.levelId];
           const z = (level?.kind === "level" ? level.elevationMm : 0) + (part.offsetMm ?? 0);
           if (!root || z > root.z + 0.5) root = { node: n, z };
@@ -446,7 +446,11 @@ export function sizeVentSystem(model: ModelState, system: MepSystem, ipc: IpcEdi
     }
   }
   if (noTerminal) findings.push({ code: "no_vent_terminal", severity: "warning", elementId: system.id, message: `${system.name} has a piece with no open end to the air (a vent through the roof); its developed length is counted from its highest pipe. Run it through the roof or to a vent stack.` });
-  steps.push({ label: "Vented", detail: `${round(totalVented, 2)} DFU; longest developed length ${round(longest, 1)} ft (from the farthest vent connection to the open air, 906.3)`, cite: [ipcCite(ipc, "vent_length")] });
+  steps.push({ label: "Vented", detail: `${round(totalVented, 2)} DFU. The longest developed length is ${round(longest, 1)} ft from the farthest vent connection to the sizing endpoint (906.3).`, cite: [ipcCite(ipc, "vent_length")] });
+  if (valveEnds.size > 0) {
+    const n = valveEnds.size;
+    steps.push({ label: "Air admittance valves", detail: `${n} valve${n === 1 ? " ends" : "s end"} this vent. Sizing does not check ${n === 1 ? "its" : "their"} installation: the air-admittance-valve-check rule checks branch, height, vent size and a vent to the open air (918.3.1, 918.4, 918.7); listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review.`, cite: [ipcCite(ipc, "aav_branch"), ipcCite(ipc, "aav_location"), ipcCite(ipc, "aav_open_air")] });
+  }
   if (anyStack) steps.push({ label: "Stack vents and vent stacks", detail: "Table 906.1 by the stack's size, the units vented and the developed length; at least half the stack and 1-1/4 in.", cite: [ipcCite(ipc, "vent_stack")] });
   steps.push({ label: "Other vents", detail: `Half the drain Table 710.1(2) requires for the units vented, 1-1/4 in. at least, one size up over ${VENT_UPSIZE_OVER_FT} ft`, cite: [ipcCite(ipc, "vent_branch"), ipcCite(ipc, "branch_stack")] });
   changeFindings(proposals, findings);
@@ -538,8 +542,14 @@ export function sizeStormSystem(model: ModelState, system: MepSystem, ipc: IpcEd
         continue;
       }
       const slope = slopeInPerFt(seg);
+      checkSlopePrecision(seg, label, TABLE_1106_3_SLOPES, findings);
+      const grade = slopeAssessment(seg, STORM_MIN_SLOPE_IN_PER_FT);
+      if (grade === "ambiguous") {
+        findings.push({ code: "not_sized_here", severity: "warning", elementId: seg.id, message: `The ${label} has no confirmed slope column in Table 1106.3. Verify the minimum fall before sizing it.` });
+        continue;
+      }
       if (slope <= 0) findings.push({ code: "level_drain", severity: "error", elementId: seg.id, message: `The ${label} is level; a storm drain needs fall (1/8 in/ft least, 1106.3). Sized at 1/8 in/ft for now.` });
-      else if (slope < STORM_MIN_SLOPE_IN_PER_FT - 1e-9 && !flatNoted) {
+      else if (grade === "below" && !flatNoted) {
         flatNoted = true;
         findings.push({ code: "storm_slope", severity: "warning", elementId: seg.id, message: `The ${label} falls ${round(slope, 3)} in/ft, under 1106.3's 1/8 in/ft least; sized at 1/8 in/ft. Steepen it or get it approved.` });
       }
@@ -547,7 +557,8 @@ export function sizeStormSystem(model: ModelState, system: MepSystem, ipc: IpcEd
         findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: `${rate} in/h is beyond Table 1106.3's 6 in/h (the ${label})` });
         continue;
       }
-      const s = TABLE_1106_3_SLOPES.map((v, i) => [v, i] as const).filter(([v]) => v <= Math.max(slope, STORM_MIN_SLOPE_IN_PER_FT) + 1e-9).pop() ?? ([TABLE_1106_3_SLOPES[0], 0] as const);
+      const stormCol = Math.max(0, slopeColumn(TABLE_1106_3_SLOPES, seg));
+      const s = [TABLE_1106_3_SLOPES[stormCol] ?? TABLE_1106_3_SLOPES[0], stormCol] as const;
       const row = TABLE_1106_3.find((r) => (r.maxSqFt[s[1]]?.[drainCol - 1] ?? 0) >= sqft - 1e-9);
       if (!row) {
         findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: `${round(sqft, 0)} sq ft at ${rate} in/h is beyond Table 1106.3 at ${s[0]} in/ft (the ${label})` });

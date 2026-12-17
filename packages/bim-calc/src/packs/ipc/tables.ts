@@ -176,6 +176,25 @@ export const TABLE_1003_3_5_1: ReadonlyArray<{ readonly gpm: number; readonly lb
   { gpm: 100, lb: 200 },
 ];
 
+/**
+ * Table 909.1: the most distance of a fixture trap from its vent, by trap size:
+ * the developed length (ft) of the fixture drain from the trap weir to the vent
+ * fitting, and the slope (in/ft) the row is listed at. The exception to 909.1:
+ * self-siphoning fixtures, such as water closets, are not limited.
+ * (2021 IPC text; not yet in the code library read above, so check it before
+ * permit work.)
+ */
+export const TABLE_909_1: ReadonlyArray<{ readonly trapIn: number; readonly slopeInPerFt: number; readonly maxFt: number }> = [
+  { trapIn: 1.25, slopeInPerFt: 0.25, maxFt: 5 },
+  { trapIn: 1.5, slopeInPerFt: 0.25, maxFt: 6 },
+  { trapIn: 2, slopeInPerFt: 0.25, maxFt: 8 },
+  { trapIn: 3, slopeInPerFt: 0.125, maxFt: 12 },
+  { trapIn: 4, slopeInPerFt: 0.125, maxFt: 16 },
+];
+
+/** 909.2: a fixture drain falls no more than its own diameter between the trap weir and the vent (fixture drain diameters). */
+export const TRAP_ARM_MAX_FALL_DIAMETERS = 1;
+
 /** Vent diameters Table 906.1 has columns for (inches). */
 export const TABLE_906_1_VENT_IN = [1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12] as const;
 

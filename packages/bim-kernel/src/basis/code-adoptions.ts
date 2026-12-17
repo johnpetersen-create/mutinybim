@@ -61,3 +61,21 @@ export function readActiveCodeAdoptions(
 
   return { jurisdiction, byDomain };
 }
+
+/**
+ * A project-wide code check needs one recorded project code. Local
+ * decisions and drafts cannot establish a model-wide basis. Competing records
+ * require resolution in the Code Study regardless of their iteration order.
+ * Leave the edition empty when only the title was supplied. Each code family
+ * decides whether that title is sufficient.
+ */
+export function recordedModelCode(model: Pick<ModelState, "elements">, domain: string): { readonly code: string; readonly edition: string } | null {
+  const key = CODE_OF_RECORD_PREFIX + domain;
+  let basis: { code: string; edition: string } | null = null;
+  for (const { determination: det } of elementsOfKind(model.elements, "determination")) {
+    if (det?.key !== key || det.status !== "recorded" || det.subject?.kind !== "model") continue;
+    if (basis || typeof det.value !== "string" || !det.value.trim()) return null;
+    basis = { code: det.value.trim(), edition: typeof det.edition === "string" ? det.edition.trim() : "" };
+  }
+  return basis;
+}

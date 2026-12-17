@@ -1,4 +1,4 @@
-import { smoothStrokeSvgPath } from "../annotation/markups";
+import { MARKUP_LABEL_COLOR, MARKUP_LABEL_FRAME_MM, smoothStrokeSvgPath } from "../annotation/markups";
 import { textBlockToSvg } from "../annotation/text-note";
 import { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot } from "./plan-graphics";
 import { TONE_GREY, fillGrey, lineWidthMm, type SheetScene, type Tone } from "./sheet";
@@ -175,6 +175,18 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
   }
   // Review markup strokes paint last so opaque text-block masks never hide human redlines.
   for (const s of overlayStrokes) emitStroke(s);
+  for (const { markupLabel: label } of overlayStrokes) {
+    for (const { from: a, to: b } of label?.leaders ?? []) {
+      parts.push(`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${MARKUP_LABEL_COLOR}" stroke-width="${MARKUP_LABEL_FRAME_MM}" pointer-events="none"/>`);
+    }
+  }
+  for (const { markupLabel: label } of overlayStrokes) {
+    if (!label) continue;
+    const { at, width, height, lines, pad, step, fontSize } = label;
+    parts.push(`<g pointer-events="none" font-family="Courier,monospace" font-size="${fontSize}" fill="${MARKUP_LABEL_COLOR}" stroke="none"><rect x="${at.x}" y="${at.y}" width="${width}" height="${height}" fill="white" stroke="${MARKUP_LABEL_COLOR}" stroke-width="${MARKUP_LABEL_FRAME_MM}"/>`);
+    lines.forEach((line, i) => parts.push(`<text x="${at.x + pad}" y="${at.y + pad + fontSize + i * step}">${esc(line)}</text>`));
+    parts.push("</g>");
+  }
   parts.push("</svg>");
   return parts.join("");
 }

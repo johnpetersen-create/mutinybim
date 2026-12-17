@@ -1,7 +1,7 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { ArrowLeft, Crosshair, FileText, Pencil, Printer, Search, SlidersHorizontal } from 'lucide-react'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { ArrowLeft, Crosshair, FileText, Pencil, Plus, Printer, Search, SlidersHorizontal } from 'lucide-react'
 import {
   documentIndex,
   evaluateFormSchedule,
@@ -15,7 +15,8 @@ import {
   type ParamValue,
   type ViewElement,
 } from '@permitzip/bim-kernel'
-import { toast } from 'sonner'
+import { partsAffectedByTypeEdit } from '@permitzip/bim-kernel/schedules'
+import { FormGridCell, type ActiveFormCell, type FormCellWriter } from './FormGridCell'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -60,7 +61,7 @@ export function editableFieldOfTemplate(
   const paramDef = instDef ?? typeDef
   if (!paramDef || paramDef.formula) return null
   const scope: 'instance' | 'type' = instDef ? 'instance' : 'type'
-  const current = el.values[paramName] ?? typeEl.definition.typeValues[paramName] ?? paramDef.default
+  const current = (instDef ? el.values[paramName] : undefined) ?? typeEl.definition.typeValues[paramName] ?? paramDef.default
   return {
     elementId: el.id,
     kind: 'param',
@@ -103,6 +104,42 @@ export function formCellEditCommand(binding: EditableFormBinding, draft: string)
   }
 }
 
+// A grouped row may still have one editable type. Never fan an instance edit out
+// across a group or take the first of several distinct types as the target.
+function parameterWriter(model: ModelState, ids: readonly string[], template: string | undefined): FormCellWriter | null {
+  const binding = editableFieldOfTemplate(model, ids[0], template)
+  if (!binding) return null
+  const part = model.elements[binding.elementId]
+  if (part?.kind !== 'part') return null
+  const typeId = binding.scope === 'type' ? part.typeId : undefined
+  if (ids.length > 1 && (!typeId || !ids.every((id) => {
+    const el = model.elements[id]
+    return el?.kind === 'part' && el.typeId === typeId
+  }))) return null
+  return {
+    source: JSON.stringify([typeId ?? part.id, binding.scope, binding.kind, binding.paramName]),
+    rawValue: binding.rawValue,
+    typeId,
+    command: (value) => formCellEditCommand(binding, value),
+  }
+}
+
+interface FormAction {
+  readonly label: string
+  readonly run: () => void
+}
+
+/** Add-on editors for a form and its source rows, independent of the visible columns. */
+export interface FormScheduleEditors {
+  readonly editTemplate: (viewId: string) => void
+  /** Resolve against the unfiltered row, regardless of column order or visible labels. */
+  readonly cell?: (model: ModelState, form: FormScheduleDefinition, row: number, col: number, field?: string) => FormCellWriter | null
+  readonly rows: (model: ModelState, kind: string) => {
+    readonly add: FormAction
+    readonly forRow: (index: number) => FormAction | null
+  } | null
+}
+
 interface Props {
   readonly view: ViewElement
   readonly form: FormScheduleDefinition
@@ -111,6 +148,7 @@ interface Props {
   readonly editBlocked: string | null
   readonly onShowInModel: (elementIds: readonly string[]) => void
   readonly onOpenSheet?: (sheetId: string) => void
+  readonly formEditors?: FormScheduleEditors
   readonly onOpenFormEditor?: (kind: string, elementId: string) => boolean
   readonly onTogglePrintPreview?: () => void
   readonly backSheet?: { readonly number: string; readonly onBack: () => void } | null
@@ -131,13 +169,23 @@ export function FormScheduleViewer({
   editBlocked,
   onShowInModel,
   onOpenSheet,
+  formEditors,
   onOpenFormEditor,
   onTogglePrintPreview,
   backSheet = null,
 }: Props) {
   const [query, setQuery] = useState('')
   const [selectedRow, setSelectedRow] = useState<number | null>(null)
-  const [editing, setEditing] = useState<{ readonly key: string; readonly binding: EditableFormBinding; readonly draft: string; readonly label: string } | null>(null)
+  const [active, activate] = useState<ActiveFormCell | null>(null)
+  useEffect(() => {
+    if (editBlocked !== null) activate(null)
+  }, [editBlocked])
+  const statusId = useId()
+  const typeId = active?.typeId
+  // The count covers the entire model, not just the rows left by a filter.
+  const instances = useMemo(() => typeId ? partsAffectedByTypeEdit(model.elements, [typeId]).length : 0, [model.elements, typeId])
+  const impact = typeId ? `Type parameter · Updates ${instances} instance${instances === 1 ? '' : 's'}` : active?.impact
+  const cellProps = { active, activate, submit, viewName: view.name, statusId }
 
   const evaluated = useMemo(() => evaluateFormSchedule(model, form), [model, form])
   const kindLabel = formScheduleKindLabel(form.kind)
@@ -145,6 +193,7 @@ export function FormScheduleViewer({
   const sheet = useMemo(() => (viewport ? documentIndex(model).sheets.find((s) => s.id === viewport.sheetId) : undefined), [model, viewport])
   const canOpenFormEditor = Boolean(form.kind && form.elementId && onOpenFormEditor)
 
+  const rowEditors = formEditors?.rows(model, form.kind)
   const rowTemplates = form.template.body.layout === 'rows' ? form.template.body.columns : null
   const headerTemplates = form.template.header.fields
 
@@ -158,27 +207,10 @@ export function FormScheduleViewer({
     return out
   }, [evaluated.grid.rows, query])
 
-  const commitEdit = () => {
-    if (!editing) return
-    const current = editing
-    setEditing(null)
-    if (current.draft.trim() === current.binding.rawValue.trim()) return
-    const cmd = formCellEditCommand(current.binding, current.draft)
-    if (typeof cmd === 'string') {
-      toast.error(cmd)
-      return
-    }
-    const refused = submit(cmd, `edit ${current.label} in ${view.name}`)
-    if (refused) toast.error(refused)
-  }
-
-  const startEdit = (key: string, binding: EditableFormBinding, label: string) => {
-    if (editBlocked) {
-      toast.error(editBlocked)
-      return
-    }
-    setEditing({ key, binding, draft: binding.rawValue, label })
-  }
+  const fields = useMemo(() => rowTemplates?.map((col) => {
+    const parsed = parseFieldTemplate(col.value.trim())
+    return parsed.ok && parsed.parts.length === 1 && parsed.parts[0]?.kind === 'field' ? parsed.parts[0].path.trim() : undefined
+  }), [rowTemplates])
 
   const alignClass = (align: 'left' | 'center' | 'right' | undefined) =>
     align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left'
@@ -210,6 +242,18 @@ export function FormScheduleViewer({
               data-testid="form-schedule-filter"
             />
           </div>
+          {rowEditors && (
+            <Button size="sm" disabled={editBlocked !== null} title={editBlocked ?? undefined} onClick={rowEditors.add.run}>
+              <Plus data-icon="inline-start" />
+              {rowEditors.add.label}
+            </Button>
+          )}
+          {formEditors && view.props?.formSchedule && (
+            <Button size="sm" variant="outline" disabled={editBlocked !== null} title={editBlocked ?? undefined} onClick={() => formEditors.editTemplate(view.id)}>
+              <SlidersHorizontal data-icon="inline-start" />
+              Edit template…
+            </Button>
+          )}
           {canOpenFormEditor && (
             <Button size="sm" variant="default" onClick={() => onOpenFormEditor!(form.kind, form.elementId!)} data-testid="model-schedule-open-form">
               <SlidersHorizontal data-icon="inline-start" />
@@ -240,6 +284,13 @@ export function FormScheduleViewer({
             </Alert>
           )}
 
+          {!editBlocked && (
+            <div id={statusId} role="status" className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background py-1 text-xs text-muted-foreground">
+              {impact && <span className="rounded border border-warning-300 bg-warning-50 px-2 py-1 font-medium text-warning-800">{impact}</span>}
+              <span>{active?.hint ?? (active ? 'Enter moves down · Tab moves across · Esc cancels' : 'Click a cell to edit · Enter moves down · Tab moves across')}</span>
+            </div>
+          )}
+
           {evaluated.header.length > 0 && (
             <div
               className="grid gap-2 rounded-md border bg-muted/20 p-3 text-xs"
@@ -247,38 +298,12 @@ export function FormScheduleViewer({
               data-testid="form-schedule-header"
             >
               {evaluated.header.map((field, idx) => {
-                const editKey = `hdr:${idx}`
-                const binding = !editBlocked ? editableFieldOfTemplate(model, form.elementId, headerTemplates[idx]?.value) : null
-                const isEditing = editing?.key === editKey
+                const writer = !editBlocked && form.elementId ? parameterWriter(model, [form.elementId], headerTemplates[idx]?.value) : null
                 return (
                   <div key={`${field.label}-${idx}`} className="flex items-center justify-between gap-2 rounded px-1.5 py-0.5 hover:bg-muted/40">
                     <span className="font-medium text-muted-foreground">{field.label}:</span>
-                    {isEditing ? (
-                      <Input
-                        value={editing.draft}
-                        onChange={(e) => setEditing({ ...editing, draft: e.target.value })}
-                        onBlur={commitEdit}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') commitEdit()
-                          else if (e.key === 'Escape') setEditing(null)
-                        }}
-                        className="h-6 max-w-44 text-xs"
-                        autoFocus
-                        data-testid={`form-header-input-${idx}`}
-                      />
-                    ) : binding ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        className="h-auto px-1 py-0.5 text-right font-medium"
-                        onClick={() => startEdit(editKey, binding, field.label)}
-                        title={`Edit ${field.label}`}
-                        data-testid={`form-header-edit-${idx}`}
-                      >
-                        <span>{field.value || '—'}</span>
-                        <Pencil data-icon="inline-end" className="text-muted-foreground" />
-                      </Button>
+                    {writer ? (
+                      <FormGridCell {...cellProps} cellKey={`h-${idx}`} shown={field.value} label={field.label} writer={writer} />
                     ) : (
                       <span className="truncate font-medium">{field.value || '—'}</span>
                     )}
@@ -303,7 +328,7 @@ export function FormScheduleViewer({
                       </TableHead>
                     ))}
                     <TableHead className="h-auto w-10 px-2 py-2 text-right">
-                      <span className="sr-only">Locate</span>
+                      <span className="sr-only">Actions</span>
                     </TableHead>
                   </TableRow>
                 </TableHeader>
@@ -319,7 +344,7 @@ export function FormScheduleViewer({
                   visibleRowIndices.map((rowIdx) => {
                     const cells = evaluated.grid.rows[rowIdx]!
                     const rowIds = evaluated.grid.rowIds[rowIdx] ?? []
-                    const singleId = rowIds.length === 1 ? rowIds[0] : undefined
+                    const rowEditor = rowEditors?.forRow(rowIdx)
                     const isSelected = selectedRow === rowIdx
                     return (
                       <TableRow
@@ -332,44 +357,22 @@ export function FormScheduleViewer({
                           const link = parseScheduleCellLink(rawCell)
                           const shownText = link ? link.label : rawCell
                           const colTemplate = rowTemplates?.[colIdx]?.value
-                          const binding = !editBlocked ? editableFieldOfTemplate(model, singleId, colTemplate) : null
-                          const editKey = `cell:${rowIdx}:${colIdx}`
-                          const isEditing = editing?.key === editKey
+                          const writer = editBlocked || link ? null
+                            : formEditors?.cell?.(model, form, rowIdx, colIdx, fields?.[colIdx]) ?? parameterWriter(model, rowIds, colTemplate)
                           const splitBorder = evaluated.grid.splitAt === colIdx ? 'border-l-2 border-l-border' : ''
                           return (
                             <TableCell
                               key={colIdx}
                               className={`px-2.5 py-1.5 ${alignClass(evaluated.grid.aligns[colIdx])} ${splitBorder}`}
                             >
-                              {isEditing ? (
-                                <Input
-                                  value={editing.draft}
-                                  onChange={(e) => setEditing({ ...editing, draft: e.target.value })}
-                                  onBlur={commitEdit}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') commitEdit()
-                                    else if (e.key === 'Escape') setEditing(null)
-                                  }}
-                                  className="h-6 min-w-20 text-xs"
-                                  autoFocus
-                                  data-testid={`form-cell-input-${rowIdx}-${colIdx}`}
+                              {writer ? (
+                                <FormGridCell
+                                  {...cellProps}
+                                  cellKey={`${rowIdx}-${colIdx}`}
+                                  label={evaluated.grid.headings[colIdx] ?? 'field'}
+                                  shown={shownText}
+                                  writer={writer}
                                 />
-                              ) : binding ? (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="xs"
-                                  className="group h-auto max-w-full px-1 py-0.5 font-normal"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    startEdit(editKey, binding, evaluated.grid.headings[colIdx] ?? 'field')
-                                  }}
-                                  title={`Click to edit ${evaluated.grid.headings[colIdx] ?? 'value'}`}
-                                  data-testid={`form-cell-edit-${rowIdx}-${colIdx}`}
-                                >
-                                  <span className="truncate">{shownText || '—'}</span>
-                                  <Pencil data-icon="inline-end" className="opacity-0 transition-opacity group-hover:opacity-70" />
-                                </Button>
                               ) : link ? (
                                 <a href={link.href} target="_blank" rel="noreferrer" className="text-primary underline hover:opacity-80" onClick={(e) => e.stopPropagation()}>
                                   {link.label}
@@ -381,6 +384,12 @@ export function FormScheduleViewer({
                           )
                         })}
                         <TableCell className="px-2 py-1 text-right">
+                          {rowEditor && (
+                            <Button size="xs" variant="outline" disabled={editBlocked !== null} title={editBlocked ?? undefined} onClick={rowEditor.run}>
+                              <Pencil data-icon="inline-start" />
+                              {rowEditor.label}
+                            </Button>
+                          )}
                           {rowIds.length > 0 && (
                             <Button
                               size="icon-xs"

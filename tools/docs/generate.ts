@@ -16,6 +16,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FIRST_PARTY_ADDONS, installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { activePackSet, PACK_READ_POINT, type Pack } from "@permitzip/bim-kernel/packs";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
+import { ALL_RULES, RULESETS, RULESET_PACKS, activeLintRules, inspectLintRules, lintRuleRank, type RuleConfigEntry, type RuleParamValue } from "@permitzip/bim-lint";
 import { KIT_ENTRIES, KIT_EXAMPLES, KIT_EXAMPLES_PATH, allKitRecipes, commandFields, connectorEndTypesByDomain, kitDeclarations, scriptCommands, type KitEntry } from "@permitzip/bim-script";
 import { BIM_TOOL_PACKS } from "@permitzip/bim-plugin";
 import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer, toolFamily } from "@permitzip/bim-mcp";
@@ -194,6 +195,99 @@ function readsPage(): string {
   return page("Pack reads (ctx.read)", `What the add-ons let a script read with \`ctx.read("<id>", input)\`: ${reads.length} reads. A read never edits.`, ["| Read | What it returns |", "| --- | --- |", ...rows]);
 }
 
+/** Every check rule the first-party bundle runs, as shipped: one settings read per ruleset, no model. */
+function shippedRules(): { readonly rules: readonly RuleConfigEntry[]; readonly runsIn: ReadonlyMap<string, readonly string[]> } {
+  const all = activeLintRules();
+  const builtin = new Set(ALL_RULES.map((r) => r.id));
+  const rank = new Map(all.map((r, at) => [r.id, [lintRuleRank(r), at] as const]));
+  const place = (id: string) => rank.get(id) ?? ([Number.POSITIVE_INFINITY, 0] as const);
+  const rules = inspectLintRules(all, { ruleset: "default", disabled_rules: [] }, builtin)
+    .sort((a, b) => a.pack.localeCompare(b.pack) || place(a.id)[0] - place(b.id)[0] || place(a.id)[1] - place(b.id)[1] || a.id.localeCompare(b.id));
+  const runsIn = new Map<string, string[]>();
+  for (const ruleset of RULESETS) {
+    for (const entry of inspectLintRules(all, { ruleset, disabled_rules: [] }, builtin)) {
+      if (!entry.inRuleset) continue;
+      const list = runsIn.get(entry.id);
+      if (list) list.push(ruleset);
+      else runsIn.set(entry.id, [ruleset]);
+    }
+  }
+  return { rules, runsIn };
+}
+
+function paramValue(value: RuleParamValue): string {
+  if (Array.isArray(value)) return value.length === 0 ? "none" : value.map((v) => `\`${v}\``).join(", ");
+  return value === "" ? "none" : `\`${String(value)}\``;
+}
+
+/** A rule's `limits` words, with the kit function it names linked to its reference page. */
+function limitsLink(limits: string): string {
+  const fn = /^([A-Za-z]+)\.([A-Za-z]+)\(/.exec(limits);
+  const entry = fn ? KIT_ENTRIES.find((e) => e.name === `${fn[1]}.${fn[2]}`) : undefined;
+  const page = entry ? KIT_PAGES.find((p) => p.ns === nsOf(entry)) : undefined;
+  if (!entry || !page || !fn) return cell(limits);
+  return `[\`${entry.name}\`](script-kit/${page.file}.md#${slug(entry.name)})${cell(limits.slice(fn[0].length - 1).replace(/^\(ctx\)/, ""))}`;
+}
+
+function checkRulesPage(): string {
+  const { rules, runsIn } = shippedRules();
+  const packs = [...new Set(rules.map((r) => r.pack))];
+  const withParams = rules.filter((r) => r.parameters.length > 0);
+  const body: string[] = [
+    "## Rulesets",
+    "",
+    "A check runs one ruleset. An add-on's rules run in `default` and `issue`; an add-on rule that joins a coordination group also runs in `coordination`.",
+    "",
+    "| Ruleset | Built-in packs it runs |",
+    "| --- | --- |",
+    ...RULESETS.map((ruleset) => `| \`${ruleset}\` | ${RULESET_PACKS[ruleset].map((p) => `\`${p}\``).join(", ")} |`),
+    "",
+    "## Changing a rule",
+    "",
+    "Each rule can be turned off or on, given another severity, and given other values for the parameters it declares. Settings are kept in three layers, and a later layer wins rule by rule and part by part:",
+    "",
+    "1. **Firm**: the model's `lint_settings` record named `Firm`.",
+    "2. **Project**: the model's `lint_settings` record named `Project`.",
+    "3. **Session**: `rule_overrides` in the settings a host keeps for a thread or a person.",
+    "",
+    "The first two are part of the model: a branch has its own, a change is one undo, and every check of the model starts from them. Set them in the editor (Manage › Coordination › Rules, open a rule) or from a script with [`checks.configureRules`](script-kit/checks.md#" + slug("checks.configureRules") + "); list what is in force with [`checks.rules`](script-kit/checks.md#" + slug("checks.rules") + "). A script's change is a staged edit like any other: nothing is saved until a person approves the preview. Only a model manager may change them; the model server refuses an editor, a viewer and an agent acting for an editor, and the editor shows the settings read-only to them.",
+    "",
+    "A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds a rule to a ruleset that leaves it out. To stop one finding rather than a whole rule, accept that finding with a reason.",
+    "",
+  ];
+  for (const pack of packs) {
+    const inPack = rules.filter((r) => r.pack === pack);
+    body.push(
+      `## ${pack}`,
+      "",
+      `${inPack.length} rule${inPack.length === 1 ? "" : "s"}${inPack[0]?.source === "addon" ? ", from an add-on" : ", built in"}.`,
+      "",
+      "| Rule | Severity | Version | Runs in | Parameters | What it flags |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...inPack.map((r) => `| \`${r.id}\` | ${r.defaultSeverity} | ${r.version} | ${(runsIn.get(r.id) ?? []).map((x) => `\`${x}\``).join(", ") || "only when a session turns it on"} | ${[r.parameters.length > 0 ? r.parameters.map((p) => `[\`${p.name}\`](#${slug(r.id)})`).join(", ") : r.limits ? "" : "none", r.limits ? `limits: ${limitsLink(r.limits)}` : ""].filter(Boolean).join("; ")} | ${cell(r.title)} |`),
+      "",
+    );
+  }
+  body.push("## Parameters", "", withParams.length === 0 ? "No rule declares a parameter." : "The parameters each rule declares, with the value it uses when nobody has set one.", "");
+  for (const r of withParams) {
+    body.push(
+      `### ${r.id}`,
+      "",
+      `${cell(r.title)}. Pack \`${r.pack}\`, ${r.defaultSeverity}.`,
+      "",
+      "| Parameter | Type | Default | Unit | Range | What it changes |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...r.parameters.map((p) => `| \`${p.name}\` | ${p.type.replace("_", " ")} | ${paramValue(p.default)} | ${p.unit ?? ""} | ${p.min !== undefined || p.max !== undefined ? `${p.min ?? "…"} to ${p.max ?? "…"}` : p.options ? p.options.map((o) => `\`${o}\``).join(", ") : ""} | ${cell(p.description)} |`),
+      "",
+    );
+  }
+  return page(
+    "Check rules",
+    `The default rule set: every check (lint) rule MutinyBIM and the first-party add-ons run, as shipped: ${rules.length} rules in ${packs.length} packs, ${withParams.length} with parameters. Read from the rules themselves, so a new rule or a changed default appears here in the same commit.`,
+    body,
+  );
+}
+
 function addOnSection(p: Pack): string[] {
   const m = p.manifest;
   const points = new Map<string, number>();
@@ -312,6 +406,7 @@ function indexPage(tools: readonly ListedTool[]): string {
       "## The platform",
       "",
       `- [Add-ons](add-ons.md): ${FIRST_PARTY_ADDONS.length + 3} add-ons and what each contributes`,
+      `- [Check rules](check-rules.md): ${activeLintRules().length} check rules with their default severity and parameters`,
       `- [Tool server tools](mcp-tools.md): core MCP server (at most ${CORE_TOOL_BUDGET} tools) + ${tools.length} total tools across ${BIM_TOOL_PACKS.length} families (non-core MCP servers/families deprecated in favor of scripting)`,
     ],
   );
@@ -340,6 +435,7 @@ function llmsTxt(tools: readonly ListedTool[]): string {
     "- [Edit commands](docs/reference/commands.md): every command ctx.edit takes, with its fields",
     "- [Calcs](docs/reference/calcs.md): every calculation ctx.calc runs",
     "- [Pack reads](docs/reference/reads.md): every read ctx.read runs",
+    "- [Check rules](docs/reference/check-rules.md): every check (lint) rule with its pack, default severity and parameters",
     "- [Tool server tools](docs/reference/mcp-tools.md): every MCP tool, by family",
     "- [Add-ons](docs/reference/add-ons.md): the trade add-ons and what each contributes",
     "",
@@ -367,6 +463,7 @@ export async function docFiles(): Promise<Files> {
   files.set(`${REFERENCE_DIR}/calcs.md`, calcsPage());
   files.set(`${REFERENCE_DIR}/reads.md`, readsPage());
   files.set(`${REFERENCE_DIR}/add-ons.md`, addOnsPage());
+  files.set(`${REFERENCE_DIR}/check-rules.md`, checkRulesPage());
   files.set(`${REFERENCE_DIR}/mcp-tools.md`, toolsPage(tools));
   files.set("llms.txt", llmsTxt(tools));
   return files;

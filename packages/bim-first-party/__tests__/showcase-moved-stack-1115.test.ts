@@ -81,6 +81,18 @@ describe("Showcase P-104: a stack moved with its lateral on a sloped drain (#111
     expect(foot(MOVED_STACK_MOVED).end.z).toBe(foot(MOVED_STACK_AS_DRAWN).end.z);
   });
 
+  it("keeps each cleanout on its own lateral near the foot, including the moved stack", () => {
+    for (const prefix of [MOVED_STACK_AS_DRAWN, MOVED_STACK_MOVED]) {
+      const lateral = seg(`${prefix}-lateral-s1`);
+      const cleanout = fit(`${prefix}-co`);
+      expect(cleanout.family).toBe("dwv.cleanout_wye");
+      expect(cleanout.host?.segmentId).toBe(lateral.id);
+      expect(cleanout.position.x).toBeCloseTo(lateral.end.x, 3);
+      expect(lateral.end.y - cleanout.position.y).toBeCloseTo(18 * IN, 0);
+      expect(cleanout.position.z).toBeCloseTo(lateral.start.z + (cleanout.position.y - lateral.start.y) * slope(lateral), 2);
+    }
+  });
+
   it("is on sheet P-104 in its own view and hidden everywhere else", () => {
     const sheet = m.elements[MOVED_STACK_SHEET];
     expect(sheet).toMatchObject({ kind: "sheet", number: "P-104" });
@@ -92,8 +104,8 @@ describe("Showcase P-104: a stack moved with its lateral on a sloped drain (#111
       expect(view?.kind === "view" && view.props?.diagram?.hints?.hidden).toContain(MOVED_STACK_SYSTEM);
     }
     const pieces = Object.values(m.elements).filter((el) => (el.kind === "run_segment" || el.kind === "run_fitting") && el.systemId === MOVED_STACK_SYSTEM);
-    // The drain, and for each stack 9 pipes (6 plumb, 2 stubs, the lateral) and 4 fittings (2 takeoffs, the elbow at the foot, the wye).
-    expect(pieces.length).toBe(1 + 2 * 13);
+    // The drain, and for each stack 9 pipes (6 plumb, 2 stubs, the lateral) and 5 fittings (2 takeoffs, the elbow at the foot, the wye and the cleanout).
+    expect(pieces.length).toBe(1 + 2 * 14);
     for (const el of pieces) expect("groupId" in el && el.groupId).toBe("group-p104-moved-stack");
   });
 

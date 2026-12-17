@@ -88,6 +88,7 @@ Contract version: **1.14.0**
 | `kernel.schematic_role_glyph` | 1 | Schematic role glyphs |
 | `kernel.serves_rule` | 1 | Serves relationships |
 | `kernel.service` | 1 | Services |
+| `kernel.service_branch` | 1 | Services that branch off other services |
 | `kernel.service_line_code` | 1 | Service inline codes |
 | `kernel.stage_set` | 1 | Stage lists |
 | `kernel.starter_connection_type` | 1 | Starter connection types |
@@ -645,6 +646,7 @@ Contract version: **1.14.0**
 - `partModelSchema2`
 - `partModelSchemaVersion`
 - `type PartProfile`
+- `partRecognitionCondition`
 - `PARTS_CLASS_SOLIDS_FEATURE`
 - `PARTS_LINE_HOST_FEATURE`
 - `PARTS_PACK_VALUES_FEATURE`
@@ -748,8 +750,10 @@ Contract version: **1.14.0**
 - `separatorsOnLevel`
 - `SERVES_RULE_POINT`
 - `type ServesRuleDef`
+- `SERVICE_BRANCH_POINT`
 - `SERVICE_LINE_CODE_POINT`
 - `SERVICE_POINT`
+- `type ServiceBranchDef`
 - `type ServiceDef`
 - `type ServiceHandoff`
 - `type ServiceHandoffOptions`

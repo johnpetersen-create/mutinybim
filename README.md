@@ -394,8 +394,10 @@ open an issue, or send a pull request. Start with
 - Questions, ideas and show-and-tell go in [Discussions](https://github.com/permitzip/mutinybim/discussions). Bug reports and feature requests use the issue forms.
 - Every commit needs a DCO sign-off (`git commit -s`). No other paperwork.
 - Build on the shared kernel, never beside it. Trade logic goes in add-ons.
-- Engineering calculations get the `needs licensed review` label and a review
-  by a licensed professional in that discipline.
+- Engineering calculations get the `needs licensed review` label: an
+  invitation to a courtesy review by a licensed professional in that
+  discipline, not a seal or a sign-off. A maintainer decides when the pull
+  request proceeds.
 
 Please read [Governance](GOVERNANCE.md). Report security problems privately: see
 [SECURITY.md](SECURITY.md).

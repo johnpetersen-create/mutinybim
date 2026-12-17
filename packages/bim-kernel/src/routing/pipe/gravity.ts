@@ -2,7 +2,7 @@ import { PUMPED_SEGMENT_KEY } from "../../connections/regimes/from-model";
 import { paramValue, type PartConnector, type PartTypeDefinition } from "../../parts";
 import type { BimElement, PartInstance } from "../../types";
 import { connectorRoleOf } from "../derive";
-import { unit3 } from "../geometry";
+import { RUN_POINT_UNITS_PER_MM, unit3 } from "../geometry";
 import type { RunFitting, RunPoint, RunSegment } from "../types";
 import { MAX_PITCH_IN_PER_FT } from "./design";
 import type { FlowTurn } from "./families";
@@ -49,6 +49,61 @@ export function slopeInPerFt(seg: Pick<RunSegment, "start" | "end">): number {
   const plan = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
   if (plan < 0.01) return 0;
   return (Math.abs(seg.end.z - seg.start.z) / plan) * 12;
+}
+
+/** A specified grade (in/ft) or the two endpoints of a drawn run. */
+export type SlopeInput = number | Pick<RunSegment, "start" | "end">;
+
+/**
+ * A typed grade has no coordinate rounding allowance. For a drawing compare
+ * the required fall over the actual plan length with the stored elevations.
+ * A nominal fall rounded once can lose half a coordinate unit. Two endpoints
+ * rounded separately can lose up to a whole unit, but that is also consistent
+ * with a flatter run. Flag that interval for review and keep the lower column.
+ */
+export function slopeAssessment(slope: SlopeInput, needInPerFt: number): "meets" | "rounded" | "ambiguous" | "below" {
+  if (!Number.isFinite(needInPerFt)) return "below";
+  if (typeof slope === "number") return Number.isFinite(slope) && slope >= needInPerFt ? "meets" : "below";
+  const { start, end } = slope;
+  const plan = Math.hypot(end.x - start.x, end.y - start.y);
+  if (!Number.isFinite(plan) || plan < 0.01) return "below";
+  const need = (plan * needInPerFt) / 12;
+  const fall = Math.abs(end.z - start.z);
+  if (!Number.isFinite(fall)) return "below";
+  if (fall >= need) return "meets";
+  if (fall === 0) return "below";
+
+  // Only elevations on the storage grid carry evidence of rounding. Subtract
+  // in whole storage units to avoid cancellation at a large level offset.
+  const units = RUN_POINT_UNITS_PER_MM;
+  const z0 = Math.round(start.z * units);
+  const z1 = Math.round(end.z * units);
+  if (!Number.isSafeInteger(z0) || !Number.isSafeInteger(z1)) return "below";
+  if (z0 / units !== start.z || z1 / units !== end.z) {
+    // Computed endpoints can lose low bits when subtracting two nearby
+    // elevations. Allow only their arithmetic error, never a grid allowance.
+    const roundoff = Number.EPSILON * Math.max(Math.abs(start.z), Math.abs(end.z), need);
+    return roundoff < 0.5 / units && need - fall <= roundoff ? "meets" : "below";
+  }
+  const shortfall = need * units - Math.abs(z1 - z0);
+  const arithmetic = Number.EPSILON * Math.max(1, need * units) * 4;
+  if (shortfall <= 0.5 + arithmetic) return "rounded";
+  return shortfall <= 1 + arithmetic ? "ambiguous" : "below";
+}
+
+/** Only supported nominal rounding may qualify a drawn pipe for a higher grade. */
+export function slopeMeets(slope: SlopeInput, needInPerFt: number): boolean {
+  const evidence = slopeAssessment(slope, needInPerFt);
+  return evidence === "meets" || evidence === "rounded";
+}
+
+/** The steepest qualifying column of an ascending in/ft table, or -1. */
+export function slopeColumn(columns: readonly number[], slope: SlopeInput): number {
+  let at = -1;
+  columns.forEach((c, i) => {
+    if (slopeMeets(slope, c)) at = i;
+  });
+  return at;
 }
 
 /** A level-ish (not vertical) run, pitched no more than the pitch limit. */

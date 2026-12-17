@@ -986,7 +986,7 @@ async function recheckAccess(): Promise<void> {
         conn.canWrite = canWrite;
         if (!canWrite) counters.downgraded += 1;
       }
-      runtime.hub.setPrincipal(conn.id, { actorId: conn.actor.id, actorKind: conn.actor.kind, canWrite, lineage: copy.lineage });
+      runtime.hub.setPrincipal(conn.id, { actorId: conn.actor.id, actorKind: conn.actor.kind, canWrite, canManage: grant.capabilities.has("model.issue"), lineage: copy.lineage });
     }
   }
 }

@@ -37,8 +37,8 @@ import { matchesPartBox } from "./box-evidence";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, layerStack } from "./shape";
 import { unevenLayers } from "./uneven-layers";
-import { cutTop, withoutTopCuts } from "./wall-top";
-import { OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTION, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
+import { cutBody, cutFoot, cutTop, highestFoot, withoutTopCuts, type CutBody } from "./wall-top";
+import { FOOT_CUTS, OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTION, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
 /**
  * The kernel's import rules: one per generic kind, reading only geometry and
@@ -114,7 +114,14 @@ const ON_DATUM_MM = 1;
  */
 interface WallRead {
   readonly level: Level;
-  readonly angled?: { readonly label: string; readonly footprint: readonly Vec2[] };
+  readonly angled?: AngledWall;
+}
+
+/** A wall brought in with an end that isn't square: its name, the file's footprint, and whether an end is more than one cut (stepped). */
+export interface AngledWall {
+  readonly label: string;
+  readonly footprint: readonly Vec2[];
+  readonly stepped?: boolean;
 }
 
 /** Per plan (keyed on the plan's `joinedTo` closure, as the port maps are): source wall id -> what `kernel.wall` read of it. */
@@ -127,8 +134,8 @@ function rememberWall(scope: object, sourceId: string, read: WallRead): void {
 }
 
 /** The walls `kernel.wall` brought in with an end cut at an angle in the current plan: source id -> its name and the file's footprint. */
-export function importedAngledWalls(scope: object): ReadonlyMap<string, { readonly label: string; readonly footprint: readonly Vec2[] }> {
-  const out = new Map<string, { readonly label: string; readonly footprint: readonly Vec2[] }>();
+export function importedAngledWalls(scope: object): ReadonlyMap<string, AngledWall> {
+  const out = new Map<string, AngledWall>();
   for (const [sourceId, read] of wallReads.get(scope) ?? []) if (read.angled) out.set(sourceId, read.angled);
   return out;
 }
@@ -153,16 +160,17 @@ const wall: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    // Planes cutting its top off: read as the solid without them, its top then taken from them.
-    const uncut = p.geometry.unread === TOP_CUTS ? withoutTopCuts(p.geometry) : null;
-    const cuts = uncut?.cuts ?? null;
+    // Planes cutting its top or its foot off: read as the solid without them, its top and foot then taken from them.
+    const uncut = p.geometry.unread === TOP_CUTS || p.geometry.unread === FOOT_CUTS ? withoutTopCuts(p.geometry) : null;
+    const cuts = uncut && uncut.cuts.length > 0 ? uncut.cuts : null;
+    const footCuts = uncut && uncut.footCuts.length > 0 ? uncut.footCuts : null;
     const geometry = uncut?.geometry ?? p.geometry;
     // One solid; or one solid per material layer, side by side, whose footprint together is the wall's (or, when the
     // layers don't all end in the same place, nearly is).
     const layers = layerStack(geometry) ?? unevenLayers(geometry);
     const prism = layers ?? verticalPrism(geometry);
     if (!prism) {
-      const run = cuts ? null : pieceRun(geometry);
+      const run = uncut ? null : pieceRun(geometry);
       if (!run) {
         if (geometry.unread) return fail(`its shape is ${geometry.unread}`);
         // A wall written with only its axis line (or another representation that isn't a body) gives nothing to build.
@@ -187,8 +195,16 @@ const wall: ImportRuleDef = {
     const { axis } = piece;
     const top = cuts ? cutTop(axis, prism.bottom, prism.top, cuts) : null;
     if (typeof top === "string") return fail(top);
-    rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline } } : {}) });
-    return { ok: true, records: [straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, prism.bottom, top?.top ?? prism.top, top?.stations ?? undefined)] };
+    const foot = footCuts ? cutFoot(axis, prism.bottom, prism.top, footCuts) : null;
+    if (typeof foot === "string") return fail(foot);
+    const body = cutBody(Math.hypot(axis.end.x - axis.start.x, axis.end.y - axis.start.y), prism.bottom, prism.top, top, foot);
+    if (typeof body === "string") return fail(body);
+    if (footCuts) {
+      const conflict = footConflict(axis, body, ctx.openingsIn?.(p) ?? []);
+      if (conflict) return fail(conflict);
+    }
+    rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline, ...(piece.stepped ? { stepped: true } : {}) } } : {}) });
+    return { ok: true, records: [straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, body.bottom, body.top, body.stations ?? undefined)] };
   },
 };
 
@@ -199,28 +215,34 @@ function alongLayers(axis: { readonly start: Vec2; readonly end: Vec2 }, along: 
 }
 
 /**
- * A straight wall record from its line, thickness and bottom and top heights in the file; `stations`, its top along
- * its line where that isn't level (absolute heights), kept as its body profile.
+ * A straight wall record from its line, thickness and bottom and top heights in the file; `stations`, its foot and
+ * top along its line where either isn't level (absolute heights), kept as its body profile.
  */
-function straightWall(ctx: ImportRuleContext, p: ImportProduct, level: Level, from: Vec2, to: Vec2, thickness: number, bottom: number, top: number, stations?: readonly { readonly atMm: number; readonly z: number }[]): Wall {
+function straightWall(ctx: ImportRuleContext, p: ImportProduct, level: Level, from: Vec2, to: Vec2, thickness: number, bottom: number, top: number, stations?: readonly { readonly atMm: number; readonly base: number; readonly top: number }[]): Wall {
   const start = roundPlan(from);
   const end = roundPlan(to);
   // Where its bottom is when that isn't on its level, kept as a native wall keeps it: its line placement's two end
-  // offsets. A wall standing on its level is written with no placement.
-  const offsetMm = steady(bottom - level.elevationMm);
-  const baseMm = Math.abs(offsetMm) >= ON_DATUM_MM ? offsetMm : 0;
+  // offsets (with a body profile, its foot at each end, as a wall bound to two slabs keeps it). A wall standing on
+  // its level is written with no placement.
+  const offsetOf = (z: number): number => {
+    const offset = steady(z - level.elevationMm);
+    return Math.abs(offset) >= ON_DATUM_MM ? offset : 0;
+  };
+  const startOffsetMm = offsetOf(stations?.[0]?.base ?? bottom);
+  const endOffsetMm = offsetOf(stations?.[stations.length - 1]?.base ?? bottom);
   return {
     ...base(ctx, p, level),
     kind: "wall",
     start,
     end,
     thickness: round(thickness),
-    height: round(top - bottom),
+    // With a body profile, its tallest stretch, as a bound wall's.
+    height: round(stations ? stations.reduce((m, s) => Math.max(m, s.top - s.base), 0) : top - bottom),
     wallType: typeNameOf(p, "Imported wall"),
     // Whole millimetres, as a bound wall's derived profile is kept.
-    ...(stations ? { bodyProfile: stations.map((s) => ({ atMm: Math.round(s.atMm), baseMm: Math.round(baseMm), topMm: Math.round(s.z - level.elevationMm) })) } : {}),
-    ...(Math.abs(offsetMm) >= ON_DATUM_MM
-      ? { placement: { kind: "line" as const, levelId: level.id, start, end, startOffsetMm: offsetMm, endOffsetMm: offsetMm, lateral: "center" as const, vertical: "bottom" as const } }
+    ...(stations ? { bodyProfile: stations.map((s) => ({ atMm: Math.round(s.atMm) || 0, baseMm: Math.round(offsetOf(s.base)) || 0, topMm: Math.round(s.top - level.elevationMm) || 0 })) } : {}),
+    ...(startOffsetMm !== 0 || endOffsetMm !== 0
+      ? { placement: { kind: "line" as const, levelId: level.id, start, end, startOffsetMm, endOffsetMm, lateral: "center" as const, vertical: "bottom" as const } }
       : {}),
   };
 }
@@ -255,6 +277,44 @@ function openingSpan(geometry: ImportProduct["geometry"], start: Vec2, ux: numbe
     include(b.max.x, b.min.y);
   }
   return { from, to, top: b.max.z };
+}
+
+/** The opening placed in a wall uses the stated width, centred on the drawn body. */
+function openingExtent(p: ImportProduct, span: { readonly from: number; readonly to: number }) {
+  return { offset: (span.from + span.to) / 2, width: p.overall.width ?? span.to - span.from };
+}
+
+/** Why a wall whose foot the file cuts above the bottom of a door or window in it stays linked. */
+export const FOOT_CUT_OVER_OPENING = "its foot is cut above the bottom of a door or window in it";
+
+/** Why a wall whose foot steps up or slopes where a door or window is in it stays linked. */
+export const FOOT_STEPS_AT_OPENING = "its foot steps up or slopes under a door or window in it";
+
+/**
+ * A raised stretch under an opening might already be the opening cut into the body.
+ * Keep that wall linked. Even a uniformly raised foot must not lift a door or window.
+ */
+function footConflict(axis: { readonly start: Vec2; readonly end: Vec2 }, body: CutBody, openings: readonly ImportProduct[]): string | null {
+  if (openings.length === 0) return null;
+  const length = Math.hypot(axis.end.x - axis.start.x, axis.end.y - axis.start.y);
+  const ux = (axis.end.x - axis.start.x) / length;
+  const uy = (axis.end.y - axis.start.y) / length;
+  for (const opening of openings) {
+    const span = openingSpan(opening.geometry, axis.start, ux, uy);
+    const bottom = opening.geometry.bounds?.min.z;
+    if (!span || bottom === undefined) return FOOT_CUT_OVER_OPENING;
+    // A leaf can be narrower than the opening we will cut. Check both extents.
+    const { offset, width } = openingExtent(opening, span);
+    const from = Math.max(0, Math.min(span.from, offset - width / 2));
+    const to = Math.min(length, Math.max(span.to, offset + width / 2));
+    // A door wholly outside the remaining wall is refused when the opening is placed.
+    if (!(to > from)) continue;
+    if (to - from > 2 * GAP_FILL_MM && highestFoot(body, from + GAP_FILL_MM, to - GAP_FILL_MM) > body.bottom + GAP_FILL_MM) {
+      return FOOT_STEPS_AT_OPENING;
+    }
+    if (highestFoot(body, from, to) > bottom + GAP_FILL_MM) return FOOT_CUT_OVER_OPENING;
+  }
+  return null;
 }
 
 /** A door's or window's box may stop this short of covering its gap, mm. */
@@ -590,8 +650,7 @@ const opening: ImportRuleDef = {
     // Place the opening at the midpoint of the same span that filled the gap.
     const span = openingSpan(p.geometry, host.start, dx / length, dy / length);
     if (!span) return fail("its size couldn't be read");
-    const offset = (span.from + span.to) / 2;
-    const width = p.overall.width ?? span.to - span.from;
+    const { offset, width } = openingExtent(p, span);
     const height = p.overall.height ?? b.max.z - b.min.z;
     if (!(width > 0) || !(height > 0)) return fail("its size couldn't be read");
     if (offset - width / 2 < -1 || offset + width / 2 > length + 1) return fail("it doesn't fit on the wall it is in");

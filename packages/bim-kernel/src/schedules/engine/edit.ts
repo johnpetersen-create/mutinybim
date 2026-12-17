@@ -105,6 +105,12 @@ function commandFor(target: FieldWriteTarget, el: BimElement, value: Json, scope
   return { ok: true, command: parsed.data };
 }
 
+/** All parts using these types, including instances outside the displayed or filtered schedule. */
+export function partsAffectedByTypeEdit(elements: Elements, typeIds: readonly string[]): string[] {
+  const wanted = new Set(typeIds);
+  return elementsOfKind(elements, "part").filter((p) => wanted.has(p.typeId)).map((p) => p.id);
+}
+
 /**
  * Plan one cell edit on the elements behind a row (several for a combined
  * row). `type` is the column's field as read on that row's class.
@@ -128,8 +134,7 @@ export function planFieldEdit(elements: Elements, rowElements: readonly BimEleme
       if (!c.ok) return c;
       commands.push(c.command);
     }
-    const wanted = new Set(typeIds);
-    const affected = elementsOfKind(elements, "part").filter((p) => wanted.has(p.typeId)).map((p) => p.id);
+    const affected = partsAffectedByTypeEdit(elements, typeIds);
     const names = typeIds.map((t) => typeName(elements, t)).join(", ");
     const confirm =
       affected.length > 1 || (affected.length > 0 && typeIds.length > 1)

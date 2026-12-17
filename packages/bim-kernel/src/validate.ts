@@ -24,6 +24,7 @@ import { canonicalJson } from "./canonical";
 import { routingIssues, routingNeighbours } from "./routing/validate";
 import { serviceIssues } from "./connections/validate";
 import { serviceNeighbours } from "./connections/model";
+import { serviceLinksByRun } from "./connections/realized";
 
 export interface ValidationIssue {
   readonly code: KernelErrorCode;
@@ -921,6 +922,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 /** Changed elements plus the taps they host and whatever points at them: everything whose checks could differ. */
 function affectedElements(net: NetworkIndex, base: Elements, model: Elements, changed: Iterable<string>): Set<ElementId> {
   const out = new Set<ElementId>();
+  let assignments: ReturnType<typeof serviceLinksByRun> | undefined;
   for (const raw of changed) {
     const id = asElementId(raw);
     out.add(id);
@@ -930,6 +932,11 @@ function affectedElements(net: NetworkIndex, base: Elements, model: Elements, ch
     // Routed runs keep their links on both ends: what they link to now, and what they linked to before.
     for (const n of routingNeighbours(model[id])) out.add(n);
     for (const n of routingNeighbours(base[id])) out.add(n);
+    // Only removing or replacing a referenced segment can invalidate its assignments.
+    if (base[id]?.kind === "run_segment" && el?.kind !== "run_segment") {
+      assignments ??= serviceLinksByRun(base);
+      for (const link of assignments.get(id) ?? []) out.add(link.id);
+    }
     // Served-from links keep both ends too.
     for (const n of serviceNeighbours(model[id])) out.add(n);
     for (const n of serviceNeighbours(base[id])) out.add(n);

@@ -2,6 +2,7 @@
 
 import { canonicalBytes, payloadDigest, siteOf, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import type { EpJsonCompileOptions } from "../epjson/compiler";
+import type { NativeDesignDayReceipt } from "./native-design-day";
 
 /**
  * Shared solver interfaces for `@permitzip/bim-pack-thermal`.
@@ -108,6 +109,8 @@ export interface ThermalSolveResult {
   readonly watchedElementIds: readonly ElementId[];
   readonly spaces: readonly ThermalSpaceLoadResult[];
   readonly totals: ThermalSolveTotals;
+  /** Strict native zone sensible evidence, separate from legacy loads/writeback values. */
+  readonly nativeDesignDayReceipt?: NativeDesignDayReceipt;
   readonly warnings: readonly string[];
   readonly diagnostics: readonly ThermalAnalysisDiagnostic[];
   readonly durationMs: number;

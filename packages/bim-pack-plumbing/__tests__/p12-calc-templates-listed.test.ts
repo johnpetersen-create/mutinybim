@@ -19,6 +19,7 @@ describe("p12-calc-templates-listed", () => {
       ["water_pressure_loss", "Water pressure loss", ["mep_system", "run_segment"]],
       ["grease_interceptor", "Grease interceptor", ["part"]],
       ["outfall_audit", "Gravity outfall & backwater audit", ["part"]],
+      ["sanitary_sizing", "Sanitary drain sizing", ["mep_system"]],
     ]);
     expect(calcSheetRowProblems(PLUMBING_CALC_SHEET_TEMPLATES)).toEqual([]);
   });

@@ -656,6 +656,25 @@ describe("SheetTableGraphics: Structured calc/tabular blocks", () => {
     expect(styledRes.primitives.filter((p) => p.kind === "line" && p.pen === "thin")).toHaveLength(0);
   });
 
+  it("keeps each calc header word whole in a narrow block, taking the room from Line and How", () => {
+    const parsed = parseStructuredBlockTable(RAW_TABLE, "WATER PRESSURE CALCULATION")!;
+    const headerTexts = (prims: readonly Primitive[]) =>
+      prims.filter((p): p is Extract<Primitive, { kind: "text" }> => p.kind === "text").map((p) => p.text);
+    // 85 mm is the narrowest a block placed against a neighbour can be; 13% of it cannot hold VALUE at 1.85 mm with 0.9 mm padding.
+    const narrow = renderStructuredTablePrimitives(parsed, { x: 30, y: 30 }, { itemId: "calc-1", graphics: { maxWidthMm: 85, textSizeMm: 1.85, cellPaddingMm: 0.9 } });
+    const texts = headerTexts(narrow.primitives);
+    expect(texts).toContain("VALUE");
+    expect(texts).not.toContain("VALU");
+    expect(texts).toContain("UNIT");
+    expect(narrow.widthMm).toBeLessThanOrEqual(85.01);
+    // A wide block keeps the standard Line / Value / Unit / How shares.
+    const wide = renderStructuredTablePrimitives(parsed, { x: 30, y: 30 }, { itemId: "calc-1", graphics: { maxWidthMm: 175 } });
+    const xs = (prims: readonly Primitive[], label: string) => prims.find((p) => p.kind === "text" && p.text === label);
+    const valueAt = xs(wide.primitives, "VALUE");
+    expect(valueAt?.kind === "text" ? valueAt.at.x : NaN).toBeGreaterThan(30 + 175 * 0.34);
+    expect(valueAt?.kind === "text" ? valueAt.at.x : NaN).toBeLessThan(30 + 175 * 0.47);
+  });
+
   it("expandStructuredTableBlocks applies graphicsByItemId and buildSheetSceneFor forwards FieldBlockSpec.graphics", () => {
     const m = run(
       makeEmptyModel("m-calc-graphics"),

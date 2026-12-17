@@ -1,4 +1,4 @@
-import { linkConstruction } from "../catalog/feeder-types";
+import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
 import { linkServing, serviceLinkName, type ConductorSet, type ServiceLink, formatParam, paramValue, type BimElement, type ElementId, type ParamValue, type PartInstance, type PartTypeElement, formatFieldTemplateAt, type FieldOptions, type FieldPathInfo, type FieldResolverDef, type FieldScalar, type ResolvedField } from "@permitzip/bim-kernel";
 import { electricalLoadOf, loadClassLabel } from "../connections/loads";
 import { connectorLoadVa, memberName } from "../connections/panel";
@@ -10,6 +10,7 @@ import {
   hotConductors,
   phaseOfSlot,
   PHASE_NAMES,
+  ratingKva,
   voltageSystemLabel,
   type DistributionInfo,
   type VoltageSystem,
@@ -214,18 +215,25 @@ export function supplyLinkOf(elements: Elements, part: PartInstance, info: Distr
 
 /** "225A/3P". `polesIfNoPositions`: a feed from equipment with no numbered positions (a tap box, meter, disconnect) still has the poles of what it feeds. */
 function supplyBreakerText(link: ServiceLink, polesIfNoPositions: number | null): string {
-  const e = link.electrical;
+  const e = electricalLinkDesign(link);
   if (e?.ratingA === undefined) return "";
   const poles = link.source.positions.length || polesIfNoPositions || 0;
   const frame = e.frameA !== undefined && e.frameA !== e.ratingA ? `${e.frameA}AF/${e.ratingA}AT` : `${e.ratingA}A`;
   return poles > 0 ? `${frame}/${poles}P` : frame;
 }
 
+/** A diagram edge knows its exact link, including the alternate input of a transfer switch. */
+export function feederEdgeLabels(elements: Elements, link: ServiceLink, fedId: string) {
+  const part = elements[fedId];
+  const poles = link.source.positions.length === 0 && part?.kind === "part" ? suppliedHots(elements, part) : null;
+  return { breaker: supplyBreakerText(link, poles), conductors: supplyConductorText(elements, link) };
+}
+
 function supplyField(elements: Elements, part: PartInstance, rest: string): FieldScalar {
   const s = supplyLinkOf(elements, part);
   if (!s) return null;
   const { link } = s;
-  const e = link.electrical;
+  const e = electricalLinkDesign(link);
   const fedPoles = link.source.positions.length > 0 ? null : suppliedHots(elements, part);
   switch (rest) {
     case "source.name":
@@ -288,8 +296,11 @@ function ownDistributionField(elements: Elements, part: PartInstance, info: Dist
       return info?.kind === "transformer" ? `${voltageSystemText(info.supply)}${info.supply.lineToNeutral === null && info.supply.phases === 3 ? " Δ" : ""}` : null;
     case "secondary_system":
       return info?.kind === "transformer" ? voltageSystemText(info.system) : null;
-    case "kva":
-      return info?.kva ?? null;
+    case "kva": {
+      if (info) return info.kva;
+      const type = typeOf(elements, part);
+      return type?.definition.category === "electrical_equipment" ? ratingKva(type, part) : null;
+    }
     case "spaces":
       return info?.spaces ?? null;
     case "kaic": {
@@ -333,6 +344,8 @@ function ownField(elements: Elements, part: PartInstance, path: string): Resolve
   if (d === undefined) return undefined;
   // A distribution field on something that isn't distribution equipment reads its parameter of that name, if any.
   if (d === null && !info) return undefined;
+  // A nameplate rating is an entered value, unlike calculated demand.
+  if (path === "kva" && typeof d === "number") return out(d, String(d));
   return out(d);
 }
 
@@ -408,7 +421,7 @@ function hop(elements: Elements, node: Node, seg: string): Node | null {
         return p ? { k: "part", part: p } : null;
       }
       case "type": {
-        const mark = node.link.electrical?.feederType;
+        const mark = electricalLinkDesign(node.link)?.feederType;
         const row = mark ? feederTypeByMark(elements, mark) : null;
         return row ? { k: "ftype", row } : null;
       }
@@ -446,9 +459,10 @@ function linkLoadVa(elements: Elements, link: ServiceLink, opts: FieldOptions): 
 
 /** The conductors a link prints: the engineer's set, else the rules' minimum for its breaker, else none. */
 function linkConductors(link: ServiceLink, opts: FieldOptions): { readonly set: ConductorSet; readonly chosen: boolean } | null {
-  const chosen = link.electrical?.conductors;
+  const design = electricalLinkDesign(link);
+  const chosen = design?.conductors;
   if (chosen) return { set: chosen, chosen: true };
-  const rating = link.electrical?.ratingA;
+  const rating = design?.ratingA;
   const rules = electricalEngineFor(opts.rules).rules;
   if (rating === undefined || !rules.conductorsFor) return null;
   const min = rules.conductorsFor(rating, "cu");
@@ -456,7 +470,7 @@ function linkConductors(link: ServiceLink, opts: FieldOptions): { readonly set: 
 }
 
 function linkField(elements: Elements, link: ServiceLink, field: string, opts: FieldOptions): FieldValue {
-  const e = link.electrical;
+  const e = electricalLinkDesign(link);
   const positions = [...link.source.positions].sort((a, b) => a - b);
   switch (field) {
     case "name":
@@ -624,15 +638,33 @@ function loadField(elements: Elements, part: PartInstance, field: string): Field
   }
 }
 
-function ftypeField(r: FeederTypeRow, field: string): FieldValue {
+/** A mark can be assigned before it has a catalog record. Count only
+ * the feeders on this row, and never guess three poles for a mixed mark. */
+export function feederRowPoles(elements: Elements, row: FeederTypeRow): number | null {
+  if (row.poles !== undefined) return row.poles;
+  let poles: number | null = null;
+  for (const id of row.feederIds) {
+    const link = elements[id];
+    if (link?.kind !== "service_link") return null;
+    const count = linkPoles(elements, link);
+    if (count < 1 || count > 3 || (poles !== null && poles !== count)) return null;
+    poles = count;
+  }
+  return poles;
+}
+
+function ftypeField(elements: Elements, r: FeederTypeRow, field: string): FieldValue {
   switch (field) {
     case "mark":
     case "name":
       return { text: r.mark };
     case "description":
       return { text: r.description ?? "" };
-    case "conductors":
-      return r.conductors ? { text: scheduleConductorText(r.conductors, 3, Boolean(r.conductors.neutralSize)) } : EMPTY;
+    case "conductors": {
+      if (!r.conductors) return EMPTY;
+      const poles = feederRowPoles(elements, r);
+      return { text: poles === null ? "Check feeder poles" : scheduleConductorText(r.conductors, poles, Boolean(r.conductors.neutralSize)) };
+    }
     case "material":
       return r.conductors ? { text: r.conductors.material.toUpperCase() } : EMPTY;
     case "sets":
@@ -642,6 +674,7 @@ function ftypeField(r: FeederTypeRow, field: string): FieldValue {
     case "conduit_below_grade":
       return { text: r.conduitBelowGrade ?? "" };
     case "conduit_above_grade":
+      return { text: r.conduitAboveGrade ?? "" };
     case "conduit":
       return { text: r.conduitAboveGrade ?? r.conduitBelowGrade ?? "" };
     case "feeders":
@@ -655,7 +688,7 @@ const fromScalar = (path: string, v: FieldValue): ResolvedField => ({ path, valu
 
 function terminal(elements: Elements, node: Node, path: string, field: string, opts: FieldOptions, depth: number): ResolvedField {
   if (node.k === "link") return fromScalar(path, linkField(elements, node.link, field, opts));
-  if (node.k === "ftype") return fromScalar(path, ftypeField(node.row, field));
+  if (node.k === "ftype") return fromScalar(path, ftypeField(elements, node.row, field));
   const part = node.part;
   const own = ownField(elements, part, field);
   if (own) return { ...own, path };
@@ -723,7 +756,7 @@ function resolveDepth(elements: Elements, elementId: string, path: string, opts:
 /** A field of a feeder type by mark (the feeder schedule's rows): mark, conductors, material, ground, conduit_below_grade, conduit_above_grade, feeders. */
 export function feederTypeField(elements: Elements, mark: string, field: string): ResolvedField {
   const row = feederTypeByMark(elements, mark);
-  return row ? fromScalar(field, ftypeField(row, field)) : none(field);
+  return row ? fromScalar(field, ftypeField(elements, row, field)) : none(field);
 }
 
 /** The hot conductors of what a part supplies (the poles its feeder breaker needs), or null. */

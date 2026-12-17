@@ -124,6 +124,7 @@ function toSpecNode(n: DiagramNode, showLoads = false): OneLineNode {
     kind: n.kind,
     name: first?.text ?? n.name.toUpperCase(),
     ...(rest.length > 0 ? { ratings: rest.map((l) => l.text) } : {}),
+    ...(n.ground ? { ground: true } : {}),
     ...(n.mainBreaker ? { main: { device: "breaker" as const } } : {}),
     ...(n.feed
       ? {

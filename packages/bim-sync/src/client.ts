@@ -132,7 +132,8 @@ export interface SaveState {
 }
 
 export interface SyncClientEvents {
-  onWriteAccess?(canWrite: boolean | undefined): void;
+  /** Whether this person may edit the copy, and (when the host says) whether they hold the manager role. */
+  onWriteAccess?(canWrite: boolean | undefined, canManage?: boolean): void;
   /** Fired whenever the view changes: confirmed head + local predictions. */
   onView?(view: ModelState, info: { confirmedRevision: number; pending: number }): void;
   onOutcome?(request: CommandRequest, outcome: CommitOutcome, recovered?: boolean): void;
@@ -559,7 +560,7 @@ export class SyncClient implements SyncAdapter {
           this.pending = this.pending.map((req) => ({ ...req, actor: msg.actor! }));
           for (const [k, req] of this.submitted) this.submitted.set(k, { ...req, actor: msg.actor });
         }
-        this.events.onWriteAccess?.(msg.canWrite);
+        this.events.onWriteAccess?.(msg.canWrite, msg.canManage);
         const heldRevision = this.confirmed?.revision;
         const welcomeRevision = msg.model.revision;
         if (rebasedBranch || (heldRevision !== undefined && welcomeRevision < heldRevision && welcomeRevision >= this.durableRevision)) {
@@ -602,7 +603,7 @@ export class SyncClient implements SyncAdapter {
         return;
       }
       case "model_access":
-        this.events.onWriteAccess?.(msg.canWrite);
+        this.events.onWriteAccess?.(msg.canWrite, msg.canManage);
         if (this.markReceiptOnly(msg.canWrite)) {
           for (const key of this.receiptOnly) this.readReceipt(this.submitted.get(key)!);
           this.emitView();

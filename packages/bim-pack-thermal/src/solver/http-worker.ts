@@ -11,6 +11,7 @@ import {
   type ThermalSolveResult,
   type ThermalSolver,
 } from "./types";
+import { nativeDesignDayReceipt, thermalDesignDayBasis } from "./native-design-day";
 import { parseEnergyPlusSummaryOutput } from "./wasm-worker";
 
 /**
@@ -94,6 +95,8 @@ export class HttpThermalSolver implements ThermalSolver {
         error: `epJSON schema validation failed with ${validation.errors.length} error(s): ${validation.errors[0]?.message ?? "invalid document"}`,
       };
     }
+
+    const receiptBasis = request.epwText === undefined ? thermalDesignDayBasis(request.model, compiled) : undefined;
 
     const controller = new AbortController();
     const onExternalAbort = (): void => controller.abort();
@@ -200,6 +203,15 @@ export class HttpThermalSolver implements ThermalSolver {
         }
       }
 
+      const nativeReceipt = receiptBasis && isPlainRecord(payload) && payload.engine === "energyplus_native" && payload.status === "succeeded"
+        ? nativeDesignDayReceipt(receiptBasis, {
+          ...(typeof payload.inputDigest === "string" ? { inputDigest: payload.inputDigest } : {}),
+          ...(payload.runMode === "design_day" || payload.runMode === "weather_file" ? { runMode: payload.runMode } : {}),
+          ...(typeof payload.engineVersion === "string" ? { engineVersion: payload.engineVersion } : {}),
+          ...(typeof payload.errText === "string" ? { errText: payload.errText } : {}),
+          ...(tabularCsv !== undefined ? { tabularCsv } : {}),
+        })
+        : undefined;
       const parsed = parseEnergyPlusSummaryOutput(compiled, summarySource, tabularCsv);
       return {
         engine: this.engine,
@@ -208,6 +220,7 @@ export class HttpThermalSolver implements ThermalSolver {
         inputFingerprint,
         watchedElementIds: compiled.watchedElementIds,
         spaces: parsed.spaces,
+        ...(nativeReceipt ? { nativeDesignDayReceipt: nativeReceipt } : {}),
         totals: sumThermalSpaceLoads(parsed.spaces, floorAreaBySpace),
         warnings: [...compiled.warnings, ...remoteWarnings, ...parsed.warnings],
         diagnostics,

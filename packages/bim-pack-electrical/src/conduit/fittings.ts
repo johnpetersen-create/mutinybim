@@ -3,6 +3,7 @@ import {
   CONDUIT_BEND_METHODS,
   CONDUIT_MAX_BENDS_DEG,
   CONDUIT_TRADE_SIZES,
+  conduitEnvelope,
   conduitProduct,
   conduitSizeIssue,
   conduitTradeInches,
@@ -137,6 +138,7 @@ export const CONDUIT_FITTINGS: readonly FittingFamilyRow[] = [
       return radius === null ? {} : { r_over_w: Math.round((radius / size.tradeSizeMm) * 1000) / 1000 };
     },
     sizeIssue: conduitSizeIssue,
+    runEnvelope: conduitEnvelope,
     runTurnLimit: {
       maxDeg: CONDUIT_MAX_BENDS_DEG,
       reason: "conduit may bend at most 360° between pull points (NEC 358.26, 344.26, 342.26, 352.26, 348.26). End the run at a pull box and route on from it",

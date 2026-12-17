@@ -37,6 +37,12 @@ describe("whole building drains here: fixture units against the building drain",
     expect(cite).toContain("2021");
   });
 
+  it.each([0.249, 0.249998])("preserves a typed %f grade and refuses 200 DFU on a 4-inch drain", (slope) => {
+    const out = run(buildingSewerCalc, { sewer_invert_ft: -12, elevation_confidence: "verified", building_drain_size_in: 4, building_drain_slope_in_per_ft: slope, dfu: 200 });
+    expect((out.detail as BuildingSewerDetail).capacity).toMatchObject({ slopeInPerFt: slope, maxDfu: 180, tableSlope: 0.125, over: true, smallestIn: 5 });
+    expect(errors(out.issues).join(" ")).toContain(`${slope} in/ft`);
+  });
+
   it("7329: 79 DFU on a 4 in. drain at 1/4 in/ft passes (216 at that slope)", () => {
     const out = run(buildingSewerCalc, { sewer_invert_ft: -12, elevation_confidence: "verified", building_drain_size_in: 4, building_drain_slope_in_per_ft: 0.25, dfu: 79 });
     expect(value(out.values, "capacity_dfu")).toBe(216);

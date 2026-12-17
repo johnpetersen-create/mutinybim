@@ -3,11 +3,16 @@ import {
   DEFAULT_HIGHLIGHTER_WIDTH_MM,
   DEFAULT_MARKER_COLOR,
   DEFAULT_MARKER_WIDTH_MM,
+  buildSheetBaseScene,
   documentIndex,
+  layoutMarkupLabels,
   markupBounds,
+  orphanedMarkups,
+  markupOwnerWarning,
   markupViewportContext,
   sheetPaperSize,
   type DrawingItem,
+  type MarkupLabel,
   type MarkupKind,
   type MarkupRevisionSpec,
   type MarkupRevisionStatus,
@@ -20,9 +25,9 @@ import {
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { MAX_SCRIPT_RENDERS, type ScriptRenderRequest } from "./output";
+import { MAX_MARKUP_CROP_IDS, MAX_SCRIPT_RENDERS, type ScriptRenderRequest } from "./output";
 import { ScriptReadError } from "./slice";
-import { onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, queueWorkingRender, sliceOf } from "./working";
 
 const MM_PER_IN = 25.4;
 const MM_PER_FT = 304.8;
@@ -57,7 +62,7 @@ function sheetMarkupsOf(model: ModelState, sheetId: string, status: MarkupStatus
   return items.filter((item) => (item.markup?.status ?? "open") === status);
 }
 
-function unionBounds(items: readonly DrawingItem[]): { readonly min: Vec2; readonly max: Vec2 } | null {
+function unionBounds(items: readonly DrawingItem[], labels: readonly MarkupLabel[] = []): { readonly min: Vec2; readonly max: Vec2 } | null {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -71,6 +76,15 @@ function unionBounds(items: readonly DrawingItem[]): { readonly min: Vec2; reado
     if (b.max.y > maxY) maxY = b.max.y;
   }
   if (!Number.isFinite(minX)) return null;
+  // Image crops also take in the printed note of each framed mark. Physical hit bounds stay ink-only.
+  const ids = new Set<string>(items.map((item) => item.id));
+  for (const label of labels) {
+    if (!label.markupIds?.some((id) => ids.has(id))) continue;
+    minX = Math.min(minX, label.at.x);
+    minY = Math.min(minY, label.at.y);
+    maxX = Math.max(maxX, label.at.x + label.width);
+    maxY = Math.max(maxY, label.at.y + label.height);
+  }
   return { min: { x: r1(minX), y: r1(minY) }, max: { x: r1(maxX), y: r1(maxY) } };
 }
 
@@ -405,6 +419,11 @@ function assertMarkupSliceReadable(ctx: ScriptContext, helper: string, sheetRef?
  * coordinates, then `markups.markAddressed` to yellow-line them after modelling.
  */
 export const markups = {
+  /** Whole-model preflight. Orphans cannot be found by enumerating active sheets. */
+  orphaned(ctx: ScriptContext) {
+    return onCompleteWorking(ctx, "markups.orphaned", model => orphanedMarkups(model, "whole-model"));
+  },
+
   /** Lists every sheet in the set that has review markups matching `status` (default "open"). */
   sheetsWithMarkups(ctx: ScriptContext, opts: { readonly status?: MarkupStatus | "all" } = {}): readonly MarkedSheetSummary[] {
     assertMarkupSliceReadable(ctx, "markups.sheetsWithMarkups");
@@ -513,9 +532,10 @@ export const markups = {
 
   /** Queues a sheet PNG image (with markups overlaid in vivid colour) so `bim_run_script` returns the picture directly to the agent. */
   renderSheet(ctx: ScriptContext, sheetRef: string, opts: RenderSheetMarkupOptions = {}): ScriptRenderRequest {
+    let crop: ((model: ModelState) => ScriptRenderRequest["regionMm"]) | undefined;
     const req = onWorking(ctx, "markups.renderSheet", (model): ScriptRenderRequest => {
       const sheet = resolveSheet(model, sheetRef);
-      const paper = sheetPaperSize(sheet);
+      let markupCrop: ScriptRenderRequest["markupCrop"];
       let regionMm = opts.regionMm;
       if (!regionMm && opts.regionIn) {
         regionMm = {
@@ -523,15 +543,32 @@ export const markups = {
           max: { x: r1(opts.regionIn.max.x * MM_PER_IN), y: r1(opts.regionIn.max.y * MM_PER_IN) },
         };
       }
-      if (!regionMm && opts.focusMarkupIds && opts.focusMarkupIds.length > 0) {
-        const wanted = new Set(opts.focusMarkupIds);
-        const matched = (documentIndex(model).markupsBySheet.get(sheet.id) ?? []).filter((item) => wanted.has(item.id));
-        const b = unionBounds(matched);
-        if (b) regionMm = paddedRegion(b, paper, opts.padMm ?? 45);
-      } else if (!regionMm && opts.focusStatus) {
-        const matched = sheetMarkupsOf(model, sheet.id, opts.focusStatus);
-        const b = unionBounds(matched);
-        if (b) regionMm = paddedRegion(b, paper, opts.padMm ?? 45);
+      if (!regionMm && (opts.focusMarkupIds?.length || opts.focusStatus)) {
+        // Keep the selected strokes, even if a later edit changes their status.
+        // Reuse the whole-sheet label layout so changes to nearby notes count too.
+        const sheetId = sheet.id;
+        const ids = new Set(opts.focusMarkupIds?.length ? opts.focusMarkupIds : sheetMarkupsOf(model, sheetId, opts.focusStatus).map((item) => item.id));
+        const pad = opts.padMm ?? 45;
+        const includeResolved = opts.includeResolvedMarkups;
+        crop = (current) => {
+          const target = current.elements[sheetId];
+          if (target?.kind !== "sheet" || target.deleted) return undefined;
+          const paper = sheetPaperSize(target);
+          const items = documentIndex(current).markupsBySheet.get(sheetId) ?? [];
+          const matched = items.filter((item) => ids.has(item.id));
+          if (!matched.length) return undefined;
+          // Match the printable scene used by the host. A label may have
+          // moved past a table beyond the crop of the original strokes.
+          const base = buildSheetBaseScene(current, sheetId, { projectName: current.modelId || "Building Model", projectNumber: "", firmName: "" });
+          const bounds = unionBounds(matched, layoutMarkupLabels(items, paper, { includeResolved, base }));
+          return bounds ? paddedRegion(bounds, paper, pad) : undefined;
+        };
+        regionMm = crop(model);
+        // Only the render host has the final sheet, including text outside this script's reads.
+        if (regionMm && opts.includeMarkups !== false) {
+          const selected = (documentIndex(model).markupsBySheet.get(sheetId) ?? []).filter(item => ids.has(item.id));
+          if (selected.length <= MAX_MARKUP_CROP_IDS) markupCrop = { ids: selected.map(item => item.id), padMm: Math.max(5, pad) };
+        }
       }
       const label =
         opts.label ??
@@ -541,6 +578,7 @@ export const markups = {
         targetId: sheet.id,
         label,
         ...(regionMm ? { regionMm } : {}),
+        ...(markupCrop ? { markupCrop } : {}),
         includeMarkups: opts.includeMarkups ?? true,
         ...(opts.includeResolvedMarkups ? { includeResolvedMarkups: true } : {}),
         monochromeSheet: opts.monochromeSheet ?? true,
@@ -549,7 +587,7 @@ export const markups = {
         maxPx: opts.maxPx ?? 1800,
       };
     });
-    ctx.render(req);
+    queueWorkingRender(ctx, req, crop);
     return req;
   },
 
@@ -561,6 +599,10 @@ export const markups = {
     const status = opts.status ?? "open";
     const maxImages = Math.max(1, Math.min(MAX_SCRIPT_RENDERS, opts.maxImages ?? MAX_SCRIPT_RENDERS));
     const sheets = markups.sheetsWithMarkups(ctx, { status });
+    if (sliceOf(ctx)?.complete) {
+      const warning = markupOwnerWarning(markups.orphaned(ctx).filter(m => status === "all" || m.status === status));
+      if (warning) ctx.report("Omitted review markups", warning);
+    }
     const queued: ScriptRenderRequest[] = [];
     const wantBoth = (opts.mode ?? "both") === "both" && sheets.length * 2 <= maxImages;
     const effectiveMode = opts.mode === "crop" ? "crop" : opts.mode === "full" ? "full" : wantBoth ? "both" : "full";
@@ -799,6 +841,20 @@ export const markups = {
         ...(opts.note ? { addressedNote: opts.note } : {}),
       });
     }
+  },
+
+  /**
+   * Writes (or with `null` removes) the note on one or more review markups: the plain words that
+   * print beside the mark on a check set, so a person reading the paper knows what it asks for.
+   * Give every stroke of one hand-drawn mark (both strokes of an X, the letters of a word) the same
+   * note: strokes within 15 mm that share a note print it once.
+   */
+  setNote(ctx: ScriptContext, markupIds: string | readonly string[], note: string | null): void {
+    const ids = typeof markupIds === "string" ? [markupIds] : markupIds;
+    const text = note === null ? null : note.trim();
+    if (text !== null && text.length === 0) throw new Error("markups.setNote needs some words for the note. Pass null to remove a note.");
+    if (text !== null && text.length > 500) throw new Error(`A markup note holds up to 500 characters, and this one is ${text.length}. Shorten it.`);
+    for (const itemId of ids) ctx.edit({ type: "update_sheet_markup", itemId, note: text });
   },
 
   /** Reopens one or more review markups back to "open" redline status. */

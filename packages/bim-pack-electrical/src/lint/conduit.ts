@@ -1,5 +1,6 @@
 import { fineLengthText, resolveFitting, unitSystemOf, type BimElement, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
+import { conduitFillReader, conduitFillReadIssue } from "../calc/modeled-fill";
 import { undersizedBendMessage } from "../conduit/fittings";
 import { conduitProduct, conduitSizeIssue, racewayBendCodeCitation, racewayMinBendRadiusMm, type ConduitBendMethod } from "../conduit/products";
 
@@ -18,6 +19,8 @@ function numericParam(params: Readonly<Record<string, number | string>> | undefi
   return null;
 }
 
+const fillReaders = new WeakMap<RuleContext, ReturnType<typeof conduitFillReader>>();
+
 /**
  * Conduit and Type SER/SEU service-entrance cable lint rules:
  * - `conduit-bend-radius` (error): flags conduit/SE cable elbows whose
@@ -25,6 +28,7 @@ function numericParam(params: Readonly<Record<string, number | string>> | undefi
  *   NEC 2023 §338.24, or whose cable outside diameter is unknown.
  * - `conduit-size-unlisted` (warning): flags conduit/SE cable segments using an
  *   unlisted trade size for their product type.
+ * - `conduit-fill` (warning): overfilled or unverifiable assigned segments.
  */
 export const conduitRules: readonly RuleDef[] = [
   {
@@ -103,6 +107,36 @@ export const conduitRules: readonly RuleDef[] = [
           tool: "bim_run_script",
           hint: "resize the segment to a listed trade size for this raceway or cable type",
         },
+      });
+    },
+  },
+  {
+    id: "conduit-fill",
+    version: 1,
+    pack: "electrical",
+    severity: "warning",
+    title: "Assigned conduit exceeds its fill limit or cannot be verified",
+    scope: "element",
+    kinds: ["run_segment"],
+    reads: ["service_link", "service_catalog", "determination"],
+    partialModelReadIssue: (_model, scope) => conduitFillReadIssue(scope),
+    run(ctx, el) {
+      if (el.kind !== "run_segment" || el.domain !== "conduit") return;
+      let read = fillReaders.get(ctx);
+      if (!read) {
+        read = conduitFillReader(ctx.model);
+        fillReaders.set(ctx, read);
+      }
+      const result = read(el.id);
+      // A spare, unassigned raceway has no claimed inventory. Its explicit
+      // read still reports unverified rather than zero occupancy.
+      if (!result.linkIds.length || result.status === "within_limit") return;
+      const message = result.status === "unverified"
+        ? `Fill unverified. ${result.reason}`
+        : `${result.conduit.tradeSize} in EMT uses ${result.areaIn2.toFixed(4)} in², limit ${result.allowedIn2.toFixed(4)} in² (${result.fillPercent}%). NEC ${result.edition} Ch. 9 Tables 1, 4, 5. Needs licensed review.`;
+      ctx.emit({
+        rule: "conduit-fill", severity: "warning", elementIds: [el.id], dependencyIds: result.linkIds,
+        at: runPointAt(ctx, el), message: clip(message),
       });
     },
   },

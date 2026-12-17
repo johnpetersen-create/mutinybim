@@ -277,7 +277,20 @@ export type RunGraphNode = string;
 type Node = RunGraphNode;
 export const partNode = (partId: string, connector: string): Node => `${partId}#${connector}`;
 
-export function runNeighbours(elements: Readonly<Elements>, node: Node): Node[] {
+/** Reads that follow a takeoff onto another system's run (a relief line to the line it relieves) ask for it. */
+export interface RunNeighbourOptions {
+  /** Also cross a hosted takeoff whose run is on another system than its host. Absent: the walk stays on one system's piping. */
+  readonly acrossSystems?: boolean;
+}
+
+/**
+ * What a run graph node joins. A takeoff hosted on another system's run, or an
+ * end joined to one (a service a `SERVICE_BRANCH_POINT` row lets leave that
+ * one), is a boundary: flow
+ * sums, sizing and diagrams of either system stop there unless they pass
+ * `acrossSystems`.
+ */
+export function runNeighbours(elements: Readonly<Elements>, node: Node, opts?: RunNeighbourOptions): Node[] {
   const hash = node.indexOf("#");
   if (hash >= 0) {
     const part = elements[node.slice(0, hash)];
@@ -300,12 +313,24 @@ export function runNeighbours(elements: Readonly<Elements>, node: Node): Node[] 
     return by && elements[by.elementId]?.kind === "part" ? [partNode(by.elementId, by.port)] : [];
   }
   const out: Node[] = [];
+  const across = opts?.acrossSystems === true;
+  const ownSystem = el.kind === "run_segment" || el.kind === "run_fitting" ? el.systemId : undefined;
   for (const [, link] of linksOf(el)) {
     const other = elements[link.elementId];
+    // Joined end to end to another system's run: the same boundary as a takeoff hosted on one.
+    if (!across && ownSystem !== undefined && (other?.kind === "run_segment" || other?.kind === "run_fitting") && other.systemId !== ownSystem) continue;
     out.push(other?.kind === "part" ? partNode(other.id, link.port) : link.elementId);
   }
-  if (el.kind === "run_segment") out.push(...el.branches);
-  if (el.kind === "run_fitting" && el.host) out.push(el.host.segmentId);
+  if (el.kind === "run_segment") {
+    for (const id of el.branches) {
+      const takeoff = elements[id];
+      if (across || takeoff?.kind !== "run_fitting" || takeoff.systemId === el.systemId) out.push(id);
+    }
+  }
+  if (el.kind === "run_fitting" && el.host) {
+    const host = elements[el.host.segmentId];
+    if (across || host?.kind !== "run_segment" || host.systemId === el.systemId) out.push(el.host.segmentId);
+  }
   if (el.kind === "run_segment" || el.kind === "run_fitting") out.push(...loadPointNeighbours(elements, el.id));
   return out;
 }

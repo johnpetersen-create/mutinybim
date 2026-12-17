@@ -1,7 +1,7 @@
 import { withConnectionStandIns } from "../catalog/connection-field-point";
 import { catalogKey, connectionTypeOf, loadTemplateOf } from "../catalog/model";
 import type { LoadTemplateEntry } from "../catalog/types";
-import { addTotals, bagFromTotals, isQuantityKey, mergeBags, QUANTITIES, QUANTITY_KEYS, totalsOf, ZERO_TOTALS, type QuantityBag, type QuantityKey, type QuantityTotals } from "../quantities";
+import { addTotals, bagFromTotals, isQuantityKey, largestConnectionSizes, mergeBags, QUANTITIES, QUANTITY_KEYS, totalsOf, ZERO_TOTALS, type QuantityBag, type QuantityKey, type QuantityTotals } from "../quantities";
 import { activeServiceRegistry, serviceById } from "../services/registry";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId } from "../types";
@@ -74,7 +74,12 @@ export interface ResolvedLoadTemplate {
   readonly entry: LoadTemplateEntry;
   /** Rolled-up quantities for one unit instance (filtered to `service` when requested). */
   readonly totals: QuantityTotals;
-  /** Non-zero quantities as a `QuantityBag` for one unit instance. */
+  /**
+   * Non-zero quantities as a `QuantityBag` for one unit instance, with the
+   * largest written connection size of each kind among the items counted
+   * (`sizes`): sizes never add, so a unit with a 3 in. waste connection in it
+   * still has a 3 in. waste connection.
+   */
   readonly bag: QuantityBag;
   /** Rolled-up totals grouped by each declared load service present in the template. */
   readonly byService: Readonly<Record<string, QuantityBag>>;
@@ -111,6 +116,7 @@ export function resolveLoadTemplate(
   const serviceFilter = options.service ?? null;
   const allowedKeys = serviceFilter ? serviceQuantityKeys(serviceFilter) : null;
   let totals: QuantityTotals = ZERO_TOTALS;
+  let sizes: QuantityBag["sizes"];
   const perService = new Map<string, QuantityTotals>();
 
   const addServiceTotals = (svc: string | undefined, contribution: QuantityTotals) => {
@@ -125,6 +131,9 @@ export function resolveLoadTemplate(
     const scaled = scaleBagTotals(single, item.count ?? 1);
     addServiceTotals(item.service, scaled);
 
+    // An item that names another service's connection isn't on this pipe; one that names none belongs to every service.
+    const counted = !serviceFilter || !item.service || serviceMatches(item.service, serviceFilter);
+    if (counted) sizes = largestConnectionSizes(sizes, bag.sizes);
     if (serviceFilter) {
       if (item.service) {
         if (serviceMatches(item.service, serviceFilter)) {
@@ -148,6 +157,10 @@ export function resolveLoadTemplate(
       if (lp.groupId !== entry.sourceGroupId && part?.groupId !== entry.sourceGroupId) continue;
       const lpTotals = rawNonTemplateLoadTotals(elements, lp);
       addServiceTotals(lp.service, lpTotals);
+      if (!serviceFilter || !lp.service || serviceMatches(lp.service, serviceFilter)) {
+        const ct = lp.connectionType ? connectionTypeOf(elements, lp.connectionType) : null;
+        sizes = largestConnectionSizes(sizes, mergeBags(ct?.quantities, lp.values).sizes);
+      }
       if (serviceFilter) {
         if (lp.service) {
           if (serviceMatches(lp.service, serviceFilter)) {
@@ -171,14 +184,60 @@ export function resolveLoadTemplate(
     if (Object.keys(b).length > 0) byService[svc] = b;
   }
 
+  const summed = bagFromTotals(totals);
   return {
     entry,
     totals,
-    bag: bagFromTotals(totals),
+    bag: sizes && Object.keys(sizes).length > 0 ? { ...summed, sizes } : summed,
     byService,
     linkedLoadCount: linked.length,
     linkedLoadIds: linked.map((l) => l.id),
   };
+}
+
+/**
+ * What a template stands for on `service` (every service when none is given),
+ * by name: each counted item's label and its connection type's description,
+ * and the connection types of its source group's load points. A reader that
+ * treats a kind of connection specially (a code minimum for one device) asks
+ * here, so a typical unit is read the same as the devices it is made of.
+ * A reader that needs to check individual sizes can inspect the effective
+ * values of each counted connection before the largest sizes are selected.
+ * The quantities are for one instance, before applying the item count.
+ */
+export function loadTemplateNames(elements: Elements, templateKey: string | undefined, service?: string | null, visitSizes?: (sizes: QuantityBag["sizes"], quantities: QuantityTotals) => void): readonly string[] {
+  const entry = templateKey ? loadTemplateOf(elements, templateKey) : null;
+  if (!entry) return [];
+  const on = (svc: string | undefined) => !service || !svc || serviceMatches(svc, service);
+  const out: string[] = [];
+  const add = (name: string | undefined) => {
+    const t = (name ?? "").trim();
+    if (t !== "" && !out.includes(t)) out.push(t);
+  };
+  const visit = (ct: ReturnType<typeof connectionTypeOf>, values: QuantityBag | undefined) => {
+    if (!visitSizes) return;
+    const bag = mergeBags(ct?.quantities, values);
+    const totals = totalsOf(bag);
+    visitSizes(bag.sizes, ct ? withConnectionStandIns(ct, totals) : totals);
+  };
+  for (const item of entry.items) {
+    if (!on(item.service)) continue;
+    add(item.label);
+    const ct = item.connectionType ? connectionTypeOf(elements, item.connectionType) : null;
+    add(ct?.description);
+    visit(ct, item.values);
+  }
+  if (entry.sourceGroupId) {
+    for (const lp of elementsOfKind(elements, "load_point")) {
+      if (lp.templateKey || !on(lp.service)) continue;
+      const part = lp.attachedPartId ? elements[lp.attachedPartId] : undefined;
+      if (lp.groupId !== entry.sourceGroupId && part?.groupId !== entry.sourceGroupId) continue;
+      const ct = lp.connectionType ? connectionTypeOf(elements, lp.connectionType) : null;
+      add(ct?.description);
+      visit(ct, lp.values);
+    }
+  }
+  return out;
 }
 
 /** Resolves just the `QuantityBag` a template contributes to a load point for an optional service. */

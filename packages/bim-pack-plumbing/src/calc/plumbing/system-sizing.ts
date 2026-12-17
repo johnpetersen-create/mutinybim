@@ -1,4 +1,4 @@
-import { elementsOfKind, inPerFtLabel, isVerticalLeg, mergePipeDesign, minSlopeFor, PIPE_DESIGN_DEFAULTS, serviceOf, slopeInPerFt, specOfSize, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
+import { connectionSizeIn, elementsOfKind, inPerFtLabel, isVerticalLeg, loadAnchorOf, loadPointQuantities, loadTemplateNames, mergePipeDesign, minSlopeFor, nominalInOf, outfallOf, PIPE_DESIGN_DEFAULTS, serviceOf, slopeColumn, slopeInPerFt, slopeMeets, specOfSize, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
 import { resolvePlumbingCodeRulesFromEntry, sizingInputs } from "../../routing/pipe/plumbing-settings";
 import {
   branchCappedFlow,
@@ -25,16 +25,17 @@ import {
   type PipeWarning,
 } from "../../routing/pipe/hydraulics";
 import { buildDhwrPumpMetadata } from "../../routing/pipe/hydraulics-extras";
+import { PLUMBING_STARTER_CONNECTION_TYPES } from "../../library/plumbing";
 import { projectPlumbingSettings } from "../../routing/pipe/plumbing-catalog";
 import { z } from "zod";
 import { nominalLabel, methodCite, ipcCite, isIpcEdition, type IpcEdition, defineCalc, round, ipcTables } from "@permitzip/bim-calc";
 import { readCurve, type DemandCurve } from "../packs/hunter/curves";
 import type { ProjectCodeAdoption, CalcIssue, CalcStep, CalcValue, Citation } from "@permitzip/bim-calc";
 import { resolveDemandCurve, resolveSizingMode, type PlumbingSettings, type SizingMode } from "./settings";
-import { absZ, changeFindings, labelOf, lengthFt, MM_PER_FT, MM_PER_IN, proposalOf, segOf } from "./sizing-common";
+import { absZ, changeFindings, checkSlopePrecision, labelOf, lengthFt, MM_PER_FT, MM_PER_IN, proposalOf, segOf } from "./sizing-common";
 import { sizeStormSystem, sizeVentSystem } from "./vent-storm-sizing";
 
-const { BUILDING_DRAIN_MIN_WITH_WC_IN, findFixtureRow, TABLE_604_3, TABLE_604_5, TABLE_704_1, TABLE_710_1_1, TABLE_710_1_1_SLOPES, TABLE_710_1_2 } = ipcTables;
+const { BUILDING_DRAIN_MIN_WITH_WC_IN, DRAIN_MIN_WITH_WC_IN, findFixtureRow, TABLE_604_3, TABLE_604_5, TABLE_704_1, TABLE_710_1_1, TABLE_710_1_1_SLOPES, TABLE_710_1_2 } = ipcTables;
 
 /**
  * A drawn domestic water or sanitary system sized by the plumbing code, pipe
@@ -54,8 +55,12 @@ const { BUILDING_DRAIN_MIN_WITH_WC_IN, findFixtureRow, TABLE_604_3, TABLE_604_5,
  * - Sanitary: each pipe's drainage fixture units, by Table 710.1(1) at its
  *   slope for the building drain (the trunk from the outfall and any
  *   horizontal pipe below a stack), Table 710.1(2) for horizontal branches
- *   and stacks; 3 in. at least where a water closet drains through it; and
- *   never smaller than any pipe draining into it (IPC 704.2).
+ *   and stacks; 3 in. at least where a water closet drains through it (a
+ *   fixture, or a typical load point whose template has one in it); never
+ *   smaller than the waste connection a typical load point writes; and never
+ *   smaller than any pipe draining into it (IPC 704.2). A drawn slope reads
+ *   the table column it meets within the kernel's stored-point tolerance, and
+ *   a pipe carrying no fixture units is never reported as beyond a table.
  *
  * The result is a proposal: what each pipe needs against what is drawn, and
  * findings (undersized, larger than needed, nothing fits, no supply pressure).
@@ -73,6 +78,7 @@ export type PipeSizingFindingCode =
   | "critical_fixture_pressure_assumed"
   | "level_drain"
   | "system_slope_rule"
+  | "slope_precision"
   | "beyond_curve"
   | "not_sized_here"
   | "no_rainfall_rate"
@@ -103,6 +109,8 @@ export interface PipeSizeProposal {
   readonly carries: string;
   /** Why this size: friction, velocity, minimum size, table, or "a pipe draining into it". */
   readonly governs: string;
+  /** Drainage: a water closet drains through this segment, whether or not its minimum governs. */
+  readonly belowWaterCloset?: boolean;
   /** Water: at the proposed size. */
   readonly frictionPsiPer100Ft?: number;
   readonly velocityFps?: number;
@@ -146,6 +154,12 @@ export const WATER_FITTING_ALLOWANCE_PCT = 30;
 /** Table 604.3's least flow pressure for a fixture: used only when the system says nothing, and said so. */
 const LEAST_FIXTURE_PSI = Math.min(...TABLE_604_3.map((r) => r.psi));
 const WATER_CLOSET = /water\s*closet|toilet|\bw\.?c\.?\b/i;
+/** A typical load at or above this many DFU may hold a water closet (Table 709.1 lists a 1.6 gpf water closet at 3 or 4): the least load the sizer asks about. */
+const TYPICAL_LOAD_CLOSET_DFU = 3;
+/** Only a whole, known fixture description identifies a single non-closet drain. Never borrow the starter's load or size. */
+const SINGLE_DRAIN_FIXTURES = new Set(PLUMBING_STARTER_CONNECTION_TYPES
+  .filter((entry) => (entry.quantities?.dfu ?? 0) > 0 && !WATER_CLOSET.test(entry.description))
+  .map((entry) => entry.description.toLowerCase()));
 /** Table 604.5's usual fixture supply minimum, for a fixture the table can't be read for by name. */
 const USUAL_FIXTURE_MIN_IN = 0.5;
 const SIZED_WATER: ReadonlySet<SystemKind> = new Set(["domestic_cold_water", "domestic_hot_water"]);
@@ -231,6 +245,38 @@ function soleFixtureOf(lw: PipeLoadWalk): Map<string, string | null> {
   const out = new Map<string, string | null>();
   for (const [n, v] of served) out.set(n, v === MANY ? null : v);
   return out;
+}
+
+/**
+ * What drains in at a node, as the sizer needs it: the names of what is
+ * connected there (a fixture's family, a load point's connection type, and
+ * for a typical load point what its template counts on this system), and the
+ * waste connection a typical load point writes (`sizes.w` on its own values,
+ * its connection type or its template; 0 when none). A fixture drawn as a
+ * part has a waste connector of its own, so only its name is read.
+ */
+function drainConnectionOf(model: ModelState, system: MepSystem, n: string): { readonly names: readonly string[]; readonly wasteIn: number; readonly typical?: { readonly id: string; readonly label: string; readonly unreadableWaste?: string; readonly missingWaste: boolean } } {
+  const names: string[] = [];
+  const own = partNameOf(model, n);
+  if (own !== null) names.push(own);
+  const lp = model.elements[n];
+  // A load on a drawn part is that fixture's own: the part has the waste connector, and the sizer has always read such a fixture by name alone.
+  if (lp?.kind !== "load_point" || lp.attachedPartId || loadAnchorOf(lp).kind === "part") return { names, wasteIn: 0 };
+  // The largest readable connection cannot certify another member's written minimum.
+  let unreadableWaste: string | undefined;
+  let missingWaste = false;
+  names.push(...loadTemplateNames(model.elements, lp.templateKey, lp.service ?? system.systemKind, (sizes, quantities) => {
+    // A smaller fixture in the group cannot supply this member's missing minimum.
+    if (!sizes?.w && quantities.dfu >= TYPICAL_LOAD_CLOSET_DFU) missingWaste = true;
+    if (sizes?.w && connectionSizeIn(sizes.w) === null) unreadableWaste ??= sizes.w;
+  }));
+  // An arbitrary connection name does not establish a single fixture.
+  // A schematic group or an unreadable minimum still leaves the connection unresolved.
+  const waste = loadPointQuantities(model.elements, lp).sizes?.w;
+  const wasteIn = connectionSizeIn(waste) ?? 0;
+  if (waste && !wasteIn) unreadableWaste ??= waste;
+  const identified = !lp.templateKey && !lp.schematic && own !== null && SINGLE_DRAIN_FIXTURES.has(own.trim().toLowerCase()) && (!waste || wasteIn > 0);
+  return identified ? { names, wasteIn } : { names, wasteIn, typical: { id: lp.id, label: lp.mark || lp.templateKey || lp.id, unreadableWaste, missingWaste } };
 }
 
 export type SizingOutcome ={ ok: true; sizing: PipeSystemSizing; steps: CalcStep[]; cites: Citation[] } | { ok: false; reason: string };
@@ -644,22 +690,28 @@ const minSlope = (nominalIn: number) => TABLE_704_1.find((b) => nominalIn <= b.m
  * (null slope: level, so each size at its Table 704.1 minimum). A size whose
  * minimum slope is steeper than the drawn fall doesn't qualify.
  */
-function drainSize(role: PipeSizingRole, dfu: number, slope: number | null, closet: boolean, systemMinSlope: (nominalIn: number) => number = () => 0): number | null {
+function drainSize(role: PipeSizingRole, dfu: number, slope: RunSegment | null, closet: boolean, systemMinSlope: (nominalIn: number) => number = () => 0): number | null {
   const required = (nominalIn: number) => Math.max(minSlope(nominalIn), systemMinSlope(nominalIn));
+  const eligible = (size: number) => slope === null || slopeMeets(slope, required(size));
   if (role === "building_drain") {
     for (const row of TABLE_710_1_1) {
       if (closet && row.nominalIn < BUILDING_DRAIN_MIN_WITH_WC_IN) continue;
-      const need = required(row.nominalIn);
-      if (slope !== null && slope < need - 1e-9) continue;
-      const at = slope ?? need;
-      const idx = TABLE_710_1_1_SLOPES.map((v, i) => [v, i] as const).filter(([v]) => v <= at + 1e-9).pop()?.[1];
-      const max = idx === undefined ? null : row.maxDfu[idx];
+      if (!eligible(row.nominalIn)) continue;
+      const idx = slopeColumn(TABLE_710_1_1_SLOPES, slope ?? required(row.nominalIn));
+      const max = idx < 0 ? null : row.maxDfu[idx];
       if (max !== null && max !== undefined && max >= dfu) return row.nominalIn;
     }
     return null;
   }
   if (role === "stack") return TABLE_710_1_2.find((r) => r.stackUpTo3 !== null && r.stackUpTo3 >= dfu)?.nominalIn ?? null;
-  return TABLE_710_1_2.find((r) => r.branch >= dfu && (slope === null || slope >= required(r.nominalIn) - 1e-9))?.nominalIn ?? null;
+  return TABLE_710_1_2.find((r) => r.branch >= dfu && eligible(r.nominalIn))?.nominalIn ?? null;
+}
+
+/** Outfalls receive flow. A missing fixture-unit value there is not an unread load. */
+export function isUnknownDrainLoad(model: Pick<ModelState, "elements">, finding: PipeSizingFinding): boolean {
+  if (finding.code !== "walk" || finding.severity !== "warning") return false;
+  const el = finding.elementId ? model.elements[finding.elementId] : undefined;
+  return !(el && outfallOf(el, model.elements));
 }
 
 function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mode: ReturnType<typeof systemSizingMode>): SizingOutcome {
@@ -680,19 +732,42 @@ function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mod
     const fromSys = minSlopeFor(nominalIn, design);
     return system.design?.pipe?.slopes ? fromSys : Math.max(fromSys, configuredSlopeFor(nominalIn));
   };
-  for (const lw of walks(model, system, findings)) {
+  const pieces = walks(model, system, findings);
+  // Where the walk warned (a fixture with no drainage fixture units): what drains from there is unknown, not zero.
+  const unknownLoadAt = new Set(findings.filter((f) => f.elementId !== null && isUnknownDrainLoad(model, f)).map((f) => f.elementId as string));
+  for (const lw of pieces) {
     const order = lw.walk.order;
     const kids = (n: string) => lw.walk.children.get(n) ?? [];
     // Upstream is down the tree: the outfall is the root, fixtures are leaves.
     const stackBelow = new Map<string, boolean>();
     const closetBelow = new Map<string, boolean>();
+    // The largest waste connection a typical load point upstream writes (in.): the drain it shares is never smaller (704.2).
+    const wasteBelow = new Map<string, number>();
+    // An unread load or connection invalidates the shared path to the outfall, even alongside known loads.
+    const unknownBelow = new Set<string>();
     for (let i = order.length - 1; i >= 0; i--) {
       const n = order[i];
       if (n === undefined) continue;
       const seg = segOf(model, n);
-      const name = partNameOf(model, n);
+      const drains = drainConnectionOf(model, system, n);
+      // The DFU threshold applies only to missing closet information.
+      // An explicit minimum that cannot be read blocks sizing independently.
+      const ownDfu = lw.own.get(n) ?? 0;
+      const missingMinimum = drains.wasteIn <= 0 || (drains.typical?.missingWaste && drains.wasteIn < DRAIN_MIN_WITH_WC_IN);
+      const unclear = ownDfu >= TYPICAL_LOAD_CLOSET_DFU && missingMinimum && !drains.names.some((name) => WATER_CLOSET.test(name));
+      if (drains.typical?.unreadableWaste) {
+        unknownBelow.add(n);
+        const load = unclear ? ` carries ${round(ownDfu, 2)} DFU but doesn't say whether it includes a water closet and` : "";
+        findings.push({ code: "walk", severity: "warning", elementId: drains.typical.id, message: `${drains.typical.label}${load} has a waste connection written as ${drains.typical.unreadableWaste}. Give its size in inches. Drains below it are left as drawn.` });
+      } else if (drains.typical && unclear) {
+        unknownBelow.add(n);
+        findings.push({ code: "walk", severity: "warning", elementId: drains.typical.id, message: `${drains.typical.label} carries ${round(ownDfu, 2)} DFU but doesn't say whether it includes a water closet: its drains are left as drawn. Name the water closet on it or give its waste connection in inches (sizes.w: '3"'), so no drain below it is sized under 3 in.` });
+      }
+      if (unknownLoadAt.has(n.includes("#") ? pipeNodeId(n) : n)) unknownBelow.add(n);
+      else if (kids(n).some((k) => unknownBelow.has(k))) unknownBelow.add(n);
       stackBelow.set(n, (seg !== null && isVerticalLeg({ x: seg.end.x - seg.start.x, y: seg.end.y - seg.start.y, z: seg.end.z - seg.start.z })) || kids(n).some((k) => stackBelow.get(k) === true));
-      closetBelow.set(n, (name !== null && WATER_CLOSET.test(name)) || kids(n).some((k) => closetBelow.get(k) === true));
+      closetBelow.set(n, drains.names.some((name) => WATER_CLOSET.test(name)) || kids(n).some((k) => closetBelow.get(k) === true));
+      wasteBelow.set(n, Math.max(drains.wasteIn, ...kids(n).map((k) => wasteBelow.get(k) ?? 0)));
     }
     // The trunk: from the outfall, always into the branch carrying the most.
     const trunk = new Set<string>();
@@ -718,7 +793,9 @@ function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mod
         findings.push({ code: "walk", severity: "info", elementId: seg.id, message: "Stacks are sized as three branch intervals or fewer (Table 710.1(2))." });
       }
       const closet = closetBelow.get(n) === true;
-      const drawnSlope = slope !== null && slope > 0 ? slope : null;
+      const wasteIn = wasteBelow.get(n) ?? 0;
+      const drawnSlope = slope !== null && slope > 0 ? seg : null;
+      if (drawnSlope && dfu > 0) checkSlopePrecision(seg, label, [...TABLE_710_1_1_SLOPES, effectiveSystemMinSlope(nominalInOf(seg.size))], findings);
       const sizeIn = drainSize(role, dfu, drawnSlope, closet, effectiveSystemMinSlope);
       const byCodeAlone = drainSize(role, dfu, drawnSlope, closet);
       if (sizeIn !== null && byCodeAlone !== null && sizeIn > byCodeAlone + 1e-9 && !stricterNoted) {
@@ -726,13 +803,25 @@ function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mod
         findings.push({ code: "system_slope_rule", severity: "warning", elementId: system.id, message: `${system.name}'s minimum slopes are steeper than Table 704.1 (the model's built-in ${inPerFtLabel(effectiveSystemMinSlope(byCodeAlone))} for ${nominalLabel(byCodeAlone)}" against the code's ${inPerFtLabel(minSlope(byCodeAlone))}), so some drains are sized a size up to keep their drawn fall. Set the system's slopes from Table 704.1 to size them at the code's minimum.` });
       }
       const carries = `${round(dfu, 2)} DFU${slope !== null ? ` at ${round(slope, 3)} in/ft` : ""}`;
+      if (unknownBelow.has(n)) {
+        const reason = dfu <= 0 ? "drains a fixture with no drainage fixture units" : "has an upstream load or waste connection that could not be checked";
+        findings.push({ code: "not_sized_here", severity: "warning", elementId: seg.id, message: `The ${label} ${reason}, so it isn't sized. Check the fixture units and waste connections, then size again.` });
+        continue;
+      }
       if (sizeIn === null) {
+        // Nothing drains through it (a capped stub, a future connection): no load is beyond a table, so it is left as drawn and not reported.
+        if (dfu <= 0) continue;
         findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: `${carries} on the ${label} is beyond Table ${role === "building_drain" ? "710.1(1)" : "710.1(2)"}${role === "building_drain" ? " at that slope" : ""}` });
         continue;
       }
-      // A water closet's horizontal branch is at least 3 in. as well.
-      const inches = closet && role === "horizontal_branch" ? Math.max(sizeIn, 3) : sizeIn;
-      const governs = role === "building_drain" ? `Table 710.1(1)${closet ? ", 3 in. with a water closet" : ""}` : role === "stack" ? "Table 710.1(2), stack" : `Table 710.1(2), horizontal branch${closet && inches > sizeIn ? ", 3 in. with a water closet" : ""}`;
+      // A water closet's horizontal branch and stack are at least 3 in. as well (704.2: its 3 in. connection isn't reduced downstream).
+      const withCloset = closet && role !== "building_drain" ? Math.max(sizeIn, DRAIN_MIN_WITH_WC_IN) : sizeIn;
+      // Nor is the waste connection a typical load point writes (a bath group's 3 in.).
+      const inches = Math.max(withCloset, wasteIn);
+      // Table 710.1(1) note a holds a building drain to 3 in. with a water closet; Table 710.1(2) has no such rule, so a branch or stack is held by 704.2.
+      const belowCloset = withCloset > sizeIn ? "; 3 in. below a water closet (704.2)" : "";
+      const table = role === "building_drain" ? `Table 710.1(1)${closet ? ", 3 in. with a water closet" : ""}` : role === "stack" ? `Table 710.1(2), stack${belowCloset}` : `Table 710.1(2), horizontal branch${belowCloset}`;
+      const governs = inches > withCloset + 1e-9 ? `a ${nominalLabel(wasteIn)} in. waste connection drains into it (704.2)` : table;
       required.set(n, { inches, role, carries, governs });
     }
     // IPC 704.2: never smaller than any pipe draining into it.
@@ -751,14 +840,18 @@ function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mod
       if (!seg) continue;
       let inches = finalIn.get(n) ?? own.inches;
       const spec = seg.size.shape === "pipe" ? specOfSize(seg.size) : null;
-      const listed = spec ? [...spec.sizes].map((s) => s.nominalIn).sort((a, b) => a - b).find((s) => s >= inches - 1e-9) : inches;
+      if (!spec) {
+        findings.push({ code: "not_sized_here", severity: "warning", elementId: seg.id, message: `The ${labelOf(model, seg)} has no matching pipe product. Select a listed product before sizing it.` });
+        continue;
+      }
+      const listed = [...spec.sizes].map((s) => s.nominalIn).sort((a, b) => a - b).find((s) => s >= inches - 1e-9);
       if (listed === undefined) {
         findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: `${spec?.name ?? "This pipe"} doesn't come as large as ${nominalLabel(inches)}" (the ${labelOf(model, seg)})` });
         continue;
       }
       const raised = inches > own.inches + 1e-9;
       inches = listed;
-      proposals.push(proposalOf(seg, labelOf(model, seg), own.role, inches, own.carries, raised ? "a larger pipe drains into it (704.2)" : own.governs));
+      proposals.push(proposalOf(seg, labelOf(model, seg), own.role, inches, own.carries, raised ? "a larger pipe drains into it (704.2)" : own.governs, { belowWaterCloset: closetBelow.get(n) === true }));
     }
   }
   cites.push(methodCite("Direction of flow", "a drain is never reduced in size in the direction of flow", "IPC 704.2"));

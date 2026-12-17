@@ -1,6 +1,6 @@
 import { activeClassRegistry, asRevision, classSolidsOf, hasClassSolids, landImport, listDisciplines, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, type IfcExportOptions, type IfcExportReport } from "./export";
-import { importIfc, schemaEntity } from "./import";
+import { GeometryReader, importIfc, schemaEntity } from "./import";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "./read";
 import { isInstantiableEntity } from "./schema-ifc4x3";
 
@@ -91,6 +91,37 @@ function refIds(t: StepToken | undefined): number[] {
   if (t.kind === "ref") return [t.id];
   if (t.kind === "list") return t.items.flatMap((i) => (i.kind === "ref" ? [i.id] : []));
   return [];
+}
+
+/**
+ * An IfcRoof decomposed into one ROOF slab has its physical representation on
+ * that slab. Confirm the placement chain and real Body items before crediting it.
+ * A missing part, duplicate aggregate or empty shape remains a failed export.
+ */
+export function representedRoofAssemblies(step: StepFile): ReadonlySet<number> {
+  const seen = new Set<number>();
+  const complete = new Set<number>();
+  const geo = new GeometryReader(step, 1);
+  for (const rel of step.entities.values()) {
+    if (rel.type !== "IFCRELAGGREGATES") continue;
+    const roof = geo.entity(rel.args[4]);
+    if (roof?.type !== "IFCROOF" || roof.args[6]?.kind !== "null") continue;
+    if (seen.has(roof.id)) {
+      complete.delete(roof.id);
+      continue;
+    }
+    seen.add(roof.id);
+    const parts = rel.args[5];
+    if (parts?.kind !== "list" || parts.items.length !== 1) continue;
+    const slab = geo.entity(parts.items[0]);
+    if (slab?.type !== "IFCSLAB" || enumOf(slab.args[8]) !== "ROOF") continue;
+    const ownerPlace = geo.entity(roof.args[5]);
+    const place = geo.entity(slab.args[5]);
+    if (!ownerPlace || !place || geo.entity(place.args[0]) !== ownerPlace || !geo.readsLocalPlacement(slab.args[5])) continue;
+    const items = geo.bodyItems(slab.args[6]);
+    if (items.length > 0 && items.every((item) => geo.readsPolygonalExtrusion(item))) complete.add(roof.id);
+  }
+  return complete;
 }
 
 function activeCountsByKind(model: ModelState): Record<string, number> {
@@ -204,6 +235,7 @@ export function scoreIfcExport(model: ModelState, opts: ScoreIfcExportOptions): 
 
   const warnings = warningsBySource(exported.report);
   const hostByCovering = coveringHosts(step, guidToElementId);
+  const roofBodies = representedRoofAssemblies(step);
   const findings: IfcScoreFinding[] = [];
   const bodilessSilentByEntity: Record<string, number> = {};
   let bodilessSilent = 0;
@@ -234,7 +266,7 @@ export function scoreIfcExport(model: ModelState, opts: ScoreIfcExportOptions): 
       });
     }
 
-    if (e.args[6]?.kind !== "ref") {
+    if (e.args[6]?.kind !== "ref" && !roofBodies.has(e.id)) {
       const warned = elementId !== undefined && (insulation
         ? (srcEl?.kind === "run_segment" && warnings.runInsulation.has(elementId)) ||
           (srcEl?.kind === "run_fitting" && warnings.fittingInsulation)
