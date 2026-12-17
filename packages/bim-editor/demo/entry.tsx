@@ -112,7 +112,7 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
   void firmParts?.recoverPending((ok, message) => ok ? host.notify.success(message) : host.notify.error(message))
 }
 
-function showStartupError(err: unknown, loadingConfig: boolean) {
+const showStartupError = (err: unknown, loadingConfig: boolean) => {
   console.error(loadingConfig ? '[editor-demo] could not read the dev server configuration' : '[editor-demo] could not open the editor')
   const message = document.createElement('p')
   message.setAttribute('role', 'alert')
