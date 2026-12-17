@@ -260,6 +260,15 @@ describe("importIfc: what isn't exactly an upright prism or cylinder stays linke
     proxy(t, [0, 0, 0], t.body([t.extrude(profile, 1000)]));
   }, only("an outline with holes")));
 
+  it.each([
+    ["IFCCARTESIANPOINTLIST3D", "((0.,0.,0.),(600.,0.,0.),(600.,250.,80.),(0.,500.,0.))", "(IFCLINEINDEX((1,2,3,4,1)))"],
+    ["IFCCARTESIANPOINTLIST2D", "((0.,0.),(600.,$),(600.,250.),(0.,500.),(0.,0.))", "$"],
+  ])("never projects an unverified %s into a solid", (kind, coords, segments) => linked((t) => {
+    const pts = t.add(kind, coords);
+    const curve = t.add("IFCINDEXEDPOLYCURVE", `#${pts},${segments},.F.`);
+    proxy(t, [0, 0, 0], t.body([t.extrude(t.add("IFCARBITRARYCLOSEDPROFILEDEF", `.AREA.,$,#${curve}`), 1000)]));
+  }, NOT_EXACT));
+
   it("an outline with an arc in it", () => linked((t) => {
     const pts = t.add("IFCCARTESIANPOINTLIST2D", "((0.,0.),(600.,0.),(600.,300.),(300.,500.),(0.,300.))");
     const curve = t.add("IFCINDEXEDPOLYCURVE", `#${pts},(IFCLINEINDEX((1,2,3)),IFCARCINDEX((3,4,5)),IFCLINEINDEX((5,1))),.F.`);

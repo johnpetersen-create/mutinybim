@@ -139,6 +139,7 @@ describe("prismFromEvidence: from faces, every one checked", () => {
     ["a side is missing", (list) => list.slice(0, -1)],
     ["a side is turned inward", (list) => list.map((f, i) => (i === 3 ? [...f].reverse() : f))],
     ["the bottom is turned up", (list) => list.map((f, i) => (i === 0 ? [...f].reverse() : f))],
+    ["a top face doubles back along an internal edge", (list) => list.map((f, i) => i === 1 ? [f[0]!, P(50, 50, 1000), ...f] : f)],
     ["a face is there twice", (list) => [...list, list[2]!]],
     ["the top is a different outline", (list) => list.map((f, i) => (i === 1 ? [P(0, 0, 1000), P(600, 0, 1000), P(600, 200, 1000), P(0, 500, 1000)] : f))],
     ["a corner is at a third height", (list) => list.map((f, i) => (i === 2 ? [P(0, 0, 0), P(600, 0, 0), P(600, 0, 600), P(0, 0, 1000)] : f))],

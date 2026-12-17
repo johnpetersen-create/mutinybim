@@ -496,12 +496,16 @@ export class GeometryReader {
     if (profile.type !== "IFCARBITRARYCLOSEDPROFILEDEF" || profile.args.length !== 3) return null;
     const curve = this.entity(profile.args[2]);
     if (curve?.type !== "IFCINDEXEDPOLYCURVE") return null;
+    // The display reader can project a 3D list and fill in missing numbers.
+    // Exact imports require every coordinate, including intermediate points.
+    const points = this.entity(curve.args[0]);
+    const coords = points?.args[0];
+    if (points?.type !== "IFCCARTESIANPOINTLIST2D" || coords?.kind !== "list" || !coords.items.every((c) => numberList(c, 2))) return null;
     const segments = curve.args[1];
     if (segments?.kind === "list") return segments.items.every((s) => s.kind === "typed" && s.type === "IFCLINEINDEX") && segmentsClose(curve) && this.curvePoints(curve) ? "extrusion" : null;
     // No segments: the points in order, the last the first again.
-    const coords = this.entity(curve.args[0])?.args[0];
-    const [first, last] = coords?.kind === "list" ? [coords.items[0], coords.items.at(-1)] : [];
-    return coords?.kind === "list" && coords.items.length >= 4 && numberList(first, 2) && numberList(last, 2)
+    const [first, last] = [coords.items[0], coords.items.at(-1)];
+    return segments?.kind === "null" && coords.items.length >= 4 && numberList(first, 2) && numberList(last, 2)
       && first.items.every((v, i) => v.value === last.items[i]?.value) && this.curvePoints(curve) ? "extrusion" : null;
   }
 

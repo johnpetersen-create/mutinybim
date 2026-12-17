@@ -18,6 +18,7 @@ import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
 import { partGeometryReady, partMesh } from "../part-model/engine";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
+import { isConvexRing, signedPolygonArea } from "../placement/area-pieces";
 import { triangulateSimplePolygon } from "./polygon-clip";
 import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
@@ -119,37 +120,26 @@ export function hull2(points: readonly Vec2[]): Vec2[] {
   return [...lower.slice(0, -1), ...upper.slice(0, -1)];
 }
 
-/** Whether a plan outline turns one way only at every corner (convex), whichever way round it runs. */
-function convex(outline: readonly Vec2[]): boolean {
-  let sign = 0;
-  for (let i = 0; i < outline.length; i++) {
-    const a = outline[i]!, b = outline[(i + 1) % outline.length]!, c = outline[(i + 2) % outline.length]!;
-    const turn = Math.sign((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x));
-    if (turn !== 0 && sign !== 0 && turn !== sign) return false;
-    if (turn !== 0) sign = turn;
-  }
-  return true;
-}
-
 /**
  * A simple outline pushed up from z0 to z1 as a closed mesh, faces turned out: its top and bottom triangulated, one
  * quad per side. Null when the triangles don't cover it exactly from its own corners (then the caller draws its hull).
  */
 function prismMesh(outline: readonly Vec2[], z0: number, z1: number): { positions: Float64Array; indices: Uint32Array } | null {
-  const area = (pts: readonly Vec2[]) => pts.reduce((sum, p, i) => sum + p.x * pts[(i + 1) % pts.length]!.y - pts[(i + 1) % pts.length]!.x * p.y, 0) / 2;
-  const ring = area(outline) < 0 ? [...outline].reverse() : [...outline];
+  const ring = signedPolygonArea(outline) < 0 ? [...outline].reverse() : [...outline];
   const n = ring.length;
   const at = new Map(ring.map((p, i) => [`${p.x},${p.y}`, i]));
-  const tris = triangulateSimplePolygon(ring);
+  const tris = triangulateSimplePolygon(ring, true);
+  if (tris.length !== n - 2) return null;
   const caps: number[] = [];
   let covered = 0;
   for (const tri of tris) {
     const ids = tri.map((p) => at.get(`${p.x},${p.y}`));
     if (ids.some((i) => i === undefined)) return null;
     caps.push(...(ids as number[]));
-    covered += area(tri);
+    covered += signedPolygonArea(tri);
   }
-  if (!(z1 > z0) || Math.abs(covered - area(ring)) > 1e-6 * Math.max(1, area(ring))) return null;
+  const area = signedPolygonArea(ring);
+  if (!(z1 > z0 && area > 0) || Math.abs(covered - area) > 1e-6 * Math.max(1, area)) return null;
   const positions = new Float64Array(n * 6);
   ring.forEach((p, i) => {
     positions.set([p.x, p.y, z0], i * 3);
@@ -293,7 +283,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
         } else {
           const outline = prim.profile.map((q) => world(q.x, q.y));
           // An outline with a notch (an L, a T) is a mesh of itself; a piece is convex, so it would fill the notch.
-          const shape: ReturnType<typeof prismMesh> = modeled || mesh || convex(outline) ? null : prismMesh(outline, z + prim.z, z + prim.z + prim.height);
+          const shape: ReturnType<typeof prismMesh> = modeled || mesh || isConvexRing(outline) ? null : prismMesh(outline, z + prim.z, z + prim.z + prim.height);
           if (shape) mesh = shape;
           else pieces.push(prism(hull2(outline), z + prim.z, z + prim.z + prim.height));
         }

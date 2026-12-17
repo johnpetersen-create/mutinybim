@@ -54,6 +54,15 @@ describe("elementSolid: a part's extrusion", () => {
     expect(volume).toBeCloseTo((1200 * 400 + 400 * 600) * 900, 0);
   });
 
+  it("keeps a narrow return and its full notch even at survey coordinates", () => {
+    const profile: Q[] = [[0, 0], [600, 0], [600, 0.2], [200, 0.2], [200, 500], [0, 500]];
+    const { model: m, part } = model(profile);
+    const moved = { ...part, position: { x: 500000000, y: 4000000000 }, rotationDeg: 31 };
+    const mesh = elementSolid(m, moved, 0)?.mesh;
+    expect(mesh?.positions).toHaveLength(2 * profile.length * 3);
+    expect(mesh?.indices).toHaveLength((2 * (profile.length - 2) + 2 * profile.length) * 3);
+  });
+
   it("stays a piece when its outline is convex", () => {
     const { model: m, part } = model(TRIANGLE);
     const solid = elementSolid(m, part, 0);

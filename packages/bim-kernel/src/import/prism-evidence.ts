@@ -1,3 +1,4 @@
+import { signedPolygonArea } from "../placement/area-pieces";
 import type { Vec2 } from "../types";
 import type { ImportGeometry, ImportPoint } from "./types";
 
@@ -47,7 +48,7 @@ export function prismFromEvidence(geometry: ImportGeometry, hintDeg = 0): Eviden
     const bottom = Math.min(z0, z0 + along.z);
     if (evidence === "circle") {
       const circle = solid.circle;
-      if (!circle || !finite(circle.centre) || !(circle.radius > EPS_MM) || Math.abs(circle.centre.z - z0) > EPS_MM) return null;
+      if (!circle || !finite(circle.centre) || !Number.isFinite(circle.radius) || !(circle.radius > EPS_MM) || Math.abs(circle.centre.z - z0) > EPS_MM) return null;
       return { origin: { x: circle.centre.x, y: circle.centre.y, z: bottom }, rotationDeg: turn(hintDeg), height: steady(height), shape: { kind: "cylinder", radius: steady(circle.radius) } };
     }
     const ring = simpleRing(base.map((p) => ({ x: p.x, y: p.y })));
@@ -131,6 +132,9 @@ export function matchesPrismFaces(faces: readonly (readonly ImportPoint[])[], pr
   const edges = new Set<string>();
   const pointKey = (p: ImportPoint) => `${p.x},${p.y},${p.z}`;
   for (const face of faces) {
+    const keys = face.map(pointKey);
+    // A retraced spike can cancel in both the area and paired-edge checks.
+    if (new Set(keys).size !== keys.length) return false;
     const pts = face.map(local);
     const zAt = (z: number) => (Math.abs(z) <= EPS_MM ? 0 : Math.abs(z - h) <= EPS_MM ? 1 : -1);
     const levels = pts.map((p) => zAt(p.z));
@@ -138,6 +142,7 @@ export function matchesPrismFaces(faces: readonly (readonly ImportPoint[])[], pr
     const plan = pts.map((p) => ({ x: p.x, y: p.y }));
     if (levels.every((l) => l === levels[0])) {
       // The bottom faces down (clockwise from above), the top up; each within the outline.
+      if (!Array.isArray(simpleRing(plan))) return false;
       const twice = area(plan);
       const top = levels[0] === 1;
       if (!((top ? twice : -twice) > 0) || !within(plan, profile)) return false;
@@ -151,11 +156,12 @@ export function matchesPrismFaces(faces: readonly (readonly ImportPoint[])[], pr
       const length = Math.hypot(q.x - p.x, q.y - p.y);
       const t = (v: ImportPoint) => ((v.x - p.x) * (q.x - p.x) + (v.y - p.y) * (q.y - p.y)) / length;
       // Seen from outside the edge runs left to right along t: the loop is then counter-clockwise in (t, z).
-      const twice = area(pts.map((v) => ({ x: t(v), y: v.z })));
+      const upright = pts.map((v) => ({ x: t(v), y: v.z }));
+      if (!Array.isArray(simpleRing(upright))) return false;
+      const twice = area(upright);
       if (!(twice > 0)) return false;
       cover.sides[side] = cover.sides[side]! + twice;
     }
-    const keys = face.map(pointKey);
     for (const [i, from] of keys.entries()) {
       const edge = `${from}>${keys[(i + 1) % keys.length]}`;
       if (edges.has(edge)) return false;
@@ -261,12 +267,7 @@ function side(a: Vec2, b: Vec2, p: Vec2): number {
 
 /** Twice the signed area, counter-clockwise positive. */
 function area(poly: readonly Vec2[]): number {
-  let sum = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const p = poly[i]!, q = poly[(i + 1) % poly.length]!;
-    sum += p.x * q.y - q.x * p.y;
-  }
-  return sum;
+  return 2 * signedPolygonArea(poly);
 }
 
 function offLine(p: Vec2, a: Vec2, b: Vec2): number {
