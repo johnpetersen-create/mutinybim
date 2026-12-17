@@ -10,7 +10,9 @@
  * - Registered `electrical.photometrics_site` calc & Exterior Luminaire Schedule form
  */
 import {
+  builtinFormTemplate,
   DEFAULT_SETTINGS,
+  evaluateFormSchedule,
   executeCommand,
   withUpgradePolicy,
   type Command,
@@ -198,6 +200,39 @@ describe("Phase 3 (#318) Exterior Site Photometrics (Electrical Pack)", () => {
     const calcRes = runPackCalc(ELEC_SET, { calc: "electrical.photometrics_site", inputs: { gridSpacingFt: 15 }, model: compliant });
     expect(calcRes.ok).toBe(true);
     expect(PHOTOMETRIC_FORM_ROWS.some((r) => r.kind === "exterior_luminaire_schedule")).toBe(true);
+  });
+
+  test("a saved luminaire schedule switches the mounting height and heading together without changing the photometry", () => {
+    const original = exteriorLightingModel(80, 30);
+    const kind = "exterior_luminaire_schedule";
+    const template = builtinFormTemplate(kind);
+    // A saved template can have reordered columns and a custom label on the same field.
+    const height = template.body.columns.find((c) => c.value === "{mh_ft}")!;
+    const def = {
+      kind,
+      template: { ...template, body: { ...template.body, columns: [
+        { ...height, heading: "HEIGHT (FT)" },
+        { heading: "TYPE (FT)", value: "{type}" },
+        ...template.body.columns,
+      ] } },
+    } as const;
+    const before = evaluateFormSchedule(original, def);
+    const metric = runCmds(original, [{ type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" }]);
+    const after = evaluateFormSchedule(metric, def);
+    expect(before.grid.headings).toEqual(expect.arrayContaining(["HEIGHT (FT)", "MH (FT)"]));
+    expect(before.grid.rows[0]?.[0]).toBe("20.0'");
+    expect(after.grid.headings).toEqual(expect.arrayContaining(["HEIGHT (M)", "MH (M)", "TYPE (FT)"]));
+    expect(after.grid.rows[0]?.[0]).toBe("6.10 m");
+    expect(after.grid.rows[0]?.[after.grid.headings.indexOf("MH (M)")]).toBe("6.10 m");
+    expect(after.grid.rowIds).toEqual(before.grid.rowIds);
+    expect(after.notes).toEqual(before.notes);
+    expect(height.heading).toBe("MH (FT)");
+    expect(evaluateExteriorSitePhotometrics(metric, { gridSpacingFt: 10 })).toEqual({
+      ...evaluateExteriorSitePhotometrics(original, { gridSpacingFt: 10 }),
+      elapsedMs: expect.any(Number),
+    });
+    const restored = runCmds(metric, [{ type: "set_model_unit_system", unitSystem: "imperial", expected: "metric" }]);
+    expect(evaluateFormSchedule(restored, def)).toEqual(before);
   });
 
   test("3D building shadow occlusion blocks direct light behind building footprint", () => {

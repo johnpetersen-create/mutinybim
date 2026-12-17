@@ -26,6 +26,8 @@ import {
   supersededBuiltinPartTypes,
   ceilingGrid,
   ceilingGridCellCenter,
+  compareAssetBases,
+  generateAssetBasis,
   connectionTypeOf,
   elementTypeSize,
   elementTypeValue,
@@ -54,6 +56,7 @@ import {
   previewGroupAssignment,
   previewWallGapRepair,
   querySurfaceElevation,
+  round,
   resolveLoadTemplate,
   reviewNativeSubsystem,
   reviewNativeSubsystemAssembly,
@@ -73,6 +76,7 @@ import {
   ZERO_TOTALS,
   type AnalyticalSurface,
   type AssemblyThermalSummary,
+  type AssetDesignBasis,
   type Ceiling,
   type CeilingGrid,
   type Command,
@@ -113,6 +117,7 @@ import { isPrecastSection, memberSectionById, sectionProblem, STRUCTURAL_MATERIA
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, to as qtyIn, type Measure } from "@permitzip/bim-units";
+import { placeAssetMembers } from "./asset-basis-placement";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { reviewSpaceRegionEditCarry, spaceRegionEditBasis, type SpaceRegionEditBasis, type SpaceRegionEditCarry } from "./kit-space-edit-carry";
 export type { SpaceRegionEditBasis, SpaceRegionEditCarry } from "./kit-space-edit-carry";
@@ -997,6 +1002,32 @@ export const building = {
   /** Review named handling routes and equipment against saved plan footprints. */
   materialFlow,
   compareMaterialFlowAlternatives,
+  /** Checked dimensions, axis slopes, rectangular 3D members and section intersections. No model edit. */
+  previewAssetBasis(basis: AssetDesignBasis) {
+    return generateAssetBasis(basis);
+  },
+  /** Compare revisions of one design basis by stable ID. A registered frame change is reported separately. */
+  compareAssetBases(previous: AssetDesignBasis, revised: AssetDesignBasis) {
+    return compareAssetBases(previous, revised);
+  },
+  /** Author fresh native datum lines and specified 3D member candidates; no overwrite or approval of engineering. */
+  placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { readonly level: string; readonly reviewedSha256: string }) {
+    const proof = generateAssetBasis(basis);
+    if (proof.sha256 !== spec.reviewedSha256) throw new ScriptRunError("The design basis changed since review. Preview the new revision before placing datum lines.");
+    // The local geometry is deliberately independent of a verified shared-survey transform.
+    // Native datum coordinates are quantized by create_element; never round an authored grid silently.
+    for (const row of proof.grids) {
+      for (const point of [row.a, row.b]) if ([point.x, point.y].some((n) => Math.abs(n - round(n)) > 1e-8)) {
+        throw new ScriptRunError("This native grid requires positions on the model's 0.001 mm placement grid. The exact design basis remains available for review.");
+      }
+    }
+    const levelId = levelOf(ctx, spec.level);
+    const grids = proof.grids.map((row): CreateElement => ({
+      type: "create_element", elementId: row.id, levelId, kind: "grid",
+      placement: { kind: "line", start: { x: row.a.x, y: row.a.y }, end: { x: row.b.x, y: row.b.y } }, label: row.label,
+    }));
+    return { gridIds: grids.map((grid) => grid.elementId), ...placeAssetMembers(ctx, proof, levelId, grids), proof };
+  },
   /** Sets the model's display unit system (`"imperial"` or `"metric"`). No-op when the model already uses `unitSystem`; otherwise emits `set_model_unit_system`. */
   setUnitSystem(ctx: ScriptContext, unitSystem: "imperial" | "metric"): void {
     if (unitSystem !== "imperial" && unitSystem !== "metric") {

@@ -83,6 +83,7 @@ export const UNIT_CODES = [
   "%",
   "in/ft",
   "ft/ft",
+  "m/m",
   "ea",
   "ls",
   "occ",
@@ -294,7 +295,7 @@ export const UNIT_CODES = [
 export const KIND_UNITS = {
   dimensionless: ["1", "%"],
   ratio: ["1", "%"],
-  slope: ["1", "%", "in/ft", "ft/ft"],
+  slope: ["1", "%", "in/ft", "ft/ft", "m/m"],
   count: ["ea", "ls"],
   occupants: ["occ"],
   length: ["m", "mm", "cm", "km", "in", "ft", "yd", "mi", "ftUS"],

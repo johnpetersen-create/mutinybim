@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * #1307: on project 6271 `set_element_values` refused "sewer_invert is a parameter of Part SEWER-OUT-1's type; set it
+ * #1307: `set_element_values` refused "sewer_invert is a parameter of Part SEWER-OUT-1's type; set it
  * with set_parameters". The type defines `sewer_invert` as an *instance* parameter, and `set_parameters` with scope
  * "instance" worked. The refusal now says which kind of parameter the key is and gives the exact call that sets it:
  * scope "instance" for an instance parameter, scope "type" (every part of that type changes) for a type parameter.

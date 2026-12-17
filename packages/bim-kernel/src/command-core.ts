@@ -1,6 +1,7 @@
 import { loadPointFingerprint } from "./load-points/fingerprint";
 import { shareLoadIndex } from "./requirements/load-index";
 import { distance } from "./geometry";
+import type { StoryRead } from "./story-reads";
 import { KernelError, type KernelErrorCode, type TrackedReader } from "./model";
 import { recomputeDerivedAfter } from "./derived";
 import { markKnownIssues } from "./network";
@@ -66,6 +67,8 @@ export interface ExecuteOk {
   readonly addedConnections: readonly Connection[];
   /** Server-derived: every element read, with the version seen. */
   readonly readSet: Readonly<Record<string, number>>;
+  /** Effective spans for approval, including levels created by this edit. */
+  readonly resolvedStoreys?: readonly StoryRead[];
   readonly authored: readonly AuthoredWrite[];
   readonly intents: readonly IntentPredicate[];
   /** What happened beyond the changed elements, in words (a delete that capped run ends). Absent when there is nothing to say. */
@@ -288,6 +291,7 @@ export function finish(
     removedConnections: changes.removedConnections ?? [],
     addedConnections: changes.addedConnections ?? [],
     readSet: reader.readSet(),
+    ...(reader.resolvedStoreys.length ? { resolvedStoreys: reader.resolvedStoreys } : {}),
     authored,
     intents: intentsFor(derived.model),
     ...(changes.summary && changes.summary.length > 0 ? { summary: changes.summary } : {}),

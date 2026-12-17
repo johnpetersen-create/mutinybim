@@ -8,6 +8,10 @@ jest.mock('../src/contracts/bim/part-geometry', () => ({ initPartGeometry: () =>
 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const change = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const pick = (label: string | RegExp, option: string | RegExp) => {
+  fireEvent.keyDown(screen.getByLabelText(label), { key: 'Enter' })
+  fireEvent.keyDown(screen.getByRole('option', { name: option }), { key: 'Enter' })
+}
 function open(reference: string, inModel = false, failure: string | null = null) {
   const entry = builtinPartTypes().find(t => inModel ? t.id === reference : t.definition.typeValues.reference_type === reference)!
   const source = { typeId: entry.id, definition: entry.definition, categoryLabel: 'Mechanical', inModel }
@@ -22,12 +26,12 @@ function open(reference: string, inModel = false, failure: string | null = null)
 test('a manufacturer copy keeps its cut sheet and links edited geometry, nominal size and ports without changing the starter', () => {
   const { source, before, save } = open('builtin:supply-diffuser-24@1')
   change('Type name', 'North lobby')
-  change(/Neck diameter/, '152.4')
+  pick(/Neck diameter/, /152\.4|6"/)
   change('New length parameter', 'Rim thickness')
   click('Add')
   change('Rim thickness (mm)', '9')
   click('Shapes')
-  change('Solid material', 'mechanical.galvanized_duct')
+  pick('Solid material', 'Galvanized Sheet-Metal Duct (G90 Rectangular)')
   change('Size X', 'rim_thickness * 2')
   click('Connections')
   change('Port label', 'Lobby supply')
@@ -58,7 +62,7 @@ test('a pinned primitive type stays untouched after failed validation, undo, a r
   change('Diameter', '0')
   expect(screen.getByRole('alert')).toHaveTextContent(/diameter/i)
   click('Undo edit')
-  change('Service','return_air')
+  pick('Service', /Return air/i)
   click('Save copy')
   expect(save.mock.calls[0]![0].definition.connectors[0]?.systemKind).toBe('return_air')
   expect(screen.getByRole('alert')).toHaveTextContent('The model changed')
@@ -75,7 +79,7 @@ test('a new connection lands on the outside of the body and can be centred on an
   const { save } = open('builtin:supply-diffuser-24@1', true)
   click('Connections')
   click('pipe')
-  change('Facing', '−X')
+  pick('Facing', 'Back (−X)')
   click('Center on back face')
   click('Save copy')
   expect(save).toHaveBeenCalledTimes(1)
@@ -132,7 +136,7 @@ test('a canvas dimension creates a driver, responds to Command Z after focus is 
   click('Plan')
   fireEvent.click(screen.getByTestId('dimension-x'))
   change('Diameter value', '160')
-  change('Link to parameter', '+')
+  pick('Link to parameter', /New parameter/i)
   change('Parameter name', 'Duct opening')
   click('Create and link')
   expect(screen.getByRole('button', {name:'Edit Diameter'})).toHaveTextContent('160 mm')
@@ -170,4 +174,24 @@ test('typing a part name takes one history step and Ctrl Y restores the whole na
   expect(input.value).toBe(original)
   fireEvent.keyDown(document.body, { key:'y', ctrlKey:true })
   expect(input.value).toBe('ABC')
+})
+
+test('Escape dismisses only the unit picker and keeps the pending size edit', () => {
+  const { close, save } = open('builtin:supply-diffuser-24@1', true)
+  fireEvent.click(screen.getByTestId('add-cylinder'))
+  click('Plan')
+  fireEvent.click(screen.getByTestId('dimension-x'))
+  change('Diameter value', '160')
+  const trigger = screen.getByRole('combobox', { name: 'Measurement units' })
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  const option = screen.getByRole('option', { name: 'in' })
+  // Chromium's default Undo reaches the previously focused input, even from the listbox.
+  expect(fireEvent.keyDown(option, { key: 'z', ctrlKey: true })).toBe(false)
+  expect(fireEvent.keyDown(option, { key: 'y', ctrlKey: true })).toBe(false)
+  expect(fireEvent.keyDown(option, { key: 'Z', metaKey: true, shiftKey: true })).toBe(false)
+  fireEvent.keyDown(option, { key: 'Escape' })
+  expect(screen.queryByRole('listbox')).toBeNull()
+  expect(screen.getByLabelText('Diameter value')).toHaveValue('160')
+  expect(close).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
 })

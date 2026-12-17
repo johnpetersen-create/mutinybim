@@ -189,6 +189,8 @@ function parseSelectionContext(raw: Record<string, unknown> | undefined): { read
 }
 
 /** Bind the original approved evidence, even when the host does not keep scripts by id. */
+const STOREY_PIN_REQUIRED = "The server cannot pin the reviewed rise between storeys. Upgrade the model server and preview again. Nothing changed.";
+
 function pinnedOutputHash(hash: string, context: AssistantSelectionContext | undefined): string {
   if (!context) return hash;
   return `sha256:${createHash("sha256").update(canonicalJson({ outputHash: hash, selectionContext: context })).digest("hex")}`;
@@ -1214,7 +1216,8 @@ async function checked(
     output: reported,
     check,
     change,
-    hash: outputHash(reported),
+    // The commands can stay identical while the storey they reach changes.
+    hash: outputHash(reported, change.resolvedStoreys),
     ...(clashes ? { clashes } : {}),
     ...(clashLinkedNote ? { linkedNote: clashLinkedNote } : {}),
     ...(selfClashes ? { selfClashes } : {}),
@@ -3063,6 +3066,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             steps: got.output.steps,
             changes: { creates: got.change.summary.creates, edits: got.change.summary.edits, deletes: got.change.summary.deletes },
             checks: checkLines(got.check),
+            ...(got.change.resolvedStoreys ? { resolved_storeys: capped(got.change.resolvedStoreys, MAX_FINDINGS).shown } : {}),
             ...(previewNativeWarnings.length > 0 ? { warnings: capped(previewNativeWarnings, MAX_FINDINGS).shown } : {}),
             ...(got.clashes ? { clashes: got.clashes } : {}),
             ...(got.selfClashes ? { self_clashes: got.selfClashes } : {}),
@@ -3093,6 +3097,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ms: run.result.ok ? run.result.ms : 0,
           };
           if (body.status !== "previewed" || !effectiveModelId) return withImages(body);
+          if (got.change.resolvedStoreys && !run.slice.features.includes(PROTOCOL_FEATURES.scriptExactReview)) {
+            return withImages({ ...body, message: STOREY_PIN_REQUIRED });
+          }
           if (pin && !run.slice.features.includes(PROTOCOL_FEATURES.exactBatchRevision)) {
             return withImages({ ...body, message: "This model server can preview the attachment, but it cannot apply an edit pinned to this revision yet. Nothing changed." });
           }
@@ -3223,6 +3230,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const allowPriv = run.slice.includePrivateNotes === true;
         if ("stopped" in got) return json({ ...stoppedBody(got.stopped, false, undefined, run.head, allowPriv, resolved.script.source), ...unattempted });
         if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true, ...unattempted });
+        if (got.change.resolvedStoreys && !run.slice.features.includes(PROTOCOL_FEATURES.scriptExactReview)) {
+          return json({ status: "refused", message: STOREY_PIN_REQUIRED, nothing_changed: true, ...unattempted });
+        }
         if (got.closeTarget && !got.closeTarget.ok) {
           return json({ status: "refused", kind: "branch_action", action: "close", message: got.closeTarget.message, nothing_changed: true });
         }
@@ -3599,7 +3609,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           const attemptCommand = undoStep ?? {
             ...batchForAttempt,
             ...(pin ? { expectedRevision: pin.revision } : {}),
-            ...(receipt ? { expectedHeadRevision: revisionForAttempt } : {}),
+            ...(receipt || got.change.resolvedStoreys ? { expectedHeadRevision: revisionForAttempt } : {}),
           };
           let mismatchObserved: { readonly currentRevision: number; readonly modelChanged: boolean } | null = null;
           const editResult = await helpers.edit(
@@ -3980,10 +3990,15 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       const outputSlice = sliceModel(head, {}, [], features, {}, undo ? { undo } : {});
       const check = withModelStatePacks(head, () => checkScriptOutput(head, output, { features, ...(undo ? { slice: outputSlice } : {}), ...(branchBase ? { branchBase } : {}) }));
       const change = withModelStatePacks(head, () => editsChange(head, output, outputSlice, branchBase));
+      if (!("refused" in change) && change.resolvedStoreys && !features.includes(PROTOCOL_FEATURES.scriptExactReview)) {
+        return { refuse: STOREY_PIN_REQUIRED } as const;
+      }
       if (head.revision > args.base_revision) {
         if (!check.ok || "refused" in change || differingFields(args, output.label, output.steps, change.summary).length > 0) {
           return { stale: `The model advanced from Rev ${args.base_revision} to Rev ${head.revision} and this output no longer applies cleanly with the same changes.`, currentRevision: head.revision } as const;
         }
+        // External outputs have no preview binding for a resolved storey.
+        if (change.resolvedStoreys) return { stale: "The output depends on the rise between storeys. Preview again on the current revision.", currentRevision: head.revision } as const;
         const conflicts = conflictingElementsSinceBase(head, args.base_revision, change.changedIds, interveningChangedIds);
         if (conflicts.length > 0) {
           return {
@@ -4014,6 +4029,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     return json({ status: "refused", message: "The kernel refuses this output.", checks, ...(refused ? { kernel_code: refused.kernel_code, element_ids: refused.element_ids } : {}), ...blockingDecisionFields(refusalText, verdict.head), nothing_changed: true });
   }
   if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, kernel_code: verdict.change.kernel_code, element_ids: verdict.change.element_ids, ...blockingDecisionFields(verdict.change.refused, verdict.head), nothing_changed: true });
+  const pinStoreys = verdict.change.resolvedStoreys !== undefined;
   const s = verdict.change.summary;
   const differs = differingFields(args, output.label, output.steps, s);
   if (differs.length > 0) return json({ status: "refused", message: `What this call says it does isn't what the output does: ${differs.join("; ")}.`, nothing_changed: true });
@@ -4039,7 +4055,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       editArgs,
       (model) => {
         if (model.revision === revForAttempt && model.modelId === headForAttempt.modelId) {
-          return { ok: true, command: batch };
+          return { ok: true, command: pinStoreys ? { ...batch, expectedHeadRevision: revForAttempt } : batch };
         }
         mismatchObserved = {
           currentRevision: model.revision,

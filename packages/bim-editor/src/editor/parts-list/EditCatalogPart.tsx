@@ -1,5 +1,6 @@
 'use client'
 
+import { localShortcut } from '../escape-step'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Box, Cylinder, PenLine, Scissors, Rotate3D, ZoomIn, ZoomOut, Maximize2, Zap, Wind, Droplets, MousePointer2, GripVertical, Scan, ArrowLeft, ChevronLeft, ChevronRight, Copy, FlipVertical2, Plus, Redo2, RotateCcw, RotateCw, Save, Trash2, Undo2 } from 'lucide-react'
 import {
@@ -8,6 +9,9 @@ import {
   type Dim, type ParamDef, type PartConnector, type PartPrimitive, type PartTypeDefinition as Definition,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
+import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import type { CatalogEntry } from '../model-session'
 import { LoadClassField, continuousDefault } from '../part-editor/LoadClassField'
 import { VoltageField, clearRatings, useVoltageValidity, type VoltageValidity } from '../part-editor/VoltageField'
@@ -47,7 +51,8 @@ type Point = [number, number, number]
 const faces = { '+X': 'Front', '−X': 'Back', '+Y': 'Left', '−Y': 'Right', '+Z': 'Top', '−Z': 'Bottom' }
 type Tab = typeof tabs[number]
 type Change = (patch: Partial<Definition>, replacement?: Definition) => void
-const field = 'h-8 min-w-0 w-full rounded-md border bg-background px-2 text-xs text-foreground tabular-nums outline-none focus:border-ring focus:ring-2 focus:ring-ring/25'
+const field = 'h-8 min-w-0 w-full rounded-md px-2 text-xs md:text-xs tabular-nums'
+const NONE = '__none__'
 const pair = 'grid grid-cols-2 gap-2'
 const triple = 'grid grid-cols-3 gap-2'
 const words = (text: string) => text.replaceAll('_', ' ')
@@ -56,15 +61,20 @@ const omit = <T,>(list: T[], index: number) => list.filter((_, i) => i !== index
 const numberText = (n: number) => +n.toFixed(3)
 
 function Field({ name, children }: { name: string; children: ReactNode }) {
-  return <label className="block min-w-0 space-y-1 has-[select[data-material]]:col-span-2"><span className="block leading-snug text-muted-foreground" title={name}>{name}</span>{children}</label>
+  return <label className="flex min-w-0 flex-col gap-1 has-[[data-material]]:col-span-2"><span className="block leading-snug text-muted-foreground" title={name}>{name}</span>{children}</label>
 }
 
 function Options<T extends string>({ name, value, choices, change }: {
   name: string; value: T; choices: readonly T[]; change: (v: T) => void
 }) {
-  return <Field name={name}><select className={field} value={value} onChange={e => change(e.target.value as T)}>
-    {choices.map(v => <option value={v} key={v}>{v ? words(v) : 'Default'}</option>)}
-  </select></Field>
+  return <Field name={name}><Select value={value || NONE} onValueChange={v => change((v === NONE ? '' : v) as T)}>
+    <SelectTrigger size="sm" aria-label={name} className="h-8 w-full text-xs">
+      <SelectValue />
+    </SelectTrigger>
+    <SelectContent>
+      {choices.map(v => <SelectItem value={v || NONE} key={v || NONE}>{v ? words(v) : 'Default'}</SelectItem>)}
+    </SelectContent>
+  </Select></Field>
 }
 
 function Material({ name, value, change }: { name: string; value: string; change: (v: string) => void }) {
@@ -72,11 +82,16 @@ function Material({ name, value, change }: { name: string; value: string; change
   const swatch = materialOf(value)
   return <Field name={name}><span className="flex items-center gap-2">
     <span className="size-5 shrink-0 rounded border" style={{ background: swatch?.color }} />
-    <select data-material="" className={field} value={value} onChange={e => change(e.target.value)}>
-      <option value="">Default</option>
-      {value && !swatch && <option value={value}>{value}</option>}
-      {materials.map(m => <option value={m.id} key={m.id}>{m.name}</option>)}
-    </select>
+    <Select value={value || NONE} onValueChange={v => change(v === NONE ? '' : v)}>
+      <SelectTrigger size="sm" data-material="" aria-label={name} className="h-8 w-full text-xs">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={NONE}>Default</SelectItem>
+        {value && !swatch && <SelectItem value={value}>{value}</SelectItem>}
+        {materials.map(m => <SelectItem value={m.id} key={m.id}>{m.name}</SelectItem>)}
+      </SelectContent>
+    </Select>
   </span></Field>
 }
 
@@ -95,7 +110,7 @@ function Dimension({ name, value, def, change }: { name: string; value: Dim; def
     try { result = ' = ' + numberText(resolveDim(def, {}, value)) } catch { result = ' …' }
   }
   return <Field name={name + result}>
-    <input aria-label={name} className={field} title={raw} list="part-dimension-names" value={raw} onChange={e => {
+    <Input aria-label={name} className={field} title={raw} list="part-dimension-names" value={raw} onChange={e => {
       const s = e.target.value
       // Keep incomplete expressions (e.g. a trailing decimal) editable.
       change(s !== '' && Number.isFinite(Number(s)) && String(Number(s)) === s ? Number(s) :
@@ -116,11 +131,16 @@ function VectorFields({ name, value, def, change }: { name: string; value: Vecto
 function Pager({ name, items, index, pick }: { name: string; items: string[]; index: number; pick: (n: number) => void }) {
   if (!items.length) return null
   return <div className="flex items-center gap-1">
-    <Button variant="outline" size="icon" aria-label={'Previous ' + name} disabled={index <= 0} onClick={() => pick(index - 1)}><ChevronLeft /></Button>
-    <select aria-label={name} className={field} value={index} onChange={e => pick(Number(e.target.value))}>
-      {items.map((item, i) => <option key={i} value={i}>{i+1} · {item}</option>)}
-    </select>
-    <Button variant="outline" size="icon" aria-label={'Next ' + name} disabled={index >= items.length-1} onClick={() => pick(index + 1)}><ChevronRight /></Button>
+    <Button type="button" variant="outline" size="icon" aria-label={'Previous ' + name} disabled={index <= 0} onClick={() => pick(index - 1)}><ChevronLeft /></Button>
+    <Select value={String(index)} onValueChange={v => pick(Number(v))}>
+      <SelectTrigger size="sm" aria-label={name} className="h-8 flex-1 text-xs">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {items.map((item, i) => <SelectItem key={i} value={String(i)}>{i+1} · {item}</SelectItem>)}
+      </SelectContent>
+    </Select>
+    <Button type="button" variant="outline" size="icon" aria-label={'Next ' + name} disabled={index >= items.length-1} onClick={() => pick(index + 1)}><ChevronRight /></Button>
   </div>
 }
 
@@ -143,15 +163,21 @@ function Parameters({ def, update }: { def: Definition; update: Change }) {
       update({ typeValues: values })
     }
     if (p.name === def.typeValues.size_parameter && def.typeValues.size_options_mm) {
-      return <Field name={name} key={p.name}><select className={field} value={String(v)} onChange={e => change(Number(e.target.value))}>
-        {String(def.typeValues.size_options_mm).split(',').map(mm => <option key={mm} value={mm}>{mm} mm · {numberText(Number(mm)/25.4)} in</option>)}
-      </select></Field>
+      const options = String(def.typeValues.size_options_mm).split(',').filter(Boolean)
+      return <Field name={name} key={p.name}><Select value={String(v)} onValueChange={val => change(Number(val))}>
+        <SelectTrigger size="sm" aria-label={name} className="h-8 w-full text-xs tabular-nums">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map(mm => <SelectItem key={mm} value={mm}>{mm} mm · {numberText(Number(mm)/25.4)} in</SelectItem>)}
+        </SelectContent>
+      </Select></Field>
     }
     if (p.kind === 'material' || p.name === 'material_id') return <Material key={p.name} name={name} value={String(v ?? '')} change={change} />
     if (p.kind === 'choice') return <Options key={p.name} name={name} choices={p.choices ?? []} value={String(v ?? '')} change={change} />
-    if (p.kind === 'boolean') return <label key={p.name} className="flex items-center gap-2"><input type="checkbox" checked={!!v} onChange={e => change(e.target.checked)} />{name}</label>
+    if (p.kind === 'boolean') return <label key={p.name} className="flex items-center gap-2"><Checkbox checked={!!v} onCheckedChange={checked => change(checked === true)} />{name}</label>
     const numeric = p.kind !== 'text'
-    return <Field name={name} key={p.name}><input className={field} title={p.name} readOnly={!!p.formula}
+    return <Field name={name} key={p.name}><Input className={field} title={p.name} readOnly={!!p.formula}
       type={numeric && !p.formula ? 'number' : 'text'} step="any" min={p.min} max={p.max}
       value={p.formula ?? (v == null || Number.isNaN(v) ? '' : String(v))}
       onChange={e => change(numeric ? e.target.valueAsNumber : e.target.value)} /></Field>
@@ -160,44 +186,55 @@ function Parameters({ def, update }: { def: Definition; update: Change }) {
   const common = editable.filter(p => ['length','material','choice'].includes(p.kind) || p.name === 'material_id')
   const more = editable.filter(p => !common.includes(p))
   return <>
-    <Field name="Type name"><input className={field} maxLength={200} value={def.typeName} onChange={e => update({ typeName: e.target.value })} /></Field>
+    <Field name="Type name"><Input className={field} maxLength={200} value={def.typeName} onChange={e => update({ typeName: e.target.value })} /></Field>
     {!!common.length && <>
       <h3 className="border-t pt-3 font-semibold">Size and finish</h3>
       <div className={pair}>{common.map(p => render(p))}</div>
     </>}
-    <details className="group space-y-3 border-t pt-3">
+    <details className="group border-t pt-3">
     <summary className="cursor-pointer font-semibold">Product details and specifications</summary>
-    <div className={pair}>
-      <Field name="Family"><input className={field} maxLength={200} value={def.familyName} onChange={e => update({ familyName: e.target.value })} /></Field>
-      <Field name="Type mark"><input className={field} maxLength={48} value={def.typeMark ?? ''} onChange={e => update({ typeMark: e.target.value })} /></Field>
+    <div className="mt-3 flex flex-col gap-3">
+      <div className={pair}>
+        <Field name="Family"><Input className={field} maxLength={200} value={def.familyName} onChange={e => update({ familyName: e.target.value })} /></Field>
+        <Field name="Type mark"><Input className={field} maxLength={48} value={def.typeMark ?? ''} onChange={e => update({ typeMark: e.target.value })} /></Field>
+      </div>
+      <Field name="Category"><Select value={def.category}
+        onValueChange={v => update({ category: v as Definition['category'] })}>
+        <SelectTrigger size="sm" aria-label="Category" className="h-8 w-full text-xs">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {PART_CATEGORIES.map(id => <SelectItem value={id} key={id}>{PART_CATEGORY_LABELS[id]}</SelectItem>)}
+        </SelectContent>
+      </Select></Field>
+      <div className={pair}>{more.map(p => render(p))}</div>
     </div>
-    <Field name="Category"><select className={field} value={def.category}
-      onChange={e => update({ category: e.target.value as Definition['category'] })}>
-      {PART_CATEGORIES.map(id => <option value={id} key={id}>{PART_CATEGORY_LABELS[id]}</option>)}
-    </select></Field>
-    <div className={pair}>{more.map(p => render(p))}</div>
     </details>
-    <details className="space-y-3 border-t pt-3">
+    <details className="border-t pt-3">
     <summary className="cursor-pointer font-semibold">Add a custom dimension</summary>
-    <div className="flex items-end gap-2">
-      <Field name="New length parameter"><input className={field} placeholder="e.g. Collar depth" value={label} onChange={e => setLabel(e.target.value)} /></Field>
-      <Button variant="outline" disabled={!key || exists || def.typeParams.length >= 80} onClick={() => {
-        if (!key) return
-        update({ typeParams: [...def.typeParams, { name: key, kind: 'length', label: label.trim(), unit: 'mm' }], typeValues: { ...def.typeValues, [key]: 100 } })
-        setLabel('')
-      }}><Plus />Add</Button>
+    <div className="mt-3 flex flex-col gap-3">
+      <div className="flex items-end gap-2">
+        <Field name="New length parameter"><Input className={field} placeholder="e.g. Collar depth" value={label} onChange={e => setLabel(e.target.value)} /></Field>
+        <Button type="button" variant="outline" disabled={!key || exists || def.typeParams.length >= 80} onClick={() => {
+          if (!key) return
+          update({ typeParams: [...def.typeParams, { name: key, kind: 'length', label: label.trim(), unit: 'mm' }], typeValues: { ...def.typeValues, [key]: 100 } })
+          setLabel('')
+        }}><Plus />Add</Button>
+      </div>
+      {label && <p className="text-muted-foreground">{!key ? 'Start with a letter and use a short name.' : exists ? 'This parameter already exists.' : 'Use ' + key + ' in dimension formulas.'}</p>}
     </div>
-    {label && <p className="text-muted-foreground">{!key ? 'Start with a letter and use a short name.' : exists ? 'This parameter already exists.' : 'Use ' + key + ' in dimension formulas.'}</p>}
     </details>
     <TypeSettings definition={def} change={next => update({}, next)} />
     <TypeFormula def={def} change={next => update({}, next)} />
-    <details className="space-y-3 border-t pt-3">
+    <details className="border-t pt-3">
       <summary className="cursor-pointer font-semibold">Placement, tags and instance fields</summary>
-      <InstanceTools definition={def} unit="mm" change={next => update({}, next)} />
+      <div className="mt-3 flex flex-col gap-3">
+        <InstanceTools definition={def} unit="mm" change={next => update({}, next)} />
+      </div>
     </details>
-    {!!def.instanceParams.length && <details className="space-y-3 border-t pt-3">
+    {!!def.instanceParams.length && <details className="border-t pt-3">
       <summary className="cursor-pointer font-semibold">Defaults for new placements</summary>
-      <div className={pair}>{def.instanceParams.map(p => render(p, true))}</div>
+      <div className={pair + ' mt-3'}>{def.instanceParams.map(p => render(p, true))}</div>
     </details>}
   </>
 }
@@ -220,11 +257,11 @@ function Solids({ def, update, index, pick, editOutline }: EditorFields & {editO
   return <>
     <Pager name="Solid" items={list.map(g => [g.kind, materialOf(g.material)?.name].filter(Boolean).join(' · '))} index={index} pick={pick} />
     <div className="flex flex-wrap gap-1">
-      {s?.kind === 'extrusion' && <Button variant="outline" size="sm" disabled={!editOutline} onClick={editOutline}><PenLine />Edit outline</Button>}
+      {s?.kind === 'extrusion' && <Button type="button" variant="outline" size="sm" disabled={!editOutline} onClick={editOutline}><PenLine />Edit outline</Button>}
       {s && <>
-        <Button variant="outline" size="sm" aria-label="Turn shape 90°" title="Turn shape 90° about its vertical axis" onClick={() => update(turnSolid(def,index,true))}><RotateCw />Turn 90°</Button>
-        <Button variant="outline" size="sm" aria-label="Duplicate solid" title="Duplicate solid" disabled={full} onClick={() => add(s)}><Copy />Duplicate</Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Delete solid" title="Delete solid" disabled={list.length <= 1} onClick={() => set(omit(list,index), Math.max(0,index-1))}><Trash2 /></Button>
+        <Button type="button" variant="outline" size="sm" aria-label="Turn shape 90°" title="Turn shape 90° about its vertical axis" onClick={() => update(turnSolid(def,index,true))}><RotateCw />Turn 90°</Button>
+        <Button type="button" variant="outline" size="sm" aria-label="Duplicate solid" title="Duplicate solid" disabled={full} onClick={() => add(s)}><Copy />Duplicate</Button>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Delete solid" title="Delete solid" disabled={list.length <= 1} onClick={() => set(omit(list,index), Math.max(0,index-1))}><Trash2 /></Button>
       </>}
     </div>
     {full && <p>All 64 solid slots are in use.</p>}
@@ -232,7 +269,8 @@ function Solids({ def, update, index, pick, editOutline }: EditorFields & {editO
       <Material name="Solid material" value={s.material ?? ''} change={value => edit({ ...s, material: value || undefined })} />
 
       <p className="text-muted-foreground">Click a size below the drawing to enter a value or link it to a parameter.</p>
-      <details className="space-y-2 border-t pt-3"><summary className="cursor-pointer font-semibold">Geometry and formulas</summary>
+      <details className="border-t pt-3"><summary className="cursor-pointer font-semibold">Geometry and formulas</summary>
+      <div className="mt-2 flex flex-col gap-2">
       {s.kind === 'box' && <VectorFields name="Size" value={s.size} def={def} change={size => edit({ ...s, size })} />}
       {s.kind === 'cylinder' && <div className={triple}>
         <Dimension name="Radius" value={s.radius} def={def} change={radius => edit({ ...s, radius })} />
@@ -251,9 +289,10 @@ function Solids({ def, update, index, pick, editOutline }: EditorFields & {editO
           </div>)}
         </details>
       </>}
+      </div>
       </details>
-      {s.kind !== 'extrusion' && <details className="space-y-3 border-t pt-3"><summary className="cursor-pointer font-semibold">Exact position</summary>
-        <VectorFields name="Center" value={s.center} def={def} change={center => edit({ ...s, center })} /></details>}
+      {s.kind !== 'extrusion' && <details className="border-t pt-3"><summary className="cursor-pointer font-semibold">Exact position</summary>
+        <div className="mt-3"><VectorFields name="Center" value={s.center} def={def} change={center => edit({ ...s, center })} /></div></details>}
     </>}
   </>
 }
@@ -311,48 +350,62 @@ function Ports({ def, update, index, pick, place, placing, report }: EditorField
     <Pager name="Port" items={list.map(conn => conn.label)} index={index} pick={pick} />
     <div className="flex flex-wrap gap-1">
       {(['duct','pipe','electrical'] as const).map(domain =>
-        <Button key={domain} size="sm" variant="outline" className="capitalize" disabled={list.length >= 24} onClick={() => {
+        <Button type="button" key={domain} size="sm" variant="outline" className="capitalize" disabled={list.length >= 24} onClick={() => {
           update({ connectors: [...list, newPort(domain, nextId(domain + '_',list), def)] })
           pick(list.length)
         }}><Plus />{domain}</Button>)}
-      {c && <Button variant="ghost" size="icon-sm" aria-label="Delete port" disabled={connectorInUse(def, c.id)}
+      {c && <Button type="button" variant="ghost" size="icon-sm" aria-label="Delete port" disabled={connectorInUse(def, c.id)}
         title={connectorInUse(def, c.id) ? 'Disconnect it from the assembly first' : 'Delete port'} onClick={() => {
         update({ connectors: omit(list,index) })
         pick(Math.max(0,index-1))
       }}><Trash2 /></Button>}
     </div>
     {!c ? <p>Add a connection for a duct, pipe or electrical service.</p> : <>
-      <Button variant={placing ? 'default' : 'outline'} className="w-full" size="sm" aria-pressed={placing} onClick={place}><MousePointer2 />{placing ? 'Cancel placement' : 'Pick a face in 3D'}</Button>
+      <Button type="button" variant={placing ? 'default' : 'outline'} className="w-full" size="sm" aria-pressed={placing} onClick={place}><MousePointer2 />{placing ? 'Cancel placement' : 'Pick a face in 3D'}</Button>
       <FaceOffsets def={def} index={index} update={update} />
       <ConnectionTools connector={c} params={[...def.typeParams,...def.instanceParams]} change={edit} compact />
-      <Field name="Port label"><input className={field} value={c.label} maxLength={80} onChange={e => edit({ label: e.target.value })} /></Field>
+      <Field name="Port label"><Input className={field} value={c.label} maxLength={80} onChange={e => edit({ label: e.target.value })} /></Field>
       <div className={pair}>
-        <Field name="Service"><select className={field} value={c.systemKind} onChange={e => {
-          const systemKind = e.target.value
+        <Field name="Service"><Select value={c.systemKind} onValueChange={systemKind => {
           edit({
             systemKind,
             ...(!['outside_air','exhaust_air'].includes(systemKind) && { intake: undefined }),
             ...(electrical && systemKind !== 'power' && systemKind !== 'lighting' && { ...clearRatings(c), voltage: undefined, poles: undefined, motorHp: undefined, continuous: undefined, loadClass: undefined, flow: undefined }),
           })
         }}>
-          {!systems.some(s => s.kind === c.systemKind) && <option value={c.systemKind}>{words(c.systemKind)}</option>}
-          {systems.map(s => <option key={s.kind} value={s.kind}>{s.label}</option>)}
-        </select></Field>
-        <Field name="Facing"><select className={field} value={facing ?? ''} onChange={e => edit({ direction: directions[e.target.value], widthAxis: undefined })}>
-          {!facing && <option value="">{c.direction.join(', ')}</option>}
-          {Object.keys(directions).map(key => <option key={key} value={key}>{faces[key as keyof typeof faces]} ({key})</option>)}
-        </select></Field>
+          <SelectTrigger size="sm" aria-label="Service" className="h-8 w-full text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {!systems.some(s => s.kind === c.systemKind) && <SelectItem value={c.systemKind}>{words(c.systemKind)}</SelectItem>}
+            {systems.map(s => <SelectItem key={s.kind} value={s.kind}>{s.label}</SelectItem>)}
+          </SelectContent>
+        </Select></Field>
+        <Field name="Facing"><Select value={facing ?? NONE} onValueChange={v => { if (v !== NONE) edit({ direction: directions[v], widthAxis: undefined }) }}>
+          <SelectTrigger size="sm" aria-label="Facing" className="h-8 w-full text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {!facing && <SelectItem value={NONE}>{c.direction.join(', ')}</SelectItem>}
+            {Object.keys(directions).map(key => <SelectItem key={key} value={key}>{faces[key as keyof typeof faces]} ({key})</SelectItem>)}
+          </SelectContent>
+        </Select></Field>
       </div>
-      {surface && facing && !connectorFace(def,index) && <Button variant="outline" size="sm" onClick={() => edit({ position: surface })}><Scan />Center on {faces[facing as keyof typeof faces]?.toLowerCase()} face</Button>}
+      {surface && facing && !connectorFace(def,index) && <Button type="button" variant="outline" size="sm" onClick={() => edit({ position: surface })}><Scan />Center on {faces[facing as keyof typeof faces]?.toLowerCase()} face</Button>}
       <div className={pair}>
         {!electrical && <Options name="Profile" choices={['round','rect','none'] as const} value={c.shape} change={shape => edit({
           shape, width: shape === 'rect' ? c.width ?? 150 : undefined, height: shape === 'rect' ? c.height ?? 150 : undefined,
           diameter: shape === 'round' ? c.diameter ?? 100 : undefined, widthAxis: undefined,
         })} />}
-        {!!ends.length && <Field name="End type"><select className={field} value={c.endType ?? ''} onChange={e => edit({ endType: e.target.value || undefined })}>
-          <option value="">Choose end</option>
-          {ends.map(row => <option value={row.id} key={row.id}>{row.label}</option>)}
-        </select></Field>}
+        {!!ends.length && <Field name="End type"><Select value={c.endType || NONE} onValueChange={v => edit({ endType: v === NONE ? undefined : v })}>
+          <SelectTrigger size="sm" aria-label="End type" className="h-8 w-full text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NONE}>Choose end</SelectItem>
+            {ends.map(row => <SelectItem value={row.id} key={row.id}>{row.label}</SelectItem>)}
+          </SelectContent>
+        </Select></Field>}
         {c.shape === 'round' && <Dimension name="Diameter" value={c.diameter ?? 0} def={def} change={diameter => edit({ diameter })} />}
         {c.shape === 'rect' && <>
           <Dimension name="Width" value={c.width ?? 0} def={def} change={width => edit({ width })} />
@@ -366,15 +419,17 @@ function Ports({ def, update, index, pick, place, placing, report }: EditorField
         </>}
         {(!electrical || power) && <Dimension name={power ? 'Load (VA)' : c.domain === 'duct' ? 'Flow (CFM)' : 'Flow (GPM)'} value={c.flow ?? 0} def={def} change={flow => edit({ flow })} />}
       </div>
-      <details className="space-y-3 border-t pt-3"><summary className="cursor-pointer font-semibold">Exact position and routing</summary>
+      <details className="border-t pt-3"><summary className="cursor-pointer font-semibold">Exact position and routing</summary>
+      <div className="mt-3 flex flex-col gap-3">
       <VectorFields name="Position" value={c.position} def={def} change={position => edit({ position })} />
       <div className={pair}>
         <Options name="Flow direction" choices={['','in','out','bidirectional'] as const} value={c.flowDirection ?? ''} change={v => edit({ flowDirection: v || undefined })} />
         <Options name="Network role" choices={['',...CONNECTOR_ROLES] as const} value={c.role ?? ''} change={v => edit({ role: v || undefined })} />
       </div>
-      {power && <label className="flex gap-2"><input type="checkbox" checked={c.continuous ?? continuousDefault(c.loadClass)} onChange={e => edit({ continuous: e.target.checked })} />Continuous load</label>}
-      <label className="flex gap-2"><input type="checkbox" checked={c.openAsDesigned ?? false} onChange={e => edit({ openAsDesigned: e.target.checked })} />Open by design</label>
+      {power && <label className="flex items-center gap-2"><Checkbox checked={c.continuous ?? continuousDefault(c.loadClass)} onCheckedChange={checked => edit({ continuous: checked === true })} />Continuous load</label>}
+      <label className="flex items-center gap-2"><Checkbox checked={c.openAsDesigned ?? false} onCheckedChange={checked => edit({ openAsDesigned: checked === true })} />Open by design</label>
       {dimensionHelp}
+      </div>
       </details>
     </>}
   </>
@@ -410,7 +465,7 @@ function inspect(def: Definition) {
 interface Props {
   entry: CatalogEntry
   onClose: () => void
-  onSave: (entry: CatalogEntry) => string | null
+  onSave?: (entry: CatalogEntry) => string | null
   onPlace?: (entry: CatalogEntry) => void
   placementLabel?: string
   placed?: boolean
@@ -493,7 +548,7 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
     }
   }
   function save(place = false) {
-    if (check.error || voltage.error) return
+    if (!onSave || check.error || voltage.error) return
     const copy = { typeId: newId('part-type'), definition: partTypeDefinitionSchema.parse(def), inModel: false, categoryLabel: PART_CATEGORY_LABELS[def.category] }
     const error = onSave(copy)
     setFailure(error)
@@ -502,6 +557,7 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
   return (
     <section className="flex h-full min-h-0 flex-1 flex-col bg-background text-xs" aria-label="Edit catalog part" onKeyDown={e => {
       e.stopPropagation()
+      if (!localShortcut(e)) return
       if (e.key === 'Escape') {
         if (placing) setPlacing(false)
         else if (profiling) setProfile(null)
@@ -512,17 +568,18 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
       }
     }}>
       <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
-        <Button variant="ghost" size="sm" aria-label={profiling ? 'Back to part' : placed ? 'Back to drawing' : 'Back to library'} onClick={() => profiling ? setProfile(null) : def !== initial ? setDiscard(true) : onClose()}><ArrowLeft /><span className="hidden md:inline">{profiling ? 'Part' : placed ? 'Drawing' : 'Library'}</span></Button>
+        <Button type="button" variant="ghost" size="sm" aria-label={profiling ? 'Back to part' : placed ? 'Back to drawing' : 'Back to library'} onClick={() => profiling ? setProfile(null) : def !== initial ? setDiscard(true) : onClose()}><ArrowLeft /><span className="hidden md:inline">{profiling ? 'Part' : placed ? 'Drawing' : 'Library'}</span></Button>
         <div className="min-w-0 flex-1 truncate border-l pl-3 text-sm font-semibold">{def.typeName}</div>
-        <Button size="icon-sm" variant="ghost" aria-label="Undo edit" title="Undo part edit (⌘Z / Ctrl+Z)" disabled={profiling || !step} onClick={() => go(step-1)}><Undo2 /></Button>
-        <Button size="icon-sm" variant="ghost" aria-label="Redo edit" title="Redo part edit (⇧⌘Z / Ctrl+Shift+Z)" disabled={profiling || step >= drafts.length-1} onClick={() => go(step+1)}><Redo2 /></Button>
-        <Button className="max-sm:px-2" variant={onPlace ? 'outline' : 'default'} disabled={profiling || !!check.error || !!voltage.error} onClick={() => save()}><Save />{placed ? 'Apply to this part' : 'Save copy'}</Button>
-        {onPlace && <Button disabled={profiling || !!check.error || !!voltage.error} onClick={() => save(true)} title={placementLabel ? 'Save and place in ' + placementLabel : undefined}><MousePointer2 />Save &amp; place</Button>}
+        <Button type="button" size="icon-sm" variant="ghost" aria-label="Undo edit" title="Undo part edit (⌘Z / Ctrl+Z)" disabled={profiling || !step} onClick={() => go(step-1)}><Undo2 /></Button>
+        <Button type="button" size="icon-sm" variant="ghost" aria-label="Redo edit" title="Redo part edit (⇧⌘Z / Ctrl+Shift+Z)" disabled={profiling || step >= drafts.length-1} onClick={() => go(step+1)}><Redo2 /></Button>
+        <Button type="button" className="max-sm:px-2" variant={onPlace ? 'outline' : 'default'} disabled={!onSave || profiling || !!check.error || !!voltage.error} onClick={() => save()}><Save />{placed ? 'Apply to this part' : 'Save copy'}</Button>
+        {onPlace && <Button type="button" disabled={!onSave || profiling || !!check.error || !!voltage.error} onClick={() => save(true)} title={placementLabel ? 'Save and place in ' + placementLabel : undefined}><MousePointer2 />Save &amp; place</Button>}
       </header>
+      {!onSave && <p role="status" className="px-3 py-1">Read-only. Your copy is still open, but saving and placement are unavailable.</p>}
       {discard && <div className="flex flex-wrap items-center justify-end gap-2 border-b bg-muted px-3 py-2">
         <strong className="mr-auto">Discard your changes?</strong>
-        <Button variant="outline" size="sm" onClick={() => setDiscard(false)}>Keep editing</Button>
-        <Button variant="destructive" size="sm" onClick={onClose}>Discard copy</Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => setDiscard(false)}>Keep editing</Button>
+        <Button type="button" variant="destructive" size="sm" onClick={onClose}>Discard copy</Button>
       </div>}
       {profiling ? <div className="flex min-h-0 flex-1 flex-col">
         <ProfileTool index={typeof profile === 'number' ? profile : undefined} def={def} snapMm={snapMm} onClose={() => setProfile(null)} onAdd={shape => {
@@ -539,11 +596,11 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
         <div className="flex min-h-0 min-w-0 flex-col bg-(--mutiny-panel)">
           <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b bg-background px-2 py-1.5">
             <span className="hidden items-center gap-1 px-2 text-muted-foreground xl:flex"><GripVertical className="size-3.5" />Drag or click</span>
-            <Button variant="outline" size="sm" className="gap-1.5 px-2 text-xs" disabled={!check.extent || def.geometry.length >= 64}
+            <Button type="button" variant="outline" size="sm" className="gap-1.5 px-2 text-xs" disabled={!check.extent || def.geometry.length >= 64}
               onClick={() => { setPlacing(false); setDimension(null); setDiscard(false); setProfile('new') }} title="Draw a profile or pick a shape and give it height"><PenLine />Extrude</Button>
             {onOpenSketch && <>
-              <Button variant="ghost" size="sm" disabled={!!check.error} className="gap-1.5 px-2 text-xs" title="Sketch a through cut in a new modeled copy" onClick={() => setFailure(onOpenSketch(def,'cut'))}><Scissors />Cut</Button>
-              <Button variant="ghost" size="sm" disabled={!!check.error} className="gap-1.5 px-2 text-xs" title="Spin a profile around an axis in a new modeled copy" onClick={() => setFailure(onOpenSketch(def,'revolve'))}><Rotate3D />Revolve</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={!!check.error} className="gap-1.5 px-2 text-xs" title="Sketch a through cut in a new modeled copy" onClick={() => setFailure(onOpenSketch(def,'cut'))}><Scissors />Cut</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={!!check.error} className="gap-1.5 px-2 text-xs" title="Spin a profile around an axis in a new modeled copy" onClick={() => setFailure(onOpenSketch(def,'revolve'))}><Rotate3D />Revolve</Button>
             </>}
             {onOpenSketch && <MoreShapes disabled={!!check.error} onChoose={action => setFailure(onOpenSketch(def,action))} />}
             {tools.map(({id,label,icon:Icon},i) => {
@@ -572,12 +629,12 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
             <PartSnap unit="mm" value={snapMm} change={setSnapMm} />
             <span className="ml-auto hidden min-w-0 truncate text-muted-foreground tabular-nums lg:inline">{check.extent}</span>
             {view === '3d' && check.extent && <div className="flex gap-0.5">
-              <Button variant="ghost" size="icon-sm" aria-label="Rotate left" title="Rotate left" onClick={() => viewport.current?.rotate(-1)}><RotateCcw /></Button>
-              <Button variant="ghost" size="icon-sm" aria-label="Rotate right" title="Rotate right" onClick={() => viewport.current?.rotate(1)}><RotateCw /></Button>
-              <Button variant="ghost" size="icon-sm" aria-label="View opposite side" title="View opposite side" onClick={() => viewport.current?.flip()}><FlipVertical2 /></Button>
-              <Button variant="ghost" size="icon-sm" aria-label="Zoom out" title="Zoom out" onClick={() => viewport.current?.zoom(1.3)}><ZoomOut /></Button>
-              <Button variant="ghost" size="icon-sm" aria-label="Zoom in" title="Zoom in" onClick={() => viewport.current?.zoom(1/1.3)}><ZoomIn /></Button>
-              <Button variant="ghost" size="icon-sm" aria-label="Fit part" title="Fit part" onClick={() => viewport.current?.fit()}><Maximize2 /></Button>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="Rotate left" title="Rotate left" onClick={() => viewport.current?.rotate(-1)}><RotateCcw /></Button>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="Rotate right" title="Rotate right" onClick={() => viewport.current?.rotate(1)}><RotateCw /></Button>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="View opposite side" title="View opposite side" onClick={() => viewport.current?.flip()}><FlipVertical2 /></Button>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="Zoom out" title="Zoom out" onClick={() => viewport.current?.zoom(1.3)}><ZoomOut /></Button>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="Zoom in" title="Zoom in" onClick={() => viewport.current?.zoom(1/1.3)}><ZoomIn /></Button>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="Fit part" title="Fit part" onClick={() => viewport.current?.fit()}><Maximize2 /></Button>
             </div>}
           </div>
           <div className={'relative m-2 flex min-h-0 flex-1 items-center justify-center rounded-lg [container-type:size] ' + (dragging ? 'ring-2 ring-inset ring-(--mutiny-selection)' : '')}
@@ -593,25 +650,25 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2 px-3 pb-3 text-center text-muted-foreground">
             {!check.extent ? 'Showing original until dimensions are valid.' : dragging ? 'Drop ' + dragging.toLowerCase() + ' onto the part.' : tab === 'Solids' ?
-              <><SizeButtons index={solidIndex} def={def} open={setDimension} />{view === '3d' && <span><Button variant="outline" size="sm" className="mr-2" onClick={() => viewport.current?.fit(solidIndex)}>Focus shape</Button>Drag face to move · Drag handle to resize · Drag background to orbit</span>}</> :
+              <><SizeButtons index={solidIndex} def={def} open={setDimension} />{view === '3d' && <span><Button type="button" variant="outline" size="sm" className="mr-2" onClick={() => viewport.current?.fit(solidIndex)}>Focus shape</Button>Drag face to move · Drag handle to resize · Drag background to orbit</span>}</> :
               view === '3d' ? 'Drag to orbit · Shift-drag to pan · Scroll to zoom · Drag a connection onto a face' : tab === 'Ports' ? 'Drag a connection or click its edge measurements to enter distances.' : 'Select a shape to edit its dimensions. Drag to move.'}
           </div>
         </div>
         <div className="flex min-h-0 flex-col border-t md:border-t-0 md:border-l">
           <nav className="flex flex-wrap shrink-0 justify-between gap-1 overflow-x-auto border-b px-3">
-            {tabs.map(t => <button key={t} type="button" aria-pressed={tab === t} onClick={() => { setPlacing(false); setDimension(null); setTab(t) }} className="cursor-pointer border-b-2 border-transparent px-1 py-3 font-medium text-muted-foreground aria-pressed:border-(--mutiny-selection) aria-pressed:text-foreground">{tabLabel[t]}</button>)}
+            {tabs.map(t => <Button key={t} type="button" variant="ghost" size="sm" aria-pressed={tab === t} onClick={() => { setPlacing(false); setDimension(null); setTab(t) }} className="h-auto rounded-none border-b-2 border-transparent px-1 py-3 text-xs font-medium text-muted-foreground hover:bg-transparent aria-pressed:border-(--mutiny-selection) aria-pressed:text-foreground">{tabLabel[t]}</Button>)}
           </nav>
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" key={tab + ':' + (tab === 'Ports' ? portIndex : tab === 'Solids' ? solidIndex : '')}>
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" key={tab + ':' + (tab === 'Ports' ? portIndex : tab === 'Solids' ? solidIndex : '')}>
             <datalist id="part-dimension-names">{[...def.typeParams,...def.instanceParams].filter(p => ['length','number','angle'].includes(p.kind)).map(p => <option key={p.name} value={p.name}>{p.label}</option>)}</datalist>
             {tab === 'Parameters' && <>
               <Parameters def={def} update={update} />
-              {!!def.connectors.length && <div className="space-y-1 border-t pt-3">
+              {!!def.connectors.length && <div className="flex flex-col gap-1 border-t pt-3">
                 <h3 className="mb-2 font-semibold">Connections · {def.connectors.length}</h3>
-                {def.connectors.map((c,i) => <button type="button" key={c.id} onClick={() => select('port',i)}
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-md border px-2 py-2 text-left hover:bg-muted">
-                  {c.domain === 'electrical' ? <Zap className="size-4 text-amber-500" /> : c.domain === 'pipe' ? <Droplets className="size-4 text-blue-500" /> : <Wind className="size-4 text-teal-500" />}
-                  <span className="flex-1 truncate">{c.label}</span><span className="truncate capitalize text-muted-foreground">{words(c.systemKind)}</span><ChevronRight className="size-3" />
-                </button>)}
+                {def.connectors.map((c,i) => <Button type="button" variant="outline" key={c.id} onClick={() => select('port',i)}
+                  className="h-auto w-full justify-start gap-2 px-2 py-2 text-left text-xs font-normal">
+                  {c.domain === 'electrical' ? <Zap className="text-warning-500" /> : c.domain === 'pipe' ? <Droplets className="text-info-500" /> : <Wind className="text-success-600" />}
+                  <span className="flex-1 truncate">{c.label}</span><span className="truncate capitalize text-muted-foreground">{words(c.systemKind)}</span><ChevronRight />
+                </Button>)}
               </div>}
             </>}
             {tab === 'Solids' && <Solids def={def} editOutline={check.extent ? () => { setDimension(null); setProfile(solidIndex) } : undefined} update={update} index={solidIndex} pick={n => select('solid',n)} />}
@@ -622,7 +679,7 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
           </div>
           <div className="max-h-32 shrink-0 overflow-y-auto border-t px-4 py-3 leading-relaxed text-muted-foreground">
             {check.error || failure ? <div role="alert" className="text-destructive">{check.error || failure}
-              {check.port && <button type="button" className="ml-2 cursor-pointer underline" onClick={() => pickPort(check.port!)}>Inspect port</button>}
+              {check.port && <Button type="button" variant="link" size="xs" className="ml-2 h-auto p-0 text-xs text-destructive underline" onClick={() => pickPort(check.port!)}>Inspect port</Button>}
             </div> : placed ? 'Creates a new project type for this placement only. Other parts stay unchanged.' : placementLabel ? <>Save a project copy and place it in <strong>{placementLabel}</strong>. The original stays unchanged.</> : 'Save a project copy. The original stays unchanged.'}
           </div>
         </div>

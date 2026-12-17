@@ -234,20 +234,21 @@ function HistoryBrowser({
   const requestGeneration = useRef(0)
   useEffect(() => {
     if (!channel || !connected) return
-    const generation = ++requestGeneration.current
+    const generationRef = requestGeneration
+    const generation = ++generationRef.current
     setLoading(true)
     setError(null)
     setHistoryLimit(HISTORY_LIMIT)
     const lanes = (JSON.parse(pageKey) as string[]).map(branchId => ({ branchId }))
     ask(channel, { type: 'history_log', limit: HISTORY_LIMIT, lanes }, 'history_log_result')
-      .then(res => { if (generation === requestGeneration.current) setLog(res) })
+      .then(res => { if (generation === generationRef.current) setLog(res) })
       .catch((err: unknown) => {
-        if (generation !== requestGeneration.current) return
+        if (generation !== generationRef.current) return
         setLog(null)
         setError(err instanceof Error ? err.message : 'Could not load revision history.')
       })
-      .finally(() => { if (generation === requestGeneration.current) setLoading(false) })
-    return () => { requestGeneration.current++ }
+      .finally(() => { if (generation === generationRef.current) setLoading(false) })
+    return () => { generationRef.current++ }
   }, [pageKey, channel, connected, model?.modelId, model?.revision, currentBranch?.branchId, currentBranch?.state, currentBranch?.baseRevision, branchesKey, versions.length, nonce])
 
   async function loadOlder() {

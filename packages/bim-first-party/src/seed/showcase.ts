@@ -15,6 +15,7 @@ import {
   elementValues,
   exampleFoldingLeaves,
   END_INVERT_KEY,
+  evaluateRoutingZones,
   executeCommand,
   extractLinkedWalls,
   lineStyleFor,
@@ -161,6 +162,7 @@ import { siteLight } from "./showcase-lighting";
 import { SHOWCASE_SHEET_MARKUPS } from "./showcase-markups";
 import { appendShowcaseDetails } from "./showcase-details";
 import { appendShowcasePrecastDetails } from "./showcase-precast-details";
+import { showcaseAssetBasisPlate } from "./showcase-asset-basis";
 import { showcaseTechnicalRoomPlate } from "./showcase-technical-room";
 import { showcaseSpaceRegionReview } from "./showcase-space-region";
 import { showcaseAcoustics } from "./showcase-acoustics";
@@ -174,6 +176,7 @@ import { SHORT_TAKEOFF_SYSTEM, showcaseShortTakeoffRuns, showcaseShortTakeoffShe
 import { showcaseCrossBusLineup } from "./showcase-cross-bus";
 import { showcaseDualRatedUnit } from "./showcase-dual-rated";
 import { TYPICAL_FLOOR_GROUP, TYPICAL_FLOOR_SYSTEM, showcaseTypicalFloorCopy, showcaseTypicalFloorSheet, showcaseTypicalFloorUnit } from "./showcase-typical-floors";
+import { CHANGE_HEIGHT_GROUP, CHANGE_HEIGHT_SYSTEM, showcaseChangeHeight, showcaseChangeHeightRuns, showcaseChangeHeightSheet } from "./showcase-change-height";
 import { REJOIN_GROUP, REJOIN_SYSTEM, showcaseTypicalFloorRejoinCopy, showcaseTypicalFloorRejoinSheet, showcaseTypicalFloorRejoinUnit } from "./showcase-typical-floor-rejoin";
 import { showcasePrecastBay, showcasePrecastBeam, showcasePrecastSheet } from "./showcase-precast";
 import { showcaseBeamConcreteSheet, showcaseConcreteTieBeams } from "./showcase-beam-concrete";
@@ -233,6 +236,7 @@ const STANDALONE_AIR_SYSTEMS = [
   NECK_SWAP_SYSTEM,
   TYPICAL_FLOOR_SYSTEM,
   REJOIN_SYSTEM,
+  CHANGE_HEIGHT_SYSTEM,
 ];
 
 const EXT_T = Math.round(10 * IN);
@@ -1141,7 +1145,8 @@ function buildShowcase(modelId: string): ModelState {
       kind: "architecture.stair",
       elementId: "stair-main",
       levelId: "L1",
-      placement: { kind: "line", start: pt(31.8 * FT, 15.2 * FT), end: pt(31.8 * FT, 24.386 * FT) },
+      // The first layout misses the opening by 100 mm. Align the saved stair below.
+      placement: { kind: "line", start: pt(31.8 * FT, 15.2 * FT + 100), end: pt(31.8 * FT, 24.386 * FT + 100) },
       size: { widthMm: Math.round(3.0 * FT) },
       values: {
         "architecture.arrival_slab": "slab-l2-main",
@@ -1151,6 +1156,15 @@ function buildShowcase(modelId: string): ModelState {
         "architecture.landing_depth_mm": Math.round(3.0 * FT),
         "architecture.well_gap_mm": Math.round(0.5 * FT),
         "material.id": "architecture.wood_oak",
+      },
+    },
+    {
+      type: "set_element_placement",
+      elementId: "stair-main",
+      placement: {
+        kind: "line", levelId: "L1",
+        start: pt(31.8 * FT, 15.2 * FT), end: pt(31.8 * FT, 24.386 * FT),
+        startOffsetMm: 0, endOffsetMm: 0, lateral: "center", vertical: "bottom",
       },
     },
 
@@ -3324,7 +3338,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "create_text_note", itemId: "note-a102-stair-arrival", ownerId: "view-plan-l2",
       at: pt(39 * FT, 10.1 * FT), width: 65, textSize: 2.5,
       paragraphs: [
-        { runs: [{ text: "STAIR 1 • LEVEL 2", bold: true }] },
+        { runs: [{ text: "STAIR 1 • MOVED 100 mm SOUTH", bold: true }] },
         { runs: [{ text: "Keep the south edge of the opening flush across the full exit width." }] },
       ],
       leaders: [{ to: pt(28.3 * FT, 15.2 * FT) }],
@@ -3639,6 +3653,7 @@ function buildShowcase(modelId: string): ModelState {
             ...AIR_DEVICE_SCHEDULE.filters,
             { path: "group_id", op: "not_equals", value: TYPICAL_FLOOR_GROUP },
             { path: "group_id", op: "not_equals", value: REJOIN_GROUP },
+            { path: "group_id", op: "not_equals", value: CHANGE_HEIGHT_GROUP },
             { path: "group_id", op: "not_equals", value: AIRFLOW_GROUP },
             { path: "group_id", op: "not_equals", value: NECK_SWAP_GROUP },
           ],
@@ -7246,6 +7261,7 @@ function buildShowcase(modelId: string): ModelState {
     }))),
     ...sourceIntakeShowcaseCommands(),
     ...showcaseDeliverableMatrix(m),
+    ...showcaseAssetBasisPlate(),
     ...actionReviewShowcaseCommands(),
     ...branchCloseShowcaseCommands(),
     ...branchMergeIntoShowcaseCommands(),
@@ -7430,6 +7446,10 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseTypicalFloorRejoinUnit(m));
   m = runCmds(m, showcaseTypicalFloorRejoinCopy(m));
   m = runCmds(m, showcaseTypicalFloorRejoinSheet(m));
+  // M-208 (#1377): a unit supply tree lowered 250 mm with its tee and registers; its riser shrinks.
+  m = runCmds(m, showcaseChangeHeightRuns());
+  m = runCmds(m, showcaseChangeHeight(m));
+  m = runCmds(m, showcaseChangeHeightSheet(m));
   // M-206 (#1345): open duct riser feet capped in place, at the tap's end clearance and at a chosen height.
   m = runCmds(m, showcaseDuctRiserCapRuns());
   m = runCmds(m, showcaseDuctRiserCap(m));
@@ -7923,6 +7943,15 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  // Snapshot the actual L1 header against the nominal wall faces without
+  // adding a blanket wall-only policy to unrelated distribution runs.
+  const headerId = dcwL1Header();
+  const headerCheck = evaluateRoutingZones(m, {
+    segmentIds: [headerId], onlyRuleIds: ["sample.header"],
+    rules: [{ id: "sample.header", label: "Wet wall fit", severity: "warning",
+      citation: { source: "Showcase coordination example" }, appliesTo: { domains: ["pipe"] },
+      allowedZones: ["wall_cavity"], wallFaceClearanceMm: 5 }],
+  });
   // Sheet G-027 (#1128): the project's own check rule settings, kept in the model as the "Project"
   // `lint_settings` record, so every check of the Showcase (the Coordination pane, a script, the tool
   // server) starts from them. The sheet prints the same settings the record holds.
@@ -7930,7 +7959,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "save_catalog_entry", entry: { type: "lint_settings", name: "Project", note: SHOWCASE_RULE_SETTINGS_NOTE, rules: SHOWCASE_RULE_SETTINGS } },
     { type: "create_sheet", sheetId: "sheet-g027-rules", number: "G-027", name: "CHECK RULE SETTINGS", discipline: "general", group: "Coordination", sortOrder: 814 },
     { type: "add_drawing_item", itemId: "g027-frame", ownerId: "sheet-g027-rules", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
-    { type: "add_drawing_item", itemId: "g027-hdr-rule", ownerId: "sheet-g027-rules", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    { type: "add_drawing_item", itemId: "g027-hdr-rule", ownerId: "sheet-g027-rules", shape: "line", points: [{ x: 20, y: 36 }, { x: 336, y: 36 }] },
     { type: "create_text_note", itemId: "note-g027-rules", ownerId: "sheet-g027-rules", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
       paragraphs: [
         { runs: [{ text: "PROJECT CHECK RULE SETTINGS  •  KEPT IN THE MODEL", bold: true }] },
@@ -7944,6 +7973,10 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "• Set them in Manage, Coordination, Rules (open a rule), or from a script with checks.configureRules. List them with checks.rules." }] },
         { runs: [{ text: "• A script's change is a staged edit: nothing is saved until a person approves the preview." }] },
         { runs: [{ text: `• Basis: ${SHOWCASE_RULE_SETTINGS_NOTE}` }] },
+        { runs: [{ text: "" }] },
+        { runs: [{ text: "WET WALL   /   L1 COLD WATER HEADER AT SETUP", bold: true }] },
+        { runs: [{ text: `${headerId}   •   ${headerCheck.checkedSegments === 0 ? "Unchecked" : headerCheck.violations.length ? "Review route" : "Fits"}   •   Sample allowance of 5 mm from the outside surface to each wall face.` }] },
+        { runs: [{ text: "Run checks.routingZones with wallFaceClearanceMm set to 5. Review fittings and framing separately." }] },
       ],
     },
   ]);

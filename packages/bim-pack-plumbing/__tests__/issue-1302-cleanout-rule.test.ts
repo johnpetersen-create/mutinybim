@@ -1,13 +1,13 @@
 /**
  * @jest-environment node
  *
- * One cleanout rule for the model check and the proposer (#1301, #1302, #1303), read on project 6271
- * (99 30th St, 2021 Virginia Plumbing Code, built on the IPC 2021):
+ * One cleanout rule for the model check and the proposer (#1301, #1302, #1303), under the 2021 Virginia
+ * Plumbing Code (built on the IPC 2021):
  *
  *  - #1301: cleanout equivalents count (VPC/IPC 2021 708.1.6). A lavatory's or sink's removable P-trap serves
  *    drain piping up to one size larger than the trap (708.1.5 Exception 1); a water closet's integral trap serves
  *    its drain, but never the building drain/sewer junction (708.1.3). A tub's concealed trap serves nothing.
- *    The check flagged the 90° bends in the kitchen sink, lavatory and washer trap arms on 6271.
+ *    The check flagged the 90° bends in the kitchen sink, lavatory and washer trap arms.
  *  - 708.1.4: the cleanout at one change of direction serves the changes in the 40 ft after it.
  *  - #1302: `plumbing.proposeCleanouts` proposed one cleanout where the check flagged nine. Both now read
  *    `cleanoutRequirements`: the proposal is exactly the unserved spots, and once it is placed the check is clear.

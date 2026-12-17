@@ -19,11 +19,11 @@ function revise(base: LibraryEntry, change: Partial<PartTypeDefinition>): Librar
 
 function terminal(base: LibraryEntry, supply: boolean): LibraryEntry {
   const { box, cylinder, geometry } = productBody();
-  const module = Number(base.definition.typeValues.face_size);
-  const span = module - inch / 4;
+  const mod = Number(base.definition.typeValues.face_size);
+  const span = mod - inch / 4;
   const radius = p("neck_diameter", 0.5, -inch / 16);
   const lip = 9;
-  const small = module < 400;
+  const small = mod < 400;
   // Ceiling plane at zero. Four folded returns leave the face open.
   let neckTop: number;
   if (supply) {

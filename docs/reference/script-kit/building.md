@@ -19,7 +19,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setRafterInsulationThickness`](#buildingsetrafterinsulationthickness): Change the thickness of one rafter insulation field perpendicular to its roof plane.
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings.
 - [`building.setStairArrival`](#buildingsetstairarrival): Set or replace the native slab whose top should meet the upper stair exit.
-- [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
+- [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id. `set_element_placement` moves a railing on its own level; one drawn through several points moves as a whole: give a start and end as far apart as its ends.
 - [`building.grid`](#buildinggrid): A structural column grid line (`grid`, e.g. `1`, `A`) drawn with Revit circular bubbles across every plan, RCP, and building section; returns its id.
 - [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC wide-flange or precast concrete `section` (`PC18X18`, `PC24X24`, `PC24X36`: sized and classed `struct.column_precast`), `grade`, and `mark`; returns its id.
 - [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34`, inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`.
@@ -71,6 +71,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.surfaceElevation`](#buildingsurfaceelevation): Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).
 - [`building.room`](#buildingroom): A room (number, name, outline) on a level: what receptacle spacing, room schedules and room circuit templates read.
 - [`building.surfacesAt`](#buildingsurfacesat): The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm).
+- [`building.previewAssetBasis`](#buildingpreviewassetbasis): Generates an explicitly dimensioned candidate on an asset-neutral grid.
+- [`building.compareAssetBases`](#buildingcompareassetbases): Compares two distinct revisions of one asset.
+- [`building.placeAssetBasis`](#buildingplaceassetbasis): Stages new native model-local gridlines and fully specified rectangular members using an exact reviewed preview digest.
 - [`building.levelSyncPlan`](#buildinglevelsyncplan): What matching the model's levels to a linked model's storeys would do (add, update, match, unchanged), changing nothing.
 - [`building.syncLevels`](#buildingsynclevels): Makes the model's levels match a linked model's storeys as one edit: levels already at that height are matched and keep their names, new storeys become levels.
 - [`building.loadTemplate`](#buildingloadtemplate): Defines or updates a reusable unit/assembly `load_template` (`items` of connection types/quantities and/or a detailed `sourceGroupId`); every linked `load_point` resolves its quantities live.
@@ -517,13 +520,13 @@ export default defineScript({
 
 ## building.stair
 
-A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings. Returns its id. Set arrivalSlabId to check the last flight against a specific native slab. For L/U stairs, to sets the first flight direction. The level controls rise even when the arrival is bound.
+A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings. Returns its id. Set arrivalSlabId to check the last flight against a specific native slab. For L/U stairs, to sets the first flight direction. The level controls rise even when the arrival is bound. To move one later on its own level, give `set_element_placement` a line on that level (start, end, zero offsets): the stair keeps its id, width, values, risers, zone, group and phases, and its run is checked for the risers it has (example stair-move). To put it on another level, draw it again.
 
 ```ts
 stair(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly topLevel?: string; readonly arrivalSlabId?: string; readonly risers?: number; readonly flightRisers?: readonly [number, number]; readonly flight1Risers?: number; readonly form?: 'straight' | 'l_shape' | 'u_shape'; readonly turn?: 'left' | 'right'; readonly landingDepth?: Measure; readonly wellGap?: Measure; readonly material?: string; readonly id?: string }): string
 ```
 
-Topics: stair, stairs, circulation, architecture
+Topics: stair, stairs, staircase, circulation, architecture
 
 <details><summary>Example script</summary>
 
@@ -609,7 +612,7 @@ export default defineScript({
 
 ## building.railing
 
-A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
+A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id. `set_element_placement` moves a railing on its own level; one drawn through several points moves as a whole: give a start and end as far apart as its ends.
 
 ```ts
 railing(ctx: ScriptContext, spec: { readonly level: string; readonly from?: PlanPoint; readonly to?: PlanPoint; readonly points?: readonly PlanPoint[]; readonly height?: Measure; readonly style?: 'glass' | 'picket' | 'cable' | 'horizontal_bar' | 'solid'; readonly postSpacing?: Measure; readonly balusterSpacing?: Measure; readonly handrail?: boolean; readonly baseOffset?: Measure; readonly material?: string; readonly id?: string }): string
@@ -1924,13 +1927,13 @@ export default defineScript({
 
 ## building.copyToLevels
 
-Copies placed parts, run segments, run fittings (taps hosted on copied trunks included) and ceilings or soffits from one level to one or more others as one edit: typical floors (Revit's Paste Aligned to Selected Levels). Name them by `ids`, or by id `prefixes` (`["sa-1b-", "sd-1b-"]`: every part, run, fitting and ceiling read or made this run whose id starts so). Heights stay level-relative (a part's offset, a run's z and a ceiling's height are measured from the new level). Links among the copied elements are rewired to the copies; a link to anything left out becomes an open end in `openEnds`, unless it is rejoined to equipment already on the target level: a target's `linkTo` maps the source-level element to the one on that level (`{ level: l2, token: "2b", linkTo: { [ah1b.id]: ah2b.id } }`; the copy's port joins its same-named connector, refused in words when not at the same place, facing another way or incompatible in domain, system or size), or `rejoin: "coincident"` joins each open port to the one compatible, unjoined part connector at the same place on its level (none or several leaves it open with a `note`). Include `part` in `reads.kinds` for coincident matching so the search sees every candidate. Named targets take priority. Rejoined links are listed in `rejoined`. New ids replace the level token (`fromToken: "1b"` turns `sa-1b-main` into `sa-2b-main` on Level 2; a level's token defaults to `fromToken` with the source level's number swapped for the target's) or come from a target's `idMap`. Marks are cleared, or renumbered by the token with `marks: "renumber"` (`1B-SD-1` → `2B-SD-1`). Refused in words: an id that already exists, the source level as a target, a tap without its host, and a run piece that leaves its storey (a riser) on the source or a target level. See the copy-to-typical-floors example.
+Copies placed parts, run segments, run fittings (taps hosted on copied trunks included) and ceilings or soffits from one level to one or more others as one edit: typical floors (Revit's Paste Aligned to Selected Levels). Name them by `ids`, or by id `prefixes` (`["sa-1b-", "sd-1b-"]`: every part, run, fitting and ceiling read or made this run whose id starts so). Heights stay level-relative (a part's offset, a run's z and a ceiling's height are measured from the new level). Links among the copied elements are rewired to the copies; a link to anything left out becomes an open end in `openEnds`, unless it is rejoined to equipment already on the target level: a target's `linkTo` maps the source-level element to the one on that level (`{ level: l2, token: "2b", linkTo: { [ah1b.id]: ah2b.id } }`; the copy's port joins its same-named connector, refused in words when not at the same place, facing another way or incompatible in domain, system or size), or `rejoin: "coincident"` joins each open port to the one compatible, unjoined part connector at the same place on its level (none or several leaves it open with a `note`). Include `part` in `reads.kinds` for coincident matching so the search sees every candidate. Named targets take priority. Rejoined links are listed in `rejoined`. New ids replace the level token (`fromToken: "1b"` turns `sa-1b-main` into `sa-2b-main` on Level 2; a level's token defaults to `fromToken` with the source level's number swapped for the target's) or come from a target's `idMap`. Marks are cleared, or renumbered by the token with `marks: "renumber"` (`1B-SD-1` → `2B-SD-1`). Refused in words: an id that already exists, the source level as a target, a tap without its host, and a run piece that leaves its storey (a riser) on the source or a target level. See the copy-to-typical-floors example. A target's `dzMm` (mm or a length) sets that floor's copy higher or lower than the source (#1377): the copied runs, fittings, taps and parts move together as `routes.changeHeight` moves them, and a copied plumb piece joined to something that stays (a riser rejoined to that floor's air handler) stretches; the result lists it in `stretched`. Ceilings keep their height.
 
 ```ts
 copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyToLevelsResult
 ```
 
-Topics: copy to levels, typical floor, typical floors, paste aligned, paste aligned to selected levels, copy to level, repeat floor, copy ductwork, copy runs, copy parts, copy soffits, copy ceilings, duplicate level, multi-story, open ends, level token, rejoin, link to, linkTo, reconnect copy, connect copy to equipment, per-floor equipment, air handler per floor, coincident connector, rejoin coincident
+Topics: copy to levels, typical floor, typical floors, paste aligned, paste aligned to selected levels, copy to level, repeat floor, copy ductwork, copy runs, copy parts, copy soffits, copy ceilings, duplicate level, multi-story, open ends, level token, rejoin, link to, linkTo, reconnect copy, connect copy to equipment, per-floor equipment, air handler per floor, coincident connector, rejoin coincident, height offset, dzMm, lower floor, copy lower, copy higher, riser stretches
 
 <details><summary>Example script</summary>
 
@@ -2220,6 +2223,246 @@ export default defineScript({
     const here = building.surfacesAt(ctx, { at: { x: units.ft(5), y: units.ft(5) }, level: "L1" });
     ctx.label(here.ceiling ? `Ceiling at ${Math.round(here.ceiling.elevationMm)} mm` : "No ceiling over this point");
     ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: 9000 });
+  },
+});
+```
+
+</details>
+
+## building.previewAssetBasis
+
+Generates an explicitly dimensioned candidate on an asset-neutral grid. Returns registered control evidence, model-space extents, closed rectangular member geometry, section intersections and omissions. Does not edit the model or infer construction details.
+
+```ts
+previewAssetBasis(basis: AssetDesignBasis): GeneratedAssetBasis
+```
+
+Topics: parametric generation, asset basis, candidate dimensions, grid, survey control, slope, section, geometry
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * One explicit design-basis generator, exercised on two unrelated layouts.
+ * Slots, grades and member sections are declared inputs, not guesses. These
+ * synthetic models are coordination candidates, not engineering designs.
+ * Run: npm run example -- asset-generation
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+type Basis = Parameters<typeof building.previewAssetBasis>[0];
+const specified = { state: "specified", basis: `sha256:${"a".repeat(64)}` } as const;
+const series = (axis: string, prefix: string, marks: readonly number[]) => marks.map((at, i) => ({ id: `${axis}${i}`, label: `${prefix}${i + 1}`, at }));
+
+const greenhouse: Basis = {
+  assetId: "sample-growing-hall", revision: "basis-one", name: "Growing hall and east service bay", unit: "m", datum: { mode: "local" },
+  grid: { x: series("x", "G-X", [0, 4, 8, 12]), y: series("y", "G-Y", [0, 5, 10, 14]) },
+  zones: [
+    { id: "hall", label: "Growing hall", x0: "x0", x1: "x3", y0: "y0", y1: "y2", floor: 0, top: 4.4, reference: specified },
+    { id: "service", label: "East service bay", x0: "x2", x1: "x3", y0: "y2", y1: "y3", floor: 0.1, top: 3.2, reference: specified },
+  ],
+  members: [
+    { id: "grade", label: "Graded edge member", a: { x: "x0", y: "y2", height: 3 }, b: { x: "x3", y: "y2", height: 2.928 }, section: { width: 0.16, depth: 0.22 }, reference: specified },
+    { id: "leg", label: "End leg", a: { x: "x1", y: "y2", height: 0 }, b: { x: "x1", y: "y2", height: 2.976 }, section: { width: 0.20, depth: 0.24 }, reference: specified },
+    { id: "carrier", label: "Future service carrier", a: { x: "x2", y: "y2", height: 2.8 }, b: { x: "x2", y: "y3", height: 2.8 }, reference: { state: "provisional", why: "Waiting for the equipment interface" } },
+  ],
+  sections: [{ id: "hall-cut", axis: "x", station: "x1" }],
+};
+
+const distribution: Basis = {
+  assetId: "sample-transfer-depot", revision: "basis-one", name: "Transfer depot and west annex", unit: "ft", datum: { mode: "local" },
+  grid: { x: series("x", "D-X", [56, 76, 106, 115]), y: series("y", "D-Y", [0, 24, 41, 52]) },
+  zones: [
+    { id: "depot", label: "Transfer depot", x0: "x1", x1: "x3", y0: "y0", y1: "y3", floor: 0, top: 18, reference: specified },
+    { id: "annex", label: "West annex", x0: "x0", x1: "x1", y0: "y1", y1: "y2", floor: -0.5, top: 10, reference: specified },
+  ],
+  members: [
+    { id: "loading-line", label: "Sloped loading line", a: { x: "x2", y: "y0", height: 11 }, b: { x: "x2", y: "y3", height: 11.13 }, section: { width: 0.5, depth: 0.75 }, reference: specified },
+    { id: "brace", label: "Graded diagonal", a: { x: "x1", y: "y1", height: 6 }, b: { x: "x2", y: "y2", height: 10 }, section: { width: 0.375, depth: 0.5 }, reference: specified },
+  ],
+  sections: [{ id: "depot-cut", axis: "y", station: "y1" }],
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["grid", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Asset generation example", elevation: units.mm(0) });
+    const status = [greenhouse, distribution].map((basis) => {
+      const proof = building.previewAssetBasis(basis);
+      const placed = building.placeAssetBasis(ctx, basis, { level, reviewedSha256: proof.sha256 });
+      const slope = proof.members[0]?.slope;
+      return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies, first axis slope ${slope}, ${proof.provisional.length} provisional`;
+    });
+    const revised = { ...greenhouse, revision: "basis-two", zones: greenhouse.zones.map((zone) => zone.id === "service" ? { ...zone, top: 3.40 } : zone) };
+    const diff = building.compareAssetBases(greenhouse, revised);
+    ctx.report("Proposed revision, not applied", diff);
+    const plan = documents.planView(ctx, { level, name: "Two design bases", scale: 100 });
+    const sheet = documents.sheet(ctx, { number: "G-059", name: "Asset generation proof" });
+    documents.place(ctx, sheet, plan, { x: units.mm(370), y: units.mm(310) });
+    ctx.note({ publicNote: "Build the declared datum grids and rectangular member candidates for two synthetic asset bases." });
+    ctx.label(status.join("; "));
+  },
+});
+```
+
+</details>
+
+## building.compareAssetBases
+
+Compares two distinct revisions of one asset. Identifies changed geometry and references by stable object ID, while flagging coordinate-frame changes independently. Does not update the model.
+
+```ts
+compareAssetBases(previous: AssetDesignBasis, revised: AssetDesignBasis): { previous: string; revised: string; frameChanged: boolean; added: readonly string[]; removed: readonly string[]; changed: readonly string[]; unchanged: readonly string[] }
+```
+
+Topics: parametric generation, asset basis, regeneration, revision compare, stable ids
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * One explicit design-basis generator, exercised on two unrelated layouts.
+ * Slots, grades and member sections are declared inputs, not guesses. These
+ * synthetic models are coordination candidates, not engineering designs.
+ * Run: npm run example -- asset-generation
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+type Basis = Parameters<typeof building.previewAssetBasis>[0];
+const specified = { state: "specified", basis: `sha256:${"a".repeat(64)}` } as const;
+const series = (axis: string, prefix: string, marks: readonly number[]) => marks.map((at, i) => ({ id: `${axis}${i}`, label: `${prefix}${i + 1}`, at }));
+
+const greenhouse: Basis = {
+  assetId: "sample-growing-hall", revision: "basis-one", name: "Growing hall and east service bay", unit: "m", datum: { mode: "local" },
+  grid: { x: series("x", "G-X", [0, 4, 8, 12]), y: series("y", "G-Y", [0, 5, 10, 14]) },
+  zones: [
+    { id: "hall", label: "Growing hall", x0: "x0", x1: "x3", y0: "y0", y1: "y2", floor: 0, top: 4.4, reference: specified },
+    { id: "service", label: "East service bay", x0: "x2", x1: "x3", y0: "y2", y1: "y3", floor: 0.1, top: 3.2, reference: specified },
+  ],
+  members: [
+    { id: "grade", label: "Graded edge member", a: { x: "x0", y: "y2", height: 3 }, b: { x: "x3", y: "y2", height: 2.928 }, section: { width: 0.16, depth: 0.22 }, reference: specified },
+    { id: "leg", label: "End leg", a: { x: "x1", y: "y2", height: 0 }, b: { x: "x1", y: "y2", height: 2.976 }, section: { width: 0.20, depth: 0.24 }, reference: specified },
+    { id: "carrier", label: "Future service carrier", a: { x: "x2", y: "y2", height: 2.8 }, b: { x: "x2", y: "y3", height: 2.8 }, reference: { state: "provisional", why: "Waiting for the equipment interface" } },
+  ],
+  sections: [{ id: "hall-cut", axis: "x", station: "x1" }],
+};
+
+const distribution: Basis = {
+  assetId: "sample-transfer-depot", revision: "basis-one", name: "Transfer depot and west annex", unit: "ft", datum: { mode: "local" },
+  grid: { x: series("x", "D-X", [56, 76, 106, 115]), y: series("y", "D-Y", [0, 24, 41, 52]) },
+  zones: [
+    { id: "depot", label: "Transfer depot", x0: "x1", x1: "x3", y0: "y0", y1: "y3", floor: 0, top: 18, reference: specified },
+    { id: "annex", label: "West annex", x0: "x0", x1: "x1", y0: "y1", y1: "y2", floor: -0.5, top: 10, reference: specified },
+  ],
+  members: [
+    { id: "loading-line", label: "Sloped loading line", a: { x: "x2", y: "y0", height: 11 }, b: { x: "x2", y: "y3", height: 11.13 }, section: { width: 0.5, depth: 0.75 }, reference: specified },
+    { id: "brace", label: "Graded diagonal", a: { x: "x1", y: "y1", height: 6 }, b: { x: "x2", y: "y2", height: 10 }, section: { width: 0.375, depth: 0.5 }, reference: specified },
+  ],
+  sections: [{ id: "depot-cut", axis: "y", station: "y1" }],
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["grid", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Asset generation example", elevation: units.mm(0) });
+    const status = [greenhouse, distribution].map((basis) => {
+      const proof = building.previewAssetBasis(basis);
+      const placed = building.placeAssetBasis(ctx, basis, { level, reviewedSha256: proof.sha256 });
+      const slope = proof.members[0]?.slope;
+      return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies, first axis slope ${slope}, ${proof.provisional.length} provisional`;
+    });
+    const revised = { ...greenhouse, revision: "basis-two", zones: greenhouse.zones.map((zone) => zone.id === "service" ? { ...zone, top: 3.40 } : zone) };
+    const diff = building.compareAssetBases(greenhouse, revised);
+    ctx.report("Proposed revision, not applied", diff);
+    const plan = documents.planView(ctx, { level, name: "Two design bases", scale: 100 });
+    const sheet = documents.sheet(ctx, { number: "G-059", name: "Asset generation proof" });
+    documents.place(ctx, sheet, plan, { x: units.mm(370), y: units.mm(310) });
+    ctx.note({ publicNote: "Build the declared datum grids and rectangular member candidates for two synthetic asset bases." });
+    ctx.label(status.join("; "));
+  },
+});
+```
+
+</details>
+
+## building.placeAssetBasis
+
+Stages new native model-local gridlines and fully specified rectangular members using an exact reviewed preview digest. Report-only geometry is not placed, and an existing authored model is not regenerated or overwritten. Apply only through the usual model preview and approval.
+
+```ts
+placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { level: string; reviewedSha256: string }): { gridIds: readonly string[]; placed: readonly string[]; referenceOnly: readonly string[]; proof: GeneratedAssetBasis }
+```
+
+Topics: parametric generation, asset basis, member placement, candidate geometry, model-local
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * One explicit design-basis generator, exercised on two unrelated layouts.
+ * Slots, grades and member sections are declared inputs, not guesses. These
+ * synthetic models are coordination candidates, not engineering designs.
+ * Run: npm run example -- asset-generation
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+type Basis = Parameters<typeof building.previewAssetBasis>[0];
+const specified = { state: "specified", basis: `sha256:${"a".repeat(64)}` } as const;
+const series = (axis: string, prefix: string, marks: readonly number[]) => marks.map((at, i) => ({ id: `${axis}${i}`, label: `${prefix}${i + 1}`, at }));
+
+const greenhouse: Basis = {
+  assetId: "sample-growing-hall", revision: "basis-one", name: "Growing hall and east service bay", unit: "m", datum: { mode: "local" },
+  grid: { x: series("x", "G-X", [0, 4, 8, 12]), y: series("y", "G-Y", [0, 5, 10, 14]) },
+  zones: [
+    { id: "hall", label: "Growing hall", x0: "x0", x1: "x3", y0: "y0", y1: "y2", floor: 0, top: 4.4, reference: specified },
+    { id: "service", label: "East service bay", x0: "x2", x1: "x3", y0: "y2", y1: "y3", floor: 0.1, top: 3.2, reference: specified },
+  ],
+  members: [
+    { id: "grade", label: "Graded edge member", a: { x: "x0", y: "y2", height: 3 }, b: { x: "x3", y: "y2", height: 2.928 }, section: { width: 0.16, depth: 0.22 }, reference: specified },
+    { id: "leg", label: "End leg", a: { x: "x1", y: "y2", height: 0 }, b: { x: "x1", y: "y2", height: 2.976 }, section: { width: 0.20, depth: 0.24 }, reference: specified },
+    { id: "carrier", label: "Future service carrier", a: { x: "x2", y: "y2", height: 2.8 }, b: { x: "x2", y: "y3", height: 2.8 }, reference: { state: "provisional", why: "Waiting for the equipment interface" } },
+  ],
+  sections: [{ id: "hall-cut", axis: "x", station: "x1" }],
+};
+
+const distribution: Basis = {
+  assetId: "sample-transfer-depot", revision: "basis-one", name: "Transfer depot and west annex", unit: "ft", datum: { mode: "local" },
+  grid: { x: series("x", "D-X", [56, 76, 106, 115]), y: series("y", "D-Y", [0, 24, 41, 52]) },
+  zones: [
+    { id: "depot", label: "Transfer depot", x0: "x1", x1: "x3", y0: "y0", y1: "y3", floor: 0, top: 18, reference: specified },
+    { id: "annex", label: "West annex", x0: "x0", x1: "x1", y0: "y1", y1: "y2", floor: -0.5, top: 10, reference: specified },
+  ],
+  members: [
+    { id: "loading-line", label: "Sloped loading line", a: { x: "x2", y: "y0", height: 11 }, b: { x: "x2", y: "y3", height: 11.13 }, section: { width: 0.5, depth: 0.75 }, reference: specified },
+    { id: "brace", label: "Graded diagonal", a: { x: "x1", y: "y1", height: 6 }, b: { x: "x2", y: "y2", height: 10 }, section: { width: 0.375, depth: 0.5 }, reference: specified },
+  ],
+  sections: [{ id: "depot-cut", axis: "y", station: "y1" }],
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["grid", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Asset generation example", elevation: units.mm(0) });
+    const status = [greenhouse, distribution].map((basis) => {
+      const proof = building.previewAssetBasis(basis);
+      const placed = building.placeAssetBasis(ctx, basis, { level, reviewedSha256: proof.sha256 });
+      const slope = proof.members[0]?.slope;
+      return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies, first axis slope ${slope}, ${proof.provisional.length} provisional`;
+    });
+    const revised = { ...greenhouse, revision: "basis-two", zones: greenhouse.zones.map((zone) => zone.id === "service" ? { ...zone, top: 3.40 } : zone) };
+    const diff = building.compareAssetBases(greenhouse, revised);
+    ctx.report("Proposed revision, not applied", diff);
+    const plan = documents.planView(ctx, { level, name: "Two design bases", scale: 100 });
+    const sheet = documents.sheet(ctx, { number: "G-059", name: "Asset generation proof" });
+    documents.place(ctx, sheet, plan, { x: units.mm(370), y: units.mm(310) });
+    ctx.note({ publicNote: "Build the declared datum grids and rectangular member candidates for two synthetic asset bases." });
+    ctx.label(status.join("; "));
   },
 });
 ```

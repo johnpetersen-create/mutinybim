@@ -53,6 +53,16 @@ export function isPlumbLeg(delta: RunPoint): boolean {
   return Math.hypot(delta.x, delta.y) < 0.01 && Math.abs(delta.z) >= 0.01;
 }
 
+const PLUMB_PLAN_TOLERANCE = 1e-6;
+
+/** Use the same centreline tolerance when moving a riser in plan or changing a network's elevation. */
+export function isPlumbRiserSegment(seg: Pick<RunSegment, "start" | "end">): boolean {
+  const dx = seg.end.x - seg.start.x;
+  const dy = seg.end.y - seg.start.y;
+  const dz = seg.end.z - seg.start.z;
+  return Math.abs(dz) > PLUMB_PLAN_TOLERANCE && Math.hypot(dx, dy) <= PLUMB_PLAN_TOLERANCE * Math.max(1, Math.abs(dz));
+}
+
 export function segmentAxis(seg: Pick<RunSegment, "start" | "end">): RunPoint {
   return unit3(sub3(seg.end, seg.start));
 }

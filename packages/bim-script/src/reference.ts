@@ -2407,6 +2407,30 @@ export interface OneLineNode { readonly id: string; readonly kind: string; reado
 export interface SurfaceAt { readonly role: string; readonly elevationMm: number; readonly aboveFloorMm: number | null; readonly source: unknown }
 export interface SurfacesAt { readonly point: { readonly x: number; readonly y: number }; readonly probeMm: number; readonly level: { readonly id: string; readonly name: string; readonly elevationMm: number } | null; readonly floor: SurfaceAt | null; readonly ceiling: SurfaceAt | null; readonly roof: SurfaceAt | null; readonly structureAbove: SurfaceAt | null; readonly notes: readonly string[] }
 export interface LevelSyncPlan { readonly rows: readonly { readonly storeyId: string; readonly storeyName: string; readonly elevationMm: number; readonly action: "add" | "update" | "match" | "unchanged"; readonly levelId: string; readonly name: string }[]; readonly orphaned: readonly { readonly levelId: string; readonly name: string; readonly elevationMm: number }[]; readonly changes: boolean }
+export interface AssetBasisPoint { readonly x: number; readonly y: number; readonly z: number }
+export type AssetBasisReference = { readonly state: "specified"; readonly basis: string } | { readonly state: "provisional"; readonly why: string };
+export interface AssetBasisStation { readonly id: string; readonly label: string; readonly at: number }
+export interface AssetBasisNode { readonly x: string; readonly y: string; readonly height: number }
+export interface AssetDesignBasis {
+  readonly assetId: string; readonly revision: string; readonly name: string; readonly unit: "mm" | "m" | "in" | "ft";
+  readonly datum: { readonly mode: "local" } | { readonly mode: "registered"; readonly originMm: AssetBasisPoint; readonly rotationDeg: number; readonly toleranceMm: number; readonly sourceDigest: string; readonly controls: readonly { readonly id: string; readonly local: AssetBasisPoint; readonly sharedMm: AssetBasisPoint }[] };
+  readonly grid: { readonly x: readonly AssetBasisStation[]; readonly y: readonly AssetBasisStation[] };
+  readonly zones: readonly { readonly id: string; readonly label: string; readonly x0: string; readonly x1: string; readonly y0: string; readonly y1: string; readonly floor: number; readonly top: number; readonly reference: AssetBasisReference }[];
+  readonly members: readonly { readonly id: string; readonly label: string; readonly a: AssetBasisNode; readonly b: AssetBasisNode; readonly section?: { readonly width: number; readonly depth: number }; readonly reference: AssetBasisReference }[];
+  readonly sections: readonly { readonly id: string; readonly axis: "x" | "y"; readonly station: string }[];
+}
+export interface GeneratedAssetBasis {
+  readonly schema: "reusable-asset-basis/v1"; readonly key: string; readonly revision: string; readonly name: string; readonly basisSha256: string; readonly sha256: string; readonly sourceUnit: AssetDesignBasis["unit"]; readonly modelUnit: "mm";
+  readonly frame: { readonly mode: "local"; readonly registered: false; readonly controls: readonly never[] } | { readonly mode: "registered"; readonly registered: true; readonly originMm: AssetBasisPoint; readonly rotationDeg: number; readonly toleranceMm: number; readonly sourceDigest: string; readonly controls: readonly { readonly id: string; readonly actualSharedMm: AssetBasisPoint; readonly expectedSharedMm: AssetBasisPoint; readonly residualMm: number }[] };
+  readonly planBounds: { readonly min: AssetBasisPoint; readonly max: AssetBasisPoint };
+  readonly bounds: { readonly min: AssetBasisPoint; readonly max: AssetBasisPoint };
+  readonly grids: readonly { readonly id: string; readonly axis: "x" | "y"; readonly label: string; readonly a: AssetBasisPoint; readonly b: AssetBasisPoint }[];
+  readonly zones: readonly { readonly id: string; readonly label: string; readonly min: AssetBasisPoint; readonly max: AssetBasisPoint; readonly footprint: readonly AssetBasisPoint[]; readonly reference: AssetBasisReference }[];
+  readonly members: readonly { readonly id: string; readonly label: string; readonly a: AssetBasisPoint; readonly b: AssetBasisPoint; readonly runMm: number; readonly riseMm: number; readonly slope: number | null; readonly section: { readonly widthMm: number; readonly depthMm: number } | null; readonly reference: AssetBasisReference; readonly body: "specified" | "reference-line-only"; readonly geometry: { readonly lengthMm: number; readonly verticesMm: readonly AssetBasisPoint[]; readonly triangles: readonly (readonly number[])[] } | null }[];
+  readonly sections: readonly { readonly id: string; readonly axis: "x" | "y"; readonly atMm: number; readonly outlines: readonly { readonly zoneId: string; readonly leftMm: number; readonly rightMm: number; readonly floorMm: number; readonly topMm: number }[]; readonly intersections: readonly { readonly memberId: string; readonly points: readonly { readonly alongMm: number; readonly elevationMm: number }[] }[] }[];
+  readonly provisional: readonly { readonly id: string; readonly reference: AssetBasisReference }[];
+  readonly missingMemberSectionIds: readonly string[];
+}
 export interface LoadTemplateItemSpec { readonly connectionType?: string; readonly count?: number; readonly service?: string; readonly label?: string; readonly values?: Readonly<Record<string, unknown>> }
 export interface LoadTemplateSpec { readonly key: string; readonly name: string; readonly description?: string; readonly items?: readonly LoadTemplateItemSpec[]; readonly sourceGroupId?: string; readonly replaces?: string }
 export interface LoadTemplateSummary { readonly key: string; readonly name: string; readonly description: string; readonly sourceGroupId?: string; readonly itemCount: number; readonly perInstance: Readonly<Record<string, unknown>>; readonly byService: Readonly<Record<string, Readonly<Record<string, unknown>>>>; readonly linkedLoadCount: number; readonly linkedLoadIds: readonly string[]; readonly rolledUp: Readonly<Record<string, unknown>> }
@@ -2580,6 +2604,21 @@ export interface RiserCollection {
 }
 export interface MoveRiserSpec { readonly riser: string | RouteHandle; readonly to?: { readonly x: Measure; readonly y: Measure }; readonly by?: { readonly x: Measure; readonly y: Measure } }
 export interface MovedRiser extends RiserCollection { readonly movedIds: readonly string[]; readonly delta: { readonly x: number; readonly y: number } }
+export interface ChangeHeightSpec {
+  /** The runs to raise or lower (run segment ids; fittings and parts may be named too). */
+  readonly ids?: readonly string[];
+  /** Also every run segment, run fitting and part read or made whose id starts with one of these. */
+  readonly prefixes?: readonly string[];
+  /** Positive raises, negative lowers: units.mm(-250). */
+  readonly by: Measure;
+}
+export interface HeightChangeSet {
+  /** What the one move_elements moved: the runs, their fittings and taps, and the parts joined only to them. */
+  readonly elementIds: readonly string[]; readonly fittingIds: readonly string[]; readonly partIds: readonly string[];
+  /** Plumb pieces joined to something that stays: they stretch or shrink at the end that meets the move. */
+  readonly stretchIds: readonly string[]; readonly unmovableIds: readonly string[];
+}
+export interface ChangedHeight extends HeightChangeSet { readonly by: number }
 export interface MoveStackSpec { readonly stack: string | RouteHandle; readonly to?: { readonly x: Measure; readonly y: Measure }; readonly by?: { readonly x: Measure; readonly y: Measure } }
 export interface TrimExtendRunsOptions {
   readonly mode: "corner" | "single" | "multiple" | "axis";
@@ -2890,6 +2929,8 @@ export interface CopyTargetSpec {
   readonly level: string; readonly token?: string; readonly idMap?: Readonly<Record<string, string>>;
   /** Outside links to rejoin on this level: source-level element id → the element already here whose same-named connector takes the copy's port. Refused in words when not coincident, facing another way or incompatible. */
   readonly linkTo?: Readonly<Record<string, CopyLinkTarget>>;
+  /** Set this floor's copy higher (+) or lower (−) than the source: mm or a length. Its runs, fittings, taps and parts move together as routes.changeHeight moves them; a copied plumb piece joined to something that stays (a riser rejoined to this floor's air handler) stretches. Ceilings keep their height. */
+  readonly dzMm?: number | Measure;
 }
 export interface CopyToLevelsSpec {
   readonly ids?: readonly string[]; readonly prefixes?: readonly string[]; readonly levels: readonly (string | CopyTargetSpec)[];
@@ -2906,6 +2947,8 @@ export interface CopyDetached { readonly copyId: string; readonly field: "host" 
 export interface LevelCopyResult {
   readonly level: string; readonly levelName: string; readonly ids: Readonly<Record<string, string>>;
   readonly openEnds: readonly CopyOpenEnd[]; readonly rejoined: readonly CopyRejoined[]; readonly detached: readonly CopyDetached[];
+  /** mm higher (+) or lower (−) than the source (0 without dzMm); plumb pieces that stretched to reach it. */
+  readonly dzMm: number; readonly stretched: readonly string[];
 }
 export interface CopyToLevelsResult {
   readonly sourceLevel: string; readonly sourceLevelName: string; readonly copies: readonly LevelCopyResult[];
@@ -2997,6 +3040,27 @@ export interface SheetContentLibrarySummary {
   readonly subtitle: string;
   readonly assemblyId?: string;
 }
+export interface FloorFinishCoverageSpec {
+  readonly target: { readonly roomId: string } | {
+    readonly zone: { readonly levelId: string; readonly outline: readonly PlanPoint[]; readonly offset?: Measure };
+  };
+  readonly finishIds: readonly string[];
+  readonly exclusions?: readonly (readonly PlanPoint[])[];
+  readonly tolerance?: Measure;
+}
+export type FloorFinishCoverage =
+  | { readonly status: "not_verified"; readonly reason: string }
+  | {
+      readonly status: "pass" | "fail";
+      readonly levelId: string;
+      readonly offset: Measure;
+      readonly finishIds: readonly string[];
+      readonly tolerance: Measure;
+      readonly expectedArea: Measure;
+      readonly coveredArea: Measure;
+      readonly uncoveredArea: Measure;
+      readonly regions: readonly { readonly outline: readonly PlanPoint[]; readonly area: Measure }[];
+    };
 export interface InsulationPenetrationSpec {
   readonly insulationId: string;
   readonly counterpartId: string;
@@ -3219,6 +3283,8 @@ export interface RoutingZoneRule {
   readonly appliesTo: { readonly domains?: readonly ("duct" | "pipe" | "conduit" | "profile")[]; readonly discipline?: string; readonly services?: readonly string[]; readonly systems?: readonly string[]; readonly materials?: readonly string[]; readonly elementClasses?: readonly string[] };
   readonly allowedZones: readonly RoutingZoneKind[]; readonly disallowedWallTags?: readonly string[];
   readonly exemptSpacePatterns?: readonly string[]; readonly plenumClearanceMm?: number; readonly wallCavityToleranceMm?: number;
+  /** Require continuous coverage and this gap in mm between the wrapped run and modeled side faces. Zero accepts a flush fit. */
+  readonly wallFaceClearanceMm?: number;
 }
 export interface RoutingZoneViolation {
   readonly code: "routing_zone_violation" | "routing_zone_disallowed_wall"; readonly severity: "error" | "warning" | "info";

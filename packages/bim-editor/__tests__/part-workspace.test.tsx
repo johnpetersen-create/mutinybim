@@ -67,13 +67,16 @@ test('a product search can inspect, resize and place a separate type without mod
   )
   fireEvent.click(screen.getByRole('button', { name: 'Products' }))
   fireEvent.change(screen.getByLabelText('Search parts'), { target: { value: 'Titus TMS supply air' } })
-  fireEvent.change(screen.getByLabelText('Filter by connection'), { target: { value: 'return_air' } })
+  fireEvent.keyDown(screen.getByLabelText('Filter by connection'), { key: 'Enter' })
+  fireEvent.keyDown(screen.getByRole('option', { name: /Return air/i }), { key: 'Enter' })
   expect(screen.getByText('Clear filters')).toBeVisible()
-  fireEvent.change(screen.getByLabelText('Filter by connection'), { target: { value: 'supply_air' } })
+  fireEvent.keyDown(screen.getByLabelText('Filter by connection'), { key: 'Enter' })
+  fireEvent.keyDown(screen.getByRole('option', { name: /Supply air/i }), { key: 'Enter' })
   fireEvent.click(screen.getByLabelText('Show results grid'))
   fireEvent.click(screen.getByLabelText('Enlarge preview'))
   const select = screen.getByRole('combobox', { name: /neck/i })
-  fireEvent.change(select, { target: { value: (select as HTMLSelectElement).options[0]!.value } })
+  fireEvent.keyDown(select, { key: 'Enter' })
+  fireEvent.keyDown(screen.getAllByRole('option')[0]!, { key: 'Enter' })
   fireEvent.click(screen.getByRole('button', { name: /^Ports/ }))
   expect(screen.getByText(/Ø 152.4 mm/)).toBeVisible()
   expect(screen.getByRole('link', { name: /Manufacturer literature/ })).toHaveAttribute('href', 'https://www.titus-hvac.com/file/287/TMS.pdf')
@@ -164,4 +167,29 @@ test('increasing and decreasing a metric size in inches does not round the under
   fireEvent.click(screen.getByRole('button', { name: 'mm' }))
   expect(screen.getByLabelText('Length')).toHaveValue(250)
   expect(screen.getByLabelText('Height')).toHaveValue(550)
+})
+
+test.each(['light', 'dark'] as const)('losing write access keeps a catalog draft but blocks saving and placement (%s)', scheme => {
+  const item = builtinPartTypes().find(t => t.id === 'builtin:supply-diffuser-24@1')!
+  const entry = { typeId: item.id, definition: item.definition, inModel: true, categoryLabel: 'Mechanical' }
+  const onPlace = jest.fn()
+  const onSaveCopy = jest.fn(() => null)
+  const library = (canEdit: boolean) => (
+    <MutinyThemeProvider presentation="standalone" initialStudioPreset="mutiny" colorScheme={scheme}>
+      <PartLibrary entries={[entry]} selectedId={entry.typeId} title="A-101" canEdit={canEdit} usePlan
+        firm={{ state: 'none' }} retry={jest.fn()} onPlace={onPlace} onSaveCopy={onSaveCopy}
+        onClose={jest.fn()} onEdit={jest.fn()} onNew={jest.fn()} />
+    </MutinyThemeProvider>
+  )
+  const { rerender } = render(library(true))
+  fireEvent.click(screen.getAllByRole('button', { name: /^Edit/ })[0]!)
+  fireEvent.change(screen.getByLabelText('Type name'), { target: { value: 'Lobby grille' } })
+  rerender(library(false))
+  expect(screen.getByRole('button', { name: 'Save copy' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Save & place' })).toBeDisabled()
+  expect(onSaveCopy).not.toHaveBeenCalled()
+  expect(onPlace).not.toHaveBeenCalled()
+  rerender(library(true))
+  expect(screen.getByLabelText('Type name')).toHaveValue('Lobby grille')
+  expect(screen.getByRole('button', { name: 'Save copy' })).toBeEnabled()
 })

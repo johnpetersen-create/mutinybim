@@ -482,13 +482,13 @@ export function gradingSurfaceQuery(el: BimElement): SurfaceEvaluator | null {
   };
 }
 
-function gradingPlanGraphics(el: BimElement, discipline: string | undefined, lookingUp: boolean): readonly PlanGraphic[] | null {
+function gradingPlanGraphics(el: BimElement, discipline: string | undefined, lookingUp: boolean, units: "imperial" | "metric" | undefined): readonly PlanGraphic[] | null {
   // Draw site grading contours on civil/site/general plans only; keep architectural/structural/MEP sheets clean.
   if (lookingUp) return [];
   if (discipline !== undefined && discipline !== "civil" && discipline !== "site") return [];
   const decoded = decodeGradingRecord(el);
   if (!decoded.ok) return null;
-  return extractGradingContours(decoded.surface);
+  return extractGradingContours(decoded.surface, units === undefined ? undefined : { units });
 }
 
 function gradingBoundsOutline(el: BimElement): readonly Vec2[] | null {
@@ -555,7 +555,7 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
     const outline = gradingBoundsOutline(el);
     return outline ? { form: "outline", points: outline, background: true } : null;
   },
-  planGraphics: (el, ctx) => gradingPlanGraphics(el, ctx.discipline, ctx.lookingUp),
+  planGraphics: (el, ctx) => gradingPlanGraphics(el, ctx.discipline, ctx.lookingUp, ctx.unitSystem),
   solid: (el, ctx) => gradingSolid(el, ctx.elements, ctx.whole === true),
   surfaceQuery: (el) => gradingSurfaceQuery(el),
 };

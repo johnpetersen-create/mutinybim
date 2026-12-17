@@ -1,4 +1,5 @@
 import { add, scale, sub, unit } from "./geometry";
+import { QUERY_READ, storyReadKey, type StoryRead } from "./story-reads";
 import { networkOf } from "./network";
 import { connectorEndsTable, endsKeptAsStored } from "./kinds/ends";
 import { kindAnchorOf } from "./kinds/anchor";
@@ -21,7 +22,8 @@ import type {
  * the commit must re-verify; callers never supply it.
  */
 export class TrackedReader {
-  private readonly reads = new Map<ElementId, number>();
+  readonly resolvedStoreys: StoryRead[] = [];
+  private readonly reads = new Map<string, number>();
 
   constructor(readonly model: ModelState) {}
 
@@ -36,6 +38,15 @@ export class TrackedReader {
     const el = this.model.elements[id];
     if (el) this.reads.set(id, el.version);
     return el;
+  }
+
+  /** Track the record and, when inferred, the query that selected it. */
+  trackPlacementRead(id: ElementId, span?: Omit<StoryRead, "topId">): void {
+    const top = this.find(id);
+    if (!span) return;
+    this.resolvedStoreys.push({ ...span, topId: id });
+    const base = this.model.elements[span.baseId];
+    if (span.inferred && base?.kind === "level" && top?.kind === "level") this.reads.set(storyReadKey(this.model, base.elevationMm, top), QUERY_READ);
   }
 
   connectionsOf(id: ElementId): readonly Connection[] {

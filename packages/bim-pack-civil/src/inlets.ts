@@ -9,7 +9,8 @@ import {
   type LookupPoint,
   type ModelState,
 } from "@permitzip/bim-pack/runtime";
-import { to } from "@permitzip/bim-units";
+import { unitSystemOf } from "@permitzip/bim-kernel";
+import { convert, formatter, PROFILE_METRIC_MM, to, toSI } from "@permitzip/bim-units";
 import { z } from "zod";
 import type { CivilCitation } from "./citations";
 import { GRAVITY_FPS2 } from "./hec22";
@@ -410,6 +411,25 @@ function buildCurvePoints(fn: (headFt: number) => number): readonly LookupPoint[
   return CURVE_HEADS_FT.map((h) => ({ x: h, y: fn(h) }));
 }
 
+/** Use ungrouped tenths of a millimetre in the compact chart key. */
+const legendLength = formatter("length", { ...PROFILE_METRIC_MM, thousands: "" }, {
+  precision: { kind: "decimals", digits: 1 }, trimZeros: false,
+});
+
+/** The same catalogue dimensions drive both versions of the chart legend. */
+function inletCurveLabel(id: StandardInletCurveId, metric: boolean): string {
+  if (id === "grate_24x24" || id === "grate_24x36") {
+    const depth = id === "grate_24x24" ? 24 : 36;
+    const size = metric
+      ? `${convert(24, "in", "mm").toFixed(1)} × ${legendLength(toSI(depth, "in"))}`
+      : `24" × ${depth}"`;
+    return `${size} Grate (sag)`;
+  }
+  const lengthFt = id === "combo_4ft" ? 4 : 6;
+  const size = metric ? legendLength(toSI(lengthFt, "ft")) : `${lengthFt} ft`;
+  return `${size} Combo Inlet (sag)`;
+}
+
 /**
  * Standard storm inlet head-vs-capacity lookup curves (unclogged reference
  * curves evaluated from HEC-22 sag weir/orifice equations).
@@ -417,25 +437,25 @@ function buildCurvePoints(fn: (headFt: number) => number): readonly LookupPoint[
 export const STANDARD_INLET_CURVES: Readonly<Record<StandardInletCurveId, StandardInletCurve>> = {
   grate_24x24: {
     id: "grate_24x24",
-    label: '24" × 24" Grate (sag)',
+    label: inletCurveLabel("grate_24x24", false),
     inletType: "grate",
     points: buildCurvePoints((h) => evaluateGrateInletSag(h, 2.0, 6.0, 0).capacityCfs),
   },
   grate_24x36: {
     id: "grate_24x36",
-    label: '24" × 36" Grate (sag)',
+    label: inletCurveLabel("grate_24x36", false),
     inletType: "grate",
     points: buildCurvePoints((h) => evaluateGrateInletSag(h, 3.0, 7.0, 0).capacityCfs),
   },
   combo_4ft: {
     id: "combo_4ft",
-    label: "4 ft Combo Inlet (sag)",
+    label: inletCurveLabel("combo_4ft", false),
     inletType: "combo",
     points: buildCurvePoints((h) => sagTotalCapacity("combo", h, 2.0, 6.0, 4.0, 0.5, 0).capacityCfs),
   },
   combo_6ft: {
     id: "combo_6ft",
-    label: "6 ft Combo Inlet (sag)",
+    label: inletCurveLabel("combo_6ft", false),
     inletType: "combo",
     points: buildCurvePoints((h) => sagTotalCapacity("combo", h, 3.0, 7.0, 6.0, 0.5, 0).capacityCfs),
   },
@@ -652,8 +672,8 @@ function niceHeadAxis(rawHeadMax: number): { readonly max: number; readonly step
 }
 
 /**
- * Live sheet figure chart kind (`CHART_KIND_POINT`): plots Head Above Grate (ft)
- * vs. Inlet Capacity (cfs) for the 4 standard grate & combination inlet curves,
+ * Live sheet figure chart kind (`CHART_KIND_POINT`): plots head above grate
+ * vs. inlet capacity in ft and cfs or mm and L/s for the four inlet curves,
  * marking each modeled `civil.storm_inlet`'s design operating point `(requiredHeadFt, designFlowCfs)`.
  *
  * Params:
@@ -666,6 +686,14 @@ export const INLET_CAPACITY_CHART_KIND: ChartKind = {
   id: INLET_CAPACITY_CHART_KIND_ID,
   label: "Storm inlet capacity curve (head vs. flow)",
   evaluate(model: ModelState, params: Readonly<Record<string, string | number | boolean>>): ChartData | { readonly reason: string } {
+    // Keep the solver and chart overrides in their declared units. Transform
+    // every plotted coordinate, including the axis limits and grid spacing.
+    const metric = unitSystemOf(model) === "metric";
+    const head = (ft: number) => metric ? convert(ft, "ft", "mm") : ft;
+    const flow = (cfs: number) => metric ? convert(cfs, "cfs", "L/s") : cfs;
+    const headUnit = metric ? "mm" : "ft";
+    const flowUnit = metric ? "L/s" : "cfs";
+    const headText = (mmOrFt: number) => `${mmOrFt.toFixed(metric ? 1 : 2)} ${headUnit}`;
     const rawCurve = params.curve ?? params.curveId;
     const selectedCurve: StandardInletCurveId = isStandardCurveId(rawCurve) ? rawCurve : "grate_24x24";
     const autoZoom = params.autoZoom !== false;
@@ -692,9 +720,10 @@ export const INLET_CAPACITY_CHART_KIND: ChartKind = {
       const requiredHeadFt = solved.headFt;
       if (requiredHeadFt > maxMarkerHeadFt) maxMarkerHeadFt = requiredHeadFt;
       if (designFlowCfs > maxMarkerFlowCfs) maxMarkerFlowCfs = designFlowCfs;
+      const at = { x: head(requiredHeadFt), y: flow(designFlowCfs) };
       markers.push({
-        at: { x: requiredHeadFt, y: designFlowCfs },
-        label: `${st.name} (${designFlowCfs.toFixed(2)} cfs @ ${requiredHeadFt.toFixed(2)} ft)`,
+        at,
+        label: `${st.name} (${at.y.toFixed(metric ? 1 : 2)} ${flowUnit} @ ${headText(at.x)})`,
       });
     }
 
@@ -716,11 +745,11 @@ export const INLET_CAPACITY_CHART_KIND: ChartKind = {
         const x = (i / SAMPLES) * xAxis.max;
         const y = evaluateStandardCurveAt(id, x);
         if (y > maxCurveY) maxCurveY = y;
-        points.push({ x, y });
+        points.push({ x: head(x), y: flow(y) });
       }
       return {
         id: curve.id,
-        label: curve.label,
+        label: metric ? inletCurveLabel(id, true) : curve.label,
         points,
         ...(id === selectedCurve ? { emphasis: true } : {}),
       };
@@ -732,13 +761,13 @@ export const INLET_CAPACITY_CHART_KIND: ChartKind = {
         : niceAxisMax(Math.max(maxCurveY, maxMarkerFlowCfs * 1.5));
 
     const rangeLabel = autoZoom && explicitHeadMax === null && markers.length > 0
-      ? `auto-framed to 0–${xAxis.max.toFixed(2)} ft (set autoZoom: false or maxHeadFt to customize)`
-      : `0–${xAxis.max.toFixed(2)} ft reference range`;
+      ? `auto-framed to 0–${headText(head(xAxis.max))} (set autoZoom: false or maxHeadFt to customize)`
+      : `0–${headText(head(xAxis.max))} reference range`;
 
     return {
       title: "Storm Inlet Capacity Curve (Head vs. Flow)",
-      x: { label: "Head above grate (ft)", min: 0, max: xAxis.max, step: xAxis.step },
-      y: { label: "Inlet capacity (cfs)", min: 0, max: yAxis.max, step: yAxis.step },
+      x: { label: `Head above grate (${headUnit})`, min: 0, max: head(xAxis.max), step: head(xAxis.step) },
+      y: { label: `Inlet capacity (${flowUnit})`, min: 0, max: flow(yAxis.max), step: flow(yAxis.step) },
       series,
       markers,
       note: `FHWA HEC-22 4th Ed. §4.4 sag weir/orifice curves (unclogged); ${rangeLabel}.`,

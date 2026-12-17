@@ -3,21 +3,38 @@ import { Plus, X } from 'lucide-react'
 import { performanceCurveIssues, performanceCurveSchema, type PartSectionCurveRef, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Textarea } from '../../ui/textarea'
 import { Entry, PickField } from './AssemblyFields'
 
+const NONE = '__none__'
 const methods = { table_lookup: 'Measured points', table_lookup_nd: 'Multi-axis table', library: 'Library reference', quadratic: 'Quadratic', cubic: 'Cubic', biquadratic: 'Biquadratic' }
 type Method = keyof typeof methods
 type Data = Pick<PartTypeDefinition, 'curves' | 'scheduleKey'>
 
-function readCurve(kind: Method, form: FormData, axes: number): PartSectionCurveRef {
+function initialModes(src?: PartSectionCurveRef): Record<string, string> {
+  if (!src || typeof src === 'string') return {}
+  const out: Record<string, string> = {}
+  if (src.kind === 'table_lookup') {
+    if (src.interpolation) out.interpolation = src.interpolation
+    if (src.extrapolation) out.extrapolation = src.extrapolation
+  } else if (src.kind === 'table_lookup_nd') {
+    src.axes.forEach((a, i) => {
+      if (a.interpolation) out[i + 'interpolation'] = a.interpolation
+      if (a.extrapolation) out[i + 'extrapolation'] = a.extrapolation
+    })
+  }
+  return out
+}
+
+function readCurve(kind: Method, form: FormData, axes: number, modes: Record<string, string>): PartSectionCurveRef {
   const get = (key: string) => String(form.get(key) ?? '').trim() || undefined
   const numbers = (value?: string) => value ? value.split(/[\s,;]+/).map(Number) : []
   const range = (axis: string) => Object.fromEntries(['min','max'].flatMap(bound => {
     const k = bound + axis
     return get(k) ? [[k, Number(get(k))]] : []
   }))
-  const interpolation = (prefix: string) => ({ interpolation: get(prefix + 'interpolation'), extrapolation: get(prefix + 'extrapolation') })
+  const interpolation = (prefix: string) => ({ interpolation: modes[prefix + 'interpolation'] || undefined, extrapolation: modes[prefix + 'extrapolation'] || undefined })
   if (kind === 'library') {
     const id = get('id')
     if (!id) throw new Error('Enter a curve reference.')
@@ -62,12 +79,12 @@ export function Performance({owner, change}: {owner: Data; change: (d: Data) => 
     <p className="text-muted-foreground">Use measured data, a formula or a library curve to describe how the part performs under different loads.</p>
     {Object.entries(curves).map(([name, curve]) =>
       <div key={name} className="flex items-center rounded-md border p-1">
-        <button type="button" className="min-w-0 flex-1 cursor-pointer break-words p-1 text-left hover:underline" onClick={() => setMetric(name)}>
+        <Button type="button" variant="ghost" className="h-auto min-w-0 flex-1 flex-col items-start justify-start whitespace-normal break-words p-1 text-left font-normal hover:underline" onClick={() => setMetric(name)}>
           {name}<span className="block text-muted-foreground">{typeof curve === 'string' ? curve : methods[curve.kind] + ' · ' + curve.dependentVar}</span>
-        </button>
-        <Button variant="ghost" size="sm" aria-label={'Remove curve ' + name} onClick={() => { const next = {...curves}; delete next[name]; update(next) }}><X/></Button>
+        </Button>
+        <Button type="button" variant="ghost" size="sm" aria-label={'Remove curve ' + name} onClick={() => { const next = {...curves}; delete next[name]; update(next) }}><X/></Button>
       </div>)}
-    {metric === null ? <Button size="sm" variant="outline" onClick={() => setMetric('')}><Plus/>Add curve</Button>
+    {metric === null ? <Button type="button" size="sm" variant="outline" onClick={() => setMetric('')}><Plus/>Add curve</Button>
       : <CurveForm key={metric} name={metric} existing={curves[metric]} cancel={() => setMetric(null)}
         save={(name, curve) => {
           if (name !== metric && name in curves) throw new Error('That name is already in use.')
@@ -84,6 +101,7 @@ function CurveForm({name, existing, cancel, save}: {
   const original = typeof existing === 'string' ? undefined : existing
   const [kind, setKind] = useState<Method>(original?.kind ?? (existing ? 'library' : 'table_lookup'))
   const [axes, setAxes] = useState(original?.kind === 'table_lookup_nd' ? original.axes.length : 2)
+  const [modes, setModes] = useState<Record<string, string>>(() => initialModes(original))
   const [error, setError] = useState('')
   const c = original?.kind === kind ? original : undefined
   const table = c?.kind === 'table_lookup_nd' ? c : undefined
@@ -96,13 +114,23 @@ function CurveForm({name, existing, cancel, save}: {
       {input(label + ' max', 'max'+axis, limits['max'+axis])}
     </div>
   }
-  const mode = (prefix: string, data?: { interpolation?: string; extrapolation?: string }) => <div className="grid grid-cols-2 gap-1">
-    {(['interpolation','extrapolation'] as const).map((key, i) => <label key={key}>{i ? 'Outside range' : 'Between points'}
-      <select className="block h-8 w-full rounded-md border bg-background" name={prefix + key} defaultValue={data?.[key] ?? ''}>
-        <option value="">Default</option><option value="linear">Linear</option>
-        {i ? <option value="clamp">Clamp</option> : <option value="cubic">Cubic</option>}
-      </select>
-    </label>)}
+  const mode = (prefix: string) => <div className="grid grid-cols-2 gap-1">
+    {(['interpolation','extrapolation'] as const).map((key, i) => {
+      const label = i ? 'Outside range' : 'Between points'
+      const fieldKey = prefix + key
+      return <label key={key} className="flex flex-col gap-1">{label}
+        <Select name={fieldKey} value={modes[fieldKey] || NONE} onValueChange={v => setModes(prev => ({ ...prev, [fieldKey]: v === NONE ? '' : v }))}>
+          <SelectTrigger size="sm" aria-label={label} className="h-8 w-full bg-background">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NONE}>Default</SelectItem>
+            <SelectItem value="linear">Linear</SelectItem>
+            {i ? <SelectItem value="clamp">Clamp</SelectItem> : <SelectItem value="cubic">Cubic</SelectItem>}
+          </SelectContent>
+        </Select>
+      </label>
+    })}
   </div>
   const variable = (axis: 'x' | 'y') => {
     const index = axis === 'x' ? 0 : 1
@@ -110,18 +138,18 @@ function CurveForm({name, existing, cancel, save}: {
     const u = c?.kind === 'biquadratic' ? c.independentUnits?.[index] : c && 'independentUnit' in c ? c.independentUnit : undefined
     return <div className="grid grid-cols-2 gap-1">{input('Input ' + axis.toUpperCase(), axis, v, true)}{input('Unit',axis+'u',u,false,32)}</div>
   }
-  return <form className="space-y-2 rounded-md border p-2" onSubmit={e => {
+  return <form className="flex flex-col gap-2 rounded-md border p-2" onSubmit={e => {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     try {
       const key = String(form.get('name') ?? '').trim()
       if (!key) throw new Error('Enter a name for this curve.')
-      save(key, readCurve(kind, form, axes))
+      save(key, readCurve(kind, form, axes, modes))
     } catch (err) { setError(err instanceof Error ? err.message : 'Check your entries.') }
   }}>
     {input('Curve name', 'name', name, true)}
-    <PickField label="Data source" options={Object.keys(methods) as Method[]} value={kind} names={methods} change={v => { setKind(v); setError('') }}/>
-    <div key={kind} className="space-y-2">
+    <PickField label="Data source" options={Object.keys(methods) as Method[]} value={kind} names={methods} change={v => { setKind(v); setModes(initialModes(v === original?.kind ? original : undefined)); setError('') }}/>
+    <div key={kind} className="flex flex-col gap-2">
       {kind === 'library' ? input('Library key','id',typeof existing === 'string' ? existing : '',true,120) : <>
         {kind !== 'table_lookup_nd' && variable('x')}
         {kind === 'biquadratic' && variable('y')}
@@ -131,15 +159,15 @@ function CurveForm({name, existing, cancel, save}: {
             <Textarea name="points" required rows={4} placeholder={'0    400\n500  100'} defaultValue={c?.kind === 'table_lookup' ? c.points.map(p => p.x+'\t'+p.y).join('\n') : ''}/>
           </label>
           <p className="text-muted-foreground">Paste two columns from a spreadsheet, one pair per row.</p>
-          {mode('', c?.kind === 'table_lookup' ? c : undefined)}
+          {mode('')}
         </> : kind === 'table_lookup_nd' ? <>
           <PickField label="Number of axes" value={String(axes)} options={['1','2','3','4']} change={v => setAxes(Number(v))}/>
           {Array.from({length: axes}, (_, i) => {
             const a = table?.axes[i]
-            return <div key={i} className="space-y-1 border-t pt-2">
+            return <div key={i} className="flex flex-col gap-1 border-t pt-2">
               <div className="grid grid-cols-2 gap-1">{input('Axis ' + (i+1),'axis'+i,a?.variable,true)}{input('Unit','unit'+i,a?.unit,false,32)}</div>
               {input('Coordinates · low to high', 'grid'+i, a?.values.join(' '), true, 8192)}
-              {mode(String(i),a)}
+              {mode(String(i))}
             </div>
           })}
           <label>Output values · last axis changes fastest<Textarea required name="values" defaultValue={table?.values.join(' ')}/></label>
@@ -147,10 +175,12 @@ function CurveForm({name, existing, cancel, save}: {
           {input('Coefficients · separate with spaces', 'coefficients', c && 'coefficients' in c ? c.coefficients.join(' ') : '', true, 256)}
           <p className="text-muted-foreground">Enter in order of {kind === 'quadratic' ? '1, X, X²' : kind === 'cubic' ? '1, X, X², X³' : '1, X, X², Y, Y², XY'}.</p>
         </>}
-        <details className="space-y-1"><summary className="cursor-pointer">Limits (optional)</summary>
-          {kind !== 'table_lookup_nd' && range('X', 'X')}
-          {range(kind === 'biquadratic' ? 'Y' : 'Output', 'Y')}
-          {kind === 'biquadratic' && range('Output','Out')}
+        <details><summary className="cursor-pointer">Limits (optional)</summary>
+          <div className="mt-1 flex flex-col gap-1">
+            {kind !== 'table_lookup_nd' && range('X', 'X')}
+            {range(kind === 'biquadratic' ? 'Y' : 'Output', 'Y')}
+            {kind === 'biquadratic' && range('Output','Out')}
+          </div>
         </details>
       </>}
     </div>

@@ -1,6 +1,6 @@
 import { BOUNDING_ELEMENT_POINT } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
-import { scriptSourceFindings, type ScriptReads, type ScriptSourceFinding } from "@permitzip/bim-library";
+import { scriptDefaultExport, scriptSourceFindings, type ScriptReads, type ScriptSourceFinding } from "@permitzip/bim-library";
 import { units } from "./define";
 import { branches } from "./kit-branches";
 import { building, equipment } from "./kit-building";
@@ -35,13 +35,13 @@ const KINDS = ["part", "layout", "route"] as const;
 
 export function lintScript(source: string): ScriptLintFinding[] {
   const out: ScriptLintFinding[] = scriptSourceFindings(source).map((f) => ({ ...f, rule: "source" }));
-  const lines = source.split("\n");
-  const exportAt = lines.findIndex((l) => /^\s*export\s+default\b/.test(l));
-  if (exportAt < 0) out.push({ line: 0, rule: "shape", message: "The script has no `export default defineScript({ ... })`." });
-  else if (!/^\s*export\s+default\s+defineScript\s*\(/.test(lines[exportAt] ?? "")) out.push({ line: exportAt + 1, rule: "shape", message: "The default export isn't defineScript({ ... })." });
+  const binding = scriptDefaultExport(source);
+  const line = binding ? source.slice(0, binding.exportAt).split("\n").length : 0;
+  if (!binding) out.push({ line: 0, rule: "shape", message: "The script has no `export default defineScript({ ... })`." });
+  else if (!binding.definesScript) out.push({ line, rule: "shape", message: "The default export isn't defineScript({ ... })." });
   if (!/\bimport\s*\{[^}]*\bdefineScript\b[^}]*\}\s*from\s*["']@permitzip\/bim-script["']/.test(source)) out.push({ line: 1, rule: "shape", message: 'The script doesn\'t import defineScript: import { defineScript } from "@permitzip/bim-script".' });
   const kind = /\bkind\s*:\s*["']([a-z_]+)["']/.exec(source);
-  if (!kind) out.push({ line: exportAt + 1, rule: "shape", message: `The script doesn't say its kind: kind: "${KINDS.join('" | "')}".` });
+  if (!kind) out.push({ line, rule: "shape", message: `The script doesn't say its kind: kind: "${KINDS.join('" | "')}".` });
   return out.sort((a, b) => a.line - b.line);
 }
 

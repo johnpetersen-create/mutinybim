@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonicalJson, executeCommand, withUpgradePolicy, type BranchBase, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, executeCommand, withUpgradePolicy, type BranchBase, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { landingOf, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
@@ -15,8 +15,9 @@ import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary }
 /** Step kinds that change locks, approvals, issued state or accepted findings. */
 const SIGNOFF_STEP = /lock|signoff|sign_off|approv|issue|accept|retract|disposition/;
 
-export function outputHash(output: ScriptOutput): string {
-  return `sha256:${createHash("sha256").update(canonicalJson(output)).digest("hex")}`;
+export function outputHash(output: ScriptOutput, resolvedStoreys?: readonly StoryRead[]): string {
+  const binding = resolvedStoreys?.length ? { output, resolvedStoreys } : output;
+  return `sha256:${createHash("sha256").update(canonicalJson(binding)).digest("hex")}`;
 }
 
 export interface ScriptEditChangeReport extends ScriptChangeReport {
@@ -25,6 +26,7 @@ export interface ScriptEditChangeReport extends ScriptChangeReport {
 }
 
 export interface ScriptChangeReport {
+  readonly resolvedStoreys?: readonly StoryRead[];
   readonly summary: ScriptChangeSummary;
   readonly tier: ScriptApprovalTier;
   readonly changedIds: readonly string[];
@@ -67,11 +69,13 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
   return withModelStatePacks(head, () => {
     let model = head;
     const changed = new Set<string>();
+    const resolvedStoreys: StoryRead[] = [];
     const previewCtx = { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } };
     for (const batch of output.batches) {
       const landing = landingOf(batch, previewCtx, { ...(slice.undo ? { undo: slice.undo } : {}), ...(branchBase ? { branchBase } : {}) });
       const applied = withUpgradePolicy((f) => features.has(f), () => executeCommand(model, landing.command, landing.context));
       if (!applied.ok) return { refused: applied.error.message, kernel_code: applied.error.code, element_ids: [...applied.error.elementIds] };
+      if (applied.resolvedStoreys) resolvedStoreys.push(...applied.resolvedStoreys);
       for (const id of applied.changedIds) changed.add(id);
       for (const id of applied.removedIds) changed.add(id);
       model = applied.model;
@@ -90,6 +94,6 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
     }
     const touchesSignoffs = output.batches.some((b) => b.commands.some((c) => SIGNOFF_STEP.test(c.type)));
     const summary: ScriptChangeSummary = { creates, edits, deletes, crossSystem: false, touchesSignoffs, insidePreviewedScope: !outside };
-    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], after: model };
+    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], after: model, ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
   });
 }

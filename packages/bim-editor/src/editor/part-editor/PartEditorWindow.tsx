@@ -1,5 +1,6 @@
 'use client'
 
+import { localShortcut } from '../escape-step'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, PanelLeft, PanelRight, Box, Cylinder, Circle, Cable, Eye, ListChecks, FlaskConical, Layers, Library, Maximize, PenLine, Plus, Redo2, Ruler, RotateCw, Save, Slash, Spline, Square, Trash2, Undo2 } from 'lucide-react'
 import {
@@ -113,6 +114,9 @@ import {
   type Face,
   type PlaneDim,
 } from './draft'
+
+/** Sentinel value for Select pickers' "none" / unset row (Radix Select values can't be empty). */
+const NO_END_TYPE = '__none__'
 
 /** Whether the firm library (every project's shared parts) can take this part. */
 export interface FirmLibraryAccess {
@@ -427,7 +431,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
       data-testid="part-editor"
       onKeyDown={event => {
         event.stopPropagation()
-        if (event.defaultPrevented || confirmClose || publishing || !event.currentTarget.contains(event.target as Node)) return
+        if (confirmClose || publishing || !localShortcut(event)) return
         if (event.key === 'Escape') {
           if (moving) setMovingPort(null)
           else if (service) setService(null)
@@ -833,14 +837,14 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
                 <section className="absolute inset-0 flex flex-col items-center justify-center gap-4 overflow-auto p-4" data-testid="pe-start-card">
                   <h2 className="text-base font-semibold">Choose a starting shape</h2>
                   <div className="flex max-w-full flex-wrap justify-center gap-2">
-                    <Button variant="outline" size="sm" className="h-24 w-28 flex-col gap-3 bg-background" onClick={startBox} disabled={!canEdit} data-testid="pe-start-box-card">
-                      <Box className="size-8" strokeWidth={1.4} />Box
+                    <Button variant="outline" size="sm" className="h-24 w-28 flex-col gap-3 bg-background [&_svg:not([class*='size-'])]:size-8" onClick={startBox} disabled={!canEdit} data-testid="pe-start-box-card">
+                      <Box strokeWidth={1.4} />Box
                     </Button>
-                    <Button variant="outline" size="sm" className="h-24 w-28 flex-col gap-3 bg-background" onClick={() => startBody('cylinder')} disabled={!canEdit} data-testid="pe-start-cylinder">
-                      <Cylinder className="size-8" strokeWidth={1.4} />Cylinder
+                    <Button variant="outline" size="sm" className="h-24 w-28 flex-col gap-3 bg-background [&_svg:not([class*='size-'])]:size-8" onClick={() => startBody('cylinder')} disabled={!canEdit} data-testid="pe-start-cylinder">
+                      <Cylinder strokeWidth={1.4} />Cylinder
                     </Button>
-                    <Button variant="outline" size="sm" className="h-24 w-28 flex-col gap-3 bg-background" disabled={!canEdit} onClick={() => startSketch('base')}>
-                      <PenLine className="size-8" strokeWidth={1.4} />Custom sketch
+                    <Button variant="outline" size="sm" className="h-24 w-28 flex-col gap-3 bg-background [&_svg:not([class*='size-'])]:size-8" disabled={!canEdit} onClick={() => startSketch('base')}>
+                      <PenLine strokeWidth={1.4} />Custom sketch
                     </Button>
                   </div>
                   <div className="flex max-w-full flex-wrap justify-center gap-1">
@@ -1052,12 +1056,19 @@ function FeatureProperties({ unit, draft, selected, params, canEdit, edit, onRem
         </Field>
         <Field>
           <FieldLabel htmlFor="pe-material">Material</FieldLabel>
-          <select id="pe-material" className="h-8 w-full rounded-md border bg-background px-2 text-xs" value={feature.material ?? ''} disabled={!canEdit}
-            onChange={e => edit(d => updateFeature(d, feature.id, f => ({...f, material:e.target.value || undefined})))}>
-            <option value="">Default</option>
-            {feature.material && !materials.some(m => m.id === feature.material) && <option value={feature.material}>{feature.material}</option>}
-            {materials.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-          </select>
+          <Select value={feature.material || NO_END_TYPE} disabled={!canEdit}
+            onValueChange={v => edit(d => updateFeature(d, feature.id, f => ({ ...f, material: v === NO_END_TYPE ? undefined : v })))}>
+            <SelectTrigger id="pe-material" size="sm" className="h-8 w-full text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value={NO_END_TYPE}>Default</SelectItem>
+                {feature.material && !materials.some(m => m.id === feature.material) && <SelectItem value={feature.material}>{feature.material}</SelectItem>}
+                {materials.map(m => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </Field>
         {usedBy && <FieldDescription>Remove this shape from {usedBy.name} before deleting it.</FieldDescription>}
         <Button variant="outline" size="sm" disabled={!canEdit || !!usedBy} onClick={() => { edit((d) => removeFeature(d, feature.id)); onRemoved() }}>
@@ -1306,16 +1317,22 @@ function ParametersPanel({ draft, canEdit, edit, setShown, unit }: PanelProps & 
                   {p.formula ? (
                     <span className="text-xs text-muted-foreground" title={p.formula}>= {p.formula}</span>
                   ) : p.kind === 'choice' || p.kind === 'boolean' ? (
-                    <select aria-label={p.label+' for '+row.name} disabled={!canEdit} value={cell(row,p)}
-                      className="h-7 max-w-32 rounded border bg-background text-xs"
-                      onChange={e => {
-                        edit(d => setTypeValue(d,row.name,p.name,p.kind === 'boolean' ? e.target.value === 'true' : e.target.value))
+                    <Select disabled={!canEdit} value={cell(row, p)}
+                      onValueChange={v => {
+                        if (!canEdit) return
+                        edit(d => setTypeValue(d, row.name, p.name, p.kind === 'boolean' ? v === 'true' : v))
                         setShown(row.name)
                       }}>
-                      {!cell(row,p) && <option value="" disabled>Choose</option>}
-                      {p.kind === 'choice' ? p.choices?.map(v => <option key={v}>{v}</option>) :
-                        <><option value="true">Yes</option><option value="false">No</option></>}
-                    </select>
+                      <SelectTrigger aria-label={p.label + ' for ' + row.name} size="sm" className="h-7 max-w-32 text-xs">
+                        <SelectValue placeholder="Choose" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {p.kind === 'choice' ? p.choices?.filter(Boolean).map(v => <SelectItem key={v} value={v}>{v}</SelectItem>) :
+                            <><SelectItem value="true">Yes</SelectItem><SelectItem value="false">No</SelectItem></>}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
                   ) : (
                     <Input
                       aria-label={`${p.label} for ${row.name}`}
@@ -1384,9 +1401,19 @@ function ParametersPanel({ draft, canEdit, edit, setShown, unit }: PanelProps & 
         </Field>
         <Field className="col-span-2">
           <FieldLabel htmlFor="pe-param-value">{kind === 'choice' ? 'Choices, separated by commas (first is default)' : 'Value for every size'}{kind === 'length' ? unit === 'in' ? ' (inches)' : ' (mm)' : ''}</FieldLabel>
-          {kind === 'boolean' ? <select id="pe-param-value" className="h-8 rounded-md border bg-background px-2" value={value === 'yes' ? 'yes' : 'no'} onChange={e => setValue(e.target.value)}>
-            <option value="no">No</option><option value="yes">Yes</option>
-          </select> : <Input id="pe-param-value" value={value} onChange={(e) => setValue(e.target.value)} />}
+          {kind === 'boolean' ? (
+            <Select value={value === 'yes' ? 'yes' : 'no'} onValueChange={setValue}>
+              <SelectTrigger id="pe-param-value" size="sm" className="h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="no">No</SelectItem>
+                  <SelectItem value="yes">Yes</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          ) : <Input id="pe-param-value" value={value} onChange={(e) => setValue(e.target.value)} />}
           {error && <FieldDescription className="text-danger-600" role="alert">{error}</FieldDescription>}
         </Field>
       </FieldGroup>
@@ -1397,9 +1424,6 @@ function ParametersPanel({ draft, canEdit, edit, setShown, unit }: PanelProps & 
     </FieldGroup>
   )
 }
-
-/** The end-type picker's "none" row (Select values can't be empty). */
-const NO_END_TYPE = '__none__'
 
 function ConnectorsPanel({ unit, draft, params, canEdit, edit, focus, report: reportVoltage }: PanelProps & { report: VoltageValidity; params: readonly ParamDef[]; focus: { id: string } | null }) {
   const card = useRef<HTMLDivElement>(null)
@@ -1453,7 +1477,7 @@ function ConnectorsPanel({ unit, draft, params, canEdit, edit, focus, report: re
         {draft.definition.connectors.map((c) => (
           <Item key={c.id} variant="outline" size="sm" data-testid={'pe-connector-' + c.id}
             ref={focus?.id === c.id ? card : undefined}
-            className={cn('flex-col items-stretch scroll-my-3', focus?.id === c.id && 'border-teal-600 ring-1 ring-teal-600')}>
+            className={cn('flex-col items-stretch scroll-my-3', focus?.id === c.id && 'border-success-600 ring-1 ring-success-600')}>
             <div className="flex items-center gap-2">
               <ItemContent>
                 <ItemTitle className="text-xs">{c.label}</ItemTitle>

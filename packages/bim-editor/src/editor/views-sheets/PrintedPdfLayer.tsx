@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObjec
 import type { SheetScene } from '@permitzip/bim-kernel'
 import type { SheetImageSource } from '@permitzip/bim-sheets/pdf-core'
 import { getDeviceBudgets } from '@permitzip/bim-viewer-3d/light'
+import { Button } from '../../ui/button'
 import { Spinner } from '../../ui/spinner'
 import { scenePdfBytes } from './print-sheet'
 
@@ -403,10 +404,10 @@ export function PrintedPdfLayer({
         <>
           {notice.kind === 'slow' && <Spinner />}
           <span className={notice.kind === 'failed' ? 'text-danger-600' : undefined}>{notice.message} Showing the drawing.</span>
-          <button type="button" className="pointer-events-auto shrink-0 underline underline-offset-2" onClick={() => {
+          <Button type="button" variant="link" size="xs" className="pointer-events-auto h-auto shrink-0 p-0 text-xs text-current underline underline-offset-2" onClick={() => {
             setRendered(null)
             setAttempt(n => n + 1)
-          }}>Retry preview</button>
+          }}>Retry preview</Button>
         </>
       )}
       {!current && !notice && (

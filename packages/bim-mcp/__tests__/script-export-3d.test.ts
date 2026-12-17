@@ -4,7 +4,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { useShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { IMPORT_LIMITS, MeshCache, readGltf, readObj } from "@permitzip/bim-geometry";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { setPartMeshProvider } from "@permitzip/bim-kernel";
@@ -129,7 +129,7 @@ function glbTriangles(file: Uint8Array): { objects: number; vertices: number; tr
 }
 
 describe("bim_run_script 3D model & object export (GLB, OBJ, STL)", () => {
-  const freshShowcase = useShowcaseFixture();
+  const freshShowcase = withShowcaseFixture();
   afterEach(() => setPartMeshProvider(null));
 
   it("exports a single showcase equipment object (by mark) and the full showcase model to fine-detail GLB, OBJ, and STL", async () => {

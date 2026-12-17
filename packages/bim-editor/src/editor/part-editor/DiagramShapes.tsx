@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { type SchematicCondition, type SchematicPrimitive } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
 import { Entry, PickField, Point } from './AssemblyFields'
 
 const defaults: Record<SchematicPrimitive['kind'], SchematicPrimitive> = {
@@ -21,13 +22,13 @@ export function DiagramShapes({shapes, limit, change}: {
   const index = Math.min(selected, shapes.length - 1)
   const s = shapes[index]
   const update = (next: SchematicPrimitive) => change(shapes.map((old, i) => i === index ? next : old))
-  return <div className="space-y-2 border-t pt-2">
+  return <div className="flex flex-col gap-2 border-t pt-2">
     <div className="flex items-end gap-1">
       <div className="min-w-0 flex-1"><PickField label="Diagram shape" value={kind} options={Object.keys(defaults) as (typeof kind)[]}
         change={setKind} names={{ rect:'Rectangle', line:'Line', circle:'Circle', arc:'Arc', polyline:'Polyline', text:'Text' }}/></div>
-      <Button size="sm" variant="outline" disabled={shapes.length >= limit} onClick={() => { select(shapes.length); change([...shapes, defaults[kind]]) }}><Plus/>Add shape</Button>
+      <Button type="button" size="sm" variant="outline" disabled={shapes.length >= limit} onClick={() => { select(shapes.length); change([...shapes, defaults[kind]]) }}><Plus data-icon="inline-start" />Add shape</Button>
     </div>
-    {s && <div className="space-y-2 rounded-md border p-2" key={index}>
+    {s && <div className="flex flex-col gap-2 rounded-md border p-2" key={index}>
       <PickField label="Editing" value={String(index)} options={shapes.map((_,i) => String(i))}
         names={Object.fromEntries(shapes.map((v,i) => [i, (i+1) + ' · ' + (v.kind === 'text' ? v.text : v.kind)]))}
         change={v => select(Number(v))}/>
@@ -47,23 +48,25 @@ export function DiagramShapes({shapes, limit, change}: {
       </div>}
       {s.kind === 'polyline' && <>
         {s.points.map((p,i) => <Point key={i} label={'Point ' + (i+1)} value={p} change={v => update({...s,points:s.points.map((q,n) => i === n ? v : q)})}/>)}
-        <Button size="xs" variant="outline" disabled={s.points.length >= 64} onClick={() => update({...s, points:[...s.points,[0,0]]})}>Add point</Button>
-        <Button size="xs" variant="ghost" disabled={s.points.length <= 2} onClick={() => update({...s,points:s.points.slice(0,-1)})}>Remove last</Button>
-        <label className="flex items-center gap-1"><input type="checkbox" checked={!!s.closed} onChange={e => update({...s,closed:e.target.checked})}/>Closed</label>
+        <div className="flex gap-1">
+          <Button type="button" size="xs" variant="outline" disabled={s.points.length >= 64} onClick={() => update({...s, points:[...s.points,[0,0]]})}>Add point</Button>
+          <Button type="button" size="xs" variant="ghost" disabled={s.points.length <= 2} onClick={() => update({...s,points:s.points.slice(0,-1)})}>Remove last</Button>
+        </div>
+        <label className="flex items-center gap-1.5"><Checkbox aria-label="Closed" checked={!!s.closed} onCheckedChange={v => update({...s,closed:v === true})}/>Closed</label>
       </>}
       {s.kind === 'text' && <>
         <Entry label="Text" max={60} required value={s.text} save={text => update({...s,text})}/>
         <Point label="Position" value={s.at} change={at => update({...s,at})}/>
         <Entry label="Text height" value={s.heightMm} numeric={[0.001,100]} save={v => update({...s,heightMm:v ? Number(v) : undefined})}/>
         <PickField label="Align" value={s.anchor ?? ''} options={['','start','middle','end'] as const} change={v => update({...s,anchor:v || undefined})}/>
-        <label className="flex items-center gap-1"><input type="checkbox" checked={!!s.mask} onChange={e => update({...s,mask:e.target.checked})}/>Mask background</label>
+        <label className="flex items-center gap-1.5"><Checkbox aria-label="Mask background" checked={!!s.mask} onCheckedChange={v => update({...s,mask:v === true})}/>Mask background</label>
       </>}
       {(s.kind === 'rect' || s.kind === 'circle' || s.kind === 'polyline') && <PickField label="Fill" value={s.fill ?? ''}
         options={['','solid','mask'] as const} names={{'':'None'}} change={v => update({...s,fill:v || undefined})}/>}
       <PickField label="Stroke" value={s.pen ?? ''} options={['','hair','thin','medium','heavy','wide'] as const} change={v => update({...s,pen:v || undefined})}/>
-      <label className="flex items-center gap-1"><input type="checkbox" checked={!!s.dashed} onChange={e => update({...s,dashed:e.target.checked})}/>Dashed</label>
+      <label className="flex items-center gap-1.5"><Checkbox aria-label="Dashed" checked={!!s.dashed} onCheckedChange={v => update({...s,dashed:v === true})}/>Dashed</label>
       <Conditions when={s.when} change={when => update({...s,when})}/>
-      <Button size="xs" variant="ghost" onClick={() => change(shapes.length > 1 ? shapes.filter((_,i) => i !== index) : undefined)}>Remove shape</Button>
+      <Button type="button" size="xs" variant="ghost" className="self-start" onClick={() => change(shapes.length > 1 ? shapes.filter((_,i) => i !== index) : undefined)}>Remove shape</Button>
     </div>}
   </div>
 }
@@ -80,26 +83,30 @@ function Predicate({label, value, change}: { label: string; value: Value; change
 }
 
 function Conditions({when, change}: {when?: SchematicCondition; change: (v?: SchematicCondition) => void}) {
-  return <details className="space-y-2">
+  return <details>
     <summary className="cursor-pointer">Visibility · {when ? when.param : 'Always'}</summary>
-    <Entry label="Parameter name" max={64} value={when?.param} save={param => change(param ? {...when,param} : undefined)}/>
-    {when && <>
-      <PickField label="Parameter enabled" options={['Either','Yes','No']} value={when.truthy === undefined ? 'Either' : when.truthy ? 'Yes' : 'No'}
-        change={v => change({...when,truthy:v === 'Either' ? undefined : v === 'Yes'})}/>
-      {(['equals','notEquals','in'] as const).map((k,i) => {
-        const name = ['Equals','Does not equal','One of'][i]!
-        const v = when[k]
-        return <div key={k} className="space-y-1">
-          <label className="flex items-center gap-1"><input type="checkbox" checked={v !== undefined}
-            onChange={e => change({...when,[k]:e.target.checked ? k === 'in' ? [''] : '' : undefined})}/>{name}</label>
-          {v !== undefined && (Array.isArray(v) ? <>
-            {v.map((val,n) => <Predicate key={n} label={'Option ' + (n+1)} value={val} change={next => change({...when,in:v.map((p,j) => j === n ? next : p)})}/>)}
-            <Button size="xs" variant="outline" disabled={v.length >= 32} onClick={() => change({...when,in:[...v,'']})}>Add option</Button>
-            <Button size="xs" variant="ghost" disabled={v.length < 2} onClick={() => change({...when,in:v.slice(0,-1)})}>Remove last</Button>
-          </> : <Predicate label={name} value={v} change={next => change({...when,[k]:next})}/>)}
-        </div>
-      })}
-      <Button variant="ghost" size="xs" onClick={() => change(undefined)}>Always show</Button>
-    </>}
+    <div className="mt-2 flex flex-col gap-2">
+      <Entry label="Parameter name" max={64} value={when?.param} save={param => change(param ? {...when,param} : undefined)}/>
+      {when && <>
+        <PickField label="Parameter enabled" options={['Either','Yes','No']} value={when.truthy === undefined ? 'Either' : when.truthy ? 'Yes' : 'No'}
+          change={v => change({...when,truthy:v === 'Either' ? undefined : v === 'Yes'})}/>
+        {(['equals','notEquals','in'] as const).map((k,i) => {
+          const name = ['Equals','Does not equal','One of'][i]!
+          const v = when[k]
+          return <div key={k} className="flex flex-col gap-1">
+            <label className="flex items-center gap-1.5"><Checkbox aria-label={name} checked={v !== undefined}
+              onCheckedChange={checked => change({...when,[k]:checked === true ? k === 'in' ? [''] : '' : undefined})}/>{name}</label>
+            {v !== undefined && (Array.isArray(v) ? <>
+              {v.map((val,n) => <Predicate key={n} label={'Option ' + (n+1)} value={val} change={next => change({...when,in:v.map((p,j) => j === n ? next : p)})}/>)}
+              <div className="flex gap-1">
+                <Button type="button" size="xs" variant="outline" disabled={v.length >= 32} onClick={() => change({...when,in:[...v,'']})}>Add option</Button>
+                <Button type="button" size="xs" variant="ghost" disabled={v.length < 2} onClick={() => change({...when,in:v.slice(0,-1)})}>Remove last</Button>
+              </div>
+            </> : <Predicate label={name} value={v} change={next => change({...when,[k]:next})}/>)}
+          </div>
+        })}
+        <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => change(undefined)}>Always show</Button>
+      </>}
+    </div>
   </details>
 }

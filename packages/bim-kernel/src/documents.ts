@@ -86,6 +86,7 @@ export interface ProfileViewSpec {
   readonly maxElevationMm: number;
   readonly stationMajorStepMm?: number;
   readonly elevationMajorStepMm?: number;
+  /** Stationing and elevation units. On a model the model's units decide: a style from the other system reads as its pair (`profileStationStyle`). */
   readonly stationStyle?: "us_feet" | "metric";
   readonly alignmentId?: string;
   readonly series?: readonly ProfileSeries[];
@@ -935,6 +936,16 @@ export function engineeringScaleLabel(scale: number, unitSystem?: "imperial" | "
     return `1" = ${Math.round(feetPerInch)}'`;
   }
   return `1:${Number(scale.toFixed(2))}`;
+}
+
+/**
+ * The stationing a profile prints on a model in `units`: US feet on an
+ * imperial model, metric on a metric one. A saved `stationStyle` is the
+ * other system's pair when it disagrees, as a schedule column's pinned unit
+ * is, so switching a model to metric switches its profiles too.
+ */
+export function profileStationStyle(units: "imperial" | "metric"): "us_feet" | "metric" {
+  return units === "metric" ? "metric" : "us_feet";
 }
 
 /** Format differential horizontal and vertical scales (e.g. `1" = 50' H, 1" = 5' V`). */

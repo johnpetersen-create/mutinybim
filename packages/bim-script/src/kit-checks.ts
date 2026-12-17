@@ -51,11 +51,13 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll, type ModelSlice } from "./slice";
 import { ScriptBuildError, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { floorFinishCoverage } from "./floor-finish-coverage";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
 
+export type { FloorFinishCoverage, FloorFinishCoverageSpec } from "./floor-finish-coverage";
 export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
 
 /**
@@ -848,6 +850,8 @@ export interface ConfigureRulesResult {
 const LAYER_NAME: Readonly<Record<RuleSettingLayer, "Project" | "Firm">> = { project: "Project", firm: "Firm" };
 
 export const checks = {
+  /** Compare a saved room or explicit zone with the named finish areas, before any script edits. */
+  floorFinishCoverage,
   /** Check a selected insulation proxy against one solid, without inferring material or intent. */
   insulationPenetration(ctx: ScriptContext, spec: InsulationPenetrationSpec): InsulationPenetrationResult {
     return onWorking(ctx, "checks.insulationPenetration", model =>
@@ -983,6 +987,8 @@ export const checks = {
    * Evaluate configurable spatial containment & routing-zone policy rules (layered
    * `addon -> firm -> project` plus any ad-hoc `rules` passed here) across matching
    * run segments using an O(N) 2D spatial grid over walls, ceilings, slabs and spaces.
+   * Set wallFaceClearanceMm on a rule to check the outside width including wrap
+   * along the entire segment. Check framing, openings and fittings separately.
    */
   routingZones(ctx: ScriptContext, options: RoutingZonesSpec = {}): RoutingZoneReport {
     return onWorking(ctx, "checks.routingZones", (model) =>

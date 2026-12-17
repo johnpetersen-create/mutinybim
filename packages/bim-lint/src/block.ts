@@ -167,7 +167,7 @@ export function lintEdit(engine: LintEngine, input: LintEditInput): LintBlock {
   const cx = box ? (box.min.x + box.max.x) / 2 : 0;
   const cy = box ? (box.min.y + box.max.y) / 2 : 0;
   const fresh = byNearness(afterFindings.filter((f) => !had.has(f.id)), cx, cy);
-  const near = engine.near(changedIds, radius, MAX_NEAR);
+  const near = engine.near(changedIds, radius, MAX_NEAR, config.include_linked);
   // A standing coverage warning is still material to this obstacle edit,
   // even though its finding id is present on both sides of the delta.
   const coverage = obstacleEditBoxes.length ? afterFindings.find((f) =>

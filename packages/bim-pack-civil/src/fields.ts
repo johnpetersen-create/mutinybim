@@ -9,7 +9,8 @@ import { UTILITY_CLASS, UTILITY_STRUCTURE_CLASSES } from "./utility-catalog";
 import { analyzeSiteUtilities, type SiteUtilityAnalysis, type SiteUtilityPipeSummary, type SiteUtilityStructureSummary } from "./utility-checks";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
 import { evaluateSiteStatistics, zoneOutlineOf } from "./site-zoning";
-import { outlineAreaMm2, type Zone } from "@permitzip/bim-kernel";
+import { outlineAreaMm2, type UnitSystem, type Zone } from "@permitzip/bim-kernel";
+import { plantSizeText } from "./units-text";
 
 /**
  * Derived fields for Civil schedules and the Inspector (`FIELD_PROVIDER_POINT`).
@@ -180,7 +181,7 @@ const derivedText = (
   label: string,
   classes: readonly string[],
   group: string,
-  read: (el: BimElement, els: Elements) => string | null,
+  read: (el: BimElement, els: Elements, units: UnitSystem) => string | null,
   deps?: Field["deps"],
 ): Field => ({
   path,
@@ -190,7 +191,7 @@ const derivedText = (
   writer: locked("Computed by the civil add-on."),
   group,
   ...(deps ? { deps } : {}),
-  read: (el, ctx) => read(el, ctx.elements),
+  read: (el, ctx) => read(el, ctx.elements, ctx.unitSystem ?? "imperial"),
 });
 
 function structureTypeLabel(el: BimElement): string | null {
@@ -260,8 +261,9 @@ export const CIVIL_FIELD_PROVIDER: FieldProvider = {
     derivedQuantity("civil.pipe_inc_acres", "Incremental area", [CIVIL_CLASS.stormPipe], "area", "acre", "Hydraulics", (el, els) => stormIndexOf(els).capBySegment.get(el.id)?.incAc ?? null, READS_STORM),
     derivedQuantity("civil.pipe_total_acres", "Total area", [CIVIL_CLASS.stormPipe], "area", "acre", "Hydraulics", (el, els) => stormIndexOf(els).capBySegment.get(el.id)?.totalAc ?? null, READS_STORM),
     derivedQuantity("civil.pipe_c", "Runoff C", [CIVIL_CLASS.stormPipe], "ratio", "1", "Hydraulics", (el, els) => stormIndexOf(els).capBySegment.get(el.id)?.c ?? null, READS_STORM),
-    derivedQuantity("civil.pipe_incr_ca", "Incremental CA", [CIVIL_CLASS.stormPipe], "dimensionless", "1", "Hydraulics", (el, els) => stormIndexOf(els).capBySegment.get(el.id)?.incrCa ?? null, READS_STORM),
-    derivedQuantity("civil.pipe_accum_ca", "Accumulated CA", [CIVIL_CLASS.stormPipe], "dimensionless", "1", "Hydraulics", (el, els) => stormIndexOf(els).capBySegment.get(el.id)?.accumCa ?? null, READS_STORM),
+    // The dimensionless runoff coefficient scales the contributing area. C × A retains the solver’s acres.
+    derivedQuantity("civil.pipe_incr_ca", "Incremental CA", [CIVIL_CLASS.stormPipe], "area", "acre", "Hydraulics", (el, els) => stormIndexOf(els).capBySegment.get(el.id)?.incrCa ?? null, READS_STORM),
+    derivedQuantity("civil.pipe_accum_ca", "Accumulated CA", [CIVIL_CLASS.stormPipe], "area", "acre", "Hydraulics", (el, els) => stormIndexOf(els).capBySegment.get(el.id)?.accumCa ?? null, READS_STORM),
     derivedQuantity("civil.pipe_inlet_time", "Inlet Tc", [CIVIL_CLASS.stormPipe], "time", "min", "Hydraulics", (el, els) => stormIndexOf(els).capBySegment.get(el.id)?.inletTimeMin ?? null, READS_STORM),
     derivedQuantity("civil.pipe_intensity", "Rainfall intensity", [CIVIL_CLASS.stormPipe], "rainfall_intensity", "in/h", "Hydraulics", (el, els) => stormIndexOf(els).capBySegment.get(el.id)?.intensityInPerHr ?? null, READS_STORM),
     derivedQuantity("civil.pipe_incr_q", "Incremental Q", [CIVIL_CLASS.stormPipe], "flow_liquid", "cfs", "Hydraulics", (el, els) => stormIndexOf(els).capBySegment.get(el.id)?.incrQ ?? null, READS_STORM),
@@ -410,14 +412,14 @@ export const CIVIL_FIELD_PROVIDER: FieldProvider = {
       const out = zoneOutlineOf(el as Zone);
       return out ? outlineAreaMm2(out) : null;
     }),
-    derivedText("civil.plant_size_label", "Install size", [SITE_LAYOUT_CLASS.plant], "Landscaping", (el) => {
+    derivedText("civil.plant_size_label", "Install size", [SITE_LAYOUT_CLASS.plant], "Landscaping", (el, _els, units) => {
       if (el.kind !== "part") return null;
-      const cal = el.values?.[SITE_LAYOUT_PARAM.plantCaliperIn];
-      if (typeof cal === "number" && Number.isFinite(cal)) return `${cal}" caliper`;
-      const ht = el.values?.[SITE_LAYOUT_PARAM.plantHeightFt];
-      if (typeof ht === "number" && Number.isFinite(ht)) return `${ht}' Ht.`;
+      const num = (key: string) => {
+        const v = el.values?.[key];
+        return typeof v === "number" && Number.isFinite(v) ? v : null;
+      };
       const cont = el.values?.[SITE_LAYOUT_PARAM.plantContainer];
-      return typeof cont === "string" && cont.trim() ? cont : "B&B";
+      return plantSizeText(num(SITE_LAYOUT_PARAM.plantCaliperIn), num(SITE_LAYOUT_PARAM.plantHeightFt), typeof cont === "string" && cont.trim() ? cont : "B&B", units);
     }),
   ],
 };

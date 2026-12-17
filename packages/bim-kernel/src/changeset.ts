@@ -1,3 +1,4 @@
+import { QUERY_READ, storyReadOn } from "./story-reads";
 import { pushTo } from "./collections";
 import { z } from "zod";
 import { carryFlowForest } from "./routing/flow-trees";
@@ -398,9 +399,11 @@ export function applyChangeset(model: ModelState, cs: Changeset): ModelState {
 
 /**
  * For candidates that validate outside the commit transaction: every element
- * read during validation must be unchanged at commit (R3), not only the rows
- * being written.
+ * read during validation must be unchanged at commit (R3). An inferred
+ * storey must also still be the next storey above the same base.
  */
 export function readSetStillValid(model: ModelState, readSet: Readonly<Record<string, number>>): boolean {
-  return Object.entries(readSet).every(([id, version]) => model.elements[id]?.version === version);
+  return Object.entries(readSet).every(([id, version]) =>
+    version === QUERY_READ ? storyReadOn(model, id) === id : model.elements[id]?.version === version,
+  );
 }

@@ -124,7 +124,9 @@ it.each([
   ["same rafter", { rafters: ["a", "a"] }, /two distinct parallel/i],
   ["missing rafter", { rafters: ["a", "missing"] }, /two distinct parallel/i],
   ["missing thickness", { thickness: undefined }, /thickness/i],
-  ["identical edges", { endEdge: edge(400) }, /distinct start/i],
+  // Coincident edges collapse in the kernel. A wedge still has area, so the rafter rule checks its ends.
+  ["identical edges", { endEdge: edge(400) }, /outline has no area/i],
+  ["edges meeting at the first rafter", { endEdge: [edge(400)[0], edge(2000)[1]] }, /distinct start and end edges/i],
   ["missing material", { material: "" }, /material/i],
   ["zero thickness", { thickness: mm(0) }, /thickness/i],
   ["too thick", { thickness: mm(210) }, /thickness/i],

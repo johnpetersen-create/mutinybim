@@ -35,7 +35,7 @@ import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingWallFit } from "../
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
-import { CREATE_COMMAND_TYPES, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
+import { CREATE_COMMAND_TYPES, checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
 import { withLockChange } from "./lock";
 import { upgradeToElementCore } from "./upgrade";
 import { ELEMENTS_LINKED_COPY_FEATURE } from "../reference-geometry/linked-copy-feature";
@@ -376,6 +376,56 @@ function without<T extends CoreElement | ClassifiedElement>(el: T, key: CoreFiel
 }
 
 type PlacementInput = z.infer<typeof geometricPlacementSchema>;
+
+/** What every record keeps when it moves, whatever its add-on returns: a move is not a new element. */
+const KEPT_ON_MOVE = ["partition", "provenance", "groupId", "phaseCreated", "phaseDemolished"] as const;
+
+/**
+ * An add-on kind's record moved on its own level (Mike's idea bank #254). The command checks the destination: a
+ * placement the kind takes, a level that exists and is the record's own. The kind's `create.relocate` moves the saved
+ * record and checks it by its own rules against what that record keeps, such as an imported riser count. The record
+ * keeps its id, zone, group, phases and source; nothing that refers to it has to change. A kind without `relocate` is
+ * refused. Null when `el` is not an add-on kind with a create face.
+ */
+function relocatedAddOnRecord(reader: TrackedReader, el: BimElement, p: PlacementInput, heightMm: number | undefined): BimElement | null {
+  const face = kindRowOf(el.kind)?.create;
+  if (!face || isCoreElement(el) || isClassifiedElement(el)) return null;
+  const what = el.kind.replace(/^[a-z0-9_]+\./, "").replace(/_/g, " ");
+  if (p.kind === "path" || !face.placements.includes(p.kind)) {
+    refuse("invalid_value", `A ${what} is placed as ${face.placements.map((k) => (k === "area" ? "an area" : `a ${k}`)).join(" or ")}, not ${p.kind === "area" ? "an area" : `a ${p.kind}`}`, [el.id]);
+  }
+  // The add-on receives only plan geometry for lines and areas. Never discard a requested alignment or span direction.
+  if (p.kind === "line" && (p.lateral !== "center" || p.vertical !== "bottom")) {
+    refuse("invalid_value", `To move this ${what}, use lateral "center" and vertical "bottom"`, [el.id]);
+  }
+  if (p.kind === "area" && (p.vertical !== "bottom" || p.spanDirectionDeg !== undefined)) {
+    refuse("invalid_value", `To move this ${what}, use vertical "bottom" and omit the span direction`, [el.id]);
+  }
+  const offAxis =
+    heightMm !== undefined ||
+    (p.kind === "line" && (p.startOffsetMm !== 0 || p.endOffsetMm !== 0 || (p.rollDeg ?? 0) !== 0 || (p.topOffsetMm ?? 0) !== 0 || p.topLevelId !== undefined || p.topSurface !== undefined || p.baseSurface !== undefined)) ||
+    (p.kind === "point" && (p.offsetMm !== 0 || (p.topOffsetMm ?? 0) !== 0 || p.topLevelId !== undefined)) ||
+    (p.kind === "area" && (p.offsetMm !== 0 || p.slope !== undefined));
+  if (offAxis) refuse("invalid_value", `A ${what}'s height, offsets and slope are set by the add-on that defines it; give only its level and plan points here`, [el.id]);
+  // As `checkPlacement` does for core kinds: an add-on may fall back to the id it was given, so check it is a level first.
+  if (reader.find(asElementId(p.levelId))?.kind !== "level") refuse("element_not_found", `A ${what} can't be placed on ${p.levelId}: it isn't a level in this model`, [el.id]);
+  const savedLevel: unknown = (el as unknown as { readonly levelId?: unknown }).levelId;
+  if (savedLevel !== p.levelId) refuse("invalid_value", `A ${what} moves on its own level (${String(savedLevel)}); to put it on ${p.levelId}, delete it and draw it again there`, [el.id]);
+  if (!face.relocate) refuse("invalid_value", `The add-on that defines ${what}s doesn't say how to move one; delete it and draw it again where you want it`, [el.id]);
+  const placement = checkedKindPlacement(p, el.id);
+  const moved = face.relocate(el, placement, reader.model.elements, (id, span) => reader.trackPlacementRead(asElementId(id), span));
+  if ("refused" in moved) refuse("invalid_value", moved.refused, [el.id]);
+  if (moved.kind !== el.kind || (moved as unknown as { readonly levelId?: unknown }).levelId !== savedLevel) {
+    refuse("invalid_value", `The add-on that defines ${what}s returned a different kind or level for a move; nothing was moved`, [el.id]);
+  }
+  const saved = el as unknown as Readonly<Record<string, unknown>>;
+  const out: Record<string, unknown> = { ...moved, id: el.id, version: el.version, authoredRev: el.authoredRev };
+  for (const key of KEPT_ON_MOVE) {
+    if (saved[key] === undefined) delete out[key];
+    else out[key] = saved[key];
+  }
+  return out as unknown as BimElement;
+}
 
 /** The command's placement with its level ids as element ids. */
 function toPlacement(p: PlacementInput): GeometricPlacement {
@@ -933,6 +983,15 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         break;
       }
       case "set_element_placement": {
+        const raw = reader.get(asElementId(command.elementId));
+        if (command.placement !== null && !isCoreElement(raw)) {
+          const moved = relocatedAddOnRecord(reader, raw, command.placement, command.heightMm);
+          if (moved) {
+            write(raw as never, moved as never);
+            summary = `Placed ${command.elementId} again`;
+            break;
+          }
+        }
         const el = core()[0];
         if (!el) refuse("element_not_found", `${command.elementId} doesn't exist`);
         const base = current(el);

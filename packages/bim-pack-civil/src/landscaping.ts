@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   elementsOfKind,
   outlineAreaMm2,
+  unitSystemOf,
   type BimElement,
   type ModelState,
   type PartInstance,
@@ -13,6 +14,7 @@ import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, standardPlantCategory } from "./s
 import { isZoneOfCivilClass, pointInPolygon, polygonCentroid, polygonPerimeterFt, zoneOutlineOf } from "./site-zoning";
 
 import { type CivilCitation as Citation } from "./citations";
+import { plantSizeText } from "./units-text";
 type CalcStep = NonNullable<CalcOutput<unknown>["steps"]>[number];
 type CalcIssue = NonNullable<CalcOutput<unknown>["issues"]>[number];
 const round = (n: number, d = 2): number => {
@@ -102,11 +104,12 @@ function isTreeCategory(category: string): boolean {
 }
 
 export function evaluateLandscaping(
-  model: Pick<ModelState, "elements">,
+  model: Pick<ModelState, "elements"> & { readonly settings?: ModelState["settings"] },
   options: LandscapeComplianceOptions = {},
 ): LandscapeComplianceResult {
   const zones = [...elementsOfKind(model.elements, "zone")] as Zone[];
   const parts = [...elementsOfKind(model.elements, "part")] as PartInstance[];
+  const units = unitSystemOf(model);
 
   const minInteriorPct = options.minInteriorPct ?? 10;
   const maxPeripheralLfPerTree = options.maxPeripheralLfPerTree ?? 35;
@@ -180,12 +183,7 @@ export function evaluateLandscaping(
     const container = strVal(plant.values, SITE_LAYOUT_PARAM.plantContainer) ?? (isTreeCategory(category) ? "B&B" : "#3 Cont.");
     const qty = Math.max(1, Math.round(numVal(plant.values, SITE_LAYOUT_PARAM.plantQuantity) ?? 1));
 
-    const sizeLabel =
-      caliperIn !== null
-        ? `${caliperIn}" caliper`
-        : heightFt !== null
-          ? `${heightFt}' Ht.`
-          : container;
+    const sizeLabel = plantSizeText(caliperIn, heightFt, container, units);
 
     const key = `${botanicalName}|${category}|${sizeLabel}|${container}`;
     const existing = grouped.get(key);

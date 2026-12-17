@@ -29,7 +29,8 @@ test('power editor accepts a list and clears it when relinking voltage to a nume
   expect(onChange).not.toHaveBeenCalled()
   edit('230 / 208 / 220 / 220 V')
   expect(onChange).toHaveBeenCalledWith({ voltage: 230, values: { [key]: '208/220/230', 'firm.circuit': 'MEP' } })
-  fireEvent.change(screen.getByLabelText('Link Voltage (V) to parameter'), { target: { value: 'line' } })
+  fireEvent.keyDown(screen.getByLabelText('Link Voltage (V) to parameter'), { key: 'Enter' })
+  fireEvent.keyDown(screen.getByRole('option', { name: 'Line voltage' }), { key: 'Enter' })
   expect(onChange).toHaveBeenLastCalledWith({ voltage: { param: 'line' }, values: { 'firm.circuit': 'MEP' } })
 })
 

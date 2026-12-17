@@ -4,8 +4,11 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link2 } from 'lucide-react'
 import { connectorValuesSchema, type Dim, type ParamDef, type PartConnector, type ResolvedConnector } from '@permitzip/bim-kernel'
 import { parseRatedVoltages, RATED_VOLTAGES_KEY } from '@permitzip/bim-pack-electrical'
+import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from '../../ui/select'
 import { parseDim } from './DimField'
 
+const NONE = '__none__'
 const label = 'Voltage (V)'
 const hint = 'One or more ratings, e.g. 208/230'
 const invalid = 'Enter positive voltages separated by / or link a number parameter.'
@@ -89,10 +92,10 @@ export function VoltageField({ id, connector, params, disabled, onChange, report
     onChange(edit.patch)
     setDraft(null)
   }
-  return <div className="col-span-2 min-w-0 space-y-1">
+  return <div className="col-span-2 flex min-w-0 flex-col gap-1">
     <label htmlFor={id} className="block text-xs font-medium">{label}</label>
     <div className="flex gap-1">
-      <input id={id} className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs tabular-nums aria-invalid:border-destructive"
+      <Input id={id} className="h-8 min-w-0 flex-1 bg-background px-2 text-xs tabular-nums"
         value={text} disabled={disabled} placeholder="208/230" aria-invalid={bad} aria-describedby={id + '-tip'}
         onChange={e => setDraft({ base: saved, text: e.target.value })} onBlur={commit}
         onKeyDown={e => {
@@ -103,17 +106,20 @@ export function VoltageField({ id, connector, params, disabled, onChange, report
             else commit()
           }
         }} />
-      {!!choices.length && <label className="relative flex h-8 items-center gap-1 rounded-md border px-2 text-xs focus-within:ring-2 focus-within:ring-ring">
-        <Link2 className="size-3.5" />{linked ? 'Linked' : 'Link'}
-        <select aria-label="Link Voltage (V) to parameter" value={linked} disabled={disabled}
-          className="absolute inset-0 h-full w-full cursor-pointer opacity-0" onChange={e => {
-            const param = e.target.value
-            if (param) { setDraft(null); onChange({ voltage: { param }, ...clearRatings(connector) }) }
-          }}>
-          <option value="" disabled>Use a number parameter</option>
-          {choices.map(p => <option key={p.name} value={p.name}>{p.label}</option>)}
-        </select>
-      </label>}
+      {!!choices.length && <Select value={linked || NONE} disabled={disabled} onValueChange={param => {
+        if (param !== NONE) { setDraft(null); onChange({ voltage: { param }, ...clearRatings(connector) }) }
+      }}>
+        <SelectTrigger size="sm" aria-label="Link Voltage (V) to parameter"
+          className="h-8 w-auto shrink-0 gap-1 bg-background px-2 text-xs [&>svg:last-child]:hidden">
+          <Link2 className="size-3.5" />{linked ? 'Linked' : 'Link'}
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectItem value={NONE} disabled>Use a number parameter</SelectItem>
+            {choices.map(p => <SelectItem key={p.name} value={p.name}>{p.label}</SelectItem>)}
+          </SelectGroup>
+        </SelectContent>
+      </Select>}
     </div>
     <p id={id + '-tip'} role={error ? 'alert' : undefined} className={error ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{error ?? hint}</p>
   </div>

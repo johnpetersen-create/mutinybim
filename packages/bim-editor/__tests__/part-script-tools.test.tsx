@@ -8,6 +8,7 @@ import { parts } from '@permitzip/bim-script'
 import { blankDraft } from '../src/editor/part-editor/draft'
 import { partScript, reviewPartScript } from '../src/editor/part-editor/part-script'
 import { ScriptTools } from '../src/editor/part-editor/ScriptTools'
+import { ScriptInputs } from '../src/editor/part-editor/ScriptInputs'
 import { catalogSketchCopy } from '../src/editor/parts-list/catalog-sketch'
 
 const plate = partDefinition('Pump support', {
@@ -104,7 +105,8 @@ test('select one part from multiple runner outputs without executing code or app
   type(JSON.stringify({ ok: true, output }))
   click('Review changes')
   expect(screen.queryByText('Apply changes')).toBeNull()
-  fireEvent.change(screen.getByRole('combobox', { name: 'Choose a part to import' }), { target: { value: '1' } })
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Choose a part to import' }), { key: 'Enter' })
+  fireEvent.keyDown(screen.getByRole('option', { name: /Wide plate/ }), { key: 'Enter' })
   click('Apply changes')
   expect(change).toHaveBeenCalledTimes(1)
   expect(change).toHaveBeenCalledWith({ ...plate, typeName: 'Wide plate' })
@@ -124,7 +126,8 @@ test('preview needs an explicit click, shows required inputs, then imports one r
   expect(preview).not.toHaveBeenCalled()
   click('Run & review')
   expect(await screen.findByRole('alert')).toHaveTextContent('Width is required')
-  fireEvent.change(screen.getByLabelText('Load preset'), { target: { value: 'wide' } })
+  fireEvent.keyDown(screen.getByLabelText('Load preset'), { key: 'Enter' })
+  fireEvent.keyDown(screen.getByRole('option', { name: 'Wide' }), { key: 'Enter' })
   const width = screen.getByRole('spinbutton', { name: /Width/ })
   expect(width).toHaveValue(1200)
   fireEvent.change(width, { target: { value: '700' } })
@@ -149,4 +152,18 @@ test('changing the source cancels an outstanding preview and discards the respon
   expect(screen.queryByText('Apply changes')).toBeNull()
   click('Review changes')
   expect(preview).toHaveBeenCalledTimes(1)
+})
+
+test('script choice values are never treated as placeholder commands', () => {
+  const setValues = jest.fn()
+  const choices = [{ value: '__choose__', label: 'First' }, { value: '__empty__', label: 'Second' }]
+  const inputs = { parameters: { stock: { type: 'choice' as const, label: 'Stock', choices } }, presets: [] }
+  render(<ScriptInputs inputs={inputs} values={{}} setValues={setValues} />)
+  const trigger = screen.getByRole('combobox', { name: 'Stock' })
+  expect(trigger).toHaveTextContent('Choose')
+  for (const choice of choices) {
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.keyDown(screen.getByRole('option', { name: choice.label }), { key: 'Enter' })
+    expect(setValues).toHaveBeenLastCalledWith({ stock: choice.value })
+  }
 })

@@ -26,6 +26,7 @@ export interface RuleContext {
   readonly config: LintConfig;
   /** A scoped caller can flag dependencies it could not load for a subject. */
   readonly readIssue?: (element: BimElement) => string | undefined;
+  /** Linked inputs in scope for this run. Empty when include_linked is false. */
   readonly linked: readonly LinkedModelIndex[];
   /** The model before the edit (edit-scope rules only). */
   readonly previous: ModelState | null;
@@ -48,7 +49,7 @@ export interface RuleContext {
    */
   readonly params: Readonly<Record<string, RuleParamValue>>;
   body(id: string): BodyRecord | undefined;
-  /** Bodies (ours and linked) whose boxes meet `box`. */
+  /** Bodies whose boxes meet `box`. Body and surface reads respect include_linked. */
   bodiesNear(box: Aabb): BodyRecord[];
   /** Native components whose conservative plan bounds meet this rectangle, regardless of height. */
   componentsNear(min: Vec2, max: Vec2): Component[];
@@ -83,6 +84,7 @@ export interface RuleContext {
 
 export interface AvailabilityContext {
   readonly model: ModelState;
+  /** Linked inputs in scope for this run. Empty when include_linked is false. */
   readonly linked: readonly LinkedModelIndex[];
   readonly hasNativeCeilings: boolean;
 }

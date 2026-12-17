@@ -114,7 +114,7 @@ describe("starter tag presets for rooms and spaces", () => {
     expect(tagFieldValue(base, room, "occupants")).toBe("");
   });
 
-  it("area follows the style's units: square metres when metric", () => {
-    expect(tagText(base, "general.room_area", "rm-101", "mm")).toEqual(["Office", "101", "18.6 m²"]);
+  it("area follows the model's units: a metric style on this imperial model reads as its pair, square feet", () => {
+    expect(tagText(base, "general.room_area", "rm-101", "mm")).toEqual(["Office", "101", "200 SF"]);
   });
 });

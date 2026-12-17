@@ -18,6 +18,7 @@ import {
   DEFAULT_DETAIL_SCALE,
   DEFAULT_PLAN_SCALE,
   dualScaleLabel,
+  profileStationStyle,
   resolveViewElement,
   resolveViewProps,
   sheetPaperSize,
@@ -3078,7 +3079,7 @@ function drawViewBody(
       modelBodyEnd = body.length;
       break;
     case "profile":
-      if (view.props?.profile) body.push(...drawProfileView(view.props.profile, frame));
+      if (view.props?.profile) body.push(...drawProfileView({ ...view.props.profile, stationStyle: profileStationStyle(unitSystemOf(model)) }, frame));
       modelBodyEnd = body.length;
       break;
   }
@@ -3575,7 +3576,7 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
           ? "3D VIEW, NOT TO SCALE"
           : "NOT TO SCALE (ISOMETRIC)"
         : view.viewType === "profile" && view.props?.profile
-          ? `SCALE: ${dualScaleLabel(view.props.profile.horizontalScale, view.props.profile.verticalScale, view.props.profile.stationStyle === "metric" ? "metric" : "imperial")}`
+          ? `SCALE: ${dualScaleLabel(view.props.profile.horizontalScale, view.props.profile.verticalScale, unitSystemOf(model))}`
           : view.viewType === "detail" && viewport.scale === 1
             ? "SCALE: NONE"
             : `SCALE: ${scaleLabel(viewport.scale, unitSystemOf(model))}`;

@@ -1,3 +1,4 @@
+import { QUERY_READ, storyReadOn, type StoryRead } from "../story-reads";
 import { z } from "zod";
 import { directTouchedIdsOf, recordDirectTouched, type AuthoredWrite, type ExecuteErr, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "../command-core";
 import type { Connection, ElementId, ModelState } from "../types";
@@ -68,6 +69,7 @@ export function executeSteps<S extends { readonly type: string }>(model: ModelSt
   const initialConnections = new Map(model.connections.map((c) => [c.id, c]));
   const removedConnections = new Map<string, Connection>();
   const addedConnections = new Map<string, Connection>();
+  const resolvedStoreys: StoryRead[] = [];
   const readSet: Record<string, number> = {};
   const authored = new Map<string, AuthoredWrite>();
   const intents = new Map<string, IntentPredicate>();
@@ -129,10 +131,12 @@ export function executeSteps<S extends { readonly type: string }>(model: ModelSt
           addedConnections.set(c.id, c);
         }
       }
+      if (result.resolvedStoreys) resolvedStoreys.push(...result.resolvedStoreys);
       // Only what existed before the batch can have been changed by someone else.
       for (const [id, version] of Object.entries(result.readSet)) {
         const before = model.elements[id];
-        if (before && readSet[id] === undefined) readSet[id] = Math.min(before.version, version);
+        if (version === QUERY_READ) readSet[storyReadOn(model, id) ?? id] = version;
+        else if (before && readSet[id] === undefined) readSet[id] = Math.min(before.version, version);
       }
       for (const a of result.authored) authored.set(`${a.elementId}\u0000${a.field}`, a);
       for (const p of result.intents) intents.set(intentKey(p), p);
@@ -153,6 +157,7 @@ export function executeSteps<S extends { readonly type: string }>(model: ModelSt
     removedConnections: [...removedConnections.values()],
     addedConnections: [...addedConnections.values()],
     readSet,
+    ...(resolvedStoreys.length ? { resolvedStoreys } : {}),
     authored: [...authored.values()],
     intents: [...intents.values()],
     summary: [`${label}: ${steps.length} step${steps.length === 1 ? "" : "s"}`, ...summary],
