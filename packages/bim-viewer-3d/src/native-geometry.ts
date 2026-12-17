@@ -208,8 +208,8 @@ const PART_GROUP: Readonly<Record<PartCategory, RenderGroup>> = {
 
 /**
  * A placed part's solids from its type's primitives: boxes and cylinders as
- * they are, extrusions as their bounding box (the renderer draws boxes and
- * cylinders only). Heights are the level's elevation plus the part's offset.
+ * they are, extrusions as their outline pushed up (a mesh). Heights are the
+ * level's elevation plus the part's offset.
  */
 export function partSolids(part: PartInstance, type: PartTypeElement, levelElevationMm: number): Solid[] {
   const group = PART_GROUP[type.definition.category];

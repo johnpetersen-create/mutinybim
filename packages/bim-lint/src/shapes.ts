@@ -180,7 +180,10 @@ function partPieces(el: PartInstance, drawn: readonly ResolvedPrimitive[], z: nu
       pieces.push(loftConvex(ring(c0, along, round), ring(c1, along, round)));
     } else {
       if (prim.profile.length < 3 || !(prim.height > 0)) continue;
-      pieces.push(prismConvex(convexHull2(prim.profile.map((q) => world(q.x, q.y))), z + prim.z, z + prim.z + prim.height));
+      const outline = prim.profile.map((q) => world(q.x, q.y));
+      // A notched outline (an L) is split into convex pieces, as a slab's is: its hull would fill the notch.
+      const plan = isConvexRing(outline) ? [convexHull2(outline)] : areaConvexPieces(outline);
+      for (const ring of plan) pieces.push(prismConvex(ring, z + prim.z, z + prim.z + prim.height));
     }
   }
   return pieces;
