@@ -240,6 +240,16 @@ describe("material layers on a converted wall", () => {
     expect(layersOf(p.records, p.records.find((r) => r.kind === "slab"))).toEqual([["Screed", 50], ["Concrete C30", 200]]);
   });
 
+  it("a layer with a negative thickness: the set can't be read, so it is left off with a note", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const wall = wallAt(f, "W", [0, 0], 3000, 200);
+    associate(f, usage(f, layerSet(f, "Bad", [["Brick", 250], ["Mineral wool", -50]]), "AXIS2", "POSITIVE", -100), wall);
+    const p = plan(f);
+    expect(valueOf(p.records.find((r) => r.kind === "wall"), "material.layer_set")).toBeUndefined();
+    expect(p.report.notes).toContain("Material layers left off 1 wall: the file's layer set can't be read; each came in without them");
+  });
+
   it("40 layers, as many as a layer set holds, are kept; 41 are left off with a note", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
