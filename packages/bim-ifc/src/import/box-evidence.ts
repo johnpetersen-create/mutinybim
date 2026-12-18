@@ -41,9 +41,10 @@ function simpleTarget(geo: GeometryReader, ref: StepToken | undefined): boolean 
  * solid circle. Only small, direct meshes need additional data. The kernel checks the actual faces
  * and orientation against the box, prism or cylinder it would store.
  */
-export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, shape: StepToken | undefined, maps: StepToken | undefined, precisionMm?: number): ImportProduct["geometry"]["boxEvidence"] {
+export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, shape: StepToken | undefined, maps: StepToken | undefined): ImportProduct["geometry"]["boxEvidence"] {
   const fromType = shape?.kind === "null";
-  const ref = fromType ? mapItem(geo, single(list(maps))) : single(geo.bodyItems(shape));
+  const body = fromType ? null : geo.bodyRepresentation(shape);
+  const ref = fromType ? mapItem(geo, single(list(maps))) : single(list(body?.args[3]));
   const item = geo.entity(ref);
   if (!item) return;
   if (item.type === "IFCMAPPEDITEM") {
@@ -54,24 +55,24 @@ export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, sh
   if (fromType) return;
   const faces = item.type === "IFCTRIANGULATEDFACESET" || item.type === "IFCPOLYGONALFACESET"
     ? faceSet(geo, frame, scale, item) : shell(geo, frame, item);
-  return faces ? { faces, ...(precisionMm !== undefined ? { precisionMm } : {}) } : undefined;
+  if (!faces) return;
+  const precisionMm = bodyPrecisionMm(geo, body?.args[0], scale);
+  return precisionMm === undefined ? { faces } : { faces, precisionMm };
 }
 
 /**
- * The precision the file states for its 3D model (`IfcGeometricRepresentationContext` of type Model, in its length
- * unit), in mm: the finest when it states several. Undefined when it states none that is a positive number. The kernel
- * decides how much of it to trust.
+ * Only the Body's own 3D model context can establish its precision. A subcontext inherits
+ * Precision from ParentContext. Unrelated representations can have different tolerances.
  */
-export function modelPrecisionMm(contexts: readonly ReadEntity[], scale: number): number | undefined {
-  let best: number | undefined;
-  for (const c of contexts) {
-    const type = c.args[1]?.kind === "string" ? c.args[1].value.toUpperCase() : null;
-    const precision = c.args[3];
-    if (type !== "MODEL" || precision?.kind !== "number" || !Number.isFinite(precision.value) || !(precision.value > 0)) continue;
-    const mm = precision.value * scale;
-    if (Number.isFinite(mm) && (best === undefined || mm < best)) best = mm;
-  }
-  return best;
+function bodyPrecisionMm(geo: GeometryReader, ref: StepToken | undefined, scale: number): number | undefined {
+  const context = geo.entity(ref);
+  const model = context?.type === "IFCGEOMETRICREPRESENTATIONSUBCONTEXT" ? geo.entity(context.args[6]) : context;
+  if (model?.type !== "IFCGEOMETRICREPRESENTATIONCONTEXT") return;
+  const [, type, dimension, precision] = model.args;
+  if (type?.kind !== "string" || type.value.toUpperCase() !== "MODEL" || dimension?.kind !== "number" || dimension.value !== 3) return;
+  if (precision?.kind !== "number") return;
+  const mm = precision.value * scale;
+  return Number.isFinite(mm) && mm > 0 ? mm : undefined;
 }
 
 /** Read one simple oriented loop per face, with no inner boundaries or missing coordinates. */

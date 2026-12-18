@@ -9,7 +9,6 @@
 import { landImport, planCommit, withUpgradePolicy, buildViewPickIndex, pickAt, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { MAX_LEVEL_TOLERANCE_MM, levelTolerance } from "../../bim-kernel/src/import/prism-evidence";
 import { exportIfc, importIfc, readIfcSource } from "../src";
-import { modelPrecisionMm } from "../src/import/box-evidence";
 import { IfcText, hostModel } from "./i9-fixtures";
 
 const opts = { model: hostModel(), referenceId: "ref", sourceKey: "precision", sourceId: "v1", label: "Other tool", disciplines: ["architecture"] };
@@ -85,9 +84,27 @@ describe("the precision a file states for its model, read in mm", () => {
     expect(precisionOf("m", precision)).toBeUndefined();
   });
 
-  it("takes the finest of several model contexts, and ignores a plan context", () => {
-    const ctx = (type: string, precision: string) => ({ type: "IFCGEOMETRICREPRESENTATIONCONTEXT", args: [{ kind: "null" }, { kind: "string", value: type }, { kind: "number", value: 3 }, { kind: "number", value: Number(precision) }] }) as never;
-    expect(modelPrecisionMm([ctx("Model", "1e-4"), ctx("Model", "1e-5"), ctx("Plan", "1e-9")], 1000)).toBeCloseTo(0.01, 12);
+  it("uses only the body's own model context, regardless of other contexts in the file", () => {
+    const another = (own: string, other: string) => file("mm", own, noise(0.001))
+      .replace(/#\d+=IFCGEOMETRICREPRESENTATIONCONTEXT\(.*?;/, (row) =>
+        row + "\n" + row.replace(/^#\d+/, "#9999").replace(",3," + own + ",", ",3," + other + ","));
+    expect(outcome(another("$", "0.01")).part).toBeNull();
+    expect(outcome(another("0.01", "0.000001")).part).not.toBeNull();
+  });
+
+  it("inherits the parent model precision for a Body subcontext", () => {
+    const text = file("mm", "0.01", noise(0.001)).replace(
+      /#\d+=IFCSHAPEREPRESENTATION\((#\d+),/,
+      (row, context: string) => `#9999=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,${context},$,.MODEL_VIEW.,$);\n` +
+        row.replace("(" + context, "(#9999"),
+    );
+    expect(text).toContain("IFCSHAPEREPRESENTATION(#9999,");
+    expect(outcome(text).part).not.toBeNull();
+  });
+
+  it.each(["'Model',2", "'Plan',3"])("does not borrow a tolerance from %s", (context) => {
+    const text = file("mm", "0.01", noise(0.001)).replace("'Model',3", context);
+    expect(outcome(text).part).toBeNull();
   });
 });
 
@@ -105,7 +122,7 @@ describe("the kernel's level tolerance from it", () => {
     expect(levelTolerance(precision, 2700)).toBe(tol);
   });
 
-  it("is never more than 1/200 of the height, so the stored height is off by under 0.5%", () => {
+  it("caps the tolerance at each end at 1/200 of a 1 mm height", () => {
     expect(levelTolerance(1000, 1)).toBe(0.005);
   });
 });
