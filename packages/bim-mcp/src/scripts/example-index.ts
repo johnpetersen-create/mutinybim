@@ -104,11 +104,18 @@ function compactRecipeTopics<T extends { tasks: Record<string, string> }>(
       // Before dropping an entire namespace hint, keep both cues by using a
       // shorter authored topic that adds information beyond the task key.
       const cue = topic.toLowerCase();
-      if (keepDistinct && !repeated && (!current.toLowerCase().includes(cue) || task.toLowerCase().includes(cue))) return [];
+      const inTitle = current.toLowerCase().includes(cue);
+      // A short, plain-language synonym can distinguish tasks too.
+      // Reserve opaque abbreviations and secondary phrases for last resort.
+      const word = /^\p{Ll}+$/u.test(topic);
+      if (keepDistinct && !repeated && (task.toLowerCase().includes(cue) || (!inTitle && !word))) return [];
       const saving = size - JSON.stringify(topic).length;
-      return saving > 0 ? [{ task, current, topic, saving, repeated, name: recipe.name }] : [];
+      // Prefer an exact title fragment. A distinct authored synonym is
+      // still useful before losing a namespace count and its example.
+      const priority = repeated ? 0 : inTitle ? 1 : 2;
+      return saving > 0 ? [{ task, current, topic, saving, priority, name: recipe.name }] : [];
     });
-  }).sort((a, b) => Number(b.repeated) - Number(a.repeated) || b.saving - a.saving);
+  }).sort((a, b) => a.priority - b.priority || b.saving - a.saving);
   for (const { task, current, topic, saving, name } of hints) {
     if (needed <= 0) break;
     if (tasks[task] !== current || resolvesTo(topic) !== name) continue;

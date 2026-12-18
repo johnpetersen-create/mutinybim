@@ -95,6 +95,27 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("sheet-values reads G-025 and reports the carried margin separately", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["sheet-values"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Sheet values", value: {
+      sheet: "G-025", name: "COVER AND DRAWING INDEX", marginMm: 28, source: "ASSUMED draft margin",
+    } }]);
+  }, 120_000);
+
+  it("verify-saved-edit adds its draft note to G-025 clear of every note already printed there", async () => {
+    const { model: m } = await runExample(KIT_EXAMPLE_SOURCES["verify-saved-edit"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const boxes = (buildSheetSceneFor(m, "sheet-g025-title", { projectName: "Showcase" }).textBlocks ?? [])
+      .map((b) => ({ id: b.itemId, top: b.origin.y, bottom: b.origin.y + b.layout.height }))
+      .sort((a, b) => a.top - b.top);
+    expect(boxes.map((b) => b.id)).toEqual(expect.arrayContaining(["note-g025-script-reads", "note-g025-sheet-values", "note-saved-edit-exercise"]));
+    // The notes share one column, so each must end at least 4 mm above the next one's top.
+    const tight = boxes.slice(1).flatMap((b, i) => (b.top - boxes[i]!.bottom < 4 ? [{ above: boxes[i], below: b }] : []));
+    expect(tight).toEqual([]);
+  }, 120_000);
+
   it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["plan-picks"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -169,6 +190,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.steps).toBe(0);
     expect(result.model.elements["hp1-raceway-s1"]).toMatchObject({ kind: "run_segment", size: { shape: "conduit", conduitType: "emt", tradeSizeMm: 63.5 } });
     expect(result.report).toEqual([{ label: "Assigned spans only", value: { hp1: ["hp1-raceway-s1"], transformer: [] } }]);
+  }, 120_000);
+
+  it("slab-net-area totals floor area net of the stairwell and the shaft cut later", async () => {
+    const result = await run("slab-net-area");
+    expect(result.report).toMatchObject([{ label: "Floor area less holes", value: { grossSf: 3000, holesSf: 224, netSf: 2776 } }]);
+    const slabs = ofKind(result.model, "slab");
+    expect(slabs.map((s) => field<{ holes?: unknown[] }>(s, "placement")?.holes?.length ?? 0).sort()).toEqual([0, 2]);
+  }, 120_000);
+
+  it("closed-railing-deck runs one closed railing round the deck and one round its light well", async () => {
+    const result = await run("closed-railing-deck");
+    expect(result.report).toMatchObject([{ label: "Deck railings", value: {
+      fence: { corners: 4, closed: true, lengthFt: 92 }, guard: { corners: 4, closed: true, lengthFt: 32 }, deckNetSf: 444,
+    } }]);
+    expect(ofKind(result.model, "architecture.railing")).toHaveLength(2);
   }, 120_000);
 
   it("check-door-travel finds the Showcase stop without saving", async () => {
