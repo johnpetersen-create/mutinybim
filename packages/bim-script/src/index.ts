@@ -72,6 +72,7 @@ export { sheetNameWarnings, sheetReadsWarnings, type SheetCheckWarning } from ".
 export * from "./preflight";
 export { ctxFirstKitCalls, type CtxFirstKitCall } from "./kit-ctx";
 export * from "./reference";
+export * from "./discovery";
 export * from "./recipe-catalog";
 export * from "./starters";
 export * from "./examples";

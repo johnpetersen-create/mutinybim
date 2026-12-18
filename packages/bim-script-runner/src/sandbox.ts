@@ -32,9 +32,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { RUNNER_CONTRACT, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
-import { RUNNER_RESULT_SCHEMA, toScriptRunResult } from "./result";
-import { SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE, type ScriptRunnerRequestFile } from "./protocol";
+import { RUNNER_CONTRACT, type DiscoveryRequest, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
+import { requestFileFor, RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "./result";
+import { SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE } from "./protocol";
 
 /** Where the image keeps the runner's two files, root-owned and read-only. */
 export const DEFAULT_RUNNER_DIR = "/usr/local/lib/mutinybim/script-runner";
@@ -143,7 +143,7 @@ export function probeProblem(report: ProbeReport, appUid: number | null): string
 
 interface Run {
   readonly userId: string;
-  readonly request: ScriptRunRequest;
+  readonly request: ScriptRunRequest | DiscoveryRequest;
   readonly resolve: (result: ScriptRunResult) => void;
 }
 
@@ -257,6 +257,14 @@ export class ScriptSandbox {
 
   /** Queues one person's run; one at a time per person, a few at once on the machine. */
   run(userId: string, request: ScriptRunRequest): Promise<ScriptRunResult> {
+    return this.enqueue(userId, request);
+  }
+
+  discover(userId: string, request: DiscoveryRequest): Promise<ScriptRunResult> {
+    return this.enqueue(userId, request);
+  }
+
+  private enqueue(userId: string, request: ScriptRunRequest | DiscoveryRequest): Promise<ScriptRunResult> {
     const theirs = this.queue.filter((r) => r.userId === userId).length + (this.busy.has(userId) ? 1 : 0);
     if (theirs > this.maxWaiting) {
       return Promise.resolve({ ok: false, code: "runner_error", message: "you already have scripts running and waiting here; wait for them to finish, then run this one", ms: 0 });
@@ -275,7 +283,8 @@ export class ScriptSandbox {
       if (!run) return;
       this.running += 1;
       this.busy.add(run.userId);
-      void (this.options.runOne ?? ((request: ScriptRunRequest) => this.runNow(request)))(run.request)
+      const job = this.options.runOne && !("discover" in run.request) ? this.options.runOne(run.request) : this.runNow(run.request);
+      void job
         .catch((err: unknown): ScriptRunResult => {
           console.error("[mutinybim-web] a script run failed in the server", { userId: run.userId, err });
           return { ok: false, code: "runner_error", message: err instanceof Error ? err.message : String(err), ms: 0 };
@@ -289,16 +298,16 @@ export class ScriptSandbox {
     }
   }
 
-  private async runNow(request: ScriptRunRequest): Promise<ScriptRunResult> {
+  private async runNow(request: ScriptRunRequest | DiscoveryRequest): Promise<ScriptRunResult> {
     const started = performance.now();
     const ms = () => Math.round(performance.now() - started);
     const ready = await this.availability();
     if (!ready.ok) return { ok: false, code: "runner_error", message: ready.reason, ms: ms() };
     const requestFile = this.requestFile("run");
-    const file: ScriptRunnerRequestFile = { v: 1, limits: this.limits, run: { source: request.source, scriptHash: request.scriptHash, values: request.values, slice: request.slice } };
+    const file = requestFileFor(request, this.limits);
     writeFileSync(requestFile, JSON.stringify(file), { mode: 0o600 });
     try {
-      const answer = await this.box(requestFile, [`${BOX_RUNNER}/${SCRIPT_RUNNER_FILE}`, BOX_REQUEST], this.limits.wallMs + 20_000);
+      const answer = await this.box(requestFile, [`${BOX_RUNNER}/${SCRIPT_RUNNER_FILE}`, BOX_REQUEST], file.limits.wallMs + 20_000);
       if (answer.kind !== "line") {
         // The kernel's out-of-memory killer took the box (it is first in line).
         if (answer.signal === "SIGKILL" || /SIGKILL/.test(answer.message)) return { ok: false, code: "cap_memory", message: "the script used more memory than this server allows", ms: ms() };
@@ -315,6 +324,7 @@ export class ScriptSandbox {
       if (!line.success) return { ok: false, code: "runner_error", message: "the script box's answer isn't a run result", ms: ms() };
       // The supervisor reports its child's out-of-memory kill as an exit by SIGKILL.
       if (!line.data.ok && line.data.code === "runner_error" && /exited SIGKILL/.test(line.data.message)) return { ok: false, code: "cap_memory", message: "the script used more memory than this server allows", ms: line.data.ms };
+      if ("discover" in request) return toDiscoveryResult(line.data);
       return toScriptRunResult(line.data, ms);
     } finally {
       rmSync(requestFile, { force: true });

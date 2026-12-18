@@ -218,9 +218,9 @@ async function serveLocal(
     const startStdio = transportsOverride?.serveStdio ?? serveStdio;
     const mcp = await startStdio(() => make());
     log(`serving on stdio; models ${options.models.join(", ")} on ${where}`);
-    return { server, close: async () => { await mcp.close(); await server.close(); } };
+    return { server, close: async () => { host.dispose(); await mcp.close(); await server.close(); } };
   }
   const http = await serveHttp(make, { port: options.port, host: options.host, families: TOOL_FAMILIES });
   log(`serving streamable HTTP at ${http.url}; models ${options.models.join(", ")} on ${where}`);
-  return { server, url: http.url, close: async () => { await http.close(); await server.close(); } };
+  return { server, url: http.url, close: async () => { host.dispose(); await http.close(); await server.close(); } };
 }

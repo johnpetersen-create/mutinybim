@@ -670,6 +670,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const keptScripts = keptScriptsOf(person);
 
     const runner: ScriptRunnerHost = {
+      ...(options.scripts.discover ? { discover: options.scripts.discover.bind(options.scripts, person.id) } : {}),
       async run(request) {
         const result = await options.scripts.run(person.id, request);
         if (result.ok && cli) {

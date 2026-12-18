@@ -1,3 +1,4 @@
+import { indexNames } from "./function-index";
 import { z } from "zod";
 import { scriptParameterSchema } from "@permitzip/bim-library";
 import { COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, editDistance, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
@@ -223,6 +224,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   ...EXTRA_MECHANICAL_ENTRIES,
   ...EXTRA_THERMAL_ENTRIES,
 ];
+
+let functions: ReturnType<typeof indexNames<KitEntry>> | undefined;
+
+/** Built-in function names and signatures, indexed lazily once per process. */
+export function kitFunctionIndex() {
+  return functions ??= indexNames(KIT_ENTRIES);
+}
 
 const MODULAR_HVAC_SCHEMATICS_AND_TOPOLOGY_RECIPE: KitRecipe = {
   name: "Modular HVAC/hydronic equipment, live schematics, EnergyPlus loops & cut-sheet checks",
@@ -1408,7 +1416,7 @@ export function referenceTopic(name: string): KitTopicResult | null {
       example: exactRecipe.example,
     };
   }
-  const exactEntry = KIT_ENTRIES.find((e) => e.name.toLowerCase() === key);
+  const exactEntry = kitFunctionIndex().find(key);
   if (exactEntry) {
     return {
       kind: "function",
@@ -6110,9 +6118,31 @@ function ctxMembers(entries: readonly KitEntry[]): string {
   return direct.join("\n");
 }
 
+// Command schemas are immutable. Resolve the active commands on each call so
+// an opt-in command can never leak into another pack scope.
+const declarationBySchema = new WeakMap<z.ZodType, string>();
+
+function commandDeclaration({ schema }: CommandEntry): string {
+  const cached = declarationBySchema.get(schema);
+  if (cached) return cached;
+  const declaration = `  | ${jsonSchemaToTs(jsonSchemaOf(schema), "  ")}`;
+  declarationBySchema.set(schema, declaration);
+  return declaration;
+}
+
+/** Populate immutable schema caches while a fresh discovery process is
+ * starting. Lookups still enumerate the active commands for each pack set. */
+export function prepareDiscoveryCatalog(): void {
+  for (const entry of KIT_ENTRIES) kitOptions(entry);
+  for (const command of scriptCommands()) {
+    commandOptions(command);
+    commandDeclaration(command);
+  }
+}
+
 /** The kit as TypeScript declarations (`declare module "@permitzip/bim-script"`), the commands generated from the kernel's schemas. */
 export function kitDeclarations(): string {
-  const commands = scriptCommands().map((c) => `  | ${jsonSchemaToTs(jsonSchemaOf(c.schema), "  ")}`);
+  const commands = scriptCommands().map(commandDeclaration);
   const groups = new Map<string, KitEntry[]>();
   const top: KitEntry[] = [];
   for (const e of KIT_ENTRIES) {

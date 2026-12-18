@@ -29,6 +29,8 @@ current(ctx: ScriptContext): SliceBranchInfo | null
 
 Topics: branch, branches, current branch, main, hosted branch
 
+Search phrases: which branch am I on
+
 <details><summary>Example script</summary>
 
 ```ts
@@ -144,7 +146,7 @@ proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
 
 Topics: branch, branches, merge, propose merge, pull request, hosted branch
 
-Search phrases: merge branch, merge a branch into main, propose branch merge, send branch for review, merge to main
+Search phrases: merge branch, merge a branch into main, propose branch merge, send branch for review, request review before merging to main, submit branch for approval, merge to main
 
 <details><summary>Example script</summary>
 
