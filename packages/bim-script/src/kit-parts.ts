@@ -196,6 +196,8 @@ function pieceAlong(from: PiecePoint, to: PiecePoint, section: readonly (readonl
   const corners = section.map(([u, v], i) => [fixed(u, `section[${i}][0]`), fixed(v, `section[${i}][1]`)] as const);
   const material = opts.material ? { material: opts.material } : {};
   const round = (n: number) => Math.round(n * 1000) / 1000 + 0;
+  const height = round(length);
+  if (!Number.isFinite(height) || height <= 0) throw new PartBuildError("pieceAlong: the piece needs a finite positive length after rounding to 0.001 mm.");
   // A direction to nine places: what the importer keeps, so a piece drawn here and one brought in read alike.
   const axis: [number, number, number] = [d[0], d[1], d[2]].map((n) => Math.round((n / length) * 1e9) / 1e9 + 0) as [number, number, number];
   const frame = orientedExtrusionFrame(axis);
@@ -210,8 +212,8 @@ function pieceAlong(from: PiecePoint, to: PiecePoint, section: readonly (readonl
   const ring = simplePrismRing(sectionPoints);
   if (!Array.isArray(ring)) throw new PartBuildError("pieceAlong: draw a section with positive area whose edges do not cross or touch.");
   const profile = ring.map(({ x, y }): [number, number] => [x, y]);
-  if (!frame) return { kind: "extrusion", profile, z: round(a[2]), height: round(length), ...material };
-  return { kind: "oriented_extrusion", profile, z: round(along(a, frame.x)), height: round(length), axis, ...material };
+  if (!frame) return { kind: "extrusion", profile, z: round(a[2]), height, ...material };
+  return { kind: "oriented_extrusion", profile, z: round(along(a, frame.x)), height, axis, ...material };
 }
 
 /** A fixed length in millimetres; a parameter's dimension is refused in words (paths and polygon corners are fixed per size). */
