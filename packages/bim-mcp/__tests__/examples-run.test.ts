@@ -19,11 +19,17 @@ import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken }
 import { buildSheetSceneFor, builtinPartType, elementsAabb, executeCommand, fieldText, lengthText, runNeighbours, sceneToSvg, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
-import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
+import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWith, type ExampleRun } from "../src/examples";
 import { starterModel } from "../src/cli";
+import { withSuiteRunner } from "../testing/local-runner";
 
 const freshShowcase = withShowcaseFixture();
 const REPO_ROOT = resolve(__dirname, "../../..");
+
+// Every run below uses one runner, bundled once; each script still runs in a fresh process.
+const runner = withSuiteRunner(REPO_ROOT);
+const runExample: typeof runExampleWith = (source, options) => runExampleWith(source, { ...options, runner });
+const runScriptThroughCoreTools: typeof runScriptWith = (start, source, options) => runScriptWith(start, source, { ...options, runner });
 const DIR = resolve(__dirname, "../../bim-script/examples");
 const EXAMPLE_CLI = resolve(__dirname, "../bin/mutinybim-example.mjs");
 const runExampleCli = promisify(execFile);
