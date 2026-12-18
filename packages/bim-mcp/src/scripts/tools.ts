@@ -56,6 +56,7 @@ import {
   sliceAsModel,
   sliceModel,
   stairArrivalDependencies,
+  verifyLanded,
   type ClashReport,
   type ModelSlice,
   type OutputCheck,
@@ -126,7 +127,9 @@ export type ScriptToolHelpers = ScriptToolHost;
  *   counts, same risk tier). Runs are deterministic, so a moved model is the
  *   only thing that changes the answer, and then nothing lands. An outside
  *   client may send bim_apply_output the output it made itself; the kernel
- *   checks it again and it always asks.
+ *   checks it again and it always asks. A saved script edit carries
+ *   `verification` (bim-script's verifyLanded): what landed against the
+ *   preview, the findings it introduced, and one verdict.
  * - Approving a script for other agents, and installing packages, are a
  *   person's (the library screen); no tool here does either.
  * - Every landing asks the host's approval gate first, after the re-run
@@ -931,7 +934,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
           if (fetched.sources.length > 0) {
             linkedSources = boundLinkedSources(fetched.sources);
           }
-          if (fetched.note && (script.reads.linked === true || fetched.sources.length === 0)) {
+          if (fetched.note) {
             linkedNote = fetched.note;
           }
         } catch (err) {
@@ -1164,7 +1167,7 @@ async function checked(
     try {
       const fetched = await helpers.linkedSurfaces(clashContext.extra, clashContext.projectId);
       clashLinkedSources = fetched.sources;
-      if (fetched.note && fetched.sources.length === 0) {
+      if (fetched.note) {
         clashLinkedNote = fetched.note;
       }
     } catch (err) {
@@ -1373,8 +1376,8 @@ async function rebaseMarkupWarning(helpers: ScriptToolHelpers, extra: unknown, p
   }
 }
 
-function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, closeTarget: Checked["closeTarget"], writeRefusal?: string): string | null {
-  if (writeRefusal && action.action !== "checkout") return writeRefusal;
+function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, closeTarget: Checked["closeTarget"], host: ScriptToolHelpers): string | null {
+  if (host.branchWriteRefusal && action.action !== "checkout") return host.branchWriteRefusal;
   if (!run.branchesAvailable) return NO_BRANCHES_MESSAGE;
   const known = run.branches ?? [];
   if (action.action === "create") {
@@ -1425,7 +1428,12 @@ function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, c
   if (!branchAcceptsEdits(current.state)) {
     return `Branch "${current.name}" (${current.branchId}) is ${current.state} and cannot be proposed for merge.`;
   }
-  return null;
+  if (!host.branchProposalRefusal) return null;
+  // A directly shared copy can be absent from the list. Its welcome ref alone doesn't establish its parent.
+  const branch = known.find((b) => b.branchId === current.branchId);
+  if (!branch) return host.branchProposalRefusal(current.name, undefined);
+  const parent = branch.parentBranchId ? known.find((b) => b.branchId === branch.parentBranchId)?.name : "Main";
+  return host.branchProposalRefusal(branch.name, parent);
 }
 
 function branchActionApprovalSummary(modelId: string, action: ScriptBranchAction, current: BranchRef | null, closing?: BranchRef, extra?: string): string {
@@ -1700,7 +1708,7 @@ const SENDING_SCRIPTS = {
     'bim_run_script({ model_id, script: { id: "scr_1a2b…" } }) → { status: "stopped", message: "The script stopped: Line 9: Step 1 (create_level) was refused: …", script_id: "scr_1a2b…", excerpt: "…" }',
     'bim_script_reference({ script_id: "scr_1a2b…", grep: "elevationMm", context: 2 }) → numbered matches around the line to patch',
     'bim_run_script({ model_id, script: { id: "scr_1a2b…", replace: [{ old: "elevationMm: 400 ", new: "elevationMm: 4000 " }] } }) → { status: "previewed", script_id: "scr_9f8e…", apply_with: { tool: "bim_apply_output", args: { model_id, base_revision, script: { id: "scr_9f8e…" }, output_hash, label, steps, changes, approval } } }',
-    'bim_apply_output(apply_with.args, unchanged) → the person approves → { status: "saved" }',
+    'bim_apply_output(apply_with.args, unchanged) → the person approves → { status: "saved", verification: { verdict: "verified" | "verified with new findings" | "mismatch", summary, evidence: { saved_revision, read_revision }, findings: { introduced } } }: report the verdict or verification_note if the read failed',
   ],
   rules: [
     `An id is yours alone and lasts ${KEPT_HOURS} hours. After that the answer is "That preview has expired": send the script again.`,
@@ -2252,12 +2260,65 @@ function composeAfterSave(
   const active = callbacks.filter((cb): cb is NonNullable<Parameters<ModelAccess["edit"]>[5]> => cb !== undefined);
   if (active.length === 0) return undefined;
   if (active.length === 1) return active[0];
-  return async (saved) => {
+  return async (saved, readFile) => {
     const merged: Record<string, unknown> = {};
     for (const cb of active) {
-      Object.assign(merged, await cb(saved));
+      Object.assign(merged, await cb(saved, readFile));
     }
     return merged;
+  };
+}
+
+/**
+ * After a script's edit is saved: what landed against what the preview said,
+ * and the findings the save introduced (`verifyLanded`). Reopen a single-model file or
+ * ask the authority through a fresh session with the caller's access. It
+ * never turns a saved answer into a failure: a check that can't finish says so.
+ */
+function verificationAfterSave(
+  helpers: ScriptToolHost,
+  extra: unknown,
+  args: ModelArgs,
+  access: Omit<LandingAccess, "callerId">,
+  preview: { readonly base: ModelState; readonly after: ModelState; readonly changedIds: readonly string[]; readonly alternate?: () => ModelState | undefined },
+): Parameters<ModelAccess["edit"]>[5] {
+  return async (saved, readFile) => {
+    try {
+      const unavailable = (why: string) => ({
+        verification_note: "Saved Rev " + saved.revision + " could not be verified. " + why + " Read the saved model before reporting changes.",
+      });
+      if (args.level !== undefined || args.zone !== undefined) return unavailable("A partial preview cannot establish whole-model preservation.");
+      if (saved.revision !== preview.base.revision + 1) return unavailable("The applied revision does not immediately follow the checked base.");
+      const readback = readFile
+        ? { model: await readFile(), source: "saved_file" }
+        : await helpers.withModel(extra, args, async session => ({
+            model: session.model(), source: "fresh_session", durable: session.savedThrough(), branch: session.branch?.()?.branchId ?? null,
+          }));
+      const after = readback.model;
+      if (after.modelId !== preview.base.modelId || ("branch" in readback && readback.branch !== access.branch)) return unavailable("The read returned another model or branch.");
+      if (after.revision !== saved.revision) return unavailable("The read returned Rev " + after.revision + ".");
+      if ("durable" in readback && !(readback.durable >= saved.revision)) return unavailable("The read has not confirmed that revision durable.");
+      // Linked models are outside the save: one read serves the before and after clash checks.
+      let linked: readonly LinkedSurfaceSource[] | undefined;
+      let linkedNote: string | undefined;
+      if (helpers.linkedSurfaces) {
+        try {
+          const fetched = await helpers.linkedSurfaces(extra, args.project_id);
+          linked = fetched.sources;
+          linkedNote = fetched.note ?? undefined;
+        } catch {
+          linkedNote = "Clashes with linked models were not checked: the linked models could not be read.";
+        }
+      }
+      if (!await canReadLanding(helpers, extra, args, access)) return unavailable("Access changed during the save.");
+      const verified = verifyLanded({ before: preview.base, after, preview, rebased: saved.rebased, ...(linked ? { linked } : {}), ...(linkedNote ? { linkedNote } : {}) });
+      return { verification: { ...verified, evidence: {
+        source: readback.source, model_id: after.modelId, base_revision: preview.base.revision, saved_revision: saved.revision,
+        read_revision: after.revision, ...("durable" in readback ? { durable_through: readback.durable } : {}),
+      } } };
+    } catch {
+      return { verification_note: "The edit was saved, but independent readback or comparison failed. Read the saved model before reporting changes." };
+    }
   };
 }
 
@@ -2296,6 +2357,13 @@ function scriptLandingAccess(run: RunOnModel, callerId: string): LandingAccess {
   return { modelId: run.head.modelId, branch: run.branch ?? null, callerId, script: true, privateNotes: run.slice.includePrivateNotes === true };
 }
 
+// A fresh read and a cached receipt carry the same derived details. Recheck
+// access after the asynchronous save, including the linked-model lookup.
+async function canReadLanding(helpers: ScriptToolHost, extra: unknown, args: ModelArgs, access: Omit<LandingAccess, "callerId">): Promise<boolean> {
+  if (access.script && !(await helpers.authorize(extra, { action: "script.run", projectId: args.project_id })).ok) return false;
+  return !access.privateNotes || (await helpers.includePrivateNotes?.(extra, args.project_id, access.modelId)) === true;
+}
+
 // A hit prevents a second write. Only return the saved details after checking current read access.
 async function replayLanding(helpers: ScriptToolHost, extra: unknown, args: ModelArgs, callerId: string,
   saved: { result: ToolResult; access: LandingAccess }): Promise<ToolResult> {
@@ -2305,8 +2373,7 @@ async function replayLanding(helpers: ScriptToolHost, extra: unknown, args: Mode
   try {
     const allowed = await helpers.withModel(extra, args, async session => {
       if (session.model().modelId !== access.modelId || (session.branch?.()?.branchId ?? null) !== access.branch) return false;
-      if (access.script && !(await helpers.authorize(extra, { action: "script.run", projectId: args.project_id })).ok) return false;
-      return !access.privateNotes || (await helpers.includePrivateNotes?.(extra, args.project_id, access.modelId)) === true;
+      return canReadLanding(helpers, extra, args, access);
     });
     return allowed === true ? saved.result : refused();
   } catch {
@@ -3076,7 +3143,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (got.output.kind === "branch_action") {
           const liveProblem = !effectiveModelId
             ? "Branch actions require model_id."
-            : validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers.branchWriteRefusal);
+            : validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers);
           // #1339: a branch-to-branch merge previews on the model server: what lands, and what conflicts.
           let mergePreview: Extract<AgentBranchResult, { status: "merge_into" }> | null = null;
           let mergeProblem: string | null = null;
@@ -3253,7 +3320,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
     {
       title: "Apply a script result",
       annotations: CHANGING_TOOL,
-      description: "Land apply_with.args unchanged as one undo step after approval; re-runs to verify preview and exports from saved revision. On revision_requested, revise and re-preview. Outside clients pass output+provenance.",
+      description: "Land apply_with.args unchanged as one undo step after approval; re-runs to check it; exports saved revision; verification: saved readback vs preview. On revision_requested, revise, re-preview. Outside clients: output+provenance.",
       inputSchema: {
         ...target,
         ...BRANCH_ARG,
@@ -3351,7 +3418,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         });
         const rebasedFrom = !strictRevision && run.slice.revision > args.base_revision ? args.base_revision : undefined;
         if (got.output.kind === "branch_action") {
-          const liveProblem = validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers.branchWriteRefusal);
+          const liveProblem = validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers);
           // Dispatch by composite id even if the caller supplied a name. A host can
           // await a human decision here, during which that name can change hands.
           const branchAction = got.output.branchAction.action === "close" && got.closeTarget?.ok
@@ -3729,6 +3796,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           revisionForAttempt: number,
           exportsForAttempt: readonly ScriptExportRequest[],
           analysesForAttempt: readonly ScriptAnalysisRequest[],
+          verifyForAttempt: ReturnType<typeof verificationAfterSave> | undefined,
         ) => {
           // A script's undo (#1335) lands as the kernel's bare `undo`: the server decides it on its own history, one undo step.
           const undoStep = bareOfBatch(batchForAttempt);
@@ -3760,6 +3828,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               };
             },
             composeAfterSave(
+              verifyForAttempt,
               exportsAfterSave(helpers, extra, normArgs, runForAttempt.head, exportsForAttempt, () => drawingEngine(helpers)),
               analysesAfterSave(helpers, server, extra, normArgs, runForAttempt.head, analysesForAttempt),
             ),
@@ -3777,6 +3846,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           activeRevision,
           activeExports,
           activeAnalyses,
+          "after" in got.change ? verificationAfterSave(helpers, extra, normArgs, scriptLandingAccess(run, lib.callerId), { base: run.head, after: got.change.after, changedIds: got.change.changedIds, alternate: got.change.alternate }) : undefined,
         );
 
         if (mismatchObserved) {
@@ -3820,6 +3890,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             activeRevision,
             activeExports,
             activeAnalyses,
+            "after" in retryGot.change ? verificationAfterSave(helpers, extra, normArgs, scriptLandingAccess(retryRun, lib.callerId), { base: retryRun.head, after: retryGot.change.after, changedIds: retryGot.change.changedIds, alternate: retryGot.change.alternate }) : undefined,
           );
           if (secondAttempt.mismatchObserved) {
             return staleBaseToolResult(
@@ -4175,7 +4246,8 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
   const declined = await ask({ ...editsProposal(exports.length ? { ...args, model_id: verdict.head.modelId } : onLine(args, verdict.head.modelId), output.label, verdict.change, { baseRevision: activeRevision, previewHash, outputHash: args.output_hash }, exports, plan, undefined, undefined, analyses), tier: "ask_every_time" });
   if (declined) return declined;
   const editArgs = { ...args, base_revision: args.base_revision };
-  const attemptOutsideEdit = async (headForAttempt: typeof activeHead, revForAttempt: number) => {
+  const outsideAccess = () => ({ modelId: activeHead.modelId, branch: activeBranch, script: false, privateNotes: false });
+  const attemptOutsideEdit = async (headForAttempt: typeof activeHead, revForAttempt: number, verifyForAttempt: ReturnType<typeof verificationAfterSave> | undefined) => {
     let mismatchObserved: { readonly currentRevision: number; readonly modelChanged: boolean } | null = null;
     const savedResult = await helpers.edit(
       SCRIPT_APPLY_TOOL,
@@ -4197,6 +4269,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
         };
       },
       composeAfterSave(
+        verifyForAttempt,
         exportsAfterSave(helpers, extra, args, headForAttempt, exports, () => drawingEngine(helpers)),
         analysesAfterSave(helpers, server, extra, args, headForAttempt, analyses),
       ),
@@ -4206,7 +4279,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       mismatchObserved: mismatchObserved as { readonly currentRevision: number; readonly modelChanged: boolean } | null,
     };
   };
-  let { savedResult: saved, mismatchObserved } = await attemptOutsideEdit(activeHead, activeRevision);
+  let { savedResult: saved, mismatchObserved } = await attemptOutsideEdit(activeHead, activeRevision, verificationAfterSave(helpers, extra, args, outsideAccess(), { base: verdict.head, after: verdict.change.after, changedIds: verdict.change.changedIds, alternate: verdict.change.alternate }));
   if (mismatchObserved) {
     if (helpers.approvals.pinBaseRevision || mismatchObserved.modelChanged || mismatchObserved.currentRevision <= activeRevision) {
       return staleBaseToolResult(activeRevision, mismatchObserved.currentRevision, mismatchObserved.modelChanged);
@@ -4223,7 +4296,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     activeBranch = retryVerdict.branch;
     activeRevision = retryVerdict.head.revision;
     effectiveRebasedFrom = args.base_revision;
-    const secondAttempt = await attemptOutsideEdit(activeHead, activeRevision);
+    const secondAttempt = await attemptOutsideEdit(activeHead, activeRevision, verificationAfterSave(helpers, extra, args, outsideAccess(), { base: retryVerdict.head, after: retryVerdict.change.after, changedIds: retryVerdict.change.changedIds, alternate: retryVerdict.change.alternate }));
     if (secondAttempt.mismatchObserved) {
       return staleBaseToolResult(activeRevision, secondAttempt.mismatchObserved.currentRevision, secondAttempt.mismatchObserved.modelChanged, {
         retry_attempted: true,
@@ -4233,7 +4306,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
   }
   const finalResult = withRebasedField(saved, effectiveRebasedFrom);
   if (callerId !== undefined && exports.length === 0) landedPreviews?.record(outsideLandingKey, finalResult, {
-    modelId: activeHead.modelId, branch: activeBranch, callerId, script: false, privateNotes: false,
+    ...outsideAccess(), callerId,
   });
   return finalResult;
 }

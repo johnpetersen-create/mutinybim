@@ -34,6 +34,7 @@ export interface ChecklistPaneProps {
   readonly submit: (command: Command, undoLabel: string) => string | null
   readonly onSelect: (ids: readonly string[]) => void
   readonly onClose: () => void
+  readonly onReviewMerge?: () => void
   readonly questions?: QuestionsListProps
   /** Submittals beside the design: a fourth chip. */
   readonly submittals?: SubmittalsPanelProps
@@ -59,6 +60,7 @@ export function useCanVerify(projectId: string): boolean | null {
   const codeStudy = useEditorHost().data.codeStudy
   const [canVerify, setCanVerify] = useState<boolean | null>(null)
   useEffect(() => {
+    if (!codeStudy) return
     const controller = new AbortController()
     fetchCodeStudyRightsFrom(codeStudy, projectId, controller.signal)
       .then((r) => setCanVerify(r.canVerify))
@@ -69,10 +71,10 @@ export function useCanVerify(projectId: string): boolean | null {
       })
     return () => controller.abort()
   }, [codeStudy, projectId])
-  return canVerify
+  return codeStudy ? canVerify : false
 }
 
-export function ChecklistPane({ projectId, modelId, model, canEdit, blockedReason, manageBlocked = null, actorName, submit, onSelect, onClose, questions, submittals, branchChannel = null }: ChecklistPaneProps) {
+export function ChecklistPane({ projectId, modelId, model, canEdit, blockedReason, manageBlocked = null, actorName, submit, onSelect, onClose, onReviewMerge, questions, submittals, branchChannel = null }: ChecklistPaneProps) {
   const [attempt, setAttempt] = useState(0)
   const { requirements, problem } = useModelRequirements(model, attempt)
   const canVerify = useCanVerify(projectId)
@@ -95,7 +97,7 @@ export function ChecklistPane({ projectId, modelId, model, canEdit, blockedReaso
           <>
             <SensitivityHeader model={model} requirements={requirements} onSelect={onSelect} />
             <ReopenedAgainstMain channel={branchChannel} requirements={requirements} onSelect={onSelect} />
-            <MergesWaiting projectId={projectId} labelOf={(d) => withModelStatePacks(model, () => disciplineLabel(d))} model={model} />
+            <MergesWaiting projectId={projectId} branchChannel={branchChannel} onReviewMerge={onReviewMerge} labelOf={(d) => withModelStatePacks(model, () => disciplineLabel(d))} model={model} />
             <ChecklistNeeds
               projectId={projectId}
               modelId={modelId}

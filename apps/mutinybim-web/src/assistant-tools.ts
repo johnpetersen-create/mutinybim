@@ -710,6 +710,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       reads: { includePrivateNotes },
       ...(cli ? {} : { previews: () => keptScripts }),
       branches: sessionBranchActions(activeBranches),
+      // Script approval does not submit a proposal to the editor's review queue.
+      branchProposalRefusal: cli ? undefined : (branch, parent) => {
+        const action = parent ? `“Propose merge to ${parent}”` : "the Propose merge action for its parent";
+        return `No proposal was submitted. An editor with access to both copies can open “${branch}” and choose ${action} in the branch header.`;
+      },
       renderImages: (_extra, _args, model, requests, context) => renderScriptRequests(model, requests, context?.linkedSources ? { linked3d: context.linkedSources } : {}),
       ...(options.runAnalyses ? { runAnalyses: options.runAnalyses } : {}),
       ...(options.saveExport

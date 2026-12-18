@@ -71,7 +71,7 @@ export const branchRebaseResolutionSchema = z
 export type BranchRebaseResolutionWire = z.infer<typeof branchRebaseResolutionSchema>;
 
 export const branchClientMessageSchemas = [
-  z.object({ type: z.literal("branch_list"), requestId }),
+  z.object({ type: z.literal("branch_list"), requestId, includeNested: z.boolean().optional() }),
   /** From the head, or from a saved or issued version. On a copy's session: a copy of that copy. */
   /** `from` (#1339, `branches:merge_into`): the branch to fork, by id, or "main"; absent: this session's copy. */
   z.object({ type: z.literal("branch_create"), requestId, name: z.string().trim().min(1).max(80), fromRevision: revision.optional(), from: branchRef.optional() }),

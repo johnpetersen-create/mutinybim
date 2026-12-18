@@ -143,6 +143,7 @@ import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
 import { hasSliceFeature, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
+import { placeValueRefusal } from "./place-values";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
 export type { NativeSubsystemRecipe, NativeSubsystemReceipt } from "@permitzip/bim-kernel";
@@ -3216,6 +3217,12 @@ export const equipment = {
     const known = onWorkingIfAny(ctx, (model) => model.elements[spec.type] !== undefined) ?? ctx.model.find(spec.type) !== undefined;
     const libraryDefinition = known ? undefined : (builtinPartType(spec.type)?.definition ?? ctx.model.libraryPart(spec.type));
     if (!known && libraryDefinition) noteSupersededType(ctx, spec.type);
+    if (spec.values) {
+      const definition = libraryDefinition ?? onWorkingIfAny(ctx, (model) => model.elements[spec.type]) ?? ctx.model.find(spec.type);
+      const def = definition && "kind" in definition ? (definition.kind === "part_type" ? definition.definition : undefined) : definition;
+      const why = def ? placeValueRefusal(def, spec.type, spec.values) : null;
+      if (why) throw new ScriptRunError(why);
+    }
     const host: PartHost | undefined = wallMount ? wallMount.host : spec.onSlab ? { kind: "slab", elementId: spec.onSlab } : undefined;
     const rotationDeg = wallMount ? wallMount.rotationDeg : spec.rotationDeg;
     const command: PlacePart = {

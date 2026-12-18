@@ -6,8 +6,8 @@ Hosted model branches: inspect the active branch and branch list, create an isol
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is its merge proposal waiting for approval, `null` when none, absent when the host can't tell), or `null` when running on Main.
-- [`branches.list`](#brancheslist): Returns every hosted branch on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its merge proposal still waiting for approval (`{ id, state }`), `null` when none, absent when the host can't tell.
+- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is a pending merge, without approval decisions, `null` when none, absent when the host can't tell), or `null` when running on Main.
+- [`branches.list`](#brancheslist): Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell.
 - [`branches.create`](#branchescreate): Requests creating a new hosted branch and switching this thread onto it. `from` starts it from another branch (id or exact name) or `"main"`; absent, it starts from the current branch (Main when on Main).
 - [`branches.checkout`](#branchescheckout): Requests switching this thread onto an existing open branch (by branch id or exact name), or `"main"` to return to Main.
 - [`branches.proposeMerge`](#branchesproposemerge): Requests proposing a merge of the current hosted branch into Main (a person approves the merge).
@@ -21,7 +21,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## branches.current
 
-Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is its merge proposal waiting for approval, `null` when none, absent when the host can't tell), or `null` when running on Main.
+Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is a pending merge, without approval decisions, `null` when none, absent when the host can't tell), or `null` when running on Main.
 
 ```ts
 current(ctx: ScriptContext): SliceBranchInfo | null
@@ -47,7 +47,7 @@ export default defineScript({
 
 ## branches.list
 
-Returns every hosted branch on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its merge proposal still waiting for approval (`{ id, state }`), `null` when none, absent when the host can't tell. Where the host also supplies automated checks, read `proposal.checks` for counts, clash and validation findings, and Print Proof on changed sheets. These checks never block merging. A branch awaiting approval stays `state: "open"` and its changes are not on Main yet; it hasn't been lost or merged.
+Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell. Where the host also supplies automated checks, read `proposal.checks` for counts, clash and validation findings, and Print Proof on changed sheets. These checks never block merging. An approved proposal can still be open. Check Merges in the editor for decisions.
 
 ```ts
 list(ctx: ScriptContext): readonly SliceBranchInfo[]
@@ -68,7 +68,7 @@ export default defineScript({
   run(ctx) {
     const all = branches.list(ctx);
     ctx.report("Hosted branches", {
-      awaitingApproval: all.filter((b) => b.proposal).map((b) => ({ name: b.name, id: b.proposal?.id, state: b.proposal?.state, checks: b.proposal?.checks?.words ?? "Not available" })),
+      pendingMerge: all.filter((b) => b.proposal).map((b) => ({ name: b.name, id: b.proposal?.id, state: b.proposal?.state, checks: b.proposal?.checks?.words ?? "Not available" })),
       open: all.filter((b) => b.state === "open" && !b.proposal).map((b) => b.name),
       ended: all.filter((b) => b.state === "merged" || b.state === "closed").map((b) => ({ name: b.name, state: b.state })),
     });

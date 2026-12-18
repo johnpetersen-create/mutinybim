@@ -34,6 +34,7 @@ import { principalForAgentKey, readClientMessage, type HubConnection } from "@pe
 import { createEditorDemo, type EditorDemo } from "../../../packages/bim-editor/demo/server";
 import { hostedEditorInputs } from "./editor-inputs";
 import { BODY_LIMIT } from "./body-limit";
+import { mergeLogin, MergeRefusal, mergeRequest } from "./hosted-merges";
 import { parseHostedApprovalDetail, parseHostedApprovalList, parseHostedApprovalSubmission, type HostedApprovalProvider, type HostedApprovalSubmission } from "./hosted-approvals";
 import { ApprovalBook, approvalTitle } from "./assistant-approvals";
 import { approveAuthorize, checkAuthorize, errorRedirect, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
@@ -1344,6 +1345,31 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       if (pathname.startsWith("/api/")) return json(res, 401, { error: "You are signed out. Log in again." });
       if (method === "GET" && (pathname.startsWith("/m/") || pathname.startsWith("/models/") || pathname.startsWith("/files/") || ["/models", "/settings", "/connect", "/quote", "/approvals"].includes(pathname) || pathname.startsWith("/approvals/") || pathname === "/oauth/authorize")) {
         return redirect(res, `/login?return_to=${encodeURIComponent(pathname + url.search)}`);
+      }
+    }
+
+    if (user && pathname === "/api/hosted/merges") {
+      if (method !== "POST") return json(res, 405, { error: "Use the editor to review a merge." });
+      const token = sessionToken(req);
+      if (!token || !req.headers.origin || req.headers["x-merge-user"] !== user.id ||
+          req.headers["content-type"]?.split(";")[0] !== "application/json") {
+        return json(res, 403, { error: "Reload the editor before reviewing merges." });
+      }
+      const body = await readBody(req);
+      let input;
+      try { input = mergeRequest.parse(JSON.parse(body)); }
+      catch { return json(res, 400, { error: "Invalid merge request." }); }
+      const access = await db.accessTo(user.id, input.projectId);
+      if (!access || access.access === "view") return json(res, 404, { error: "This merge isn't available to you." });
+      try {
+        const merges = await models.mergesFor?.(input.projectId);
+        if (!merges) return json(res, 503, { error: "This host does not support branch review." });
+        const result = await merges.handle({ userId: user.id, tokenHash: digest(token) }, input.request);
+        return json(res, 200, result);
+      } catch (err) {
+        if (err instanceof MergeRefusal) return json(res, err.status, { error: err.message });
+        console.error("[mutinybim-web] merge review unavailable", err);
+        return json(res, 503, { error: "Merge review is unavailable. Try again." });
       }
     }
 
@@ -2802,6 +2828,10 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         } else if (entry) {
           const message = readClientMessage(raw);
           if (message.ok && message.message.type !== "heartbeat" && message.message.type !== "presence" && !(await current(entry))) return;
+          if (message.ok && (message.message.type === "merge_preview" || message.message.type === "merge_apply") && auth.kind === "session") {
+            const hub = joined;
+            return mergeLogin.run({ userId: person.id, tokenHash: auth.tokenHash }, () => hub.handle(conn, raw));
+          }
         }
         await joined.handle(conn, raw);
       },

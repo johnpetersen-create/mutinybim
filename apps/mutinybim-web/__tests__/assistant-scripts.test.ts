@@ -1633,6 +1633,45 @@ function openMain(author: string, baseId: string, principal: { id: string; displ
   });
 }
 
+test("hosted merge proposals direct the person to the editor before offering approval", async () => {
+  const email = "proposal-author@example.test";
+  const author = await signUp(email, "Proposal author");
+  const baseId = await makeModel(author, "Workshop");
+  const principal = await app!.db.userByEmail(email);
+  if (!principal) throw new Error("No signed-in owner");
+  const main = await openMain(author, baseId, principal);
+  const copy = await main.lineageRequest({ type: "lineage_create", name: "Option A", role: "private_option" }).finally(() => main.close());
+  if (copy.type !== "lineage_saved") throw new Error("No copy");
+  const modelId = `${baseId}~${copy.lineage.id}`;
+  const client = await connect(await signInAssistant(author));
+  try {
+    const before = await app!.models.head(baseId);
+    const option = await app!.models.headFor(baseId, modelId);
+    const run = (body: string) => call(client, "bim_run_script", {
+      project_id: HOSTED_PROJECT_ID, model_id: modelId,
+      script: { reads: {}, source: `import { defineScript, branches } from "@permitzip/bim-script";
+        export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { ${body} } });` },
+    });
+    const read = await run('ctx.report("Branch", branches.current(ctx)); ctx.report("Branches", branches.list(ctx));');
+    expect(read).toMatchObject({ status: "reported", report: [{ value: { name: "Option A", id: copy.lineage.id } }, { value: expect.any(Array) }] });
+    // This assistant cannot read the browser's decision store. Missing data must not mean "no proposals".
+    const report = read.report as [{ value: unknown }, { value: { id: string }[] }];
+    expect(report[0].value).not.toHaveProperty("proposal");
+    const listed = report[1].value.find(b => b.id === copy.lineage.id);
+    expect(listed).toBeDefined();
+    expect(listed).not.toHaveProperty("proposal");
+    const proposal = await run('branches.proposeMerge(ctx, { summary: "Ready for review" });');
+    expect(proposal).toMatchObject({
+      status: "has_issues", kind: "branch_action", branch_action: { action: "propose_merge" },
+      message: "No proposal was submitted. An editor with access to both copies can open “Option A” and choose “Propose merge to Main” in the branch header.", nothing_changed: true,
+    });
+    expect(proposal.apply_with).toBeUndefined();
+    expect(proposal.proposal_id).toBeUndefined();
+    expect(await app!.models.head(baseId)).toEqual(before);
+    expect(await app!.models.headFor(baseId, modelId)).toEqual(option);
+  } finally { await client.close(); }
+}, 60_000);
+
 test("CLI saves only to the approved copy or explicitly authorized Main", async () => {
   const email = "cli@example.test";
   const author = await signUp(email, "CLI owner");

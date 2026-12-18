@@ -17,6 +17,7 @@
  *   no clash; one bigger than the opening: clash-hard, too small.
  */
 import { OPENING_SHAPE_KEY, OPENING_SILL_KEY, withUpgradePolicy, type ModelState, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
+import { hullConvex, p3, pointsInBand } from "../src/geometry/convex";
 import { openVoidCrossing } from "../src/rules/packs/coordination";
 import { config, engineFor, FT, IN, Model } from "./fixtures";
 
@@ -46,16 +47,28 @@ interface Duct {
 }
 
 interface Plenum {
+  readonly across?: number;
+  readonly skewDeg?: number;
   readonly along?: number;
   readonly id: string;
   /** Width along the wall, depth across it, height; mm. */
   readonly size: readonly [number, number, number];
+  /** A wall cap's hood outside the wall: width, height (mm) and how far into the wall its back stands (mm, 0 = on the face). */
+  readonly hood?: { readonly width: number; readonly height: number; readonly into: number };
 }
 
-const plenumType = (size: Plenum["size"]): PartTypeDefinition => ({
+/** The plenum's centre is 1 in. outside the wall line, so the outside face (4 in.) is 3 in. out from it. */
+const FACE_FROM_CENTRE = 3 * IN;
+
+const plenumType = (size: Plenum["size"], hood?: Plenum["hood"]): PartTypeDefinition => ({
   familyName: "Packaged unit wall plenum", typeName: `${Math.round(size[0] / IN)}x${Math.round(size[2] / IN)}`, category: "generic",
   typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
-  geometry: [{ kind: "box", center: [0, 0, 0], size: [size[0], size[1], size[2]] }], symbol: [{ kind: "rect", center: [0, 0], size: [size[0], size[1]] }],
+  geometry: [
+    { kind: "box", center: [0, 0, 0], size: [size[0], size[1], size[2]] },
+    // A 4 in. deep hood standing out from the wall's outside face.
+    ...(hood ? [{ kind: "box" as const, center: [0, FACE_FROM_CENTRE - hood.into + 2 * IN, 0] as [number, number, number], size: [hood.width, 4 * IN, hood.height] as [number, number, number] }] : []),
+  ],
+  symbol: [{ kind: "rect", center: [0, 0], size: [size[0], size[1]] }],
   source: { kind: "builtin", libraryVersion: "test" },
 });
 
@@ -84,7 +97,7 @@ function unit(ducts: readonly Duct[], openings = true, opts: { readonly turnDeg?
         points: d.reversed ? [...ends].reverse() : ends });
     }
     for (const [i, p] of (opts.plenums ?? []).entries()) {
-      m.ok({ type: "place_part", partId: p.id, typeId: `plenum-${i}`, partType: plenumType(p.size), levelId: "lvl-2", position: on(p.along ?? LOUVER_AT, 1 * IN), rotationDeg: opts.turnDeg ?? 0, offsetMm: CENTRE, mark: `PL-${i + 1}` });
+      m.ok({ type: "place_part", partId: p.id, typeId: `plenum-${i}`, partType: plenumType(p.size, p.hood), levelId: "lvl-2", position: on(p.along ?? LOUVER_AT, p.across ?? IN), rotationDeg: (opts.turnDeg ?? 0) + (p.skewDeg ?? 0), offsetMm: CENTRE, mark: `PL-${i + 1}` });
     }
     return m.head;
   });
@@ -194,6 +207,54 @@ describe("a run through a wall opening made for it", () => {
       const solid = findings(unit([], false, { turnDeg, plenums: [{ id: "plenum", size: [12 * IN, 10 * IN, 8 * IN] }] }), "plenum");
       expect(solid.filter((f) => f.rule === "clash-hard" && f.elementIds.includes("w"))).toHaveLength(1);
     }
+  });
+
+  it("a wall cap's sleeve in its opening is not a clash; its hood outside the wall face is not measured against the opening", () => {
+    // A 12 x 8 in. sleeve through the 13 x 9 in. louver opening, under an 18 x 14 in. hood on the outside face.
+    for (const turnDeg of [0, 0.41]) {
+      const capped = findings(unit([], true, { turnDeg, plenums: [{ id: "plenum", size: [12 * IN, 10 * IN, 8 * IN], hood: { width: 18 * IN, height: 14 * IN, into: 0 } }] }), "plenum");
+      expect(capped.filter((f) => f.elementIds.includes("w"))).toEqual([]);
+    }
+    // Control: a hood whose back stands 1 in. into the wall must fit the opening too, and doesn't.
+    const sunk = findings(unit([], true, { plenums: [{ id: "plenum", size: [12 * IN, 10 * IN, 8 * IN], hood: { width: 18 * IN, height: 14 * IN, into: 1 * IN } }] }), "plenum");
+    const hard = sunk.filter((f) => f.rule === "clash-hard" && f.elementIds.includes("w"));
+    expect(hard).toHaveLength(1);
+    expect(hard[0]!.message).toMatch(/opening L-1 is too small for it/);
+  });
+
+  it("measures a skewed sleeve at both faces, not at its free ends", () => {
+    // Half of the opening is 6.5 in. At the further face, the 6 in.
+    // sleeve reaches 3 / cos(30°) + 5 tan(30°) = 6.35 in. from centre.
+    // A 7 in. sleeve reaches 6.93 in., crossing the jamb.
+    for (const skewDeg of [-30, 30]) {
+      const check = (width: number) => findings(unit([], true, { turnDeg: 21, plenums: [
+        { id: "plenum", skewDeg, size: [width * IN, 30 * IN, 8 * IN] },
+      ] }), "plenum").filter((f) => f.elementIds.includes("w")).map((f) => f.rule);
+      expect(check(6)).toEqual([]);
+      expect(check(7)).toEqual(["clash-hard"]);
+    }
+  });
+
+  it("keeps the end inside the wall when the sleeve only partly enters it", () => {
+    // The axis meets the wall centreline on the opening centre. At the
+    // outside face the corner reaches 3 / cos(30°) + 4 tan(30°) = 5.77 in.
+    const check = (shift: number) => findings(unit([], true, { plenums: [
+      { id: "plenum", across: 9 * IN, along: LOUVER_AT - 9 * IN / Math.sqrt(3) - shift, skewDeg: 30, size: [6 * IN, 20 * IN, 8 * IN] },
+    ] }), "plenum").filter((f) => f.elementIds.includes("w")).map((f) => f.rule);
+    expect(check(0)).toEqual([]);
+    expect(check(IN)).toEqual(["clash-hard"]);
+  });
+
+  it("cuts the true edges of an indexed mesh even when no vertex lies inside the wall", () => {
+    // A flared tetrahedron. The near and far faces cut its sloping edge
+    // 30% and 70% of the way from (-100, -100) to (100, 100).
+    const mesh = hullConvex([p3(-100, -100, 0), p3(100, 100, 0), p3(-100, -100, 100), p3(-80, -100, 0)],
+      [0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2]);
+    const section = pointsInBand(mesh, (p) => p.y, 40, 0.5);
+    expect(Math.min(...section.map((p) => p.x))).toBeCloseTo(-40);
+    expect(Math.max(...section.map((p) => p.x))).toBeCloseTo(46);
+    expect(Math.max(...section.map((p) => p.z))).toBeCloseTo(70);
+    expect(pointsInBand(mesh, (p) => p.y + 140, 40, 0.5)).toEqual([]);
   });
 
   it("a wall plenum bigger than its louver opening is still a hard clash, and says the opening is too small", () => {

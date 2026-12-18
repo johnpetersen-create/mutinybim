@@ -266,6 +266,8 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
         });
         ctx.note({ publicNote: "Override Space 101 internal load basis for MEP equipment room." });
         const env = mechanical.envelopeSchedule(ctx);
+        const glazing = (space: typeof env) => space.assemblies.find((a) => a.category === "Window / Glazing")?.netAreaM2;
+        const room = { spaceIds: ["sp-201"] };
         ctx.report("Thermal script check", {
           officeLpd: office?.lpdWPerFt2,
           officePlug: office?.plugLoadWPerFt2,
@@ -273,6 +275,8 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
           storagePlug: storage?.plugLoadWPerFt2,
           updated,
           wwrPct: env.overallWwrPct,
+          displayedGlazing: glazing(mechanical.envelopeSchedule(ctx, room)),
+          sourceGlazing: glazing(mechanical.envelopeSchedule(ctx, { ...room, sourcePrecision: true })),
         });
       },
     });
@@ -281,6 +285,8 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(res.kind).toBe("edits");
     if (res.kind === "edits") {
       const rep = res.report?.[0]?.value as Record<string, unknown>;
+      expect(rep.displayedGlazing).toBe(8.17);
+      expect(rep.sourceGlazing).toBeCloseTo(8.172176, 6);
       expect(rep.officeLpd).toBe(0.64);
       expect(rep.officePlug).toBe(0.75);
       expect(rep.storageLpd).toBe(0.43);

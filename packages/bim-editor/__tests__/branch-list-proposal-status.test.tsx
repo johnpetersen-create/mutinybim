@@ -6,6 +6,7 @@ import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { jsonAnswer } from '../src/host/local-data'
 import { TooltipProvider } from '../src/ui/tooltip'
+import { proposalReview } from '../src/contracts/bim/merge/model'
 import { BranchBanner } from '../src/editor/branches/BranchBanner'
 import { BranchHeader } from '../src/editor/branches/BranchHeader'
 import { BranchPicker, branchStatusWords } from '../src/editor/branches/BranchPicker'
@@ -39,7 +40,7 @@ async function openMenu(name: RegExp) {
 describe('Branch menu: every branch, with its status', () => {
   it('marks a branch awaiting approval, links to its proposal, and lists merged and closed branches', async () => {
     const onReviewProposal = jest.fn()
-    const proposals = new Map([[PROPOSED.branchId, { id: 'p-1', status: 'open' }]])
+    const proposals = new Map([[PROPOSED.branchId, { id: 'p-1', status: 'open', review: 'waiting' as const }]])
     render(
       <BranchPicker current={null} state={{ status: 'ready', branches: [PROPOSED, PLAIN, MERGED, CLOSED] }} proposals={proposals}
         onReviewProposal={onReviewProposal} onOpen={() => {}} onNewBranch={() => {}} onRetry={() => {}} cantStartReason={null} />,
@@ -62,7 +63,7 @@ describe('Branch menu: every branch, with its status', () => {
     expect(menu).toHaveTextContent('Merged or closed')
 
     fireEvent.click(within(menu).getByTestId('branch-review-proposal'))
-    expect(onReviewProposal).toHaveBeenCalledWith(PROPOSED, { id: 'p-1', status: 'open' })
+    expect(onReviewProposal).toHaveBeenCalledWith(PROPOSED, { id: 'p-1', status: 'open', review: 'waiting' as const })
   })
 
   it('says why a branch shows no open entries instead of "No branches yet" when only ended ones exist', async () => {
@@ -75,8 +76,8 @@ describe('Branch menu: every branch, with its status', () => {
   it('words each state, and a proposal never outranks merged or closed', () => {
     const waiting = { id: 'p', status: 'open' }
     expect(branchStatusWords(PLAIN, undefined)).toBeNull()
-    expect(branchStatusWords(PLAIN, waiting)).toBe(MERGE_PROPOSED_WORDS)
-    expect(branchStatusWords({ ...PLAIN, state: 'merge_proposed' }, undefined)).toBe(MERGE_PROPOSED_WORDS)
+    expect(branchStatusWords(PLAIN, waiting)).toBe('Pending merge')
+    expect(branchStatusWords({ ...PLAIN, state: 'merge_proposed' }, undefined)).toBe('Pending merge')
     expect(branchStatusWords(MERGED, waiting)).toBe('Merged')
     expect(branchStatusWords(CLOSED, waiting)).toBe('Closed')
   })
@@ -87,14 +88,49 @@ describe('Branch menu: every branch, with its status', () => {
       { id: 'new', branchId: 'west', status: 'partly_merged', createdAt: '2026-12-02T00:00:00Z' },
       { id: 'done', branchId: 'ups', status: 'merged', createdAt: '2026-12-03T00:00:00Z' },
     ])
-    expect([...byBranch]).toEqual([['west', { id: 'new', status: 'partly_merged' }]])
+    expect([...byBranch]).toEqual([['west', { id: 'new', status: 'partly_merged', review: 'pending' }]])
+  })
+
+  it('uses the approval gate for each remaining part, independently of what already merged', () => {
+    const approved = { waiting: null, approvers: [{ state: 'approved' as const }] }
+    const waiting = { waiting: 'Needs review', approvers: [{ state: 'waiting' as const }] }
+    const words = (parts: { waiting: string | null; approvers: { state: 'approved' | 'waiting' }[] }[], status = 'open') =>
+      branchStatusWords(PROPOSED, pendingProposalsByBranch([{ id: 'p', branchId: 'west', status, parts, conflicts: [] }]).get('west'))
+    expect(words([])).toBe('Pending merge')
+    expect(words([approved, waiting])).toBe('Partly approved, pending merge')
+    expect(words([{ ...waiting, approvers: [...approved.approvers, ...waiting.approvers] }])).toBe('Partly approved, pending merge')
+    // With an any-one rule a second reviewer need not decide.
+    expect(words([{ ...approved, approvers: [...approved.approvers, ...waiting.approvers] }])).toBe('Approved, pending merge')
+    expect(words([approved], 'partly_merged')).toBe('Partly merged, remainder approved')
+    expect(words([], 'partly_merged')).toBe('Partly merged')
+  })
+
+  it('keeps incomplete evidence neutral and does not claim a conflicted proposal is approved', () => {
+    const approved = { waiting: null, approvers: [{ state: 'approved' as const }] }
+    expect(proposalReview({ parts: [approved] })).toBe('pending')
+    expect(proposalReview({ conflicts: [], parts: [{ waiting: null }] })).toBe('pending')
+    expect(proposalReview({ conflicts: [], parts: [approved, { approvers: [] }] })).toBe('pending')
+    expect(proposalReview({ conflicts: [], parts: [{ waiting: null, approvers: [{ state: 'stale' }] }] })).toBe('pending')
+    expect(proposalReview({ conflicts: [{}], parts: [approved] })).toBe('conflict')
+  })
+
+  it('announces approved work as pending merge in both the picker and banner', () => {
+    const proposal = { id: 'p', status: 'open', review: 'approved' as const }
+    render(<>
+      <BranchPicker current={PROPOSED} state={{ status: 'ready', branches: [PROPOSED] }} proposals={new Map([['west', proposal]])}
+        onOpen={() => {}} onNewBranch={() => {}} onRetry={() => {}} cantStartReason={null} />
+      <BranchBanner branch={PROPOSED} onBackToMain={() => {}} proposal={proposal} />
+    </>)
+    expect(screen.getByRole('button', { name: /Branch: West hall condensate, approved, pending merge/i })).toBeInTheDocument()
+    expect(screen.getByTestId('branch-banner-proposal')).toHaveTextContent('Approved, pending merge')
+    expect(screen.queryByText(/awaiting approval/i)).toBeNull()
   })
 
   it('the branch banner says the merge waits and opens the proposal', () => {
     const onReview = jest.fn()
-    render(<BranchBanner branch={PROPOSED} onBackToMain={() => {}} proposalWaiting onReviewProposal={onReview} />)
+    render(<BranchBanner branch={PROPOSED} onBackToMain={() => {}} proposal={{ id: 'p', status: 'open', review: 'waiting' }} onReviewProposal={onReview} />)
     expect(screen.getByTestId('branch-banner-proposal')).toHaveTextContent(MERGE_PROPOSED_WORDS)
-    expect(screen.getByTestId('branch-banner-proposal')).toHaveTextContent('Its changes reach Main only once the merge is approved.')
+    expect(screen.getByTestId('branch-banner-proposal')).toHaveTextContent('Approval alone does not merge changes into Main.')
     fireEvent.click(screen.getByTestId('branch-banner-review-proposal'))
     expect(onReview).toHaveBeenCalled()
   })
@@ -164,7 +200,7 @@ describe('Branch list freshness', () => {
     const server = serverChannel([PROPOSED, PLAIN])
     showHeader(server.channel, () => ({
       modelId: 'demo', viewerId: 'me', powers: {},
-      proposals: [{ id: 'p-9', branchId: 'west', branchName: PROPOSED.name, status: 'open', createdAt: '2026-12-02T00:00:00Z', parts: [], conflicts: [] }],
+      proposals: [{ id: 'p-9', branchId: 'west', branchName: PROPOSED.name, status: 'open', createdAt: '2026-12-02T00:00:00Z', parts: [{ waiting: 'Review needed', approvers: [{ state: 'waiting' }] }], conflicts: [] }],
     }))
     const menu = await openMenu(/Branch: Main/)
     const row = (await within(menu).findAllByTestId('branch-row')).find((r) => r.textContent?.includes('West hall condensate'))!

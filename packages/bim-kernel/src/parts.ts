@@ -528,6 +528,8 @@ export { paramValueSchema };
 // ------------------------------------------------------------------ checks
 
 export interface PartIssue {
+  /** Clients can offer parameter-specific guidance without parsing the diagnostic text. */
+  readonly code?: "unknown_instance_parameter";
   readonly field: string;
   readonly message: string;
 }
@@ -1111,6 +1113,13 @@ export function partSweep(def: PartTypeDefinition, values: Readonly<Record<strin
   return out;
 }
 
+/** What a placed part of this type can hold, for a refusal: "it takes a, b" or how to add one. */
+function takesText(def: PartTypeDefinition): string {
+  const names = def.instanceParams.filter((p) => !p.formula).map((p) => p.name);
+  if (names.length === 0) return "it takes no values per placement; add an instance parameter to the type to set one";
+  return `it takes ${names.slice(0, 20).join(", ")}${names.length > 20 ? ", …" : ""}; add an instance parameter to the type to set another`;
+}
+
 export function instanceValueIssues(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>): PartIssue[] {
   const byName = new Map(def.instanceParams.map((p) => [p.name, p]));
   const issues: PartIssue[] = [];
@@ -1120,7 +1129,9 @@ export function instanceValueIssues(def: PartTypeDefinition, values: Readonly<Re
     const p = byName.get(name) ?? (name === CONNECTION_TYPE_PARAM.name && canNameConnectionType(def) ? CONNECTION_TYPE_PARAM : undefined) ?? undeclaredEquipmentParam(def, name);
     if (!p) {
       const isType = def.typeParams.some((t) => t.name === name);
-      issues.push({ field: name, message: isType ? `${name} is a type parameter; change it with Edit type` : `${def.typeName} has no parameter ${name}` });
+      issues.push(isType
+        ? { field: name, message: `${name} is a type parameter; change it with Edit type` }
+        : { field: name, code: "unknown_instance_parameter", message: `${def.typeName} has no parameter ${name} (${takesText(def)})` });
       continue;
     }
     if (p.formula) {

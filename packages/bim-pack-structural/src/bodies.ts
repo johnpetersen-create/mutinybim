@@ -1,4 +1,4 @@
-import { columnVerticalSpan, triangulateSimplePolygon, type BimElement, type ClassSolidPart, type ClassSolidsRow, type Vec2 } from "@permitzip/bim-kernel";
+import { areaConvexPieces, columnVerticalSpan, triangulateSimplePolygon, type BimElement, type ClassSolidPart, type ClassSolidsRow, type ConvexLoft, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { STRUCT_KEYS } from "./frame";
@@ -17,6 +17,8 @@ import { precastSectionById, withFlangeWidth, type PrecastSection, type ProfileP
  *   (`sections-precast.ts`: double tee, inverted tee, L-beam, rectangular
  *   beam, spandrel) extruded from the beam's start to its end as one closed
  *   triangle mesh, so 3D views shade it and sections cut its real outline.
+ *   The mesh carries the same profile as convex pieces (`convex`), so clash
+ *   checks test a double tee's flange and stems and leave its troughs open.
  * - Pad footings (`struct.footing_pad`): concrete pad footing prism extending
  *   below its top-of-footing elevation by `struct.footing_thickness_mm`
  *   (default 18" = 457.2 mm).
@@ -262,6 +264,39 @@ export function extrudeProfile(profile: readonly ProfilePoint[], start: Vec2, en
   return { positionsMm, indices };
 }
 
+/** Each profile's convex sections, worked out once per outline (a catalogue row, or a sized tee from its bounded cache). */
+const CONVEX_SECTIONS = new WeakMap<readonly ProfilePoint[], readonly (readonly ProfilePoint[])[]>();
+
+/** A profile split into convex sections that fill it once: a double tee's flange and each stem, an inverted tee's web and ledge band. */
+export function convexSections(profile: readonly ProfilePoint[]): readonly (readonly ProfilePoint[])[] {
+  const hit = CONVEX_SECTIONS.get(profile);
+  if (hit) return hit;
+  const out = areaConvexPieces(profile)
+    .map((piece) => piece.filter((q, i) => {
+      const prev = piece[(i + piece.length - 1) % piece.length]!;
+      return Math.hypot(q.x - prev.x, q.y - prev.y) > 1e-6;
+    }))
+    .filter((piece) => piece.length >= 3);
+  CONVEX_SECTIONS.set(profile, out);
+  return out;
+}
+
+/**
+ * The convex pieces of `extrudeProfile`'s body, for clash and clearance checks: each convex section of the profile,
+ * swept the same way. Together they are the member exactly, so what hangs in a double tee's trough, between its stems,
+ * is clear of it, and what crosses a stem is not.
+ */
+export function sweptConvexPieces(profile: readonly ProfilePoint[], start: Vec2, end: Vec2, zStart: number, zEnd: number): readonly ConvexLoft[] {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-3 || profile.length < 3) return [];
+  const nx = -dy / len;
+  const ny = dx / len;
+  const ring = (section: readonly ProfilePoint[], base: Vec2, z: number) => section.map((q) => ({ x: base.x + nx * q.x, y: base.y + ny * q.x, z: z + q.y }));
+  return convexSections(profile).map((section) => ({ r0: ring(section, start, zStart), r1: ring(section, end, zEnd) }));
+}
+
 export const PRECAST_BEAM_BODY: ClassSolidsRow = {
   classId: "struct.beam_precast",
   label: "Precast concrete beam",
@@ -272,7 +307,9 @@ export const PRECAST_BEAM_BODY: ClassSolidsRow = {
     const z = beamTopZ(el, ctx.floorMm, to(sec.depth, "mm"));
     const mesh = extrudeProfile(sec.profile, el.start, el.end, z.start, z.end);
     if (!mesh) return null;
-    return [{ shape: { form: "mesh", positionsMm: mesh.positionsMm, indices: mesh.indices, materialId: STRUCTURAL_MATERIAL.precastConcrete, category: "structure", role: "architecture" } }];
+    // The convex pieces are the same section: clash checks test the flange and the stems, never a box over the troughs.
+    const convex = sweptConvexPieces(sec.profile, el.start, el.end, z.start, z.end);
+    return [{ shape: { form: "mesh", positionsMm: mesh.positionsMm, indices: mesh.indices, materialId: STRUCTURAL_MATERIAL.precastConcrete, convex, category: "structure", role: "architecture" } }];
   },
 };
 

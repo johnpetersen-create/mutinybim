@@ -1036,6 +1036,13 @@ own words. Every name is trade-neutral.
   members; `withoutDropped` takes a dropped member off a link and a dropped link's name off the
   parts, and drops a link whose source is dropped (`linksLostWith` gives the reason for the report).
 
+- 1.14.0 (Dec 18 2026), additive: a `mesh` body (`KindSolidShape`, from a kind row or
+  `kernel.class_solids`) may carry `convex: ConvexLoft[]`, the same body as convex pieces that fill
+  it once (each the hull of two matching rings, `r0[i]` swept to `r1[i]`). Clash and clearance
+  checks test those pieces; they never hull a mesh, which would fill its hollows. A mesh without
+  them keeps the record's own box, as before. Views, sections and exports ignore the field. The
+  Structural pack's precast beams carry their catalogue section this way, so a double tee is its
+  flange and stems and what hangs between them is clear. No stored model or protocol change.
 - 1.14.0 (Dec 17 2026), additive. Computed tables receive `BlockTableModel`
   with optional model settings. `tableUnits(model)` resolves each column's
   unit, symbol and decimal precision using the same profile as schedules.

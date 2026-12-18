@@ -173,7 +173,7 @@ export class BranchService {
     const registry = this.opts.registry;
     switch (msg.type) {
       case "branch_list":
-        return { type: "branches", requestId, branches: await this.withParents(who.lineage && isLineageStore(registry) ? await this.readableBranches(registry, who.lineage) : await registry.list(this.baseModelId)) };
+        return { type: "branches", requestId, branches: await this.withParents(who.lineage && isLineageStore(registry) ? await this.readableBranches(registry, who.lineage, msg.includeNested === true && this.servesMergeInto()) : await registry.list(this.baseModelId)) };
       case "branch_create": {
         if (!who.canWrite) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
         const named = await this.namedFork(msg.from, who);
@@ -381,7 +381,7 @@ export class BranchService {
           };
           if (this.opts.historyOfBranch) {
             const visible = who.lineage && isLineageStore(registry)
-              ? await this.readableBranches(registry, who.lineage)
+              ? await this.readableBranches(registry, who.lineage, lanes !== undefined && this.servesMergeInto())
               : await registry.list(this.baseModelId);
             for (const b of visible) {
               if (lanes && !lanes.has(b.branchId)) continue;
@@ -540,8 +540,8 @@ export class BranchService {
     };
   }
 
-  /** Copies whose parent is the first copy, that the caller can read, in their branch form (`branch_list` for every page). */
-  private async readableBranches(store: LineageStore, lineage: PrincipalLineage): Promise<BranchRef[]> {
+  /** Only parent-aware branch lists and explicitly requested history lanes include nested forks. */
+  private async readableBranches(store: LineageStore, lineage: PrincipalLineage, includeNested = false): Promise<BranchRef[]> {
     const rows = await store.rows(this.baseModelId);
     const byId = new Map(rows.map((r) => [r.lineage.id, r]));
     const lookup = lineageLookup(rows.map((r) => r.lineage));
@@ -549,11 +549,15 @@ export class BranchService {
     for (const row of rows) {
       const parent = row.lineage.parent ? byId.get(row.lineage.parent.lineageId) : undefined;
       const ref = lineageAsBranchRef(this.baseModelId, row.lineage, parent?.lineage);
-      if (!ref) continue;
+      // Only parent-aware peers can safely display a stored fork of a fork.
+      if (!ref && !(includeNested && parent?.lineage.parent)) continue;
       const chain = lineageChain(lookup, row.lineage.id).flatMap((l) => byId.get(l.lineage.id) ?? []);
-      if (!rightsOn(lineage.rightsOf(chain), row.lineage.id).has("read")) continue;
-      const stored = await this.opts.registry.get(lineageModelId(this.baseModelId, row.lineage));
-      out.push({ ref: stored ?? ref, at: row.lineage.createdAt });
+      const rights = lineage.rightsOf(chain);
+      if (!rightsOn(rights, row.lineage.id).has("read")) continue;
+      // A direct grant on a child does not by itself disclose its parent.
+      if (!ref && chain.some(({ lineage: ancestor }) => !rightsOn(rights, ancestor.id).has("read"))) continue;
+      const branch = await this.opts.registry.get(lineageModelId(this.baseModelId, row.lineage)) ?? ref;
+      if (branch) out.push({ ref: branch, at: row.lineage.createdAt });
     }
     return out.sort((a, b) => b.at.localeCompare(a.at)).map((o) => o.ref);
   }

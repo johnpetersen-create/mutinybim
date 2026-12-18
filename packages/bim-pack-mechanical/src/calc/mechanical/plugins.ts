@@ -1,3 +1,4 @@
+import { heatPumpElectrical, spaceHeating } from "./heating-duty";
 import { DUCT_MATERIALS, type RunSize } from "@permitzip/bim-kernel";
 import { DUCT_ROUGHNESS_MM, PA_PER_IN_WC, airProperties, ductSection, frictionRate, systemPressure, type SystemPressureReport } from "../../routing/pressure";
 import { z } from "zod";
@@ -111,4 +112,4 @@ export const ductSystemPressureCalc = defineCalc({
   },
 });
 
-export const MECHANICAL_CALCS = [ductFrictionCalc, ductSystemPressureCalc] as const;
+export const MECHANICAL_CALCS = [ductFrictionCalc, ductSystemPressureCalc, heatPumpElectrical, spaceHeating] as const;
