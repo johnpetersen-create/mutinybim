@@ -4,7 +4,7 @@ import { z } from "zod";
 import { BRANCHES_IMPORT_FEATURE, parseBranchModelId, type Actor, type BranchRef, type IfcImportReport, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
 import { BRANCH_NAME_TAKEN, BranchRefusal } from "@permitzip/bim-sync";
 import { ConvertRefusal, type ConvertInput, type RunningConvert } from "./convert";
-import { ImportRefusal, landImportOnBranch, type ImportLandDeps, type ReviewedPipeGroups } from "./land";
+import { ImportRefusal, landImportOnBranch, pipeSizeReviewSchema, pipeSlopeReviewSchema, reviewedImportGroups, type ImportLandDeps, type ReviewedPipeGroups } from "./land";
 import type { ImportRunRow, ImportRunStore } from "./runs";
 
 /**
@@ -41,12 +41,6 @@ export interface ImportServiceDeps {
   allowedSource(url: string): boolean;
 }
 
-const maxReviewGroups = 32;
-const groupReview = (id: z.ZodString) => z.object({
-  runId: z.string().uuid(),
-  groupIds: z.array(id).min(1).max(maxReviewGroups),
-}).optional();
-
 const startSchema = z.object({
   name: z.string().trim().min(1).max(70),
   personName: z.string().trim().min(1).max(80),
@@ -56,8 +50,8 @@ const startSchema = z.object({
   disciplines: z.array(z.string().min(1).max(100)).max(20),
   sourceUrl: z.string().url(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
-  reviewSlopeFromRun: groupReview(z.string().regex(/^[0-3][0-9A-Za-z_$]{21}$/)),
-  reviewPipeSizesFromRun: groupReview(z.string().min(1).max(512)),
+  reviewSlopeFromRun: pipeSlopeReviewSchema,
+  reviewPipeSizesFromRun: pipeSizeReviewSchema,
   /** The host's own record of this import, kept with the run. */
   hostJobId: z.string().min(1).max(200).optional(),
   /** Earlier name of `hostJobId`, still read while older pages and hosts send it. */
@@ -144,11 +138,11 @@ export class ImportService {
       return true;
     }
     try {
+      if (!(await this.deps.canRead(login, modelId, token))) {
+        json(res, 403, { error: "You can't open this model, so you can't propose changes to it. Ask a project admin to add you." });
+        return true;
+      }
       if (req.method === "POST" && !m[2]) {
-        if (!(await this.deps.canRead(login, modelId, token))) {
-          json(res, 403, { error: "You can't open this model, so you can't propose changes to it. Ask a project admin to add you." });
-          return true;
-        }
         const body = startSchema.safeParse(await readBody(req));
         if (!body.success) {
           json(res, 400, { error: "That request is missing what it needs (the linked model and its file). Reload the page and try again." });
@@ -158,18 +152,18 @@ export class ImportService {
           json(res, 400, { error: "The linked model's file must come from this project's storage." });
           return true;
         }
-        const runId = await this.start(modelId, login, body.data);
+        const runId = await this.start(modelId, login, body.data, token);
         json(res, 202, { runId, feature: BRANCHES_IMPORT_FEATURE });
         return true;
       }
       if (req.method === "GET" && m[2] && !m[3]) {
-        const progress = await this.progress(m[2], login);
+        const progress = await this.progress(m[2], login, modelId);
         if (!progress) json(res, 404, { error: NOT_FOUND });
         else json(res, 200, progress);
         return true;
       }
       if (req.method === "POST" && m[2] && m[3]) {
-        const stopped = this.cancel(m[2], login);
+        const stopped = this.cancel(m[2], login, modelId);
         if (!stopped) json(res, 404, { error: NOT_FOUND });
         else json(res, 200, { ok: true });
         return true;
@@ -185,7 +179,7 @@ export class ImportService {
     }
   }
 
-  async start(modelId: string, login: ImportLogin, body: ImportStartBody): Promise<string> {
+  async start(modelId: string, login: ImportLogin, body: ImportStartBody, token: string): Promise<string> {
     const reviewedPipeSlopeGroups = await this.reviewedGroups(modelId, login, body, "slope");
     const reviewedPipeSizeGroups = await this.reviewedGroups(modelId, login, body, "pipe size");
     const runId = randomUUID();
@@ -211,6 +205,13 @@ export class ImportService {
     void this.run(live, modelId, { id: login.userId, name: body.personName, kind: "human" }, body, {
       ...(reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups } : {}),
       ...(reviewedPipeSizeGroups ? { reviewedPipeSizeGroups } : {}),
+    }, async () => {
+      // Access may end while a large file converts. Never persist the credential on a run.
+      try {
+        return await this.deps.canRead(login, modelId, token);
+      } catch {
+        return false;
+      }
     }).catch((err: unknown) => {
       console.error("[bim-authority/import] the run failed", { runId, modelId, err });
     });
@@ -222,21 +223,12 @@ export class ImportService {
     const request = kind === "slope" ? body.reviewSlopeFromRun : body.reviewPipeSizesFromRun;
     if (!request) return undefined;
     const prior = await this.deps.runs.get(request.runId);
-    const mismatch = `The ${kind} review no longer matches this linked file or its report. Open a new report and review the source criteria again.`;
-    if (!prior?.report || prior.createdBy !== login.userId || prior.baseModelId !== modelId
-      || prior.referenceId !== body.referenceId || prior.sourceVersionId !== body.versionId || prior.sourceSha256 !== body.sha256
-      || (prior.status !== "done" && prior.status !== "failed")) throw new ImportRefusal(mismatch);
-
-    const candidates = new Set(kind === "slope"
-      ? prior.report.pipeSlopeReview?.groups.filter((group) => group.status === "not_reviewed").map((group) => group.sourceGroupId)
-      : prior.report.pipeSizeReview?.groups.filter((group) => group.reviewed === false).map((group) => group.id));
-    const { groupIds } = request;
-    if (!groupIds.length || groupIds.length > maxReviewGroups
-      || new Set(groupIds).size !== groupIds.length || !groupIds.every((id) => candidates.has(id))) throw new ImportRefusal(mismatch);
-    return [...groupIds];
+    const matches = prior?.createdBy === login.userId && prior.baseModelId === modelId
+      && prior.referenceId === body.referenceId && prior.sourceVersionId === body.versionId && prior.sourceSha256 === body.sha256;
+    return reviewedImportGroups(kind, matches ? prior : null, request.groupIds);
   }
 
-  private async run(live: Live, modelId: string, actor: Actor, body: ImportStartBody, reviewed: ReviewedPipeGroups): Promise<void> {
+  private async run(live: Live, modelId: string, actor: Actor, body: ImportStartBody, reviewed: ReviewedPipeGroups, canRead: () => Promise<boolean>): Promise<void> {
     const finish = async (patch: Partial<Pick<Live, "status" | "report" | "error">>) => {
       Object.assign(live, patch);
       await this.deps.runs.update(live.run.id, { status: live.status, landed: live.landed, total: live.total, ...(live.branch ? { branchModelId: live.branch.modelId } : {}), ...(live.report ? { report: live.report } : {}), ...(live.error ? { error: live.error } : {}) });
@@ -254,6 +246,8 @@ export class ImportService {
       live.convert = null;
     }
     if (live.cancelled) return finish({ status: "cancelled", error: "Stopped. Nothing was converted and Main didn't change." });
+    const lostAccess = "The server couldn't confirm access to the model. Open the project again before proposing changes.";
+    if (!await canRead()) return finish({ status: "failed", error: lostAccess });
     live.status = "landing";
     await this.deps.runs.update(live.run.id, { status: "landing" });
     try {
@@ -270,6 +264,7 @@ export class ImportService {
           }
         },
       };
+      let denied = false;
       const result = await landImportOnBranch(deps, {
         main,
         source,
@@ -278,7 +273,11 @@ export class ImportService {
         ...reviewed,
         branchName: body.name,
         actor,
-        isCancelled: () => live.cancelled,
+        isCancelled: async () => {
+          if (live.cancelled) return true;
+          denied = !await canRead();
+          return denied || live.cancelled;
+        },
         onProgress: (p) => {
           live.landed = p.landed;
           live.total = p.total;
@@ -286,6 +285,10 @@ export class ImportService {
           if (p.branch) void this.deps.runs.update(live.run.id, { branchModelId: p.branch.modelId, total: p.total, landed: p.landed }).catch((err: unknown) => console.error("[bim-authority/import] saving progress failed", { runId: live.run.id, err }));
         },
       });
+      if (denied) {
+        live.branch = null;
+        return finish({ status: "failed", error: lostAccess });
+      }
       if (result.status === "nothing") return finish({ status: "failed", report: result.report, error: "Nothing in this linked model could be converted, so no branch was made. The report says why for each kind of item." });
       if (result.status === "cancelled") return finish({ status: "cancelled", report: result.report, error: "Stopped. The half-made branch was closed; Main didn't change." });
       live.branch = result.branch;
@@ -296,22 +299,22 @@ export class ImportService {
     }
   }
 
-  async progress(runId: string, login: ImportLogin): Promise<ImportProgress | null> {
+  async progress(runId: string, login: ImportLogin, modelId: string): Promise<ImportProgress | null> {
     const live = this.live.get(runId);
     if (live) {
-      if (live.run.createdBy !== login.userId) return null;
+      if (live.run.baseModelId !== modelId || live.run.createdBy !== login.userId) return null;
       return { runId, status: live.status, total: live.total, landed: live.landed, branch: live.branch, report: live.report, error: live.error, feature: BRANCHES_IMPORT_FEATURE };
     }
     const row = await this.deps.runs.get(runId);
-    if (!row || row.createdBy !== login.userId) return null;
+    if (!row || row.baseModelId !== modelId || row.createdBy !== login.userId) return null;
     const stale = row.status === "converting" || row.status === "landing";
     const branch = row.branchModelId ? branchRefOf(row) : null;
     return { runId, status: stale ? "failed" : row.status, total: row.total, landed: row.landed, branch, report: row.report, error: stale ? STOPPED_ON_RESTART : row.error, feature: BRANCHES_IMPORT_FEATURE };
   }
 
-  cancel(runId: string, login: ImportLogin): boolean {
+  cancel(runId: string, login: ImportLogin, modelId: string): boolean {
     const live = this.live.get(runId);
-    if (!live || live.run.createdBy !== login.userId) return false;
+    if (!live || live.run.baseModelId !== modelId || live.run.createdBy !== login.userId) return false;
     live.cancelled = true;
     live.convert?.cancel();
     console.log("[bim-authority/import] cancel asked", { runId, status: live.status });

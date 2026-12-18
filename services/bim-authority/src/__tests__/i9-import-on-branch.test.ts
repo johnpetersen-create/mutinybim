@@ -332,14 +332,14 @@ describe("i9 import service", () => {
     };
     const waitForReport = async (id: string) => {
       for (let i = 0; i < 50; i++) {
-        const run = await service.progress(id, login);
+        const run = await service.progress(id, login, "site-1");
         if (run?.status === "done" || run?.status === "failed") return run;
         await settle();
       }
       throw new Error("Import did not finish in the test");
     };
     const before = await host.main.store.head();
-    const priorId = await service.start("site-1", login, body);
+    const priorId = await service.start("site-1", login, body, "test");
     const prior = await waitForReport(priorId);
     const groups = prior.report?.pipeSlopeReview?.groups;
     expect(groups?.map((row) => row.status)).toEqual(["not_reviewed", "not_reviewed"]);
@@ -354,10 +354,10 @@ describe("i9 import service", () => {
       ["site-1", login, { ...request, reviewSlopeFromRun: { runId: priorId, groupIds: ["000000000000000000001A"] } }],
     ];
     for (const [model, actor, candidate] of refusedRequests) {
-      await expect(service.start(model, actor, candidate)).rejects.toThrow("slope review no longer matches");
+      await expect(service.start(model, actor, candidate, "test")).rejects.toThrow("slope review no longer matches");
     }
     expect(runs.rows.size).toBe(1);
-    const valid = await waitForReport(await service.start("site-1", login, request));
+    const valid = await waitForReport(await service.start("site-1", login, request, "test"));
     expect(valid.status).toBe("done");
     expect(valid.report?.pipeSlopeReview?.groups.map((row) => row.status)).toEqual(["planned", "planned"]);
     expect(valid.landed).toBeGreaterThan(prior.landed);
@@ -385,10 +385,15 @@ describe("i9 import service", () => {
     const host = await InMemoryBranchHost.start(main());
     const before = await host.main.store.head();
     const runs = new InMemoryImportRuns();
+    let readable = true;
+    let revokeOnRead = false;
     const service = new ImportService({
-      runs, verify: async (token) => ({ userId: token }), canRead: async () => true,
+      runs, verify: async (token) => ({ userId: token }), canRead: async () => readable,
       servedModelId: (m) => m, mainHead: () => host.main.store.head(), landDeps: () => depsFor(host),
-      convert: (input) => ({ result: fetchAndRead(input, async () => new Response(text)), cancel: () => undefined }),
+      convert: (input) => ({ result: fetchAndRead(input, async () => {
+        if (revokeOnRead) readable = false;
+        return new Response(text);
+      }), cancel: () => undefined }),
       allowedSource: (url) => url === body.sourceUrl,
     });
     const server = createServer(async (req, res) => {
@@ -406,7 +411,7 @@ describe("i9 import service", () => {
     };
     const finish = async (id: string) => {
       for (let i = 0; i < 50; i++) {
-        const run = await service.progress(id, { userId: rao.id });
+        const run = await service.progress(id, { userId: rao.id }, "site-1");
         if (run?.status === "done" || run?.status === "failed") return run;
         await settle();
       }
@@ -431,6 +436,26 @@ describe("i9 import service", () => {
       for (const ids of [[], [""], ["x".repeat(513)], Array<string>(33).fill(half.id)]) await post(request(ids), 400);
       expect(runs.rows.size).toBe(1);
 
+      const check = async (model: string, cancel = false) => {
+        const path = origin + "/models/" + model + "/import/" + prior.runId + (cancel ? "/cancel" : "");
+        const res = await fetch(path, { method: cancel ? "POST" : "GET", headers: { authorization: "Bearer " + rao.id } });
+        await res.json();
+        return res.status;
+      };
+      expect(await check("site-1")).toBe(200);
+      expect(await check("site-2")).toBe(404);
+      expect(await check("site-2", true)).toBe(404);
+      readable = false;
+      expect(await check("site-1")).toBe(403);
+      expect(await check("site-1", true)).toBe(403);
+      await post(selected, 403);
+      readable = true;
+      revokeOnRead = true;
+      const revoked = await finish(await post(selected, 202));
+      expect(revoked).toMatchObject({ status: "failed", report: null, branch: null });
+      expect(await host.registry.list("site-1")).toEqual([]);
+      revokeOnRead = false;
+      readable = true;
       const valid = await finish(await post({ ...selected, name: "Reviewed copper" }, 202));
       expect(valid.status).toBe("done");
       expect(valid.report?.pipeSizeReview?.groups).toEqual(expect.arrayContaining([
@@ -472,16 +497,16 @@ describe("i9 import service", () => {
       allowedSource: () => true,
     });
     const body = { name: "Proposal", personName: "J. Rao", referenceId: "ref-arch", versionId: "ver-arch-1", label: "Main St shell", disciplines: ["architecture"], sourceUrl: "https://example.invalid/storage/v1/object/sign/x", sha256: "b".repeat(64) };
-    const runId = await service.start("site-1", { userId: rao.id }, body);
-    expect((await service.progress(runId, { userId: rao.id }))?.status).toBe("converting");
-    expect(await service.progress(runId, { userId: "user-other" })).toBeNull();
+    const runId = await service.start("site-1", { userId: rao.id }, body, "test");
+    expect((await service.progress(runId, { userId: rao.id }, "site-1"))?.status).toBe("converting");
+    expect(await service.progress(runId, { userId: "user-other" }, "site-1")).toBeNull();
     const releaseNow: () => void = release ?? (() => undefined);
     releaseNow();
-    for (let i = 0; i < 20 && (await service.progress(runId, { userId: rao.id }))?.status !== "done"; i++) await settle();
-    const done = await service.progress(runId, { userId: rao.id });
+    for (let i = 0; i < 20 && (await service.progress(runId, { userId: rao.id }, "site-1"))?.status !== "done"; i++) await settle();
+    const done = await service.progress(runId, { userId: rao.id }, "site-1");
     expect(done).toMatchObject({ status: "done", landed: 10, report: { converted: 9 } });
     expect(done?.report?.objectEvidence?.rows.length).toBe(10);
-    expect(await service.progress(runId, { userId: "user-other" })).toBeNull();
+    expect(await service.progress(runId, { userId: "user-other" }, "site-1")).toBeNull();
     expect(done?.branch?.modelId).toMatch(/^site-1~/);
     expect(runs.rows.get(runId)).toMatchObject({ status: "done", branchModelId: done?.branch?.modelId });
     expect(runs.rows.get(runId)?.report?.objectEvidence).toEqual(done?.report?.objectEvidence);
@@ -489,12 +514,12 @@ describe("i9 import service", () => {
     expect(runs.rows.get(runId)?.hostJobId).toBeNull();
 
     // The host's own record of the import is kept with the run, under its current or its earlier wire name.
-    const second = await service.start("site-1", { userId: rao.id }, { ...body, name: "Second", hoursJobId: "job-earlier-name" });
+    const second = await service.start("site-1", { userId: rao.id }, { ...body, name: "Second", hoursJobId: "job-earlier-name" }, "test");
     expect(runs.rows.get(second)?.hostJobId).toBe("job-earlier-name");
-    expect(service.cancel(second, { userId: "user-other" })).toBe(false);
-    expect(service.cancel(second, { userId: rao.id })).toBe(true);
-    for (let i = 0; i < 20 && (await service.progress(second, { userId: rao.id }))?.status === "converting"; i++) await settle();
-    expect(await service.progress(second, { userId: rao.id })).toMatchObject({ status: "cancelled", branch: null, error: "Stopped. Nothing was converted and Main didn't change." });
+    expect(service.cancel(second, { userId: "user-other" }, "site-1")).toBe(false);
+    expect(service.cancel(second, { userId: rao.id }, "site-1")).toBe(true);
+    for (let i = 0; i < 20 && (await service.progress(second, { userId: rao.id }, "site-1"))?.status === "converting"; i++) await settle();
+    expect(await service.progress(second, { userId: rao.id }, "site-1")).toMatchObject({ status: "cancelled", branch: null, error: "Stopped. Nothing was converted and Main didn't change." });
     expect((await host.registry.list("site-1")).map((b) => b.name)).toEqual(["Proposal"]);
   });
 });

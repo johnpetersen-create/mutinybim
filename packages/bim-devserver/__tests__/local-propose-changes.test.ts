@@ -14,6 +14,7 @@ import { createDemoLinkedModels } from '../../bim-editor/demo/local-linked-model
 import { createDemoProposals } from '../../bim-editor/demo/local-proposals';
 import { proposeProgressSchema, proposeStartedSchema, proposeStateSchema } from '../../bim-editor/src/contracts/building-model/ifc-import/contract';
 import { IfcText, architectureAndStructure, hostModel } from '../../bim-ifc/__tests__/i9-fixtures';
+import { material, segment, start as startIfc } from '../../bim-ifc/__tests__/revit-mep-fixtures';
 import { LocalLinkedModels, type LinkedConverter } from '../src/linked-models';
 import { LocalProposals, ReadFailed, childProcessReader, readerOutcome, type LinkedReader } from '../src/local-proposals';
 
@@ -139,10 +140,10 @@ async function waitFor<T>(read: () => Promise<T>, done: (v: T) => boolean): Prom
 type Served = Awaited<ReturnType<typeof serve>>;
 
 /** Link the fixture IFC; `convert: false` leaves its version waiting. */
-async function link(s: Served, convert = true, referenceId?: string): Promise<{ referenceId: string; versionId: string }> {
-  const started = await s.linked.linkedModels.startUpload!({ projectId, request: { ...(referenceId ? { referenceId } : {}), fileName: 'Shell.ifc', bytes: IFC.length, label: 'Main St shell', discipline: 'architecture', disciplines: ['architecture', 'structure'] } });
+async function link(s: Served, convert = true, referenceId?: string, file = IFC): Promise<{ referenceId: string; versionId: string }> {
+  const started = await s.linked.linkedModels.startUpload!({ projectId, request: { ...(referenceId ? { referenceId } : {}), fileName: 'Shell.ifc', bytes: file.length, label: 'Main St shell', discipline: 'architecture', disciplines: ['architecture', 'structure'] } });
   const body = await started.json() as { referenceId: string; versionId: string; sourcePath: string };
-  const handle = await s.linked.linkedModels.putFile!({ sourcePath: body.sourcePath, file: new Blob([new Uint8Array(IFC)]) }, () => undefined);
+  const handle = await s.linked.linkedModels.putFile!({ sourcePath: body.sourcePath, file: new Blob([new Uint8Array(file)]) }, () => undefined);
   await handle.done;
   if (convert) {
     await s.linked.linkedModels.convert!({ projectId, versionId: body.versionId });
@@ -215,6 +216,53 @@ describe('Propose changes in the local demo', () => {
       expect(secondDone.status).toBe('done');
       const names = (await s.host.registry.list(projectId)).map((b) => b.name);
       expect(names).toEqual(expect.arrayContaining(['Shell proposal', `Shell proposal ${second.runId.slice(0, 4)}`]));
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('retries only the selected pipe group from this person’s report and unchanged placement', async () => {
+    const t = startIfc();
+    const pipes = [12.7, 19.05].map((diameter, i) => {
+      const pipe = segment(t, 'IFCPIPESEGMENT', 'Pipe', [0, i * 1000, 3000], [3000, i * 1000, 3000], { r: diameter / 2 });
+      t.pset('Dimensions', [pipe.id], { Size: i === 0 ? '15 mmø' : '20 mmø' });
+      return pipe.id;
+    });
+    material(t, 'Copper', pipes);
+    t.pset('Mechanical', pipes, { 'System Classification': 'Domestic Cold Water', 'System Name': 'Cold Water 1' });
+    const s = await serve(dir, inProcessReader);
+    try {
+      const { referenceId } = await link(s, true, undefined, Buffer.from(t.text()));
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { disciplines: ['plumbing'] } });
+      const before = await s.host.main.sequencer.head();
+      const agreement = async () => proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const agreementVersion = await agreement();
+      const { runId } = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'As drawn' })).body);
+      const first = await finished(s, referenceId, runId);
+      const half = first.report?.pipeSizeReview?.groups.find(g => g.nominalMm === 12.7);
+      expect(half).toMatchObject({ outsideMm: 15.875, reviewed: false, planned: 0 });
+      if (!half) throw new Error('Missing review group');
+      const request = (groupIds: string[]) => ({ agreementVersion, name: 'Reviewed', reviewPipeSizesFromRun: { runId, groupIds } });
+      for (const ids of [[half.id, 'unknown'], [half.id, half.id]]) {
+        expect((await start(s, referenceId, request(ids))).status).toBe(409);
+      }
+      const valid = request([half.id]);
+      const other = createDemoProposals({ ...person, userId: 'other' }, (href, init) => s.get(String(href), init));
+      const otherVersion = proposeStateSchema.parse(await (await other.state({ projectId, referenceId }, {})).json()).agreement.version;
+      expect((await other.start({ projectId, referenceId, body: { ...valid, agreementVersion: otherVersion } })).status).toBe(409);
+      const retry = proposeStartedSchema.parse((await start(s, referenceId, valid)).body);
+      const done = await finished(s, referenceId, retry.runId);
+      expect(done.status).toBe('done');
+      expect(done.report?.pipeSizeReview?.groups).toEqual(expect.arrayContaining([
+        expect.objectContaining({ nominalMm: 12.7, reviewed: true, planned: 1 }),
+        expect.objectContaining({ nominalMm: 19.05, reviewed: false, planned: 0 }),
+      ]));
+      const branch = (await s.host.registry.list(projectId)).find(b => b.branchId === done.branchId);
+      const head = await (await s.host.open(branch!.modelId))!.store.head();
+      expect(elementValues(head.elements).flatMap(e => e.kind === 'run_segment' && e.size.shape === 'pipe' ? [e.size.nominalMm] : [])).toEqual([12.7]);
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { adjustment: { x: 2, y: 0, z: 0, rotationDeg: 0 } } });
+      expect((await start(s, referenceId, { ...valid, agreementVersion: await agreement() })).status).toBe(409);
+      expect(await s.host.main.sequencer.head()).toEqual(before);
     } finally {
       await s.close();
     }
