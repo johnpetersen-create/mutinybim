@@ -1,0 +1,172 @@
+/**
+ * @jest-environment node
+ *
+ * A beam or column can carry its own cross-section (`sectionOutline`, #923): one closed outline with no holes, in
+ * the precast catalogue's convention. The kernel draws it (3D, sections), cuts a column with it in plan, measures it
+ * by its area, and keeps the outline's outer box as the member's width and depth for readers that only know a box.
+ * A member without one draws and measures exactly as before. Changing its type or resizing it gives it a plain
+ * rectangle, and undo brings the outline back. Nonsense outlines are refused in words.
+ *
+ * Fails on the old code: `create_element` refused `sectionOutline`, and every beam and column was a box.
+ */
+import { beamSectionMesh, columnSectionPlan, memberSectionOutline, sectionOutlineProblem, sectionProperties, type Beam, type Column, type SectionPoint } from "../src";
+import { elementSolid } from "../src/drawing/solids";
+import { measureElement } from "../src/qto/measure";
+import { element, twoLevels, type Log } from "./a13a-fixtures";
+
+/** A W-like I section 200 wide, 300 deep, 10 mm flanges and an 8 mm web, its top at 0, its web 40 mm left of the line. */
+const OFF = 40;
+const I_SHAPE: SectionPoint[] = [
+  { x: OFF - 100, y: 0 }, { x: OFF + 100, y: 0 }, { x: OFF + 100, y: -10 }, { x: OFF + 4, y: -10 }, { x: OFF + 4, y: -290 }, { x: OFF + 100, y: -290 },
+  { x: OFF + 100, y: -300 }, { x: OFF - 100, y: -300 }, { x: OFF - 100, y: -290 }, { x: OFF - 4, y: -290 }, { x: OFF - 4, y: -10 }, { x: OFF - 100, y: -10 },
+].reverse();
+const I_AREA = 2 * 200 * 10 + 8 * 280;
+/** An H in plan around a column's point: 250 across x, 260 across y. */
+const H_PLAN: SectionPoint[] = [
+  { x: -125, y: -130 }, { x: 125, y: -130 }, { x: 125, y: -115 }, { x: 5, y: -115 }, { x: 5, y: 115 }, { x: 125, y: 115 },
+  { x: 125, y: 130 }, { x: -125, y: 130 }, { x: -125, y: 115 }, { x: -5, y: 115 }, { x: -5, y: -115 }, { x: -125, y: -115 },
+];
+const H_AREA = 2 * 250 * 15 + 10 * 230;
+const LEN = 6000;
+
+function members(): Log {
+  const m = twoLevels("member-outline");
+  m.ok({ type: "create_element", elementId: "b", levelId: "L1", kind: "beam", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: LEN, y: 0 } }, baseOffsetMm: 3000, sectionOutline: I_SHAPE, label: "W12X26" });
+  m.ok({ type: "create_element", elementId: "c", levelId: "L1", kind: "column", placement: { kind: "point", position: { x: 1000, y: 2000 }, rotationDeg: 30 }, size: { heightMm: 3500 }, sectionOutline: H_PLAN });
+  m.ok({ type: "create_element", elementId: "plain", levelId: "L1", kind: "beam", placement: { kind: "line", start: { x: 0, y: 5000 }, end: { x: LEN, y: 5000 } }, size: { widthMm: 200, depthMm: 300 } });
+  return m;
+}
+
+const beam = (m: Log, id = "b") => element(m.head, id) as Beam;
+const column = (m: Log) => element(m.head, "c") as Column;
+const volume = (m: Log, id: string) => measureElement(m.head.elements, element(m.head, id))?.values["qto.volume"];
+
+function meshBox(positions: ArrayLike<number>) {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < positions.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      lo[k] = Math.min(lo[k]!, positions[i + k]!);
+      hi[k] = Math.max(hi[k]!, positions[i + k]!);
+    }
+  }
+  return { lo, hi };
+}
+
+describe("a member's own section outline", () => {
+  it("stores the outline with its outer box as the member's width and depth", () => {
+    const m = members();
+    const b = beam(m);
+    expect(b.widthMm).toBe(200);
+    expect(b.depthMm).toBe(300);
+    expect(b.sectionOutline).toHaveLength(I_SHAPE.length);
+    expect(memberSectionOutline(b)).not.toBeNull();
+    expect(column(m).size).toEqual({ x: 250, y: 260 });
+  });
+
+  it("draws a beam as its outline swept along its line, keeping its place off the line", () => {
+    const m = members();
+    const solid = elementSolid(m.head, beam(m), 0);
+    expect(solid?.mesh).toBeDefined();
+    const { lo, hi } = meshBox(solid!.mesh!.positions);
+    // The line runs along +x, so the section's left (+x across) is +y; the web is 40 mm to that side.
+    expect([lo[0], hi[0]]).toEqual([0, LEN]);
+    expect(lo[1]).toBeCloseTo(OFF - 100, 6);
+    expect(hi[1]).toBeCloseTo(OFF + 100, 6);
+    // Top aligned to the level + 3000.
+    expect(hi[2]).toBeCloseTo(3000, 6);
+    expect(lo[2]).toBeCloseTo(2700, 6);
+    // A swept outline has as many corners at each end as the outline.
+    expect(beamSectionMesh(beam(m), 0)!.positionsMm.length / 3).toBe(I_SHAPE.length * 6);
+  });
+
+  it("draws and cuts a column as its turned outline", () => {
+    const m = members();
+    const plan = columnSectionPlan(column(m))!;
+    const rad = (30 * Math.PI) / 180;
+    const first = H_PLAN.find((q) => q.x === -125 && q.y === -130)!;
+    const at = { x: 1000 + first.x * Math.cos(rad) - first.y * Math.sin(rad), y: 2000 + first.x * Math.sin(rad) + first.y * Math.cos(rad) };
+    expect(plan.some((q) => Math.hypot(q.x - at.x, q.y - at.y) < 1e-6)).toBe(true);
+    const solid = elementSolid(m.head, column(m), 0);
+    const { lo, hi } = meshBox(solid!.mesh!.positions);
+    expect([lo[2], hi[2]]).toEqual([0, 3500]);
+  });
+
+  it("measures by the outline's area, not its box", () => {
+    const m = members();
+    expect(sectionProperties(I_SHAPE).areaMm2).toBeCloseTo(I_AREA, 6);
+    expect(volume(m, "b")).toBeCloseTo((I_AREA * LEN) / 1e9, 9);
+    expect(volume(m, "c")).toBeCloseTo((H_AREA * 3500) / 1e9, 9);
+  });
+
+  it("leaves a member with no outline exactly as before", () => {
+    const m = members();
+    const plain = beam(m, "plain");
+    expect(plain.sectionOutline).toBeUndefined();
+    const solid = elementSolid(m.head, plain, 0);
+    expect(solid?.mesh).toBeUndefined();
+    expect(solid?.pieces).toHaveLength(1);
+    expect(volume(m, "plain")).toBeCloseTo((200 * 300 * LEN) / 1e9, 9);
+  });
+
+  it("draws the box once the member is resized, and undo brings the outline back", () => {
+    const m = members();
+    m.ok({ type: "create_element_type", typeId: "zz.type.rect", name: "Rect 300x500", forKinds: ["beam"], size: { widthMm: 300, depthMm: 500 } });
+    const edit = m.ok({ type: "set_element_type", elementIds: ["b"], typeId: "zz.type.rect" });
+    // A new type is a new section: the outline goes, and the beam is its type's rectangle.
+    expect(beam(m).sectionOutline).toBeUndefined();
+    expect(elementSolid(m.head, beam(m), 0)?.mesh).toBeUndefined();
+    m.ok({ type: "undo", revision: edit.revision });
+    expect(beam(m).sectionOutline).toHaveLength(I_SHAPE.length);
+    expect(elementSolid(m.head, beam(m), 0)?.mesh).toBeDefined();
+    // An outline whose box no longer matches the member (resized by any path) is not drawn: the box is.
+    const resized: Beam = { ...beam(m), widthMm: 250 };
+    expect(memberSectionOutline(resized)).toBeNull();
+    expect(elementSolid({ ...m.head, elements: { ...m.head.elements, b: resized } }, resized, 0)?.mesh).toBeUndefined();
+  });
+
+  it("gives a steel member its catalogue section when one is chosen for it, and undo brings the outline back", () => {
+    const m = twoLevels("member-outline-catalogue");
+    const line = { kind: "line", start: { x: 0, y: 0 }, end: { x: LEN, y: 0 } } as const;
+    m.ok({ type: "create_element", elementId: "s", levelId: "L1", kind: "beam", classId: "struct.beam_steel", placement: line, baseOffsetMm: 3000, sectionOutline: I_SHAPE });
+    // A value that isn't its section (a mark) keeps the outline.
+    m.ok({ type: "set_element_values", elementIds: ["s"], values: { mark: "B1" } });
+    expect(beam(m, "s").sectionOutline).toHaveLength(I_SHAPE.length);
+    const pick = m.ok({ type: "set_element_values", elementIds: ["s"], values: { "struct.section": "W14X22" } });
+    expect(beam(m, "s").sectionOutline).toBeUndefined();
+    expect(elementSolid(m.head, beam(m, "s"), 0)?.mesh).toBeUndefined();
+    m.ok({ type: "undo", revision: pick.revision });
+    expect(beam(m, "s").sectionOutline).toHaveLength(I_SHAPE.length);
+    expect(memberSectionOutline(beam(m, "s"))).not.toBeNull();
+  });
+
+  it("keeps the outline when the member is moved or lengthened", () => {
+    const m = members();
+    const b = beam(m);
+    const placement = b.placement;
+    if (placement?.kind !== "line") throw new Error("Expected a line");
+    m.ok({ type: "set_element_placement", elementId: "b", placement: { ...placement, start: { x: 500, y: 300 }, end: { x: 9000, y: 300 } } });
+    expect(beam(m).sectionOutline).toEqual(b.sectionOutline);
+    expect(volume(m, "b")).toBeCloseTo((I_AREA * 8500) / 1e9, 9);
+  });
+
+  it("refuses an outline that crosses itself, has no area, has too many corners or disagrees with its size", () => {
+    const m = twoLevels("member-outline-refusals");
+    const line = { kind: "line", start: { x: 0, y: 0 }, end: { x: 3000, y: 0 } } as const;
+    const bow = [{ x: 0, y: 0 }, { x: 100, y: -100 }, { x: 100, y: 0 }, { x: 0, y: -100 }];
+    expect(m.refused({ type: "create_element", elementId: "x1", levelId: "L1", kind: "beam", placement: line, sectionOutline: bow })).toMatch(/crosses itself/);
+    expect(m.refused({ type: "create_element", elementId: "x2", levelId: "L1", kind: "beam", placement: line, sectionOutline: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 200, y: 0 }] })).toMatch(/no area/);
+    const many = Array.from({ length: 300 }, (_, i) => ({ x: 100 * Math.cos((i * 2 * Math.PI) / 300), y: 100 * Math.sin((i * 2 * Math.PI) / 300) - 100 }));
+    expect(m.refused({ type: "create_element", elementId: "x3", levelId: "L1", kind: "beam", placement: line, sectionOutline: many })).toMatch(/256/);
+    expect(m.refused({ type: "create_element", elementId: "x4", levelId: "L1", kind: "beam", placement: line, size: { widthMm: 150 }, sectionOutline: I_SHAPE })).toMatch(/The section outline is .+ in width, not the .+ given/);
+    expect(m.refused({ type: "create_element", elementId: "x5", levelId: "L1", kind: "wall", placement: line, sectionOutline: I_SHAPE })).toMatch(/Only a beam or a column takes a section outline/);
+    expect(sectionOutlineProblem([{ x: 0, y: 0 }, { x: Number.NaN, y: 0 }, { x: 1, y: 1 }])).toMatch(/finite/);
+  });
+
+  it("ignores a stored outline that isn't one (written by a broken peer): the member draws its box", () => {
+    const m = members();
+    const broken = { ...beam(m), sectionOutline: [{ x: 0, y: 0 }, { x: 1, y: 1 }] } as Beam;
+    expect(memberSectionOutline(broken)).toBeNull();
+    expect(elementSolid({ ...m.head, elements: { ...m.head.elements, b: broken } }, broken, 0)?.pieces).toHaveLength(1);
+  });
+});

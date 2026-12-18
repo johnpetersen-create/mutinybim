@@ -313,6 +313,15 @@ export interface GridLine extends ModelElementBase, ElementCore {
   readonly end: Vec2;
 }
 
+/**
+ * A corner of a beam's or column's own cross-section outline, mm (`elements/member-section.ts`):
+ * a beam's across its line (x to its left, y up from its top), a column's in plan around its point.
+ */
+export interface SectionPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
 export interface Column extends ModelElementBase, ElementCore {
   readonly kind: "column";
   /** Writers send a known material; a newer peer's (`timber`, `masonry`) is kept. */
@@ -321,6 +330,12 @@ export interface Column extends ModelElementBase, ElementCore {
   readonly size: Vec2;
   /** Unconnected or level-tied height, mm. Absent on older records (falls back to storey height). */
   readonly height?: number;
+  /**
+   * Its own plan section, one closed outline with no holes (an imported I or H), in its turned axes around
+   * `position`. `size` stays its outer box, which is what a reader that can't use an outline draws. Counts only
+   * while `size` matches its box (`memberSectionOutline`). Absent: a rectangle of `size`.
+   */
+  readonly sectionOutline?: readonly SectionPoint[];
 }
 
 /** Default cross-section width for a plain rectangular beam when neither the beam nor its type specifies one, mm. */
@@ -337,6 +352,12 @@ export interface Beam extends ModelElementBase, ElementCore {
   readonly widthMm?: number;
   /** Cross-section depth, mm. Absent on older records (falls back to type size or 400 mm). */
   readonly depthMm?: number;
+  /**
+   * Its own cross-section, one closed outline with no holes (an imported I, L or angle), across its line with its
+   * top at y = 0. `widthMm` / `depthMm` stay its outer box, which is what a reader that can't use an outline draws.
+   * Counts only while they match its box (`memberSectionOutline`). Absent: a rectangle of `widthMm` × `depthMm`.
+   */
+  readonly sectionOutline?: readonly SectionPoint[];
 }
 
 /** One level's piece of a vertical riser. All pieces sharing `riserId` are one riser through the building. */

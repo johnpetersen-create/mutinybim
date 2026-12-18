@@ -368,7 +368,7 @@ function current(el: CoreElement | ClassifiedElement): CoreElement | ClassifiedE
   return next.schemaVersion === at ? next : { ...next, schemaVersion: at };
 }
 
-type CoreField = "classId" | "typeId" | "values" | "placement" | "locked" | "classSource" | "provenance";
+type CoreField = "classId" | "typeId" | "values" | "placement" | "locked" | "classSource" | "provenance" | "sectionOutline";
 
 function without<T extends CoreElement | ClassifiedElement>(el: T, key: CoreField): T {
   const out: Record<string, unknown> = { ...el };
@@ -530,6 +530,21 @@ function checkResizedOpening(opening: Opening, nextWidth: number, nextHeight: nu
   }
 }
 
+/** A beam or column without its own section outline; anything else as it is. */
+function withoutSectionOutline<T extends CoreElement>(el: T): T {
+  return (el.kind === "beam" || el.kind === "column") && el.sectionOutline !== undefined ? without(el, "sectionOutline") : el;
+}
+
+/**
+ * True when `values` sets the catalogue section of a beam or column that has its own outline: the field its class
+ * names its section with (`ifc.import.options.sectionNameField`, as the importer reads it).
+ */
+function choosesCatalogueSection(el: BimElement, values: Readonly<Record<string, ParamValue | null>>): boolean {
+  if ((el.kind !== "beam" && el.kind !== "column") || el.sectionOutline === undefined || el.classId === undefined) return false;
+  const field = activeClassRegistry().getClass(el.classId)?.ifc?.import?.options?.sectionNameField;
+  return typeof field === "string" && typeof values[field] === "string";
+}
+
 /** Apply a new ElementType (its name and stated drawn size, when changing type) to any typed core element. */
 function applyElementType(
   base: CoreElement,
@@ -555,7 +570,8 @@ function applyElementType(
       return { next: { ...typed, thickness: t }, resized: t !== typed.thickness };
     }
     case "beam": {
-      const named = label === null ? typed : { ...typed, sectionName: label };
+      // A new type is a new section: the member's own outline goes with the old one (undo brings it back).
+      const named = sameType ? typed : { ...withoutSectionOutline(typed), ...(label === null ? {} : { sectionName: label }) };
       if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined)) return { next: named, resized: false };
       const widthMm = size.widthMm !== undefined ? roundDim(size.widthMm) : named.widthMm;
       const depthMm = size.depthMm !== undefined ? roundDim(size.depthMm) : named.depthMm;
@@ -581,13 +597,15 @@ function applyElementType(
       return { next, resized: x !== named.size.x || y !== named.size.y || next.height !== named.height };
     }
     case "column": {
-      if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined && size?.heightMm === undefined)) return { next: typed, resized: false };
+      if (sameType) return { next: typed, resized: false };
+      const own = withoutSectionOutline(typed);
+      if (size?.widthMm === undefined && size?.depthMm === undefined && size?.heightMm === undefined) return { next: own, resized: false };
       const x = size.widthMm !== undefined ? roundDim(size.widthMm) : typed.size.x;
       const y = size.depthMm !== undefined ? roundDim(size.depthMm) : size.widthMm !== undefined ? roundDim(size.widthMm) : typed.size.y;
       const tiedTop = typed.placement?.kind === "point" && typed.placement.topLevelId !== undefined;
       const height = !tiedTop && size.heightMm !== undefined ? roundDim(size.heightMm) : typed.height;
       const resized = x !== typed.size.x || y !== typed.size.y || height !== typed.height;
-      return { next: { ...typed, size: { x, y }, ...(height !== undefined ? { height } : {}) }, resized };
+      return { next: { ...own, size: { x, y }, ...(height !== undefined ? { height } : {}) }, resized };
     }
     case "opening": {
       if (sameType) return { next: typed, resized: false };
@@ -971,7 +989,9 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             if (v === null) delete values[k];
             else values[k] = v;
           }
-          const next = Object.keys(values).length === 0 ? without(base, "values") : { ...base, values };
+          const valued = Object.keys(values).length === 0 ? without(base, "values") : { ...base, values };
+          // Choosing a section from the catalogue replaces the member's own outline (undo brings it back).
+          const next = choosesCatalogueSection(valued, effValues) ? without(valued, "sectionOutline") : valued;
           write(el, next);
           const sill = effValues[OPENING_SILL_KEY];
           if (next.kind === "opening" && sill !== undefined) {
