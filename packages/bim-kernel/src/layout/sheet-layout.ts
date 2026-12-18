@@ -1,5 +1,5 @@
 import { DEFAULT_UNIT_SYSTEM, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
-import { documentIndex, viewportFrameSize } from "../commands/views";
+import { documentIndex, viewportAnchorSize, viewportFrameSize } from "../commands/views";
 import { STANDARD_SCALES, PAPER_SIZES, sheetPaperSize, viewportHasTitle } from "../documents";
 import { titleBlockDrawingArea } from "../drawing/title-block-definition";
 import type { ModelState, Sheet, Vec2, ViewElement } from "../types";
@@ -110,7 +110,8 @@ export function storedViewportOverhangs(model: Pick<ModelState, "elements"> & { 
     const sheet = model.elements[vp.sheetId];
     const view = model.elements[vp.viewId];
     if (sheet?.kind !== "sheet" || sheet.deleted || view?.kind !== "view" || view.deleted) continue;
-    const found = frameOverhang(sheet, view, vp.id, { x: vp.center.x - vp.size.x / 2, y: vp.center.y - vp.size.y / 2 }, vp.size, unitSystemOf(model));
+    const size = viewportAnchorSize(vp, view);
+    const found = frameOverhang(sheet, view, vp.id, { x: vp.center.x - size.x / 2, y: vp.center.y - size.y / 2 }, size, unitSystemOf(model));
     if (found) out.push(found);
   }
   return out;

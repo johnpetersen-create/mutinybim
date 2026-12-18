@@ -332,13 +332,13 @@ export default defineScript({
 
 ## drafting.region
 
-Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`.
+Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`. A solid fill (`hatch: "solid"`) takes `grey`, 0 black to 1 white (default 0.8, light grey): `grey: 0` is a solid black fill (a cover sheet band, a poché), `0.5` a mid grey; `boundary: false` drops the outline.
 
 ```ts
-region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
+region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
 ```
 
-Topics: filled region, hatch, masking region, halftone, screened, concrete, insulation, metal deck
+Topics: filled region, hatch, masking region, halftone, screened, concrete, insulation, metal deck, solid fill, black fill, solid black, grey fill, shade, poche
 
 <details><summary>Example script</summary>
 

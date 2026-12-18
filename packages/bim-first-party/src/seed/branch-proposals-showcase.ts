@@ -41,6 +41,7 @@ export function branchProposalsShowcaseCommands(): readonly Command[] {
         paragraph("3. Merged and closed branches stay in the menu under Merged or closed, each with its state. No branch leaves the list without saying why."),
         paragraph("4. A branch another person or agent starts or proposes appears the next time the menu opens or the page regains focus; a branch you start shows at once."),
         paragraph("5. For script status, run the branch-proposals example. A standalone server sees only its own proposals. Check Merges in the editor for the full review list."),
+        paragraph("6. On a model server without merge reviews, branches.proposeMerge is refused at the preview with the editor's advice: no proposal is claimed that no one could review. This demo server reviews merges."),
       ],
     },
   ];

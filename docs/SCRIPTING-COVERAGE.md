@@ -88,7 +88,7 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_save_tag_style` | `documents.tagStyle(ctx, { preset } \| { name, lines })`, `documents.setTagStyle`, `documents.deleteTagStyle` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_apply_tag_style` | `documents.assignTagStyle(ctx, tagIds, styleId)` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_list_detail_components` | `documents.detailLibrary(ctx)` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_draw_detail` | ctx.edit: `add_drawing_item` | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_draw_detail` | `drafting.*` (a solid region takes `grey`, 0 black to 1 white); `documents.placeImage` for a PNG/JPEG picture kept in the model (a logo), and a title block graphic panel's `images`; ctx.edit: `add_drawing_item` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_modify_detail` | ctx.edit: `update_drawing_item` | covered | trim, extend and fillet geometry is computed by the script itself; script covers it → retirement candidate (maintainer's call) |
 | `bim_copy_detail_items` | ctx.edit: `copy_drawing_items` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_detail_group` | ctx.edit: `update_drawing_item` | covered | script covers it → retirement candidate (maintainer's call) |

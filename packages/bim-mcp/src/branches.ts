@@ -195,6 +195,13 @@ export const NO_BRANCHES_MESSAGE =
   "Branches need a hosted MutinyBIM model server; this server edits Main only.";
 
 /**
+ * Said instead of claiming a proposal when the model server doesn't review merges (its welcome
+ * didn't advertise `branches:merge`): the same check the editor makes before it offers a merge review.
+ */
+export const MERGE_REVIEWS_UNAVAILABLE_MESSAGE =
+  "Merge reviews aren't available on this model server, so no merge proposal was made. Ask the model server administrator to connect an approval provider. The branch and its work are unchanged.";
+
+/**
  * Validates `model_id` + optional `branch` without rewriting a composite
  * `<base>~<branchId>` `model_id` (preserving composite IDs for hosted apps that
  * route and gate approvals directly by composite `model_id`). Throws if both a
@@ -719,15 +726,16 @@ export function sessionBranchActions(store?: ActiveBranchStore, proposals: Merge
             message: `Branch "${current.name}" (${current.branchId}) is ${current.state} and cannot be proposed for merge.`,
           };
         }
-        const revision = session.revision();
-        let preview: Extract<Awaited<ReturnType<AgentSession["mergeRequest"]>>, { type: "merge_preview_result" }>["preview"] | null = null;
-        if (session.mergeAvailable()) {
-          const answer = await session.mergeRequest({ type: "merge_preview" });
-          if (answer.type === "merge_refused") {
-            return { status: "refused", message: answer.message };
-          }
-          if (answer.type === "merge_preview_result") preview = answer.preview;
+        // No one could review or land a proposal the server can't take: never record one.
+        if (!session.mergeAvailable()) {
+          return { status: "refused", message: MERGE_REVIEWS_UNAVAILABLE_MESSAGE };
         }
+        const revision = session.revision();
+        const answer = await session.mergeRequest({ type: "merge_preview" });
+        if (answer.type === "merge_refused") {
+          return { status: "refused", message: answer.message };
+        }
+        const preview = answer.type === "merge_preview_result" ? answer.preview : null;
         // Like CI on a pull request: the cheap checks over what the branch changed, on its head. They never block.
         const changed = await branchChangedIds(session, current, preview);
         const head = session.model();

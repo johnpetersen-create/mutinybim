@@ -53,6 +53,7 @@ import { systemKindLabel } from "./system-label";
 import { refitTouched } from "./fitting-follow";
 import { lastResortFittingWords } from "./last-resort";
 import { routeFittingOverrides } from "./route-fitting-slots";
+import { routeFittingsWords } from "./fitting-choice-words";
 import { joinParts, joinPartsCommandSchema } from "./join-parts";
 import { OPPOSITE_BRANCH_PORT, oppositeBranchAt, partAtBranchEnd } from "./hosted-double";
 import { withOppositeBranch } from "./hosted-double-commands";
@@ -1341,17 +1342,6 @@ function shorterTurnFinder(fitSystem: MepSystem, domain: RunSegment["domain"], s
   };
 }
 
-/** `{ r_over_w: 1 }`: a step's parameters as a script writes them. */
-function shorterParamsWords(params: ShorterParams): string {
-  return `{ ${Object.entries(params).map(([k, v]) => `${k}: ${typeof v === "string" ? JSON.stringify(v) : v}`).join(", ")} }`;
-}
-
-/** "fittings.<slot> = <family id> (<family name>)", or with a step's parameters `{ family: "…", params: { … } }`. */
-function shorterTurnWords(o: ShorterTurn): string {
-  const choice = o.params ? `{ family: ${JSON.stringify(o.family)}, params: ${shorterParamsWords(o.params)} }` : o.family;
-  return `fittings.${o.slot} = ${choice} (${familyWords(o.family) ?? o.family})`;
-}
-
 /**
  * "Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 1/4" (Smooth radius elbow and Rectangular-to-round transition). Move the point or pick
  * a shorter fitting." — naming the family whose take-out it used and, when one fits, the shorter family (with the
@@ -1376,8 +1366,9 @@ function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSeg
   const used = names.length > 0 ? ` (${names.join(" and ")})` : "";
   const swap = shorter?.(elements, seg);
   const lastResort = swap?.find((o) => o.lastResort)?.lastResort?.trim().replace(/[.\s]+$/, "");
+  // Written as a route takes it (a choice is `{ family }`, never the bare id), so it can be pasted into `fittings`.
   const hint = swap && swap.length > 0
-    ? `: ${swap.map(shorterTurnWords).join(" and ")} ${swap.length > 1 ? "leave" : "leaves"} room${lastResort ? `, but only as a last resort: ${lastResort}` : ""}`
+    ? `: ${routeFittingsWords(swap)} (${swap.map((o) => familyWords(o.family) ?? o.family).join(" and ")}) ${swap.length > 1 ? "leave" : "leaves"} room${lastResort ? `, but only as a last resort: ${lastResort}` : ""}`
     : "";
   return `Leg ${i + 1} is ${lengthText(need + piece.lengthMm, units)} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${lengthText(need, units, { round: "up" })}${used}. Move the point or pick a shorter fitting${hint}.`;
 }

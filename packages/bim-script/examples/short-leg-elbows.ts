@@ -6,8 +6,8 @@
  * Its system's round elbow is a 5-gore elbow at r/D 1.5: two of them need
  * 2'-6" of that leg, so the kernel refuses the route and names the gentlest
  * elbow that leaves room, with its slot and parameters: here
- * `fittings.elbow_round = { family: "duct.elbow.round_smooth", params: {
- * r_over_w: 1 } }`. A shorter leg steps down to r/D 0.75. Rectangular duct
+ * `fittings: { elbow_round: { family: "duct.elbow.round_smooth", params: {
+ * r_over_w: 1 } } }`, the object a route takes. A shorter leg steps down to r/D 0.75. Rectangular duct
  * steps from the radius elbow at r/W 1 to 0.75, then to turning vanes.
  *
  * Every duct elbow's radius parameter is `r_over_w`; on round duct it is the

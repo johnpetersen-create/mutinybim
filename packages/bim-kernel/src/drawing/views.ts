@@ -4,6 +4,7 @@ import { activePackSet, withModelStatePacks } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
 import { disciplineCovers, disciplineDef } from "../disciplines/registry";
+import { memberCategoryOf } from "../annotation/members";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
 import { siteImageryCorners, siteOf } from "../site";
 import { OVERHANG_TOLERANCE_MM, frameOverhang, type ViewportOverhang } from "../layout/sheet-layout";
@@ -11,7 +12,7 @@ import { NORTH_ARROW_RADIUS_MM, drawNorthArrow, viewRotationDeg, viewportNorthAr
 import { drawTitleBlock } from "./title-block";
 import { TITLE_BLOCK_MIN_CAP_MM, fitTitleBlockText, type TitleBlockFitRecord } from "./title-block-fit";
 import { withSheetFieldValues } from "../project-parameters";
-import { DOCUMENT_ZONE, documentIndex, viewContentItems } from "../commands/views";
+import { DOCUMENT_ZONE, documentIndex, viewContentItems, viewportAnchorSize } from "../commands/views";
 import { TEXT_WIDTH_PER_CHAR, effectiveCrop, rectCenter, viewWindow, windowPaperSize, type Rect } from "../crop";
 import {
   DEFAULT_ANNOTATION_CROP_OFFSET_MM,
@@ -449,6 +450,24 @@ export function leftOutOfDisciplineView(view: Pick<ViewElement, "props">, el: Bi
   if (!discipline || !own || disciplineCovers(discipline, own)) return false;
   const def = disciplineDef(own);
   return def !== null && def.underlay !== true;
+}
+
+/**
+ * A plan drawn for one discipline prints another discipline's members (beams,
+ * columns, walls, slabs, footings: the members auto-tag tags by mark) as
+ * halftone reference, without their automatic labels: another discipline's
+ * plan over the framing shows the beams, not their sizes. The view asks for them by
+ * listing the member's discipline (or a parent, or `all`) in
+ * `showReferenceDisciplines`, or with a category override that sets the
+ * member's tone (it then prints as the view's own work). Rooms, openings,
+ * equipment and runs keep their labels.
+ */
+export function referenceMemberLabelHidden(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, el: BimElement, look: Pick<CategoryLook, "halftone"> = elementLook(model, view, el)): boolean {
+  const discipline = view.props?.discipline;
+  if (!discipline || look.halftone !== null || memberCategoryOf(el) === null) return false;
+  const own = (el.partition ?? DEFAULT_PARTITION).discipline;
+  if (disciplineCovers(discipline, own)) return false;
+  return !(view.props?.showReferenceDisciplines ?? []).some((d) => d === "all" || disciplineCovers(d, own));
 }
 
 /** An element's tone: its category's halftone where the view sets one, otherwise by the view's discipline. */
@@ -1185,6 +1204,7 @@ function drawPlan(
   shownParts: Map<string, PartInstance>,
   takenPartBoxes: PartLabelIndex,
   planJunctions?: Vec2[],
+  assumeTagged?: ReadonlySet<string>,
 ): number {
   const ceiling = view.viewType === "ceiling_plan";
   const tagsShown = generatedTagsShown(view);
@@ -1194,6 +1214,8 @@ function drawPlan(
   const openingTagsShown = tagsShown && categoryLook(view, "opening_tags").visible;
   // An element tagged in this view shows its tag, not the plan's own size label as well.
   const taggedHere = new Set((documentIndex(model).itemsByOwner.get(view.id) ?? []).flatMap((i) => (i.tag && !i.deleted ? [i.tag.elementId] : [])));
+  // Auto-tag asks how the plan prints once these carry tags: their own labels give way.
+  if (assumeTagged) for (const id of assumeTagged) taggedHere.add(id);
   const pending: PendingLine[] = [];
   const pendingInline: { at: Vec2; text: string; size: number; tone: Tone; paperDeg: number; owner: string }[] = [];
   const pendingRunLabels: { at: Vec2; text: string; size: number; anchor: "start" | "middle" | "end"; tone: Tone; style?: TextDrawStyle }[] = [];
@@ -1394,7 +1416,7 @@ function drawPlan(
       if (graphics.length === 0) continue;
       if (body) bodies.push(el);
       const isOpening = el.kind === "opening" || elementViewCategory(model.elements, el) === "doors_windows";
-      const showLabel = (isOpening ? openingTagsShown : tagsShown) && !taggedHere.has(el.id);
+      const showLabel = (isOpening ? openingTagsShown : tagsShown) && !taggedHere.has(el.id) && !referenceMemberLabelHidden(model, view, el, look);
       drawPlanGraphics(p, el, graphics, { line, screened: lineToned("halftone") }, tone, showLabel, look.lineWeights.cut ?? (el.kind === "wall" ? "medium" : "heavy"));
       continue;
     }
@@ -3222,16 +3244,16 @@ export function frameForViewport(model: ModelState, vp: Viewport, view: ViewElem
   const { window } = viewCropAndWindow(model, view);
   const frame: ViewFrame =
     view.viewType === "schedule" || view.props?.diagram
-      ? contentFrame(vp, window, view.viewType === "schedule")
+      ? contentFrame(vp, viewportAnchorSize(vp, view), window, view.viewType === "schedule")
       : turnedFrame(vp.center, window, vp.scale, viewRotationDeg(siteOf(model), view));
   return frameOnPaper(model, vp, frame);
 }
 
 /** A schedule's or live diagram's frame: it grows down and right from where its top-left corner sits. */
-function contentFrame(vp: Viewport, window: Rect, isSchedule: boolean): ViewFrame {
+function contentFrame(vp: Viewport, anchor: Vec2, window: Rect, isSchedule: boolean): ViewFrame {
   // Rows (or equipment) added since it was placed grow it down and right from where its top-left corner sits.
   const size = { x: window.max.x - window.min.x, y: window.max.y - window.min.y };
-  const topLeft = { x: vp.center.x - vp.size.x / 2, y: vp.center.y - vp.size.y / 2 };
+  const topLeft = { x: vp.center.x - anchor.x / 2, y: vp.center.y - anchor.y / 2 };
   const modelCenter = isSchedule ? { x: size.x / 2, y: -size.y / 2 } : { x: (window.min.x + window.max.x) / 2, y: (window.min.y + window.max.y) / 2 };
   return { center: { x: topLeft.x + size.x / 2, y: topLeft.y + size.y / 2 }, size, scale: 1, modelCenter };
 }
@@ -3674,7 +3696,7 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
           : "NOT TO SCALE (ISOMETRIC)"
         : view.viewType === "profile" && view.props?.profile
           ? `SCALE: ${dualScaleLabel(view.props.profile.horizontalScale, view.props.profile.verticalScale, unitSystemOf(model))}`
-          : view.viewType === "detail" && viewport.scale === 1
+          : view.viewType === "detail" && (viewport.scale === 1 || view.props?.diagram)
             ? "SCALE: NONE"
             : `SCALE: ${scaleLabel(viewport.scale, unitSystemOf(model))}`;
     const backRef = referencingSheet(model, view);
@@ -3737,6 +3759,7 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
   if (row) {
     const drawn = drawTitleBlock(model, sheet, row.definition, opts);
     finalPrims.push(...drawn.primitives);
+    images.push(...drawn.images);
     return {
       paper,
       revision: model.revision,
@@ -3936,6 +3959,33 @@ export function markupViewportContext(model: ModelState, sheetId: string, item: 
 }
 
 /**
+ * The words a plan prints on its own (equipment marks, clearance and working
+ * space names, member sizes, run sizes, room names, grid bubbles), as drawn,
+ * without the view's placed notes, dimensions and tags. Paper mm in the view's
+ * own unturned frame (model x / scale, -y / scale), the frame auto-tag plans
+ * in. `assumeTagged`: elements about to carry a tag here, whose own label the
+ * plan then leaves out. Empty for any view but a plan.
+ */
+export function planPrintedText(model: ModelState, rawView: ViewElement, assumeTagged?: ReadonlySet<string>): Extract<Primitive, { kind: "text" }>[] {
+  const view = resolveViewElement(model.elements, rawView);
+  if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") return [];
+  const s = viewScale(view);
+  const { crop, window } = viewCropAndWindow(model, view);
+  const modelCenter = rectCenter(window);
+  // Centred so that modelToPaper(q) is exactly (q.x / s, -q.y / s).
+  const frame: ViewFrame = { center: { x: modelCenter.x / s, y: -modelCenter.y / s }, size: windowPaperSize(window, s), scale: s, modelCenter };
+  const body: Primitive[] = [];
+  const fills: Primitive[] = [];
+  const p = painter(body, fills, [], frame, view, crop, []);
+  const display = displayOf(model, view);
+  const shownParts = new Map<string, PartInstance>();
+  const takenPartBoxes = new PartLabelIndex(s);
+  const firstPartIdx = drawPlan(model, view, p, frame, display, shownParts, takenPartBoxes, undefined, assumeTagged);
+  drawPlanConnections(model, view, p, display, shownParts, takenPartBoxes, firstPartIdx);
+  return body.filter((prim): prim is Extract<Primitive, { kind: "text" }> => prim.kind === "text" && prim.text.trim() !== "");
+}
+
+/**
  * One view on its own, framed with a small margin (the detail editor and view
  * previews). `opts.linked3d`: linked models drawn as context in a saved 3D view.
  */
@@ -4016,7 +4066,19 @@ function drawSheetItems(
         const frame = figureFrame(item.points);
         if (!frame || !item.figure) break;
         if (item.figure.kind === "chart") prims.push(...figurePrimitives(model, item.figure, frame.min, frame.max));
-        else images.push({ itemId: item.id, fileId: item.figure.image.fileId, name: item.figure.image.name, mime: item.figure.image.mime, at: frame.min, size: { x: frame.max.x - frame.min.x, y: frame.max.y - frame.min.y } });
+        else {
+          const image = item.figure.image;
+          // A picture kept in the model prints from its own bytes; a workspace picture from the host's file.
+          images.push({
+            itemId: item.id,
+            fileId: image.fileId ?? `inline:${item.id}`,
+            name: image.name,
+            mime: image.mime,
+            ...(image.uri !== undefined && image.fileId === undefined ? { uri: image.uri } : {}),
+            at: frame.min,
+            size: { x: frame.max.x - frame.min.x, y: frame.max.y - frame.min.y },
+          });
+        }
         break;
       }
       case "field_block": {

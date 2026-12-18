@@ -9,13 +9,19 @@
  * never block the merge.
  */
 import { sessionBranchActions, sliceBranchContext } from "../src/branches";
-import type { AgentSession } from "@permitzip/bim-sync";
+import type { AgentSession, MergeApprovalSource } from "@permitzip/bim-sync";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
+
+/** The server reviews merges (`branches:merge`), with no responsibilities: a proposal has somewhere to go. */
+const MERGE_REVIEWS: MergeApprovalSource = {
+  responsibilitiesFor: async () => ({ responsibilities: [], approvals: [], leads: [], rules: {} }),
+  proposalFor: async () => null,
+};
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const FT = 304.8;
@@ -64,7 +70,7 @@ describe("merge proposal checks (script path)", () => {
 
   beforeAll(async () => {
     installFirstPartyAddOns();
-    models = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
+    models = startInMemoryModelServer({ branches: true, seededModelsOnly: true, merges: MERGE_REVIEWS });
     await models.seed(starterModel("checks"));
     await models.seed(starterModel("other"));
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
@@ -183,12 +189,13 @@ describe("merge proposal evidence belongs to one project and one branch snapshot
     expect(sliceBranchContext(ref, [{ ...ref, state: "closed" }], stored).branch?.proposal).toBeNull();
   });
 
-  it("replaces earlier checks with a visible incomplete result if history is unavailable", async () => {
+  it("replaces earlier checks with a visible incomplete result if neither the preview nor history says what changed", async () => {
     const actions = await sessionBranchActions()({} as never, "west");
     const session = sessionFor(3);
     const saved = await actions.proposeMerge({ session, userId: "reviewer" });
     if (saved.status !== "proposed") throw new Error("expected a proposal");
-    const offline = { ...session, mergeAvailable: () => false, request: async () => ({ type: "history_unavailable" }) } as unknown as AgentSession;
+    // The server answers the preview with something else, and history is unavailable.
+    const offline = { ...session, mergeRequest: async () => ({ type: "merge_apply_result", landed: [], waiting: [], allLanded: false }), request: async () => ({ type: "history_unavailable" }) } as unknown as AgentSession;
     const next = await actions.proposeMerge({ session: offline, userId: "reviewer" });
     expect(next).toMatchObject({ status: "proposed", proposalId: saved.proposalId, checks: { complete: false, blocking: false } });
     expect(await actions.proposals?.({ session })).toMatchObject([{ checks: { complete: false } }]);

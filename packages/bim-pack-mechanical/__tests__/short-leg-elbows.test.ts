@@ -102,14 +102,14 @@ describe("a short duct leg suggests the gentlest elbow that fits, an unvaned mit
   it("a longer override can go back to the same family's default before trying tighter steps", () => {
     const family = "duct.elbow.radius";
     const oversized = jog(RECT14X10, 29, { elbow_rect: { family, params: { r_over_w: 1.5 } } });
-    expect(refusal(m, oversized)).toContain("fittings.elbow_rect = duct.elbow.radius (Smooth radius elbow) leaves room.");
+    expect(refusal(m, oversized)).toContain(`fittings: { elbow_rect: { family: "duct.elbow.radius" } } (Smooth radius elbow) leaves room.`);
     const retried = commit(m, jog(RECT14X10, 29, { elbow_rect: { family } }));
     expect(elbows(retried.model).map((f) => f.params?.r_over_w)).toEqual([1, 1]);
   });
 
   it("round: a 24 in. leg on two r/D 1.5 gored elbows names a smooth elbow at r/D 1, not a mitred one, and that route fits", () => {
     expect(refusal(m, jog(ROUND10, 24))).toBe(
-      `Leg 2 is 2'-0" long, but the two elbows there need 2'-6" (Gored round elbow). Move the point or pick a shorter fitting: fittings.elbow_round = { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } } (Smooth round elbow) leaves room.`,
+      `Leg 2 is 2'-0" long, but the two elbows there need 2'-6" (Gored round elbow). Move the point or pick a shorter fitting: fittings: { elbow_round: { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } } } (Smooth round elbow) leaves room.`,
     );
     const smooth = jog(ROUND10, 24, { elbow_round: { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } } });
     expect(elbows(commit(m, smooth).model).map((f) => [f.family, f.params?.r_over_w])).toEqual([["duct.elbow.round_smooth", 1], ["duct.elbow.round_smooth", 1]]);
@@ -117,13 +117,13 @@ describe("a short duct leg suggests the gentlest elbow that fits, an unvaned mit
   });
 
   it("round: a 16 in. leg steps down to r/D 0.75", () => {
-    expect(refusal(m, jog(ROUND10, 16))).toContain(`fittings.elbow_round = { family: "duct.elbow.round_smooth", params: { r_over_w: 0.75 } } (Smooth round elbow) leaves room.`);
+    expect(refusal(m, jog(ROUND10, 16))).toContain(`fittings: { elbow_round: { family: "duct.elbow.round_smooth", params: { r_over_w: 0.75 } } } (Smooth round elbow) leaves room.`);
     commit(m, jog(ROUND10, 16, { elbow_round: { family: "duct.elbow.round_smooth", params: { r_over_w: 0.75 } } }));
   });
 
   it("round: only when even r/D 0.75 doesn't fit is the unvaned mitred elbow named, as a last resort with why", () => {
     const words = refusal(m, jog(ROUND10, 12));
-    expect(words).toContain("fittings.elbow_round = duct.elbow.mitred (Mitred elbow, no vanes) leaves room, but only as a last resort");
+    expect(words).toContain(`fittings: { elbow_round: { family: "duct.elbow.mitred" } } (Mitred elbow, no vanes) leaves room, but only as a last resort`);
     expect(words).toMatch(LAST_RESORT);
   });
 
@@ -135,9 +135,9 @@ describe("a short duct leg suggests the gentlest elbow that fits, an unvaned mit
   });
 
   it("rectangular: a 24 in. leg takes the radius elbow at r/W 0.75, a 20 in. leg turning vanes, never plain mitred", () => {
-    expect(refusal(m, jog(RECT14X10, 24))).toContain(`fittings.elbow_rect = { family: "duct.elbow.radius", params: { r_over_w: 0.75 } } (Smooth radius elbow) leaves room.`);
+    expect(refusal(m, jog(RECT14X10, 24))).toContain(`fittings: { elbow_rect: { family: "duct.elbow.radius", params: { r_over_w: 0.75 } } } (Smooth radius elbow) leaves room.`);
     const vanes = refusal(m, jog(RECT14X10, 20));
-    expect(vanes).toContain("fittings.elbow_rect = duct.elbow.mitred_vanes (Mitred elbow with turning vanes) leaves room.");
+    expect(vanes).toContain(`fittings: { elbow_rect: { family: "duct.elbow.mitred_vanes" } } (Mitred elbow with turning vanes) leaves room.`);
     expect(vanes).not.toMatch(/last resort/);
     const vaned = jog(RECT14X10, 20, { elbow_rect: { family: "duct.elbow.mitred_vanes" } });
     expect(elbows(commit(m, vaned).model).map((f) => f.family)).toEqual(["duct.elbow.mitred_vanes", "duct.elbow.mitred_vanes"]);

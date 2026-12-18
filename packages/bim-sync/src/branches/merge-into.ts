@@ -122,6 +122,8 @@ export async function computeBranchMergeInto(input: ComputeBranchMergeIntoInput)
     targetDocuments: elementsOfKind(targetModel.elements, "view", "viewport", "drawing_item"),
     ...(input.resolutions && input.resolutions.length > 0 ? { resolutions: input.resolutions } : {}),
     settings: { base: baseSettings, target: targetModel.settings, source: sourceModel.settings },
+    // Conflict words name both branches, never Main (a branch-to-branch merge never touches Main).
+    sides: { receiving: `"${input.target.name}"`, incoming: `"${input.source.name}"` },
   });
   return { base, sourceHead, targetHead, plan };
 }

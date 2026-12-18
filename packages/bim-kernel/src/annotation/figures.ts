@@ -4,6 +4,7 @@ import { estimateTextWidthMm } from "../drawing/table-blocks";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { ModelState, Vec2 } from "../types";
+import { SHEET_IMAGE_MAX_URI_CHARS, readInlinePicture } from "../drawing/inline-picture";
 
 /**
  * Figures on a sheet: a live chart drawn from the model at every print, the
@@ -37,16 +38,37 @@ export const sheetFigureSchema = z.discriminatedUnion("kind", [
       kind: z.literal("image"),
       image: z
         .object({
-          /** Where the host keeps the picture: the host's workspace file id, a file path in standalone. */
-          fileId: z.string().trim().min(1).max(400),
+          /** Where the host keeps the picture: the host's workspace file id, a file path in standalone. Absent: the picture is `uri`. */
+          fileId: z.string().trim().min(1).max(400).optional(),
+          /**
+           * The picture kept in the model (`inline-picture.ts`): a `data:image/png;base64,…` or
+           * `data:image/jpeg;base64,…` URI of at most `SHEET_IMAGE_MAX_URI_CHARS`. A script places one
+           * this way; it prints with no workspace file. Give `fileId` or `uri`, not both.
+           */
+          uri: z.string().min(1).max(SHEET_IMAGE_MAX_URI_CHARS).optional(),
           /** What it is called, for the properties panel and a picture that can't be loaded. */
           name: z.string().trim().min(1).max(200),
           mime: z.enum(SHEET_IMAGE_MIMES),
         })
-        .strict(),
+        .strict()
+        .superRefine((image, ctx) => {
+          if ((image.fileId === undefined) === (image.uri === undefined)) {
+            ctx.addIssue({ code: "custom", message: "A picture needs its workspace file (fileId) or the picture itself (uri), not both." });
+            return;
+          }
+          if (image.uri === undefined) return;
+          const read = readInlinePicture(image.uri);
+          if ("problem" in read) ctx.addIssue({ code: "custom", path: ["uri"], message: read.problem });
+          else if (read.mime !== image.mime) ctx.addIssue({ code: "custom", path: ["mime"], message: `The picture is a ${read.mime === "image/png" ? "PNG" : "JPEG"}; set mime to ${read.mime}.` });
+        }),
     })
     .strict(),
 ]);
+
+/** Whether a figure keeps its picture in the model (gated behind `SHEET_INLINE_IMAGES_FEATURE`). */
+export function figureNeedsInlineImages(figure: SheetFigureSpec | undefined): boolean {
+  return figure?.kind === "image" && figure.image.uri !== undefined;
+}
 
 export type SheetFigureSpec = z.infer<typeof sheetFigureSchema>;
 
