@@ -21,6 +21,7 @@ import {
   allMaterials,
   allVisualAssets,
   asElementId,
+  assemblyMissingLayerWords,
   assemblyThermalSummary,
   boxOf,
   canonicalJson,
@@ -435,8 +436,14 @@ export interface RenderingLayerSetInfo {
   readonly id: string;
   readonly name: string;
   readonly totalThicknessMm: number;
-  readonly rImperial: number;
-  readonly uValueImperial: number;
+  /** Air-film-to-air-film R-value, hr·ft²·°F/Btu. Null when a layer has no thermal conductivity (see `missingThermal`). */
+  readonly rImperial: number | null;
+  /** U-factor, Btu/(hr·ft²·°F). Null when a layer has no thermal conductivity (see `missingThermal`). */
+  readonly uValueImperial: number | null;
+  /** True when every layer's material has a thermal conductivity, so R and U are computed from all of them. */
+  readonly thermalComplete: boolean;
+  /** Each layer that stops the R-value, in words ("layer 3 architecture.concrete has no thermal conductivity"). */
+  readonly missingThermal: readonly string[];
   readonly exteriorMaterialId?: string;
   readonly interiorMaterialId?: string;
   readonly layers: readonly MaterialLayer[];
@@ -1491,8 +1498,10 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       id: set.id,
       name: set.name ?? set.id,
       totalThicknessMm: Math.round(layerSetThicknessMm(set) * 100) / 100,
-      rImperial: Math.round(thermal.rImperial * 100) / 100,
-      uValueImperial: Math.round(thermal.uValueImperial * 1000) / 1000,
+      rImperial: thermal.rImperial === null ? null : Math.round(thermal.rImperial * 100) / 100,
+      uValueImperial: thermal.uValueImperial === null ? null : Math.round(thermal.uValueImperial * 1000) / 1000,
+      thermalComplete: thermal.complete,
+      missingThermal: thermal.missingLayers.map(assemblyMissingLayerWords),
       ...(outer ? { exteriorMaterialId: outer } : {}),
       ...(inner ? { interiorMaterialId: inner } : {}),
       layers: set.layers,

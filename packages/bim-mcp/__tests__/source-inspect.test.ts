@@ -5,6 +5,7 @@
  * error line extraction, ±5-line error / replace-failure excerpts) and their
  * wiring into bim_script_reference, bim_run_script, and bim_check_output.
  */
+import { assertBudget, toolBudget } from "../scripts/budgets";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -452,12 +453,7 @@ describe("MCP tool integration: bim_script_reference, bim_run_script, bim_check_
     const c = await connect(localHost());
     const { tools } = await c.listTools();
     expect(tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
-    // Conservative ~4 chars/token estimate across tool names, descriptions, and JSON schemas.
-    const serialized = JSON.stringify(tools);
-    const estimatedTokens = Math.ceil(serialized.length / 4);
-    const cap = 4_300;
-    process.stdout.write(`Core schema estimate: ${estimatedTokens} of ${cap} tokens used, ${cap - estimatedTokens} remaining.\n`);
-    expect(estimatedTokens).toBeLessThanOrEqual(cap);
+    assertBudget("Core tools", toolBudget(tools));
     await c.close();
   });
 });

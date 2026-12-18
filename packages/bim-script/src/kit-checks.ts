@@ -4,7 +4,7 @@ import {
   type InsulationPenetrationResult, type InsulationPenetrationSpec,
 } from "@permitzip/bim-pack-architecture";
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
-import { ALL_RULES, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { ALL_RULES, findingId, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   ROUTING_ZONE_KINDS,
@@ -19,6 +19,8 @@ import {
   rebaseCommands as kernelRebaseCommands,
   resolveThreeWayMerge,
   routingZoneRuleProblems,
+  elementLevel,
+  surfaceBoundPlacement,
   threeWayMerge,
   threeWayMergeSettings,
   type BimElement,
@@ -167,6 +169,9 @@ export function clashOptionsIssue(spec: { readonly scope?: unknown; readonly min
   return problems.length > 0 ? problems.join(" ") : null;
 }
 
+// These checks require a named top/base surface or end join. Geometric checks can run independently.
+const WALL_ATTACHMENT_RULES = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-end-junction"];
+
 const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   hard: ["clash-hard"],
   self: ["clash-self"],
@@ -175,8 +180,10 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   dedicated_space: ["dedicated-space-intrusion"],
   ceiling: ["duct-ceiling-clearance"],
   placement: ["outside-building", "floating-equipment", "buried-equipment", "no-host"],
-  junctions: ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction"],
-  connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch"],
+  junctions: [...WALL_ATTACHMENT_RULES, "wall-top-structure-gap"],
+  // "connector-open-end" is not a lint rule: one finding per open run end or free part connector, the
+  // same ends checks.openEnds lists, so a connectors check never reports 0 while ends are open.
+  connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch", "connector-open-end"],
   // Add-on rules join by their `coordinationGroup` (the Structural add-on's member clashes, bearing and beam ends on nothing).
   structure: [],
   // Contributed by the Architecture add-on (coordinationGroup "door_clearance"): MEP and components in a door's swing or landing
@@ -356,6 +363,8 @@ export interface ClashReport {
   readonly ids?: { readonly match: "near" | "involving"; readonly given: number; readonly notFound?: readonly string[] };
   /** Rules this check skipped because the firm's or the project's stored settings turned them off, with who and why. Absent: none. */
   readonly turned_off?: readonly RuleTurnedOff[];
+  /** Check types that could not run on part of the scope (e.g. walls with no named junction), so a 0 is not a pass. Absent: none. */
+  readonly not_checked?: readonly ClashNotChecked[];
   readonly findings?: readonly (CompactClashFinding | Finding)[];
 }
 
@@ -602,7 +611,7 @@ export function evaluateClashes(
     );
     wantedLevel = matched?.kind === "level" ? matched.name.toLowerCase() : q;
   }
-  return raw.filter((f) => {
+  const kept = raw.filter((f) => {
     if (rules && !rules.has(f.rule)) return false;
     if (SEVERITY_RANK[f.severity] > minRank) return false;
     if (wantedLevel !== null && !findingOnLevel(f, model, wantedLevel)) return false;
@@ -617,6 +626,79 @@ export function evaluateClashes(
         && !f.elementIds.some(id => idSet.has(id)) && !f.dependencyIds?.some(id => idSet.has(id))) return false;
     return true;
   });
+  const wantsOpenEnds = rules?.has(OPEN_END_RULE) && !only && !(options.skipRules ?? []).includes(OPEN_END_RULE) && minRank >= SEVERITY_RANK.warning;
+  if (!wantsOpenEnds) return kept;
+  const ends = evaluateOpenEnds(model, {
+    scope,
+    ...(options.level ? { level: options.level } : {}),
+    ...(ids && ids.length > 0 ? { ids } : {}),
+  }, touchedIds);
+  return [...kept, ...[...ends.runEnds, ...ends.partConnectors].map((e) => openEndFinding(model, e))];
+}
+
+/** The finding id checks.clashReport gives an open run end or free part connector. */
+export const OPEN_END_RULE = "connector-open-end";
+
+const MM_PER_FT = 304.8;
+
+function openEndFinding(model: ModelState, e: OpenEnd): Finding {
+  const level = e.levelId ? model.elements[e.levelId] : undefined;
+  const what = e.kind === "run_end" ? "run end" : "part connector";
+  const fix = e.kind === "run_end"
+    ? "connect it, cap it with routes.capEnd, or trim/extend it with routes.trimExtend"
+    : "connect it, or mark it with parts.setConnectorDisposition (open_as_designed, capped, future)";
+  return {
+    id: findingId(OPEN_END_RULE, [e.elementId], [], e.port),
+    rule: OPEN_END_RULE,
+    severity: "warning",
+    elementIds: [e.elementId],
+    subject: e.port,
+    at: {
+      level: level?.kind === "level" ? level.name : "",
+      x_ft: Math.round((e.at.x / MM_PER_FT) * 100) / 100,
+      y_ft: Math.round((e.at.y / MM_PER_FT) * 100) / 100,
+      z_ft: Math.round((e.at.z / MM_PER_FT) * 100) / 100,
+    },
+    message: `${e.elementName}: ${e.domain} ${what} ${e.port} is open. ${fix[0]!.toUpperCase()}${fix.slice(1)}.`.slice(0, 160),
+    fix: { tool: "bim_run_script", hint: fix },
+  };
+}
+
+/** Part of a check that had nothing to evaluate. Other rules can still report findings. */
+export interface ClashNotChecked {
+  readonly type: ClashType;
+  readonly count: number;
+  readonly message: string;
+  /** Up to 20 of the elements it could not check. */
+  readonly elementIds: readonly string[];
+}
+
+/** Unavailable attachment checks do not rule out independent geometric findings on the same walls. */
+function junctionsNotChecked(model: ModelState, options: RawClashReportOptions, touchedIds: readonly string[]): ClashNotChecked | null {
+  if (!WALL_ATTACHMENT_RULES.some((rule) => (!options.onlyRules || options.onlyRules.includes(rule)) && !options.skipRules?.includes(rule))) return null;
+  const ids = options.ids && options.ids.length > 0 ? new Set(options.ids) : options.scope === "touched" ? new Set(touchedIds) : null;
+  let levelId: string | null = null;
+  if (options.level) {
+    const q = options.level.trim().toLowerCase();
+    const lv = elementValues(model.elements).find((el) => el.kind === "level" && (el.id.toLowerCase() === q || el.name.toLowerCase() === q));
+    levelId = lv?.id ?? options.level;
+  }
+  const unchecked: string[] = [];
+  for (const wall of elementsOfKind(model.elements, "wall")) {
+    if (ids && !ids.has(wall.id)) continue;
+    if (levelId !== null && elementLevel(model.elements, wall)?.id !== levelId) continue;
+    const bound = surfaceBoundPlacement(wall);
+    const named = Boolean(bound?.topSurface?.elementId || bound?.baseSurface?.elementId);
+    const ends = wall.endAttachments ? Object.values(wall.endAttachments).some(Boolean) : false;
+    if (!named && !ends) unchecked.push(wall.id);
+  }
+  if (unchecked.length === 0) return null;
+  return {
+    type: "junctions",
+    count: unchecked.length,
+    message: `not checked: ${unchecked.length} wall${unchecked.length === 1 ? " has" : "s have"} no named top/base attachment or end join. Only attachment checks require those references. Other junction findings still apply. Bind wall tops and bases with building.wall top/base { to, elementId }.`,
+    elementIds: unchecked.slice(0, 20),
+  };
 }
 
 /** The most findings `checks.clashes` and `checks.clashReport` list at once (`maxFindings` is held to it; `total` still counts every finding). */
@@ -681,8 +763,10 @@ export function evaluateClashReport(
   const turnedOff = clashRulesTurnedOff(model, options);
   const givenIds = options.ids && options.ids.length > 0 ? [...new Set(options.ids)] : null;
   const notFound = givenIds?.filter((id) => !Object.hasOwn(model.elements, id) || !model.elements[id]) ?? [];
+  const notChecked = options.types?.includes("junctions") ? junctionsNotChecked(model, options, touchedIds) : null;
   const report = {
     ...(turnedOff.length > 0 ? { turned_off: turnedOff } : {}),
+    ...(notChecked ? { not_checked: [notChecked] } : {}),
     scope, detail, total: all.length,
     include_linked: effectiveIncludeLinked, linked_models: linkedModels,
     by_severity: bySeverity, by_rule: byRule,

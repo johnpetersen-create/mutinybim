@@ -355,13 +355,13 @@ export default defineScript({
 
 ## mechanical.envelopeSchedule
 
-Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).
+Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest). Pass `codeBasis: "iecc_2021"` with `occupancy: "group_r"` to check against IECC 2021 Tables C402.1.4 and C402.4 (mass walls found from the assembly, glass walls counted as fenestration, WWR 30 %); `simulationBasis.codeLimits` names the tables and `simulationBasis.climateZoneSource` says whether the zone was authored, overridden, taken from a weather station, estimated from the nearest reference station, or assumed (with a warning).
 
 ```ts
 envelopeSchedule(ctx: ScriptContext, spec?: BuildingEnvelopeScheduleSpec): BuildingEnvelopeScheduleResult
 ```
 
-Topics: mechanical, hvac, envelope, ashrae 90.1, ashrae 183, wwr, u-factor, r-value, shgc, thermal mass, thermalMassMode, heatCapacityJPerM2K, plan north, true north, trueAzimuthDeg, surfaces, energyplus, load assumptions, infiltration, lpd, epd, plug load
+Topics: mechanical, hvac, envelope, iecc, iecc 2021, c402, code basis, climate zone, group r, multifamily, curtain wall, ashrae 90.1, ashrae 183, wwr, u-factor, r-value, shgc, thermal mass, thermalMassMode, heatCapacityJPerM2K, plan north, true north, trueAzimuthDeg, surfaces, energyplus, load assumptions, infiltration, lpd, epd, plug load
 
 <details><summary>Example script</summary>
 

@@ -18,6 +18,7 @@ import {
   addTotals,
   allMaterials,
   asElementId,
+  assemblyMissingLayerWords,
   assemblyThermalSummary,
   bagFromTotals,
   builtinPartType,
@@ -126,6 +127,7 @@ import {
 } from "@permitzip/bim-pack-architecture";
 import { doubleTeeOfWidth, isPrecastSection, memberSectionById, sectionProblem, STRUCTURAL_MATERIAL, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
+import { resolveSurfaceThermalAssembly } from "@permitzip/bim-pack-thermal";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, to as qtyIn, type Measure } from "@permitzip/bim-units";
 import { placeAssetMembers } from "./asset-basis-placement";
@@ -2284,19 +2286,70 @@ export const building = {
       if (uValue.needsUpgrade) incompleteFields.push("uValue (legacy text — upgrade to numeric SI)");
       if (rValue.needsUpgrade) incompleteFields.push("rValue (legacy text — upgrade to numeric SI)");
       if (shgc.needsUpgrade) incompleteFields.push("shgc (legacy text — upgrade to numeric)");
+      const layerSet = materialLayerSetId ? layerSetIn(model.elements, materialLayerSetId) : undefined;
+      const layerSetThermal = layerSet ? assemblyThermalSummary(layerSet, { elements: model.elements }) : undefined;
+      const hasAuthoredUR = uValue.parsedNumericSi !== undefined || rValue.parsedNumericSi !== undefined;
+      if (materialLayerSetId && !layerSet) {
+        incompleteFields.push(`material.layer_set ${materialLayerSetId} is not registered by any active add-on`);
+      }
+      for (const m of layerSetThermal?.missingLayers ?? []) {
+        incompleteFields.push(`material.layer_set ${materialLayerSetId}: ${assemblyMissingLayerWords(m)}`);
+      }
+      layerSet?.layers.forEach((l, i) => {
+        const m = l.thicknessMm > 0 ? materialIn(model.elements, l.materialId) : undefined;
+        if (m?.thermalConductivityWPerMK !== undefined && (m.densityKgPerM3 === undefined || m.specificHeatJPerKgK === undefined)) {
+          incompleteFields.push(`material.layer_set ${materialLayerSetId}: layer ${i + 1} ${l.materialId} has no density/specific heat (modelled without mass)`);
+        }
+      });
       if (isGlazedOpening) {
         if (uValue.parsedNumericSi === undefined) incompleteFields.push("uValue (using ASHRAE default)");
         if (shgc.parsedNumericSi === undefined) incompleteFields.push("shgc (using ASHRAE default)");
+      } else if (materialLayerSetId && (!layerSetThermal || !layerSetThermal.complete) && !hasAuthoredUR) {
+        incompleteFields.push("uValue/rValue (the layer set cannot give one, so the ASHRAE default is used)");
       } else if (
-        uValue.parsedNumericSi === undefined &&
-        rValue.parsedNumericSi === undefined &&
+        !hasAuthoredUR &&
         !materialLayerSetId &&
         !(matDef?.thermalConductivityWPerMK && thicknessCandidate && thicknessCandidate > 0)
       ) {
         incompleteFields.push("uValue/rValue or thermal material + thickness (using ASHRAE default)");
       }
-      if (matDef && (matDef.densityKgPerM3 === undefined || matDef.specificHeatJPerKgK === undefined)) {
+      if (!materialLayerSetId && matDef && (matDef.densityKgPerM3 === undefined || matDef.specificHeatJPerKgK === undefined)) {
         incompleteFields.push("material thermal mass (densityKgPerM3 / specificHeatJPerKgK missing — compiles as Material:NoMass)");
+      }
+
+      // What EnergyPlus would get for this assembly, by the compiler's own precedence.
+      let effective: AssemblyThermalInspection["effective"];
+      if (!isGlazedOpening && el.kind !== "opening") {
+        const forKind = el.kind === "element_type" ? (el.forKinds?.[0] ?? "wall") : el.kind;
+        const classId = "classId" in el && typeof el.classId === "string" ? el.classId : "";
+        const category: AnalyticalSurface["category"] =
+          forKind === "wall" ? "exterior_wall" : forKind === "ceiling" ? "ceiling" : forKind === "slab" && !classId.includes("roof") ? "floor_ground" : "roof";
+        const probe = {
+          id: `inspect:${el.id}`,
+          category,
+          sourceElementId: el.id,
+          ...(materialLayerSetId ? { materialLayerSetId } : {}),
+          ...(uValue.parsedNumericSi !== undefined ? { uValue } : {}),
+          ...(rValue.parsedNumericSi !== undefined ? { rValue } : {}),
+        } as unknown as AnalyticalSurface;
+        const resolved = resolveSurfaceThermalAssembly(model, probe);
+        if (resolved.layerSetIssue && !resolved.layerSetMissing) incompleteFields.push(resolved.layerSetIssue);
+        const source: NonNullable<AssemblyThermalInspection["effective"]>["source"] =
+          resolved.thermalMassMode === "default"
+            ? "default"
+            : resolved.layerSetId && !resolved.authoredTarget
+              ? "layer_set"
+              : hasAuthoredUR
+                ? "authored"
+                : "material";
+        effective = {
+          source,
+          constructionName: resolved.constructionName,
+          uValueWPerM2K: resolved.uValueWPerM2K,
+          rSiM2KPerW: resolved.totalRSiM2KPerW,
+          heatCapacityJPerM2K: resolved.heatCapacityJPerM2K,
+          warnings: resolved.warnings,
+        };
       }
 
       const name =
@@ -2330,10 +2383,12 @@ export const building = {
             }
           : {}),
         ...(materialLayerSetId ? { materialLayerSetId } : {}),
+        ...(layerSetThermal ? { layerSetThermal } : {}),
         ...(boundaryCondition ? { boundaryCondition } : {}),
         uValue,
         rValue,
         shgc,
+        ...(effective ? { effective } : {}),
         incompleteFields,
       };
     });
@@ -3183,10 +3238,24 @@ export interface AssemblyThermalInspection {
     readonly shgc?: number;
   };
   readonly materialLayerSetId?: string;
+  /** R/U of the declared layer set from its layers (null R/U and `missingLayers` when a layer lacks a conductivity). */
+  readonly layerSetThermal?: AssemblyThermalSummary;
   readonly boundaryCondition?: string;
+  /** Authored on the element or its type; `source: "missing"` when neither authors one (see `effective` for what is used). */
   readonly uValue: ParsedThermalValue;
   readonly rValue: ParsedThermalValue;
   readonly shgc: ParsedThermalValue;
+  /** The U/R EnergyPlus gets for an opaque assembly, by the compiler's precedence: authored, layer set, material, or the default. */
+  readonly effective?: {
+    readonly source: "authored" | "layer_set" | "material" | "default";
+    readonly constructionName: string;
+    readonly uValueWPerM2K: number;
+    /** Air film to air film, m²·K/W. */
+    readonly rSiM2KPerW: number;
+    readonly heatCapacityJPerM2K: number;
+    readonly warnings: readonly string[];
+  };
+  /** Everything that must be authored before the result is the assembly's own, in words (empty only when nothing is missing). */
   readonly incompleteFields: readonly string[];
 }
 

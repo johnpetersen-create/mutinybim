@@ -107,6 +107,31 @@ every pull request runs the **proof-pack** check on its commits.
 Model server tests that need Postgres run against a throwaway local database.
 See `services/bim-authority/README.md`.
 
+### Check the script reference and tool budgets
+
+Run `npm run reference:budget` on your branch. The full response to
+`bim_script_reference({})` must stay below 7,000 characters. The ten core tools
+together must fit in 4,300 estimated tokens (serialized characters divided by
+four, rounded up). The report shows which hints and titles fit, the largest
+sections, and each tool's description and schema sizes in characters.
+The report also measures the opt-in guide and listing. To use that mode,
+start the MCP server with `MUTINYBIM_REFERENCE_INDEX=programmable` and call
+`bim_script_reference({})`. For example, pass
+`{ discover: "kit => kit.list('routes.').names.slice(0, 5).map(n => [n, kit.signature(n)])" }`
+to read five signatures in one call. Discovery reads only the kit catalog.
+Each query gets 16 reads, 2.5 seconds after runner startup and 128 MB of V8
+old space. Use plain arrays. Binary buffers are unavailable because their
+storage falls outside that heap limit. Repeat the query with
+`offset` set to `next_offset` to fetch another 6,000-character page.
+
+Use `npm run --silent reference:budget -- --json` for machine-readable output.
+The report only reads the current checkout. The cap tests enforce the limits.
+
+Changes that fit separately can overflow together. From a clean working tree,
+run `git fetch origin`, then `git merge --no-commit --no-ff origin/main`.
+Run the report again on the combined result. If a merge is in progress, run
+`git merge --abort` to return to your branch.
+
 ## The bedrock rule: build on the kernel, never beside it
 
 MutinyBIM serves every trade from one shared kernel. Every change follows

@@ -156,12 +156,13 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
       title: "Summarize a MutinyBIM model",
       annotations: READ_ONLY_TOOL,
       description:
-        "Counts by kind, areas, systems, serviceLinks, linked_models, issues, not-placed, decisions, questions, revision, and branches. Start here, then read one area.",
+        "Start here to choose one area to read. Get the revision, counts by kind, areas, systems, issues and unplaced items (notPlacedYet). " +
+        "When available, see serviceLinks, linked_models, decisions, questions and branches. If model_id already names a branch, a different branch argument is refused.",
       inputSchema: {
         ...target,
         ...BRANCH_ARG,
         ...area,
-        questions: z.string().trim().min(1).max(60).optional().describe('"all" or an audience (e.g. "architect") for open questions and draft email text (never sent).'),
+        questions: z.string().trim().min(1).max(60).optional().describe('Use "all" for every status or an audience like "architect" to draft an email about open questions. Nothing is sent.'),
       },
     },
     async (args, extra) => {
@@ -254,18 +255,19 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
       title: "Find MutinyBIM elements",
       annotations: READ_ONLY_TOOL,
       description:
-        "List elements by kind, class, area, and discipline (inches, feet, CFM) with service links and revision. Filter by level/zone on large models.",
+        "On large models, pass level and optionally zone. Filter by kind, class or discipline to get elements (inches, feet, CFM), service links and revision. " +
+        "The default limit is 50. An unknown class returns an error.",
       inputSchema: {
         ...target,
         ...BRANCH_ARG,
         ...area,
         kinds: z.array(z.enum([...ELEMENT_KINDS, "submittal", "divergence"] as const)).max(ELEMENT_KINDS.length + 2).optional(),
-        class: z.string().min(1).max(120).optional().describe("A class id (built-in, add-on or firm, e.g. mep.receptacle): its elements and its subclasses'."),
+        class: z.string().min(1).max(120).optional().describe("Use a built-in, add-on or firm ID like mep.receptacle. Matches include subclasses."),
         discipline: z.enum([...DISCIPLINES, "documentation"] as const).optional(),
         ids: z.array(z.string().min(1).max(200)).max(200).optional(),
         limit: z.number().int().min(1).max(500).optional(),
-        why: z.boolean().optional().describe("Explain the first 25 elements. Requirements include IDs. Direct manual citations report the project's recorded status only."),
-        if_removed: z.array(z.string().min(1).max(200)).max(50).optional().describe("Element ids: what code requirements re-open, and the quantity changes, if they were taken out. Nothing changes."),
+        why: z.boolean().optional().describe("Show requirement IDs for the first 25 elements. Manual citations show only the recorded status."),
+        if_removed: z.array(z.string().min(1).max(200)).max(50).optional().describe("Simulate removing up to 50 element IDs to see which code requirements reopen and how quantities change."),
       },
     },
     async (args, extra) => {
@@ -309,7 +311,7 @@ export function registerBimNetworkReadTools(server: McpServer, rawHost: ReadTool
       title: "Inspect a connected system",
       annotations: READ_ONLY_TOOL,
       description:
-        "Connections and upstream path to equipment with airflow for one element. Use before editing a branch, run, or terminal.",
+        "Before editing a branch, run or terminal, trace one element's connections, airflow and upstream path to equipment. If the element is missing, check the ID and loaded area.",
       inputSchema: { ...target, ...BRANCH_ARG, ...area, element_id: z.string().min(1).max(200) },
     },
     async (args, extra) => {
@@ -330,7 +332,9 @@ export function registerBimNetworkReadTools(server: McpServer, rawHost: ReadTool
     {
       title: "List MutinyBIM validation issues",
       annotations: READ_ONLY_TOOL,
-      description: "Model invariant issues (element IDs, revision). Use checks.openEnds / checks.clashes for open ends.",
+      description:
+        "Check model invariants. Get the revision and up to 50 issues by default, with element IDs. If the level name is ambiguous, retry with its ID. " +
+        "For open ends, use checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: 'issue' }).",
       inputSchema: { ...target, ...BRANCH_ARG, ...area, limit: z.number().int().min(1).max(500).optional() },
     },
     async (args, extra) => {

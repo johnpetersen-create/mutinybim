@@ -5149,12 +5149,7 @@ function SectionMarkerLinks({
       const srcView = backRef ? model.elements[backRef.sourceViewId] : undefined
       const srcName = srcView?.kind === 'view' ? ` — ${srcView.name}` : ''
       const arrow = viewportNorthArrow(model, viewport, view)
-      const northCenter = arrow
-        ? {
-            x: layout.ruleEndX + NORTH_ARROW_RADIUS_MM + 8 + (viewport.northArrowOffsetMm?.x ?? 0),
-            y: layout.titleY + 7 + (viewport.northArrowOffsetMm?.y ?? 0),
-          }
-        : null
+      const northCenter = arrow ? layout.northArrowCenter : null
       out.push({
         key: `vptitle:${viewport.id}`,
         viewport,
@@ -5666,7 +5661,7 @@ function SectionMarkerLinks({
                   const deltaY = drag.curPaper.y - drag.originPaper.y
                   setDrag(null)
                   if (!wasMoved) return
-                  const curOff = vt.viewport.titleOffsetMm ?? { x: 0, y: 0 }
+                  const curOff = vt.layout.titleOffsetMm
                   submit(
                     { type: 'set_viewport_title', viewportId: vt.viewport.id, titleOffsetMm: { x: Math.round((curOff.x + deltaX) * 10) / 10, y: Math.round((curOff.y + deltaY) * 10) / 10 } },
                     `Move ${vt.view.name} title`,
@@ -5718,7 +5713,7 @@ function SectionMarkerLinks({
                     else onOpenView(vt.backRef!.sourceViewId)
                     return
                   }
-                  const curOff = vt.viewport.titleOffsetMm ?? { x: 0, y: 0 }
+                  const curOff = vt.layout.titleOffsetMm
                   submit(
                     { type: 'set_viewport_title', viewportId: vt.viewport.id, titleOffsetMm: { x: Math.round((curOff.x + deltaX) * 10) / 10, y: Math.round((curOff.y + deltaY) * 10) / 10 } },
                     `Move ${vt.view.name} title`,

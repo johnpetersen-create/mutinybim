@@ -36,6 +36,14 @@ describe("search: a namespace's own name finds its functions", () => {
     expect(names(query)[0]).toBe(target);
   });
 
+  it.each([
+    ["which branch am I on?", "branches.current"],
+    ["request review before merging to Main", "branches.proposeMerge"],
+    ["submit branch for approval", "branches.proposeMerge"],
+  ])("finds the hosted branch action for '%s'", (query, target) => {
+    expect(names(query)[0]).toBe(target);
+  });
+
   it("keeps a specific query's best match first", () => {
     expect(names("close branch")[0]).toBe("branches.close");
     expect(names("merge branch")[0]).toBe("branches.proposeMerge");

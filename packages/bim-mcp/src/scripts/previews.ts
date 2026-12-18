@@ -1,3 +1,4 @@
+import { KEPT_SCRIPT_HOURS } from "@permitzip/bim-script";
 import { createHash } from "node:crypto";
 import { assistantSelectionContextSchema, canonicalJson, type AssistantSelectionContext } from "@permitzip/bim-kernel";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
@@ -30,7 +31,7 @@ import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
  */
 
 /** How long a kept script (and its previews) can be used: longer than a day, so an approval that waited overnight still lands. */
-export const KEPT_SCRIPT_KEEP_MS = 36 * 60 * 60_000;
+export const KEPT_SCRIPT_KEEP_MS = KEPT_SCRIPT_HOURS * 60 * 60_000;
 /** Previews remembered per script (the newest win). */
 export const KEPT_PREVIEWS_MAX = 8;
 export const KEPT_SCRIPT_ID = /^scr_[a-f0-9]{32}$/;
