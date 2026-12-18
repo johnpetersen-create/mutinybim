@@ -9,7 +9,7 @@
  *
  * Fails on the old code: `create_element` refused `sectionOutline`, and every beam and column was a box.
  */
-import { beamSectionMesh, columnSectionPlan, extrudeSection, memberSectionOutline, sectionOutlineProblem, sectionProperties, type Beam, type Column, type SectionPoint } from "../src";
+import { beamSectionMesh, beamSectionPieces, columnSectionPieces, columnSectionPlan, convexSections, extrudeSection, memberSectionOutline, sectionOutlineProblem, sectionProperties, type Beam, type Column, type SectionPoint } from "../src";
 import { elementSolid } from "../src/drawing/solids";
 import { measureElement } from "../src/qto/measure";
 import { element, twoLevels, type Log } from "./a13a-fixtures";
@@ -222,6 +222,26 @@ describe("a member's own section outline", () => {
       }
     }
     expect([...edges.values()].every((n) => n === 2)).toBe(true);
+  });
+
+  it("gives clash checks the outline as convex pieces that fill it once, split once, the same way as a precast tee's", () => {
+    const m = members();
+    const outline = memberSectionOutline(beam(m))!;
+    const sections = convexSections(outline)!;
+    // An I splits into its two flanges and its web, not a box over its sides.
+    expect(sections).toHaveLength(3);
+    const area = (ring: readonly SectionPoint[]) => sectionProperties(ring).areaMm2;
+    expect(sections.reduce((sum, ring) => sum + area(ring), 0)).toBeCloseTo(I_AREA, 6);
+    expect(convexSections(outline)).toBe(sections);
+    const pieces = beamSectionPieces(beam(m), 0)!;
+    expect(pieces).toHaveLength(3);
+    // The pieces reach the beam's top (3000) and its bottom, and no further.
+    const zs = pieces.flatMap((p) => [...p.r0, ...p.r1].map((q) => q.z));
+    expect([Math.min(...zs), Math.max(...zs)]).toEqual([2700, 3000]);
+    const column = element(m.head, "c") as Column;
+    expect(columnSectionPieces(column, 0, 3500)).toHaveLength(3);
+    // A section the bands can't fill exactly falls back to its triangles, never a piece short.
+    expect(convexSections([{ x: 0, y: 0 }, { x: 1, y: 0 }])).toBeNull();
   });
 
   it("checks a stored outline once, not on every read: every reader shares one checked copy", () => {

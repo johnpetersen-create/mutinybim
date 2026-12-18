@@ -1,4 +1,6 @@
 import { triangulateSimplePolygon } from "../drawing/polygon-clip";
+import { areaConvexPieces } from "../placement/area-pieces";
+import type { ConvexLoft } from "../registry/kind-row-faces";
 import { selfIntersects } from "../spaces/space-geometry";
 import type { Beam, BimElement, Column, SectionPoint, Vec2 } from "../types";
 
@@ -329,43 +331,78 @@ export function uprightSectionMesh(plan: readonly Vec2[], z0: number, z1: number
   return { positionsMm, indices };
 }
 
-/** One convex piece of a member's own section: a triangle of its outline at each end, world mm. */
-export interface SectionPiece {
-  readonly r0: readonly { readonly x: number; readonly y: number; readonly z: number }[];
-  readonly r1: readonly { readonly x: number; readonly y: number; readonly z: number }[];
+/** One convex piece of a member's section swept along it, world mm (a clash body's `ConvexLoft`). */
+export type SectionPiece = ConvexLoft;
+
+/** Each section's convex pieces, worked out once per outline array (a stored outline, a catalogue row). */
+const CONVEX_SECTIONS = new WeakMap<readonly SectionPoint[], readonly (readonly SectionPoint[])[] | null>();
+
+/**
+ * A section split into convex pieces that fill it once, for clash and clearance checks: the bands between level cut
+ * lines (`areaConvexPieces`: a double tee's flange and each stem, an I's flanges and web, an angle's two legs). When
+ * those don't add up to the section's area, its cap triangles; null when neither does, so a body is never tested
+ * with a piece missing. Worked out once per outline array.
+ */
+export function convexSections(profile: readonly SectionPoint[]): readonly (readonly SectionPoint[])[] | null {
+  const hit = CONVEX_SECTIONS.get(profile);
+  if (hit !== undefined) return hit;
+  let out: readonly (readonly SectionPoint[])[] | null = null;
+  if (profile.length >= 3) {
+    const o = profile[0]!;
+    const areaOf = (ring: readonly SectionPoint[]) => Math.abs(area2(ring.map((q) => ({ x: q.x - o.x, y: q.y - o.y })))) / 2;
+    const want = areaOf(profile);
+    const bands = areaConvexPieces(profile)
+      .map((piece) => piece.filter((q, i) => {
+        const prev = piece[(i + piece.length - 1) % piece.length]!;
+        return Math.hypot(q.x - prev.x, q.y - prev.y) > 1e-6;
+      }))
+      .filter((piece) => piece.length >= 3);
+    const got = bands.reduce((sum, piece) => sum + areaOf(piece), 0);
+    if (want > 0 && Math.abs(got - want) <= 1e-3 + want * 1e-7) out = bands;
+    else {
+      const tris = capTriangles(profile);
+      out = tris ? tris.map((t) => t.map((i) => profile[i]!)) : null;
+    }
+  }
+  CONVEX_SECTIONS.set(profile, out);
+  return out;
 }
 
 /**
- * A beam with its own outline as convex pieces (the outline's triangles swept along its line), world mm, for tests
- * that need convex bodies (clash). Null when it has none.
+ * `extrudeSection`'s body as convex pieces: each of `convexSections(profile)` swept the same way, from `start` (top at
+ * `zStart`) to `end` (top at `zEnd`). Together they are the member exactly. Empty when the section has none.
  */
-export function beamSectionPieces(el: Beam, floorMm: number): readonly SectionPiece[] | null {
-  const outline = memberSectionOutline(el);
-  const dx = el.end.x - el.start.x;
-  const dy = el.end.y - el.start.y;
+export function sweptSectionPieces(profile: readonly SectionPoint[], start: Vec2, end: Vec2, zStart: number, zEnd: number): readonly SectionPiece[] {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
   const len = Math.hypot(dx, dy);
-  if (!outline || len < 1e-3) return null;
-  const box = sectionOutlineBox(outline);
-  const z = beamTopZ(el, floorMm, box.depth);
+  const sections = len < 1e-3 ? null : convexSections(profile);
+  if (!sections) return [];
   const nx = -dy / len;
   const ny = dx / len;
-  const at = (q: Vec2, base: Vec2, top: number) => ({ x: base.x + nx * q.x, y: base.y + ny * q.x, z: top + q.y - box.maxY });
-  const tris = capTriangles(outline);
-  if (!tris) return null;
-  return tris.map((t) => {
-    const tri = t.map((i) => outline[i]!);
-    return { r0: tri.map((q) => at(q, el.start, z.start)), r1: tri.map((q) => at(q, el.end, z.end)) };
-  });
+  const ring = (section: readonly SectionPoint[], base: Vec2, z: number) => section.map((q) => ({ x: base.x + nx * q.x, y: base.y + ny * q.x, z: z + q.y }));
+  return sections.map((section) => ({ r0: ring(section, start, zStart), r1: ring(section, end, zEnd) }));
 }
 
-/** A column with its own outline as convex pieces (its plan's triangles from `z0` to `z1`), world mm. Null when it has none. */
+/** A beam with its own outline as convex pieces swept along its line, world mm, for clash. Null when it has none. */
+export function beamSectionPieces(el: Beam, floorMm: number): readonly SectionPiece[] | null {
+  const outline = memberSectionOutline(el);
+  if (!outline) return null;
+  const box = sectionOutlineBox(outline);
+  const z = beamTopZ(el, floorMm, box.depth);
+  // The top of the section is the beam's top: the stored outline (split once) is lowered by its own top.
+  const pieces = sweptSectionPieces(outline, el.start, el.end, z.start - box.maxY, z.end - box.maxY);
+  return pieces.length > 0 ? pieces : null;
+}
+
+/** A column with its own outline as convex pieces (its plan's, turned and placed) from `z0` to `z1`, world mm. Null when it has none. */
 export function columnSectionPieces(el: Column, z0: number, z1: number): readonly SectionPiece[] | null {
-  const plan = columnSectionPlan(el);
-  if (!plan || !(z1 > z0)) return null;
-  const tris = capTriangles(plan);
-  if (!tris) return null;
-  return tris.map((t) => {
-    const tri = t.map((i) => plan[i]!);
-    return { r0: tri.map((q) => ({ x: q.x, y: q.y, z: z0 })), r1: tri.map((q) => ({ x: q.x, y: q.y, z: z1 })) };
-  });
+  const outline = memberSectionOutline(el);
+  const sections = outline && z1 > z0 ? convexSections(outline) : null;
+  if (!sections) return null;
+  const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const at = (q: SectionPoint, z: number) => ({ x: el.position.x + q.x * cos - q.y * sin, y: el.position.y + q.x * sin + q.y * cos, z });
+  return sections.map((section) => ({ r0: section.map((q) => at(q, z0)), r1: section.map((q) => at(q, z1)) }));
 }

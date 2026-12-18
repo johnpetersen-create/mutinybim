@@ -1,10 +1,10 @@
-import { beamTopZ, columnVerticalSpan, extrudeSection, memberSectionOutline, type BimElement, type ClassSolidPart, type ClassSolidsRow, type Vec2 } from "@permitzip/bim-kernel";
+import { beamTopZ, columnVerticalSpan, convexSections as kernelConvexSections, extrudeSection, memberSectionOutline, sweptSectionPieces, type BimElement, type ClassSolidPart, type ClassSolidsRow, type ConvexLoft, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { STRUCT_KEYS } from "./frame";
 import { STRUCTURAL_MATERIAL } from "./materials";
 import { sectionById } from "./sections";
-import { precastSectionById, withFlangeWidth, type PrecastSection } from "./sections-precast";
+import { precastSectionById, withFlangeWidth, type PrecastSection, type ProfilePoint } from "./sections-precast";
 
 /**
  * Structural 3D & section solids (`kernel.class_solids`):
@@ -17,6 +17,8 @@ import { precastSectionById, withFlangeWidth, type PrecastSection } from "./sect
  *   (`sections-precast.ts`: double tee, inverted tee, L-beam, rectangular
  *   beam, spandrel) extruded from the beam's start to its end as one closed
  *   triangle mesh, so 3D views shade it and sections cut its real outline.
+ *   The mesh carries the same profile as convex pieces (`convex`), so clash
+ *   checks test a double tee's flange and stems and leave its troughs open.
  * - Pad footings (`struct.footing_pad`): concrete pad footing prism extending
  *   below its top-of-footing elevation by `struct.footing_thickness_mm`
  *   (default 18" = 457.2 mm).
@@ -207,9 +209,25 @@ export function precastSectionOf(elements: Elements, el: BimElement): PrecastSec
   return sec ? withFlangeWidth(sec, elementTypeValue(elements, el, STRUCT_KEYS.flangeWidth)) : null;
 }
 
-
 /** The kernel's section sweep, under the name this pack has always exported it by. */
 export const extrudeProfile = extrudeSection;
+
+/**
+ * A profile split into convex sections that fill it once (a double tee's flange and each stem, an inverted tee's web
+ * and ledge band), worked out once per profile: the kernel's split, the same one a member's own outline uses.
+ */
+export function convexSections(profile: readonly ProfilePoint[]): readonly (readonly ProfilePoint[])[] {
+  return kernelConvexSections(profile) ?? [];
+}
+
+/**
+ * The convex pieces of `extrudeProfile`'s body, for clash and clearance checks: each convex section of the profile,
+ * swept the same way (the kernel's `sweptSectionPieces`). Together they are the member exactly, so what hangs in a
+ * double tee's trough, between its stems, is clear of it, and what crosses a stem is not.
+ */
+export function sweptConvexPieces(profile: readonly ProfilePoint[], start: Vec2, end: Vec2, zStart: number, zEnd: number): readonly ConvexLoft[] {
+  return sweptSectionPieces(profile, start, end, zStart, zEnd);
+}
 
 export const PRECAST_BEAM_BODY: ClassSolidsRow = {
   classId: "struct.beam_precast",
@@ -221,7 +239,9 @@ export const PRECAST_BEAM_BODY: ClassSolidsRow = {
     const z = beamTopZ(el, ctx.floorMm, to(sec.depth, "mm"));
     const mesh = extrudeProfile(sec.profile, el.start, el.end, z.start, z.end);
     if (!mesh) return null;
-    return [{ shape: { form: "mesh", positionsMm: mesh.positionsMm, indices: mesh.indices, materialId: STRUCTURAL_MATERIAL.precastConcrete, category: "structure", role: "architecture" } }];
+    // The convex pieces are the same section: clash checks test the flange and the stems, never a box over the troughs.
+    const convex = sweptConvexPieces(sec.profile, el.start, el.end, z.start, z.end);
+    return [{ shape: { form: "mesh", positionsMm: mesh.positionsMm, indices: mesh.indices, materialId: STRUCTURAL_MATERIAL.precastConcrete, convex, category: "structure", role: "architecture" } }];
   },
 };
 

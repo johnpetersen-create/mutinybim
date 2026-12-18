@@ -315,6 +315,8 @@ interface Props {
   onClosePublishedReview?: () => void
   onPublishedReviewDetails?: () => void
   publishedReviewDetailsLabel?: string
+  /** Compare the merge preview against the parent through authorized history reads. */
+  compareMergeItems?: boolean
   /** Display the connected branch in host controls. Clear it on disconnect or navigation. */
   onBranchChange?: (branch: Pick<BranchRef, 'branchId' | 'name'> | null) => void
 }
@@ -372,7 +374,7 @@ function RibbonTrailing({ targetId, children }: { targetId: string; children: Re
 /** The project's black-only printing choice (Sheets › Black only), re-read only when the model changes. */
 const printBlackOnlySelector: ModelSelector<boolean> = (snapshot) => (snapshot.model ? organizationOf(snapshot.model).printBlackOnly : false)
 
-export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
+export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
@@ -5760,6 +5762,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     submit={(command, label) => submitWithUndo(command, label)}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
                     onClose={() => setCoordinationOpen(false)}
+                    onReviewMerge={connectedBranch && !mergeBlocked ? () => {
+                      setCoordinationOpen(false)
+                      setHistoryDialog('propose_merge')
+                    } : undefined}
                     questions={{
                       model: shown,
                       projectName,
@@ -6172,6 +6178,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             projectId={projectId}
             branchId={onBranch.branchId}
             targetName={mergeTarget.name}
+            targetId={compareMergeItems ? mergeTarget.id : undefined}
+            branchChannel={compareMergeItems && connectedBranch && !mergeBlocked ? syncChannel : null}
             blockedReason={mergeBlocked}
             requestPreview={requestMergePreview}
             requestApply={requestMergeApply}

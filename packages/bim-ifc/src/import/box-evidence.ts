@@ -1,6 +1,6 @@
 import type { ImportPoint, ImportProduct } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepToken } from "../read";
-import { apply, numberList, type Frame, type GeometryReader } from "./geometry";
+import { apply, compose, numberList, type Frame, type GeometryReader } from "./geometry";
 
 // Bound the additional evidence retained per source product, including subdivided sides.
 const MAX_BOX_FACES = 4096;
@@ -14,13 +14,54 @@ const single = (items: readonly StepToken[]): StepToken | undefined => items.len
 
 /** A single body in an unambiguous map frame. The normal shape reader applies the target transform. */
 function mapItem(geo: GeometryReader, ref: StepToken | undefined): StepToken | undefined {
+  return mapped(geo, ref)?.item;
+}
+
+/** `mapItem`, with the representation it is in. */
+function mapped(geo: GeometryReader, ref: StepToken | undefined): { readonly item: StepToken; readonly rep: ReadEntity } | undefined {
   const map = geo.entity(ref);
   if (map?.type !== "IFCREPRESENTATIONMAP" || !geo.readsAxisPlacement(map.args[0], 3) || !geo.isBody(map.args[1])) return;
   const { o, x, z } = geo.axis2(map.args[0]);
   if (o.x || o.y || o.z || x.x !== 1 || x.y || x.z || z.x || z.y || z.z !== 1) return;
   const rep = geo.entity(map.args[1]);
-  return rep?.type === "IFCSHAPEREPRESENTATION" ? single(list(rep.args[3])) : undefined;
+  const item = rep?.type === "IFCSHAPEREPRESENTATION" ? single(list(rep.args[3])) : undefined;
+  return rep && item ? { item, rep } : undefined;
 }
+
+/** The faceted shapes whose faces are read one by one. */
+const FACED = new Set(["IFCFACETEDBREP", "IFCFACEBASEDSURFACEMODEL", "IFCSHELLBASEDSURFACEMODEL", "IFCTRIANGULATEDFACESET", "IFCPOLYGONALFACESET"]);
+
+/**
+ * A map target that only turns and moves (`IfcCartesianTransformationOperator3D` with no scale, or a scale of 1, and
+ * axes that are square and right-handed), as a frame; undefined for any other. Each axis left unset must be the
+ * plain one, as each set one must be a direction: anything the operator would have to work out stays unread.
+ */
+function rigidTarget(geo: GeometryReader, ref: StepToken | undefined): Frame | undefined {
+  const target = geo.entity(ref);
+  if (target?.type !== "IFCCARTESIANTRANSFORMATIONOPERATOR3D" || target.args.length !== 5) return;
+  const [ax, ay, at, scale, az] = target.args;
+  if (scale?.kind !== "null" && !(scale?.kind === "number" && scale.value === 1)) return;
+  const axis = (t: StepToken | undefined, plain: ImportPoint): ImportPoint | undefined => {
+    if (t?.kind === "null") return plain;
+    const d = geo.entity(t);
+    if (d?.type !== "IFCDIRECTION" || !numberList(d.args[0], 3)) return;
+    const [x, y, z] = d.args[0].items.map((v) => v.value);
+    const length = Math.hypot(x!, y!, z!);
+    return length > 0 ? { x: x! / length, y: y! / length, z: z! / length } : undefined;
+  };
+  const x = axis(ax, { x: 1, y: 0, z: 0 }), y = axis(ay, { x: 0, y: 1, z: 0 }), z = axis(az, { x: 0, y: 0, z: 1 });
+  const point = geo.entity(at);
+  const o = point?.type === "IFCCARTESIANPOINT" && numberList(point.args[0], 3) ? geo.point(at) : null;
+  if (!x || !y || !z || !o) return;
+  const dot = (a: ImportPoint, b: ImportPoint) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const right = { x: x.y * y.z - x.z * y.y, y: x.z * y.x - x.x * y.z, z: x.x * y.y - x.y * y.x };
+  // A mirror (left-handed axes) or shear (axes not square) isn't a turn: its faces would come in turned inside out or skewed.
+  if (Math.abs(dot(x, y)) > SQUARE || Math.abs(dot(x, z)) > SQUARE || Math.abs(dot(y, z)) > SQUARE || dot(right, z) < 1 - SQUARE) return;
+  return { o, x, y, z };
+}
+
+// How far from square a target's axes may be: a file writes directions to about 12 digits.
+const SQUARE = 1e-9;
 
 /** Only positive axis-aligned scales and translations. Other transforms need independent frame evidence. */
 function simpleTarget(geo: GeometryReader, ref: StepToken | undefined): boolean {
@@ -48,15 +89,28 @@ export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, sh
   const item = geo.entity(ref);
   if (!item) return;
   if (item.type === "IFCMAPPEDITEM") {
-    if (fromType || !simpleTarget(geo, item.args[1])) return;
-    return geo.exactProfile(mapItem(geo, item.args[0])) ?? undefined;
+    if (fromType) return;
+    // A faceted shape through a map that only turns and moves it: its faces, placed by the map and then the product.
+    const source = mapped(geo, item.args[0]);
+    const inner = geo.entity(source?.item);
+    if (source && inner && FACED.has(inner.type)) {
+      const turn = rigidTarget(geo, item.args[1]);
+      return turn ? facedEvidence(geo, compose(frame, turn), scale, inner, source.rep.args[0]) : undefined;
+    }
+    if (!simpleTarget(geo, item.args[1])) return;
+    return geo.exactProfile(source?.item) ?? undefined;
   }
   if (item.type === "IFCEXTRUDEDAREASOLID") return geo.exactProfile(ref) ?? undefined;
   if (fromType) return;
+  return facedEvidence(geo, frame, scale, item, body?.args[0]);
+}
+
+/** The faces of a faceted shape placed by `frame`, with its representation's precision. */
+function facedEvidence(geo: GeometryReader, frame: Frame, scale: number, item: ReadEntity, context: StepToken | undefined): ImportProduct["geometry"]["boxEvidence"] {
   const faces = item.type === "IFCTRIANGULATEDFACESET" || item.type === "IFCPOLYGONALFACESET"
     ? faceSet(geo, frame, scale, item) : shell(geo, frame, item);
   if (!faces) return;
-  const precisionMm = bodyPrecisionMm(geo, body?.args[0], scale);
+  const precisionMm = bodyPrecisionMm(geo, context, scale);
   return precisionMm === undefined ? { faces } : { faces, precisionMm };
 }
 

@@ -24,7 +24,7 @@ import { computeBranchRebase } from "./rebase";
 import { BranchRefusal, InMemoryBranchRegistry, type InMemoryRegistrySnapshot } from "./registry";
 import { BranchService } from "./service";
 import type { BranchMergeIntoHost } from "./merge-into";
-import type { MergeApprovalSource } from "../merge/engine";
+import type { MergeApprovalSource, MergeSides } from "../merge/engine";
 import { sequencerLander } from "../merge/lander";
 import { mergeSessionHandler } from "../merge/session";
 import type { ConnectionLineage } from "../authorization";
@@ -32,6 +32,15 @@ import { lineageHistory } from "../lineages/history";
 import { LINEAGE_CHECKPOINT_EVERY, lineageCheckpointBody, openLineageHead, type LineageCheckpointStore, type OpenedLineageHead } from "../lineages/checkpoints";
 import type { LineageRow } from "../lineages/rights";
 import { LineageService, lineageActKey, type LineageActRecorder } from "../lineages/service";
+
+/** A host with authenticated sessions can bind the shared merge handler to
+ * each branch, recheck grants before each landing and persist its receipt. */
+export type InMemoryMergeSession = (input: {
+  readonly sides: () => Promise<MergeSides>;
+  readonly branchModelId: string;
+  readonly branch: Sequencer;
+  readonly parent: Sequencer;
+}) => NonNullable<HubOptions["merge"]>;
 
 export interface ServedModel {
   readonly store: InMemoryCommitStore;
@@ -117,7 +126,7 @@ export class InMemoryBranchHost {
     readonly registry: InMemoryBranchRegistry,
     private readonly hubOptions: Omit<HubOptions, "branches">,
     /** Who is responsible and who approved (the host's records). Absent: branches don't serve merges. */
-    private readonly mergeSource: MergeApprovalSource | null,
+    private readonly mergeSource: MergeApprovalSource | InMemoryMergeSession | null,
     private readonly lineageOptions: InMemoryLineageOptions,
     /** Absent: the commit boundary is memory (tests, the development server). */
     private readonly persistence: InMemoryHostPersistence | null,
@@ -128,7 +137,7 @@ export class InMemoryBranchHost {
   }
 
   /** `restored`: a `snapshot()` saved earlier; `initial` is then ignored. `persistence`: how this host's state is saved (see InMemoryHostPersistence). */
-  static async start(initial: ModelState, hubOptions: Omit<HubOptions, "branches"> = {}, mergeSource: MergeApprovalSource | null = null, lineageOptions: InMemoryLineageOptions = {}, restored?: InMemoryHostSnapshot, persistence: InMemoryHostPersistence | null = null): Promise<InMemoryBranchHost> {
+  static async start(initial: ModelState, hubOptions: Omit<HubOptions, "branches"> = {}, mergeSource: MergeApprovalSource | InMemoryMergeSession | null = null, lineageOptions: InMemoryLineageOptions = {}, restored?: InMemoryHostSnapshot, persistence: InMemoryHostPersistence | null = null): Promise<InMemoryBranchHost> {
     const store = InMemoryBranchHost.storeFor(restored ? restored.main.head : initial, restored ? restored.main.history : [], persistence);
     const sequencer = await Sequencer.start(store);
     const registry = new InMemoryBranchRegistry(undefined, restored?.registry);
@@ -447,10 +456,12 @@ export class InMemoryBranchHost {
     });
     this.registry.onChange((changed) => service.setCurrent(changed));
     const source = this.mergeSource;
-    const merge = source
-      ? mergeSessionHandler({
+    const sides = async () => ({ branch: service.current() ?? ref, mainHistory: parentHistory, branchHistory: ownHistory, branchHead: await sequencer.head() });
+    const merge = typeof source === "function"
+      ? source({ sides, branchModelId: modelId, branch: sequencer, parent: parent.sequencer })
+      : source ? mergeSessionHandler({
           source,
-          sides: async () => ({ branch: service.current() ?? ref, mainHistory: parentHistory, branchHistory: ownHistory, branchHead: await sequencer.head() }),
+          sides,
           // In process, the admitted actor is the person and the host reads its records without a token. A merge lands on the parent: edit there, never edit here, decides.
           who: (_connectionId, principal, actor) => ({ userId: principal.actorId === "*" && actor ? actor.id : principal.actorId, token: "", canEdit: principal.lineage ? (principal.lineage.rights.get(parentRow.lineage.id)?.has("edit") ?? false) : principal.canWrite }),
           lander: (actor) => sequencerLander({ sequencer: parent.sequencer, actor, branchModelId: modelId }),

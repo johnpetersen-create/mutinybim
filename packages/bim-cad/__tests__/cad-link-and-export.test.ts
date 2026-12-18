@@ -466,21 +466,52 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(secBatch).toBeDefined();
     expect(secBatch!.segmentCount).toBeGreaterThan(10);
 
-    // Check every wall, including the remote sill, A-1080 garage, P-109 doors and S-601 precast bay outside the campus DWG.
+    // M-403 is a separate apartment at (460 m, 220 m). Verify its seven
+    // walls really are beyond the plan before expecting them to miss it.
+    const apartment = [
+      "m403-wall-facade", "m403-wall-east", "m403-wall-north", "m403-wall-west",
+      "m403-wall-bedroom", "m403-wall-bath", "m403-wall-laundry",
+    ];
+    const plan = showcase.elements["cad-arch-plan-l1"];
+    if (plan?.kind !== "drawing_underlay") throw new Error("Missing Showcase plan link");
+    const world = underlayWorldGeometry(showcase.elements, plan);
+    if (!world?.bounds3d) throw new Error("Missing Showcase plan geometry");
+    expect(planBatch!.segmentCount).toBe(world.segments.length);
+    const searchRadiusMm = 500;
+    for (const id of apartment) {
+      const wall = showcase.elements[id];
+      if (wall?.kind !== "wall") throw new Error(`Missing M-403 wall ${id}`);
+      expect(Math.min(wall.start.x, wall.end.x)).toBeGreaterThan(world.bounds3d.max.x + searchRadiusMm);
+    }
+
+    // Check every wall, including those outside the campus DWG.
     // The 24 in north curb is the only upper deck wall whose probe is within 4 m of the plan.
     const offCampus = [
+      ...apartment,
       "showcase-sill-wall",
       "pc-existing-wall", // EW-1 in the separate S-601 bay, about 400 m north and east of the campus.
       "m211-ext-wall", // The M-211 opening study sits outside the campus DWG at (460 m, 250 m).
       "a1080-wall-p1-w", "a1080-wall-p1-e", "a1080-wall-p1-s", "a1080-wall-p1-n", "a1080-wall-p2-n", "p109-entry-wall", "p109-interior-wall",
     ];
+    // S-603 sits east of the entire DWG. Both bearing walls must be outside the alignment probe.
+    const troughWalls = ["s603-bw-1", "s603-bw-2"];
+    const campus = showcase.elements["cad-arch-plan-l1"];
+    if (campus?.kind !== "drawing_underlay") throw new Error("Missing campus plan link");
+    const extents = underlayWorldGeometry(showcase.elements, campus)?.bounds3d;
+    if (!extents) throw new Error("Missing campus plan extents");
+    for (const id of troughWalls) {
+      const wall = showcase.elements[id];
+      if (wall?.kind !== "wall") throw new Error(`Missing S-603 bearing wall ${id}`);
+      expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + 500);
+    }
+    offCampus.push(...troughWalls);
     const wallIds = Object.values(showcase.elements)
       .filter((el) => el.kind === "wall" && !("deleted" in el && el.deleted))
       .map((el) => asElementId(el.id));
     const align = checkUnderlayAlignment(showcase, asElementId("cad-arch-plan-l1"), {
       elementIds: wallIds,
       toleranceMm: 30,
-      searchRadiusMm: 500,
+      searchRadiusMm,
     });
     expect(align.alignedCount).toBeGreaterThan(5);
     expect(align.alignedCount).toBe(align.checkedCount - offCampus.length);

@@ -241,6 +241,11 @@ describe("MCP script-first linked-IFC clash detection", () => {
     const applyArgs = (preview.apply_with as { args: Body }).args;
     const applied = (await call("bim_apply_output", applyArgs)).body;
     expect(applied.status).toBe("saved");
+    // The saved revision is checked against the same linked models the preview saw.
+    const verification = applied.verification as { verdict: string; findings: { introduced: { id: string; rule: string }[]; note?: string } };
+    expect(verification.findings.note).toBeUndefined();
+    expect(verification.findings.introduced.some((f) => f.rule === "clash-hard" && f.id.includes("host-wall-1"))).toBe(true);
+    expect(verification.verdict).toBe("verified with new findings");
   }, 120_000);
 
   it("passes host linkedSurfaces to bim_run_script(..., clashes: true), respects clashes.include_linked: false, and supports read-only scope: all", async () => {

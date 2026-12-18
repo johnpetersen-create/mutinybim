@@ -25,6 +25,7 @@ import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-ad
 registerOptInAddOns()
 import { AiError, ask, providerName, readAiSettings } from './ai'
 import { ApprovalNotices } from './ApprovalNotices'
+import { hostedResponsibilities } from './merges'
 import { Reviews, type ActiveCopy, type ReviewComparisonSession } from './Reviews'
 
 interface PageData {
@@ -125,6 +126,7 @@ const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
 const localHost = { ...editor, data: { ...editor.data, ...uploadPorts } }
 const host = {
   ...localHost,
+  data: { ...localHost.data, responsibilities: hostedResponsibilities(data.modelId, data.userId) },
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
   capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM' },
 }
@@ -250,21 +252,20 @@ function HostedEditor() {
   const [comparison, setComparison] = useState<ReviewComparisonSession | null>(null)
   const [signedOut, setSignedOut] = useState(false)
   const onSignedOut = useCallback(() => setSignedOut(true), [])
+  if (signedOut) return <p role="alert" className="px-3 py-2 text-sm">You are signed out. Log in again and reopen this model.</p>
   return <>
-    {signedOut
-      ? <p role="alert" className="px-3 py-2 text-sm">You are signed out. Log in again and reopen this model.</p>
-      : <ApprovalNotices modelId={data.modelId} modelName={data.modelName} onSignedOut={onSignedOut} />}
+    <ApprovalNotices modelId={data.modelId} modelName={data.modelName} onSignedOut={onSignedOut} />
     <EditorHostProvider host={host}>
-      <BuildingModelSurface projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
-        workspaceActions={<HostedBar signedOut={signedOut} activeCopy={activeCopy} onComparison={setComparison} />}
-        publishedReview={!signedOut ? comparison?.review : null} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
+      <BuildingModelSurface compareMergeItems projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
+        workspaceActions={<HostedBar activeCopy={activeCopy} onComparison={setComparison} />}
+        publishedReview={comparison?.review} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
         publishedReviewDetailsLabel={comparison?.detailsLabel}
-        onBranchChange={data.reviewsEnabled && !signedOut ? setActiveCopy : undefined} />
+        onBranchChange={data.reviewsEnabled ? setActiveCopy : undefined} />
     </EditorHostProvider>
   </>
 }
 
-function HostedBar({ signedOut, activeCopy, onComparison }: { readonly signedOut: boolean; readonly activeCopy: ActiveCopy; readonly onComparison: (session: ReviewComparisonSession | null) => void }) {
+function HostedBar({ activeCopy, onComparison }: { readonly activeCopy: ActiveCopy; readonly onComparison: (session: ReviewComparisonSession | null) => void }) {
   const [askOpen, setAskOpen] = useState(false)
   const close = useCallback(() => setAskOpen(false), [])
   return (
@@ -284,7 +285,7 @@ function HostedBar({ signedOut, activeCopy, onComparison }: { readonly signedOut
         </DropdownMenuContent>
       </DropdownMenu>
       {data.access === 'view' && <Badge variant="secondary" title="The owner shared this model to view. Edits are refused.">View only</Badge>}
-      {data.reviewsEnabled && !signedOut ? <Reviews onComparison={onComparison} activeCopy={activeCopy} router={host.router} modelId={data.modelId} modelName={data.modelName} userId={data.userId} onOpen={close} /> : null}
+      {data.reviewsEnabled ? <Reviews onComparison={onComparison} activeCopy={activeCopy} router={host.router} modelId={data.modelId} modelName={data.modelName} userId={data.userId} onOpen={close} /> : null}
       <Button type="button" variant={askOpen ? 'outline' : 'default'} size="sm" onClick={() => setAskOpen((v) => !v)} aria-expanded={askOpen}>
         <Sparkles aria-hidden /> Ask AI
       </Button>
