@@ -250,6 +250,29 @@ describe("material layers on a converted wall", () => {
     expect(p.report.notes).toContain("Material layers left off 1 wall: the file's layer set can't be read; each came in without them");
   });
 
+  it("a slab whose layers run down from its reference plane (AXIS3 NEGATIVE, offset +their total) keeps them; other offsets beside it are left off", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const FLOOR: readonly (readonly [string, number])[] = [["Screed", 50], ["Concrete C30", 200]];
+    // Placed at z 0, its body 250 thick under that plane (z -250 to 0), its layers written from the plane down.
+    const slabUnder = (name: string, x: number, bodyBelow: number) =>
+      f.product("Level 1", "IFCSLAB", name, [x, 0, 0], f.body([f.extrude(f.rect(4000, 4000, [2000, 2000]), 250, f.axis3([0, 0, -bodyBelow]))]), ".FLOOR.");
+    const fits = slabUnder("Fits", 0, 250);
+    associate(f, usage(f, layerSet(f, "Floor", FLOOR), "AXIS3", "NEGATIVE", 250), fits);
+    // The same offset, but the body two thicknesses down: the layers fill no part of it.
+    const tooLow = slabUnder("TooLow", 5000, 500);
+    associate(f, usage(f, layerSet(f, "Floor", FLOOR), "AXIS3", "NEGATIVE", 250), tooLow);
+    // The body under the plane, but an offset that is not the layers' total.
+    const otherOffset = slabUnder("OtherOffset", 10_000, 250);
+    associate(f, usage(f, layerSet(f, "Floor", FLOOR), "AXIS3", "NEGATIVE", 100), otherOffset);
+    const p = plan(f);
+    const [a, b, c] = p.records.filter((r) => r.kind === "slab");
+    expect(layersOf(p.records, a)).toEqual([["Screed", 50], ["Concrete C30", 200]]);
+    expect(valueOf(b, "material.layer_set")).toBeUndefined();
+    expect(valueOf(c, "material.layer_set")).toBeUndefined();
+    expect(p.report.notes).toContain("Material layers left off 2 slabs: the layers don't lie where the element's body is (the file's offset puts them beside it); each came in without them");
+  });
+
   it("40 layers, as many as a layer set holds, are kept; 41 are left off with a note", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
@@ -367,7 +390,7 @@ describe("export, import, export", () => {
     expect(at(210).text).toContain("IFCMATERIALLAYERSETUSAGE");
     const out = at(211);
     expect(out.text).not.toContain("IFCMATERIALLAYERSETUSAGE");
-    expect(out.report.warnings).toContain("Material layers of 1 wall, slabs or roofs are in the file without saying which face each layer is on (1 has layers that don't add up to its thickness), so they read back without their layers.");
+    expect(out.report.warnings).toContain("Material layers of 1 wall, slabs or roofs from an IFC file are in this one without saying which face each layer is on (1 has layers that don't add up to its thickness), so they read back without their layers.");
     expect(layerToleranceMm(200)).toBe(10);
   });
 
@@ -384,8 +407,13 @@ describe("export, import, export", () => {
     const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
     expect(out.text).not.toContain("IFCMATERIALLAYERSETUSAGE");
     expect(out.text).toContain("IFCMATERIALLAYERSET(");
-    expect(out.report.warnings).toContain("Material layers of 1 wall, slabs or roofs are in the file without saying which face each layer is on (1 wall has no exterior side set), so they read back without their layers.");
+    expect(out.report.warnings).toContain("Material layers of 1 wall, slabs or roofs from an IFC file are in this one without saying which face each layer is on (1 wall has no exterior side set), so they read back without their layers.");
     const back = importIfc(out.text, { model: empty(), referenceId: "ref", sourceKey: "rt", ...READ });
     expect(valueOf(back.records.find((r) => r.kind === "wall"), "material.layer_set")).toBeUndefined();
+    // The model's own wall (not from an IFC file) writes the same set without a warning: on main it wrote none.
+    const { provenance: _from, ...native } = { ...w, values };
+    const own = exportIfc({ model: { ...landed, elements: { ...landed.elements, [w.id]: native as BimElement } }, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+    expect(own.text).toContain("IFCMATERIALLAYERSET(");
+    expect(own.report.warnings.filter((x) => x.includes("Material layers"))).toEqual([]);
   });
 });

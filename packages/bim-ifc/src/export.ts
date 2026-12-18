@@ -1648,7 +1648,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     // A wall's or slab's thickness, or an add-on kind's stated one (a roof's).
     const layerThickness = el.kind === "wall" || el.kind === "slab" ? el.thickness : el.kind === "ceiling" ? null : numberField(el, "thicknessMm");
     const layers = layerThickness !== null && schema !== IFC4_ARCHITECTURE_SCHEMA ? layerSetOf(els, el) : null;
-    if (layers && layerThickness !== null) layerWriter.add(product.ref, layers, layerThickness, layerPlace);
+    if (layers && layerThickness !== null) {
+      const fromIfc = "provenance" in el && typeof el.provenance?.ifcGlobalId === "string";
+      layerWriter.add(product.ref, layers, layerThickness, layerPlace, fromIfc);
+    }
     // Nothing below can throw: an element that fails above is in no list, so leaving it out leaves no trace of it.
     const typical = typicalOfGroup(els, el.groupId);
     const groupName = ifcOrganizationProperties(model, el)?.group.name;
@@ -1702,7 +1705,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       shaped > 0 ? `${shaped} ${shaped === 1 ? "is" : "are"} sloped or not one flat body` : null,
       unequal > 0 ? `${unequal} ${unequal === 1 ? "has layers that don't" : "have layers that don't"} add up to ${unequal === 1 ? "its" : "their"} thickness` : null,
     ].filter((w): w is string => w !== null);
-    warn(`Material layers of ${side + shaped + unequal} wall${side + shaped + unequal === 1 ? "" : "s"}, slabs or roofs are in the file without saying which face each layer is on (${why.join("; ")}), so they read back without their layers.`);
+    warn(`Material layers of ${side + shaped + unequal} wall${side + shaped + unequal === 1 ? "" : "s"}, slabs or roofs from an IFC file are in this one without saying which face each layer is on (${why.join("; ")}), so they read back without their layers.`);
   }
 
   for (const [, t] of [...typeObjects].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {

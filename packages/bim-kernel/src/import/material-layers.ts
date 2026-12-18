@@ -213,7 +213,14 @@ export class ImportLayerPlanner {
     }
     if (Math.abs(t.z) < SQUARE) return "direction_up";
     if (!usage.body) return "no_body";
-    if (Math.abs(usage.startMm - usage.body.lo) > tol || Math.abs(usage.startMm + sum - usage.body.hi) > tol) return "place";
+    const body = usage.body;
+    const fitsFrom = (start: number) => Math.abs(start - body.lo) <= tol && Math.abs(start + sum - body.hi) <= tol;
+    // Some exporters write a slab's layers as AXIS3 NEGATIVE with the offset +their total, the body one thickness
+    // under the reference plane: the layers start at that plane and run down. Read by the IFC rule they would sit
+    // above the plane, beside the body. Taken that way only when the offset is the layers' total and they then fill
+    // the body exactly; any other offset beside the body is still left off.
+    const fromPlane = usage.direction === "AXIS3" && usage.sense === -1 && Math.abs(usage.offsetMm - sum) <= tol && fitsFrom(usage.startMm - usage.offsetMm * usage.sense);
+    if (!fitsFrom(usage.startMm) && !fromPlane) return "place";
     // Built up from the underside: the first layer is the bottom one, and a native set is top first.
     return { order: t.z > 0 ? [...layers.layers].reverse() : layers.layers };
   }

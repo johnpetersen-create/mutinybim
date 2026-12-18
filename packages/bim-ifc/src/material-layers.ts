@@ -37,7 +37,7 @@ export function layersTotalMm(set: MaterialLayerSet): number {
 export class MaterialLayerWriter {
   private readonly sets = new Map<string, StepRef>();
   private readonly uses = new Map<string, { readonly set: MaterialLayerSet; readonly place: LayerPlace | null; readonly members: StepRef[] }>();
-  /** Elements whose layers went out without a usage, by why. */
+  /** Elements from an IFC file whose layers went out without a usage, by why. */
   readonly unplaced = { side: 0, shape: 0, thickness: 0 };
 
   constructor(
@@ -51,12 +51,16 @@ export class MaterialLayerWriter {
   /**
    * `product`'s layers. `place` is where they lie, or why that can't be said; a usage is written only when the
    * layers add up to `thicknessMm` (within the import's tolerance), so a usage never contradicts its body.
+   * `fromIfc`: the element came in from an IFC file, so a usage left out loses layers it had; only those are counted
+   * in `unplaced`. A model's own element whose usage is left out still writes its set, which is more than before.
    */
-  add(product: StepRef, set: MaterialLayerSet, thicknessMm: number, place: LayerPlace | "side" | "shape"): void {
+  add(product: StepRef, set: MaterialLayerSet, thicknessMm: number, place: LayerPlace | "side" | "shape", fromIfc: boolean): void {
     let where: LayerPlace | null = null;
-    if (place === "side" || place === "shape") this.unplaced[place] += 1;
-    else if (Math.abs(layersTotalMm(set) - thicknessMm) > layerToleranceMm(thicknessMm)) this.unplaced.thickness += 1;
+    let why: "side" | "shape" | "thickness" | null = null;
+    if (place === "side" || place === "shape") why = place;
+    else if (Math.abs(layersTotalMm(set) - thicknessMm) > layerToleranceMm(thicknessMm)) why = "thickness";
     else where = place;
+    if (why && fromIfc) this.unplaced[why] += 1;
     const key = where ? `${set.id}|${where.direction}|${where.sense}|${Math.round(where.offsetMm * 1000) / 1000}` : `${set.id}|`;
     const use = this.uses.get(key) ?? { set, place: where, members: [] };
     use.members.push(product);
