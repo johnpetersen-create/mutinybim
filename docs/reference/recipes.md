@@ -336,12 +336,14 @@ Uses: `checks.openEnds`, `parts.setConnectorDisposition`, `PartBuilder.connector
 
 Task: imports
 
-A plan PDF or image placed under a level to trace over; bringing in an outside model is a host step.
+Attach a PDF floor plan or scanned image to a level, calibrate its scale and check for a previous link before tracing.
 
-1. ctx.edit place_underlay with a file the host app stores (its provider and ref), then calibrate_underlay, then trace walls or spaces over it.
-2. Linking or importing an outside model (IFC, another company's cloud) goes through the host app, and the agent asks the person; a script then reads and edits around the linked reference.
+1. Open the file in the host app. Verify its provider, reference, page and digest. The script cannot upload a file or verify its contents.
+2. Check documents.underlays for the intended level and page. Reuse a matching link. If its digest changed, review the revision before tracing.
+3. For a new page use place_underlay, then calibrate_underlay with the verified digest and a known distance in millimetres. PDF coordinates are page points from the lower left. Check another dimension before tracing.
+4. Linking or importing an outside model (IFC, another company's cloud) goes through the host app, and the agent asks the person; a script then reads and edits around the linked reference.
 
-Uses: `ctx.edit`
+Uses: `documents.underlays`, `ctx.edit`
 
 ## PDF reference measurements and quantity handoff
 
