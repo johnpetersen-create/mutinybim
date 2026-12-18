@@ -1,4 +1,4 @@
-import { boundsRooms, OPENING_VOID_ROW, measuredPlanRings, type BimElement, type FieldProvider, type FieldWriter, type Vec2 } from "@permitzip/bim-kernel";
+import { boundsRooms, hostLineOf, measuredPlanRings, openingSillMm, type BimElement, type FieldProvider, type FieldWriter, type Vec2 } from "@permitzip/bim-kernel";
 import { treatmentRow } from "./acoustic-treatment";
 import { ARCHITECTURE_CLASSES } from "./classes";
 import { resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
@@ -40,13 +40,13 @@ const mmLength = (path: string, label: string, classes: readonly string[], read:
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-/** The opening's cut in its host (the kernel's void row): sill and head heights above the host's base, mm. */
-function cutOf(el: BimElement, elements: Elements): { readonly sill: number; readonly head: number } | null {
-  if (el.kind !== "opening") return null;
+/** Door and window elevations exclude any extra wall cut above the head or below the sill. */
+function openingHeights(el: BimElement, elements: Elements): { readonly sill: number; readonly head: number } | null {
+  if (el.kind !== "opening" || el.width <= 0 || el.height <= 0) return null;
   const host = elements[el.hostId];
-  const profile = host ? OPENING_VOID_ROW.voidOf(el, host, elements)?.profile : undefined;
-  const ys = (profile ?? []).map((p) => p.y);
-  return ys.length === 0 ? null : { sill: Math.min(...ys), head: Math.max(...ys) };
+  if (!host || !hostLineOf(host, elements)) return null;
+  const sill = openingSillMm(el, elements);
+  return { sill, head: sill + el.height };
 }
 
 /** An IFC enumeration as words: `SINGLE_SWING_LEFT` → "Single swing left". */
@@ -99,8 +99,8 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
     { path: "swing", label: "Swing", classes: ["arch.door"], valueType: "text", writer: locked("Set the door's operation on its type or in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => enumWords(resolveDoorOperation(el, ctx.elements)) },
     { path: "handing", label: "Handing", classes: ["arch.door"], valueType: "text", writer: locked("Set the door's operation, handing, or swing side in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => resolveDoorHanding(el, ctx.elements) },
     { path: "swing_side", label: "Swing side", classes: ["arch.door"], valueType: "text", writer: locked("Flip swing in Properties or set host.side / architecture.door_swing."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => (resolveDoorSide(el, ctx.elements) === -1 ? "Outward (-1)" : "Inward (+1)") },
-    { ...mmLength("sill", "Sill height", ["arch.door", "arch.window"], () => null, locked("Set the sill height on the type or in Properties.")), deps: READS_TYPE, read: (el, ctx) => finite(cutOf(el, ctx.elements)?.sill) },
-    { ...mmLength("head", "Head height", ["arch.door", "arch.window"], () => null, locked("Change the sill height or the opening's height.")), deps: READS_TYPE, read: (el, ctx) => finite(cutOf(el, ctx.elements)?.head) },
+    { ...mmLength("sill", "Sill height", ["arch.door", "arch.window"], () => null, locked("Set the sill height on the type or in Properties.")), deps: READS_TYPE, read: (el, ctx) => finite(openingHeights(el, ctx.elements)?.sill) },
+    { ...mmLength("head", "Head height", ["arch.door", "arch.window"], () => null, locked("Change the sill height or the opening's height.")), deps: READS_TYPE, read: (el, ctx) => finite(openingHeights(el, ctx.elements)?.head) },
     mmLength("length", "Length", ["arch.wall"], (el) => (el.kind === "wall" ? dist(el.start, el.end) : null), locked("Drag the wall's ends.")),
     mmLength("height", "Height", ["arch.wall"], (el) => (el.kind === "wall" ? el.height : null)),
     mmLength("thickness", "Thickness", ["arch.wall"], (el) => (el.kind === "wall" ? el.thickness : null)),

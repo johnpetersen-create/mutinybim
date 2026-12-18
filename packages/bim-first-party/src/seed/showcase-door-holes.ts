@@ -50,10 +50,12 @@ export function showcaseDoorHoles(): readonly Command[] {
     },
     {
       type: "create_text_note", itemId: "note-a1098-door-holes", ownerId: sheetId, at: { x: 22, y: 20 },
-      width: 330, textSize: 3.4,
+      width: 310, textSize: 3.4,
       paragraphs: [
         { runs: [{ text: "ONE DOOR SIZE, THREE HOLES (mm)", bold: true }] },
-        { runs: [{ text: "Each door is 930 x 2100. Hole A matches the door. Hole B is 1045 x 2190, with 57.5 extra on each side and 90 above. Hole C is 1130 x 2100, with 20 extra toward the wall's start and 180 toward its end." }] },
+        { runs: [{ text: "Hole A matches each door, 930 x 2100." }] },
+        { runs: [{ text: "Hole B is 1045 x 2190, with 57.5 extra on each side and 90 above." }] },
+        { runs: [{ text: "Hole C is 1130 x 2100, with 20 extra toward the wall's start and 180 toward its end." }] },
         { runs: [{ text: "Run opening-effective-sill to compare the three cuts with building.openingHole(ctx, id)." }] },
       ],
     },

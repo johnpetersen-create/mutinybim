@@ -10,18 +10,19 @@
  */
 import { DEFAULT_SETTINGS, executeCommand, OPENING_CUT_KEYS, withUpgradePolicy, type ClassSolidPart, type Command, type ModelState, type PlanGraphic, type Revision } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
-import { ARCHITECTURE_PACK, DOOR_BODY, DOOR_PLAN_GRAPHICS, WINDOW_BODY, WINDOW_PLAN_GRAPHICS } from "../src";
+import { ARCHITECTURE_FIELD_PROVIDER, ARCHITECTURE_PACK, DOOR_BODY, DOOR_PLAN_GRAPHICS, WINDOW_BODY, WINDOW_PLAN_GRAPHICS } from "../src";
 
 const CUT = OPENING_CUT_KEYS;
 type Poly = Extract<PlanGraphic, { form: "polyline" }>;
 
-function model(openingType: "door" | "window", values: Record<string, number> = {}): ModelState {
+function model(openingType: "door" | "window", values: Record<string, number> = {}, typeSill?: number): ModelState {
   let cur: ModelState = { modelId: "door-hole", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const commands: Command[] = [
     { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
     { type: "create_element", elementId: "w", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } },
-    { type: "create_hosted", elementId: "d", kind: "opening", openingType, mark: "D1", hostId: "w", s: 3000, side: 1, size: { widthMm: 900, heightMm: openingType === "door" ? 2100 : 1200 }, values: { ...(openingType === "window" ? { "opening.sill_mm": 900 } : {}), ...values } },
+    { type: "create_hosted", elementId: "d", kind: "opening", openingType, mark: "D1", ...(typeSill === undefined ? {} : { typeId: "t" }), hostId: "w", s: 3000, side: 1, size: { widthMm: 900, heightMm: openingType === "door" ? 2100 : 1200 }, values: { ...(openingType === "window" && typeSill === undefined ? { "opening.sill_mm": 900 } : {}), ...values } },
   ];
+  if (typeSill !== undefined) commands.splice(2, 0, { type: "create_element_type", typeId: "t", forKinds: ["opening"], name: "Raised", values: { "opening.sill_mm": typeSill } });
   return withPackSet(PackSet.create([ARCHITECTURE_PACK]), () => withUpgradePolicy(() => true, () => {
     for (const command of commands) {
       const res = executeCommand(cur, command);
@@ -47,6 +48,15 @@ function extent(parts: readonly ClassSolidPart[]): number[] {
 const leaf = (parts: readonly ClassSolidPart[], frame: number) => parts.slice(frame);
 
 describe("a door in a hole larger than itself", () => {
+  it("Properties and schedules report the door and window sills and heads, even when the wall cut is larger", () => {
+    const heights = ({ elements }: ModelState) => ["sill", "head"].map((path) =>
+      ARCHITECTURE_FIELD_PROVIDER.fields?.find((f) => f.path === path)?.read?.(elements.d!, { elements }));
+    expect(heights(model("door", { [CUT.above]: 90 }))).toEqual([0, 2100]);
+    const reach = { [CUT.below]: 80, [CUT.above]: 90 };
+    expect(heights(model("window", reach, 830))).toEqual([830, 2030]);
+    expect(heights(model("window", { ...reach, "opening.sill_mm": 950 }, 830))).toEqual([950, 2150]);
+  });
+
   it("3D: the frame fills the hole beside and above the door, the leaf is the door's own, and nothing fills the reach below", () => {
     const own = solids(model("door"));
     const holed = solids(model("door", { [CUT.start]: 40, [CUT.end]: 60, [CUT.above]: 90 }));
