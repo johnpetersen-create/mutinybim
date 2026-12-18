@@ -48,11 +48,11 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { measureIn, type Measure } from "@permitzip/bim-units";
-import type { ScriptContext } from "./context";
+import { ScriptRunError, type ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partPlacement } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { onWorking } from "./working";
+import { onWorking, onWorkingIfAny } from "./working";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
 export type { PartConnectorRead, PartPlacementRead, PlanPointRead } from "./kit-part-reads";
@@ -1787,6 +1787,22 @@ export const parts = {
     connectorId: string,
     disposition: ConnectorDisposition | null,
   ): void {
+    onWorkingIfAny(ctx, (model) => {
+      // A run end ("<segmentId>:end") or a run segment/fitting has no connector dispositions: say so
+      // instead of writing a value no check reads.
+      const colon = partId.lastIndexOf(":");
+      const baseId = colon > 0 ? partId.slice(0, colon) : partId;
+      const el = model.elements[partId] ?? model.elements[baseId];
+      const isRun = el?.kind === "run_segment" || el?.kind === "run_fitting" || (!model.elements[partId] && /:(start|end|in|out|branch|\d+)$/i.test(partId));
+      if (isRun) {
+        throw new ScriptRunError(
+          `parts.setConnectorDisposition: "${partId}" is a duct/pipe run${colon > 0 ? " end" : ""}, not a placed part. Run ends take no disposition: connect the end, cap it with routes.capEnd(ctx, { at: routes.atRunEnd(segmentId, end) }), or trim/extend it with routes.trimExtend. checks.openEnds lists them.`,
+        );
+      }
+      if (el && el.kind !== "part") {
+        throw new ScriptRunError(`parts.setConnectorDisposition: "${partId}" is a ${el.kind}, not a placed part. Only part connectors take a disposition.`);
+      }
+    });
     ctx.edit({
       type: "set_parameters",
       id: partId,

@@ -17,6 +17,10 @@ import {
   compareScenarios,
   compileModelToEpJson,
   findBuiltInWeatherStation,
+  iecc2021EnvelopeLimits,
+  ashrae901LimitSet,
+  ashrae901LimitsForClimateZone,
+  resolveSiteClimate,
   synthesizeClimateZoneEpw,
   validateEpJsonDocument,
   verifyEquipmentCutSheet,
@@ -32,7 +36,11 @@ import {
   type EpJsonCompileCounts,
   type EpJsonCompileOptions,
   type EpJsonCompileResult,
+  type EnvelopeCodeBasis,
+  type EnvelopeCodeLimitSet,
+  type EnvelopeOccupancy,
   type HvacTopologyOptions,
+  type ResolvedSiteClimate,
   type HvacTopologySummary,
   type ScenarioComparisonReport,
   type ScenarioComparisonRow,
@@ -44,6 +52,10 @@ import type { ScriptAnalysisRequest, ScriptExportRequest } from "./output";
 import { onWorking, onWorkingIfAny } from "./working";
 
 export type {
+  EnvelopeCodeBasis,
+  EnvelopeCodeLimitSet,
+  EnvelopeOccupancy,
+  ResolvedSiteClimate,
   CompareScenariosOptions,
   CutSheetCheckPoint,
   CutSheetCheckPointsInput,
@@ -142,6 +154,12 @@ export interface CompileEpJsonSummary {
   readonly truncatedAssemblies: boolean;
   readonly hvacTopology?: HvacTopologySummary;
   readonly annualRunPeriod?: EpJsonCompileResult["annualRunPeriod"];
+  /** The site's climate zone and where it came from; `warning` is set unless it was authored. */
+  readonly climate: ResolvedSiteClimate;
+  /** True when the site has no design conditions and the generic design days were emitted (loads are not for this site). */
+  readonly defaultDesignDays: boolean;
+  /** The built-in station whose synthesized weather the annual run uses, and why it was chosen. */
+  readonly annualWeather?: { readonly ref: string; readonly climateZone: string; readonly chosenBy: "weatherRef" | "site" };
 }
 
 export interface CompileEpJsonResult {
@@ -307,10 +325,17 @@ function validateOptionalMonthDay(value: number | undefined, name: string, min: 
   return value;
 }
 
-function resolveAnnualCompileOptions(model: ModelState, annual: CompileEpJsonSpec["annual"]): AnnualRunPeriodOptions | undefined {
+interface ResolvedAnnualCompile {
+  readonly options: AnnualRunPeriodOptions;
+  readonly weather: { readonly ref: string; readonly climateZone: string; readonly chosenBy: "weatherRef" | "site" };
+  readonly warning?: string;
+}
+
+function resolveAnnualCompileOptions(model: ModelState, annual: CompileEpJsonSpec["annual"]): ResolvedAnnualCompile | undefined {
   if (!annual) return undefined;
   const spec: CompileEpJsonAnnualSpec = annual === true ? {} : annual;
   const site = siteOf(model);
+  let warning: string | undefined;
 
   let station = spec.weatherRef !== undefined ? findBuiltInWeatherStation(spec.weatherRef) : null;
   if (spec.weatherRef !== undefined && !station) {
@@ -318,9 +343,18 @@ function resolveAnnualCompileOptions(model: ModelState, annual: CompileEpJsonSpe
       `thermal.compileEpJson: unknown built-in weather station or climate zone "${spec.weatherRef}". Call thermal.listWeatherStations() for available starter stations.`,
     );
   }
+  const chosenBy: "weatherRef" | "site" = station ? "weatherRef" : "site";
   if (!station) {
-    const fallbackRef = site.climate?.weatherAssetRef ?? site.climate?.climateZone ?? "4A";
-    station = findBuiltInWeatherStation(fallbackRef) ?? findBuiltInWeatherStation("4A");
+    // The site's own zone, its pinned station, or the nearest reference station; never a silent 4A.
+    const climate = resolveSiteClimate(model);
+    station =
+      (climate.stationRef ? findBuiltInWeatherStation(climate.stationRef) : null) ??
+      (site.climate?.weatherAssetRef ? findBuiltInWeatherStation(site.climate.weatherAssetRef) : null) ??
+      findBuiltInWeatherStation(climate.climateZone);
+    if (climate.warning) warning = `Annual weather: ${station?.ref ?? "none"}. ${climate.warning}`;
+    if (station && station.climateZone !== climate.climateZone) {
+      warning = `${warning ? `${warning} ` : ""}No built-in station for climate zone ${climate.climateZone}; the annual run uses ${station.ref} (zone ${station.climateZone}). Pass annual.weatherRef or attach a weather file.`;
+    }
   }
   if (!station) {
     throw new ScriptRunError("thermal.compileEpJson: failed to resolve a built-in starter weather station.");
@@ -333,11 +367,15 @@ function resolveAnnualCompileOptions(model: ModelState, annual: CompileEpJsonSpe
   const endDay = validateOptionalMonthDay(spec.endDay, "endDay", 1, 31);
 
   return {
-    weather,
-    ...(beginMonth !== undefined ? { beginMonth } : {}),
-    ...(beginDay !== undefined ? { beginDay } : {}),
-    ...(endMonth !== undefined ? { endMonth } : {}),
-    ...(endDay !== undefined ? { endDay } : {}),
+    options: {
+      weather,
+      ...(beginMonth !== undefined ? { beginMonth } : {}),
+      ...(beginDay !== undefined ? { beginDay } : {}),
+      ...(endMonth !== undefined ? { endMonth } : {}),
+      ...(endDay !== undefined ? { endDay } : {}),
+    },
+    weather: { ref: station.ref, climateZone: station.climateZone, chosenBy },
+    ...(warning ? { warning } : {}),
   };
 }
 
@@ -357,7 +395,8 @@ export const thermal = {
   compileEpJson(ctx: ScriptContext, opts: CompileEpJsonSpec = {}): CompileEpJsonResult {
     return onWorking(ctx, "thermal.compileEpJson", (model): CompileEpJsonResult => {
       const levelId = opts.level !== undefined ? resolveLevelIdInModel(model, opts.level, "thermal.compileEpJson") : undefined;
-      const annualOpts = resolveAnnualCompileOptions(model, opts.annual);
+      const annualResolved = resolveAnnualCompileOptions(model, opts.annual);
+      const annualOpts = annualResolved?.options;
       const compileOpts: EpJsonCompileOptions = {
         ...(opts.version !== undefined ? { version: opts.version } : {}),
         ...(opts.terrain !== undefined ? { terrain: opts.terrain } : {}),
@@ -406,7 +445,11 @@ export const thermal = {
         assemblyCount += 1;
       }
 
-      const allWarnings = [...compiled.warnings, ...validation.warnings.map((w) => `${w.path}: ${w.message}`)];
+      const allWarnings = [
+        ...(annualResolved?.warning ? [annualResolved.warning] : []),
+        ...compiled.warnings,
+        ...validation.warnings.map((w) => `${w.path}: ${w.message}`),
+      ];
       const warnings =
         allWarnings.length <= maxWarnings
           ? allWarnings
@@ -427,6 +470,9 @@ export const thermal = {
         truncatedAssemblies: compiled.surfaceThermalAssemblies.size > assemblyCount,
         ...(compiled.hvacTopology !== undefined ? { hvacTopology: compiled.hvacTopology } : {}),
         ...(compiled.annualRunPeriod !== undefined ? { annualRunPeriod: compiled.annualRunPeriod } : {}),
+        climate: compiled.climate,
+        defaultDesignDays: compiled.defaultDesignDays,
+        ...(annualResolved ? { annualWeather: annualResolved.weather } : {}),
       };
 
       return {
@@ -557,6 +603,40 @@ export const thermal = {
    * descriptors (`ref`, `climateZone`, `city`, `region`, `wmoStation`, `latitudeDeg`,
    * `longitudeDeg`).
    */
+  /**
+   * The site's climate zone and where it came from: authored, the pinned
+   * built-in weather station, the nearest built-in reference station to the
+   * site's latitude/longitude (within 150 km, an estimate), or the assumed 4A
+   * default. `warning` is set unless the zone was authored.
+   */
+  siteClimate(ctx: ScriptContext): ResolvedSiteClimate {
+    return onWorking(ctx, "thermal.siteClimate", (model) => resolveSiteClimate(model));
+  },
+
+  /**
+   * Prescriptive envelope limits for a code basis, climate zone and occupancy
+   * column: IECC 2021 Tables C402.1.4 (U-factor method, with the Table C402.1.3
+   * R-value words) and C402.4 (fenestration), or ASHRAE 90.1-2019
+   * nonresidential. U-factors in Btu/(h·ft²·°F).
+   */
+  envelopeCodeLimits(spec: { readonly codeBasis: EnvelopeCodeBasis; readonly climateZone: string; readonly occupancy?: EnvelopeOccupancy }): EnvelopeCodeLimitSet {
+    const zone = spec.climateZone.trim().toUpperCase();
+    if (!zone) throw new ScriptRunError("thermal.envelopeCodeLimits: climateZone is required (e.g. \"1A\").");
+    if (spec.codeBasis === "iecc_2021") {
+      const limits = iecc2021EnvelopeLimits(zone, spec.occupancy ?? "all_other");
+      if (!limits) throw new ScriptRunError(`thermal.envelopeCodeLimits: IECC 2021 has no column for climate zone "${spec.climateZone}". Use 0A to 8.`);
+      return limits;
+    }
+    if (spec.codeBasis !== "ashrae_90_1_2019") {
+      throw new ScriptRunError(`thermal.envelopeCodeLimits: unknown codeBasis "${String(spec.codeBasis)}". Use "iecc_2021" or "ashrae_90_1_2019".`);
+    }
+    const ashrae = ashrae901LimitsForClimateZone(zone);
+    if (ashrae.climateZone !== zone && ashrae.climateZone !== zone.charAt(0)) {
+      throw new ScriptRunError(`thermal.envelopeCodeLimits: ASHRAE 90.1-2019 has no row for climate zone "${spec.climateZone}". Use 0A to 8.`);
+    }
+    return ashrae901LimitSet(ashrae);
+  },
+
   listWeatherStations(): readonly WeatherStationDescriptor[] {
     return BUILT_IN_WEATHER_STATIONS.map((s) => ({
       ref: s.ref,

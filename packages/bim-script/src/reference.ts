@@ -1,3 +1,4 @@
+import { indexNames } from "./function-index";
 import { z } from "zod";
 import { scriptParameterSchema } from "@permitzip/bim-library";
 import { COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, editDistance, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
@@ -45,10 +46,10 @@ const EXTRA_BUILDING_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "building.inspectAssembly",
-    summary: "Inspect the resolved envelope assembly & thermal metadata of a wall, slab, roof, ceiling, opening, or `element_type` (authored U-factor, R-value, SHGC, material conductivity/density/specific heat, layer-set id, `boundary.condition` override, and any incomplete/defaulted or legacy-text fields).",
+    summary: "Inspect the resolved envelope assembly & thermal metadata of a wall, slab, roof, ceiling, opening, or `element_type` (authored U-factor, R-value, SHGC, material conductivity/density/specific heat, layer-set id and its R/U from its layers, `boundary.condition` override). `effective` is the U/R EnergyPlus gets and where it came from (authored, layer set, material, default); `incompleteFields` names every missing piece in words, including each layer-set layer with no conductivity, and is empty only when nothing is missing.",
     topics: ["envelope", "assembly", "thermal", "inspect", "r-value", "u-value", "shgc", "material", "thermal mass", "layers", "incomplete", "boundary", "energyplus", "architecture"],
     signature: "inspectAssembly(ctx: ScriptContext, elementOrTypeId: string): AssemblyThermalInspection",
-    example: `import { defineScript, building, units } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true, kinds: ["wall", "element_type"] },\n  parameters: {},\n  run(ctx) {\n    const wallId = building.wall(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) }, thickness: units.in(8), material: "architecture.cmu_8" });\n    const info = building.inspectAssembly(ctx, wallId);\n    ctx.report("Assembly thermal", { materialId: info.materialId, incompleteFields: info.incompleteFields });\n  },\n});\n`,
+    example: `import { defineScript, building, units } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true, kinds: ["wall", "element_type"] },\n  parameters: {},\n  run(ctx) {\n    const wallId = building.wall(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) }, thickness: units.in(8), material: "architecture.cmu_8" });\n    const info = building.inspectAssembly(ctx, wallId);\n    ctx.report("Assembly thermal", { materialId: info.materialId, effective: info.effective, incompleteFields: info.incompleteFields });\n  },\n});\n`,
   },
 ];
 
@@ -97,10 +98,10 @@ const UPDATED_ENTRY_OVERRIDES: ReadonlyMap<string, KitEntry> = new Map<string, K
     "mechanical.envelopeSchedule",
     {
       name: "mechanical.envelopeSchedule",
-      summary: "Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).",
+      summary: "Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest). Pass `codeBasis: \"iecc_2021\"` with `occupancy: \"group_r\"` to check against IECC 2021 Tables C402.1.4 and C402.4 (mass walls found from the assembly, glass walls counted as fenestration, WWR 30 %); `simulationBasis.codeLimits` names the tables and `simulationBasis.climateZoneSource` says whether the zone was authored, overridden, taken from a weather station, estimated from the nearest reference station, or assumed (with a warning).",
       signature: "envelopeSchedule(ctx: ScriptContext, spec?: BuildingEnvelopeScheduleSpec): BuildingEnvelopeScheduleResult",
       example: `import { defineScript, mechanical } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { levels: true, kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"], calc: ["mech.building_envelope_summary"] },\n  parameters: {},\n  run(ctx) {\n    const env = mechanical.envelopeSchedule(ctx);\n    ctx.report("Envelope & EnergyPlus basis", { wwrPct: env.overallWwrPct, uaBtuhF: env.totalUaBtuhPerF, assemblies: env.assemblies.length });\n  },\n});\n`,
-      topics: ["mechanical", "hvac", "envelope", "ashrae 90.1", "ashrae 183", "wwr", "u-factor", "r-value", "shgc", "thermal mass", "thermalMassMode", "heatCapacityJPerM2K", "plan north", "true north", "trueAzimuthDeg", "surfaces", "energyplus", "load assumptions", "infiltration", "lpd", "epd", "plug load"],
+      topics: ["mechanical", "hvac", "envelope", "iecc", "iecc 2021", "c402", "code basis", "climate zone", "group r", "multifamily", "curtain wall", "ashrae 90.1", "ashrae 183", "wwr", "u-factor", "r-value", "shgc", "thermal mass", "thermalMassMode", "heatCapacityJPerM2K", "plan north", "true north", "trueAzimuthDeg", "surfaces", "energyplus", "load assumptions", "infiltration", "lpd", "epd", "plug load"],
     },
   ],
 ]);
@@ -115,7 +116,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.compileEpJson",
-    summary: "Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: \"auto\" | \"detailed\"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`).",
+    summary: "Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: \"auto\" | \"detailed\"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period.",
     topics: ["thermal", "energyplus", "epjson", "compile", "envelope", "hvac", "airloop", "plantloop", "hvacMode", "annual", "epw", "weather", "loads", "thermal mass", "true north"],
     signature: "compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult",
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });\n    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod });\n  },\n});\n`,
@@ -147,6 +148,20 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     topics: ["thermal", "energyplus", "weather", "epw", "climate zone", "ashrae", "station", "annual", "offline"],
     signature: "listWeatherStations(): readonly WeatherStationDescriptor[]",
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const stations = thermal.listWeatherStations();\n    ctx.report("Built-in EPW stations", { count: stations.length, zones: stations.map((s) => s.climateZone) });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.siteClimate",
+    summary: "The climate zone every thermal read uses for this model's site, and where it came from: `authored` (site.climate.climateZone), `weather_station` (the pinned built-in station), `nearest_reference_station` (estimated from the site's latitude/longitude, within 150 km), or `assumed_default` (4A, with a loud CLIMATE ZONE NOT SET warning). Show `warning` beside any number that uses the zone.",
+    topics: ["thermal", "climate zone", "climate", "latitude", "longitude", "weather", "station", "assumed", "warning", "ashrae 169", "iecc"],
+    signature: "siteClimate(ctx: ScriptContext): ResolvedSiteClimate",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const climate = thermal.siteClimate(ctx);\n    ctx.report("Site climate", { zone: climate.climateZone, source: climate.source, warning: climate.warning ?? null });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.envelopeCodeLimits",
+    summary: "The prescriptive envelope limits a code basis gives for a climate zone: `codeBasis: \"iecc_2021\"` reads IECC 2021 Table C402.1.4 (walls by mass / metal building / metal-framed / wood-framed and other, roofs, floors, slab F-factor, doors), Table C402.4 (fenestration U and SHGC) and C402.4.1 (30 % WWR, 40 % with daylight controls in zones 0 to 6), in the `group_r` or `all_other` column, with the C402.1.3 R-value words; `\"ashrae_90_1_2019\"` gives the 90.1 nonresidential row in the same shape. `clauses` names the tables. Values are for licensed review against the adopted edition and its amendments; the Florida Building Code, Energy Conservation is not encoded.",
+    topics: ["thermal", "envelope", "iecc", "iecc 2021", "c402", "c402.1.4", "c402.1.3", "c402.4", "group r", "multifamily", "climate zone", "ashrae 90.1", "u-factor", "shgc", "wwr", "mass wall", "code limits", "energy code"],
+    signature: "envelopeCodeLimits(spec: { readonly codeBasis: EnvelopeCodeBasis; readonly climateZone: string; readonly occupancy?: EnvelopeOccupancy }): EnvelopeCodeLimitSet",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const iecc = thermal.envelopeCodeLimits({ codeBasis: "iecc_2021", climateZone: "1A", occupancy: "group_r" });\n    ctx.report("IECC 2021 CZ 1A Group R", { massWall: iecc.wallMaxUIp.mass, roof: iecc.roofMaxUIp.insulation_above_deck, windowU: iecc.windowMaxUIp, shgc: iecc.windowMaxShgc, wwr: iecc.maxWwrPct, clauses: iecc.clauses });\n  },\n});\n`,
   },
   {
     name: "thermal.compareScenarios",
@@ -209,6 +224,13 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   ...EXTRA_MECHANICAL_ENTRIES,
   ...EXTRA_THERMAL_ENTRIES,
 ];
+
+let functions: ReturnType<typeof indexNames<KitEntry>> | undefined;
+
+/** Built-in function names and signatures, indexed lazily once per process. */
+export function kitFunctionIndex() {
+  return functions ??= indexNames(KIT_ENTRIES);
+}
 
 const MODULAR_HVAC_SCHEMATICS_AND_TOPOLOGY_RECIPE: KitRecipe = {
   name: "Modular HVAC/hydronic equipment, live schematics, EnergyPlus loops & cut-sheet checks",
@@ -1394,7 +1416,7 @@ export function referenceTopic(name: string): KitTopicResult | null {
       example: exactRecipe.example,
     };
   }
-  const exactEntry = KIT_ENTRIES.find((e) => e.name.toLowerCase() === key);
+  const exactEntry = kitFunctionIndex().find(key);
   if (exactEntry) {
     return {
       kind: "function",
@@ -2740,13 +2762,23 @@ export type WallBase = { offset: Measure } | "slab below" | { to: "slab below"; 
 export interface ChainSpec { level: string; points: readonly PlanPoint[]; closed?: boolean; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
 export interface WallSpec { level: string; from: PlanPoint; to: PlanPoint; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
 export type LockableCategory = string;
+export interface AssemblyMissingLayer {
+  /** 1-based position from the exterior face. */
+  readonly layer: number;
+  readonly materialId: string;
+  readonly thicknessMm: number;
+  readonly missing: "material" | "thermalConductivityWPerMK";
+}
 export interface AssemblyThermalSummary {
   readonly totalThicknessMm: number;
-  readonly rSiM2KPerW: number;
-  readonly rImperial: number;
-  readonly uValueWPerM2K: number;
-  readonly uValueImperial: number;
+  /** False when a layer has no thermal conductivity: R and U are then null, never a partial sum. */
+  readonly complete: boolean;
+  readonly rSiM2KPerW: number | null;
+  readonly rImperial: number | null;
+  readonly uValueWPerM2K: number | null;
+  readonly uValueImperial: number | null;
   readonly missingThermalMaterials: readonly string[];
+  readonly missingLayers: readonly AssemblyMissingLayer[];
 }
 export interface AssemblyThermalInspection {
   readonly elementId: string;
@@ -2766,10 +2798,23 @@ export interface AssemblyThermalInspection {
     readonly shgc?: number;
   };
   readonly materialLayerSetId?: string;
+  /** R/U of the declared layer set from its layers (null R/U and missingLayers when a layer lacks a conductivity). */
+  readonly layerSetThermal?: AssemblyThermalSummary;
   readonly boundaryCondition?: string;
+  /** Authored on the element or its type; source "missing" when neither authors one (see effective). */
   readonly uValue: ParsedThermalValue;
   readonly rValue: ParsedThermalValue;
   readonly shgc: ParsedThermalValue;
+  /** The U/R EnergyPlus gets for an opaque assembly: authored, layer set, material, or the default. */
+  readonly effective?: {
+    readonly source: "authored" | "layer_set" | "material" | "default";
+    readonly constructionName: string;
+    readonly uValueWPerM2K: number;
+    readonly rSiM2KPerW: number;
+    readonly heatCapacityJPerM2K: number;
+    readonly warnings: readonly string[];
+  };
+  /** Everything that must be authored before the result is the assembly's own (empty only when nothing is missing). */
   readonly incompleteFields: readonly string[];
 }
 export interface ChainHandle { readonly prefix: string; element(n: number): string }
@@ -3286,6 +3331,8 @@ export interface ClashReport {
   /** With ids: "near" (default) or "involving", how many were given, and ids the model doesn't have. */
   readonly ids?: { readonly match: "near" | "involving"; readonly given: number; readonly notFound?: readonly string[] };
   readonly turned_off?: readonly { readonly rule: string; readonly title: string; readonly setBy: "firm" | "project"; readonly note?: string }[];
+  /** Check types that could not run on part of the scope (walls with no named junction), so a 0 there is not a pass. */
+  readonly not_checked?: readonly { readonly type: string; readonly count: number; readonly message: string; readonly elementIds: readonly string[] }[];
   readonly findings?: readonly (CompactClashFinding | Finding)[];
 }
 export interface GroupedLintOptions {
@@ -4671,6 +4718,15 @@ export interface BuildingEnvelopeScheduleSpec {
   readonly unitId?: string;
   readonly indoorCoolingF?: number;
   readonly indoorHeatingF?: number;
+  /** "ashrae_90_1_2019" (default) or "iecc_2021" (Tables C402.1.4 / C402.4). Rows keep ashrae901Limit either way. */
+  readonly codeBasis?: "ashrae_90_1_2019" | "iecc_2021";
+  /** IECC column: "group_r" for residential Group R (multifamily), else "all_other" (default, with a warning). */
+  readonly occupancy?: "group_r" | "all_other";
+  /** Check against this climate zone instead of the site's (reported as source "override"). */
+  readonly climateZone?: string;
+  readonly framedWallClass?: "metal_building" | "metal_framed" | "wood_framed_and_other";
+  readonly roofClass?: "insulation_above_deck" | "metal_building" | "attic_and_other";
+  readonly daylightResponsiveControls?: boolean;
 }
 export interface BuildingEnvelopeScheduleResult {
   readonly ok: boolean;
@@ -5354,6 +5410,12 @@ export interface CompileEpJsonSummary {
     readonly endDay: number;
     readonly epwDigest?: string;
   };
+  /** The site's climate zone and where it came from (see thermal.siteClimate). */
+  readonly climate: ResolvedSiteClimate;
+  /** True when the site has no designConditions and the generic design days (winter -10 C) were emitted: sized loads do not follow the site. */
+  readonly defaultDesignDays: boolean;
+  /** The built-in weather the annual run uses, and whether annual.weatherRef or the site chose it. */
+  readonly annualWeather?: { readonly ref: string; readonly climateZone: string; readonly chosenBy: "weatherRef" | "site" };
 }
 export interface CompileEpJsonResult {
   readonly epJson?: Record<string, unknown>;
@@ -5409,6 +5471,48 @@ export interface CutSheetVerificationResult {
   readonly curves: readonly Record<string, unknown>[];
   readonly issues: readonly { readonly severity: "error" | "warning"; readonly scope: string; readonly code: string; readonly message: string }[];
   readonly summary: string;
+}
+export type SiteClimateSource = "override" | "authored" | "weather_station" | "nearest_reference_station" | "assumed_default";
+export interface ResolvedSiteClimate {
+  readonly climateZone: string;
+  readonly source: SiteClimateSource;
+  /** The built-in station the zone was taken from (weather_station / nearest_reference_station). */
+  readonly stationRef?: string;
+  /** Distance from the site to that station, km. */
+  readonly distanceKm?: number;
+  /** Set unless the zone was authored or overridden: show it beside every number that uses the zone. */
+  readonly warning?: string;
+}
+export type EnvelopeCodeBasis = "ashrae_90_1_2019" | "iecc_2021";
+export type EnvelopeOccupancy = "group_r" | "all_other";
+export type IeccWallClass = "mass" | "metal_building" | "metal_framed" | "wood_framed_and_other";
+export type IeccRoofClass = "insulation_above_deck" | "metal_building" | "attic_and_other";
+export type IeccFloorClass = "mass" | "joist_framing";
+/** Prescriptive envelope limits, U-factors in Btu/(h ft2 F). */
+export interface EnvelopeCodeLimitSet {
+  readonly codeBasis: EnvelopeCodeBasis;
+  readonly label: string;
+  readonly climateZone: string;
+  readonly occupancy?: EnvelopeOccupancy;
+  readonly wallMaxUIp: Readonly<Record<IeccWallClass, number>>;
+  readonly roofMaxUIp: Readonly<Record<IeccRoofClass, number>>;
+  readonly floorMaxUIp: Readonly<Record<IeccFloorClass, number>>;
+  /** Null when the code limits a slab F-factor instead (IECC). */
+  readonly slabMaxUIp: number | null;
+  readonly slabMaxFFactorIp?: number;
+  readonly windowMaxUIp: number;
+  readonly operableWindowMaxUIp: number;
+  readonly windowMaxShgc: number;
+  readonly skylightMaxUIp: number;
+  readonly skylightMaxShgc: number | null;
+  readonly doorMaxUIp: number;
+  readonly garageDoorMaxUIp?: number;
+  readonly entranceDoorMaxUIp: number;
+  readonly maxWwrPct: number;
+  readonly maxWwrPctWithDaylightControls?: number;
+  readonly maxSkylightPctOfRoof?: number;
+  readonly rValueWords?: { readonly wall: Readonly<Record<IeccWallClass, string>>; readonly roof: Readonly<Record<IeccRoofClass, string>> };
+  readonly clauses: { readonly opaque: string; readonly fenestration: string; readonly wwr: string };
 }
 export interface WeatherStationDescriptor {
   readonly ref: string;
@@ -5712,7 +5816,9 @@ export interface RenderingMaterialLayer {
 }
 export interface RenderingLayerSetInfo {
   readonly id: string; readonly name: string; readonly totalThicknessMm: number;
-  readonly rImperial: number; readonly uValueImperial: number;
+  /** Null when a layer has no thermal conductivity (listed in missingThermal). */
+  readonly rImperial: number | null; readonly uValueImperial: number | null;
+  readonly thermalComplete: boolean; readonly missingThermal: readonly string[];
   readonly exteriorMaterialId?: string; readonly interiorMaterialId?: string;
   readonly layers: readonly RenderingMaterialLayer[];
   /** Layer materials with no conductivity: the R-value leaves them out. */
@@ -6012,9 +6118,31 @@ function ctxMembers(entries: readonly KitEntry[]): string {
   return direct.join("\n");
 }
 
+// Command schemas are immutable. Resolve the active commands on each call so
+// an opt-in command can never leak into another pack scope.
+const declarationBySchema = new WeakMap<z.ZodType, string>();
+
+function commandDeclaration({ schema }: CommandEntry): string {
+  const cached = declarationBySchema.get(schema);
+  if (cached) return cached;
+  const declaration = `  | ${jsonSchemaToTs(jsonSchemaOf(schema), "  ")}`;
+  declarationBySchema.set(schema, declaration);
+  return declaration;
+}
+
+/** Populate immutable schema caches while a fresh discovery process is
+ * starting. Lookups still enumerate the active commands for each pack set. */
+export function prepareDiscoveryCatalog(): void {
+  for (const entry of KIT_ENTRIES) kitOptions(entry);
+  for (const command of scriptCommands()) {
+    commandOptions(command);
+    commandDeclaration(command);
+  }
+}
+
 /** The kit as TypeScript declarations (`declare module "@permitzip/bim-script"`), the commands generated from the kernel's schemas. */
 export function kitDeclarations(): string {
-  const commands = scriptCommands().map((c) => `  | ${jsonSchemaToTs(jsonSchemaOf(c.schema), "  ")}`);
+  const commands = scriptCommands().map(commandDeclaration);
   const groups = new Map<string, KitEntry[]>();
   const top: KitEntry[] = [];
   for (const e of KIT_ENTRIES) {

@@ -553,6 +553,18 @@ export interface BuildingEnvelopeScheduleSpec {
   readonly unitId?: string;
   readonly indoorCoolingF?: number;
   readonly indoorHeatingF?: number;
+  /** Code the compliance column checks against: `"ashrae_90_1_2019"` (default) or `"iecc_2021"` (Tables C402.1.4 / C402.4). Every row keeps its 90.1 limit as `ashrae901Limit`. */
+  readonly codeBasis?: "ashrae_90_1_2019" | "iecc_2021";
+  /** IECC column: `"group_r"` for residential Group R (multifamily), else `"all_other"` (default, with a warning). */
+  readonly occupancy?: "group_r" | "all_other";
+  /** Check against this climate zone instead of the site's (reported as source `"override"`). */
+  readonly climateZone?: string;
+  /** IECC wall row for walls that are not mass walls (default `"wood_framed_and_other"`). */
+  readonly framedWallClass?: "metal_building" | "metal_framed" | "wood_framed_and_other";
+  /** IECC roof row (default `"insulation_above_deck"`). */
+  readonly roofClass?: "insulation_above_deck" | "metal_building" | "attic_and_other";
+  /** The building has daylight-responsive controls (IECC C402.4.1.1: 40 % WWR in climate zones 0 to 6). */
+  readonly daylightResponsiveControls?: boolean;
 }
 
 export interface BuildingEnvelopeScheduleResult {
@@ -1709,6 +1721,12 @@ export const mechanical = {
       ...(spec.unitId !== undefined ? { unit_id: spec.unitId } : {}),
       ...(spec.indoorCoolingF !== undefined ? { indoor_cooling_f: spec.indoorCoolingF } : {}),
       ...(spec.indoorHeatingF !== undefined ? { indoor_heating_f: spec.indoorHeatingF } : {}),
+      ...(spec.codeBasis !== undefined ? { code_basis: spec.codeBasis } : {}),
+      ...(spec.occupancy !== undefined ? { occupancy: spec.occupancy } : {}),
+      ...(spec.climateZone !== undefined ? { climate_zone: spec.climateZone } : {}),
+      ...(spec.framedWallClass !== undefined ? { framed_wall_class: spec.framedWallClass } : {}),
+      ...(spec.roofClass !== undefined ? { roof_class: spec.roofClass } : {}),
+      ...(spec.daylightResponsiveControls !== undefined ? { daylight_responsive_controls: spec.daylightResponsiveControls } : {}),
     };
     const res = ctx.calc({ calc: "mech.building_envelope_summary", inputs });
     if (!res.ok) {

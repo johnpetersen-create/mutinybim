@@ -191,7 +191,7 @@ export function renderBuildingEnvelopeTable(
     lines.push(
       [
         row.category,
-        row.assemblyName,
+        metric ? row.metricAssemblyName ?? row.assemblyName : row.assemblyName,
         row.epConstructionName,
         orientCell,
         String(row.count),

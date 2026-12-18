@@ -12,6 +12,7 @@ import {
   extractModelAnalyticalBoundaries,
   layerSetOf,
   projectLayerSets,
+  projectMaterialRecordId,
   projectMaterials,
   resolveElementSurfaceMaterial,
   sceneToSvg,
@@ -19,7 +20,7 @@ import {
   storedViewportOverhangs,
 } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { PROJECT_MATERIALS_SHOWCASE_SHEET } from "../src/seed/showcase-project-materials";
+import { PROJECT_MATERIALS_SHOWCASE_SHEET, showcaseProjectMaterialsSheet } from "../src/seed/showcase-project-materials";
 
 describe("Showcase A-501: project materials and envelope assemblies", () => {
   const model = createShowcaseDemoModel();
@@ -50,6 +51,16 @@ describe("Showcase A-501: project materials and envelope assemblies", () => {
     expect(sources).not.toContain("a501-");
   });
 
+  it("withholds ratings on the printed note if a layer is missing", () => {
+    const elements = { ...model.elements };
+    delete elements[projectMaterialRecordId("project.xps_ci")];
+    const note = showcaseProjectMaterialsSheet({ ...model, elements }).find((c) => c.type === "create_text_note");
+    if (note?.type !== "create_text_note") throw new Error("missing A-501 note");
+    const line = note.paragraphs.find((p) => p.runs[0]?.text.includes("(project.stucco_cmu_ci)"))?.runs[0]?.text;
+    expect(line).toContain("R and U unknown (missing conductivity: project.xps_ci)");
+    expect(line).not.toContain("insulation R-");
+  });
+
   it("prints the note and the realistic 3D view on A-501, inside the drawing area, with R and U from the records", () => {
     expect(model.elements[sheetId]).toMatchObject({ kind: "sheet", number: "A-501" });
     const viewports = Object.values(model.elements).filter((e) => e.kind === "viewport" && e.sheetId === sheetId).map((e) => e.id);
@@ -60,6 +71,7 @@ describe("Showcase A-501: project materials and envelope assemblies", () => {
     const wall = projectLayerSets(model).find((s) => s.id === "project.stucco_cmu_ci")!;
     const t = assemblyThermalSummary(wall, { elements: model.elements });
     expect(t.rImperial).toBeCloseTo(10.5, 1);
+    if (t.rImperial === null || t.uValueImperial === null) throw new Error("incomplete Showcase wall");
     const note = model.elements["note-a501-project-materials"] as unknown as { note: { paragraphs: { runs: { text: string }[] }[] } };
     const lines = note.note.paragraphs.map((p) => p.runs.map((r) => r.text).join(""));
     expect(lines).toContain(`White stucco, 1.5 in. XPS ci, 8 in. CMU (project.stucco_cmu_ci): R-${t.rImperial.toFixed(1)} overall, U-${t.uValueImperial.toFixed(3)}, insulation R-7.5, surface SR 0.78 / TE 0.90, 271 mm.`);

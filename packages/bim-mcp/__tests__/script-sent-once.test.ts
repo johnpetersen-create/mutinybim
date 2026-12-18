@@ -14,6 +14,7 @@
  * The runner here answers every run with one fixed output (the real runner is
  * proved by oss-local-end-to-end), so the cases read what the tools sent it.
  */
+import { assertBudget, indexBudget } from "../scripts/budgets";
 import { compactExampleNames, compactNamespaceHints, compactReferenceHints, compactTaskHints, withExampleTitles } from "../src/scripts/example-index";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -478,7 +479,7 @@ describe("script-sent-once", () => {
     const c = await connect(localHost({ scripts: false }));
     try {
       const index = await c.call("bim_script_reference", {});
-      expect(JSON.stringify(index).length).toBeLessThan(7_000);
+      assertBudget("Reference index", indexBudget(index));
       expect(index.script_machine).toMatchObject({ ready: false, message: expect.stringContaining("--no-scripts") });
       await expectEveryExampleReachable(c, index);
       const tasks = index.tasks as Record<string, string>;
@@ -495,9 +496,7 @@ describe("script-sent-once", () => {
   it("the reference index is short and read once; the rest is fetched one piece at a time", async () => {
     const c = await connect(localHost());
     const index = await c.call("bim_script_reference", {});
-    expect(JSON.stringify(index).length).toBeLessThan(10_000);
-    // O(namespaces) progressive index stays comfortably below the 10k cap even as hundreds of functions are added.
-    expect(JSON.stringify(index).length).toBeLessThan(7_000);
+    assertBudget("Reference index", indexBudget(index));
     expect(index).not.toHaveProperty("part_definition");
     expect(index).not.toHaveProperty("recipes");
     expect(JSON.stringify(index)).not.toContain("export default defineScript({\\n");

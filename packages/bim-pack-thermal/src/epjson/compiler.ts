@@ -48,6 +48,7 @@ import {
   defaultMaterialRSiForCategory,
   energyPlusRoughnessOf,
   extractMassBearingMaterialProps,
+  resolveLayerSetLayers,
   resolveSurfaceAuthoredMaterialId,
   resolveSurfaceThermalAssembly,
   resolveSurfaceThicknessMm,
@@ -70,6 +71,8 @@ import {
 } from "./annual-run-period";
 import { canonicalizeEpJson } from "./canonicalize";
 import { mergeEpJsonFragments } from "./curves-and-schedules";
+import { glazedWallFenestration, type GlazedWallFenestration } from "./glazed-wall";
+import { resolveSiteClimate, type ResolvedSiteClimate } from "../climate";
 
 export { canonicalizeEpJson } from "./canonicalize";
 
@@ -93,6 +96,7 @@ export {
   extractMassBearingMaterialProps,
   resolveSpaceInternalLoads,
   resolveSurfaceAuthoredMaterialId,
+  resolveLayerSetLayers,
   resolveSurfaceThermalAssembly,
   resolveSurfaceThicknessMm,
   type EnergyPlusRoughness,
@@ -177,6 +181,8 @@ export interface EpJsonCompileResult {
   readonly surfaceThermalAssemblies: ReadonlyMap<string, ResolvedSurfaceThermalAssembly>;
   /** Exact EnergyPlus `Construction` name emitted for each analytical sub-surface id. */
   readonly subSurfaceConstructionNames: ReadonlyMap<string, string>;
+  /** Constructions with invalid glazing inputs replaced for simulation. Not evidence for a code check. */
+  readonly invalidGlazingConstructions: ReadonlySet<string>;
   /** Resolved EnergyPlus `Building.solar_distribution` mode. */
   readonly solarDistribution: "FullExterior" | "FullInteriorAndExterior";
   /** Authoritative `Building.north_axis` (deg) emitted from `SiteElement.trueNorthDeg`. */
@@ -185,6 +191,10 @@ export interface EpJsonCompileResult {
   readonly hvacTopology?: HvacTopologySummary;
   /** Annual RunPeriod & EPW digest metadata when compiled with `annual`. */
   readonly annualRunPeriod?: AnnualRunPeriodResult["runPeriod"] & { readonly epwDigest?: string };
+  /** The site's climate zone and where it came from (see `resolveSiteClimate`). */
+  readonly climate: ResolvedSiteClimate;
+  /** True when the default design days were emitted because the site has none. */
+  readonly defaultDesignDays: boolean;
 }
 
 /** Fallback design days when a site has no authored `designConditions`. */
@@ -381,6 +391,7 @@ interface MaterialRegistry {
   readonly constructions: Record<string, Record<string, unknown>>;
   readonly warnings: string[];
   readonly warnedLegacyKeys: Set<string>;
+  readonly invalidGlazingConstructions: Set<string>;
 }
 
 function createMaterialRegistry(warnings: string[]): MaterialRegistry {
@@ -462,6 +473,7 @@ function createMaterialRegistry(warnings: string[]): MaterialRegistry {
     constructions,
     warnings,
     warnedLegacyKeys: new Set<string>(),
+    invalidGlazingConstructions: new Set<string>(),
   };
 }
 
@@ -513,7 +525,7 @@ function resolveSurfaceConstruction(
 
   if (resolved.layers.length > 0 && !reg.constructions[resolved.constructionName]) {
     const entry: Record<string, unknown> = { outside_layer: resolved.layers[0]!.epMaterialName };
-    for (let i = 1; i < Math.min(resolved.layers.length, 10); i++) {
+    for (let i = 1; i < resolved.layers.length; i++) {
       entry[`layer_${i + 1}`] = resolved.layers[i]!.epMaterialName;
     }
     reg.constructions[resolved.constructionName] = entry;
@@ -566,28 +578,71 @@ function resolveSubSurfaceConstruction(
     return "Const_Door_Default";
   }
 
-  const uSi = uParsed.parsedNumericSi !== undefined && uParsed.parsedNumericSi > 0 ? roundN(uParsed.parsedNumericSi, 3) : DEFAULT_WINDOW_U_SI;
-  const shgc = shgcParsed.parsedNumericSi !== undefined && shgcParsed.parsedNumericSi > 0 && shgcParsed.parsedNumericSi <= 1 ? roundN(shgcParsed.parsedNumericSi, 3) : DEFAULT_WINDOW_SHGC;
+  return simpleGlazingConstruction(reg, sub.elementId, {
+    uSi: uParsed.parsedNumericSi ?? DEFAULT_WINDOW_U_SI,
+    shgc: shgcParsed.parsedNumericSi ?? DEFAULT_WINDOW_SHGC,
+    ...(shgcParsed.source === "unparseable_text" ? { invalidShgc: shgcParsed.originalText ?? "unknown" } : {}),
+  });
+}
 
-  if (uSi === DEFAULT_WINDOW_U_SI && shgc === DEFAULT_WINDOW_SHGC) {
+/** Keep the solver input and construction identity at source precision. EnergyPlus 26.1
+ * WindowMaterial:SimpleGlazingSystem requires both solar and visible fractions strictly inside (0, 1). */
+function simpleGlazingConstruction(
+  reg: MaterialRegistry,
+  source: string,
+  input: {
+    readonly uSi: number;
+    readonly shgc: number;
+    readonly visibleTransmittance?: number;
+    readonly invalidShgc?: number | string;
+    readonly invalidVt?: number;
+  },
+): string {
+  const { uSi } = input;
+  const invalidShgc = input.invalidShgc ?? (input.shgc > 0 && input.shgc < 1 ? undefined : input.shgc);
+  const shgc = invalidShgc === undefined ? input.shgc : DEFAULT_WINDOW_SHGC;
+  const inferredVt = Math.min(0.85, Math.max(0.2, shgc * 1.45));
+  const vt = input.visibleTransmittance ?? inferredVt;
+  const invalidVt = input.invalidVt ?? (vt > 0 && vt < 1 ? undefined : vt);
+  const visible = invalidVt === undefined ? vt : inferredVt;
+  const fallback = invalidShgc !== undefined || invalidVt !== undefined;
+  if (invalidShgc !== undefined) {
+    reg.warnings.push(`Glazing ${source}: SHGC ${invalidShgc} must be greater than 0 and less than 1. EnergyPlus uses ${shgc} for simulation only.`);
+  }
+  if (invalidVt !== undefined) {
+    reg.warnings.push(`Glazing ${source}: visible transmittance ${invalidVt} must be greater than 0 and less than 1. EnergyPlus uses ${visible} for simulation only.`);
+  }
+  if (!fallback && input.visibleTransmittance === undefined && uSi === DEFAULT_WINDOW_U_SI && shgc === DEFAULT_WINDOW_SHGC) {
     return "Const_Window_Default";
   }
 
-  const tag = `U${String(uSi).replace(".", "_")}_S${String(shgc).replace(".", "_")}`;
+  // Never share a fallback with a verified input. Equal U and SHGC may still have different optical properties.
+  const tag = `U${uSi}_S${shgc}${visible === inferredVt ? "" : `_V${visible}`}${fallback ? "_Fallback" : ""}`.replace(/\./g, "_");
   const matName = `Glazing_${tag}`;
   const constName = `Const_Window_${tag}`;
   if (!reg.simpleGlazing[matName]) {
-    reg.simpleGlazing[matName] = {
-      u_factor: uSi,
-      solar_heat_gain_coefficient: shgc,
-      visible_transmittance: roundN(Math.min(0.85, Math.max(0.2, shgc * 1.45)), 3),
-    };
-  }
-  if (!reg.constructions[constName]) {
+    reg.simpleGlazing[matName] = { u_factor: uSi, solar_heat_gain_coefficient: shgc, visible_transmittance: visible };
     reg.constructions[constName] = { outside_layer: matName };
   }
+  if (fallback) reg.invalidGlazingConstructions.add(constName);
   return constName;
 }
+
+/** No-mass construction carrying a glass wall's U-value when it cannot hold a window object. */
+function glazedWallOpaqueConstruction(reg: MaterialRegistry, fen: GlazedWallFenestration): string {
+  const rSi = roundN(Math.max(0.05, 1 / fen.uSi - R_AIR_FILMS_SI), 3);
+  const tag = String(rSi).replace(".", "_");
+  const matName = `Mat_GlazedWall_NoMass_R${tag}`;
+  const constName = `Const_GlazedWall_NoMass_R${tag}`;
+  if (!reg.noMass[matName]) {
+    reg.noMass[matName] = { roughness: "VerySmooth", thermal_resistance: rSi, thermal_absorptance: 0.84, solar_absorptance: 0.3, visible_absorptance: 0.3 };
+  }
+  if (!reg.constructions[constName]) reg.constructions[constName] = { outside_layer: matName };
+  return constName;
+}
+
+/** Share of a glass wall's polygon emitted as its window (linear scale about the centroid). */
+const GLAZED_WALL_WINDOW_LINEAR_SCALE = 0.99;
 
 interface PendingSurface {
   readonly name: string;
@@ -596,6 +651,8 @@ interface PendingSurface {
   readonly surface: AnalyticalSurface;
   readonly constructionName: string;
   readonly centroid: Vec3;
+  /** Set for a glass wall emitted as a host wall carrying one window of the glazing's U and SHGC. */
+  readonly glazedWindow?: { readonly constructionName: string };
 }
 
 function collectWatchedElementIds(
@@ -669,8 +726,13 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
 
   const designConditions: readonly SiteDesignCondition[] =
     site.designConditions && site.designConditions.length > 0 ? site.designConditions : DEFAULT_DESIGN_CONDITIONS;
-  if (!site.designConditions || site.designConditions.length === 0) {
-    warnings.push("Site has no authored designConditions; emitted default summer and winter SizingPeriod:DesignDay objects.");
+  const climate = resolveSiteClimate(model);
+  if (climate.warning) warnings.push(climate.warning);
+  const defaultDesignDays = !site.designConditions || site.designConditions.length === 0;
+  if (defaultDesignDays) {
+    warnings.push(
+      `DEFAULT DESIGN DAYS: the site has no designConditions, so the generic design days (summer 33.3 °C / 92 °F dry bulb, winter -10 °C / 14 °F) are emitted. They are not for this site's climate (zone ${climate.climateZone}, ${climate.source.replace(/_/g, " ")}); sized heating and cooling loads follow them, not the site. Add site.designConditions from the ASHRAE climatic design conditions for the nearest station.`,
+    );
   }
 
   const designDayObjects: Record<string, Record<string, unknown>> = {};
@@ -745,7 +807,21 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       }
       const surfName = makeUniqueName(`${zoneName}_${s.id}`, usedSurfaceNames);
       const resolvedAssembly = resolveSurfaceConstruction(matReg, model, s, opts.materialLayerSets);
-      const constructionName = resolvedAssembly.constructionName;
+      let constructionName = resolvedAssembly.constructionName;
+      let glazedWindow: PendingSurface["glazedWindow"];
+      if (s.glazedWall && s.category === "exterior_wall" && s.adjacency.kind === "outside") {
+        // A glass wall is fenestration: one window of its U/SHGC fills the wall, or, where
+        // EnergyPlus cannot take a window, the wall carries the glazing's U without solar gain.
+        const fen = glazedWallFenestration(model, s);
+        if (s.verticesMm.length <= 4 && s.subSurfaces.length === 0) {
+          glazedWindow = { constructionName: simpleGlazingConstruction(matReg, s.sourceElementId ?? s.id, fen) };
+        } else {
+          constructionName = glazedWallOpaqueConstruction(matReg, fen);
+          warnings.push(
+            `Glass wall surface ${s.id} has ${s.verticesMm.length} vertices${s.subSurfaces.length > 0 ? " and hosted openings" : ""}; EnergyPlus windows take at most 4 vertices and no nested openings, so it is modelled as an opaque wall of the glazing U-value (${roundN(fen.uSi, 3)} W/m²·K) with no solar gain.`,
+          );
+        }
+      }
       surfaceConstructionNames.set(s.id, constructionName);
       surfaceThermalAssemblies.set(s.id, resolvedAssembly);
       const pending: PendingSurface = {
@@ -755,6 +831,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         surface: s,
         constructionName,
         centroid: centroidMm(s.verticesMm),
+        ...(glazedWindow ? { glazedWindow } : {}),
       };
       pendingSurfaces.push(pending);
       list.push(pending);
@@ -1109,6 +1186,23 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       }
       fenestrationsObj[fenName] = fenEntry;
     }
+
+    if (ps.glazedWindow && outsideBoundaryCondition === "Outdoors") {
+      const fenName = makeUniqueName(`${ps.name}_Glazing`, usedFenNames);
+      const c = ps.centroid;
+      const fenEntry: Record<string, unknown> = {
+        surface_type: "Window",
+        construction_name: ps.glazedWindow.constructionName,
+        building_surface_name: ps.name,
+      };
+      surface.verticesMm.slice(0, 4).forEach((v, i) => {
+        fenEntry[`vertex_${i + 1}_x_coordinate`] = roundN((c[0] + (v[0] - c[0]) * GLAZED_WALL_WINDOW_LINEAR_SCALE) / 1000, 4);
+        fenEntry[`vertex_${i + 1}_y_coordinate`] = roundN((c[1] + (v[1] - c[1]) * GLAZED_WALL_WINDOW_LINEAR_SCALE) / 1000, 4);
+        fenEntry[`vertex_${i + 1}_z_coordinate`] = roundN((c[2] + (v[2] - c[2]) * GLAZED_WALL_WINDOW_LINEAR_SCALE) / 1000, 4);
+      });
+      fenestrationsObj[fenName] = fenEntry;
+      subSurfaceConstructionNames.set(`${surface.id}:glazing`, ps.glazedWindow.constructionName);
+    }
   }
 
   // Emit Shading:Building:Detailed
@@ -1292,9 +1386,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     const appliedAnnual = applyAnnualRunPeriodToEpJson(docWithHvac, opts.annual);
     epJson = appliedAnnual.epJson;
     jsonText = appliedAnnual.jsonText;
-    digest = appliedAnnual.epJsonDigest.startsWith("sha256:")
-      ? appliedAnnual.epJsonDigest.slice("sha256:".length)
-      : payloadDigest(utf8Bytes(jsonText));
+    // Same "sha256:<hex>" form as the design-day path; it covers the annual RunPeriod and the weather's Site:Location.
+    digest = appliedAnnual.epJsonDigest.startsWith("sha256:") ? appliedAnnual.epJsonDigest : payloadDigest(utf8Bytes(jsonText));
     annualRunPeriod = {
       ...appliedAnnual.runPeriod,
       ...(appliedAnnual.epwDigest ? { epwDigest: appliedAnnual.epwDigest } : {}),
@@ -1334,10 +1427,13 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     surfaceConstructionNames,
     surfaceThermalAssemblies,
     subSurfaceConstructionNames,
+    invalidGlazingConstructions: matReg.invalidGlazingConstructions,
     solarDistribution,
     buildingNorthAxisDeg,
     ...(hvacCompiled ? { hvacTopology: hvacCompiled.summary } : {}),
     ...(annualRunPeriod ? { annualRunPeriod } : {}),
+    climate,
+    defaultDesignDays,
   };
 }
 

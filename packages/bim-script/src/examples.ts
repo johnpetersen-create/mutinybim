@@ -613,6 +613,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["undo", "delete", "restore", "active group", "active phase", "wall", "showcase"],
   },
   {
+    name: "envelope-code-check-1a",
+    title: "Envelope code check, IECC 2021 climate zone 1A (Group R)",
+    builds: "One multifamily unit with stucco R-20 layer-set walls, a standing-seam R-30 layer-set roof and two windows, checked against IECC 2021 C402.1.4 / C402.4 in the Group R column for climate zone 1A: U-factors from the layers, the limit and verdict for each assembly beside its ASHRAE 90.1 limit, and the window-to-wall ratio against 30 %.",
+    topics: ["IECC", "IECC 2021", "C402", "energy code", "envelope", "climate zone", "1A", "Group R", "multifamily", "U-factor", "SHGC", "WWR", "layer set", "compliance"],
+  },
+  {
     name: "winter-heating-duty",
     title: "Winter heating duty",
     builds: "One room with a single exposed wall. Calculate sensible heating with balanced ERV defrost and pass the result to the heat pump electrical calculation.",
