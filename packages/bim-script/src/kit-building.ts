@@ -132,6 +132,7 @@ import {
 import { doubleTeeOfWidth, isPrecastSection, memberSectionById, sectionProblem, STRUCTURAL_MATERIAL, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { resolveSurfaceThermalAssembly } from "@permitzip/bim-pack-thermal";
+import { emergencyModeOnEnable } from "@permitzip/bim-pack-electrical";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, to as qtyIn, type Measure } from "@permitzip/bim-units";
 import { placeAssetMembers } from "./asset-basis-placement";
@@ -1964,6 +1965,15 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
+  /** Declare contact over a column's entire head. Neither member is moved or cut. */
+  columnHeadContact(ctx: ScriptContext, spec: { readonly columnId: string; readonly targetId: string; readonly clearance?: Measure; readonly id?: string }): string {
+    const id = (spec.id ?? ctx.id("contact")).trim();
+    ctx.edit({
+      type: "struct.create_column_head_contact", id, columnId: spec.columnId, targetId: spec.targetId,
+      ...(spec.clearance !== undefined && { clearanceMm: mm(spec.clearance, "Column head clearance") }),
+    } as unknown as Command);
+    return id;
+  },
   /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth`, AISC `section` or precast concrete `section` (`12DT30`, field-topped `12DT34+3`, `IT32/20`, `L32/20`, `RB36/24`, `SP72/8`; a double tee's `width` is its flange width), `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. An unknown section is refused. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). */
   beam(
     ctx: ScriptContext,
@@ -3781,45 +3791,45 @@ export const equipment = {
         ctx.edit({ type: "set_element_values", elementIds: [partId], values: split.pack });
       }
     };
+    // Check all supplies before staging any controller or load edits. The slice
+    // may contain a branch link without its source, even if the load is present.
+    const loads = spec.loads.map((l) => {
+      const id = idOf(l);
+      const packState = spec.emergencyMode === undefined ? null : onWorkingIfAny(ctx, (m) => {
+        const part = m.elements[id];
+        if (part?.kind !== "part") return null;
+        const hasPackKeys =
+          Object.prototype.hasOwnProperty.call(part.values, "electrical.emergency_mode") ||
+          Object.prototype.hasOwnProperty.call(part.values, "electrical.egress_fixture");
+        if (!hasPackKeys) return null;
+        if (spec.emergencyMode === "none") return { mode: "none" };
+        const pt = m.elements[part.typeId];
+        const mode = emergencyModeOnEnable(m.elements, part, pt?.kind === "part_type" ? pt.definition : null, (missingId) => {
+          throw new ScriptReadError(`equipment.controlZone needs the power supply for "${id}". Add "${missingId}" to reads.ids and run the script again.`);
+        });
+        return { mode };
+      });
+      return { id, packState };
+    });
     for (const c of spec.controllers) {
       const id = idOf(c);
       applyControlValues(id, { switch_leg: leg, ...(spec.protocol ? { control_type: spec.protocol } : {}) });
     }
-    for (const l of spec.loads) {
-      const id = idOf(l);
+    for (const { id, packState } of loads) {
       applyControlValues(id, {
         switch_leg: leg,
         ...(spec.protocol ? { control_type: spec.protocol } : {}),
         ...(spec.emergencyMode !== undefined ? { emergency: spec.emergencyMode !== "none", emergency_mode: spec.emergencyMode } : {}),
       });
-      if (spec.emergencyMode !== undefined) {
-        const packState = onWorkingIfAny(ctx, (m) => {
-          const part = m.elements[id];
-          if (part?.kind !== "part") return null;
-          const hasPackKeys =
-            Object.prototype.hasOwnProperty.call(part.values, "electrical.emergency_mode") ||
-            Object.prototype.hasOwnProperty.call(part.values, "electrical.egress_fixture");
-          if (!hasPackKeys) return null;
-          const pt = m.elements[part.typeId];
-          const typeVals = pt?.kind === "part_type" ? pt.definition.typeValues : undefined;
-          return { existing: part.values["electrical.emergency_mode"] ?? typeVals?.["electrical.emergency_mode"] };
+      if (packState) {
+        ctx.edit({
+          type: "set_element_values",
+          elementIds: [id],
+          values: {
+            "electrical.emergency_mode": packState.mode,
+            "electrical.egress_fixture": spec.emergencyMode !== "none",
+          },
         });
-        if (packState) {
-          const photMode =
-            spec.emergencyMode === "none"
-              ? "none"
-              : packState.existing === "generator_circuit" || packState.existing === "inverter"
-                ? packState.existing
-                : "battery_pack";
-          ctx.edit({
-            type: "set_element_values",
-            elementIds: [id],
-            values: {
-              "electrical.emergency_mode": photMode,
-              "electrical.egress_fixture": spec.emergencyMode !== "none",
-            },
-          });
-        }
       }
     }
   },

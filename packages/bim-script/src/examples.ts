@@ -23,20 +23,32 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "inspect-decision", title: "Inspect successive decisions", fixture: "showcase",
+    builds: "Reviews hard clashes against a fixed load envelope. Three edits clear the bollard, guide and duct. Each check records its revision, reconstructed focus and standard camera path.",
+    topics: ["inspect decision", "decision review", "camera path", "receiving hall", "clash witness"] },
   { name: "cad-file-link", title: "Link and reload a model drawing",
     builds: "Links synthetic DXF linework, refreshes it in place and reports the retained model file reference.",
     topics: ["CAD", "model files", "documents.linkCad", "documents.reloadCad", "underlay", "DXF"] },
   { name: "check-door-travel", title: "Check the Showcase hinge door", fixture: "showcase",
     builds: "Reports the first contact bracket for HD-1 from its saved angle to the end of its swing.", topics: ["hinge", "travel", "first contact"] },
+  { name: "zone-air-balance", title: "Zone air balance", fixture: "showcase",
+    builds: "Checks exhaust and makeup air for one zone on M-301 with mechanical.airBalance. Reports the zone’s contributors and makeup air load without building totals.",
+    topics: ["zone air balance", "zone pressurization", "kitchen exhaust", "makeup air load", "mechanical.airBalance", "M-301"] },
   { name: "air-terminal-design-airflow", title: "Air terminal design airflow",
     builds: "Saves a 6x6 ceiling exhaust grille drawn without an airflow parameter, places three on an ERV bath exhaust run, gives each 50 CFM and connects them with mechanical.connectDiffusers, then sizes the run from the 150 CFM the grilles put on it.",
     topics: ["air terminal", "grille", "exhaust grille", "diffuser", "design airflow", "cfm", "mechanical.airflow", "connectDiffusers", "bath exhaust", "ERV", "airflow parameter", "flow propagation", "sizeDucts", "mep.air_terminal"] },
   { name: "air-terminals-and-wall-caps", title: "Small air terminals, exterior wall caps and intake hood",
     builds: "Lays out a one-bedroom apartment: 12x12 and 10x10 ceiling diffusers, a 10x6 sidewall register, a 20x20 return filter grille, and on the facade a 6\" hooded wall cap with a damper and bird screen, a dryer cap and a screened intake hood, all built-in, each through a wall opening cut for its sleeve or boot (no hard clash); draws a bath grille with part.terminalParams() so it takes airflow and room; ducts an ERV to the hood, the cap, the bath and the bedroom; and links the ERV to what it serves with mechanical.linkSystems.",
     topics: ["air terminal", "small air terminal", "apartment", "office", "diffuser", "small diffuser", "10x10 diffuser", "12x12 diffuser", "sidewall register", "wall register", "return filter grille", "filter grille", "wall cap", "exterior wall cap", "duct collar", "wall hood", "backdraft damper", "bird screen", "dryer vent", "dryer cap", "intake hood", "outdoor air intake", "ERV", "bath exhaust", "terminalParams", "airflow", "room", "linkSystems", "facade", "wallOpening", "wall penetration"] },
+  { name: "round-duct-saddle", title: "Round duct saddle on a spiral main",
+    builds: "Seats a conical tap and a straight collar on a round duct. Inspect the curved rim in 3D.",
+    topics: ["round duct saddle", "spiral duct", "curved collar", "conical tap", "straight tap", "round takeoff", "saddle connection", "tap gap", "duct saddle"] },
   { name: "duct-top-bottom-taps-and-tees", title: "Duct top/bottom face taps and SMACNA tees",
     builds: "Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.",
     topics: ["duct", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "rectangular tee", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "branch"] },
+  { name: "duct-tap-fit", title: "Check a duct tap for overhang",
+    builds: "Find a conical tap rim wider than its host, change the fitting and check again.",
+    topics: ["duct-tap-overhang", "duct tap fit", "tap rim", "branch too wide", "conical tap", "takeoff overhang", "tap overhang", "fitting clearance"] },
   { name: "duct-riser-opposed-branches", title: "Duct riser with opposed branches",
     builds: "Routes an 8x8 exhaust riser in a shaft with unit 1 (north) and unit 2 (south) bath exhaust branches leaving opposite faces at the same 8'-6\" height, a third branch off its east face at that height (clears the corner), and opposed side takeoffs on a level main that the duct-opposed-takeoffs check flags as a warning.",
     topics: ["duct", "riser", "shaft", "exhaust", "bath exhaust", "opposed takeoff", "opposite faces", "same height", "tap spacing", "tap_spacing", "branch spacing", "takeoff spacing", "closer than", "face", "bullhead", "duct-opposed-takeoffs", "SMACNA", "branch"] },
@@ -403,6 +415,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["pro forma", "development pro forma", "yield on cost", "residual land value", "noi", "cap rate", "rent", "units", "parking stalls", "gsf", "mixed-use", "phasing", "developer", "feasibility"],
   },
   {
+    name: "utility-demand-letter",
+    title: "Water and sewer demand for a utility service-availability letter",
+    builds: "Draws eight dwelling units as spaces (Unit 1BR, Unit 2BR, Unit 3BR) with a pool and a clubhouse, saves each unit type's load template, then plumbing.serviceDemand reads the unit mix from the spaces and works total WSFU, peak gpm (ASHRAE Curve C), average-day gpd, the meter and service size, and the sewer flow by bedroom and use with its Harmon peak factor, every rate cited, and prints a preliminary utility demand summary on a sheet.",
+    topics: ["service availability", "will serve", "utility letter", "water demand", "sewer flow", "gpd", "wsfu", "peak gpm", "meter size", "service size", "unit mix", "bedrooms", "peak factor", "multifamily"],
+  },
+  {
     name: "change-order-pricing",
     title: "Change order priced with each party's own book",
     builds: "Prices one change order's shared quantity lines with an owner estimate and a GC bid, each read only by its own party. A line a book has no rate for is named as unpriced, never $0. Report-only; nothing is stored in the model.",
@@ -648,10 +666,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["mechanical details sheet", "drafting", "detail view", "rtu curb", "exhaust fan", "louver", "callout", "hatch", "cad"],
   },
   {
+    name: "column-head-contact",
+    title: "Column head contact",
+    builds: "A flat post head meets a sloping underside at its centre. Separate markers show the gap and overlap at opposite edges.",
+    topics: ["column head", "post edges", "rafter", "timber joint", "sloped beam", "junctions"],
+  },
+  {
     name: "sheet-cover-logo",
     title: "Cover sheet with a logo, a title block picture and solid fills",
     builds: "Makes an ANSI B cover sheet with a custom title block whose top panel carries a made-up studio mark as a picture (PNG kept in the model), places the mark on the sheet by its top-left corner 40 mm wide (height from its shape), draws a solid black band (grey 0) and a mid-grey swatch, and lists the title block fonts the host serves.",
     topics: ["image", "picture", "logo", "png", "jpeg", "cover sheet", "title block logo", "title block image", "documents.placeImage", "solid fill", "black fill", "grey", "drafting.region", "fonts", "documents.titleBlockFonts"],
+  },
+  {
+    name: "site-dem-grid",
+    title: "Catch a ridge missed by a coarser elevation grid",
+    builds: "Replays the synthetic 21 by 21 DEM on C-001, builds a proposed Civil TIN and compares centreline peaks at two spacings. Runs offline.",
+    topics: ["dem", "terrain", "grid spacing", "elevation", "site context", "existing ground", "ridge"],
   },
   {
     name: "site-aerial-drape",
@@ -727,6 +757,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "domestic water", "dhwr", "recirculation", "rpz", "backflow", "pressure loss", "flow test", "water heater", "insulation", "riser"],
   },
   {
+    name: "grease-bowl-sizing",
+    title: "Size a grease interceptor from sink bowls",
+    builds: "Uses plumbing.grease_interceptor and the live sheet’s numeric bowl parameters on a synthetic three-compartment sink. One drain load names its interceptor before routing. Check the two-minute drain flow in gpm.",
+    topics: ["grease trap sizing", "grease interceptor sizing", "three compartment sink", "bowl dimensions", "sink drain flow", "drain down time", "bowl count", "interceptor_id", "bowl_length_in", "PDI G101"],
+  },
+  {
+    name: "indirect-waste-review",
+    title: "Indirect waste outlet over a floor sink",
+    builds: "Measure the air gap and edge margin at an open pipe, compare an offset receptor and flag a missing selection.",
+    topics: ["plumbing", "indirect waste", "air gap", "receptor", "floor sink", "discharge"],
+  },
+  {
     name: "commercial-kitchen-dwv-grease",
     title: "Kitchen DWV, grease & indirect waste",
     builds: "A commercial kitchen and restroom core with segregated sanitary waste, dedicated grease waste through an inline 100 gpm grease interceptor, separate clear-water/indirect waste, named soil stack, IPC 708 cleanout spacing, under-slab DWV plan (negative viewBottom, non-negative viewDepth), live riser diagram, and fixture schedule on sheet P-101.",
@@ -765,7 +807,6 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "export-3d-object",
-    // Spelled as its name, so the reference index lists the name alone and keeps its size budget.
     title: "Export 3D object",
     builds: "Air handler in a room with fine GLB/OBJ exports (isolated unit + room).",
     topics: ["export", "export 3d", "3d export", "exportmodel", "3d", "glb", "gltf", "obj", "stl", "sketchup", "blender", "rhino", "cad", "mesh", "part"],
@@ -781,6 +822,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Angled air and power connectors",
     builds: "Place a synthetic cylinder with an angled duct opening that follows its diameter. Set the opening’s width axis and link motor voltage and horsepower to parameters.",
     topics: ["radial connector", "angled connector", "widthAxis", "power connector", "motor horsepower", "connectorAt", "parametric part"],
+  },
+  {
+    name: "duct-registers",
+    title: "Duct-mounted registers",
+    builds: "Mounts air terminals directly on round, rectangular and flat oval exposed ducts. The connector meets the duct skin without a branch segment.",
+    topics: ["direct duct attached register", "duct-mounted diffuser", "exposed ductwork", "mountRegister", "air terminal", "sidewall register"],
   },
   {
     name: "native-equipment-interface",

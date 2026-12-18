@@ -14,7 +14,7 @@ import {
   type Vec2,
   type Wall,
 } from "@permitzip/bim-kernel";
-import { collectLuminaires, collectModelSpaces } from "./calc";
+import { collectLuminaires, collectModelSpaces, emitsNormalLight } from "./calc";
 import { isGlazingMaterial, materialReflectance, materialTransmittance } from "./materials";
 import { DEFAULT_BATTERY_90MIN_DERATE } from "./parameters";
 import { extractStairs3D } from "./stairs";
@@ -403,6 +403,7 @@ export function exportRadianceScene(
   if (options.includeLuminaires !== false) {
     const lums = collectLuminaires(model, DEFAULT_BATTERY_90MIN_DERATE);
     for (const lum of lums) {
+      if (!emitsNormalLight(lum)) continue;
       luminaireCount++;
       const profileKey = sanitizeId(lum.photo.profileId || lum.id);
       const iesFilename = `${profileKey}.ies`;

@@ -43,6 +43,11 @@ export function showcaseDuctRiserTakeoffRuns(): readonly Command[] {
     capEnd: true,
   });
   return [
+    // Separate round sample at the left of the same plan. Both ends capped
+    // downstream. This does not add another branch to the shaft riser.
+    { type: "route_run", idPrefix: "m203-ea-round", levelId: "L1", domain: "duct", size: { shape: "round", diameter: 12 * IN }, elevationMm: RISER_TAKEOFF_HEIGHT_MM, system, points: [pt(X0 - 5 * FT, Y0 - 4 * FT), pt(X0 - 5 * FT, Y0 + 4 * FT)], capEnd: true },
+    { type: "route_run", idPrefix: "m203-ea-saddle", levelId: "L1", domain: "duct", size: { shape: "round", diameter: 6 * IN }, elevationMm: RISER_TAKEOFF_HEIGHT_MM, system,
+      from: { kind: "run_branch", segmentId: "m203-ea-round-s1" }, points: [pt(X0 - 5 * FT, Y0), pt(X0 - 2 * FT, Y0)], capEnd: true },
     { type: "route_run", idPrefix: RISER_TAKEOFF_RISER, levelId: "L1", domain: "duct", size: { shape: "rect", width: 8 * IN, height: 8 * IN }, elevationMm: Math.round(2 * FT), system, points: [pt(X0, Y0), { ...pt(X0, Y0), elevationMm: Math.round(11.5 * FT) }] },
     off(RISER_TAKEOFF_UNIT_1, { shape: "rect", width: 6 * IN, height: 4 * IN }, pt(X0, Y0 + 6 * FT)),
     off(RISER_TAKEOFF_UNIT_2, { shape: "rect", width: 4 * IN, height: 4 * IN }, pt(X0, Y0 - 6 * FT)),
@@ -77,8 +82,10 @@ export function showcaseDuctRiserTakeoffSheet(model: ModelState): readonly Comma
       width: 520,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: OPPOSED TAKEOFFS ON A SHAFT RISER (PLAN BELOW)", bold: true }] },
+        { runs: [{ text: "Left sample. The conical tap seats on a round main twice the branch diameter. Inspect the curved edge in 3D with the M-203 group visible. See the round-duct-saddle example." }] },
         { runs: [{ text: "The two bath exhaust branches leave opposite faces of the square shaft riser at the same height above the ceiling. Unit 1 connects on the north and Unit 2 on the south. On the east face the bellmouth entry is twice the diameter of the round corridor branch. See the plan for branch sizes." }] },
         { runs: [{ text: "The model's minimum branch spacing applies on the same face. Branches on adjacent faces can share a height if they clear the corner. Opposed side takeoffs on a level main trigger the duct-opposed-takeoffs warning." }] },
+        { runs: [{ text: "Check each rim against the riser face with duct-tap-overhang. All three fit across the riser. See the duct-tap-fit script for an oversized rim." }] },
         { runs: [{ text: "Script: routes.branch from the riser segment, as the duct-riser-opposed-branches example does." }] },
       ],
     },

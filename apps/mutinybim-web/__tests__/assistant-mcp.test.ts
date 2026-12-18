@@ -19,6 +19,7 @@ import { CORE_TOOLS, CORE_TOOL_BUDGET, PACK_CONTROL_TOOL, toolFamily } from "@pe
 import { AgentSession } from "@permitzip/bim-sync";
 import { WebSocket } from "ws";
 import { createApp, type App } from "../src/app";
+import { createLocalWebStorage } from "../src/web-storage";
 import { approvalTitle } from "../src/assistant-approvals";
 import { checkAuthorize, redirectUriMatches } from "../src/assistant-auth";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
@@ -597,6 +598,37 @@ test("two teams, an overlapping member and an invited reviewer keep their exact 
     await Promise.all(assistants.map((client) => client.close()));
   }
 }, 30_000);
+
+test("hosted IFC summaries use each authorized model even during concurrent reads", async () => {
+  await app?.close();
+  const read = jest.fn(async (model: string, allowed: () => Promise<boolean>) => {
+    if (!await allowed()) throw new Error("Access denied.");
+    return { sources: [{ modelId: "link-" + model, label: "reference-" + model, elements: [] }], note: "Viewer bounds only." };
+  });
+  app = createApp(config(Number(new URL(base).port)), {
+    editor: false,
+    storage: context => ({
+      ...createLocalWebStorage(context),
+      ifc: { surfaces: read, open: async () => null, reap: async () => {}, change: async () => null,
+        panel: async () => { throw new Error("Unexpected panel read"); }, session: async () => [] },
+    }),
+  });
+  await app.listen();
+  const owner = await signUp("owner@example.com", "Example Owner");
+  const a = await makeModel(owner, "A");
+  const b = await makeModel(owner, "B");
+  const other = await makeModel(await signUp("other@example.com", "Example Other"), "Other");
+  const client = await connect((await signInAssistant(owner)).access);
+  try {
+    const summary = (model_id: string) => client.callTool({ name: "bim_model_summary", arguments: { model_id } });
+    const [first, second, denied] = await Promise.all([summary(a), summary(b), summary(other)]);
+    expect(textOf(first)).toContain("reference-" + a);
+    expect(textOf(first)).not.toContain("reference-" + b);
+    expect(textOf(second)).toContain("reference-" + b);
+    expect(denied.isError).toBe(true);
+    expect(read.mock.calls.map(c => c[0]).sort()).toEqual([a, b].sort());
+  } finally { await client.close(); }
+}, 30000);
 
 test("a model shared view-only: the assistant reads it but can't change it, and is never asked to approve", async () => {
   const sam = await signUp("sam@example.com", "Sam Example");

@@ -25,6 +25,7 @@ import { flexRings } from "../routing/flex";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { sizeHeight } from "../routing/rules";
+import { isFaceConnection } from "../routing/topology";
 import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
 import { elementValues } from "../store";
@@ -336,8 +337,9 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
       const b0 = idx0[next] as number;
       const b1 = idx1[next] as number;
       const a1 = idx1[i] as number;
-      builder.addTriangle(a0, b0, b1);
-      builder.addTriangle(a0, b1, a1);
+      // At the crown a saddle can share a vertex with its tangent rim.
+      if (!r0.saddle || len3(sub3(ring0[next]!, ring1[next]!)) > 1e-7) builder.addTriangle(a0, b0, b1);
+      if (!r0.saddle || len3(sub3(ring0[i]!, ring1[i]!)) > 1e-7) builder.addTriangle(a0, b1, a1);
     }
   } else {
     for (let i = 0; i < n; i++) {
@@ -906,13 +908,20 @@ function appendElementGeometry(
       return "handled";
     }
     case "run_fitting": {
+      // The part supplies the body at the skin. Its link to the run axis has no physical length.
+      if (isFaceConnection(model.elements, el)) return "non_geometric";
       const z = levelElevation(model, el.levelId);
       const center = lift(el.position, z);
       let wrote = false;
       if (el.family !== undefined) {
         const body = fittingBody(model.elements, el);
         for (const tube of body.tubes) {
-          const rings = tube.rings.map((r) => ({ ...r, center: lift(r.center, z) }));
+          // Keep the sampled edge and the cylinder it meets in the same world frame.
+          const rings = tube.rings.map((r) => ({
+            ...r,
+            center: lift(r.center, z),
+            ...(r.saddle && { saddle: { ...r.saddle, origin: lift(r.saddle.origin, z) } }),
+          }));
           for (let i = 0; i + 1 < rings.length; i++) {
             const r0 = rings[i];
             const r1 = rings[i + 1];

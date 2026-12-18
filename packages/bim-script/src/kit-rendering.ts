@@ -24,6 +24,7 @@ import {
   assemblyMissingLayerWords,
   assemblyThermalSummary,
   boxOf,
+  cameraPoseHeightMm,
   canonicalJson,
   containsPoint,
   dayOfYearFromMonthDay,
@@ -49,6 +50,7 @@ import {
   SITE_IMAGERY_MAX_URI_CHARS,
   buildSiteImageryDrapeFromGeoBounds,
   buildSiteImageryDrapeFromProjectedBounds,
+  demSurfaceProperties,
   ingestDemGridToLocalPoints,
   prepareSiteMassingImport,
   mergeSiteMassing,
@@ -690,7 +692,7 @@ export interface ImportSiteDemGridOptions {
   readonly name?: string;
   /** Surface role (`"existing"` | `"proposed"`, default `"existing"`). */
   readonly role?: "existing" | "proposed";
-  /** Maximum grid samples along each axis (default 24). */
+  /** Maximum samples per axis for untagged grids (default 24). Tagged grids keep every sample. */
   readonly maxGridDim?: number;
 }
 
@@ -2311,7 +2313,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       target: first.targetMm,
       up: Math.abs((first.targetMm.z - first.eyeMm.z) / dist) > 0.999 ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 },
       fovDeg: first.fovDeg,
-      orthoHeightMm: Math.min(MAX_CAMERA_MM, Math.max(1000, Math.round(2 * dist * Math.tan(((first.fovDeg * Math.PI) / 180) / 2)))),
+      orthoHeightMm: Math.min(MAX_CAMERA_MM, Math.max(1000, Math.round(cameraPoseHeightMm(first)))),
     };
     const lookAtmosphere = viewAtmosphere ?? first.atmosphere;
 
@@ -2472,7 +2474,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     ctx.edit({
       type: "civil.build_grading_surface",
       id: surfaceId,
-      name: opts?.name ?? "Existing Ground (DEM)",
+      ...demSurfaceProperties(demGrid, opts?.name),
       role: opts?.role ?? "existing",
       featureLineIds: [],
       spotPoints: sampled.points.map((p) => ({

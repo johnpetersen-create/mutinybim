@@ -97,7 +97,7 @@ export const photometricsEgressInput = z
     includeFurnitureOcclusion: z.boolean().optional().describe("Include furniture/casework occlusion along egress paths."),
     interReflectance: z.boolean().default(false).describe("Include diffuse inter-reflectance (default false — conservative direct-only per NFPA 101 practice)."),
     reflectances: reflectancesSchema.optional().describe("Optional room surface reflectances when interReflectance is enabled."),
-    battery90MinDerate: z.number().finite().min(0.1).max(1).default(DEFAULT_BATTERY_90MIN_DERATE).describe("90-minute battery end-of-discharge derate factor (default 0.60)."),
+    battery90MinDerate: z.number().finite().min(0.1).max(1).default(DEFAULT_BATTERY_90MIN_DERATE).describe("Preview factor for an unrated battery (default 0.60). It does not establish runtime."),
     egressPaths: z.array(explicitEgressPathSchema).max(100).optional().describe("Optional explicit egress path polygons or polylines."),
     explicitOnly: z.boolean().optional().describe("Evaluate only explicit `egressPaths`, skipping auto-derived corridor/stair/exit-discharge zones."),
   })
@@ -275,7 +275,11 @@ export const photometricsEgressCalc = defineCalc({
     }
     for (const path of detail.paths) {
       if (path.evidence.status === "not_checked") {
-        issues.push({ severity: "warning", message: `${path.name} (${path.levelName}) was not checked (${path.evidence.reason.replaceAll("_", " ")}).`, cite: [] });
+        const reason = path.evidence.reason === "unverified_emergency_output"
+          ? `Check emergency ratings at connected load for ${path.evidence.unverifiedFixtures.map(({ id, missing }) =>
+              `${id} (${missing.map((key) => key.replaceAll("_", " ")).join(", ")})`).join(", ")}.`
+          : path.evidence.reason.replaceAll("_", " ");
+        issues.push({ severity: "warning", message: `${path.name} (${path.levelName}) was not checked. ${reason}`, cite: [] });
       } else if (path.evidence.status === "fail") {
         issues.push({
           severity: "error",

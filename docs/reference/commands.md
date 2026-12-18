@@ -22,6 +22,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`assign_elements_to_group`](#assign_elements_to_group) | kernel |
 | [`attach_part_to_load_point`](#attach_part_to_load_point) | kernel |
 | [`attach_record_evidence`](#attach_record_evidence) | kernel |
+| [`attach_run_face`](#attach_run_face) | kernel |
 | [`auto_connect_runs`](#auto_connect_runs) | kernel |
 | [`calibrate_underlay`](#calibrate_underlay) | kernel |
 | [`change_elevation`](#change_elevation) | kernel |
@@ -231,6 +232,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`split_run`](#split_run) | kernel |
 | [`split_space`](#split_space) | kernel |
 | [`stretch_to_side`](#stretch_to_side) | kernel |
+| [`struct.create_column_head_contact`](#structcreate_column_head_contact) | add-on |
 | [`supersede_determination`](#supersede_determination) | kernel |
 | [`swap_fitting`](#swap_fitting) | kernel |
 | [`sync_levels`](#sync_levels) | kernel |
@@ -385,6 +387,15 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - evidence: { assetRef: string; digest: string; reading: "direct"|"ocr_pending"; locator: { kind: "pdf_page"; page: number; region?: {…} } | { kind: "image_region"; region: {…} } | { kind: "worksheet_cells"; sheet: string; range: string } }
 - remove?: boolean
 
+## attach_run_face
+
+- fittingId: string
+- segmentId: string
+- partId: string
+- connectorId: string
+- s: number
+- face: "left"|"right"|"top"|"bottom"
+
 ## auto_connect_runs
 
 - a: { elementId: string; port: string }
@@ -410,6 +421,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## civil.build_grading_surface
 
+- sourceNotice?: string
 - id?: string
 - name: string
 - role?: "existing"|"proposed"|"unassigned"
@@ -1961,6 +1973,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - from: { elementId: string; port: string }
 - onto: string
 - idPrefix: string
+
+## struct.create_column_head_contact
+
+- id: string
+- columnId: string
+- targetId: string
+- clearanceMm?: number
 
 ## supersede_determination
 

@@ -36,4 +36,5 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.rebalance_plan` | Phase moves that balance a panel |
 | `mechanical.duct_size` | The duct size a system's criteria call for |
 | `mechanical.thermal_design_day_basis` | EnergyPlus compiler input digest, exact zone map, source units and missing design facts |
+| `plumbing.review_indirect_waste` | Review indirect waste discharge |
 | `run_performance` | Duct velocity and friction |

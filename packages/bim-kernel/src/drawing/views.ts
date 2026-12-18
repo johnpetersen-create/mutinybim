@@ -371,8 +371,8 @@ function textFits(p: Painter, at: Vec2, text: string, size: number, anchor: "sta
   return true;
 }
 
-/** Rotated centered text bounding-box check against the painter's annotation crop. */
-function rotatedTextFits(p: Painter, at: Vec2, text: string, size: number, modelAngleDeg: number): boolean {
+/** Inline codes own their gap in the run. Reserve their rotated footprint only when inside the annotation crop. */
+function reserveInlineCode(p: Painter, at: Vec2, text: string, size: number, modelAngleDeg: number, taken: PartLabelIndex): boolean {
   const halfW = (text.length * size * TEXT_WIDTH_PER_CHAR * p.scale) / 2;
   const halfH = (size * p.scale) / 2;
   const rad = (modelAngleDeg * Math.PI) / 180;
@@ -382,6 +382,8 @@ function rotatedTextFits(p: Painter, at: Vec2, text: string, size: number, model
   const hy = s * halfW + c * halfH;
   if (at.x - hx < p.noteMin.x || at.x + hx > p.noteMax.x || at.y - hy < p.noteMin.y || at.y + hy > p.noteMax.y) return false;
   if (p.clipPoly && !pointInPolygon(at, p.clipPoly, p.annotationCropReach > 0 ? p.annotationCropReach : 1e-3)) return false;
+  const pad = p.scale * 0.8;
+  taken.add({ min: { x: at.x - hx - pad, y: at.y - hy - pad }, max: { x: at.x + hx + pad, y: at.y + hy + pad } });
   return true;
 }
 
@@ -1220,6 +1222,8 @@ function drawPlan(
   if (assumeTagged) for (const id of assumeTagged) taggedHere.add(id);
   const pending: PendingLine[] = [];
   const pendingInline: { at: Vec2; text: string; size: number; tone: Tone; paperDeg: number; owner: string }[] = [];
+  const inlineCodes = new PartLabelIndex(frame.scale);
+  const placeRunLabels: ((codes: PartLabelIndex) => void)[] = [];
   const pendingRunLabels: { at: Vec2; text: string; size: number; anchor: "start" | "middle" | "end"; tone: Tone; style?: TextDrawStyle }[] = [];
   const bodies: BimElement[] = [];
   const floor = viewFloor(model, view);
@@ -1556,7 +1560,7 @@ function drawPlan(
         const frameRot = frame.rotationDeg ?? 0;
         const inlineText = showCodes && sys.lineCode
           ? (at: Vec2, text: string, size: number, rotationDeg: number): boolean => {
-              if (!rotatedTextFits(p, at, text, size, rotationDeg)) return false;
+              if (!reserveInlineCode(p, at, text, size, rotationDeg, inlineCodes)) return false;
               let paperDeg = rotationDeg + frameRot;
               while (paperDeg > 90) paperDeg -= 180;
               while (paperDeg <= -90) paperDeg += 180;
@@ -1595,6 +1599,7 @@ function drawPlan(
           ...(endOffs?.end ? { endDisplayOffset: endOffs.end } : {}),
           ...(runLabelText ? { labelText: runLabelText } : {}),
           showInsulation: !runInsulationHidden(view),
+          deferLabel: (place) => placeRunLabels.push(place),
           takenBoxes: takenPartBoxes,
           symbolScale: symScale,
         });
@@ -1632,6 +1637,8 @@ function drawPlan(
         break;
     }
   }
+  // Later segments can cross either candidate side of an earlier run.
+  for (const place of placeRunLabels) place(inlineCodes);
   p.dash = undefined;
   drawSpaceLabels(model, view, p, shownAs, taggedHere);
 

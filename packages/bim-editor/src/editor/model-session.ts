@@ -280,6 +280,8 @@ export function describeCommand(view: ModelState | null, command: Command): stri
       return `${command.domain} route`
     case 'connect_runs':
       return 'connect'
+    case 'attach_run_face':
+      return 'mount on run'
     case 'join_parts':
       return 'join end to end'
     case 'disconnect_run':

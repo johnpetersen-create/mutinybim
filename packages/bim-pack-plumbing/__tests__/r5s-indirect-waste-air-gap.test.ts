@@ -11,12 +11,15 @@
  */
 import { asElementId, withUpgradePolicy, type BimElement, type ModelState, type PartTypeDefinition, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
+import { measure } from "@permitzip/bim-units";
+import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
+import { reviewIndirectWaste } from "../src/drainage/discharge-review";
 import { drainageRules } from "../src/lint/drainage";
 import { DrainageBuilding, FT } from "../../bim-kernel/__tests__/drainage-fixtures";
 
 const SERVICES = "services:registry";
 
-const pipe = (id: string, kind: SystemKind, flowDirection: "in" | "out") => ({ id, label: id === "iw" ? "Indirect waste" : "Waste", domain: "pipe" as const, systemKind: kind, position: [0, 0, 0] as [number, number, number], direction: [0, 0, -1] as [number, number, number], shape: "round" as const, diameter: 25.4, flowDirection });
+const pipe = (id: string, kind: SystemKind, flowDirection: "in" | "out") => ({ id, label: id === "iw" ? "Indirect waste" : "Waste", domain: "pipe" as const, systemKind: kind, position: [0, 0, 0] as [number, number, number], direction: [0, 0, -1] as [number, number, number], shape: "round" as const, diameter: 38.1, flowDirection });
 
 function fixture(familyName: string, connectors: PartTypeDefinition["connectors"]): PartTypeDefinition {
   return { familyName, typeName: "Test", category: "plumbing_fixture", typeParams: [], typeValues: {}, instanceParams: [], tagFields: [], geometry: [{ kind: "box", center: [0, 0, 300], size: [600, 600, 600] }], symbol: [{ kind: "rect", center: [0, 0], size: [600, 600] }], connectors, source: { kind: "builtin", libraryVersion: "test" } };
@@ -46,7 +49,7 @@ function withLine(b: DrainageBuilding, end: RunSegment["links"]["end"], extra: R
     levelId: asElementId("lvl-1"),
     start: { x: 0, y: 0, z: 0 },
     end: { x: 6 * FT, y: 0, z: 0 },
-    size: { shape: "pipe", nominalMm: 25.4, material: "pvc" },
+    size: { shape: "pipe", nominalMm: 38.1, material: "pvc", spec: "dwv_sch40" },
     links: { start: { elementId: asElementId("im-1"), port: "iw" }, ...(end ? { end } : {}) },
     branches: [],
     flow: 0,
@@ -84,5 +87,71 @@ describe("indirect waste air gap (IPC 802.2)", () => {
   it("the ice machine's own discharge is where the line starts, not a missing air gap; and the rule is in the engine's list", () => {
     expect(findings(withLine(kitchen(), undefined)).some((f) => f.elementIds.includes("im-1"))).toBe(false);
     expect(activeLintRules().map((r) => r.id)).toContain("indirect-waste-no-air-gap");
+  });
+});
+
+describe("selected discharge projection", () => {
+  const mm = (n: number) => measure("length", n, "mm");
+  const spec = { segment: "iw-s1", end: "end", receptor: "fs-1",
+    opening: { width: mm(500), depth: mm(200), rimOffset: mm(600) },
+    minimumGap: mm(75), maximumGap: mm(150) };
+  const review = (model: ModelState, patch: object = {}) => reviewIndirectWaste(model, { ...spec, ...patch }, WHOLE_MODEL_READ_SCOPE);
+  // A 1½ in PVC pipe drops to 700 mm above Level 1. The floor sink rim is
+  // 600 mm above its insertion point. Move the pipe independently of the sink.
+  function drop(x = 0, z = 700, turn = 0, floor = "lvl-1"): ModelState {
+    const m = withLine(kitchen(), undefined);
+    const line = m.elements["iw-s1"], fs = m.elements["fs-1"];
+    if (line?.kind !== "run_segment" || fs?.kind !== "part") throw new Error("Missing kitchen fixture");
+    const at = { x: 6 * FT + x, y: 0 };
+    return { ...m, elements: { ...m.elements,
+      [line.id]: { ...line, links: {}, start: { ...at, z: 1200 }, end: { ...at, z } },
+      [fs.id]: { ...fs, rotationDeg: turn, levelId: asElementId(floor) },
+    } };
+  }
+
+  it("separates an offset outlet from a missing selection and never suppresses a solid joint", () => {
+    const m = drop(300);
+    expect(findings(m)).toEqual([]);
+    expect(review(m)).toMatchObject({ status: "review", reasons: ["outside_opening"], offsetX: { kind: "length", value: expect.closeTo(0.3, 9) } });
+    expect(review(m, { receptor: "missing" })).toMatchObject({ status: "unverified" });
+    expect(review(m, { receptor: undefined })).toMatchObject({ status: "unverified" });
+    expect(review(m, { opening: undefined })).toMatchObject({ status: "unverified" });
+    const joined = withLine(kitchen(), { elementId: asElementId("fs-1"), port: "iw" });
+    expect(review(joined)).toMatchObject({ refused: expect.stringContaining("open end") });
+    expect(findings(joined)).toHaveLength(1);
+  });
+
+  it("uses the outer edge, local axes, relative rim and absolute elevations", () => {
+    // The listed 48.26 mm OD leaves 100 − 24.13 mm to the nearest edge.
+    expect(review(drop(90))).toMatchObject({ status: "measured", gap: mm(100), reasons: [],
+      edgeMargin: { value: expect.closeTo(0.07587, 9) } });
+    // Local depth now runs along world X. Centre is inside by 10 mm but OD extends beyond.
+    expect(review(drop(90, 700, 90))).toMatchObject({ status: "review", reasons: ["outside_opening"] });
+    expect(review(drop(0, 700, 0, "lvl-b"))).toMatchObject({ reasons: ["above_maximum"] });
+    expect(review(drop(0, 600))).toMatchObject({ reasons: ["at_or_below_rim", "below_minimum"] });
+    expect(review(drop(0, 675))).toMatchObject({ status: "measured" });
+    expect(review(drop(0, 750))).toMatchObject({ status: "measured" });
+    expect(review(drop(0, 751))).toMatchObject({ reasons: ["above_maximum"] });
+    expect(review(withLine(kitchen(), undefined))).toMatchObject({ reasons: expect.arrayContaining(["verify_direction"]) });
+  });
+
+  it("does not report nominal size as a measured outside diameter when the product row is missing", () => {
+    const m = drop();
+    const run = m.elements["iw-s1"];
+    if (run?.kind !== "run_segment" || run.size.shape !== "pipe") throw new Error("Missing pipe");
+    const unlisted = { ...run, size: { ...run.size, nominalMm: 25.4 } };
+    const result = review({ ...m, elements: { ...m.elements, [run.id]: unlisted } });
+    expect(result).toMatchObject({ status: "unverified", reason: expect.stringContaining("outside diameter") });
+    expect(result).not.toHaveProperty("edgeMargin");
+  });
+
+  it("refuses incomplete open-end evidence and ambiguous dimensions", () => {
+    const m = drop();
+    expect(reviewIndirectWaste(m, spec, { holdsAll: () => false })).toMatchObject({ refused: expect.stringContaining("load_point") });
+    expect(review(m, { minimumGap: 2 })).toHaveProperty("refused");
+    expect(review(m, { maximumGap: mm(5) })).toHaveProperty("refused");
+    expect(review(m, { minimumGap: measure("area", 2, "m2") })).toHaveProperty("refused");
+    expect(review(m, { opening: { ...spec.opening, width: mm(0) } })).toHaveProperty("refused");
+    expect(review(m, { segment: "fs-1" })).toHaveProperty("refused");
   });
 });

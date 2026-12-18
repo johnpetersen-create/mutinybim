@@ -68,6 +68,7 @@ import {
   linkUnavailableReason,
   refreshDocsReferenceFrom,
   retryVersionFrom,
+  sourceIfcDownloadHref,
   startAutodeskExportFrom,
   unlinkReferenceFrom,
   updateFromRevitFrom,
@@ -121,7 +122,10 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
   const unavailable = linked ? null : linkUnavailableReason(sources, host.capabilities.hostName)
   const checksFreshness = Boolean(linked?.freshness)
   const disciplines = disciplineSet?.() ?? undefined
-  const [data, setData] = useState<LinkedModelsResponse | null>(null)
+  // A link is an offer from one host for one project. Never show the last
+  // project's actions while the next list loads, even if a port ignores abort.
+  const [loaded, setLoaded] = useState<{ projectId: string; linked: typeof linked; data: LinkedModelsResponse } | null>(null)
+  const data = loaded?.projectId === projectId && loaded.linked === linked ? loaded.data : null
   const [loadError, setLoadError] = useState<string | null>(null)
   const signatureRef = useRef<string | null>(null)
   const [replacing, setReplacing] = useState<{
@@ -146,12 +150,13 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
     const controller = new AbortController()
     fetchLinkedModelsFrom(linked, projectId, controller.signal)
       .then((next) => {
+        if (controller.signal.aborted) return
         for (const done of finishedUpdates(previousRef.current, next)) {
           if (done.status === 'ready') toast.success(`${done.label} is updated (version ${done.versionNumber}).`)
           else toast.error(`${done.label} didn't update${done.error ? `: ${done.error}` : '.'}`)
         }
         previousRef.current = next
-        setData(next)
+        setLoaded({ projectId, linked, data: next })
         setLoadError(null)
         onCanEditChange(next.canEdit)
         const sig = viewSignature(next)
@@ -161,6 +166,8 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
+        setLoaded(null)
+        onCanEditChange(false)
         console.error('[LinkedModelsPanel] load failed', err)
         setLoadError(err instanceof Error ? err.message : "Couldn't load the linked models.")
       })
@@ -473,6 +480,7 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
         {data?.references.map((ref) => {
           const latest = ref.versions[0] ?? null
           const current = ref.versions.find((v) => v.id === ref.currentVersionId) ?? null
+          const download = current && isUsable(current) ? sourceIfcDownloadHref(ref.sourceIfcDownloadPath, current.id) : null
           const shown = latest && !isUsable(latest) ? latest : current
           const readyVersions = ref.versions.filter(isUsable)
           const alignment = current ? alignmentState(current, ref) : null
@@ -634,6 +642,11 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuLabel className="text-xs">{ref.label}</DropdownMenuLabel>
+                    {current && download && (
+                      <DropdownMenuItem asChild>
+                        <a href={download} target="_blank" rel="noopener noreferrer">Download source IFC (version {current.number})</a>
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger disabled={readyVersions.length < 2 || !canEdit}>
                         {readyVersions.length < 2 ? 'Only one version so far' : 'Show version'}

@@ -895,6 +895,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   // Properties attach after the object exists; collected here and written per object.
   const attachSets = (objectRef: StepRef, objectGuid: string, key: string, bag: PropertyBag, entity?: string) => {
     const element = els[key];
+    // An imported element's credit travels with its geometry, even when a
+    // consumer has no knowledge of the originating add-on or source format.
+    if (element && "sourceNotice" in element && typeof element.sourceNotice === "string" && element.sourceNotice.trim()) {
+      bag.set("MutinyBIM_Source", { kind: "text", name: "Notice", value: element.sourceNotice });
+    }
     // Parts and load points have their own value schemas and exporters.
     if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element && element.values) parameterValues(bag, element.values, undefined, entity);
     // An explicit host side overrides handing and swing. It has no registered IFC

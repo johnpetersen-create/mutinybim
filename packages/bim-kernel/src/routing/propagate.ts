@@ -1,3 +1,4 @@
+import { isFaceConnection } from "./topology";
 import { KernelError, type TrackedReader } from "../model";
 import type { BimElement, ElementId, PartInstance } from "../types";
 import { add3, dot3, len3, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
@@ -127,13 +128,22 @@ export class RunPropagator {
       throw new KernelError("unsupported_geometry", `${this.label(el)} would have to move two different ways; the runs form a loop`, [el.id]);
     }
     switch (el.kind) {
-      case "part":
+      case "part": {
         if (this.moving.has(el.id)) return;
+        const tap = el.links?.[entering.port];
+        const fitting = tap && this.working[tap.elementId];
+        if (fitting?.kind === "run_fitting" && isFaceConnection(this.working, fitting) &&
+            !el.host && !el.planeId && Object.keys(el.links ?? {}).length === 1) {
+          this.moved.set(el.id, d);
+          this.set({ ...el, position: { x: el.position.x + d.x, y: el.position.y + d.y }, offsetMm: el.offsetMm + d.z });
+          return;
+        }
         throw new KernelError(
           "anchored_would_move",
           `${this.label(el)} is connected and stays where it is; this would drag it along. Move it too, or disconnect it first`,
           [el.id],
         );
+      }
       case "run_segment":
         this.translateSegment(el, entering.port, d);
         return;

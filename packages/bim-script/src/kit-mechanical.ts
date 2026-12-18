@@ -9,6 +9,8 @@ import {
   parameterUnitForKind,
   paramsOfDims,
   resolveDim,
+  resolveConnectors,
+  runFacePlacement,
   runInsulationSchema,
   runNeighbours,
   sameInsulation,
@@ -238,6 +240,24 @@ export interface AirBalanceResult {
 }
 
 export type DamperKind = "volume" | "fire" | "smoke" | "fire_smoke" | "backdraft";
+
+export interface MountRegisterSpec {
+  readonly segment: string;
+  readonly typeId: string;
+  readonly face: "left" | "right" | "top" | "bottom";
+  readonly at?: Measure | number;
+  readonly fromEnd?: Measure | number;
+  readonly fraction?: number;
+  readonly id?: string;
+  readonly mark?: string;
+  readonly values?: Readonly<Record<string, number | string | boolean>>;
+}
+export interface MountedRegister {
+  readonly id: string;
+  readonly fittingId: string;
+  readonly segmentId: string;
+  readonly atMm: number;
+}
 
 export interface PlaceDamperSpec {
   /** Straight duct segment id. */
@@ -1134,6 +1154,42 @@ export const mechanical = {
       ...(pressure ? { pressure } : {}),
       raw: pressRes,
     };
+  },
+
+  /** Mount a register at its single connector directly on a level rigid duct. */
+  mountRegister(ctx: ScriptContext, spec: MountRegisterSpec): MountedRegister {
+    const id = spec.id ?? ctx.id("register");
+    const fittingId = id + "-tap";
+    const { place, atMm, connectorId } = onWorking(ctx, "mechanical.mountRegister", (m) => {
+      const seg = m.elements[spec.segment];
+      if (seg?.kind !== "run_segment" || seg.domain !== "duct") {
+        throw new ScriptRunError("Choose a straight duct segment for the register.");
+      }
+      if ([spec.at, spec.fromEnd, spec.fraction].filter((v) => v !== undefined).length > 1) {
+        throw new ScriptRunError("Specify just one of at, fromEnd, or fraction.");
+      }
+      const pinned = m.elements[spec.typeId];
+      const def = pinned?.kind === "part_type" ? pinned.definition : builtinPartType(spec.typeId)?.definition;
+      if (def?.category !== "air_terminal" || def.connectors.length !== 1) {
+        throw new ScriptRunError("Choose an air terminal with a single duct connector, or define one with parts.part and terminalParams first.");
+      }
+      const atMm = resolveStationMm(seg, spec, "mechanical.mountRegister", unitSystemOf(m));
+      const connector = resolveConnectors(def, spec.values)[0]!;
+      const pose = runFacePlacement(seg, atMm, spec.face, connector, def.connectors[0]?.widthAxis);
+      if ("refused" in pose) throw new ScriptRunError(pose.refused);
+      const place: Command = {
+        type: "place_part", partId: id, typeId: spec.typeId, levelId: seg.levelId, ...pose,
+        ...(pinned ? {} : { partType: def }),
+        ...(seg.partition ? { zone: seg.partition.zone } : {}),
+        ...(spec.mark ? { mark: spec.mark } : {}),
+        ...(spec.values ? { values: spec.values } : {}),
+      };
+      return { place, atMm, connectorId: connector.id };
+    });
+    ctx.editSteps(place);
+    ctx.editSteps({ type: "attach_run_face", partId: id, fittingId, segmentId: spec.segment,
+      connectorId, s: atMm, face: spec.face });
+    return { id, fittingId, segmentId: spec.segment, atMm };
   },
 
   /**

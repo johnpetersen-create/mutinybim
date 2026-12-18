@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+// Host-only worker. Process the same immutable fragments as the viewer. No STEP,
+// source paths, user-supplied URLs, credentials or property sets cross into MCP.
+import { readFile } from "node:fs/promises";
+import { SingleThreadedFragmentsModel } from "@thatopen/fragments";
+import { Box3, Vector3 } from "three";
+import type { LinkedSurfaceElement } from "@permitzip/bim-kernel";
+
+const [input, dx, dy, dz, degrees] = process.argv.slice(2);
+if (!input) throw new Error("Expected a hosted reference.");
+const angle = Number(degrees) * Math.PI / 180;
+const c = Math.cos(angle), s = Math.sin(angle);
+const model = new SingleThreadedFragmentsModel("reference", await readFile(input));
+await model.ready;
+try {
+  const categories = new Map<number, string>();
+  for (const [name, ids] of Object.entries(model.getItemsOfCategories([/^IFC/i]))) {
+    for (const id of ids) categories.set(id, name.toUpperCase());
+  }
+  const ids = model.getItemsWithGeometry();
+  if (ids.length > 50000) throw new Error("Reference exceeds the geometry budget.");
+  const guids = model.getGuidsByLocalIds(ids);
+  const elements: Pick<LinkedSurfaceElement, "globalId" | "ifcClass" | "box">[] = [];
+  const point = new Vector3();
+  const [cx = 0, cy = 0, cz = 0] = model.getCoordinates();
+  for (const [i, id] of ids.entries()) {
+    const globalId = guids[i], ifcClass = categories.get(id);
+    if (!globalId || globalId.length > 200 || !ifcClass || ifcClass.length > 120) continue;
+    const bounds = new Box3();
+    for (const { positions, transform } of model.getItemsGeometry([id])[0] ?? []) {
+      if (!positions) continue;
+      for (let j = 0; j < positions.length; j += 3) {
+        point.fromArray(positions, j).applyMatrix4(transform);
+        // Undo viewer recentering, change scene metres to IFC axes, then
+        // apply the saved placement before bounding the rotated vertices.
+        const x = point.x - cx, y = cz - point.z, z = point.y - cy;
+        point.set(c * x - s * y + Number(dx), s * x + c * y + Number(dy), z + Number(dz));
+        bounds.expandByPoint(point.multiplyScalar(1000));
+      }
+    }
+    const { min, max } = bounds;
+    const box = [min.x, min.y, min.z, max.x, max.y, max.z] as const;
+    if (!bounds.isEmpty() && box.every(Number.isFinite)) {
+      elements.push({ globalId, ifcClass, box });
+    }
+  }
+  process.stdout.write(JSON.stringify({ elements, skipped: ids.length - elements.length }));
+} finally {
+  model.dispose();
+}

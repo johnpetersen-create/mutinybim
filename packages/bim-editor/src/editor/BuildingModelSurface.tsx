@@ -7,6 +7,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import { toast } from 'sonner'
+import type { SampledCameraPose } from '@permitzip/bim-kernel'
 import { Check, ChevronDown, Compass, Focus, RefreshCw, Sparkles, TableProperties, Wind, X, ArrowLeft } from 'lucide-react'
 import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
 import { siteContextImportCommand } from './lighting/site-context-import-command'
@@ -1152,6 +1153,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const topDownPlan = useRef(new TopDownPlanMemory())
   // A settle while a placement is still running says where the camera was, not where this person is.
   const cameraPlacing = useRef(new CameraPlacement())
+  const [witness, setWitness] = useState<string | null>(null)
+  useEffect(() => {
+    if (!viewer || !live3dOpen || !witness) return
+    viewer.setXrayOverlay(witness)
+    return () => viewer.setXrayOverlay(null)
+  }, [viewer, live3dOpen, witness])
+  const pendingInspection = useRef<SampledCameraPose | null>(null)
   const publicationPreview = publishedReview?.publicationPreview ? publishedReview : null
   const [previewCanvas, setPreviewCanvas] = useState<{ review: PublishedModelReview; viewer: ModelViewer3D } | null>(null)
   // Read before the canvas resizes under the drawing and the viewer re-fits the plan beneath it.
@@ -1168,6 +1176,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   // The camera follows what is open; drawings are drawn by the sheet engine instead.
   useEffect(() => {
     setPreviewCanvas(null)
+    if (cameraKey !== 'model:3d' || showDrawing) pendingInspection.current = null
     if (!viewer || showDrawing) return
     const previousKey = shownCamera.current?.viewer === viewer ? shownCamera.current.key : null
     const returning = previousKey === cameraKey
@@ -1186,6 +1195,15 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         // Restoring a saved camera or fitting the site can hide a proposed addition.
         if (publicationPreview) {
           setPreviewCanvas({ review: publicationPreview, viewer })
+          return
+        }
+        // A check opened from plan owns the first shot after the mode switch.
+        // Restoring the previous camera or fitting the site would erase it.
+        if (pendingInspection.current) {
+          const pose = pendingInspection.current
+          pendingInspection.current = null
+          await viewer.previewCameraPose(pose)
+          if (!cancelled) cameraPlacing.current.didFitFree3d(viewer)
           return
         }
         const left = cameraFor(FREE_3D_KEY)
@@ -5801,6 +5819,17 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     manageBlocked={sessionChrome.manageBlocked}
                     actorName={userName}
                     submit={(command, label) => submitWithUndo(command, label)}
+                    onWitness={setWitness}
+                    onPreviewDecision={(pose) => {
+                      if (showDrawing || open.kind !== 'model' || open.mode !== '3d') {
+                        pendingInspection.current = pose
+                        openItem({ kind: 'model', mode: '3d' }, 'model', false)
+                      } else if (pendingInspection.current) {
+                        pendingInspection.current = pose
+                      } else {
+                        void sessionRef.current?.viewer?.previewCameraPose(pose)
+                      }
+                    }}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
                     onClose={() => setCoordinationOpen(false)}
                     onReviewMerge={connectedBranch && !mergeBlocked ? () => {

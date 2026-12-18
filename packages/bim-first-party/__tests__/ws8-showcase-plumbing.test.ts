@@ -200,6 +200,17 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     if (dripRtu1?.kind === "run_fitting") expect(dripRtu1.family).toBe("pipe.gas.drip_leg");
   });
 
+  it("dimensions the drafted RPZ discharge at the grate in active sheet units", () => {
+    const metric = executeCommand(model, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    if (!metric.ok) throw new Error(metric.error.message);
+    for (const [state, gap] of [[model, "0'-2\" GAP"], [metric.model, "51 GAP"]] as const) {
+      const scene = buildSheetSceneFor(state, "sheet-p501", { projectName: "MutinyBIM Showcase" });
+      const labels = scene.primitives.flatMap(p => p.kind === "text" ? [p.text] : []);
+      expect(labels).toContain(gap);
+      expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("NO DIRECT CONNECTION");
+    }
+  });
+
   it("builds the flagship 5-sheet plumbing set (P-001..P-501) with live calc sheets, WS-6 linkedElementIds, and WS-9 clickable cut_sheet links", () => {
     const expectedSheets = [
       { id: "sheet-p001", number: "P-001" },

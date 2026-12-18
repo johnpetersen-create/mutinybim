@@ -1,7 +1,7 @@
 import { areaConvexPieces, columnVerticalSpan, triangulateSimplePolygon, type BimElement, type ClassSolidPart, type ClassSolidsRow, type ConvexLoft, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
-import { STRUCT_KEYS } from "./frame";
+import { sectionNameOf, STRUCT_KEYS } from "./frame";
 import { STRUCTURAL_MATERIAL } from "./materials";
 import { sectionById } from "./sections";
 import { precastSectionById, withFlangeWidth, type PrecastSection, type ProfilePoint } from "./sections-precast";
@@ -48,13 +48,8 @@ function rectPoly(c: Vec2, x0: number, x1: number, y0: number, y1: number, cos: 
 }
 
 function sectionOf(elements: Elements, el: BimElement) {
-  const v = elementTypeValue(elements, el, STRUCT_KEYS.section);
-  if (typeof v === "string" && v.trim()) {
-    const found = sectionById(v);
-    if (found) return found;
-  }
-  if (el.kind === "beam" && el.sectionName.trim()) return sectionById(el.sectionName);
-  return null;
+  const name = sectionNameOf(elements, el);
+  return name ? sectionById(name) : null;
 }
 
 export const STEEL_BEAM_BODY: ClassSolidsRow = {
@@ -125,8 +120,9 @@ export const STEEL_COLUMN_BODY: ClassSolidsRow = {
     const sec = sectionOf(ctx.elements, el);
     const dMm = sec ? to(sec.depth, "mm") : el.size.y;
     const bfMm = sec ? to(sec.flangeWidth, "mm") : el.size.x;
-    const tfMm = sec ? Math.max(12, to(sec.flangeThickness, "mm")) : Math.min(24, dMm * 0.15);
-    const twMm = sec ? Math.max(10, to(sec.webThickness, "mm")) : Math.min(18, bfMm * 0.12);
+    // These prisms also define the column head for contact checks. Keep display minima in plan graphics.
+    const tfMm = sec ? to(sec.flangeThickness, "mm") : Math.min(24, dMm * 0.15);
+    const twMm = sec ? to(sec.webThickness, "mm") : Math.min(18, bfMm * 0.12);
     const hx = bfMm / 2;
     const hy = dMm / 2;
     return [
@@ -203,8 +199,8 @@ export const FOOTING_BODY: ClassSolidsRow = {
  * row (the kit refuses one before it is stored).
  */
 export function precastSectionOf(elements: Elements, el: BimElement): PrecastSection | null {
-  const v = elementTypeValue(elements, el, STRUCT_KEYS.section);
-  const sec = typeof v === "string" && v.trim() ? precastSectionById(v) : el.kind === "beam" && el.sectionName.trim() ? precastSectionById(el.sectionName) : null;
+  const name = sectionNameOf(elements, el);
+  const sec = name ? precastSectionById(name) : null;
   return sec ? withFlangeWidth(sec, elementTypeValue(elements, el, STRUCT_KEYS.flangeWidth)) : null;
 }
 
