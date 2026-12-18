@@ -1829,6 +1829,14 @@ export default defineScript({
     searchPhrases: ["make the ceiling thicker", "change ceiling thickness", "set ceiling board thickness"],
   },
   {
+    name: "building.layers",
+    summary: "A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, thickness and function, the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie). Its own layer set, else its type's; null when it names none.",
+    signature: "layers(ctx: ScriptContext, elementId: string): ElementLayers | null",
+    example: KIT_EXAMPLE_SOURCES["ifc-layers"] ?? "",
+    topics: ["layers", "material layers", "layer set", "assembly", "build-up", "ifc import", "ifc export", "exterior side", "wall layers", "slab layers"],
+    searchPhrases: ["what layers does this wall have", "read wall build-up", "layers from ifc"],
+  },
+  {
     name: "building.ceilingTileCenter",
     summary: "Snaps a plan point to the exact center of the nearest real-scale ACT ceiling tile cell (full cell for 2'×4' LED troffers, or pass `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` for 2'×2' HVAC diffusers/grilles seated squarely inside half of a 2'×4' bay). Pass a ceiling id or `CeilingGridSpec`.",
     signature: "ceilingTileCenter(ctx: ScriptContext, ceilingOrGrid: string | CeilingGridSpec, near: PlanPoint, opts?: { deviceWidth?: Measure; deviceDepth?: Measure }): PlanPoint",

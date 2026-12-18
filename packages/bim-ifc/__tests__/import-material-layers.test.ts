@@ -10,7 +10,7 @@
  * Fails before this change: the wall converted with no layer set, so its build-up was lost.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, asRevision, landImport, layerSetIn, materialIn, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, landImport, layerSetIn, layerToleranceMm, materialIn, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -228,6 +228,30 @@ describe("material layers on a converted wall", () => {
     expect(p.report.notes).toContain("Material layers left off 1 wall: the file gives the layers without saying which way they run (no IfcMaterialLayerSetUsage), so which face each is on is unknown; each came in without them");
   });
 
+  it("a slab whose axis is a hair off plumb keeps its layers", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const slabShape = f.body([f.extrude(f.rect(4000, 4000, [2000, 2000]), 250)]);
+    const slab = f.product("Level 1", "IFCSLAB", "Floor", [0, 0, -250], slabShape, ".FLOOR.", { z: [0.0000012, 0, 1] });
+    associate(f, usage(f, layerSet(f, "Floor", [["Concrete C30", 200], ["Screed", 50]]), "AXIS3", "POSITIVE", 0), slab);
+    const p = plan(f);
+    expect(layersOf(p.records, p.records.find((r) => r.kind === "slab"))).toEqual([["Screed", 50], ["Concrete C30", 200]]);
+  });
+
+  it("40 layers, as many as a layer set holds, are kept; 41 are left off with a note", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const forty = wallAt(f, "Forty", [0, 0], 3000, 200);
+    associate(f, usage(f, layerSet(f, "Forty", Array.from({ length: 40 }, (_, i) => [`M${i}`, 5] as const)), "AXIS2", "POSITIVE", -100), forty);
+    const fortyOne = wallAt(f, "FortyOne", [0, 4000], 3000, 205);
+    associate(f, usage(f, layerSet(f, "FortyOne", Array.from({ length: 41 }, (_, i) => [`M${i}`, 5] as const)), "AXIS2", "POSITIVE", -102.5), fortyOne);
+    const p = plan(f);
+    const [a, b] = p.records.filter((r) => r.kind === "wall");
+    expect(layersOf(p.records, a)).toHaveLength(40);
+    expect(valueOf(b, "material.layer_set")).toBeUndefined();
+    expect(p.report.notes).toContain("Material layers left off 1 wall: the file gives more than the 40 layers a layer set holds; each came in without them");
+  });
+
   it("layers that run along the wall, not across it: left off", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
@@ -316,6 +340,23 @@ describe("export, import, export", () => {
     expect(fns(after, slabOf(after))).toEqual([null, "structure"]);
     const out2 = exportIfc({ model: after, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
     expect(layerLines(out2.text)).toEqual(layerLines(out1.text));
+  });
+
+  it("a wall made thicker after import: the script read and the exporter both say its layers no longer fit", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const wall = wallAt(f, "W", [0, 0], 3000, 200);
+    associate(f, usage(f, layerSet(f, "Cavity", BRICK_WALL), "AXIS2", "POSITIVE", -100), wall);
+    const landed = landImport(opts.model, plan(f).records).model;
+    const w = Object.values(landed.elements).find((e) => e.kind === "wall");
+    if (w?.kind !== "wall") throw new Error("no wall");
+    // 211 is just over 200 + 10 mm; 210 is just within, and still writes its usage.
+    const at = (thickness: number) => exportIfc({ model: { ...landed, elements: { ...landed.elements, [w.id]: { ...w, thickness } } }, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+    expect(at(210).text).toContain("IFCMATERIALLAYERSETUSAGE");
+    const out = at(211);
+    expect(out.text).not.toContain("IFCMATERIALLAYERSETUSAGE");
+    expect(out.report.warnings).toContain("Material layers of 1 wall, slabs or roofs are in the file without saying which face each layer is on (1 has layers that don't add up to its thickness), so they read back without their layers.");
+    expect(layerToleranceMm(200)).toBe(10);
   });
 
   it("a native wall with no exterior side: its layers go out as a set without a usage, with a warning, and read back without them", () => {
