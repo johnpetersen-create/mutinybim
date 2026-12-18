@@ -75,7 +75,8 @@ export interface IfcShapeMeasure {
   /** A native body set at an angle that is not a multiple of 90° in plan: its box width mixes width and depth. */
   readonly angled?: boolean;
   /**
-   * A native body's plan direction: for a door or window, its host wall's; else the one way all its pieces
+   * A native door or window uses its host wall. A source body uses its own axes.
+   * Other native bodies use the shared direction their pieces
    * face (their own length). `along` is that unit direction, with the body's extent along it and across it, mm.
    * Lets a door or window in a wall running any way be judged along the wall. Absent when the pieces disagree.
    */
@@ -139,7 +140,7 @@ export interface IfcImportScoreObject {
    * Null when the body's pieces face different ways at an angle; the row is then not checked along the wall.
    */
   readonly depthMm?: number | null;
-  /** Redrawn: difference in plan width and in height, mm. Width is null when the body is at an angle. */
+  /** Redrawn: difference in plan width and in height, mm. Width is null when the available axes cannot separate it from depth. */
   readonly widthMm?: number | null;
   readonly heightMm?: number;
   /** Native: volume difference, % of the original. Null when it can't be compared. */
@@ -315,6 +316,8 @@ function fileObjects(step: StepFile): { readonly objects: readonly FileObject[];
 /** The box around several measures, with their volumes added. Null when none. */
 function union(measures: readonly IfcShapeMeasure[]): IfcShapeMeasure | null {
   if (measures.length === 0) return null;
+  // A lone source keeps its own frame. Combining unrelated frames can only give a model-axis box.
+  if (measures.length === 1) return measures[0]!;
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   let volumeM3 = 0;
@@ -701,7 +704,11 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
       const span = (m: IfcShapeMeasure, i: number) => m.maxMm[i]! - m.minMm[i]!;
       const bottom = Math.abs(a.minMm[2] - n.minMm[2]);
       const side = (m: IfcShapeMeasure) => Math.max(span(m, 0), span(m, 1));
-      const widthMm = n.angled ? null : round(Math.abs(side(a) - side(n)));
+      const wallFrame = inWallRecords.has(recordId) ? n.plan : undefined;
+      const along = wallFrame ? alongFrom(a, wallFrame.along, [0, 0]) : null;
+      const widthMm = wallFrame && along
+        ? round(Math.abs((along[1] - along[0]) - (wallFrame.alongMm[1] - wallFrame.alongMm[0])))
+        : n.angled ? null : round(Math.abs(side(a) - side(n)));
       const heightMm = round(Math.abs(span(a, 2) - span(n, 2)));
       // A door or window the file states a size or an opening for is judged on what it states (`judgeDoor`). Its body
       // fields (offMm, widthMm, heightMm, depthMm) still compare the bodies.

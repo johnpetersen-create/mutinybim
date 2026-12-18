@@ -69,8 +69,12 @@ class Grower {
   }
 
   /** The plan direction of the piece about to be added (its local length). */
-  facing(yaw: number): void {
+  facing(yaw: number | null): void {
     if (this.fixed) return;
+    if (yaw === null) {
+      this.yaw = null; // A piece without a readable axis must not drop out of a partial projection.
+      return;
+    }
     const y = ((yaw % Math.PI) + Math.PI) % Math.PI;
     if (this.yaw === undefined) this.yaw = y;
     else if (this.yaw !== null) {
@@ -158,12 +162,17 @@ export async function measureIfcWithWebIfc(bytes: Uint8Array): Promise<{ readonl
   api.SetLogLevel(WebIFC.LogLevel.LOG_LEVEL_OFF);
   const growers = new Map<string, Grower>();
   const guidOf = new Map<number, string>();
+  const framed = new Set<number>();
+  const fillers = new Set<number>([WebIFC.IFCDOOR, WebIFC.IFCDOORSTANDARDCASE, WebIFC.IFCWINDOW, WebIFC.IFCWINDOWSTANDARDCASE]);
   const id = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false, CIRCLE_SEGMENTS: 48 });
   try {
     const guid = (expressId: number): string => {
       let g = guidOf.get(expressId);
       if (g === undefined) {
-        const v: unknown = api.GetLine(id, expressId)?.GlobalId?.value;
+        const row = api.GetLine(id, expressId) as { type: number; GlobalId?: { value?: unknown } } | undefined;
+        const v = row?.GlobalId?.value;
+        // Keep the source body's own axes too. A plan box mixes width and depth on a diagonal.
+        if (row && fillers.has(row.type)) framed.add(expressId);
         g = typeof v === "string" ? v : "";
         guidOf.set(expressId, g);
       }
@@ -173,11 +182,11 @@ export async function measureIfcWithWebIfc(bytes: Uint8Array): Promise<{ readonl
       const g = guid(mesh.expressID);
       if (!g) return;
       const grower = growers.get(g) ?? new Grower();
+      const project = ownFrame || framed.has(mesh.expressID);
       for (let k = 0; k < mesh.geometries.size(); k++) {
         const placed = mesh.geometries.get(k);
         const T = placed.flatTransformation;
-        const yaw = ownFrame ? ownPlanYaw(T) : null;
-        if (yaw !== null) grower.facing(yaw);
+        if (project) grower.facing(ownPlanYaw(T));
         const geometry = api.GetGeometry(id, placed.geometryExpressID);
         try {
           const v = api.GetVertexArray(geometry.GetVertexData(), geometry.GetVertexDataSize());

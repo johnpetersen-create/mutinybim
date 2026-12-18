@@ -16,7 +16,7 @@ import { runMutiny, type MutinyIo } from "../src/cli";
 import type { ModelState } from "@permitzip/bim-kernel";
 import type { Solid } from "@permitzip/bim-viewer-3d/native-geometry";
 import { closedAndOriented, measureNativeSolids } from "../src/import-score";
-import { architectureAndStructure, mechanicalAndSprinkler } from "../../bim-ifc/__tests__/i9-fixtures";
+import { IfcText, architectureAndStructure, mechanicalAndSprinkler } from "../../bim-ifc/__tests__/i9-fixtures";
 
 let dir: string;
 const at = (name: string) => path.join(dir, name);
@@ -123,6 +123,31 @@ describe("mutiny score import", () => {
     expect(s.counts.redrawnBodyDiffers).toBe(0);
     expect(row("Wall B")).toMatchObject({ fit: "off", offMm: 100, volumePct: 0 });
     expect(row("101")).toMatchObject({ outcome: "redrawn", fit: "no_body" });
+  });
+
+  it("compares the original body along a diagonal wall, including trim and an oversized frame", async () => {
+    const t = IfcText.start();
+    t.storey("L", 0);
+    const wall = t.wall("L", "Diagonal", [0, 0], 12000, 200, 3000, 45);
+    const axis = [Math.SQRT1_2, Math.SQRT1_2, 0] as const;
+    for (const [index, width] of [900, 1050, 1500].entries()) {
+      const xy = (1500 + index * 3000) * Math.SQRT1_2;
+      const centre = [xy, xy, 0] as const;
+      const voidShape = t.body([t.extrude(t.rect(900, 300), 2100)]);
+      const place = t.place(t.storeyPlacements.get("L")!, t.axis3(centre, undefined, axis));
+      const opening = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Opening',$,$,#${place},#${voidShape},$,.OPENING.`);
+      t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${opening}`);
+      const body = t.body([t.extrude(t.rect(width, 50), 2100)]);
+      const door = t.product("L", "IFCDOOR", `D${width}`, centre, body, "2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$", { axis });
+      t.add("IFCRELFILLSELEMENT", `${t.guid()},$,$,$,#${opening},#${door}`);
+    }
+    writeFileSync(at("diagonal.ifc"), t.text());
+    expect((await mutiny("score", "import", at("diagonal.ifc"), "--out", at("diagonal.json"))).code).toBe(0);
+    const score = await scoreOf(at("diagonal.json"));
+    const door = (width: number) => score.objects.find((o) => o.name === `D${width}`);
+    expect(door(900)).toMatchObject({ fit: "within", widthMm: 0, openingWidthMm: 0 });
+    expect(door(1050)).toMatchObject({ fit: "within", widthMm: 150, bodyDiffers: true });
+    expect(door(1500)).toMatchObject({ fit: "off", widthMm: 600, bodyBeyondTrim: true });
   });
 
   it("compares two runs: nothing worse is 0, a worse number is 1", async () => {

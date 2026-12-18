@@ -161,7 +161,10 @@ openings, ports, grids and analysis members.
   - The file's body may reach up to 100 mm past the hole on any side and stay
     inside our wall: that is frame trim or a fitting gap. Those doors and
     windows are counted and listed on their own ("frame trim or gap in the
-    file"); that alone doesn't make one off. Further than that is off.
+    file"). That alone doesn't make one off. Further than that is off.
+    On a diagonal wall, the score uses the source frame to measure width
+    along the wall when its axes line up. If the axes disagree and width
+    cannot be measured, the report shows “width not compared”.
   - A stated width or height that no opening confirms is confirmed by the
     file's body when that matches within 10 mm. If nothing confirms it, the
     door or window is not checked and is listed as "size not compared", since
