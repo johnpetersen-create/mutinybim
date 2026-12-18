@@ -148,14 +148,28 @@ openings, ports, grids and analysis members.
   have no 3D body.
 - **Doors and windows, against what the file states.** When the file gives a
   door or window an overall width and height, or an opening it fills, the
-  score judges what a schedule and the wall's hole use. Our stored width and
-  height are compared with the stated ones, and the hole we cut with the
-  opening's size and its place along the wall. With no opening, the body's
-  place is used. When the file states neither, the bodies are compared as
-  above. The file's own body can be bigger or smaller than what it states,
-  because of frame trim outside the opening or a fitting gap. Those doors and
-  windows are counted and listed on their own ("body differs from stated
-  size"), not hidden, and not counted as off.
+  score judges what a schedule and the wall's hole use. Nothing counts as
+  right unless it was compared with a shape in the file:
+  - The hole we cut is compared with the opening as web-ifc draws it: the
+    distance between their centres along the wall, the bottom, the height,
+    and the width when it can be read along the wall. Across the wall, the
+    opening must go through all of our wall's thickness. Files often cut an
+    opening deeper than the wall, on one side, so its centre there isn't
+    compared.
+  - Our stored width and height are compared with the stated ones.
+  - Our own 3D body is compared with our own hole.
+  - The file's body may reach up to 100 mm past the hole on any side and stay
+    inside our wall: that is frame trim or a fitting gap. Those doors and
+    windows are counted and listed on their own ("frame trim or gap in the
+    file"); that alone doesn't make one off. Further than that is off.
+  - A stated width or height that no opening confirms is confirmed by the
+    file's body when that matches within 10 mm. If nothing confirms it, the
+    door or window is not checked and is listed as "size not compared", since
+    the importer copied the stated size. A width or height the file doesn't
+    state is compared with the body. With no opening, the body gives the place.
+
+  When the file states neither a size nor an opening, the bodies are compared
+  as above.
 - **Linked.** The object stays on the linked model; the score gives the
   importer's reason. A record the model refused on landing says so.
 - **Never mentioned.** The import report says nothing about the object.

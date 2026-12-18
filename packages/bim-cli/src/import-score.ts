@@ -304,12 +304,14 @@ const label = (r: IfcImportScore["objects"][number]) => `${r.entity} ${r.globalI
 export function scoreText(s: IfcImportScore, max = 15): string {
   const c = s.counts;
   const { offMm, volumePct } = s.limits;
+  const trimMm = (s.limits as { readonly trimMm?: number }).trimMm;
   const lines = [
     `${s.file.name}${s.file.digest ? `  ${s.file.digest.slice(0, 19)}…` : ""}  (${s.file.schema || "no schema"})`,
     `  objects in the file           ${c.objects}: ${c.withShape} with a shape${c.drawable === null ? ", shapes not measured" : `, ${c.drawable} drawn by ${s.engine}`}`,
     `  native after landing          ${c.native}: ${c.within} within ${offMm} mm and ${volumePct}%, ${c.notChecked} not checked (open mesh, box within ${offMm} mm), ${c.off} off, ${c.noBody} with no 3D body, ${c.notMeasured} not measured`,
-    `  redrawn as our own type       ${c.redrawn}: ${c.redrawnWithin} within ${offMm} mm (position, width, height; doors and windows along their wall, against the size and opening the file states when it states them), ${c.redrawnOff} off, ${c.redrawnNotChecked ?? 0} not checked (at an angle, pieces facing different ways), ${c.redrawnNoBody} with no 3D body, ${c.redrawnNotMeasured} not measured`,
-    `  body differs from stated size ${c.redrawnBodyDiffers ?? 0} doors and windows whose own body in the file is more than ${offMm} mm from the size and opening it states (frame trim, a fitting gap); counted here, not as off`,
+    `  redrawn as our own type       ${c.redrawn}: ${c.redrawnWithin} within ${offMm} mm (position, width, height; doors and windows along their wall, against the size and opening the file states when it states them), ${c.redrawnOff} off, ${c.redrawnNotChecked ?? 0} not checked (at an angle, pieces facing different ways, or a size not compared), ${c.redrawnNoBody} with no 3D body, ${c.redrawnNotMeasured} not measured`,
+    `  size not compared             ${c.redrawnSizeNotCompared ?? 0} doors and windows whose stated size nothing in the file confirms (no opening drawn, and a body that differs from it): not checked, neither within nor off`,
+    `  frame trim or gap in the file ${c.redrawnBodyDiffers ?? 0} doors and windows whose body in the file is more than ${offMm} mm from our hole but within ${trimMm ?? "?"} mm on every side (trim, a fitting gap); that alone doesn't make one off`,
     `  linked                        ${c.linked}`,
     `  never mentioned by the import ${c.notMentioned}`,
   ];
@@ -318,8 +320,10 @@ export function scoreText(s: IfcImportScore, max = 15): string {
     for (const r of s.linkedReasons.slice(0, max)) lines.push(`    ${String(r.count).padStart(5)}  ${r.reason.slice(0, 140)}`);
     if (s.linkedReasons.length > max) lines.push(`    … ${plural(s.linkedReasons.length - max, "more reason")} (see --json)`);
   }
-  const mm = (v: number | null | undefined) => (v === null || v === undefined ? "not stated" : `${v} mm`);
-  const stated = (r: IfcImportScore["objects"][number]) => `stated width ${mm(r.statedWidthMm)}, height ${mm(r.statedHeightMm)}${r.openingOffMm === undefined ? ", no opening drawn" : `; opening: position ${r.openingOffMm} mm, width ${r.openingWidthMm === null ? "not compared" : `${r.openingWidthMm} mm`}, height ${r.openingHeightMm} mm`}`;
+  const from = (v: number | null | undefined, what: string) => (v === null || v === undefined ? `no stated ${what}` : v === 0 ? `matches the stated ${what}` : `${v} mm from the stated ${what}`);
+  const stated = (r: IfcImportScore["objects"][number]) => `${from(r.statedWidthMm, "width")}, ${from(r.statedHeightMm, "height")}`
+    + `${r.openingOffMm === undefined ? "; no opening drawn" : `; our hole against the file's opening: ${r.openingOffMm} mm apart, width ${r.openingWidthMm === null || r.openingWidthMm === undefined ? "not compared" : `${r.openingWidthMm} mm`} and height ${r.openingHeightMm} mm different`}`
+    + `${r.ownBodyOffMm ? `; our body ${r.ownBodyOffMm} mm from our hole` : ""}${r.bodyBeyondTrim ? "; the file's body is too far from the hole to be trim" : ""}`;
   const body = (r: IfcImportScore["objects"][number]) => `position ${r.offMm} mm, width ${r.widthMm ?? "not compared"}${r.widthMm === null ? "" : " mm"}, height ${r.heightMm} mm`;
   const off = s.objects.filter((r) => r.fit === "off").sort((a, b) => Math.max(b.offMm ?? 0, b.widthMm ?? 0, b.heightMm ?? 0) - Math.max(a.offMm ?? 0, a.widthMm ?? 0, a.heightMm ?? 0));
   if (off.length > 0) {
@@ -333,10 +337,16 @@ export function scoreText(s: IfcImportScore, max = 15): string {
   }
   const differs = s.objects.filter((r) => r.bodyDiffers === true);
   if (differs.length > 0) {
-    lines.push("  body differs from the stated size (not counted off), largest first:");
+    lines.push("  frame trim or gap in the file (alone not off), largest first:");
     const worst = (r: IfcImportScore["objects"][number]) => Math.max(r.offMm ?? 0, r.widthMm ?? 0, r.heightMm ?? 0);
     for (const r of [...differs].sort((a, b) => worst(b) - worst(a)).slice(0, max)) lines.push(`    ${label(r)} -> ${r.elementId}: body ${body(r)}; ${stated(r)}`);
     if (differs.length > max) lines.push(`    … ${differs.length - max} more (see --json)`);
+  }
+  const unseen = s.objects.filter((r) => r.sizeNotCompared === true);
+  if (unseen.length > 0) {
+    lines.push("  size not compared (stated, nothing in the file to check it against):");
+    for (const r of unseen.slice(0, max)) lines.push(`    ${label(r)} -> ${r.elementId}: body ${body(r)}; ${stated(r)}`);
+    if (unseen.length > max) lines.push(`    … ${unseen.length - max} more (see --json)`);
   }
   const missing = s.objects.filter((r) => r.outcome === "not_mentioned");
   if (missing.length > 0) {

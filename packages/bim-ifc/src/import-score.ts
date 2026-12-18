@@ -32,11 +32,12 @@ import { readStep, type ReadEntity, type StepFile, type StepToken } from "./read
  *   types (doors, windows, stairs, rooms), or left on the linked model and why;
  * - for native objects, how far their 3D body is from the original (mm) and how
  *   their volume differs (%), against limits of 10 mm and 2 %;
- * - for doors and windows, whether what we store and the hole we cut match what
- *   the file states (its overall width and height, and its opening's size and
- *   place), as a schedule and the wall's hole use them; when the file states
- *   neither, their body against the original's. A body that differs from the
- *   stated size (frame trim, a fitting gap) is counted and listed on its own;
+ * - for doors and windows, whether the hole we cut matches the opening the file's
+ *   door fills (its place in plan, its bottom, width and height), our size the
+ *   stated one, and our 3D body our hole; when the file states neither a size nor
+ *   an opening, their body against the original's (`judgeDoor`). A file's body
+ *   that differs from the hole by frame trim or a fitting gap is counted on its
+ *   own; a stated size nothing in the file confirms is counted as not compared;
  * - objects the import report never mentions.
  *
  * The score itself is pure TypeScript, like the export score. Shapes come in
@@ -51,7 +52,16 @@ import { readStep, type ReadEntity, type StepFile, type StepToken } from "./read
 export const IFC_IMPORT_SCORE_FORMAT = "mutinybim-ifc-import-score/1";
 
 /** How far a native body may be from the original before it counts as off. */
-export const IFC_IMPORT_SCORE_LIMITS = { offMm: 10, volumePct: 2 } as const;
+export const IFC_IMPORT_SCORE_LIMITS = {
+  offMm: 10,
+  volumePct: 2,
+  /**
+   * How far a file's door or window body may reach past the hole it fills on any side and still be its frame trim
+   * or a fitting gap, mm. A casing is 50 to 100 mm wide on each jamb and over the head; a fitting gap is 10 to 30 mm.
+   * Further, the body is somewhere else or another size, and the door or window is off.
+   */
+  trimMm: 100,
+} as const;
 
 /** An axis-aligned box and volume, in the model frame: millimetres, Z up. */
 export interface IfcShapeMeasure {
@@ -145,17 +155,30 @@ export interface IfcImportScoreObject {
   readonly statedWidthMm?: number | null;
   readonly statedHeightMm?: number | null;
   /**
-   * Doors and windows that fill an opening the engine drew: the hole we cut against it, mm. Place: along the
-   * wall and the bottom. Width is null when neither the opening's own frame nor the wall is square to the plan.
+   * Doors and windows that fill an opening the engine drew: the hole we cut against it, mm. Place: the larger of
+   * the distance between the centres along the wall, how far the opening falls short of going through our wall's
+   * whole thickness (files often cut deeper than the wall, on one side), and the bottom. Width is null when neither
+   * the opening's own frame nor the wall is square to the plan.
    */
   readonly openingOffMm?: number;
   readonly openingWidthMm?: number | null;
   readonly openingHeightMm?: number;
   /**
-   * Judged by what the file states, but its body differs from ours by more than the limit (frame trim outside the
-   * opening, a frame smaller than its opening): reported here and counted in `redrawnBodyDiffers`, whatever the fit.
+   * Judged by what the file states: the file's body is more than `offMm` from our hole but within `trimMm` on every
+   * side and inside our wall (frame trim outside the opening, a frame a little smaller than it). Counted in
+   * `redrawnBodyDiffers`. This alone doesn't make it off; it can be off for another reason.
    */
   readonly bodyDiffers?: boolean;
+  /** Judged by what the file states: how far our own 3D body is from our own hole, mm. Over `offMm` it is off: that is our drawing, not the file. */
+  readonly ownBodyOffMm?: number;
+  /** Judged by what the file states: the file's body reaches more than `trimMm` past our hole, or its centre lies outside our wall: off. */
+  readonly bodyBeyondTrim?: boolean;
+  /**
+   * Judged by what the file states: a width or height the file states that no shape in the file confirms (no opening
+   * drawn, and a body that differs from it by trim): the stated value is what we stored, so nothing was compared.
+   * Not checked, neither within nor off; counted in `redrawnSizeNotCompared`.
+   */
+  readonly sizeNotCompared?: boolean;
 }
 
 export interface IfcImportScoreCounts {
@@ -181,8 +204,10 @@ export interface IfcImportScoreCounts {
   readonly redrawnNotChecked: number;
   readonly redrawnNoBody: number;
   readonly redrawnNotMeasured: number;
-  /** Doors and windows judged by what the file states whose own body differs from ours by more than the limit. Describes the file; not compared. */
+  /** Doors and windows whose body in the file differs from our hole by trim or a fitting gap (`bodyDiffers`). Describes the file; not compared. */
   readonly redrawnBodyDiffers: number;
+  /** Doors and windows whose stated size no shape in the file confirms (`sizeNotCompared`); also in `redrawnNotChecked`. Not compared. */
+  readonly redrawnSizeNotCompared: number;
 }
 
 export interface IfcImportScore {
@@ -341,23 +366,42 @@ function newModel(): ModelState {
   return { modelId: "import-score", revision: asRevision(1), elements: { [level.id]: level }, connections: [], settings: DEFAULT_SETTINGS };
 }
 
-/** What a door or window states, compared with ours: see `IfcImportScoreObject.statedWidthMm` and `openingOffMm`. */
-type StatedCheck = Pick<IfcImportScoreObject, "statedWidthMm" | "statedHeightMm" | "openingOffMm" | "openingWidthMm" | "openingHeightMm">;
+/**
+ * Ours, for a door or window that became an opening record in a wall we can read, and what the file states for it.
+ * Plan positions are taken relative to `centre`, the centre of our hole, so two points far from the origin are
+ * compared as their difference, not as two large numbers projected on slightly different axes.
+ */
+interface DoorHole {
+  readonly centre: readonly [number, number];
+  /** The host wall's unit direction in plan. */
+  readonly u: readonly [number, number];
+  /** Our hole along the wall, relative to its centre, and its bottom and top. */
+  readonly along: readonly [number, number];
+  readonly z: readonly [number, number];
+  readonly wallMm: number;
+  /** Whether the file states an overall width and height. */
+  readonly statesWidth: boolean;
+  readonly statesHeight: boolean;
+  readonly statedWidthMm: number | null;
+  readonly statedHeightMm: number | null;
+  /** The opening it fills, as the engine drew it; null when it fills none or none was drawn. */
+  readonly opening: IfcShapeMeasure | null;
+}
 
 /** Within half a degree. */
 const SQUARE = Math.sin((0.5 * Math.PI) / 180);
 
 /**
- * For a door or window (by STEP id) that became an opening record: its width and height against the file's
- * OverallWidth and OverallHeight, and the hole we cut against the opening it fills (IfcRelFillsElement) as the
- * engine drew it. Null when the file states neither, or the record isn't an opening in a wall we can read.
+ * For a door or window (by STEP id) that became an opening record: our hole, the file's OverallWidth and
+ * OverallHeight against our width and height, and the opening it fills (IfcRelFillsElement) as the engine drew it.
+ * Null when the record isn't an opening in a wall we can read.
  */
-function statedOpenings(
+function doorHoles(
   step: StepFile,
   products: readonly { readonly sourceId: string; readonly overall?: { readonly width: number | null; readonly height: number | null } }[],
   original: ReadonlyMap<string, IfcShapeMeasure> | undefined,
   model: ModelState,
-): (stepId: number, recordId: string) => StatedCheck | null {
+): (stepId: number, recordId: string) => DoorHole | null {
   const fills = new Map<number, number>();
   for (const e of step.entities.values()) {
     if (e.type !== "IFCRELFILLSELEMENT") continue;
@@ -373,54 +417,159 @@ function statedOpenings(
     const line = host ? hostLineOf(host, model.elements) : null;
     const hole = host ? OPENING_VOID_ROW.voidOf(el, host, model.elements) : null;
     if (!host || !line || !hole) return null;
+    const length = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
+    if (!(length > 0)) return null;
+    const u = [(line.end.x - line.start.x) / length, (line.end.y - line.start.y) / length] as const;
+    const xs = hole.profile.map((q) => q.x), ys = hole.profile.map((q) => q.y);
+    const a = Math.min(...xs), b = Math.max(...xs), mid = (a + b) / 2;
+    const base = (elementLevel(model.elements, host)?.elevationMm ?? 0) + wallBaseAtMm(host, el.offset);
     const guid = str(step.entities.get(stepId)?.args[0]);
     const says = guid ? overall.get(guid) : undefined;
-    const statedWidthMm = typeof says?.width === "number" && says.width > 0 ? round(Math.abs(says.width - el.width)) : null;
-    const statedHeightMm = typeof says?.height === "number" && says.height > 0 ? round(Math.abs(says.height - el.height)) : null;
+    const statesWidth = typeof says?.width === "number" && says.width > 0;
+    const statesHeight = typeof says?.height === "number" && says.height > 0;
     const openingId = fills.get(stepId);
     const openingGuid = openingId === undefined ? null : str(step.entities.get(openingId)?.args[0]);
-    const theirs = openingGuid ? original?.get(openingGuid) : undefined;
-    if (statedWidthMm === null && statedHeightMm === null && !theirs) return null;
-    const out: { -readonly [K in keyof StatedCheck]: StatedCheck[K] } = { statedWidthMm, statedHeightMm };
-    if (theirs) {
-      // Ours: the void the model cuts, along the wall from its start and up from its base.
-      const length = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
-      const u = [(line.end.x - line.start.x) / length, (line.end.y - line.start.y) / length] as const;
-      const xs = hole.profile.map((q) => q.x), ys = hole.profile.map((q) => q.y);
-      const s0 = line.start.x * u[0] + line.start.y * u[1];
-      const base = (elementLevel(model.elements, host)?.elevationMm ?? 0) + wallBaseAtMm(host, el.offset);
-      const ours = { along: [s0 + Math.min(...xs), s0 + Math.max(...xs)] as const, z: [base + Math.min(...ys), base + Math.max(...ys)] as const };
-      const along = alongWall(theirs, u);
-      const mid = (r: readonly [number, number]) => (r[0] + r[1]) / 2;
-      out.openingOffMm = round(Math.max(Math.abs(mid(along.range) - mid(ours.along)), Math.abs(theirs.minMm[2] - ours.z[0])));
-      out.openingWidthMm = along.square ? round(Math.abs((along.range[1] - along.range[0]) - (ours.along[1] - ours.along[0]))) : null;
-      out.openingHeightMm = round(Math.abs((theirs.maxMm[2] - theirs.minMm[2]) - (ours.z[1] - ours.z[0])));
-    }
-    return out;
+    return {
+      centre: [line.start.x + u[0] * mid, line.start.y + u[1] * mid],
+      u,
+      along: [a - mid, b - mid],
+      z: [base + Math.min(...ys), base + Math.max(...ys)],
+      wallMm: line.widthMm,
+      statesWidth,
+      statesHeight,
+      statedWidthMm: statesWidth ? round(Math.abs(says!.width! - el.width)) : null,
+      statedHeightMm: statesHeight ? round(Math.abs(says!.height! - el.height)) : null,
+      opening: (openingGuid ? original?.get(openingGuid) : undefined) ?? null,
+    };
   };
 }
 
 /**
- * A measure's extent along the wall direction `u`: from its own plan frame when that is square to the wall,
- * else from its box when the wall is square to the plan. Otherwise only its centre is known (`square` false).
+ * A measure's extent along the wall direction `u`, relative to the point `c`: from its own plan frame when that is
+ * square to the wall, else from its box when the wall is square to the plan. Null when neither (only its centre is known).
  */
-function alongWall(m: IfcShapeMeasure, u: readonly [number, number]): { readonly range: readonly [number, number]; readonly square: boolean } {
+function alongFrom(m: IfcShapeMeasure, u: readonly [number, number], c: readonly [number, number]): readonly [number, number] | null {
   const p = m.plan;
   if (p) {
     const dot = p.along[0] * u[0] + p.along[1] * u[1];
     const cross = p.along[0] * u[1] - p.along[1] * u[0];
     // Parallel: along its own length; square: its across coordinate runs along (-y, x) of its own direction.
-    if (Math.abs(cross) <= SQUARE) return { range: sorted(p.alongMm[0] * Math.sign(dot), p.alongMm[1] * Math.sign(dot)), square: true };
-    if (Math.abs(dot) <= SQUARE) return { range: sorted(p.acrossMm[0] * Math.sign(cross), p.acrossMm[1] * Math.sign(cross)), square: true };
+    if (Math.abs(cross) <= SQUARE) {
+      const at = c[0] * p.along[0] + c[1] * p.along[1];
+      return sorted(Math.sign(dot) * (p.alongMm[0] - at), Math.sign(dot) * (p.alongMm[1] - at));
+    }
+    if (Math.abs(dot) <= SQUARE) {
+      const at = -c[0] * p.along[1] + c[1] * p.along[0];
+      return sorted(Math.sign(cross) * (p.acrossMm[0] - at), Math.sign(cross) * (p.acrossMm[1] - at));
+    }
   }
-  const corners = [[m.minMm[0], m.minMm[1]], [m.maxMm[0], m.minMm[1]], [m.minMm[0], m.maxMm[1]], [m.maxMm[0], m.maxMm[1]]].map(([x, y]) => x! * u[0] + y! * u[1]);
-  const square = Math.abs(u[0]) <= SQUARE || Math.abs(u[1]) <= SQUARE;
-  if (square) return { range: [Math.min(...corners), Math.max(...corners)], square };
-  const c = ((m.minMm[0] + m.maxMm[0]) / 2) * u[0] + ((m.minMm[1] + m.maxMm[1]) / 2) * u[1];
-  return { range: [c, c], square };
+  if (Math.abs(u[0]) > SQUARE && Math.abs(u[1]) > SQUARE) return null;
+  const on = [[m.minMm[0], m.minMm[1]], [m.maxMm[0], m.maxMm[1]]].map(([x, y]) => (x! - c[0]) * u[0] + (y! - c[1]) * u[1]);
+  return sorted(on[0]!, on[1]!);
 }
 
 const sorted = (a: number, b: number): readonly [number, number] => (a <= b ? [a, b] : [b, a]);
+
+/** As `alongFrom`, across the wall: along (-u.y, u.x), relative to `c`. Null when it can't be read. */
+function acrossFrom(m: IfcShapeMeasure, u: readonly [number, number], c: readonly [number, number]): readonly [number, number] | null {
+  const n = [-u[1], u[0]] as const;
+  const p = m.plan;
+  if (p) {
+    const dot = p.along[0] * u[0] + p.along[1] * u[1];
+    const cross = p.along[0] * u[1] - p.along[1] * u[0];
+    // Parallel: its across axis (-y, x) is ±n; square: its own length is ±n.
+    if (Math.abs(cross) <= SQUARE) {
+      const at = -c[0] * p.along[1] + c[1] * p.along[0];
+      return sorted(Math.sign(dot) * (p.acrossMm[0] - at), Math.sign(dot) * (p.acrossMm[1] - at));
+    }
+    if (Math.abs(dot) <= SQUARE) {
+      const at = c[0] * p.along[0] + c[1] * p.along[1];
+      return sorted(-Math.sign(cross) * (p.alongMm[0] - at), -Math.sign(cross) * (p.alongMm[1] - at));
+    }
+  }
+  return alongFrom({ ...m, plan: undefined }, n, c);
+}
+
+/** The fields a door or window judged on what the file states adds to its row. */
+type DoorFields = Pick<IfcImportScoreObject, "judgedBy" | "statedWidthMm" | "statedHeightMm" | "openingOffMm" | "openingWidthMm" | "openingHeightMm" | "bodyDiffers" | "ownBodyOffMm" | "bodyBeyondTrim" | "sizeNotCompared">;
+
+/**
+ * Judge a door or window on what the file states, never calling right what wasn't compared with a shape in the file:
+ *
+ * - our stored width and height against the stated ones (these only catch a copying slip: the importer copies them);
+ * - our 3D body against our own hole (both ours: a body drawn somewhere else is our drawing bug);
+ * - the hole against the opening the file's door fills, when one was drawn: the distance between their centres along
+ *   the wall, how far the opening falls short of going through our wall's whole thickness, the bottom, the height,
+ *   and the width when it can be read along the wall;
+ * - the file's body against our hole: past `trimMm` on any side, or its centre outside our wall, it is not trim or a
+ *   gap, so it is off; inside that but more than `offMm` away, it is reported as `bodyDiffers`.
+ *
+ * A width or height no opening confirms is confirmed by the file's body when that matches within `offMm`. One the file
+ * states that nothing confirms can't be told (not checked, `sizeNotCompared`); one it doesn't state is compared with
+ * the body, as before. With no opening, the body's centre along the wall and its bottom give the place.
+ */
+function judgeDoor(h: DoorHole, a: IfcShapeMeasure, n: IfcShapeMeasure): { readonly fit: IfcImportFit; readonly fields: DoorFields } {
+  const { offMm: limit, trimMm } = IFC_IMPORT_SCORE_LIMITS;
+  const rel = (m: IfcShapeMeasure): readonly [number, number] => {
+    const dx = (m.minMm[0] + m.maxMm[0]) / 2 - h.centre[0], dy = (m.minMm[1] + m.maxMm[1]) / 2 - h.centre[1];
+    return [dx * h.u[0] + dy * h.u[1], -dx * h.u[1] + dy * h.u[0]];
+  };
+  const holeWidth = h.along[1] - h.along[0], holeHeight = h.z[1] - h.z[0];
+  // Ours against ours: the body sits in the hole.
+  const nAlong = alongFrom(n, h.u, h.centre);
+  const nc = rel(n);
+  const own = Math.max(
+    nAlong ? Math.max(Math.abs(nAlong[0] - h.along[0]), Math.abs(nAlong[1] - h.along[1])) : Math.abs(nc[0]),
+    Math.abs(n.minMm[2] - h.z[0]), Math.abs(n.maxMm[2] - h.z[1]), Math.abs(nc[1]),
+  );
+  const fields: { -readonly [K in keyof DoorFields]: DoorFields[K] } = { judgedBy: "stated", statedWidthMm: h.statedWidthMm, statedHeightMm: h.statedHeightMm, ownBodyOffMm: round(own) };
+  let off = Math.max(h.statedWidthMm ?? 0, h.statedHeightMm ?? 0, fields.ownBodyOffMm!) > limit;
+  let widthSeen = false, heightSeen = false;
+  if (h.opening) {
+    const o = h.opening;
+    const oc = rel(o);
+    const oAlong = alongFrom(o, h.u, h.centre);
+    // Across the wall the opening must go through all of ours: files often cut deeper than the wall, on one side
+    // (its centre is then off the wall's), so its centre isn't compared there. Unread, its centre must be in our wall.
+    const oAcross = acrossFrom(o, h.u, h.centre);
+    const t = h.wallMm / 2;
+    const across = oAcross ? Math.max(0, oAcross[0] + t, t - oAcross[1]) : Math.max(0, Math.abs(oc[1]) - t);
+    fields.openingOffMm = round(Math.max(Math.abs(oc[0]), across, Math.abs(o.minMm[2] - h.z[0])));
+    fields.openingWidthMm = oAlong ? round(Math.abs(oAlong[1] - oAlong[0] - holeWidth)) : null;
+    fields.openingHeightMm = round(Math.abs(o.maxMm[2] - o.minMm[2] - holeHeight));
+    off ||= Math.max(fields.openingOffMm, fields.openingWidthMm ?? 0, fields.openingHeightMm) > limit;
+    widthSeen = oAlong !== null;
+    heightSeen = true;
+  }
+  // The file's body against our hole.
+  const ac = rel(a);
+  const aAlong = alongFrom(a, h.u, h.centre);
+  const sides = aAlong ? [Math.abs(aAlong[0] - h.along[0]), Math.abs(aAlong[1] - h.along[1])] : null;
+  const ends = [Math.abs(a.minMm[2] - h.z[0]), Math.abs(a.maxMm[2] - h.z[1])];
+  const beyond = (sides ? Math.max(...sides) : Math.abs(ac[0])) > trimMm || Math.max(...ends) > trimMm || Math.abs(ac[1]) > h.wallMm / 2 + limit;
+  const gap = Math.max(...(sides ?? [Math.abs(ac[0])]), ...ends);
+  if (beyond) {
+    fields.bodyBeyondTrim = true;
+    off = true;
+  } else if (gap > limit) fields.bodyDiffers = true;
+  const bodyWidth = sides !== null && Math.max(...sides) <= limit;
+  const bodyHeight = Math.max(...ends) <= limit;
+  let unknown = false;
+  if (!widthSeen && !bodyWidth) {
+    // Unstated, the body is what there is to compare with: a body of another width is off.
+    if (!h.statesWidth && sides !== null) off = true;
+    else unknown = true;
+  }
+  if (!heightSeen && !bodyHeight) {
+    if (!h.statesHeight) off = true;
+    else unknown = true;
+  }
+  // No opening: the body's centre along the wall and its bottom give the place.
+  if (!h.opening) off ||= Math.max(Math.abs(ac[0]), ends[0]!) > limit;
+  if (!off && unknown) fields.sizeNotCompared = true;
+  return { fit: off ? "off" : unknown ? "not_checked" : "within", fields };
+}
+
 
 /** Score how `text`, an IFC file, comes into MutinyBIM. */
 export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcImportScore {
@@ -507,7 +656,7 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
     if (REDRAWN.has(o.entity) || REDRAWN.has(o.readAs)) redrawnRecords.add(id);
     if (IN_WALL.has(o.entity) || IN_WALL.has(o.readAs)) inWallRecords.add(id);
   }
-  const stated = statedOpenings(step, source.products, original, landed.model);
+  const doorHole = doorHoles(step, source.products, original, landed.model);
   const rows: IfcImportScoreObject[] = [];
   const reasons = new Map<string, number>();
   for (const o of objects) {
@@ -554,20 +703,16 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
       const side = (m: IfcShapeMeasure) => Math.max(span(m, 0), span(m, 1));
       const widthMm = n.angled ? null : round(Math.abs(side(a) - side(n)));
       const heightMm = round(Math.abs(span(a, 2) - span(n, 2)));
-      const limit = IFC_IMPORT_SCORE_LIMITS.offMm;
-      // A door or window the file states a size or an opening for is judged on what it states (`statedOpenings`):
-      // the body's place stands in for the opening's when it fills none. Its body is compared and reported all the same.
-      const said = inWallRecords.has(recordId) && (sharing.get(recordId) ?? 1) === 1 ? stated(o.e.id, recordId) : null;
-      const byStatement = (placeMm: number | null, bodyOff: boolean, extra: { depthMm?: number | null }, offMm: number) => {
-        const s = said!;
-        const size = Math.max(s.statedWidthMm ?? 0, s.statedHeightMm ?? 0, s.openingWidthMm ?? 0, s.openingHeightMm ?? 0);
-        const place = s.openingOffMm ?? placeMm;
-        const fit: IfcImportFit = Math.max(size, place ?? 0) > limit ? "off" : place === null ? "not_checked" : "within";
-        rows.push({ ...common, fit, offMm, ...extra, widthMm, heightMm, judgedBy: "stated", ...s, ...(bodyOff ? { bodyDiffers: true } : {}) });
-      };
+      // A door or window the file states a size or an opening for is judged on what it states (`judgeDoor`). Its body
+      // fields (offMm, widthMm, heightMm, depthMm) still compare the bodies.
+      const hole = inWallRecords.has(recordId) && (sharing.get(recordId) ?? 1) === 1 ? doorHole(o.e.id, recordId) : null;
+      const byFile = hole && (hole.statesWidth || hole.statesHeight || hole.opening) ? judgeDoor(hole, a, n) : null;
       const judge = (offMm: number, extra: { depthMm?: number | null } = {}) => {
-        const off = Math.max(offMm, widthMm ?? 0, heightMm) > limit;
-        if (said) return byStatement(offMm, off, extra, offMm);
+        if (byFile) {
+          rows.push({ ...common, fit: byFile.fit, offMm, ...extra, widthMm, heightMm, ...byFile.fields });
+          return;
+        }
+        const off = Math.max(offMm, widthMm ?? 0, heightMm) > IFC_IMPORT_SCORE_LIMITS.offMm;
         rows.push({ ...common, fit: off ? "off" : "within", offMm, ...extra, widthMm, heightMm, ...(inWallRecords.has(recordId) ? { judgedBy: "body" as const } : {}) });
       };
       if (!inWallRecords.has(recordId)) {
@@ -581,9 +726,8 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
       if (!frame) {
         // Pieces facing different ways at an angle: no one wall direction to measure along.
         const offMm = round(bottom);
-        if (said) {
-          // Its place along the wall can't be read from the body: the opening's, when the file has one, else not checked.
-          byStatement(said.openingOffMm === undefined && offMm <= limit ? null : offMm, Math.max(offMm, heightMm) > limit, { depthMm: null }, offMm);
+        if (byFile) {
+          judge(offMm, { depthMm: null });
           continue;
         }
         rows.push({ ...common, fit: Math.max(offMm, heightMm) > IFC_IMPORT_SCORE_LIMITS.offMm ? "off" : "not_checked", offMm, depthMm: null, widthMm, heightMm, judgedBy: "body" });
@@ -641,14 +785,15 @@ function scoreCounts(rows: readonly IfcImportScoreObject[], measured: boolean): 
     redrawnNoBody: count(is("redrawn", "no_body")),
     redrawnNotMeasured: count(is("redrawn", "not_measured")),
     redrawnBodyDiffers: count((r) => r.outcome === "redrawn" && r.bodyDiffers === true),
+    redrawnSizeNotCompared: count((r) => r.outcome === "redrawn" && r.sizeNotCompared === true),
   };
 }
 
 /** Counts where more is better; every other count is better lower. `withShape`, `objects` and `notChecked` describe the file or the meshes, not the import, and are not compared. */
 const MORE_IS_BETTER: ReadonlySet<keyof IfcImportScoreCounts> = new Set(["native", "redrawn", "within", "redrawnWithin", "drawable"]);
-const NOT_COMPARED: ReadonlySet<keyof IfcImportScoreCounts> = new Set(["objects", "withShape", "notChecked", "redrawnBodyDiffers"]);
+const NOT_COMPARED: ReadonlySet<keyof IfcImportScoreCounts> = new Set(["objects", "withShape", "notChecked", "redrawnBodyDiffers", "redrawnSizeNotCompared"]);
 /** Counts added after the format was first written: a score saved before them is read without them. */
-const ADDED_LATER: ReadonlySet<keyof IfcImportScoreCounts> = new Set(["redrawnBodyDiffers"]);
+const ADDED_LATER: ReadonlySet<keyof IfcImportScoreCounts> = new Set(["redrawnBodyDiffers", "redrawnSizeNotCompared"]);
 
 export interface IfcImportScoreChange {
   readonly count: keyof IfcImportScoreCounts;
@@ -707,7 +852,9 @@ export function compareIfcImportScores(before: IfcImportScore, after: IfcImportS
   else if (before.file.digest !== after.file.digest) mismatch.push(`The runs read different files (${before.file.name}, ${after.file.name}).`);
   if ((before.engine === null) !== (after.engine === null)) mismatch.push("One run measured shapes and the other didn't; score both with or both without shapes.");
   else if (before.engine !== after.engine) mismatch.push(`The runs drew the original with different engines (${before.engine}, ${after.engine}); score both with the same one.`);
-  if (before.limits?.offMm !== after.limits?.offMm || before.limits?.volumePct !== after.limits?.volumePct) mismatch.push("The runs used different limits.");
+  const trim = (s: IfcImportScore) => (s.limits as { readonly trimMm?: number } | undefined)?.trimMm;
+  if (before.limits?.offMm !== after.limits?.offMm || before.limits?.volumePct !== after.limits?.volumePct
+    || (trim(before) !== undefined && trim(after) !== undefined && trim(before) !== trim(after))) mismatch.push("The runs used different limits.");
   // A different source or measuring setup cannot establish a regression or improvement.
   if (mismatch.length > 0) return { mismatch, worse: [], better: [], objectsWorse: [] };
   const earlier = new Map<string, IfcImportScoreObject>();
