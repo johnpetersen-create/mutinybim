@@ -85,6 +85,7 @@ export function showcaseDuctRiserTakeoffSheet(model: ModelState): readonly Comma
         { runs: [{ text: "Left sample. The conical tap seats on a round main twice the branch diameter. Inspect the curved edge in 3D with the M-203 group visible. See the round-duct-saddle example." }] },
         { runs: [{ text: "The two bath exhaust branches leave opposite faces of the square shaft riser at the same height above the ceiling. Unit 1 connects on the north and Unit 2 on the south. On the east face the bellmouth entry is twice the diameter of the round corridor branch. See the plan for branch sizes." }] },
         { runs: [{ text: "The model's minimum branch spacing applies on the same face. Branches on adjacent faces can share a height if they clear the corner. Opposed side takeoffs on a level main trigger the duct-opposed-takeoffs warning." }] },
+        { runs: [{ text: "Check each rim against the riser face with duct-tap-overhang. All three fit across the riser. See the duct-tap-fit script for an oversized rim." }] },
         { runs: [{ text: "Script: routes.branch from the riser segment, as the duct-riser-opposed-branches example does." }] },
       ],
     },

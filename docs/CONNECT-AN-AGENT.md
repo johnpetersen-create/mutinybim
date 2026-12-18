@@ -50,6 +50,14 @@ assistant learns the kit instead of a hundred tools.
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
 
+### Browse all runnable examples
+
+The opening index features a few examples. Call
+`bim_script_reference({ examples: "list" })` to get names in catalog order.
+If `next_offset` is a number, repeat the call with that number as `offset`
+until `next_offset` is null. Use `bim_script_reference({ example: "rooftop-unit" })`
+to read one script. Listing names works even when running scripts is disabled.
+
 ### Continue a reference search
 
 For example, call `bim_script_reference({ namespace: "routes", search: "route a drain" })`.

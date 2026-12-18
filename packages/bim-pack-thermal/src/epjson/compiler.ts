@@ -7,6 +7,7 @@ import {
   extractModelAnalyticalBoundaries,
   loadAnchorOf,
   normalizeAzimuthDeg,
+  opposingFaceOverlap,
   parseThermalTextValue,
   payloadDigest,
   siteBarometricPressurePa,
@@ -655,6 +656,19 @@ interface PendingSurface {
   readonly glazedWindow?: { readonly constructionName: string };
 }
 
+/** EnergyPlus 26.1 SurfaceGeometry.cc compares reciprocal net areas in both
+ * directions. With unit zone multipliers, the smaller face sets the 2% limit. */
+function interzoneAreaMismatch(a: AnalyticalSurface, b: AnalyticalSurface): boolean {
+  const limit = Math.min(a.netAreaM2, b.netAreaM2) * 1.02;
+  // The kernel deducts the sum of opening areas from the gross face. After
+  // subtraction, rounding error scales with the operands, not the remainder.
+  // Allow one machine epsilon per term, without a physical area tolerance.
+  const roundoff = Number.EPSILON * (
+    limit + a.grossAreaM2 * a.subSurfaces.length + b.grossAreaM2 * b.subSurfaces.length
+  );
+  return Math.max(a.netAreaM2, b.netAreaM2) - limit > roundoff;
+}
+
 function collectWatchedElementIds(
   model: ModelState,
   spaces: readonly SpaceAnalyticalBoundaries[],
@@ -993,6 +1007,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
 
   // Pair reciprocal inter-zone surfaces before writing BuildingSurface:Detailed
   const pairedPartner = new Map<string, string>();
+  const conflicts = new Map<string, { partner: string; reason: string }>();
   for (const ps of pendingSurfaces) {
     if (pairedPartner.has(ps.name)) continue;
     if (ps.surface.adjacency.kind !== "surface" && ps.surface.adjacency.kind !== "air_boundary") continue;
@@ -1014,6 +1029,25 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       const opposing = dot3(ps.surface.normal, cand.surface.normal) < -0.85;
       const d = dist3(ps.centroid, cand.centroid);
       if (sameSource || (opposing && d < 600)) {
+        if (interzoneAreaMismatch(ps.surface, cand.surface)) {
+          if (!conflicts.has(ps.name)) conflicts.set(ps.name, {
+            partner: cand.name,
+            reason: `Interzone areas differ by more than 2% for ${ps.name} (${roundN(ps.surface.netAreaM2, 4)} m²) and ${cand.name} (${roundN(cand.surface.netAreaM2, 4)} m²).`,
+          });
+          continue;
+        }
+        // Equal areas or a shared host cannot prove that the faces align.
+        // Allow the smaller face to be fully contained at the 2% limit.
+        const overlap = opposingFaceOverlap(ps.surface.verticesMm, cand.surface.verticesMm);
+        if (!overlap?.coversSmaller) {
+          if (!conflicts.has(ps.name)) conflicts.set(ps.name, {
+            partner: cand.name,
+            reason: overlap
+              ? `Interzone faces ${ps.name} and ${cand.name} overlap by only ${roundN(overlap.areaM2, 4)} m² of the smaller ${roundN(Math.min(ps.surface.grossAreaM2, cand.surface.grossAreaM2), 4)} m² face.`
+              : `Interzone faces ${ps.name} and ${cand.name} do not face each other in parallel planes.`,
+          });
+          continue;
+        }
         if (d < bestDist) {
           bestDist = d;
           best = cand;
@@ -1045,8 +1079,21 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   const subNameBySurfaceAndElement = new Map<string, string>();
   const pendingSubNames = new Map<string, Map<string, string>>();
 
+  let warnedAboutPairing = false;
   for (const ps of pendingSurfaces) {
     const { surface } = ps;
+    const conflict = conflicts.get(ps.name);
+    if (conflict && !pairedPartner.has(ps.name)) {
+      // One message per pair. Put the sizing consequence first so a capped
+      // BIMScript report still shows it ahead of routine model warnings.
+      if (conflicts.get(conflict.partner)?.partner === ps.name) conflicts.delete(conflict.partner);
+      if (!warnedAboutPairing) {
+        warnings.unshift(`${conflict.reason} Loads are incomplete. Unmatched faces are adiabatic, so the model omits heat transfer even across the overlap and skips their doors and windows. Split or align the boundaries before sizing equipment.`);
+        warnedAboutPairing = true;
+      } else {
+        warnings.push(conflict.reason);
+      }
+    }
     let outsideBoundaryCondition: string;
     let sunExposure: "SunExposed" | "NoSun" = "NoSun";
     let windExposure: "WindExposed" | "NoWind" = "NoWind";

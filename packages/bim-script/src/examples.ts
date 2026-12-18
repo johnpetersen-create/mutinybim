@@ -40,6 +40,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "duct-top-bottom-taps-and-tees", title: "Duct top/bottom face taps and SMACNA tees",
     builds: "Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.",
     topics: ["duct", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "rectangular tee", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "branch"] },
+  { name: "duct-tap-fit", title: "Check a duct tap for overhang",
+    builds: "Find a conical tap rim wider than its host, change the fitting and check again.",
+    topics: ["duct-tap-overhang", "duct tap fit", "tap rim", "branch too wide", "conical tap", "takeoff overhang", "tap overhang", "fitting clearance"] },
   { name: "duct-riser-opposed-branches", title: "Duct riser with opposed branches",
     builds: "Routes an 8x8 exhaust riser in a shaft with unit 1 (north) and unit 2 (south) bath exhaust branches leaving opposite faces at the same 8'-6\" height, a third branch off its east face at that height (clears the corner), and opposed side takeoffs on a level main that the duct-opposed-takeoffs check flags as a warning.",
     topics: ["duct", "riser", "shaft", "exhaust", "bath exhaust", "opposed takeoff", "opposite faces", "same height", "tap spacing", "tap_spacing", "branch spacing", "takeoff spacing", "closer than", "face", "bullhead", "duct-opposed-takeoffs", "SMACNA", "branch"] },
@@ -768,7 +771,6 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "export-3d-object",
-    // Spelled as its name, so the reference index lists the name alone and keeps its size budget.
     title: "Export 3D object",
     builds: "Air handler in a room with fine GLB/OBJ exports (isolated unit + room).",
     topics: ["export", "export 3d", "3d export", "exportmodel", "3d", "glb", "gltf", "obj", "stl", "sketchup", "blender", "rhino", "cad", "mesh", "part"],

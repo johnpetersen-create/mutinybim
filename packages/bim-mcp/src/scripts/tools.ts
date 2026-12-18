@@ -1,5 +1,5 @@
 import { discoveryGuide, grepDeclarations, programmableDiscovery, scriptExport } from "./discovery";
-import { compactExampleNames, compactReferenceHints, REFERENCE_INDEX_LIMIT, withExampleTitles } from "./example-index";
+import { compactReferenceHints, exampleIndex, examplePage, fitReferenceIndex, REFERENCE_INDEX_LIMIT } from "./example-index";
 import { cappedElementIds, stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -1731,6 +1731,15 @@ type ReferenceLookup = Partial<Record<"example" | "command" | "topic" | "search"
 
 /** Detailed answers run synchronously inside the model's pack scope. */
 function referenceDetail(args: ReferenceLookup, programmable: boolean, note?: string): ToolResult | null {
+  if (args.example) {
+    const x = kitExample(args.example);
+    if (!x) return examplePageAnswer(0, {
+      found: false, example: args.example,
+      message: 'No such example. Use {examples:"list"} and offset set to next_offset for more names.',
+      ...(note ? { note } : {}),
+    });
+    return json({ example: x.name, title: x.title, builds: x.builds, run: "Send source as script.source to bim_run_script with the reads it declares; check, then apply.", source: x.source, ...(note ? { note } : {}) });
+  }
   const found = referenceDetailBody(args, programmable, note ? jsonBytes({ note }) : 0);
   if (found === null) return null;
   const body = note ? { ...found, note } : found;
@@ -1756,20 +1765,14 @@ function inspectIgnoredNote(args: { grep?: string | undefined; namespace?: strin
   return `${target}; they were not used for this lookup.${narrow}`;
 }
 
+/** Compact wire format even for many short names below the usual pretty-print threshold. */
+function examplePageAnswer(offset = 0, extra?: Parameters<typeof examplePage>[2]): ToolResult {
+  if (offset && offset >= KIT_EXAMPLES.length) return failure("Use next_offset from the previous example page.");
+  const page = examplePage(KIT_EXAMPLES, offset, extra);
+  return { content: [{ type: "text", text: JSON.stringify(page) }] };
+}
+
 function referenceDetailBody(args: ReferenceLookup, programmable: boolean, reservedBytes: number): object | null {
-  if (args.example) {
-    const x = kitExample(args.example);
-    if (!x) {
-      const examples = KIT_EXAMPLES.map((e) => e.name);
-      return {
-        found: false,
-        example: args.example,
-        message: `No example "${args.example}". Examples: ${examples.join(", ")}.`,
-        examples,
-      };
-    }
-    return { example: x.name, title: x.title, builds: x.builds, run: "Send source as script.source to bim_run_script with the reads it declares; check, then apply.", source: x.source };
-  }
   if (typeof args.command === "string" && args.command) {
     const found = commandFields(commandNamed(args.command) ?? args.command);
     if (!found) {
@@ -1946,7 +1949,7 @@ function indexAnswer(index: ReturnType<typeof optInHint> & {
 
 const referenceIndex = (keepsScripts: boolean, kit: string[], recipes: ReturnType<typeof allKitRecipes>, reads = scriptAddOnReads()) => ({
   start_here: '{example:"<name>"}',
-  examples: KIT_EXAMPLES.map(({ name }) => name),
+  examples: exampleIndex(KIT_EXAMPLES),
   workflow: "bim_check_output->bim_run_script->bim_apply_output",
   ...(keepsScripts ? { send_once: `script_id:{id}|{id,replace:[{old,new}]}; topic:"${SENDING_SCRIPTS.name}"` } : {}),
   read_more: "stage|namespace(+search)|search|topic|command",
@@ -2572,6 +2575,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
       inputSchema: {
         ...(programmable ? { discover: z.string().trim().min(1).max(3000).optional() } : {}),
         example: z.string().min(1).max(80).optional(),
+        examples: z.literal("list").optional().describe("Page example names."),
         namespace: z.string().min(1).max(60).optional(),
         offset: z.number().int().min(0).optional().describe("Repeat the query with offset set to next_offset."),
         search: z.string().min(1).max(200).optional(),
@@ -2609,9 +2613,17 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           if (typeof result.output !== "string" || result.output.length > DISCOVERY_LIMIT) return failure("Invalid discovery response.");
           return { content: [{ type: "text" as const, text: result.output }] };
         }
+        if (args.examples) {
+          if (Object.keys(args).some(key => key !== "examples" && key !== "offset" && key !== "target_add_ons")) {
+            return failure('Pass examples: "list" with optional offset and target_add_ons only.');
+          }
+          const scope = args.target_add_ons && targetAddOnSet(args.target_add_ons);
+          if (scope && "refused" in scope) return failure(scope.refused);
+          return examplePageAnswer(args.offset);
+        }
         const addOnPage = args.target_add_ons !== undefined && Object.keys(args).every(key => key === "target_add_ons" || key === "offset");
         if (args.offset !== undefined && !addOnPage && (!args.namespace || args.stage || args.example || args.command || args.topic || args.script_id || args.library)) {
-          return failure(programmable ? "Repeat the discover, namespace or add-on query with next_offset." : "Use offset only with a namespace or an add-on page. Repeat the same search and target_add_ons.");
+          return failure(programmable ? "Repeat the discover, namespace, examples or add-on query with next_offset." : "Use offset only with a namespace, examples list or an add-on page. Repeat the same search and target_add_ons.");
         }
           if (args.stage) {
             if (args.example || args.namespace || args.command || args.topic || args.library || args.key || args.version || args.script_id || args.lines || args.grep || args.context !== undefined) {
@@ -2658,10 +2670,10 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           }
           const catalog = kitNamespaceCatalog(1);
           const recipes = allKitRecipes();
-          return indexAnswer(withExampleTitles({
+          return indexAnswer(fitReferenceIndex({
             script_machine,
             ...referenceIndex(helpers.previews !== undefined, catalog.map(formatKitNamespaceLine), recipes),
-          }, KIT_EXAMPLES.map(({ title }) => title), REFERENCE_INDEX_LIMIT, (index) => {
+          }, (index) => {
             const hints = {
               ...index,
               // Before dropping namespace hints, use an actual function when
@@ -2683,10 +2695,10 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             // Keep every lookup, namespace count and the runner's reason.
             // Compact again from the original hints so freed space can go
             // back to whole namespace examples and recipe titles.
-            return compactExampleNames(compactReferenceHints({
+            return compactReferenceHints({
               ...hints,
               rules: indexRules(true),
-            }, keys, resolve, REFERENCE_INDEX_LIMIT, recipes));
+            }, keys, resolve, REFERENCE_INDEX_LIMIT, recipes);
           }), args.offset);
         };
         if (!args.target_add_ons) return answer();
