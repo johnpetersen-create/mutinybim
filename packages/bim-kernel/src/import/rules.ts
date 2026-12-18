@@ -41,6 +41,7 @@ import { instanceParameters, instanceValues, libraryParameters, readParameters, 
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
 import { DEPTH_FIELD_OPTION, footingBlock } from "./footing-block";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
+import { beamOutline, columnOutline, withNamedSectionChecked } from "./member-outline";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { prismFromEvidence } from "./prism-evidence";
 import { unevenLayers } from "./uneven-layers";
@@ -688,23 +689,27 @@ const column: ImportRuleDef = {
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
     if (incompleteMemberSection(p)) return fail("its section isn't a solid rectangle");
     const turn = rectangularTurn(p, prism.outline);
-    if (!turn) return fail("its section isn't a rectangle");
+    // A section that is one closed outline (an I or H) comes in with it, around the file's own point (#923).
+    const own = turn ? null : columnOutline(p, uprightTurn(p)?.rotationDeg ?? 0);
+    if (own && "reason" in own) return fail(own.reason);
+    if (!turn && !own) return fail("its section isn't a rectangle");
     const material = p.material?.trim().slice(0, 80);
-    const position = roundPlan(outlineCentre(prism.outline));
+    const position = own ? own.position : roundPlan(outlineCentre(prism.outline));
     const top = p.topStoreyId ? ctx.levelForStorey?.(p.topStoreyId) : null;
     const record: Column = {
       ...memberBase(ctx, p, level),
       kind: "column",
       material: material || "unspecified",
       position,
-      size: turn.size,
+      size: own ? own.size : turn!.size,
+      ...(own ? { sectionOutline: own.outline } : {}),
       height: round(prism.top - prism.bottom),
       placement: {
-        kind: "point", levelId: level.id, position, offsetMm: round(prism.bottom - level.elevationMm), rotationDeg: turn.rotationDeg,
+        kind: "point", levelId: level.id, position, offsetMm: round(prism.bottom - level.elevationMm), rotationDeg: own ? own.rotationDeg : turn!.rotationDeg,
         ...(top ? { topLevelId: top.id, topOffsetMm: round(prism.top - top.elevationMm) } : {}),
       },
     };
-    return { ok: true, records: [record] };
+    return { ok: true, records: [withNamedSectionChecked(record, sectionField(ctx), ctx.cls.id, level)] };
   },
 };
 
@@ -720,6 +725,22 @@ const beam: ImportRuleDef = {
     const along = straightSweep(p.geometry);
     const sweep = along && Math.abs(along.end.z - along.start.z) > 1 ? (lyingSweep(p.geometry) ?? along) : along;
     if (!sweep && p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
+    // A section that is one closed outline (an I, L or angle) comes in with it, around the file's own line (#923).
+    const own = sweep || incompleteMemberSection(p) ? null : beamOutline(p);
+    if (own && "reason" in own) return fail(own.reason);
+    if (own) {
+      return landBeam(p, ctx, level, own.depthMm, withNamedSectionChecked({
+        ...memberBase(ctx, p, level),
+        kind: "beam",
+        sectionName: p.sectionName?.slice(0, 200) ?? typeNameOf(p, `${Math.round(own.widthMm)}×${Math.round(own.depthMm)}`),
+        start: own.start,
+        end: own.end,
+        widthMm: own.widthMm,
+        depthMm: own.depthMm,
+        sectionOutline: own.outline,
+        placement: { kind: "line", levelId: level.id, start: own.start, end: own.end, startOffsetMm: steady(own.topZ - level.elevationMm), endOffsetMm: steady(own.topZ - level.elevationMm), lateral: "center", vertical: "top" },
+      }, sectionField(ctx), ctx.cls.id, level));
+    }
     if (incompleteMemberSection(p) || (!sweep && p.geometry.extrusions.length === 1)) return fail("its section isn't a solid rectangle or circle");
     if (!sweep) return fail("it isn't one straight piece with a constant section");
     if (Math.abs(sweep.end.z - sweep.start.z) > 1) return fail("it slopes");
@@ -749,20 +770,31 @@ const beam: ImportRuleDef = {
         vertical: face,
       },
     };
-    // A beam is only recognised as its kind's own class: a class an add-on gives it (one whose body comes from a
-    // section it names) is written on it, or it lands as a plain beam. Such a class can share the plain beam's IFC
-    // entity and predefined type, which other tools write for every beam, so it is written only when the file says
-    // the beam is one (it names the class, or the beam carries a value only that class has, its section).
-    const recognised = plain.classId === undefined ? elementClass({}, plain) : null;
-    const says = (cls: string | null) => (ctx.saysClass ? ctx.saysClass(p, cls) : p.statedClassId === ctx.cls.id);
-    const record: Beam = plain.classId === undefined && recognised !== ctx.cls.id && says(recognised) ? { ...plain, classId: ctx.cls.id } : plain;
-    // Its body here comes from its class and values (a section it names), not from the file: one that wouldn't be as
-    // deep as the file's stays linked rather than landing a different shape.
-    const drawn = drawnDepth(record, level);
-    if (drawn !== null && Math.abs(drawn - depth) > 1) return fail(`its section isn't one this model's library knows, so it would come in ${lengthText(drawn)} deep instead of ${lengthText(depth)}`);
-    return { ok: true, records: [record] };
+    return landBeam(p, ctx, level, depth, plain);
   },
 };
+
+/** The field a member's class names its catalogue section in, as the importer fills it. */
+function sectionField(ctx: ImportRuleContext): string | undefined {
+  const field = ctx.cls.ifc?.import?.options?.sectionNameField;
+  return typeof field === "string" ? field : undefined;
+}
+
+/** A beam record as it lands: with the class the file says it is, when it says one, and only when drawn as deep as the file has it. */
+function landBeam(p: ImportProduct, ctx: ImportRuleContext, level: Level, depth: number, plain: Beam): ImportRuleResult {
+  // A beam is only recognised as its kind's own class: a class an add-on gives it (one whose body comes from a
+  // section it names) is written on it, or it lands as a plain beam. Such a class can share the plain beam's IFC
+  // entity and predefined type, which other tools write for every beam, so it is written only when the file says
+  // the beam is one (it names the class, or the beam carries a value only that class has, its section).
+  const recognised = plain.classId === undefined ? elementClass({}, plain) : null;
+  const says = (cls: string | null) => (ctx.saysClass ? ctx.saysClass(p, cls) : p.statedClassId === ctx.cls.id);
+  const record: Beam = plain.classId === undefined && recognised !== ctx.cls.id && says(recognised) ? { ...plain, classId: ctx.cls.id } : plain;
+  // Its body here comes from its class and values (a section it names), not from the file: one that wouldn't be as
+  // deep as the file's stays linked rather than landing a different shape. One with its own outline is drawn from it.
+  const drawn = drawnDepth(record, level);
+  if (drawn !== null && Math.abs(drawn - depth) > 1) return fail(`its section isn't one this model's library knows, so it would come in ${lengthText(drawn)} deep instead of ${lengthText(depth)}`);
+  return { ok: true, records: [record] };
+}
 
 /** How deep a record's body is as the model draws it on its level, or null when it draws none. */
 function drawnDepth(el: BimElement, level: Level): number | null {

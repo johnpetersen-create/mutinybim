@@ -667,6 +667,8 @@ export class GeometryReader {
           ...(rectangle ? { rectangle } : {}),
           ...(profile.holes ? { holes: profile.holes.map((hole) => hole.map((p) => apply(local, { x: p.x, y: p.y, z: 0 }))) } : {}),
           ...(profile.outerBound ? { outerBound: true as const } : {}),
+          // A beam's or column's line: where its solid is placed, which its section is drawn around (maybe off-centre).
+          ...(opts.memberSections === true ? { origin: apply(local, { x: 0, y: 0, z: 0 }) } : {}),
         };
         out.extrusions.push(extrusion);
         for (const p of base) out.points.push(p, add(p, along));
