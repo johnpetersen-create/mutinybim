@@ -1,3 +1,4 @@
+import { classifyLinkedOpening, isLinkedSpace, isLinkedWall, type LinkedOpeningKind } from "./linked-models";
 import { DEFAULT_CUT_HEIGHT_MM } from "../documents";
 import { round, roundVec } from "../geometry";
 import { convexHullCcw, lineLikeOf } from "../reference-geometry/index-geometry";
@@ -30,7 +31,7 @@ export interface LinkedWallSegment {
   readonly normalLeft: Vec2;
 }
 
-export type LinkedOpeningKind = "door" | "window" | "opening";
+export type { LinkedOpeningKind } from "./linked-models";
 
 export interface LinkedOpening {
   readonly linkedModelId: string;
@@ -213,26 +214,6 @@ function matchesElevation(
     return Math.abs(baseMm - elevationMm) <= DEFAULT_LEVEL_TOLERANCE_MM;
   }
   return topMm > elevationMm + 1;
-}
-
-function isLinkedWall(el: LinkedSurfaceElement): boolean {
-  const kind = el.kind.toLowerCase();
-  if (kind === "wall" || kind === "curtain_wall") return true;
-  const cls = el.ifcClass.toUpperCase();
-  return cls === "IFCWALL" || cls === "IFCWALLSTANDARDCASE" || cls === "IFCWALLELEMENTEDCASE" || cls === "IFCCURTAINWALL";
-}
-
-function classifyLinkedOpening(el: LinkedSurfaceElement): LinkedOpeningKind | null {
-  const kind = el.kind.toLowerCase();
-  const cls = el.ifcClass.toUpperCase();
-  if (kind === "door" || cls === "IFCDOOR" || cls === "IFCDOORSTANDARDCASE") return "door";
-  if (kind === "window" || cls === "IFCWINDOW" || cls === "IFCWINDOWSTANDARDCASE") return "window";
-  if (kind === "opening" || cls === "IFCOPENINGELEMENT" || cls === "IFCOPENINGSTANDARDCASE") return "opening";
-  return null;
-}
-
-function isLinkedSpace(el: LinkedSurfaceElement): boolean {
-  return el.kind.toLowerCase() === "space" || el.ifcClass.toUpperCase() === "IFCSPACE";
 }
 
 /**

@@ -9,6 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.setSystemDesign`](#mechanicalsetsystemdesign): Configures design parameters on a duct system via `set_system_design`: altitude, air temperature, duct material, friction method, wrap/liner insulation, and equal-friction/velocity/aspect-ratio sizing criteria. `insulation` goes on every duct and fitting of the system already drawn (one `set_run_insulation`, scope system) and on new runs; `existing: "keep"` sets only the default for new runs.
 - [`mechanical.sizeDucts`](#mechanicalsizeducts): Sizes duct segments (or computes a standalone CFM lookup) via `mechanical.duct_size` using the system's equal-friction, velocity, and height constraints, optionally applying `resize_stretch` when `apply: true`.
 - [`mechanical.airBalance`](#mechanicalairbalance): Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system.
+- [`mechanical.mountRegister`](#mechanicalmountregister): Mount a duct-mounted register, grille or diffuser directly on exposed round, rectangular or flat oval duct without a branch segment.
 - [`mechanical.placeDamper`](#mechanicalplacedamper): Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks.
 - [`mechanical.placeAccessory`](#mechanicalplaceaccessory): Inserts an inline mechanical accessory part (`typeId`, e.g. inline fan, VAV box, silencer) on a straight duct/pipe run via `insertPartOnRun`, or a hosted pipe accessory (`family`) via `place_run_accessory`.
 - [`mechanical.connectDiffusers`](#mechanicalconnectdiffusers): Connects supply diffusers and return/exhaust grilles into a duct trunk (`connect_into`), optionally setting per-terminal design `cfm` before connecting so airflow propagates upstream.
@@ -78,13 +79,13 @@ export default defineScript({
 
 ## mechanical.airBalance
 
-Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system.
+Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system. For one zone, pass scope: "zone" and zoneId. The raw calculation detail limits makeup heat to contributors in scope. See zone-air-balance.
 
 ```ts
 airBalance(ctx: ScriptContext, spec?: AirBalanceSpec): AirBalanceResult
 ```
 
-Topics: mechanical, hvac, air balance, pressurization, makeup air, outdoor air, exhaust, fan esp, static pressure
+Topics: mechanical, hvac, air balance, pressurization, zone air balance, makeup air, makeup air load, kitchen exhaust, outdoor air, exhaust, fan esp, static pressure
 
 <details><summary>Example script</summary>
 
@@ -98,6 +99,49 @@ export default defineScript({
     equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@2", at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });
     const bal = mechanical.airBalance(ctx, { scope: "model" });
     ctx.report("Air balance", bal.building);
+  },
+});
+```
+
+</details>
+
+## mechanical.mountRegister
+
+Mount a duct-mounted register, grille or diffuser directly on exposed round, rectangular or flat oval duct without a branch segment. Use a level rigid segment. Left and right look from start toward end. Supply an air terminal type with one connector at the actual skin joint and values such as airflow in CFM. Use one of at, fromEnd or fraction (default midpoint). The terminal provides its own boot or saddle geometry. Verify curvature, opening, insulation and trim clearances against the selection.
+
+```ts
+mountRegister(ctx: ScriptContext, spec: MountRegisterSpec): MountedRegister
+```
+
+Topics: mechanical, hvac, exposed ductwork, direct duct attached register, duct mounted diffuser, sidewall register, saddle, no branch, round duct, rectangular duct, flat oval duct, grille, air terminal
+
+<details><summary>Example script</summary>
+
+```ts
+import { building, defineScript, mechanical, routes, units } from "@permitzip/bim-script";
+
+// Generic boot and collar for coordination only. For a selected saddle, define its geometry
+// with parts.part(...).terminalParams() and put its one connector at the skin joint.
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part_type", "part", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Compare register connections on three exposed duct shapes with the same 80 CFM design flow." });
+    const level = building.level(ctx, { id: "register-level", name: "Register demo", elevation: units.ft(0) });
+    const sizes = [routes.round(units.in(16)), routes.rect(units.in(20), units.in(12)), routes.oval(units.in(24), units.in(12))];
+    sizes.forEach((size, i) => {
+      const y = units.ft(6 * i);
+      const main = routes.along(ctx, {
+        level, domain: "duct", size, system: { id: "register-air-" + i, kind: "supply_air" },
+        height: units.ft(10), points: [{ x: units.ft(2000), y }, { x: units.ft(2012), y }],
+      });
+      const register = mechanical.mountRegister(ctx, {
+        segment: main.segment(1), face: "left", at: units.ft(6),
+        typeId: "builtin:sidewall-register-10x6@1", mark: "DR-" + (i + 1), values: { airflow: 80 },
+      });
+      ctx.report("Register " + (i + 1), register);
+    });
   },
 });
 ```

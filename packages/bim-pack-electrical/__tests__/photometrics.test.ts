@@ -391,6 +391,8 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
       values: {
         "electrical.photometric_profile": "troffer_2x4_led",
         "electrical.emergency_mode": opts.emergencyMode,
+        "electrical.emergency_runtime_min": 90,
+        "electrical.emergency_end_factor": opts.emergencyMode === "battery_pack" ? 0.6 : 1,
         ...(opts.emergencyLumens !== undefined ? { "electrical.emergency_lumens": opts.emergencyLumens } : {}),
         "electrical.egress_fixture": opts.emergencyMode !== "none",
       },
@@ -559,6 +561,18 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
     expect(svg).toContain("0.1 fc");
     expect(svg).toContain("#dc2626"); // crimson fail highlight border
     expect(svg).toContain("#fee2e2"); // crimson fail highlight fill
+    // Keep the same low readings but withdraw the fixture's runtime evidence.
+    const preview = runCmds(failingBattery, [{
+      type: "set_element_values", elementIds: ["em-1"], values: { "electrical.emergency_runtime_min": 0 },
+    }]);
+    const projected = evaluateEgressPhotometrics(preview, { gridSpacingFt: 2, workplaneHeightIn: 0 });
+    expect(projected.coverage.status).toBe("not_checked");
+    expect(projected.paths[0]!.gridPoints.some((pt) => pt.fail)).toBe(true);
+    const previewSvg = sceneToSvg(buildSheetSceneFor(renderPlan(preview), "sh-eg", { projectName: "Egress Test" }));
+    expect(previewSvg).toContain("MODELED EGRESS LIGHTING - NOT CHECKED");
+    expect(previewSvg).toContain("0.1 fc");
+    expect(previewSvg).toContain("#0369a1");
+    for (const color of ["#fee2e2", "#dc2626", "#b91c1c"]) expect(previewSvg.includes(color)).toBe(false);
     const withoutEmergency = renderPlan(buildCorridorModel({ emergencyMode: "none", fixtureCount: 1 }));
     const uncheckedSvg = sceneToSvg(buildSheetSceneFor(withoutEmergency, "sh-eg", { projectName: "Egress Test" }));
     expect(uncheckedSvg).toContain("MODELED EGRESS LIGHTING - NOT CHECKED");
@@ -947,6 +961,8 @@ describe("Photometrics materials, glazing, furniture, surfaces, 3D stairs & 3D s
     const stairPath = eg.paths.find((p) => p.kind === "stair");
     expect(stairPath).toBeDefined();
     expect(stairPath!.gridPoints.length).toBeGreaterThan(10);
+    expect(stairPath!.evidence).toMatchObject({ status: "not_checked", reason: "unverified_emergency_output" });
+    expect(stairPath!.pass90Min).toBe(false);
     const zs = stairPath!.gridPoints.map((p) => p.zMm);
     // True rising 3D treads span from near L1 floor up towards L2!
     expect(Math.min(...zs)).toBeLessThan(1.5 * FT);
@@ -972,7 +988,7 @@ describe("Photometrics materials, glazing, furniture, surfaces, 3D stairs & 3D s
       {
         type: "set_element_values",
         elementIds: ["em-low", "em-high"],
-        values: { "electrical.photometric_profile": "downlight_6_led", "electrical.emergency_mode": "generator_circuit", "electrical.emergency_lumens": 3000, "electrical.egress_fixture": true },
+        values: { "electrical.photometric_profile": "downlight_6_led", "electrical.emergency_mode": "generator_circuit", "electrical.emergency_lumens": 3000, "electrical.emergency_runtime_min": 90, "electrical.emergency_end_factor": 1, "electrical.egress_fixture": true },
       },
     ]);
 

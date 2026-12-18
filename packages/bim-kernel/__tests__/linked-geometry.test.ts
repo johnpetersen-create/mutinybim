@@ -1,5 +1,7 @@
 import {
   extractLinkedOpenings,
+  linkedIfcKind,
+  summarizeLinkedModels,
   linkedPlanFrame,
   extractLinkedSpaces,
   extractLinkedWalls,
@@ -10,6 +12,20 @@ import {
   partHostSchema,
   type LinkedSurfaceSource,
 } from "../src";
+
+test("IFC occurrence aliases match the walls and openings extracted from a class-only index", () => {
+  const classes = ["IfcWallElementedCase", "IfcDoorStandardCase", "IfcOpeningStandardCase", "IfcWindowStandardCase", "IfcWallType", "IfcSpaceHeater"];
+  expect(classes.map(linkedIfcKind)).toEqual(["wall", "door", "opening", "window", "other", "other"]);
+  const sources: LinkedSurfaceSource[] = [{
+    modelId: "shell", label: "Shell",
+    elements: classes.map(ifcClass => ({
+      ifcClass, globalId: ifcClass, name: ifcClass, kind: "other", box: [0, 0, 0, 2000, 100, 2100] as const,
+    })),
+  }];
+  expect(extractLinkedWalls(sources)).toHaveLength(1);
+  expect(extractLinkedOpenings(sources)).toHaveLength(3);
+  expect(summarizeLinkedModels(sources, {})).toMatchObject([{ wallCount: 1, openingCount: 3, spaceCount: 0 }]);
+});
 
 function rotatedRectHull(
   cx: number,

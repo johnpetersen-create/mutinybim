@@ -932,7 +932,8 @@ async function scriptReadSlice(
 const MAX_SLICE_LINKED_SOURCES = 32;
 const MAX_SLICE_LINKED_ELEMENTS = 20_000;
 // A render option such as { linkedModels: false } does not read ctx.model.linkedModels().
-const LINKED_SCRIPT_USAGE_RE = /\b(?:linkedModels(?!\s*:)|linkedWalls|linkedOpenings|linkedSpaces|linkedElements|snapToLinkedWall|surfacesAt)\b|\bchecks\.(?:clashes|clashReport)\b/;
+const LINKED_SCRIPT_USAGE_RE = /\b(?:linkedModels(?!\s*:)|linkedWalls|linkedOpenings|linkedSpaces|linkedElements|snapToLinkedWall|surfacesAt)\b|\bchecks\s*\.\s*(?:clashes|clashReport|doorClearance)\b/;
+const NO_LINKED_GEOMETRY = "This host does not provide linked geometry to scripts. Linked obstacles were not checked. Verify references in the editor.";
 /** A script that reads `branches.list` / `branches.current` (or a `proposal`) sees each branch's open merge proposal and its checks. */
 const PROPOSALS_SCRIPT_USAGE_RE = /\b(?:branches|proposal)\b/;
 const PRIORITY_LINKED_KINDS: ReadonlySet<string> = new Set([
@@ -1059,15 +1060,13 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     let linkedSources: readonly LinkedSurfaceSource[] | undefined;
     let hostLinkedSources: readonly LinkedSurfaceSource[] | undefined;
     let linkedNote: string | undefined;
-    const wantsLinked = script.reads.linked === true || script.reads.all === true || LINKED_SCRIPT_USAGE_RE.test(script.source);
-    if (wantsLinked) {
+    const usesLinked = script.reads.linked === true || LINKED_SCRIPT_USAGE_RE.test(script.source);
+    if (usesLinked || script.reads.all === true) {
       if (!helpers.linkedSurfaces) {
-        if (script.reads.linked === true) {
-          linkedNote = "This host has no linkedSurfaces provider configured, so ctx.model.linked* queries saw 0 linked elements.";
-        }
+        if (usesLinked) linkedNote = NO_LINKED_GEOMETRY;
       } else {
         try {
-          const fetched = await helpers.linkedSurfaces(extra, args.project_id);
+          const fetched = await helpers.linkedSurfaces(extra, args.project_id, head.modelId);
           hostLinkedSources = fetched.sources;
           if (fetched.sources.length > 0) {
             linkedSources = boundLinkedSources(fetched.sources);
@@ -1292,11 +1291,12 @@ async function checked(
       return clashLinkedSources;
     }
     if (!helpers.linkedSurfaces || !clashContext) {
+      clashLinkedNote = NO_LINKED_GEOMETRY;
       clashLinkedSources = [];
       return clashLinkedSources;
     }
     try {
-      const fetched = await helpers.linkedSurfaces(clashContext.extra, clashContext.projectId);
+      const fetched = await helpers.linkedSurfaces(clashContext.extra, clashContext.projectId, run.head.modelId);
       clashLinkedSources = fetched.sources;
       if (fetched.note) {
         clashLinkedNote = fetched.note;
@@ -2483,7 +2483,7 @@ function verificationAfterSave(
       let linkedNote: string | undefined;
       if (helpers.linkedSurfaces) {
         try {
-          const fetched = await helpers.linkedSurfaces(extra, args.project_id);
+          const fetched = await helpers.linkedSurfaces(extra, args.project_id, after.modelId);
           linked = fetched.sources;
           linkedNote = fetched.note ?? undefined;
         } catch {
@@ -3171,7 +3171,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                   renderNote = "This host provides no linked geometry. The 3D render shows the model only.";
                 } else {
                   try {
-                    const fetched = await helpers.linkedSurfaces(extra, args.project_id);
+                    const fetched = await helpers.linkedSurfaces(extra, args.project_id, run.head.modelId);
                     linkedSources = fetched.sources;
                     renderNote = fetched.note ?? undefined;
                   } catch (err) {

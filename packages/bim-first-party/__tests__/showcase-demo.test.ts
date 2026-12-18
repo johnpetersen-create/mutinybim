@@ -16,28 +16,90 @@ import { buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPi
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { decodeFeatureLineRecord } from "@permitzip/bim-pack-civil";
-import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, ELECTRICAL_SCRIPT_READS, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
+import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, collectPlacedLuminaires, ELECTRICAL_SCRIPT_READS, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
 import { S601_WEIGHT_WARNINGS } from "./showcase-precast-weights";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-variants";
+import { showcaseDataHall } from "../src/seed/showcase-data-hall";
 import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
 import { FOOTING_BODY_IDS } from "../src/seed/showcase-footing-bodies";
 import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
 import { REJOIN_DIFFUSER } from "../src/seed/showcase-typical-floor-rejoin";
 import { CHANGE_HEIGHT_REGISTERS } from "../src/seed/showcase-change-height";
+import { REGISTER_DETAIL_IDS } from "../src/seed/showcase-duct-registers";
 import { PART_LEVEL_GRILLES } from "../src/seed/showcase-part-level";
 import { SMALL_AIR_TERMINALS_PART_IDS } from "../src/seed/showcase-small-air-terminals";
 import { AIRFLOW_GRILLES, AIRFLOW_SYSTEM } from "../src/seed/showcase-air-terminal-airflow";
 import { NECK_SWAP_GRILLES } from "../src/seed/showcase-terminal-neck-swap";
-import { highestRoofTopAt, technicalRoomFitSchedule } from "@permitzip/bim-kernel";
+import { commandSchema, highestRoofTopAt, technicalRoomFitSchedule } from "@permitzip/bim-kernel";
 import { SHOWCASE_TECHNICAL_ROOM_FIT } from "../src/seed/showcase-technical-room";
 
 describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
+
+  it("uses valid placement and rating commands for the data hall lights", () => {
+    const isLight = (id: string) => id.startsWith("lt-dc-") || id.startsWith("lt-dh-ext-");
+    const placed = new Set<string>();
+    const rated = new Set<string>();
+    for (const command of showcaseDataHall()) {
+      if (command.type === "place_part" && isLight(command.partId)) {
+        commandSchema.parse(command);
+        placed.add(command.partId);
+      }
+      if (command.type === "set_element_values" && command.elementIds.some(isLight)) {
+        commandSchema.parse(command);
+        if (command.values?.["electrical.emergency_lumens"] === undefined) continue;
+        for (const id of command.elementIds) {
+          expect(placed.has(id)).toBe(true);
+          rated.add(id);
+        }
+      }
+    }
+    expect(placed).toContain("lt-dc-dh1-0-0");
+    expect(placed).toContain("lt-dh-ext-4");
+    expect(rated).toEqual(placed);
+    for (const id of placed) {
+      expect(model.elements[id]).toMatchObject({
+        kind: "part",
+        values: {
+          emergency: true,
+          emergency_mode: "unswitched",
+          "electrical.emergency_mode": "battery_pack",
+          "electrical.emergency_runtime_min": 90,
+          "electrical.emergency_end_factor": 0.6,
+          "electrical.emergency_lumens": id.startsWith("lt-dh-ext-") ? 1200 : 1400,
+        },
+      });
+    }
+  });
+
+  it("keeps EX-1 as a sign and credits only EX-2’s rated emergency heads", () => {
+    const lights = collectPlacedLuminaires(model);
+    const sign = lights.find((light) => light.id === "exit-1");
+    const combo = lights.find((light) => light.id === "exit-2");
+    expect(model.elements["exit-1"]).toMatchObject({ values: { "electrical.emergency_role": "exit_sign" } });
+    expect(model.elements["exit-2"]).toMatchObject({ values: { "electrical.emergency_role": "emergency_heads" } });
+    expect(sign?.photo).toMatchObject({ isExitSignOnly: true, emergencyScale: 0 });
+    expect(combo?.photo).toMatchObject({
+      isEmergencyOnly: true,
+      hasExitLegend: true,
+      emergencyRating: { source: "declared", output: "lumens", runtimeMin: 90, endFactor: 0.6 },
+    });
+    expect(combo && combo.photo.normalLumens * combo.photo.emergencyScale).toBeCloseTo(450);
+  });
+
+  it("keeps E-203 readings clear of contour labels, grid references and fixture marks", () => {
+    const scene = buildSheetSceneFor(model, "sheet-e203", { projectName: "Showcase" });
+    for (const color of ["#334155", "#0369a1"]) {
+      expect(scene.primitives.some((item) => item.kind === "text" && item.color === color && /^\d/.test(item.text))).toBe(true);
+    }
+    const proof = sheetProof(model, "sheet-e203", { labelsOnly: true });
+    expect(proof.findings).toEqual([]);
+  });
 
   it("keeps both G-905 demonstration moves inside the plotted slab", () => {
     const outline = (frame: number, row: number) => {
@@ -633,8 +695,8 @@ describe("createShowcaseDemoModel", () => {
     };
 
     const l1CeilingLights = parts.filter((p) => partCategory(p) === "lighting_fixture" && p.levelId === "L1" && !p.host);
-    // The M-401 grilles, M-402 grilles, M-205/M-207 diffusers, M-208 registers, M-215 grilles and M-403 terminals are standalone examples outside the campus.
-    const detail = new Set<string>([...AIRFLOW_GRILLES, ...NECK_SWAP_GRILLES, ...TYPICAL_FLOOR_DIFFUSERS, REJOIN_DIFFUSER, ...CHANGE_HEIGHT_REGISTERS, ...SMALL_AIR_TERMINALS_PART_IDS, ...PART_LEVEL_GRILLES]);
+    // The M-401 grilles, M-402 grilles, M-205/M-207 diffusers, M-208 registers, M-215 grilles, M-216 registers and M-403 terminals are standalone examples outside the campus.
+    const detail = new Set<string>([...AIRFLOW_GRILLES, ...NECK_SWAP_GRILLES, ...TYPICAL_FLOOR_DIFFUSERS, REJOIN_DIFFUSER, ...CHANGE_HEIGHT_REGISTERS, ...SMALL_AIR_TERMINALS_PART_IDS, ...PART_LEVEL_GRILLES, ...REGISTER_DETAIL_IDS]);
     const l1AirTerminals = parts.filter((p) => partCategory(p) === "air_terminal" && p.levelId === "L1" && !detail.has(p.id));
     expect(l1CeilingLights.length).toBeGreaterThanOrEqual(10);
     expect(l1AirTerminals.length).toBe(7);
@@ -940,6 +1002,7 @@ describe("createShowcaseDemoModel", () => {
       "M-213",
       "M-214",
       "M-215",
+      "M-216",
       "M-301",
       "M-302",
       "M-303",
@@ -1120,6 +1183,8 @@ describe("createShowcaseDemoModel", () => {
         // One small elevation of two wings' roof equipment and a three-column schedule, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("ROOF EQUIPMENT | A ORIGINAL (LEFT) AND B LOWERED (RIGHT)");
+      } else if (sh.number === "M-216") {
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("DIRECT MOUNTS ON EXPOSED DUCT");
       } else if (sh.number === "G-075") {
         // A cover sheet of two pictures, a black band, three shade swatches and its notes: no views, so few primitives.
         expect(scene.primitives.length).toBeGreaterThan(20);
@@ -1429,7 +1494,8 @@ describe("createShowcaseDemoModel", () => {
       }
       if (sh.number === "E-203") {
         expect(svg).toContain("PHOTOMETRICS (NORMAL)");
-        expect(svg).toContain("EGRESS LIGHTING (NFPA 101)");
+        expect(svg).toContain("EGRESS LIGHTING (NFPA 101) — PASS PER PATH");
+        expect(svg).toContain("40:1 per modeled path.");
         expect(svg).toContain("PHOTOMETRIC SUMMARY SCHEDULE");
         expect(svg).toContain("EMERGENCY / EGRESS LIGHTING COMPLIANCE SCHEDULE");
       }

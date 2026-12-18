@@ -9,6 +9,8 @@
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { buildSheetSceneFor, partConnector, sceneToSvg, validateModel, withUpgradePolicy, type PartInstance, type PartTypeElement, type RunSegment } from "@permitzip/bim-kernel";
+import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
+import { reviewIndirectWaste } from "@permitzip/bim-pack-plumbing";
 import { CONNECTOR_FRAME_PLAN, CONNECTOR_FRAME_SHEET, CONNECTOR_FRAME_UNITS } from "../src/seed/showcase-connector-frame";
 
 const heading = (s: RunSegment) => (((Math.atan2(s.end.y - s.start.y, s.end.x - s.start.x) * 180) / Math.PI) + 360) % 360;
@@ -44,6 +46,8 @@ describe("Showcase M-210: pipe square to a turned unit", () => {
     const stub = segs.find(s => s.start.x === s.end.x && s.start.y === s.end.y);
     expect(stub?.start.z).toBeCloseTo(c!.position.z - 13 * 6.35, 3);
     expect(stub?.end.z).toBe(150);
+    expect(reviewIndirectWaste(m, { segment: stub?.id, end: "end" }, WHOLE_MODEL_READ_SCOPE))
+      .toMatchObject({ status: "unverified", receptor: null, reason: expect.stringContaining("receptor") });
   });
 
   it("the model holds no issue on the demo's elements", () => {

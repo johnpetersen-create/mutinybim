@@ -117,6 +117,39 @@ export default defineScript({
 });
 ```
 
+## Zone air balance
+
+Checks exhaust and makeup air for one zone on M-301 with mechanical.airBalance. Reports the zone’s contributors and makeup air load without building totals.
+
+Run it: `npm run example -- zone-air-balance --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/zone-air-balance.ts`](../../packages/bim-script/examples/zone-air-balance.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Read the same zone as the RTU-1 Level 1 table on Showcase M-301.
+ * Supply your own zone ID to review a kitchen or dining area. The calculation
+ * detail lists makeup heat for that zone's contributors. A shared fan without
+ * a zone split can leave the net unknown even when the building has a net.
+ */
+import { defineScript, mechanical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["mech.pressurization"] },
+  parameters: {
+    zoneId: { type: "text", label: "Thermal or ventilation zone ID", default: "zone-thermal-rtu1", maxLength: 200 },
+  },
+  run(ctx, { zoneId }) {
+    const balance = mechanical.airBalance(ctx, { scope: "zone", zoneId });
+    if (!balance.zones.length) {
+      ctx.report("No matching zone", { zoneId, issues: balance.issues });
+      return;
+    }
+    ctx.report("Zone air balance", balance.raw);
+  },
+});
+```
+
 ## Air terminal design airflow
 
 Saves a 6x6 ceiling exhaust grille drawn without an airflow parameter, places three on an ERV bath exhaust run, gives each 50 CFM and connects them with mechanical.connectDiffusers, then sizes the run from the 150 CFM the grilles put on it.
@@ -1357,7 +1390,10 @@ export default defineScript({
     const lav = equipment.place(ctx, { id: "venting-check-lav", level, type: "builtin:plumbing-lavatory@1", at: at(4, -3), mark: "VC-L1" });
     const wc = equipment.place(ctx, { id: "venting-check-wc", level, type: "builtin:plumbing-wc-flush-tank@1", at: at(9, -3), mark: "VC-WC1" });
     const drain = equipment.place(ctx, { id: "venting-check-fd", level, type: "builtin:plumbing-floor-drain@1", at: { x: at(14, 0).x, y: units.mm(Y - Math.round(units.in_(floorDrainArm, "mm"))) }, mark: "VC-FD1" });
-    routes.connectInto(ctx, { id: "venting-check-drains", from: [{ elementId: lav.id, port: "w" }, { elementId: wc.id, port: "w" }, { elementId: drain.id, port: "w" }], into: branch.segment(1) });
+    const drains = routes.connectInto(ctx, { id: "venting-check-drains", from: [{ elementId: lav.id, port: "w" }, { elementId: wc.id, port: "w" }, { elementId: drain.id, port: "w" }], into: branch.segment(1) });
+
+    // The lavatory cleanout adds no tributary to its drain. The other fixtures still use the wet vent.
+    plumbing.placeAccessory(ctx, { segment: `${drains}-1-s2`, at: inch(12), kind: "cleanout_wye", mark: "VC-CO1" });
 
     // The lavatory's dry vent: straight up from its vent connector (55 mm left of and 205 mm behind the fixture's centre) to 7 ft,
     // well over 6 in. above its rim (IPC 905.4), then across and out through the roof.
@@ -10413,6 +10449,102 @@ export default defineScript({
 });
 ```
 
+## Size a grease interceptor from sink bowls
+
+Uses plumbing.grease_interceptor and the live sheet’s numeric bowl parameters on a synthetic three-compartment sink. One drain load names its interceptor before routing. Check the two-minute drain flow in gpm.
+
+Run it: `npm run example -- grease-bowl-sizing`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/grease-bowl-sizing.ts`](../../packages/bim-script/examples/grease-bowl-sizing.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Synthetic equipment study. One drain load covers all three equal compartments.
+// Check the real bowl dimensions and drain-down time before selecting equipment.
+import { building, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { levels: true, kinds: ["part", "part_type"], calc: ["plumbing.grease_interceptor"] },
+  notes: { publicNote: "Check a synthetic three-compartment sink against a 100 gpm interceptor." },
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const sinkType = parts.part("Study sink", { type: "Three bowls", category: "plumbing_fixture" });
+    sinkType.box({ length: units.in(90), width: units.in(24), height: units.in(16) });
+    sinkType.connector("bottom", { id: "w", label: "Waste", domain: "pipe", systemKind: "sanitary", shape: "round", diameter: units.in(2), flowDirection: "out" });
+    // Use the live grease interceptor sheet's input fields. Inches here are numeric
+    // parameters, distinct from the outer geometry and the millimetres stored for lengths.
+    sinkType.param("bowl_length_in", { label: "Bowl length (in)", value: 28 });
+    sinkType.param("bowl_width_in", { label: "Bowl width (in)", value: 20 });
+    sinkType.param("bowl_depth_in", { label: "Bowl depth (in)", value: 14 });
+    sinkType.param("bowl_count", { label: "Bowls", value: 3 });
+    const typeId = ctx.id("study-sink");
+    ctx.edit({ type: "save_part_types", label: "Sink sizing study", types: [{ typeId, definition: sinkType.build() }] });
+    const sink = equipment.place(ctx, { level, type: typeId, at: { x: units.ft(700), y: units.ft(700) }, height: units.in(20), mark: "SK-STUDY" });
+    const gi = equipment.place(ctx, { level, type: "builtin:plumbing-grease-interceptor@1", at: { x: units.ft(712), y: units.ft(700) }, mark: "GI-STUDY" });
+    // Name the interceptor before routing. Its starter body is for coordination only.
+    ctx.edit({ type: "create_load", loads: [{ id: ctx.id("drain"), mark: "SK-STUDY", anchor: { kind: "part", partId: sink.id, connector: "w" }, values: { dfu: 4 }, servedBy: gi.id }] });
+    const result = ctx.calc({ calc: "plumbing.grease_interceptor", plumbingEdition: "2021", inputs: { interceptor_id: gi.id, drain_down_min: 2, rated_gpm: 100 } });
+    if (!result.ok) throw new Error(result.reason);
+    const flow = result.run.values.find(v => v.key === "required_gpm" && v.unit === "gpm")?.value;
+    if (typeof flow !== "number") throw new Error(result.run.issues.map(i => i.message).join(" ") || "No drain flow returned.");
+    ctx.report("Grease interceptor sizing", { sink: sink.id, interceptor: gi.id, flowGpm: flow, issues: result.run.issues });
+    ctx.label(`Three-bowl sink at two minutes needs ${flow} gpm`);
+  },
+});
+```
+
+## Indirect waste and condensate above floor sinks
+
+Measure the air gap and edge margin at an open pipe, compare an offset receptor and flag a missing selection.
+
+Run it: `npm run example -- indirect-waste-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/indirect-waste-review.ts`](../../packages/bim-script/examples/indirect-waste-review.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Two open outlets, two possible floor sinks and an unverified selection.
+// The dimensions and limits are study inputs. Confirm actual openings, rim,
+// discharge direction, splash, flow and local requirements separately.
+import { building, defineScript, equipment, plumbing, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "mep_system", "load_point"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Compare an open pipe with two candidate receptors before selecting its discharge location." });
+    const inch = units.in;
+    const level = building.level(ctx, { name: "Discharge study", elevation: inch(0) });
+    const at = (x: number) => ({ x: inch(x), y: inch(0) });
+    const place = (mark: string, x: number) => equipment.place(ctx, {
+      level, mark, type: "builtin:plumbing-floor-sink@1", at: at(x), height: inch(-8),
+    }).id;
+    const near = place("FS-1", 0), far = place("FS-2", 36);
+    const pipe = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(inch(1.5), "pvc"),
+      system: { id: "study-iw", name: "Indirect waste", kind: "indirect_waste" },
+      height: inch(36), points: [at(0), { ...at(0), height: inch(6) }],
+    });
+    const end = { segment: pipe.segment(1), end: "end" } as const;
+    const opening = { width: inch(10), depth: inch(10), rimOffset: inch(8) };
+    const review = { ...end, opening, minimumGap: inch(3), maximumGap: inch(9) };
+    ctx.report("Centred", plumbing.reviewIndirectWaste(ctx, { ...review, receptor: near }));
+    ctx.report("Misses FS-2", plumbing.reviewIndirectWaste(ctx, { ...review, receptor: far }));
+    ctx.report("No receptor", plumbing.reviewIndirectWaste(ctx, end));
+    // This 1 in PVC size lacks a listed OD. Its downward drop still has a
+    // known elevation gap, but the edge clearance remains unverified.
+    const drain = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(inch(1), "pvc"),
+      system: { id: "study-cd", name: "Condensate", kind: "condensate" },
+      height: inch(36), points: [at(36), { ...at(36), height: inch(6) }],
+    });
+    ctx.report("Condensate", plumbing.reviewIndirectWaste(ctx, {
+      segment: drain.segment(1), end: "end", opening, receptor: far,
+    }));
+    ctx.label("Review indirect waste and condensate outlets over floor sinks");
+  },
+});
+```
+
 ## Kitchen DWV, grease & indirect waste
 
 A commercial kitchen and restroom core with segregated sanitary waste, dedicated grease waste through an inline 100 gpm grease interceptor, separate clear-water/indirect waste, named soil stack, IPC 708 cleanout spacing, under-slab DWV plan (negative viewBottom, non-negative viewDepth), live riser diagram, and fixture schedule on sheet P-101.
@@ -11468,6 +11600,41 @@ export default defineScript({
     ctx.edit({ type: "save_part_types", label: "Create radial air unit", types: [{ typeId, definition }] });
     equipment.place(ctx, { level, type: typeId, at: { x: units.mm(1200), y: units.mm(1200) }, mark: "DEMO-1" });
     ctx.report("Connector frames and electrical inputs", definition.connectors);
+  },
+});
+```
+
+## Duct-mounted registers
+
+Mounts air terminals directly on round, rectangular and flat oval exposed ducts. The connector meets the duct skin without a branch segment.
+
+Run it: `npm run example -- duct-registers`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/duct-registers.ts`](../../packages/bim-script/examples/duct-registers.ts).
+
+```ts
+import { building, defineScript, mechanical, routes, units } from "@permitzip/bim-script";
+
+// Generic boot and collar for coordination only. For a selected saddle, define its geometry
+// with parts.part(...).terminalParams() and put its one connector at the skin joint.
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part_type", "part", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Compare register connections on three exposed duct shapes with the same 80 CFM design flow." });
+    const level = building.level(ctx, { id: "register-level", name: "Register demo", elevation: units.ft(0) });
+    const sizes = [routes.round(units.in(16)), routes.rect(units.in(20), units.in(12)), routes.oval(units.in(24), units.in(12))];
+    sizes.forEach((size, i) => {
+      const y = units.ft(6 * i);
+      const main = routes.along(ctx, {
+        level, domain: "duct", size, system: { id: "register-air-" + i, kind: "supply_air" },
+        height: units.ft(10), points: [{ x: units.ft(2000), y }, { x: units.ft(2012), y }],
+      });
+      const register = mechanical.mountRegister(ctx, {
+        segment: main.segment(1), face: "left", at: units.ft(6),
+        typeId: "builtin:sidewall-register-10x6@1", mark: "DR-" + (i + 1), values: { airflow: 80 },
+      });
+      ctx.report("Register " + (i + 1), register);
+    });
   },
 });
 ```

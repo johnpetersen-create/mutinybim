@@ -22,6 +22,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`assign_elements_to_group`](#assign_elements_to_group) | kernel |
 | [`attach_part_to_load_point`](#attach_part_to_load_point) | kernel |
 | [`attach_record_evidence`](#attach_record_evidence) | kernel |
+| [`attach_run_face`](#attach_run_face) | kernel |
 | [`auto_connect_runs`](#auto_connect_runs) | kernel |
 | [`calibrate_underlay`](#calibrate_underlay) | kernel |
 | [`change_elevation`](#change_elevation) | kernel |
@@ -385,6 +386,15 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - recordId: string
 - evidence: { assetRef: string; digest: string; reading: "direct"|"ocr_pending"; locator: { kind: "pdf_page"; page: number; region?: {…} } | { kind: "image_region"; region: {…} } | { kind: "worksheet_cells"; sheet: string; range: string } }
 - remove?: boolean
+
+## attach_run_face
+
+- fittingId: string
+- segmentId: string
+- partId: string
+- connectorId: string
+- s: number
+- face: "left"|"right"|"top"|"bottom"
 
 ## auto_connect_runs
 

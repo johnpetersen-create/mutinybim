@@ -90,7 +90,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Network couplings | 1 |
-| Pack reads | 1 |
+| Pack reads | 2 |
 | Parameter sets | 1 |
 | Pipe products | 15 |
 | Pipe run checks | 1 |

@@ -31,6 +31,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["CAD", "model files", "documents.linkCad", "documents.reloadCad", "underlay", "DXF"] },
   { name: "check-door-travel", title: "Check the Showcase hinge door", fixture: "showcase",
     builds: "Reports the first contact bracket for HD-1 from its saved angle to the end of its swing.", topics: ["hinge", "travel", "first contact"] },
+  { name: "zone-air-balance", title: "Zone air balance", fixture: "showcase",
+    builds: "Checks exhaust and makeup air for one zone on M-301 with mechanical.airBalance. Reports the zone’s contributors and makeup air load without building totals.",
+    topics: ["zone air balance", "zone pressurization", "kitchen exhaust", "makeup air load", "mechanical.airBalance", "M-301"] },
   { name: "air-terminal-design-airflow", title: "Air terminal design airflow",
     builds: "Saves a 6x6 ceiling exhaust grille drawn without an airflow parameter, places three on an ERV bath exhaust run, gives each 50 CFM and connects them with mechanical.connectDiffusers, then sizes the run from the 150 CFM the grilles put on it.",
     topics: ["air terminal", "grille", "exhaust grille", "diffuser", "design airflow", "cfm", "mechanical.airflow", "connectDiffusers", "bath exhaust", "ERV", "airflow parameter", "flow propagation", "sizeDucts", "mep.air_terminal"] },
@@ -754,6 +757,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "domestic water", "dhwr", "recirculation", "rpz", "backflow", "pressure loss", "flow test", "water heater", "insulation", "riser"],
   },
   {
+    name: "grease-bowl-sizing",
+    title: "Size a grease interceptor from sink bowls",
+    builds: "Uses plumbing.grease_interceptor and the live sheet’s numeric bowl parameters on a synthetic three-compartment sink. One drain load names its interceptor before routing. Check the two-minute drain flow in gpm.",
+    topics: ["grease trap sizing", "grease interceptor sizing", "three compartment sink", "bowl dimensions", "sink drain flow", "drain down time", "bowl count", "interceptor_id", "bowl_length_in", "PDI G101"],
+  },
+  {
+    name: "indirect-waste-review",
+    title: "Indirect waste and condensate above floor sinks",
+    builds: "Measure the air gap and edge margin at an open pipe, compare an offset receptor and flag a missing selection.",
+    topics: ["plumbing", "indirect waste", "condensate", "air gap", "receptor", "floor sink", "discharge"],
+  },
+  {
     name: "commercial-kitchen-dwv-grease",
     title: "Kitchen DWV, grease & indirect waste",
     builds: "A commercial kitchen and restroom core with segregated sanitary waste, dedicated grease waste through an inline 100 gpm grease interceptor, separate clear-water/indirect waste, named soil stack, IPC 708 cleanout spacing, under-slab DWV plan (negative viewBottom, non-negative viewDepth), live riser diagram, and fixture schedule on sheet P-101.",
@@ -807,6 +822,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Angled air and power connectors",
     builds: "Place a synthetic cylinder with an angled duct opening that follows its diameter. Set the opening’s width axis and link motor voltage and horsepower to parameters.",
     topics: ["radial connector", "angled connector", "widthAxis", "power connector", "motor horsepower", "connectorAt", "parametric part"],
+  },
+  {
+    name: "duct-registers",
+    title: "Duct-mounted registers",
+    builds: "Mounts air terminals directly on round, rectangular and flat oval exposed ducts. The connector meets the duct skin without a branch segment.",
+    topics: ["direct duct attached register", "duct-mounted diffuser", "exposed ductwork", "mountRegister", "air terminal", "sidewall register"],
   },
   {
     name: "native-equipment-interface",

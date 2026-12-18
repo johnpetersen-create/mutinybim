@@ -705,6 +705,16 @@ Use `updateIfc` with `adjustment: {x, y, z, rotationDeg}` in metres and degrees.
 Keep file access tokens outside the isolated script. Reference changes are
 shared host operations. Native drawing edits still go through approval.
 
+On hosted Main models, the core assistant can check linked IFC geometry
+with `bim_model_summary`, `ctx.model.linkedWalls()`, `ctx.model.linkedElements()`
+and clash reports. The host projects the current viewer fragments into
+axis-aligned bounds in model millimetres. Read `linked_note` for coverage.
+These bounds omit property sets, space boundaries and wall cuts. Verify
+actual clearances in the viewer. A copy or CLI grant receives no projected
+geometry through this provider. Missing, changed or oversized references
+leave the linked check unverified. The host accepts up to eight references,
+128 MiB of fragments and 50,000 indexed items in one read.
+
 A CLI file grant covers a single Main model. It permits downloads and, with
 edit access, immediate uploads shared with model readers. Each model edit still
 needs approval. Ordinary read, member, branch and assistant grants have no
