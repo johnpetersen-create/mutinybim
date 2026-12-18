@@ -715,8 +715,15 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const plain = plainData(words, value);
       if (reportsCut) return;
       const entry = { label: words, value: plain };
-      const bytes = jsonBytes(entry) + 1;
-      if (reports.length >= MAX_SCRIPT_REPORTS - 1 || reportBytes + bytes > MAX_SCRIPT_REPORT_BYTES - jsonBytes(REPORTS_CUT) - 1) {
+      const bytes = jsonBytes(entry) + (reports.length ? 1 : 0);
+      if (reports.length >= MAX_SCRIPT_REPORTS || reportBytes + bytes > MAX_SCRIPT_REPORT_BYTES) {
+        // Reserve space for a notice only once a report actually overflows.
+        // Keep a complete prefix, counting commas only between entries.
+        const noticeBytes = jsonBytes(REPORTS_CUT);
+        while (reports.length && (reports.length >= MAX_SCRIPT_REPORTS || reportBytes + 1 + noticeBytes > MAX_SCRIPT_REPORT_BYTES)) {
+          const removed = reports.pop();
+          reportBytes -= jsonBytes(removed) + (reports.length ? 1 : 0);
+        }
         reports.push(REPORTS_CUT);
         reportsCut = true;
         return;

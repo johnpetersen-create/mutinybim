@@ -86,6 +86,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Beam concrete volume": { stage: "document", packs: ["struct"] },
   "Steel members with their own section": { stage: "model", packs: ["struct"] },
   "A part on its side": { stage: "model" },
+  "A railing of many pieces": { stage: "model" },
   "Line-of-sight study": { stage: "check" },
 } satisfies Record<AuthoredRecipeName, RecipePlanning>;
 

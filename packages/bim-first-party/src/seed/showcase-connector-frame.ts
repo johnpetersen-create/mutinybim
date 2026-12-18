@@ -115,6 +115,7 @@ export function showcaseConnectorFrameSheet(model: ModelState): readonly Command
         { runs: [{ text: "Two synthetic fan coil units on 8'-0\" stands: FCU-A turned 6°, FCU-B turned 0.41° (a building set a fraction of a degree off the model's axes). Each 3/4\" condensate drain leaves its unit straight out of the connector, turns 90° square to the unit, runs on and drops to an indirect drain stub." }] },
         { runs: [{ text: "Pipe legs may sit square to what the run joins (the unit's connector, the open end it continues) as well as to east-west and the working angle, so no leg here is on a world 22½° step. A leg square to neither is still refused, with the heading to line it up on." }] },
         { runs: [{ text: "Script: const drain = parts.connectorAt(ctx, unit.id, \"condensate\") gives the connector's plan x and y, z above the level, elevation, facing and heading, size and the unit's base height; routes.along({ from: unit.connector(\"condensate\"), points: [drain.ahead(units.ft(2)), drain.ahead(units.ft(2), units.ft(-4)), …] }). parts.placement reads a part's base height. Example: connector-square-route." }] },
+        { runs: [{ text: "Both drops end open. No receptor is selected, so plumbing.reviewIndirectWaste reports each gap as unverified. See indirect-waste-review for a floor sink with a known rim." }] },
         { runs: [{ text: "SYNTHETIC DEMO: NOT FOR CONSTRUCTION.", bold: true }] },
       ],
     },

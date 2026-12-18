@@ -14,7 +14,7 @@ Turn it on: `/mcp` (the default list).
 
 Start with no arguments for the kit index. Use search for keywords, topic for a name, example for runnable source or command for edit fields. Use stage for recipes or namespace for functions. Narrow either with search. For a recent script, pass script_id. For saved scripts, use library with list or read with key. The server rejects script_id and library together.
 
-Input: `example`?, `namespace`?, `offset`?, `search`?, `stage`?, `target_add_ons`?, `topic`?, `command`?, `library`?, `key`?, `version`?, `script_id`?, `lines`?, `grep`?, `context`?
+Input: `example`?, `examples`?, `namespace`?, `offset`?, `search`?, `stage`?, `target_add_ons`?, `topic`?, `command`?, `library`?, `key`?, `version`?, `script_id`?, `lines`?, `grep`?, `context`?
 
 ### bim_check_output
 

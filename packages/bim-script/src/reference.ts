@@ -118,6 +118,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     name: "thermal.compileEpJson",
     summary: "Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: \"auto\" | \"detailed\"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period.",
     topics: ["thermal", "energyplus", "epjson", "compile", "envelope", "hvac", "airloop", "plantloop", "hvacMode", "annual", "epw", "weather", "loads", "thermal mass", "true north"],
+    searchPhrases: ["interzone wall", "interzone walls"],
     signature: "compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult",
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });\n    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod });\n  },\n});\n`,
   },
@@ -2977,6 +2978,7 @@ export interface View3dSpec extends Camera3dSpec {
   cropView?: boolean; showCropBox?: boolean; id?: string;
 }
 export type LuminaireEmergencyMode = "none" | "battery_pack" | "generator_circuit" | "inverter";
+export type LuminaireEmergencyRole = "luminaire" | "emergency_heads" | "exit_sign";
 export type PhotometricOverlayMode = "off" | "normal" | "egress" | "site";
 export interface ExteriorPhotometricsSpec {
   readonly gridSpacing?: Measure | number; readonly propertyLineSpacing?: Measure | number;
@@ -3015,7 +3017,8 @@ export interface LuminaireSourceEvidenceSpec {
 export interface LuminaireIesSpec {
   profile?: string; iesText?: string; saveAsProfile?: string;
   emergencyMode?: LuminaireEmergencyMode; emergencyLumens?: number; emergencyBallastFactor?: number;
-  egressFixture?: boolean; lld?: number; ldd?: number; llf?: number; tiltDeg?: number;
+  emergencyRuntimeMin?: number; emergencyEndFactor?: number;
+  egressFixture?: boolean; emergencyRole?: LuminaireEmergencyRole; lld?: number; ldd?: number; llf?: number; tiltDeg?: number;
 }
 export interface PhotometricsRunSpec {
   level?: string; spaceIds?: readonly string[]; gridSpacing?: Measure | number; workplaneHeight?: Measure | number;
@@ -3044,6 +3047,8 @@ export interface PhotometricOverlaySpec {
   gridSpacing?: Measure | number; workplaneHeight?: Measure | number; contourLevels?: readonly number[];
 }
 export type SymbolPrimitive = NonNullable<PartTypeDefinition["symbol"]>[number];
+/** A solid of a part type's simple geometry, as parts.pieceAlong makes one. */
+export type PiecePrimitive = PartTypeDefinition["geometry"][number];
 export type PlanSymbolPrimitive = Exclude<SymbolPrimitive, { kind: "rect" | "polyline" }> | Extract<SymbolPrimitive, { kind: "rect" }> | (Omit<Extract<SymbolPrimitive, { kind: "rect" }>, "center" | "size"> & { readonly min: readonly [number, number]; readonly max: readonly [number, number]; readonly center?: undefined; readonly size?: undefined }) | (Omit<Extract<SymbolPrimitive, { kind: "polyline" }>, "closed"> & { readonly closed?: boolean });
 export type CeilingGridSpec =
   | { readonly preset: "2x4" | "2x2"; readonly origin?: PlanPoint; readonly rotationDeg?: number }
@@ -3259,6 +3264,20 @@ export interface RunReachability { readonly system: string | null; readonly seed
 export interface OrphanRunsOptions { readonly system?: string; readonly seeds?: readonly string[]; }
 /** Segments and fittings that reach no seed (orphans), split into segments and fittings. Ids sorted. */
 export interface OrphanRunsReport { readonly system: string | null; readonly seeds: readonly string[]; readonly orphans: readonly string[]; readonly segments: readonly string[]; readonly fittings: readonly string[]; }
+/** A measured verdict and its display focus have separate provenance. Coordinates are in model millimetres. */
+export interface DecisionReview {
+  readonly decision: {
+    readonly sequence: number; readonly actor: string; readonly commandId: string;
+    readonly modelId: string; readonly revision: number; readonly revisionHash: string;
+    readonly checkId: "clash-hard"; readonly checkVersion: number;
+    readonly subjectId: string; readonly obstacleId: string;
+    readonly inputs: { readonly units: "mm"; readonly toleranceMm: number; readonly serviceOverlapEpsilonMm: number };
+    readonly verdict: "blocked" | "clear"; readonly basis: "clash-hard" | "separated solids";
+    readonly findingId: string | null; readonly message: string;
+    readonly focus: { readonly kind: "reconstructed"; readonly pointMm: { readonly x: number; readonly y: number; readonly z: number } };
+  };
+  readonly path: CameraPath;
+}
 export interface ClashCheckSpec {
   readonly ruleset?: "default" | "coordination" | "documents" | "issue";
   readonly types?: readonly ClashType[];
@@ -4096,6 +4115,53 @@ export interface OutfallReport {
   readonly ok: boolean; readonly outfalls: readonly OutfallAuditSummary[]; readonly totalBranches: number;
   readonly findingCount: number; readonly findings: readonly OutfallReportFinding[]; readonly issues: readonly string[];
 }
+export type ServiceAmenityKind = "pool" | "clubhouse" | "fitness" | "retail" | "other";
+export type SewerRateBasis = "swimmer" | "person" | "per_1000_ft2" | "each";
+/** One dwelling type's overrides; the rest come from its name (bedrooms) and the project's UNIT-<type> load template. */
+export interface ServiceUnitTypeSpec {
+  readonly bedrooms?: number; readonly wsfu?: number; readonly fixtures?: Readonly<Record<string, number>>;
+  readonly templateKey?: string; readonly sewerGpd?: number;
+}
+/** area: an area measure or square feet; persons: swimmers (pool) or users per day. */
+export interface ServiceAmenitySpec {
+  readonly kind: ServiceAmenityKind; readonly label?: string; readonly area?: Measure | number; readonly persons?: number; readonly count?: number;
+  readonly wsfu?: number; readonly fixtures?: Readonly<Record<string, number>>; readonly templateKey?: string; readonly sewerGpd?: number; readonly waterGpd?: number;
+}
+/** The utility's or jurisdiction's sewer rates; source is cited where supplied rates are used. */
+export interface ServiceSewerRatesSpec {
+  readonly source: string; readonly gpdPerPerson?: number; readonly personsPerBedroom?: number; readonly gpdPerBedroom?: number; readonly studioBedrooms?: number;
+  readonly uses?: Partial<Record<ServiceAmenityKind, { readonly gpd: number; readonly per: SewerRateBasis; readonly clause?: string }>>;
+}
+/** unitMix absent: read from the model's unit spaces (Unit 1BR, 2 Bedroom, Studio). table: place the summary on a sheet. */
+export interface ServiceDemandSpec {
+  readonly unitMix?: Readonly<Record<string, number>>; readonly fromSpaces?: boolean; readonly spaceIds?: readonly string[]; readonly unitTypes?: Readonly<Record<string, ServiceUnitTypeSpec>>;
+  readonly amenities?: readonly ServiceAmenitySpec[]; readonly sewerRates?: ServiceSewerRatesSpec; readonly peakFactor?: number; readonly waterToSewerRatio?: number;
+  readonly curve?: "ashrae_a" | "ashrae_b" | "ashrae_c" | "ashrae_d" | "ipc_e_tank" | "ipc_e_valve" | "firm" | "legacy_fit";
+  readonly buildingType?: "restaurant" | "hospital" | "nursing_home" | "dormitory" | "hotel" | "motel" | "apartment" | "office" | "school" | "other";
+  readonly curvePoints?: readonly { readonly wsfu: number; readonly gpm: number }[]; readonly curveNote?: string;
+  readonly meterSchedule?: readonly { readonly size: string; readonly sizeIn: number; readonly maxGpm: number }[]; readonly meterScheduleSource?: string;
+  readonly serviceMaterial?: string; readonly serviceSpec?: string; readonly maxVelocityFps?: number;
+  /** Place a "Utility demand summary" static table on this sheet (sheet id or number; "at" is paper mm from the top-left). Its view is named "UTILITY DEMAND SUMMARY (<sheet number>)" unless "name" is given; view names are unique in a model. */
+  readonly table?: { readonly sheet: string; readonly at: { readonly x: Measure; readonly y: Measure }; readonly name?: string; readonly id?: string };
+}
+export interface ServiceDemandRow {
+  readonly kind: "dwelling" | ServiceAmenityKind; readonly label: string; readonly source: string; readonly spaceIds: readonly string[];
+  readonly count: number; readonly bedrooms: number | null; readonly wsfuEach: number | null; readonly wsfu: number; readonly wsfuSource: string;
+  readonly sewerGpd: number; readonly sewerBasis: string; readonly waterGpd: number; readonly cites: readonly string[];
+}
+export interface ServiceDemandReport {
+  readonly ok: boolean; readonly rows: readonly ServiceDemandRow[]; readonly dwellingUnits: number; readonly bedrooms: number;
+  readonly water: {
+    readonly totalWsfu: number; readonly curve: string; readonly peakGpm: number; readonly beyondCurve: boolean; readonly averageDayGpd: number; readonly averageDayGpm: number;
+    readonly meter: { readonly size: string; readonly maxGpm: number; readonly source: string } | null;
+    readonly service: { readonly size: string; readonly nominalIn: number; readonly material: string; readonly velocityFps: number; readonly maxVelocityFps: number; readonly governs: string } | null;
+  };
+  readonly sewer: { readonly averageGpd: number; readonly averageGpm: number; readonly population: number; readonly peakFactor: number; readonly peakFactorMethod: string; readonly peakGpd: number; readonly peakGpm: number; readonly rates: string };
+  readonly citations: readonly string[]; readonly notes: readonly string[];
+  readonly issues: readonly { readonly severity: "error" | "warning" | "info"; readonly message: string }[];
+  readonly table: { readonly columns: ReadonlyArray<{ readonly key: string; readonly label: string; readonly align?: "left" | "center" | "right" }>; readonly rows: ReadonlyArray<Readonly<Record<string, string>>>; readonly footerNotes: readonly string[] };
+  readonly tableViewId: string | null; readonly viewportId: string | null;
+}
 export interface WaterFlowTestSpec {
   readonly staticPsi: number; readonly residualPsi: number; readonly testGpm: number;
   readonly elevationFt?: number; readonly safetyMarginPsi?: number; readonly testedAt?: string; readonly location?: string;
@@ -4232,6 +4298,22 @@ export interface PlacePlumbingAccessoryResult {
   readonly id: string; readonly segmentId: string; readonly atMm: number; readonly mode: "accessory" | "inline_part";
   readonly family?: string; readonly partTypeId?: string;
 }
+export interface IndirectWasteReviewSpec {
+  readonly segment: string;
+  readonly end: "start" | "end";
+  readonly receptor?: string;
+  /** Clear rectangle centred on the part insertion point, in its local axes. Rim above the part datum. */
+  readonly opening?: { readonly width: Measure; readonly depth: Measure; readonly rimOffset: Measure };
+  readonly minimumGap?: Measure;
+  readonly maximumGap?: Measure;
+}
+export type IndirectWasteReview = {
+  readonly segment: string; readonly end: "start" | "end"; readonly receptor: string | null;
+} & ({ readonly status: "unverified"; readonly reason: string } | {
+  readonly status: "measured" | "review"; readonly reasons: readonly string[];
+  readonly gap: Measure; readonly edgeMargin: Measure; readonly offsetX: Measure; readonly offsetY: Measure;
+});
+
 export interface ProposeCleanoutsSpec {
   readonly segments?: readonly string[]; readonly system?: string; readonly spacing?: Measure | number;
   readonly apply?: boolean; readonly idPrefix?: string;
@@ -4337,6 +4419,24 @@ export interface AirBalanceResult {
   readonly raw: unknown;
 }
 export type DamperKind = "volume" | "fire" | "smoke" | "fire_smoke" | "backdraft";
+export interface MountRegisterSpec {
+  readonly segment: string;
+  readonly typeId: string;
+  readonly face: "left" | "right" | "top" | "bottom";
+  readonly at?: Measure | number;
+  readonly fromEnd?: Measure | number;
+  readonly fraction?: number;
+  readonly id?: string;
+  readonly mark?: string;
+  readonly values?: Readonly<Record<string, number | string | boolean>>;
+}
+export interface MountedRegister {
+  readonly id: string;
+  readonly fittingId: string;
+  readonly segmentId: string;
+  readonly atMm: number;
+}
+
 export interface PlaceDamperSpec {
   readonly segment: string; readonly kind?: DamperKind; readonly at?: Measure | number; readonly fromEnd?: Measure | number; readonly fraction?: number;
   readonly typeId?: string; readonly mark?: string; readonly flip?: boolean; readonly id?: string;
@@ -5859,6 +5959,8 @@ export interface RenderingRealisticViewSpec {
   readonly level?: string; readonly discipline?: string;
 }
 export interface RenderingWalkthroughPresetSpec {
+  /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. */
+  readonly walkProfile?: { readonly bands: readonly Measure[]; readonly maxStep: Measure };
   readonly id?: string; readonly roomId?: string; readonly roomName?: string; readonly name?: string;
   readonly eyeHeight?: Measure; readonly lookDirectionDeg?: number; readonly lightingPreset?: ViewLightingPreset;
   readonly localTimeHours?: number; readonly dayOfYear?: number; readonly exposureOffset?: number;
@@ -5903,6 +6005,7 @@ export interface GeoBoundingBoxWgs84 {
   readonly south: number; readonly west: number; readonly north: number; readonly east: number;
 }
 export interface DemElevationGrid {
+  readonly demSource?: { readonly kind: "live" | "synthetic"; readonly provider: string; readonly resolutionM: number; readonly spacingM: number; readonly surface?: "DSM" | "DTM"; readonly notice?: string };
   readonly cols: number; readonly rows: number;
   readonly boundsWgs84: GeoBoundingBoxWgs84;
   readonly elevationsM: readonly number[];

@@ -61,6 +61,9 @@ export class ViewerPalette {
   readonly edge = new THREE.LineBasicMaterial({ transparent: true, opacity: 0.28 });
   /** The selected object's edges: opaque, and drawn in every visual style. */
   readonly selectedEdge = new THREE.LineBasicMaterial();
+  /** X-ray annotations show one reviewed object through the surrounding solids. */
+  readonly xrayFill = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55, depthTest: false, depthWrite: false });
+  readonly xrayEdge = new THREE.LineBasicMaterial({ transparent: true, depthTest: false, depthWrite: false });
   /** Historical outlines & ghost fills are annotations, readable over the live model without depth fighting. */
   readonly redlineBefore = new THREE.LineDashedMaterial({ color: 0xdc2626, depthTest: false, depthWrite: false, dashSize: 0.14, gapSize: 0.08 });
   readonly redlineAfter = new THREE.LineBasicMaterial({ color: 0x16a34a, depthTest: false, depthWrite: false });
@@ -91,6 +94,8 @@ export class ViewerPalette {
     this.groupSelected.emissive.copy(selection).multiplyScalar(0.3);
     const selectionOutline = color(next.selectionOutline, d.selectionOutline, "selectionOutline");
     this.selectedEdge.color.copy(selectionOutline);
+    this.xrayFill.color.copy(selection);
+    this.xrayEdge.color.copy(selectionOutline);
     const hover = color(next.hover, d.hover, "hover");
     this.redlineBefore.color.copy(next.redlineBefore ? color(next.redlineBefore, "#dc2626", "redlineBefore") : hover);
     this.redlineAfter.color.copy(next.redlineAfter ? color(next.redlineAfter, "#16a34a", "redlineAfter") : selectionOutline);
@@ -118,6 +123,8 @@ export class ViewerPalette {
     this.provisional.dispose();
     this.edge.dispose();
     this.selectedEdge.dispose();
+    this.xrayFill.dispose();
+    this.xrayEdge.dispose();
     this.redlineBefore.dispose();
     this.redlineAfter.dispose();
     this.redlineBeforeFill.dispose();

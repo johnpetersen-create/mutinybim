@@ -1461,6 +1461,45 @@ export function polygonOverlapAreaMm2(polyA: readonly Vec2[], polyB: readonly Ve
   return totalMm2;
 }
 
+/**
+ * Compare outward-facing 3D polygons in a shared local frame. A separation
+ * along the normal (e.g. a wall's thickness) is independent of alignment in
+ * the plane. The caller establishes adjacency and allowed separation.
+ * Return null for degenerate, same-facing or nonparallel faces. An overlap
+ * says nothing about which boundary condition applies to the remainder.
+ */
+export function opposingFaceOverlap(
+  a: readonly Vec3[], b: readonly Vec3[],
+): { readonly areaM2: number; readonly coversSmaller: boolean } | null {
+  const av = polygonVectorAreaMm2(a);
+  const bv = polygonVectorAreaMm2(b);
+  if (!(dot3(av, bv) < 0)) return null;
+  const unit = (v: Vec3): Vec3 => {
+    const length = len3(v);
+    return [v[0] / length, v[1] / length, v[2] / length];
+  };
+  // Use unrounded vector areas, so a long rotated face stays in its plane.
+  const n = unit(sub3(unit(av), unit(bv)));
+  for (const face of [a, b]) {
+    const from = face[0]!;
+    if (face.some((v) => Math.abs(dot3(sub3(v, from), n)) > COPLANAR_TOL_MM)) return null;
+  }
+  const x = unit(cross3(n, Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
+  const y = cross3(n, x);
+  const project = (v: Vec3): Vec2 => {
+    const delta = sub3(v, a[0]!);
+    return { x: dot3(delta, x), y: dot3(delta, y) };
+  };
+  const pa = a.map(project);
+  const pb = b.map(project);
+  const smaller = Math.min(outlineAreaMm2(pa), outlineAreaMm2(pb));
+  if (!(smaller > 0)) return null;
+  const overlap = Math.min(smaller, polygonOverlapAreaMm2(pa, pb));
+  // Allow only geometric precision at the edge, not a share of the area.
+  const edgeLoss = LEN_EPS_MM * Math.sqrt(smaller);
+  return { areaM2: overlap / MM2_PER_M2, coversSmaller: overlap > 0 && smaller - overlap <= edgeLoss };
+}
+
 function horizontalOverlapAreaM2(outlineA: readonly Vec2[], outlinesB: ReadonlyArray<readonly Vec2[]>): number {
   let sumMm2 = 0;
   for (const oB of outlinesB) {

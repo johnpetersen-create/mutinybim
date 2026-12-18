@@ -83,6 +83,7 @@ import { MECHANICAL_FIELD_PROVIDER } from "./fields/mechanical";
 import { VENTILATION_FIELD_PROVIDER } from "./fields/ventilation";
 import { balanceRules } from "./lint/balance";
 import { routeCrossingRules } from "./lint/route-crossings";
+import { tapRimRule } from "./lint/tap-rim";
 import { opposedTakeoffRules } from "./lint/opposed-takeoffs";
 import { withLintRank } from "@permitzip/bim-lint";
 
@@ -187,7 +188,7 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   ventilationReaderContribution(OUTDOOR_AIR_ENGINE),
   contribute(PRESSURE_TARGET_POINT, [SPACE_USE_TARGETS]),
   contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...THERMAL_DESIGN_DAY_CALCS]),
-  contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules], BALANCE_LINT_RANK)),
+  contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules, tapRimRule], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, MECHANICAL_PACK_READS),
   contribute(MEASURE_RULE_POINT, [MECHANICAL_MEASURE_RULE]),

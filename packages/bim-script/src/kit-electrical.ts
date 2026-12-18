@@ -22,6 +22,7 @@ export type { PowerScenarioDevice, PowerScenarioConnection, PowerScenarioSpec, P
  */
 
 export type LuminaireEmergencyMode = "none" | "battery_pack" | "generator_circuit" | "inverter";
+export type LuminaireEmergencyRole = "luminaire" | "emergency_heads" | "exit_sign";
 export type PhotometricOverlayMode = "off" | "normal" | "egress" | "site";
 
 export interface ExteriorPhotometricsSpec {
@@ -63,8 +64,14 @@ export interface LuminaireIesSpec {
   readonly emergencyLumens?: number;
   /** Emergency ballast/driver factor in [0, 1]. */
   readonly emergencyBallastFactor?: number;
+  /** Supported minutes on the stated source at connected load. */
+  readonly emergencyRuntimeMin?: number;
+  /** Minimum fraction of initial emergency output through that duration, in [0, 1]. */
+  readonly emergencyEndFactor?: number;
   /** Explicitly mark luminaire as an emergency egress fixture. */
   readonly egressFixture?: boolean;
+  /** What it does in an emergency, stated rather than read from its name: `"luminaire"`, `"emergency_heads"` (light the floor on power failure only) or `"exit_sign"` (lights no floor). */
+  readonly emergencyRole?: LuminaireEmergencyRole;
   /** Lamp Lumen Depreciation factor (default 0.90). */
   readonly lld?: number;
   /** Luminaire Dirt Depreciation factor (default 0.92). */
@@ -400,7 +407,10 @@ export const electrical = {
     if (spec.emergencyMode !== undefined) values["electrical.emergency_mode"] = spec.emergencyMode;
     if (spec.emergencyLumens !== undefined) values["electrical.emergency_lumens"] = spec.emergencyLumens;
     if (spec.emergencyBallastFactor !== undefined) values["electrical.emergency_ballast_factor"] = spec.emergencyBallastFactor;
+    if (spec.emergencyRuntimeMin !== undefined) values["electrical.emergency_runtime_min"] = spec.emergencyRuntimeMin;
+    if (spec.emergencyEndFactor !== undefined) values["electrical.emergency_end_factor"] = spec.emergencyEndFactor;
     if (spec.egressFixture !== undefined) values["electrical.egress_fixture"] = spec.egressFixture;
+    if (spec.emergencyRole !== undefined) values["electrical.emergency_role"] = spec.emergencyRole;
     if (spec.lld !== undefined) values["electrical.lld"] = spec.lld;
     if (spec.ldd !== undefined) values["electrical.ldd"] = spec.ldd;
     if (spec.llf !== undefined) values["electrical.llf"] = spec.llf;

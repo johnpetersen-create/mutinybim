@@ -50,6 +50,14 @@ assistant learns the kit instead of a hundred tools.
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
 
+### Browse all runnable examples
+
+The opening index features a few examples. Call
+`bim_script_reference({ examples: "list" })` to get names in catalog order.
+If `next_offset` is a number, repeat the call with that number as `offset`
+until `next_offset` is null. Use `bim_script_reference({ example: "rooftop-unit" })`
+to read one script. Listing names works even when running scripts is disabled.
+
 ### Continue a reference search
 
 For example, call `bim_script_reference({ namespace: "routes", search: "route a drain" })`.
@@ -315,6 +323,14 @@ the tools keep each script it sends and give it a short id:
 | `script: { id }` | Any later call about the same script: the preview after a check, a second preview with other values. |
 | `script: { id, replace: [{ old, new }] }` | A fix after an error. `old` is exact text that is in the script once (`all: true` changes every place). A replacement that isn't found, or is found more than once, changes nothing and says which one. The answer carries the changed script's own id. |
 | `script: { key, version }` | A script saved in the library. |
+
+If a reply contains `script_id` but your connector only offers `source` or
+`key`, refresh its tool definitions. Check `tools/list` on a fresh connection
+to the same server. The `script` input on the check, run, apply and save tools
+should accept `{ id }`. If the field is still missing, ask the connector
+owner to update the schema. Keep the preview pending until the connector
+can send `apply_with.args` unchanged, including its branch and any receipt.
+If the preview expires, run the script again and review the new result.
 
 What an id is tied to, so nothing can be swapped between the preview you saw
 and the change you approve:

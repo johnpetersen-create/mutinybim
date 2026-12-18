@@ -29,6 +29,8 @@ compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult
 
 Topics: thermal, energyplus, epjson, compile, envelope, hvac, airloop, plantloop, hvacMode, annual, epw, weather, loads, thermal mass, true north
 
+Search phrases: interzone wall, interzone walls
+
 <details><summary>Example script</summary>
 
 ```ts

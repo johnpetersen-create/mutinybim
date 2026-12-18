@@ -90,6 +90,8 @@ export interface Partition {
 export type NetworkService = "air" | "water" | "sprinkler" | "power" | (string & {});
 
 export interface ModelElementBase {
+  /** Attribution and usage notice supplied by the source of an imported element. */
+  readonly sourceNotice?: string;
   readonly id: ElementId;
   readonly version: number;
   readonly authoredRev: AuthoredRevisions;

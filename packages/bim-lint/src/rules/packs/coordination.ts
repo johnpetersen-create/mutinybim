@@ -45,7 +45,7 @@ interface PairResult {
 }
 
 /** Numerical contact epsilon (mm) so flush tangent faces never false-positive as service hard clashes. */
-const SERVICE_OVERLAP_EPS_MM = 0.1;
+export const SERVICE_OVERLAP_EPS_MM = 0.1;
 
 function isHardOverlap(p: PairResult, tolMm: number): boolean {
   if (p.measure.kind !== "overlap") return false;

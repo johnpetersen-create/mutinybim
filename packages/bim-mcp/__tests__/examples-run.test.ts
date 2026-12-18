@@ -283,6 +283,26 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(result.model, "architecture.railing")).toHaveLength(2);
   }, 120_000);
 
+  it("indirect-waste-review measures waste and reports only a vertical gap for unlisted condensate", async () => {
+    const result = await run("indirect-waste-review");
+    expect(result.report).toMatchObject([
+      { label: "Centred", value: { status: "measured" } },
+      { label: "Misses FS-2", value: { status: "review", reasons: ["outside_opening"] } },
+      { label: "No receptor", value: { status: "unverified" } },
+      { label: "Condensate", value: { status: "unverified", gap: { kind: "length", value: expect.closeTo(0.1524, 8) } } },
+    ]);
+  }, 120_000);
+
+  it("zone-air-balance reads the RTU-1 Level 1 zone on M-301 without saving", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["zone-air-balance"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([{ label: "Zone air balance", value: {
+      ok: true, run: { detail: { zones: [{ zoneId: "zone-thermal-rtu1" }], building: null, heat: [] } },
+    } }]);
+  }, 120_000);
+
   it("check-door-travel finds the Showcase stop without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["check-door-travel"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -290,6 +310,25 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.steps).toBe(0);
     expect(result.report).toMatchObject([{ label: "HD-1 swing", value: {
       kind: "contact-bracket", obstacleId: "showcase-hinge-stop",
+    } }]);
+  }, 120_000);
+
+  it("inspect-decision records four Showcase clash decisions across three edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["inspect-decision"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.model.elements["review-bollard"]).toMatchObject({ position: { x: 181350 } });
+    expect(result.model.elements["review-guide"]).toMatchObject({ position: { x: 178380 } });
+    expect(result.model.elements["review-duct"]).toMatchObject({ offsetMm: 3490 });
+    expect(result.report).toMatchObject([{ label: "Receiving Hall", value: {
+      decisions: [
+        { sequence: 0, subjectId: "review-load", obstacleId: "review-bollard", verdict: "blocked" },
+        { sequence: 1, subjectId: "review-load", obstacleId: "review-guide", verdict: "blocked" },
+        { sequence: 2, subjectId: "review-load", obstacleId: "review-duct", verdict: "blocked" },
+        { sequence: 3, subjectId: "review-load", obstacleId: "review-duct", verdict: "clear" },
+      ],
+      paths: Array.from({ length: 4 }, () => expect.objectContaining({ fps: 30, loop: false, keyframes: expect.any(Array) })),
+      remaining: 0,
     } }]);
   }, 120_000);
 
@@ -464,6 +503,11 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(result.model, "part").map((p) => field<string>(p, "mount"))).toEqual(["on_side"]);
   }, 120_000);
 
+  it("railing-pieces: a pipe under a sloped stair rail is clear, one through the rail clashes", async () => {
+    const result = await run("railing-pieces");
+    expect(result.report).toEqual([{ label: "Stair railing of pieces", value: { pieces: 6, "sloped pieces": 1, "SR-1 under the rail": 0, "SR-2 through the rail": 1 } }]);
+  }, 120_000);
+
   it("part-on-its-side runs on the Showcase, beside its own parts on their side", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["part-on-its-side"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     expect(result.report?.find((r) => r.label === "L unit on its side")?.value).toEqual({ "OS-1 in the open corner": 0, "OS-2 through the foot": 1 });
@@ -611,6 +655,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report?.map(({ label, value }) => label === "Wall top under the gable" ? "profile" : (value as ClashReport).total)).toEqual([1, 0, "profile", 0]);
   }, 120_000);
 
+  it("column-head-contact saves a check and reports both edges of the post", async () => {
+    const { model, report } = await run("column-head-contact");
+    const rule = "struct.column_head_contact";
+    const contacts = ofKind(model, rule);
+    expect(contacts).toHaveLength(1);
+    // Replay the script's exact selection, including its search scope in the saved report.
+    const saved = evaluateClashReport(model, { ids: [contacts[0]!.id], types: ["junctions"], detail: "full", toleranceIn: 2 / 25.4 });
+    expect(saved.ids).toEqual({ given: 1, match: "near" });
+    expect(saved.by_rule).toEqual({ [rule]: 2 });
+    expect(report).toEqual([{ label: "Post edges", value: saved }]);
+  }, 120_000);
+
   it("civil-spot-elevations builds a TIN from three spots and prints them on C-111", async () => {
     const { model, report } = await run("civil-spot-elevations");
     expect(report).toEqual([{ label: "Spot TIN", value: { tin: "gs-spot-demo", spots: ["spot-demo-tc", "spot-demo-fg", "spot-demo-me"], centroidElevationMm: 30653 } }]);
@@ -645,6 +701,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(hard.by_rule).not.toHaveProperty(["civil.terrain_wall_grade"]);
     const incomplete = sliceModel(model, { kinds: ["civil.terrain_wall_contact"] });
     expect(() => evaluateClashReport(model, { types: ["junctions"] }, [], incomplete)).toThrow(/reads.kinds/);
+  }, 120_000);
+
+  it("site-dem-grid retains the full C-001 fixture and labels the proposed TIN", async () => {
+    const { model, report } = await run("site-dem-grid");
+    expect(report).toMatchObject([{ value: { pointCount: 441, peakM: 76, coarsePeakM: 54, missedRiseM: 22 } }]);
+    const surface = model.elements["dem-ridge-fixture"];
+    expect(surface).toMatchObject({ role: "proposed", name: expect.stringContaining("Synthetic DEM") });
+    expect(field<unknown[]>(surface!, "points")).toHaveLength(441);
+    expect(field<unknown[]>(surface!, "faces")).toHaveLength(800);
   }, 120_000);
 
   it("site-aerial-drape anchors the credited aerial and switches it on under the C-001 plan", async () => {

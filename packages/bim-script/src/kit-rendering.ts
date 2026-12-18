@@ -24,6 +24,7 @@ import {
   assemblyMissingLayerWords,
   assemblyThermalSummary,
   boxOf,
+  cameraPoseHeightMm,
   canonicalJson,
   containsPoint,
   dayOfYearFromMonthDay,
@@ -49,6 +50,7 @@ import {
   SITE_IMAGERY_MAX_URI_CHARS,
   buildSiteImageryDrapeFromGeoBounds,
   buildSiteImageryDrapeFromProjectedBounds,
+  demSurfaceProperties,
   ingestDemGridToLocalPoints,
   prepareSiteMassingImport,
   mergeSiteMassing,
@@ -97,6 +99,7 @@ import {
   type StillRenderSpec,
   type StillResolutionPreset,
   type View3dCamera,
+  type WalkProfile,
   type ViewAtmosphere,
   type ViewLightingPreset,
   type VisualAssetBoundsMm,
@@ -355,6 +358,8 @@ export interface RealisticViewSpec {
 
 /** Eye-level walkthrough camera preset centered inside a room or space. */
 export interface WalkthroughPresetSpec {
+  /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. */
+  readonly walkProfile?: { readonly bands: readonly Measure[]; readonly maxStep: Measure };
   /** Optional explicit view id; generated deterministically via `ctx.id("view3d")` when omitted. */
   readonly id?: string;
   /** Target room or space element id. */
@@ -687,7 +692,7 @@ export interface ImportSiteDemGridOptions {
   readonly name?: string;
   /** Surface role (`"existing"` | `"proposed"`, default `"existing"`). */
   readonly role?: "existing" | "proposed";
-  /** Maximum grid samples along each axis (default 24). */
+  /** Maximum samples per axis for untagged grids (default 24). Tagged grids keep every sample. */
   readonly maxGridDim?: number;
 }
 
@@ -949,7 +954,13 @@ const REALISTIC_VIEW_OPTIONS = knownOptionKeys<RealisticViewSpec>({
   discipline: true,
 });
 
+const WALK_PROFILE_OPTIONS = knownOptionKeys<NonNullable<WalkthroughPresetSpec["walkProfile"]>>({
+  bands: true,
+  maxStep: true,
+});
+
 const WALKTHROUGH_PRESET_OPTIONS = knownOptionKeys<WalkthroughPresetSpec>({
+  walkProfile: true,
   id: true,
   roomId: true,
   roomName: true,
@@ -1773,6 +1784,10 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   }
 
   function realisticView(spec: RealisticViewSpec): string {
+    return savePerspective(spec);
+  }
+
+  function savePerspective(spec: RealisticViewSpec, walkProfile?: WalkProfile): string {
     assertKnownOptions(spec, REALISTIC_VIEW_OPTIONS, "rendering.realisticView");
     const cleanName = typeof spec.name === "string" ? spec.name.trim() : "";
     if (!cleanName) {
@@ -1819,6 +1834,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       type: "set_3d_view_camera",
       viewId,
       camera,
+      ...(walkProfile ? { walkProfile } : {}),
       projection: "perspective",
     });
 
@@ -1868,7 +1884,17 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     const targetYMm = plan.center.y + Math.sin(rad) * plan.lookDistMm;
     const viewName = spec.name?.trim() || `Walkthrough - ${plan.label}`;
 
-    return realisticView({
+    const body = spec.walkProfile;
+    if (body !== undefined && (!body || !Array.isArray(body.bands) || body.bands.length > 16)) {
+      throw new ScriptRunError("rendering.walkthroughPreset: provide 1 to 16 walkProfile bands.");
+    }
+    if (body) assertKnownOptions(body, WALK_PROFILE_OPTIONS, "rendering.walkthroughPreset walkProfile");
+    const profile = body && {
+      eyeHeightMm,
+      bandsMm: body.bands.map(h => mm(h, "rendering.walkthroughPreset probe")),
+      maxStepMm: mm(body.maxStep, "rendering.walkthroughPreset maxStep"),
+    };
+    return savePerspective({
       ...(spec.id !== undefined ? { id: spec.id } : {}),
       name: viewName,
       eye: [measure("length", plan.center.x, "mm"), measure("length", plan.center.y, "mm"), measure("length", eyeZMm, "mm")],
@@ -1881,7 +1907,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       ...(spec.atmosphere !== undefined ? { atmosphere: spec.atmosphere } : {}),
       ...(plan.levelName !== undefined ? { level: plan.levelName } : {}),
       ...(spec.discipline !== undefined ? { discipline: spec.discipline } : {}),
-    });
+    }, profile);
   }
 
   function exportGlbSummary(opts: ExportGlbSummaryOptions & { readonly includeBase64: false }): GlbExportSummaryWithoutBase64;
@@ -2287,7 +2313,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       target: first.targetMm,
       up: Math.abs((first.targetMm.z - first.eyeMm.z) / dist) > 0.999 ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 },
       fovDeg: first.fovDeg,
-      orthoHeightMm: Math.min(MAX_CAMERA_MM, Math.max(1000, Math.round(2 * dist * Math.tan(((first.fovDeg * Math.PI) / 180) / 2)))),
+      orthoHeightMm: Math.min(MAX_CAMERA_MM, Math.max(1000, Math.round(cameraPoseHeightMm(first)))),
     };
     const lookAtmosphere = viewAtmosphere ?? first.atmosphere;
 
@@ -2448,7 +2474,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     ctx.edit({
       type: "civil.build_grading_surface",
       id: surfaceId,
-      name: opts?.name ?? "Existing Ground (DEM)",
+      ...demSurfaceProperties(demGrid, opts?.name),
       role: opts?.role ?? "existing",
       featureLineIds: [],
       spotPoints: sampled.points.map((p) => ({

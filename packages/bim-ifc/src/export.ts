@@ -894,6 +894,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   // Properties attach after the object exists; collected here and written per object.
   const attachSets = (objectRef: StepRef, objectGuid: string, key: string, bag: PropertyBag, entity?: string) => {
     const element = els[key];
+    // An imported element's credit travels with its geometry, even when a
+    // consumer has no knowledge of the originating add-on or source format.
+    if (element && "sourceNotice" in element && typeof element.sourceNotice === "string" && element.sourceNotice.trim()) {
+      bag.set("MutinyBIM_Source", { kind: "text", name: "Notice", value: element.sourceNotice });
+    }
     // Parts and load points have their own value schemas and exporters.
     if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element && element.values) parameterValues(bag, element.values, undefined, entity);
     // An explicit host side overrides handing and swing. It has no registered IFC
@@ -1241,6 +1246,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
                 if (lying?.kind === "lying_extrusion") body = geo.lyingPrism(lying.section.map((q) => ({ x: q.y, y: q.z })), lying.x, lying.length);
               }
               else if (!type.definition.model && !el.mount && solids.length === 1 && only?.kind === "cylinder" && only.axis === "z") body = geo.cylinder({ x: only.center[0], y: only.center[1], z: only.center[2] - only.height / 2 }, only.radius, only.height);
+              else if (!type.definition.model) {
+                // Straight up, parts.pieceAlong returns an ordinary extrusion. A set of posts still has gaps.
+                const source = type.definition.source.kind;
+                const separate = solids.length > 1 && (source === "ifc" || (source === "script" && solids.every((s) => s.kind === "extrusion")));
+                if (separate || type.definition.geometry.some((g) => g.kind === "oriented_extrusion"))
+                  body = geo.solids(mountedGeometry(solids, el.mount));
+              }
               if (!body) {
                 // Its box as it stands: on its side or turned over, not as drawn.
                 const box = localBounds(mountedGeometry(solids, el.mount));

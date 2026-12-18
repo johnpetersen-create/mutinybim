@@ -410,10 +410,17 @@ export function showcaseDataHall(): readonly Command[] {
   ];
 
   // =========================================================================
-  // Building B UPS-Backed LED Luminaires (passing IES normal + NFPA 101 egress across all 10 rooms)
+  // Building B Battery-Backed LED Luminaires (passing IES normal + NFPA 101 egress across all 10 rooms)
   // Every luminaire kept >= 750 mm (2.5') clear of all structural columns!
   // =========================================================================
-  const led = (id: string, xFt: number, yFt: number, mark: string): Command => ({
+  // Fictional ratings preserve the demonstration's initial output and 90-minute preview.
+  const demoBattery = {
+    "electrical.emergency_mode": "battery_pack",
+    "electrical.emergency_runtime_min": 90,
+    "electrical.emergency_end_factor": 0.6,
+  };
+  type Placement = Extract<Command, { type: "place_part" }>;
+  const led = (id: string, xFt: number, yFt: number, mark: string): Placement => ({
     type: "place_part",
     partId: id,
     typeId: SHOWCASE_TROFFER_2X4.id,
@@ -424,7 +431,7 @@ export function showcaseDataHall(): readonly Command[] {
     values: { control_type: "0-10v", emergency: true, emergency_mode: "unswitched", type_mark: "F2E" },
   });
 
-  const luminaires: Command[] = [
+  const luminaires: Placement[] = [
     // Data Hall 01 (x=112..160, y=-4..52): 5×5 grid centered squarely over the open aisles (passes IES normal + NFPA 101 egress)
     ...[115.5, 125.5, 136, 146.5, 156.5].flatMap((x, xi) =>
       [-0.5, 11, 20.5, 35, 48.5].map((y, yi) => led(`lt-dc-dh1-${xi}-${yi}`, x, y, `FD1-${xi * 5 + yi + 1}`)),
@@ -470,6 +477,8 @@ export function showcaseDataHall(): readonly Command[] {
     ...[217, 227].flatMap((x, xi) =>
       [0, 7, 14, 20].map((y, yi) => led(`lt-dc-off-${xi}-${yi}`, x, y, `FOF-${xi * 4 + yi + 1}`)),
     ),
+  ];
+  const sconces: Placement[] = [
     // Exterior emergency exit-discharge sconces above all 4 exterior doors (NFPA 101 §7.9.2.1; >= 20' inside parcel PL!)
     { type: "place_part", partId: "lt-dh-ext-1", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(168 * FT, DC_Y0 - 0.6 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 270, mark: "XFD-1", values: { emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
     { type: "place_part", partId: "lt-dh-ext-2", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(DC_X0 - 0.6 * FT, 10 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 180, mark: "XFD-2", values: { emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
@@ -952,8 +961,19 @@ export function showcaseDataHall(): readonly Command[] {
     // All 48 IT Racks + 2N Switchboards/UPS/Batteries + CRAHs/CDUs + NOC + Outdoor Generators/Transformers/Chillers
     ...equipmentCmds,
 
-    // UPS-Backed Interior + Exterior Egress Luminaires
+    // Keep wiring on the part and assign the electrical pack ratings after placement.
     ...luminaires,
+    ...sconces,
+    {
+      type: "set_element_values",
+      elementIds: luminaires.map((light) => light.partId),
+      values: { ...demoBattery, "electrical.emergency_lumens": 1400 },
+    },
+    {
+      type: "set_element_values",
+      elementIds: sconces.map((light) => light.partId),
+      values: { ...demoBattery, "electrical.emergency_lumens": 1200 },
+    },
 
     // Full Multi-Row Overhead Data Hall MEP Routes (Cable Tray Grid, 2N Busway A/B, Liquid Cooling Supply/Return)
     ...runs.map(({ prefix, elevationMm, points, ...spec }): Route => ({

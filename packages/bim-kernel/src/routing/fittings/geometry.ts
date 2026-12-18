@@ -1,5 +1,6 @@
 import { asElementId, type BimElement } from "../../types";
 import { add3, dir3, dot3, hostedPoints, len3, p3, portInfo, scale3, segmentAxis, sub3, unit3 } from "../geometry";
+import { isBranchTakeoff } from "../topology";
 import type { PortRef, RunFitting, RunPoint, RunSegment, RunSize } from "../types";
 import { activePackSet } from "../../packs/scope";
 import { firstPartyBaseRevision, packSetReadsRecorded, type PackSet } from "../../packs/set";
@@ -30,6 +31,8 @@ export interface Ring {
   readonly a: RunPoint;
   readonly b: RunPoint;
   readonly shape: RingShape;
+  /** Intersect the nominal opening with the host along the branch normal. */
+  readonly saddle?: { radius: number; normal: RunPoint; across: RunPoint; origin: RunPoint };
 }
 
 export interface Tube {
@@ -558,6 +561,21 @@ function teeVanePlates(
   return plates;
 }
 
+/** Keep the mouth at the tangent plane for a flared tap and extend its
+ * skirt to the cylinder. A straight collar needs only the curved edge.
+ * Never clamp a rim which overhangs the host into an apparently valid fit. */
+function seatedRim(host: RunSegment, rim: Ring, normal: RunPoint, flared: boolean): Ring[] {
+  if (host.size.shape !== "round" || rim.shape !== "round") return [rim];
+  const axis = segmentAxis(host);
+  if (Math.abs(dot3(axis, normal)) > 1e-7) return [rim];
+  const across = unit3(cross3(axis, normal));
+  const radius = host.size.diameter / 2;
+  const offset = dot3(sub3(rim.center, host.start), across);
+  if (Math.abs(offset) + len3(rim.a) > radius + 1e-7) return [rim];
+  const seat = { ...rim, saddle: { radius, normal, across, origin: host.start } };
+  return flared ? [seat, rim] : [seat];
+}
+
 function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): FittingBody {
   const port = f.ports[0];
   const host = f.host ? elements[f.host.segmentId] : undefined;
@@ -640,9 +658,11 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
       const e = d.w * (1 / Math.sin(rad(45)) - 1);
       return { ...base, tubes: [{ rings: [opening(e, -e / 2, port.size), ring(out, n, w, port.size)], faceted: false }] };
     }
+    case "collar_tap":
+      return { ...base, tubes: [{ rings: [...seatedRim(host, ring(face, n, w, port.size), n, false), ring(out, n, w, port.size)], faceted: true }] };
     case "conical_tap": {
       const flare = 50.8;
-      return { ...base, tubes: [{ rings: [ring(face, n, w, grownRound(port.size, flare)), ring(add3(face, scale3(n, L * 0.7)), n, w, port.size), ring(out, n, w, port.size)], faceted: true }] };
+      return { ...base, tubes: [{ rings: [...seatedRim(host, ring(face, n, w, grownRound(port.size, flare)), n, true), ring(add3(face, scale3(n, L * 0.7)), n, w, port.size), ring(out, n, w, port.size)], faceted: true }] };
     }
     case "bellmouth_tap": {
       const rb = L;
@@ -761,6 +781,37 @@ function buildFittingBody(elements: Elements, f: RunFitting): FittingBody {
   }
 }
 
+/** Support radius along a unit axis. A flat oval is a disc swept along its longer axis. */
+function ringReach(r: Ring, axis: RunPoint): number {
+  const a = Math.abs(dot3(r.a, axis));
+  const b = Math.abs(dot3(r.b, axis));
+  if (r.shape === "rect") return a + b;
+  if (r.shape === "round") return Math.hypot(a, b);
+  const ra = len3(r.a), rb = len3(r.b);
+  return Math.min(ra, rb) * Math.hypot(a / ra, b / rb) + Math.abs(ra - rb) * (ra > rb ? a / ra : b / rb);
+}
+
+/**
+ * Compare the actual first ring of a takeoff with its host across the face.
+ * Includes a flare and any transverse offset, unlike a nominal port check.
+ * A nonnegative margin alone says nothing about curvature or fastening room.
+ */
+export function takeoffRimFit(elements: Elements, f: RunFitting): { hostMm: number; rimMm: number; marginMm: number } | null {
+  const host = f.host && elements[f.host.segmentId];
+  const port = f.ports[0];
+  if (host?.kind !== "run_segment" || !port || !isBranchTakeoff(f)) return null;
+  const rim = fittingBody(elements, f).tubes[0]?.rings[0];
+  if (!rim) return null;
+  const axis = segmentAxis(host);
+  const across = unit3(cross3(axis, port.direction));
+  if (!len3(across)) return null;
+  const profile = ring(host.start, axis, segmentWidthAxis(elements, host), host.size);
+  const halfHost = ringReach(profile, across);
+  const halfRim = ringReach(rim, across);
+  const offset = Math.abs(dot3(sub3(rim.center, host.start), across));
+  return { hostMm: 2 * halfHost, rimMm: 2 * halfRim, marginMm: halfHost - halfRim - offset };
+}
+
 /** How far the fitting at the other end of `port`'s link reaches into `seg` there (0 when nothing is linked). */
 export function segmentCutback(elements: Elements, seg: RunSegment, port: "start" | "end"): number {
   const link = seg.links[port];
@@ -836,7 +887,13 @@ export function ringPoint(r: Ring, phi: number): RunPoint {
     x = wide ? px / ha : py / ha;
     y = wide ? py / hb : px / hb;
   }
-  return add3(r.center, add3(scale3(r.a, x), scale3(r.b, y)));
+  const point = add3(r.center, add3(scale3(r.a, x), scale3(r.b, y)));
+  if (!r.saddle) return point;
+  const { normal, radius, origin, across } = r.saddle;
+  const delta = sub3(point, origin);
+  const lateral = dot3(delta, across);
+  const height = Math.sqrt(Math.max(0, radius * radius - lateral * lateral));
+  return add3(point, scale3(normal, height - dot3(delta, normal)));
 }
 
 const meshMemo = new WeakMap<FittingBody, FittingMesh>();
@@ -859,9 +916,18 @@ function triangulate(body: FittingBody): FittingMesh {
   };
   for (const tube of body.tubes) {
     let prev: number[] | null = null;
+    let previousRing: Ring | undefined;
     for (const r of tube.rings) {
       const row: number[] = [];
-      for (let i = 0; i < RING_SAMPLES; i++) row.push(push(ringPoint(r, (2 * Math.PI * i) / RING_SAMPLES)));
+      for (let i = 0; i < RING_SAMPLES; i++) {
+        const phi = (2 * Math.PI * i) / RING_SAMPLES;
+        const point = ringPoint(r, phi);
+        // The skirt meets the tangent rim at the crown. Weld coincident
+        // samples there instead of emitting collapsed triangles.
+        const prior = prev?.[i];
+        row.push(previousRing?.saddle && prior !== undefined && len3(sub3(point, ringPoint(previousRing, phi))) < 1e-7 ? prior : push(point));
+      }
+      previousRing = r;
       if (prev) {
         for (let i = 0; i < RING_SAMPLES; i++) {
           const j = (i + 1) % RING_SAMPLES;
@@ -871,7 +937,8 @@ function triangulate(body: FittingBody): FittingMesh {
           const d = row[j];
           if (a === undefined || b === undefined || c === undefined || d === undefined) continue;
           // Single outward winding so indexed computeVertexNormals() never cancels opposite faces to zero; viewer renders fitting materials DoubleSide.
-          indices.push(a, b, c, b, d, c);
+          if (a !== c) indices.push(a, b, c);
+          if (b !== d) indices.push(b, d, c);
         }
       }
       prev = row;
