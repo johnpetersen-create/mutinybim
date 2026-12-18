@@ -901,6 +901,9 @@ function holeInFile(p: ImportProduct, ctx: ImportRuleContext, host: Wall, offset
     const qs = p.filledOpening.points.map((q) => [along(q.x, q.y), across(q.x, q.y), q.z] as const);
     const min = [0, 1, 2].map((i) => Math.min(...qs.map((q) => q[i]!)));
     const max = [0, 1, 2].map((i) => Math.max(...qs.map((q) => q[i]!)));
+    // The model cuts through the full wall. A recess, even a rectangular
+    // one, cannot justify shifting the door or enlarging its through-hole.
+    if (min[1]! > -host.thickness / 2 + CUT_MATCH_MM || max[1]! < host.thickness / 2 - CUT_MATCH_MM) return null;
     // Only a box square to the wall: every corner on its bounding box's, all eight there. A hole of another shape (a
     // trapezoid, one turned in plan, a sloped extrusion) isn't one the model can cut: the door cuts its own size.
     const corners = new Set<string>();

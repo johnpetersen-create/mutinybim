@@ -157,6 +157,13 @@ describe("a door or window smaller than the opening it fills", () => {
     expect(hole(model, door!)).toEqual([1550, 2450, 0, 2100]);
   });
 
+  it.each([[50, 0], [200, 40]])("a %i mm deep box offset %i mm misses a wall face and cannot enlarge a through-hole", (depth, offset) => {
+    const { door, model } = imported(file("door", { at: 2000, width: 1200, bottom: 0, height: 2100 }, { at: 2000, width: 900, bottom: 0, height: 2100 }, { width: 900, height: 2100 },
+      (f) => f.body([f.extrude(f.rect(1200, depth, [0, offset]), 2100)])));
+    expect(cutValues(door)).toEqual({});
+    expect(hole(model, door!)).toEqual([1550, 2450, 0, 2100]);
+  });
+
   it("an opening box turned in plan against its wall: the door cuts its own size, as before", () => {
     const { door } = imported(file("door", { at: 2000, width: 1200, bottom: 0, height: 2100 }, { at: 2000, width: 900, bottom: 0, height: 2100 }, { width: 900, height: 2100 },
       (f) => f.body([f.extrude(f.rect(1200, 400, [0, 0], [Math.cos(Math.PI / 12), Math.sin(Math.PI / 12)]), 2100)])));

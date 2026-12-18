@@ -556,9 +556,11 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         const across = d.x * nx + d.y * ny;
         // Its hole can reach past it (`OPENING_CUT_KEYS`): keep that inside the wall too.
         const cut = openingCutOf(el);
-        const fromStart = Math.min(el.width / 2 + cut.start + 50, len / 2);
-        const fromEnd = Math.min(el.width / 2 + cut.end + 50, len / 2);
-        const nextOffset = round(Math.max(fromStart, Math.min(len - fromEnd, el.offset + along)));
+        const left = el.width / 2 + cut.start;
+        const right = el.width / 2 + cut.end;
+        // On a short wall centre the whole hole if both 50 mm margins cannot fit.
+        const margin = Math.min(50, (len - left - right) / 2);
+        const nextOffset = round(Math.max(left + margin, Math.min(len - right - margin, el.offset + along)));
         const nextPos = roundVec({ x: host.start.x + ux * nextOffset, y: host.start.y + uy * nextOffset });
         const flipSide = Math.abs(across) > host.thickness * 1.1 && Math.abs(across) > Math.abs(along) * 1.5;
         const currentSide = el.values?.["host.side"] === -1 ? -1 : 1;

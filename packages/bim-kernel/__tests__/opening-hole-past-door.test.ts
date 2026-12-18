@@ -14,11 +14,11 @@ import { element, twoLevels, type Log } from "./a13a-fixtures";
 
 const CUT = OPENING_CUT_KEYS;
 
-function wall(): Log {
+function wall(length = 6000): Log {
   const m = twoLevels("opening-hole-past-door");
   m.ok({
     type: "create_element", elementId: "w", kind: "wall", levelId: "L1",
-    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: length, y: 0 } },
     size: { thicknessMm: 200, heightMm: 2800 },
   });
   return m;
@@ -136,6 +136,22 @@ describe("the hole a door or window cuts can reach past it", () => {
     // W2's head at 900 + 700 = 1600 meets W1's hole, which starts at 1800 - 200 = 1600; 50 higher crosses it.
     expect(m.refused({ type: "set_element_values", elementIds: ["low"], values: { "opening.sill_mm": 1050 } })).toMatch(/would overlap window W1/);
     m.ok({ type: "set_element_values", elementIds: ["low"], values: { "opening.sill_mm": 1000 } });
+  });
+
+  it("moves an asymmetric hole to either wall end without clipping it", () => {
+    const m = wall(1400);
+    m.ok(door("d", 850, { [CUT.start]: 300 }));
+    m.ok({ type: "move_elements", ids: ["d"], delta: { x: -1000, y: 0 } });
+    expect(hole(m.head, "d")).toEqual([50, 1280, 0, 2100]);
+    m.ok({ type: "move_elements", ids: ["d"], delta: { x: 1000, y: 0 } });
+    expect(hole(m.head, "d")).toEqual([120, 1350, 0, 2100]);
+  });
+
+  it("shares the remaining space equally when both 50 mm margins cannot fit", () => {
+    const m = wall(1300);
+    m.ok(door("d", 790, { [CUT.start]: 300 }));
+    m.ok({ type: "move_elements", ids: ["d"], delta: { x: 1000, y: 0 } });
+    expect(hole(m.head, "d")).toEqual([35, 1265, 0, 2100]);
   });
 
   it("moving a door along its wall keeps its hole inside the wall", () => {
