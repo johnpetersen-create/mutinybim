@@ -291,7 +291,7 @@ function Solids({ def, update, index, pick, editOutline }: EditorFields & {editO
       </>}
       </div>
       </details>
-      {s.kind !== 'extrusion' && <details className="border-t pt-3"><summary className="cursor-pointer font-semibold">Exact position</summary>
+      {s.kind !== 'extrusion' && s.kind !== 'oriented_extrusion' && <details className="border-t pt-3"><summary className="cursor-pointer font-semibold">Exact position</summary>
         <div className="mt-3"><VectorFields name="Center" value={s.center} def={def} change={center => edit({ ...s, center })} /></div></details>}
     </>}
   </>

@@ -9,3 +9,4 @@ export * from "./plan";
 export * from "./apply";
 export { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 export { checkImportFields } from "./field-evidence";
+export { simpleRing as simplePrismRing } from "./prism-evidence";

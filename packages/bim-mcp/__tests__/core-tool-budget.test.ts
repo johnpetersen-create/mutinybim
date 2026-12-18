@@ -80,20 +80,20 @@ describe("core-tool-budget", () => {
     }
   });
 
-  it("omits validation limits from core and pack listings but enforces them on calls", async () => {
+  it("preserves nonempty inputs in compact listings and enforces omitted limits on calls", async () => {
     const client = await connect(["views-sheets"]);
     try {
       const { tools } = await client.listTools();
       const schema = (name: string) => tools.find((tool) => tool.name === name)?.inputSchema;
       for (const { inputSchema } of tools) {
         const listed = JSON.stringify(inputSchema);
-        expect(listed).not.toMatch(/"(\$schema|minLength|maxLength|minItems|maxItems)":|"pattern":"/);
+        expect(listed).not.toMatch(/"(\$schema|maxLength|minItems|maxItems)":|"pattern":"/);
         expect(listed).not.toContain('"propertyNames":{"type":"string"}');
         expect(listed).not.toContain(`"maximum":${Number.MAX_SAFE_INTEGER}`);
       }
       expect(schema("bim_query_elements")?.properties?.limit).toEqual({ type: "integer", minimum: 1, maximum: 500 });
       expect(schema("bim_apply_output")?.properties).toMatchObject({
-        label: { type: "string" },
+        label: { type: "string", minLength: 1 },
         output: { type: "object", additionalProperties: {} },
         base_revision: { minimum: 0 },
       });

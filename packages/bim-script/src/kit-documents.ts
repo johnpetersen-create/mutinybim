@@ -74,6 +74,7 @@ import {
   isBoundFormKind,
   issuedSheetDeliverableReceipt,
   isCalibrated,
+  underlayHostLevelId,
   fieldProviderRegistry,
   SCHEDULE_CATEGORIES,
   layoutOneLine,
@@ -2588,6 +2589,8 @@ export interface UnderlaySummary {
   /** Original file SHA-256, if recorded at intake. */
   readonly sourceFileDigest?: string;
   readonly hostKind: "level" | "reference_plane" | "view_plane" | "plane";
+  /** Level used for plan tracing. A custom or vertical plane has no host level. */
+  readonly hostLevelId: string | null;
   readonly hostLabel: string;
   readonly orientation: "horizontal" | "vertical" | "oblique" | null;
   readonly calibrated: boolean;
@@ -5831,6 +5834,7 @@ export const documents = {
           format: u.source.format,
           ...(u.source.sourceFileDigest !== undefined ? { sourceFileDigest: u.source.sourceFileDigest } : {}),
           hostKind: u.placement?.kind ?? "level",
+          hostLevelId: underlayHostLevelId(u) ?? null,
           hostLabel: frame?.hostLabel ?? u.levelId,
           orientation: frame?.orientation ?? null,
           calibrated: isCalibrated(u),

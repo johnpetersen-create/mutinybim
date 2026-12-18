@@ -408,6 +408,26 @@ describe("loss coefficients: published correlation forms, checked by hand", () =
 // ------------------------------------------------------------------ routing with families
 
 describe("route_run places the system's fittings", () => {
+  it("flares a bellmouth at the trunk and meets the straight branch at its nominal diameter", () => {
+    const m = fixture();
+    routeTrunk(m);
+    routeBranch(m);
+    m.ok("priya", { type: "swap_fitting", fittingId: "br-f3", family: "duct.tap.bellmouth" });
+    const body = fittingBody(m.head.elements, m.fit("br-f3"));
+    const rings = body.tubes[0]!.rings;
+    // The 8-inch branch has a 2-inch entry radius on each side.
+    const radii = rings.map(({ a }) => Math.hypot(a.x, a.y, a.z));
+    expect(radii[0]).toBeCloseTo(6 * IN, 3);
+    expect(radii.at(-1)).toBeCloseTo(4 * IN, 3);
+    for (const [i, r] of rings.entries()) {
+      const radius = radii[i]!;
+      expect(Math.hypot(r.b.x, r.b.y, r.b.z)).toBeCloseTo(radius, 3);
+      if (i > 0) expect(radius).toBeLessThan(radii[i - 1]!);
+    }
+    close(rings.at(-1)!.center, body.faces.branch!.center);
+    expectSymmetricLinks(m.head);
+  });
+
   it("defaults by shape: radius elbows on rectangular, 5-gore on round, conical tap for a round branch", () => {
     const m = fixture();
     routeTrunk(m);

@@ -3046,6 +3046,8 @@ export interface PhotometricOverlaySpec {
   gridSpacing?: Measure | number; workplaneHeight?: Measure | number; contourLevels?: readonly number[];
 }
 export type SymbolPrimitive = NonNullable<PartTypeDefinition["symbol"]>[number];
+/** A solid of a part type's simple geometry, as parts.pieceAlong makes one. */
+export type PiecePrimitive = PartTypeDefinition["geometry"][number];
 export type PlanSymbolPrimitive = Exclude<SymbolPrimitive, { kind: "rect" | "polyline" }> | Extract<SymbolPrimitive, { kind: "rect" }> | (Omit<Extract<SymbolPrimitive, { kind: "rect" }>, "center" | "size"> & { readonly min: readonly [number, number]; readonly max: readonly [number, number]; readonly center?: undefined; readonly size?: undefined }) | (Omit<Extract<SymbolPrimitive, { kind: "polyline" }>, "closed"> & { readonly closed?: boolean });
 export type CeilingGridSpec =
   | { readonly preset: "2x4" | "2x2"; readonly origin?: PlanPoint; readonly rotationDeg?: number }
@@ -3657,6 +3659,8 @@ export interface UnderlaySummary {
   readonly format: "pdf" | "image" | "dxf" | "dwg";
   readonly sourceFileDigest?: string;
   readonly hostKind: "level" | "reference_plane" | "view_plane" | "plane";
+  /** Level used for plan tracing. A custom or vertical plane has no host level. */
+  readonly hostLevelId: string | null;
   readonly hostLabel: string;
   readonly orientation: "horizontal" | "vertical" | "oblique" | null;
   readonly calibrated: boolean;
@@ -5859,6 +5863,8 @@ export interface RenderingRealisticViewSpec {
   readonly level?: string; readonly discipline?: string;
 }
 export interface RenderingWalkthroughPresetSpec {
+  /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. */
+  readonly walkProfile?: { readonly bands: readonly Measure[]; readonly maxStep: Measure };
   readonly id?: string; readonly roomId?: string; readonly roomName?: string; readonly name?: string;
   readonly eyeHeight?: Measure; readonly lookDirectionDeg?: number; readonly lightingPreset?: ViewLightingPreset;
   readonly localTimeHours?: number; readonly dayOfYear?: number; readonly exposureOffset?: number;

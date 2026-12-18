@@ -650,8 +650,9 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
       const steps = 5;
       for (let i = 0; i <= steps; i++) {
         const x = (rb * i) / steps;
-        const grow = rb - Math.sqrt(Math.max(0, rb * rb - (rb - x) * (rb - x)));
-        rings.push(ring(add3(face, scale3(n, x)), n, w, grownRound(port.size, 2 * (rb - grow))));
+        // The entry has one extra radius per side. The last ring must meet the branch face.
+        const flare = rb - Math.sqrt(Math.max(0, rb * rb - (rb - x) * (rb - x)));
+        rings.push(ring(add3(face, scale3(n, x)), n, w, grownRound(port.size, 2 * flare)));
       }
       return { ...base, tubes: [{ rings, faceted: false }] };
     }

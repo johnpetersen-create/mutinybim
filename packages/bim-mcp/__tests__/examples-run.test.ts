@@ -16,8 +16,8 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, buildViewScene, builtinPartType, elementsAabb, executeCommand, fieldText, lengthText, runNeighbours, sceneToSvg, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
+import { buildSheetSceneFor, buildViewScene, builtinPartType, elementsAabb, executeCommand, fieldText, lengthText, runNeighbours, sceneToSvg, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, referenceTopic, searchReference, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWith, type ExampleRun } from "../src/examples";
 import { starterModel } from "../src/cli";
@@ -82,6 +82,56 @@ describe("examples: every showcase script runs through the core tools", () => {
     const named = ofKind(m, "level").filter((l) => field<string>(l, "name") === "Level 1");
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
+
+  it("finds, calibrates and reopens the example plan on the starter level without duplicating it", async () => {
+    const place = referenceTopic("Imports")!.example;
+    const list = referenceTopic("documents.underlays")!.example;
+    const placed = await runExample(place, { repoRoot: REPO_ROOT, start: "starter" });
+    const drawings = ofKind(placed.model, "drawing_underlay");
+    expect(drawings).toMatchObject([{
+      levelId: "level-1", source: { format: "pdf", page: 1 }, calibration: { mmPerUnit: 50 },
+    }]);
+    for (const source of [list, place]) {
+      const reopened = await runExample(source, { repoRoot: REPO_ROOT, start: placed.model });
+      expect(reopened.steps).toBe(0);
+      expect(reopened.report).toMatchObject([{ value: [{ id: drawings[0]?.id, page: 1, calibrated: true }] }]);
+    }
+    const revised = place.replace('"1".repeat(64)', '"2".repeat(64)');
+    const changed = await runScriptThroughCoreTools(placed.model, revised, { repoRoot: REPO_ROOT, apply: false });
+    expect(changed.preview).toMatchObject({ status: "stopped", nothing_changed: true });
+    expect(changed.preview?.message).toContain("Review the changed page");
+    expect(changed.preview?.apply_with).toBeUndefined();
+  }, 120_000);
+
+  it("does not reuse a vertical PDF section as a floor plan on its original level", async () => {
+    const section = withUpgradePolicy(() => true, () => executeCommand(starterModel("section"), {
+      type: "place_underlay", underlayId: "section-page", levelId: "level-1",
+      source: { format: "pdf", provider: "example.synthetic", ref: "a101", page: 1, name: "Section", sourceDigest: "sha256:" + "1".repeat(64) },
+      placement: {
+        kind: "plane", origin: { x: 0, y: 0, z: 0 },
+        uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 0, z: 1 },
+      },
+    }));
+    if (!section.ok) throw new Error(section.error.message);
+    const recipe = referenceTopic("Imports")!.example;
+    const plan = await runExample(recipe, { repoRoot: REPO_ROOT, start: section.model });
+    expect(ofKind(plan.model, "drawing_underlay")).toHaveLength(2);
+    const reopened = await runExample(recipe, { repoRoot: REPO_ROOT, start: plan.model });
+    expect(reopened.steps).toBe(0);
+    expect(reopened.report).toMatchObject([{ value: [{ hostLevelId: "level-1", calibrated: true }] }]);
+  }, 120_000);
+
+  it.each([
+    ["attach a floor plan PDF", "Imports"],
+    ["calibrate a PDF plan", "Imports"],
+    ["scale a scanned plan", "Imports"],
+    ["trace an existing floor plan", "Imports"],
+    ["list linked drawings", "documents.underlays"],
+    ["show existing underlays", "documents.underlays"],
+    ["which PDF pages are linked", "documents.underlays"],
+  ])("finds %s in the first three results", (query, expected) => {
+    expect(searchReference(query, 3).map(hit => hit.name)).toContain(expected);
+  });
 
   it("civil-swept-terrain replays grades and all four clearance cases without an edit", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["civil-swept-terrain"] ?? "", {
@@ -365,6 +415,11 @@ describe("examples: every showcase script runs through the core tools", () => {
     const result = await run("part-on-its-side");
     expect(result.report).toEqual([{ label: "L unit on its side", value: { "OS-1 in the open corner": 0, "OS-2 through the foot": 1 } }]);
     expect(ofKind(result.model, "part").map((p) => field<string>(p, "mount"))).toEqual(["on_side"]);
+  }, 120_000);
+
+  it("railing-pieces: a pipe under a sloped stair rail is clear, one through the rail clashes", async () => {
+    const result = await run("railing-pieces");
+    expect(result.report).toEqual([{ label: "Stair railing of pieces", value: { pieces: 6, "sloped pieces": 1, "SR-1 under the rail": 0, "SR-2 through the rail": 1 } }]);
   }, 120_000);
 
   it("part-on-its-side runs on the Showcase, beside its own parts on their side", async () => {

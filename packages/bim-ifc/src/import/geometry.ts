@@ -625,6 +625,17 @@ export class GeometryReader {
     }
   }
 
+  /** One item of a body read on its own, as `readRepresentation` reads each (a piece of several, `pieceEvidence`). */
+  readItem(item: StepToken, frame: Frame): ShapeReading {
+    const out: ShapeReading = { extrusions: [], points: [], unread: null };
+    try {
+      this.item(item, frame, out, 0, {});
+    } catch {
+      out.unread ??= UNREADABLE_ITEM;
+    }
+    return out;
+  }
+
   /** Representations to read: the Body ones (else Box, else every one). */
   bodyFirst(reps: readonly StepToken[]): readonly StepToken[] {
     const id = (rep: StepToken) => {

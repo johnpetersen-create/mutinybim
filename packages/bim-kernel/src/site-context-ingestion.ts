@@ -358,7 +358,7 @@ function drapeFromCentre(
       maxY: roundMm(centre.y + h / 2),
     },
     ...(opacity !== undefined ? { opacity } : {}),
-    ...(turn !== 0 && turn !== -0 ? { rotationDeg: turn } : {}),
+    ...(turn !== 0 ? { rotationDeg: turn } : {}),
     ...credit("attribution"),
     ...credit("provider"),
     ...credit("capturedOn"),

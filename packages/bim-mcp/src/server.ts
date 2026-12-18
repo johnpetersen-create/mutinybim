@@ -129,7 +129,9 @@ const coreInstructions = () =>
   "Nothing changes until the person approves; one result is one undo step. Pass base_revision = the revision you read; a stale preview is refused and you run it again. " +
   "Send a script's text once: when an answer carries script_id, name the script by it afterwards (script: { id }), and fix an error with script: { id, replace: [{ old, new }] } instead of sending it again.";
 
-const VALIDATION_KEYS = new Set(["$schema", "minLength", "maxLength", "minItems", "maxItems", "pattern"]);
+// Keep minimum string lengths so clients can distinguish a usable identifier
+// or source from an empty placeholder before they submit a tool call.
+const OMITTED_SCHEMA_KEYS = new Set(["$schema", "maxLength", "minItems", "maxItems", "pattern"]);
 const SCHEMA_MAPS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
 
 function isPlainStringSchema(value: unknown): boolean {
@@ -142,7 +144,7 @@ function listedSchema(schema: unknown): unknown {
   if (!schema || typeof schema !== "object") return schema;
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
-    if (VALIDATION_KEYS.has(key) || (key === "maximum" && value === Number.MAX_SAFE_INTEGER)) continue;
+    if (OMITTED_SCHEMA_KEYS.has(key) || (key === "maximum" && value === Number.MAX_SAFE_INTEGER)) continue;
     if (SCHEMA_MAPS.has(key)) {
       result[key] = Object.fromEntries(Object.entries(value).map(([name, field]) => [name, listedSchema(field)]));
     } else if (key === "default" || key === "const" || key === "enum" || key === "examples") {
