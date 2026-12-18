@@ -112,17 +112,19 @@ jobs:
           if-no-files-found: ignore
 
   test:
-    name: Unit tests (${{ matrix.shard }}/2)
+    name: Unit tests (${{ matrix.shard }}/3)
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        # Three shards of about 22 minutes each (tools/jest/sequencer.cjs splits by measured time),
+        # so a runner 1.5x slower than usual still finishes inside the limit.
+        shard: [1, 2, 3]
     env:
       CI_JOB_KEY: test-${{ matrix.shard }}
-      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/2)
+      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/3)
       MUTINYBIM_TEST_S3_ENDPOINT: http://127.0.0.1:19000
       MUTINYBIM_TEST_S3_KEY: &s3key testkey
       MUTINYBIM_TEST_S3_SECRET: &s3secret testsecret123
@@ -155,7 +157,7 @@ jobs:
           MUTINYBIM_PERF_BUDGETS: relative
         run: |
           $REPORT --kind jest --name "Jest" --json "$RUNNER_TEMP/ci-artifacts/jest-results.json" -- \
-            npx jest --shard=${{ matrix.shard }}/2 --maxWorkers=2 --workerIdleMemoryLimit=1GB \
+            npx jest --shard=${{ matrix.shard }}/3 --maxWorkers=2 --workerIdleMemoryLimit=1GB \
               --json --testLocationInResults --outputFile="$RUNNER_TEMP/ci-artifacts/jest-results.json"
       - name: Upload the full log
         if: failure() || cancelled()
