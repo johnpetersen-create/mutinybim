@@ -6,7 +6,7 @@ import type { ImportGeometry, ImportPoint } from "./types";
 const EPS_MM = 1e-6;
 /**
  * The most a file's stated precision may widen recognising a level (its bottom and top) in faces: a hundredth of a
- * millimetre, and never more than 1/200 of the shape's height, so a stored height is off by under 0.5%. A precision that
+ * millimetre, and never more than 1/200 of the shape's height, at its bottom and at its top, so a stored height is off by under 1%. A precision that
  * is missing, not a number, zero, negative or below `EPS_MM` leaves it at `EPS_MM`.
  */
 export const MAX_LEVEL_TOLERANCE_MM = 0.01;
