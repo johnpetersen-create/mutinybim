@@ -587,6 +587,7 @@ describe("bim-script rendering kit", () => {
             roomId: spaceId,
             name: "Studio North Look",
             eyeHeight: units.m(1.75),
+            walkProfile: { bands: [units.mm(50), units.m(1.1)], maxStep: units.mm(13) },
             lookDirectionDeg: 90,
           });
 
@@ -626,6 +627,8 @@ describe("bim-script rendering kit", () => {
       expect(lobbyWalk.props?.camera3d?.target.z).toBe(1680);
 
       const studioWalk = model.elements["v-walk-studio"] as ViewElement;
+      expect(lobbyWalk.props?.walkProfile).toBeUndefined();
+      expect(studioWalk.props?.walkProfile).toEqual({ eyeHeightMm: 1750, bandsMm: [50, 1100], maxStepMm: 13 });
       expect(studioWalk.name).toBe("Studio North Look");
       expect(studioWalk.props?.visualStyle).toBe("realistic");
       expect(studioWalk.props?.level).toBe("Level 2");

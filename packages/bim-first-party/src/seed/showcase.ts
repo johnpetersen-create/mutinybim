@@ -208,6 +208,7 @@ import { showcasePrecastBay, showcasePrecastBeam, showcasePrecastSheet, showcase
 import { showcaseBeamConcreteSheet, showcaseConcreteTieBeams } from "./showcase-beam-concrete";
 import { showcaseFootingBodies, showcaseFootingBodiesSheet } from "./showcase-footing-bodies";
 import { PARTS_ON_SIDE_SYSTEM, showcasePartsOnSide, showcasePartsOnSideSheet } from "./showcase-parts-on-side";
+import { showcaseRailingPieces, showcaseRailingPiecesSheet } from "./showcase-railing-pieces";
 import { showcaseSunkenBasin, showcaseSunkenBasinSheet } from "./showcase-sunken-basin";
 import { RISER_TAKEOFF_SYSTEM, showcaseDuctRiserTakeoffRuns, showcaseDuctRiserTakeoffSheet } from "./showcase-duct-riser-takeoffs";
 import { RISER_CAP_SYSTEM, showcaseDuctRiserCap, showcaseDuctRiserCapRuns, showcaseDuctRiserCapSheet } from "./showcase-duct-riser-cap";
@@ -3093,6 +3094,23 @@ function buildShowcase(modelId: string): ModelState {
           interiorSpotShadows: true,
           exposureOffset: 0.15,
         },
+      },
+    },
+    // Walk north to stair-main. The low body stops short of the first riser.
+    {
+      type: "create_3d_view",
+      viewId: "view-3d-walkthrough-low-body",
+      name: "3D Walkthrough [Low body] — Stair 1 approach",
+      walkProfile: { eyeHeightMm: 1200, bandsMm: [50, 250, 450, 740, 1100], maxStepMm: 13 },
+      cropBox: { center: { x: Math.round(30 * FT), y: Math.round(18 * FT), z: 1800 }, halfSize: { x: 1950, y: 3200, z: 2000 }, rotationDeg: 0 },
+      showCropBox: false,
+      projection: "perspective",
+      camera: {
+        eye: { x: Math.round(31.8 * FT), y: Math.round(9 * FT), z: 1200 },
+        target: { x: Math.round(31.8 * FT), y: Math.round(15.2 * FT), z: 300 },
+        up: { x: 0, y: 0, z: 1 },
+        fovDeg: 62,
+        orthoHeightMm: 2400,
       },
     },
     {
@@ -7637,6 +7655,9 @@ function buildShowcase(modelId: string): ModelState {
   // G-909: an L-shaped unit and two sleepers laid on their side, drawn and clash-checked as their own shape.
   m = runCmds(m, showcasePartsOnSide());
   m = runCmds(m, showcasePartsOnSideSheet(m));
+  // G-910: a stair railing and a balcony railing as an IFC railing of several solids comes in, each piece exact.
+  m = runCmds(m, showcaseRailingPieces());
+  m = runCmds(m, showcaseRailingPiecesSheet(m));
   m = runCmds(m, showcaseDuctRiserTakeoffRuns());
   m = runCmds(m, showcaseDuctRiserTakeoffSheet(m));
   m = runCmds(m, showcaseTypicalFloorUnit(m));
@@ -7701,6 +7722,21 @@ function buildShowcase(modelId: string): ModelState {
   // A-1097: printed 3D views draw the pavilion's floors, roof and ceiling as solids that hide what is behind them.
   m = runCmds(m, showcasePrinted3dFloors());
   m = runCmds(m, showcasePrinted3dFloorsSheet());
+  // A-1100 uses the saved camera and the existing main stair. No extra obstacles or quantities.
+  m = runCmds(m, [
+    { type: "create_sheet", sheetId: "sheet-a1100", number: "A-1100", name: "STAIR 1 WALKTHROUGH", discipline: "architecture", group: "Architectural", sortOrder: 1100, titleBlock: "ansi_b_mutinybim" },
+    { type: "place_viewport", viewportId: "vp-a1100", sheetId: "sheet-a1100", viewId: "view-3d-walkthrough-low-body", center: { x: 232, y: 135 }, scale: 32 },
+    {
+      type: "create_text_note", itemId: "note-a1100", ownerId: "sheet-a1100", at: { x: 20, y: 30 }, width: 140, textSize: 3,
+      paragraphs: [
+        { runs: [{ text: "STAIR 1   /   LOW BODY", bold: true }] },
+        { runs: [{ text: "Open the saved 3D Walkthrough [Low body] view. Press W to approach Stair 1. The body should stop before the first riser. Press Escape to leave the walk." }] },
+        { runs: [{ text: "WALK PROFILE", bold: true }] },
+        { runs: [{ text: "The lowest ray passes just above the allowed step. Higher rays sample the body up to just below eye level. A thin ledge can fit between rays." }] },
+        { runs: [{ text: "Use rendering.walkthroughPreset in BIMScript to set the eye height, probe bands and maximum step for another room. This is a navigation preview only." }] },
+      ],
+    },
+  ]);
   m = runCmds(m, showcaseVentHeaderRuns(m));
   m = runCmds(m, showcaseVentHeaderRegrade(m));
   m = runCmds(m, showcaseVentHeaderSlopeSheet(m));

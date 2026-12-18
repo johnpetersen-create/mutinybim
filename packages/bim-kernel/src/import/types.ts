@@ -105,6 +105,21 @@ export interface ImportGeometry {
      */
     readonly precisionMm?: number;
   };
+  /**
+   * Set when the reader traced the uncut product to several separate solids (a railing's posts, rails and balusters),
+   * each read on its own as `boxEvidence` reads one: its extrusion (`extrusions[0]`) or its faces, in world
+   * coordinates. A piece the reader couldn't trace that way says why in `unread`. The kernel still has to match every
+   * piece to a solid it stores; one that doesn't match leaves the whole product linked.
+   */
+  readonly pieces?: readonly ImportPiece[];
+}
+
+/** One solid of several in a product's shape (`ImportGeometry.pieces`). */
+export interface ImportPiece {
+  readonly extrusions: readonly ImportExtrusion[];
+  readonly boxEvidence?: ImportGeometry["boxEvidence"];
+  /** Why this piece couldn't be traced to one exact extrusion or mesh of simple faces, when it couldn't. */
+  readonly unread: string | null;
 }
 
 /** An opening without a usable fill, a recess or a projection the file gives a product (`ImportProduct.features`). */

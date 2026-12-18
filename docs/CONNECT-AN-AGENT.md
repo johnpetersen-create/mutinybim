@@ -316,6 +316,14 @@ the tools keep each script it sends and give it a short id:
 | `script: { id, replace: [{ old, new }] }` | A fix after an error. `old` is exact text that is in the script once (`all: true` changes every place). A replacement that isn't found, or is found more than once, changes nothing and says which one. The answer carries the changed script's own id. |
 | `script: { key, version }` | A script saved in the library. |
 
+If a reply contains `script_id` but your connector only offers `source` or
+`key`, refresh its tool definitions. Check `tools/list` on a fresh connection
+to the same server. The `script` input on the check, run, apply and save tools
+should accept `{ id }`. If the field is still missing, ask the connector
+owner to update the schema. Keep the preview pending until the connector
+can send `apply_with.args` unchanged, including its branch and any receipt.
+If the preview expires, run the script again and review the new result.
+
 What an id is tied to, so nothing can be swapped between the preview you saw
 and the change you approve:
 

@@ -293,6 +293,38 @@ export default defineScript({
 });
 ```
 
+## Round duct saddle on a spiral main
+
+Seats a conical tap and a straight collar on a round duct. Inspect the curved rim in 3D.
+
+Run it: `npm run example -- round-duct-saddle`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/round-duct-saddle.ts`](../../packages/bim-script/examples/round-duct-saddle.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** View the host edge of two taps on a round duct. No sheet metal allowances. */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Synthetic round takeoff comparison for checking the saddle profile in 3D." });
+    const { ft, in: inch } = units;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const at = (x: number, y: number) => ({ x: ft(x + 1320), y: ft(y + 820) });
+    const run = { level, domain: "duct", height: ft(10), system: { id: "saddle-air", kind: "exhaust_air", name: "Round takeoffs" } } as const;
+    const main = routes.along(ctx, { ...run, id: "saddle-main", size: routes.round(inch(12)), points: [at(0, 0), at(20, 0)] });
+    for (const [id, x, family] of [["saddle-flare", 5, "duct.tap.conical"], ["saddle-collar", 15, "duct.tap.straight"]] as const) {
+      routes.branch(ctx, { ...run, id, trunk: main.segment(1), size: routes.round(inch(6)),
+        fittings: { branch_round: { family } }, points: [at(x, 0), at(x, 6)] });
+    }
+    ctx.report("Hosted taps", routes.hostedOn(ctx, main.segment(1)));
+    ctx.label("Compare round takeoff seats on a 12 in main");
+  },
+});
+```
+
 ## Duct top/bottom face taps and SMACNA tees
 
 Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.
@@ -449,6 +481,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Compare opposed exhaust takeoffs on a riser and a level main, including the round corridor bellmouth." });
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
     const ea = { id: "ea-shaft", kind: "exhaust_air", name: "Unit Exhaust" } as const;
     const branchHeight = ft(8.5);
@@ -486,13 +519,14 @@ export default defineScript({
       points: [at(20, 20), at(20, 14)],
     });
 
-    // 3. A corridor branch off the east face at the same height: 4" wide on an 8" face clears the corner.
+    // 3. A corridor branch off the east face at the same height: 8" bellmouth entry to a 4" round neck.
     const corridor = routes.branch(ctx, {
       id: "ea-corridor",
       trunk: riser.segment(1),
       level,
       domain: "duct",
-      size: routes.rect(inch(4), inch(4)),
+      size: routes.round(inch(4)),
+      fittings: { branch_round: { family: "duct.tap.bellmouth" } },
       system: ea,
       height: branchHeight,
       points: [at(20, 20), at(26, 20)],
@@ -1840,6 +1874,102 @@ export default defineScript({
     });
     ctx.note({ publicNote: "Lay an L-shaped part on its side and check pipes against its real shape, not its box." });
     ctx.label("A part on its side: an L-shaped precast unit, a pipe in its open corner and one through its foot");
+  },
+});
+```
+
+## A railing of many pieces keeps each piece's shape
+
+Saves a stair railing that climbs 30 degrees over 3 m as one part type of six solids built with parts.pieceAlong (two posts, a 50 mm rail on the slope, three balusters), places it, and runs two 2 in. pipes across it: one under the rail between a post and a baluster (inside the railing's box, clear of every piece: no clash) and one through the rail (a hard clash). A solid pushed along its own direction is an oriented_extrusion; 3D, sections, clash, mesh and IFC export read each piece where it is. An IFC railing drawn as separate solids comes in the same way, or stays linked saying which piece isn't exact.
+
+Run it: `npm run example -- railing-pieces`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/railing-pieces.ts`](../../packages/bim-script/examples/railing-pieces.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A railing of many pieces keeps each piece's own shape.
+ *
+ * A part type's simple geometry can hold several solids, each pushed along
+ * its own direction (`parts.pieceAlong`): upright posts, a level or sloped
+ * rail, balusters. An IFC railing the file draws as separate solids comes in
+ * the same way, one part of all its exact pieces (or stays linked, saying
+ * which piece isn't one). The 3D view, sections, clash, mesh export and IFC
+ * export all read each piece where it is, never the box around the railing.
+ *
+ * This script saves a stair railing that climbs 30° over 3 m (two posts, a
+ * 50 mm rail on the slope and three balusters), places it, and runs two
+ * 2 in. pipes across it:
+ *
+ * - SR-1 under the rail, between a post and a baluster: inside the railing's
+ *   box, clear of every piece. No clash.
+ * - SR-2 through the rail: a hard clash.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- railing-pieces`.
+ */
+import { building, checks, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+const { mm, in: inch } = units;
+// Far from the Showcase campus and the other examples.
+const X0 = 918_000;
+const Y0 = 646_000;
+const TYPE = "example.stair-railing";
+const RISE = Math.tan(Math.PI / 6);
+/** A square section `w` across, centred on the line it is pushed along. */
+const square = (w: number): [number, number][] => [[-w / 2, -w / 2], [w / 2, -w / 2], [w / 2, w / 2], [-w / 2, w / 2]];
+/** A post `w` square standing `h` tall from (x, 0, z). */
+const post = (x: number, z: number, w: number, h: number) => parts.pieceAlong({ x: mm(x), y: mm(0), z: mm(z) }, { x: mm(x), y: mm(0), z: mm(z + h) }, square(w));
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { id: "railing-pieces-level", name: "Railing pieces example level", elevation: mm(0) });
+    const geometry = [
+      post(0, 0, 50, 1000),
+      post(3000, 3000 * RISE, 50, 1000),
+      // The rail climbs from the first post's top to the second's, its 50 mm section square across the slope.
+      parts.pieceAlong({ x: mm(0), y: mm(0), z: mm(1000) }, { x: mm(3000), y: mm(0), z: mm(1000 + 3000 * RISE) }, square(50)),
+      ...[750, 1500, 2250].map((x) => post(x, x * RISE, 20, 950)),
+    ];
+    ctx.edit({
+      type: "save_part_types",
+      label: "A stair railing of posts, a sloped rail and balusters",
+      types: [{
+        typeId: TYPE,
+        definition: {
+          familyName: "Stair railing", typeName: "30 degree, 3 m", category: "generic",
+          typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+          geometry,
+          symbol: [{ kind: "line", from: [0, 0], to: [3000, 0] }],
+          tagFields: ["mark"],
+          source: { kind: "script", key: "railing-pieces" },
+        },
+      }],
+    });
+    const railing = equipment.place(ctx, { level, type: TYPE, at: { x: mm(X0), y: mm(Y0) }, mark: "SR" });
+
+    const pipe = (mark: string, x: number, z: number) =>
+      routes.along(ctx, {
+        level, domain: "pipe", size: routes.pipe(inch(2), "copper"), height: mm(z),
+        system: { id: `railing-pieces-${mark}`, kind: "domestic_cold_water", name: mark },
+        points: [{ x: mm(X0 + x), y: mm(Y0 - 800) }, { x: mm(X0 + x), y: mm(Y0 + 800) }],
+      }).segment(1);
+    // At x = 400 the rail's underside is about 1,202 mm up; the pipe's top is about 1,130.
+    const under = pipe("SR-1", 400, 1100);
+    // At x = 1200 the rail's middle line is about 1,693 mm up.
+    const through = pipe("SR-2", 1200, 1000 + 1200 * RISE);
+
+    const hard = (id: string) => checks.clashes(ctx, { ids: [id], types: ["hard"], involving: true }).filter((f) => f.elementIds.includes(railing.id));
+    ctx.report("Stair railing of pieces", {
+      pieces: geometry.length,
+      "sloped pieces": geometry.filter((g) => g.kind === "oriented_extrusion").length,
+      "SR-1 under the rail": hard(under).length,
+      "SR-2 through the rail": hard(through).length,
+    });
+    ctx.note({ publicNote: "Build a railing of posts, a sloped rail and balusters, and check pipes against each piece, not the railing's box." });
+    ctx.label("A railing of pieces: a sloped stair rail, a pipe under it and one through it");
   },
 });
 ```
@@ -10799,9 +10929,9 @@ export default defineScript({
     ctx.label("Riverside Commons presentation flythrough: five realistic shots, captions, title cards and a soundtrack");
 
     // A 120 x 60 ft block: shops and fitness on the ground floor, homes on two floors above.
-    const ground = building.level(ctx, { name: "Level 1", elevation: ft(0) });
-    const l2 = building.level(ctx, { name: "Level 2", elevation: ft(16) });
-    const l3 = building.level(ctx, { name: "Level 3", elevation: ft(27) });
+    const ground = building.level(ctx, { name: "Riverside Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "Riverside Level 2", elevation: ft(16) });
+    const l3 = building.level(ctx, { name: "Riverside Level 3", elevation: ft(27) });
     const box = [at(0, 0), at(120, 0), at(120, 60), at(0, 60)];
     building.walls(ctx, { level: ground, points: box, closed: true, thickness: units.in(10), height: ft(16) });
     building.walls(ctx, { level: l2, points: box, closed: true, thickness: units.in(8), height: ft(11) });
@@ -10812,7 +10942,13 @@ export default defineScript({
     building.spaceInWalls(ctx, { level: ground, inside: at(20, 30), number: "101", name: "Dry cleaner" });
     building.spaceInWalls(ctx, { level: ground, inside: at(60, 30), number: "102", name: "Sandwich shop" });
     building.spaceInWalls(ctx, { level: ground, inside: at(100, 30), number: "103", name: "Fitness" });
-    building.room(ctx, { level: ground, number: "104", name: "Pool deck", outline: [at(124, 0), at(170, 0), at(170, 60), at(124, 60)] });
+    const deck = building.room(ctx, { level: ground, number: "104", name: "Pool deck", outline: [at(124, 0), at(170, 0), at(170, 60), at(124, 60)] });
+
+    // An interactive low-body alternative to the fixed shots. Probe heights and step are measured from the floor.
+    const deckWalk = rendering.walkthroughPreset(ctx, {
+      roomId: deck, eyeHeight: units.m(1.2), lookDirectionDeg: 180,
+      walkProfile: { bands: [units.mm(50), units.mm(450), units.mm(740), units.m(1.1)], maxStep: units.mm(13) },
+    });
 
     // Five realistic shots. Each is a saved 3D view on its own, too.
     const aerial = rendering.realisticView(ctx, { name: "Shot 1 — Aerial", eye: xyz(-140, -160, 150), target: xyz(70, 30, 10), fovDeg: 40, lightingPreset: "afternoon" });
@@ -10843,6 +10979,7 @@ export default defineScript({
     const saved = rendering.flythroughs(ctx).find((f) => f.id === flythrough);
     ctx.report("Flythrough", {
       id: flythrough,
+      deckWalk,
       durationSec: saved?.durationSec,
       shots: saved?.shots.map((s) => `${s.label}: ${s.caption}`),
       unitMix: UNIT_MIX,

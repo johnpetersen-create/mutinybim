@@ -33,7 +33,7 @@ import { buildVectorUnderlayBatches, mountVectorUnderlays } from "./vector-under
 import { buildScalarHeatmapGroup, type ScalarHeatmapOverlay } from "./scalar-heatmap";
 import { SceneLightingController, SCENE_LIGHTING_PRESETS, type SceneLightEmitter, type SceneLightingPreset } from "./scene-lighting";
 import { buildPbrMaterial } from "./pbr-textures";
-import { GameWalkController } from "./game-walk";
+import { bandedHorizontalResolver, GameWalkController, type BandedHorizontalOptions } from "./game-walk";
 import { renderBackendFactory, type RenderBackend, type RenderBackendProgress } from "./render-backend";
 import type { RenderStyleDef } from "./render-style-point";
 import type { VisualAssetDecoderConfig, VisualAssetManager } from "./visual-assets";
@@ -411,7 +411,7 @@ export class ModelViewer3D {
   private readonly lastRenderedCamQuat = new THREE.Quaternion();
   private renderDirty = true;
   /** Grounded first-person walkthrough controller (gravity, stair-stepping, wall collision, pointer lock). */
-  private readonly gameWalk = new GameWalkController();
+  private gameWalk = new GameWalkController();
   private gameWalkOn = false;
   private pendingTeleport: { readonly eye: THREE.Vector3; readonly target: THREE.Vector3 } | null = null;
   private releaseGameWalkMode: (() => void) | null = null;
@@ -3538,6 +3538,17 @@ export class ModelViewer3D {
     this.controls.enabled = true;
     void this.controls.setLookAt(eye.x, eye.y, eye.z, target.x, target.y, target.z, false);
     for (const listener of this.gameWalkListeners) listener(false);
+  }
+
+  /** Change the body used on the next walk. Omit the profile to restore the standing controller. */
+  setGameWalkProfile(profile?: BandedHorizontalOptions & { readonly eyeHeightM: number }): void {
+    const next = new GameWalkController(profile && {
+      eyeHeightM: profile.eyeHeightM,
+      maxStepUpM: profile.maxStepMm / 1000,
+      resolveHorizontal: bandedHorizontalResolver(profile),
+    });
+    this.setGameWalk(false);
+    this.gameWalk = next;
   }
 
   /**

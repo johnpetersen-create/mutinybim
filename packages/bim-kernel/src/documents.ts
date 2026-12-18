@@ -7,7 +7,7 @@ import type { RichTextNote } from "./annotation/rich-text";
 import type { DiagramDefinition } from "./diagrams/definition";
 import type { FieldBlockSpec } from "./blocks/types";
 import type { Discipline, ElementId, ModelElementBase, Partition, Vec2, ViewElement, BimElement } from "./types";
-import type { CropBox3d, View3dCamera } from "./view3d";
+import type { CropBox3d, View3dCamera, WalkProfile } from "./view3d";
 import type { ViewAtmosphere } from "./view-atmosphere";
 import type { Flythrough } from "./flythrough";
 import type { FormScheduleDefinition } from "./schedules/forms/types";
@@ -686,6 +686,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly lastReviewedRevision?: number;
   /** 3D views only: where the view looks from (`view3d.ts`). */
   readonly camera3d?: View3dCamera;
+  /** Foot-relative collision probes for first-person navigation. */
+  readonly walkProfile?: WalkProfile;
   /** 3D views only: the 3D crop box; it crops while `cropView` is on and shows while `showCropBox` is on. */
   readonly cropBox3d?: CropBox3d;
   /** 3D views only: saved lighting, solar time, HDRI environment, exposure, emitter override, and site-context visibility (`view-atmosphere.ts`). */

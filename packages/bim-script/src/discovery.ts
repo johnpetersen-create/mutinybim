@@ -25,7 +25,8 @@ export const SCRIPT_RULES = {
 export const SENDING_SCRIPTS = {
   kind: "topic",
   name: "Sending scripts",
-  summary: "Send a script's text once. Every answer about it carries script_id; later calls name the id instead of sending the text again.",
+  // A stale connector can search even when it cannot send topic or script.id.
+  summary: "Reuse a returned script_id as script.id. If the connector lacks that field, refresh its tool definitions (tools/list). For approval, send apply_with.args unchanged.",
   forms: [
     "script: { source, reads }: the text you wrote. reads may be left out when the script declares them as plain values (reads: { levels: true }).",
     "script: { id }: a script this server already has, by the script_id an answer gave.",
@@ -48,7 +49,7 @@ export const SENDING_SCRIPTS = {
   ],
 } as const;
 
-const SENDING_WORDS = ["script id", "script_id", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id", "inspect script", "read script", "script lines", "script grep"];
+const SENDING_WORDS = ["script id", "script_id", "script.id", "apply_with.args", "tool schema", "tools/list", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id", "inspect script", "read script", "script lines", "script grep"];
 
 /** One kit function, recipe or tool topic by its exact name or topic tag (any case), whole; null when there is none. */
 export function kitTopic(key: string) {

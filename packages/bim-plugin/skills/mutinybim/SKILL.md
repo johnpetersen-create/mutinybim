@@ -95,6 +95,11 @@ that, name it:
 - landing: `apply_with.args` already names the id, and runs with the values
   and selection the preview ran with.
 
+If a reply contains `script_id` but the connector cannot send `script.id`,
+refresh its tool definitions (`tools/list`) on a fresh connection to the
+same server. Keep the preview pending until you can send `apply_with.args`
+unchanged. Never replace its id with source or drop a branch or receipt.
+
 `code: "runner_error"` is the script machine, not the script: run it once
 more by id (`retry_with`) and don't rewrite it. "That preview has expired"
 means the id is too old: send the script again. A server that answers with no
