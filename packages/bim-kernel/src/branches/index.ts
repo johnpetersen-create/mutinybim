@@ -7,4 +7,5 @@ export * from "./merge-types";
 export * from "./merge";
 export * from "./merge-deps";
 export * from "./merge-into";
+export * from "./merge-locks";
 export * from "./merge-refs";

@@ -6,7 +6,7 @@ import { layerSetOf } from "../elements/material-layers";
 import { elementTypeOf } from "../elements/types";
 import { findingRefId, findingSubjects, findingWords, localFindingId, type FindingRef, type FindingSeverity } from "../findings/ref";
 import type { FindingChange, FindingChangeContext, FindingReadContext, FindingSourceRow } from "../findings/sources/point";
-import { materialOf } from "../materials";
+import { materialIn } from "../materials";
 import { organizationOf, phaseCoversOverlap, phasesCoexist, type Organization } from "../organization/model";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
@@ -597,7 +597,7 @@ function wallTagTexts(pw: PreparedWall, elements: Readonly<Record<string, BimEle
     if (layers.name) raw.push(layers.name);
     for (const layer of layers.layers) {
       raw.push(layer.materialId);
-      const mat = materialOf(layer.materialId);
+      const mat = materialIn(elements, layer.materialId);
       if (mat?.name) raw.push(mat.name);
     }
   }

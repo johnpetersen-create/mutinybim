@@ -114,7 +114,7 @@ function fillFineGrain(
 }
 
 export function proceduralMaterialMaps(pattern: MaterialPattern | undefined, colorHex: string, materialId?: string): ProceduralMaps | null {
-  if (!pattern || pattern === "solid" || pattern === "glass") return null;
+  if (!pattern || pattern === "solid" || pattern === "glass" || pattern === "water") return null;
   const isStandingSeam = pattern === "metal" && Boolean(materialId && /(standing|roof|cladding|zinc)/i.test(materialId));
   const constrained = getDeviceBudgets().tier === "constrained";
   const size = constrained ? 256 : 512;

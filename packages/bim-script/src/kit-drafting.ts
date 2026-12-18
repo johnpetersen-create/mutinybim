@@ -177,6 +177,12 @@ export interface DraftRegionSpec extends DraftStyleSpec {
   readonly hatch?: HatchPattern;
   /** Ink tone for figure-ground hierarchy: `"ink"` (default black), `"halftone"` (mid-grey), or `"screened"` (light grey). */
   readonly tone?: RegionTone;
+  /**
+   * Shade of a solid fill (`hatch: "solid"`), 0 black to 1 white; default 0.8 (light grey). `0` is a
+   * solid black fill (a black band on a cover sheet, a poché), `0.5` a mid grey. A `tone` other than
+   * ink lightens it.
+   */
+  readonly grey?: number;
   /** Opaque white masking region hiding geometry behind it. */
   readonly masking?: boolean;
   /** Draw boundary outline around region (default true). */
@@ -834,7 +840,7 @@ export const drafting = {
     return itemId;
   },
 
-  /** Draws a CAD hatched/filled or opaque white masking region (accepts `points` or `rect`, plus `hatch` and `tone`). */
+  /** Draws a CAD hatched/filled or opaque white masking region (accepts `points` or `rect`, plus `hatch`, `tone` and, for a solid fill, `grey`: 0 black to 1 white). */
   region(ctx: ScriptContext, spec: DraftRegionSpec): string {
     const owner = ownerOf(ctx, spec.view, "drafting.region");
     let pts: Vec2[];
@@ -851,6 +857,11 @@ export const drafting = {
     } else {
       throw new ScriptRunError("drafting.region requires `points` (>= 3 vertices) or `rect`.");
     }
+    if (spec.grey !== undefined) {
+      if (typeof spec.grey !== "number" || !Number.isFinite(spec.grey) || spec.grey < 0 || spec.grey > 1) throw new ScriptRunError(`drafting.region: grey is a shade from 0 (black) to 1 (white); it is ${String(spec.grey)}.`);
+      if (spec.masking) throw new ScriptRunError("drafting.region: a masking region is always white; drop grey, or drop masking for a solid fill.");
+      if ((spec.hatch ?? "diagonal") !== "solid") throw new ScriptRunError(`drafting.region: grey shades a solid fill; set hatch: "solid" (the hatch is "${spec.hatch ?? "diagonal"}").`);
+    }
     const itemId = spec.id ?? ctx.id("reg");
     const spacingMm = spec.spacing ? mm(spec.spacing, "region.spacing") : undefined;
     ctx.edit({
@@ -863,6 +874,7 @@ export const drafting = {
         pattern: spec.masking ? "solid" : (spec.hatch ?? "diagonal"),
         ...(spec.masking ? { masking: true } : {}),
         ...(spec.tone ? { tone: spec.tone } : {}),
+        ...(spec.grey !== undefined ? { grey: spec.grey } : {}),
         ...(spec.boundary !== undefined ? { boundary: spec.boundary } : {}),
         ...(spacingMm !== undefined ? { spacingMm } : {}),
       },

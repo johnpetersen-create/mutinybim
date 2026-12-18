@@ -74,9 +74,13 @@ export interface BranchMergeIntoSpec {
   /** The branch that receives it (id or exact name). Never `"main"`: use `branches.proposeMerge`. */
   readonly target: string;
   readonly summary?: string;
-  /** Conflict resolutions (`ours` = target, `theirs` = source, `custom` = `value`). */
+  /**
+   * Conflict resolutions (`ours` = target, `theirs` = source, `custom` = `value`). `ours` on the whole element also
+   * keeps the target's copy of an element without a conflict (an auto-merged or plain incoming change), for example one
+   * locked or pinned on the target (`locked_on_target`). The preview reports each as applied, not applied or unmatched.
+   */
   readonly resolutions?: readonly BranchRebaseResolution[];
-  /** Close the source after the merge lands (its history is kept). */
+  /** Close the source after the merge lands (its history is kept). Requires edit access to the source. */
   readonly closeSource?: boolean;
 }
 
@@ -280,9 +284,11 @@ export const branches = {
 
   /**
    * Requests merging one hosted branch into another (#1339): `source` (default: the current branch) into `target`.
-   * Never into Main (refused: use `branches.proposeMerge`). The preview lists creates, edits, deletes and conflicts;
-   * a person approves every merge, which lands as one revision on the target. Resolve conflicts with `resolutions`
-   * (`ours` = target, `theirs` = source, `custom` = `value`).
+   * Never into Main (refused: use `branches.proposeMerge`). The preview lists creates, edits, deletes and conflicts,
+   * including every element the merge would change that is locked or pinned on the target (`locked_on_target`, with
+   * the lock's kind, reason and who locked it), since landing it would be refused. A person approves every merge,
+   * which lands as one revision on the target. Resolve conflicts with `resolutions` (`ours` = target, `theirs` =
+   * source, `custom` = `value`); `ours` on a whole element also keeps the target's copy of one without a conflict.
    */
   mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void {
     const target = validateBranchText(spec?.target, "Merge target", 80);

@@ -80,9 +80,11 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "CAD link": { stage: "exchange" },
   "Hosted model branching": { stage: "setup" },
   "Photorealistic rendering, PBR materials & walkthroughs": { stage: "document" },
+  "Pool, fountain or pond (water as a material)": { stage: "model", packs: ["civil", "architecture"] },
   "Precast concrete framing and its concrete volume": { stage: "model", packs: ["struct"] },
   "Beam concrete volume": { stage: "document", packs: ["struct"] },
   "Steel members with their own section": { stage: "model", packs: ["struct"] },
+  "A part on its side": { stage: "model" },
   "Line-of-sight study": { stage: "check" },
 } satisfies Record<AuthoredRecipeName, RecipePlanning>;
 

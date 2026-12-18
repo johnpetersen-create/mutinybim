@@ -373,6 +373,19 @@ describe("script-sent-once", () => {
     expect(compactReferenceHints(index, ["frame"], () => undefined, size).tasks).toEqual(tasks);
   });
 
+  it("retains namespace counts and topics when a verified task repeats its title's words out of order", () => {
+    const tasks = {
+      "linked levels": "Levels from a linked model",
+      "review review": "Review each annotation in the shared drawing once",
+      "other title": "Title for the other case from a different task",
+    };
+    const resolve = (term: string) => term === "other title" ? "Another recipe" : tasks[term as keyof typeof tasks];
+    const index = { kit: ["frame (24): beam", "views (2): linked"], tasks, examples: ["sample"] };
+    const short = { ...index, tasks: { ...tasks, "linked levels": "linked levels" } };
+    expect(compactReferenceHints(index, ["frame", "views"], resolve, JSON.stringify(short).length + 1)).toEqual(short);
+    expect(index.tasks["linked levels"]).toBe("Levels from a linked model");
+  });
+
   it("keeps the namespace hint when an exact topic can still distinguish the recipe", () => {
     const task = "load path";
     const name = "Follow gravity through the frame";

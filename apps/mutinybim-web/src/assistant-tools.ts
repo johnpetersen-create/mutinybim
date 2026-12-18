@@ -662,7 +662,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         const returned = await reviewReturned();
         if (returned) return returned;
         if (asked.answer === "approved") return { approved: true, by: "person" };
-        if (asked.answer === "declined") return { approved: false, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
+        if (asked.answer === "declined") return { approved: false, declined: true, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
         return { approved: false, message: `Not applied yet: waiting for ${person.display_name} to approve it at ${origin}/approvals/${asked.item.id}. Tell them to open that link and press Approve, then send exactly the same request again. Nothing changed.` };
       },
     };

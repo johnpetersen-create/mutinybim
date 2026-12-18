@@ -86,7 +86,11 @@ export interface RouteSpec {
   readonly turnAtStart?: boolean;
   readonly capEnd?: boolean;
   readonly zone?: string;
-  readonly fittings?: RouteRun["fittings"];
+  /**
+   * A family per slot over the system's defaults: `{ elbow_round: { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } } }`.
+   * A family's id alone is shorthand for `{ family }` (its parameters at their defaults): `{ elbow_round: "duct.elbow.round_smooth" }`.
+   */
+  readonly fittings?: RouteFittingsSpec;
   /**
    * Gravity drains and vents: the fall of level legs (`{ rise: units.in(0.25), per: units.ft(1) }` is 1/4 in per foot).
    * Absent: a drain takes the system's minimum for the size (the kernel's slope rule); a vent stays level.
@@ -145,6 +149,17 @@ function mm(m: Measure, what: string): number {
   return Math.round(measureIn(m, "mm") * 1000) / 1000;
 }
 
+/** A route's `fittings` as a script writes them: per slot, `{ family, params? }`, or the family's id alone. */
+export type RouteFittingsSpec = Partial<Record<FittingSlot, NonNullable<RouteRun["fittings"]>[FittingSlot] | string>>;
+
+/**
+ * The route command's `fittings`: a family id given alone becomes `{ family }` (the shorthand the refusals used to
+ * print, and what agents send), so it routes rather than being refused as "expected object, received string".
+ */
+function routeFittings(fittings: RouteFittingsSpec): RouteRun["fittings"] {
+  return Object.fromEntries(Object.entries(fittings).map(([slot, choice]) => [slot, typeof choice === "string" ? { family: choice } : choice])) as RouteRun["fittings"];
+}
+
 function command(ctx: ScriptContext, spec: RouteSpec, overrides: Partial<RouteRun> = {}): RouteRun {
   return {
     type: "route_run",
@@ -161,7 +176,7 @@ function command(ctx: ScriptContext, spec: RouteSpec, overrides: Partial<RouteRu
     ...(spec.turnAtStart ? { turnAtStart: true } : {}),
     ...(spec.capEnd ? { capEnd: true } : {}),
     ...(spec.zone ? { zone: spec.zone } : {}),
-    ...(spec.fittings ? { fittings: spec.fittings } : {}),
+    ...(spec.fittings ? { fittings: routeFittings(spec.fittings) } : {}),
     ...(spec.slope ? { slopeInPerFt: slopeInPerFt(spec.slope) } : {}),
     ...(spec.flow ? { flow: spec.flow } : {}),
     ...(spec.pumped !== undefined ? { pumped: spec.pumped } : {}),
@@ -222,7 +237,8 @@ export interface DuctBankSpec {
   /** Cap the far end of every way (spares). */
   readonly capEnds?: boolean;
   readonly zone?: string;
-  readonly fittings?: RouteRun["fittings"];
+  /** As `routes.along`'s: a family per slot, or its id alone as shorthand for `{ family }`. */
+  readonly fittings?: RouteFittingsSpec;
   /** New ids start with this; each way is `<id>-r<row>c<col>`. */
   readonly id?: string;
 }

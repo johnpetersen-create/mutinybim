@@ -66,6 +66,7 @@ export { branches, MERGE_INTO_MAIN_SCRIPT_ERROR, type OwnRevision, type BranchUn
 export * from "./self-clash";
 export * from "./native-first-check";
 export * from "./lint";
+export { sheetNameWarnings, sheetReadsWarnings, type SheetCheckWarning } from "./sheet-check";
 export * from "./preflight";
 export { ctxFirstKitCalls, type CtxFirstKitCall } from "./kit-ctx";
 export * from "./reference";

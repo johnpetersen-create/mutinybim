@@ -16,6 +16,19 @@ Check what bim_apply_output saved using an independent read of the same model an
 
 Uses: `ctx.edit`, `ctx.report`, `documents.sheet`
 
+## Pool, fountain or pond (water as a material)
+
+Task: realistic rendering
+
+A body of water is a basin floor with a slab of water over it whose top is the water line. A water material on that slab (civil.water_pool, civil.water_pond, civil.water_fountain, civil.water_retention) is see-through in realistic views (IOR 1.33, tinted with depth), a flat colour in shaded ones, and draws the water symbol in plan.
+
+1. Basin: building.floor with classId civil.basin_base for the basin floor with baseOffset below the level (a pool 5 ft down; tile it), and building.walls round it with base: { offset } and a height up to the deck's underside. Use classId civil.site_surface for the deck and lawn. Cut the deck with holes: [basin outline]. A pond needs no walls: a thick ground slab (the lawn) with the pond cut out of it is the bank.
+2. Water: building.floor with classId civil.water_body for separate volume takeoff outside building floor area, over the same outline with baseOffset = the water line (6 in. below a pool deck) and thickness = the depth to the floor; then rendering.setMaterial(ctx, waterSlab, "civil.water_pool") (validated) or pass material directly.
+3. rendering.materials(ctx, { pattern: "water" }) lists the water materials; for a liquid body use supportsPlacement: false. Use ripples (still, gentle or agitated) for texture and surfaceHatch "water" for the plan symbol. A top finish alone leaves the supporting slab intact.
+4. Plans: give the view a viewBottom below the basin floor to see it. Realistic: rendering.realisticView. A rectangular pool may add rendering.setMaterialPlanarReflection; not an irregular pond (the reflection covers its bounding rectangle).
+
+Uses: `building.floor`, `building.walls`, `rendering.materials`, `rendering.setMaterial`, `rendering.realisticView`, `documents.planView`
+
 ## Part definition
 
 Task: parts
@@ -380,6 +393,18 @@ Read the concrete volume of footings of every kind (pad, strip or wall footings,
 3. documents.scheduleRows: cells["qto.volume"] is m³ (null when a footing other than a pad states no thickness); totals["qto.volume"] is the sum.
 
 Uses: `building.footing`, `documents.schedule`, `documents.scheduleRows`
+
+## A part on its side
+
+Task: part on its side
+
+Lay a part on its side (mount: "on_side"). A part type's extrusion (an outline pushed up: every prism brought in from IFC, and many catalogue parts) then lies along the part's x, its outline the cross-section, from the part's point back along x for the extrusion's height. The 3D view, sections, elevations, picking, clash, mesh export and IFC export keep that shape; plan, tags, travel and quantities read its box, which is its plan rectangle. A prism lying level in an IFC file comes in this way, every face checked; a tilted or slanted one, a cylinder lying down, and a beam, column or member lying down stay linked with the reason.
+
+1. ctx.edit({ type: "save_part_types" }) with a definition whose geometry is one { kind: "extrusion", profile, z, height }: on its side, the profile's x is the height above the part's base and its y is across.
+2. equipment.place with mount: "on_side" (and rotationDeg to turn it in plan).
+3. checks.clashes with ids and involving: true: something in the empty part of the outline's box does not clash; through its material it does.
+
+Uses: `equipment.place`, `checks.clashes`
 
 ## Precast concrete framing and its concrete volume
 
@@ -833,11 +858,12 @@ Assign PBR materials and multi-layer assemblies, attach GLB visual assets, and c
 
 1. Discover registered PBR materials via `rendering.materials(ctx, { pattern?, query? })`, cross-trade visual assets via `rendering.visualAssets(ctx, { domain?, featured?, query? })`, and multi-layer envelope assemblies via `rendering.layerSets(ctx, { query? })` (which includes total thickness and ISO 6946 R-value / U-value).
 2. Assign an assembly with `rendering.setLayerSet(ctx, elementIds, layerSetId)` (driving exterior/interior/top/bottom 3D finishes and thermal calcs from one source of truth), or override individual faces via `rendering.setFaceMaterials(ctx, elementIds, { exterior, interior, top, bottom })`.
-3. Bind curated or custom glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachLibraryAsset(ctx, partTypeId, assetId)` or `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
-4. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
-5. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
+3. When no add-on has the finish or assembly, make it in the model: `rendering.defineMaterial(ctx, { id: "project.<word>", name, color, roughness, pattern, tile, rPerInch | thermalConductivityWPerMK, … })` and `rendering.defineLayerSet(ctx, { id, name, layers })`. No code change: they are model records every reader resolves (worked example: project-materials-assemblies).
+4. Bind curated or custom glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachLibraryAsset(ctx, partTypeId, assetId)` or `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
+5. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
+6. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
 
-Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
+Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.defineMaterial`, `rendering.defineLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
 
 ## Connector end types
 
@@ -885,7 +911,7 @@ Task: energyplus thermal envelope
 Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, `heatCapacityJPerM2K`), Plan North vs True North bearings, virtual air-wall/adiabatic boundaries, and Open-to-Below voids before compiling or running EnergyPlus 26.1.
 
 1. Inspect individual walls, roofs, slabs, openings, or `element_type` records with `building.inspectAssembly(ctx, id)` to see authored U-value/R-value/SHGC, material thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`), `materialLayerSetId`, `boundary.condition`, and any `incompleteFields` falling back to ASHRAE defaults or legacy text.
-2. Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`.
+2. Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`, or for a saved layer set (an add-on's or the model's own) with `building.assemblyThermal(ctx, layerSetId)`. A project's own materials and assemblies (`rendering.defineMaterial`, `rendering.defineLayerSet`) feed the same calc and the EnergyPlus compile.
 3. Audit 3D analytical boundaries with `building.spaceBoundaries(ctx)` and `building.envelopeAudit(ctx)`: check watertightness, non-convex reflex corners, virtual air-wall / adiabatic edge overrides (`space.edge_boundaries` / `boundary.condition`: `exterior | adiabatic | air_boundary | interior_virtual` surfaced as `boundaryOverride` and `adjacency.kind === "air_boundary"`), and multi-story Open-to-Below voids (`space.role: "void_open_to_below"` surfaced via `verticalVoidLinks`, `occupiedFloorAreaM2`, and `excludedVoidAreaM2`).
 4. Inspect the EnergyPlus-synced envelope schedule with `mechanical.envelopeSchedule(ctx)`: review `assemblies` (`thermalMassMode`: `layered_mass | material_mass | composite_mass | no_mass | default`, `heatCapacityJPerM2K`, U/R/SHGC, ASHRAE 90.1 compliance), per-surface `surfaces` and `byOrientation` (separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal` / `orientationDisplayLabel`), and `simulationBasis` (`trueNorthDeg`, `planNorthLabel`, `epJsonDigest`).
 5. Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so verified cooling/heating loads write back cleanly as `calculationMethod: "energyplus_native"` with provenance.

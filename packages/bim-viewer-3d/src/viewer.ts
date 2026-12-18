@@ -47,7 +47,7 @@ import { solidsTopMm } from "./live-view";
 import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, routeJoinSolids, type ElevationRules, type RenderGroup, type Solid } from "./native-geometry";
 import { batchMeshSolids, batchOwnerAt, type MeshBatch } from "./mesh-batches";
 import { applyCeilingGridUVs, applyMaterialUvTransform, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals } from "./procedural-textures";
-import { materialOf, parseHexColor } from "@permitzip/bim-kernel";
+import { isProjectAssetRef, materialFingerprint, materialIn, parseHexColor } from "@permitzip/bim-kernel";
 import { readReferenceItem, type ReferenceItemProperties } from "./item-properties";
 import { nearestTurn, type Orientation, type PlanRectMm } from "./orientation";
 import { screenBoxes, type ScreenRect } from "./box-select";
@@ -1349,7 +1349,7 @@ export class ModelViewer3D {
     const skip = (s: Solid) => this.hiddenGroups.has(s.group) || this.hiddenElements.has(s.elementId);
     const materialFor = (s: Solid) => {
       const tone = tones.get(s.elementId);
-      return tone ? this.toneMaterial(s.group, tone, s.tint) : this.material(s.group, s.tint, s.materialId);
+      return tone ? this.toneMaterial(s.group, tone, s.tint) : this.material(s.group, s.tint, s.materialId, this.waterDepthM(s));
     };
 
     const selectedId = this.selected?.source === "native" ? this.selected.elementId : null;
@@ -1948,14 +1948,25 @@ export class ModelViewer3D {
     }
   }
 
-  /** One material per group, system colour, physical mode, and registered material id (so instancing & wall batching still share materials). */
-  private material(group: RenderGroup, tint?: number, materialId?: string): THREE.MeshStandardMaterial {
+  /** Use each water body's depth for transmission, including on instanced rectangular slabs. */
+  private waterDepthM(s: Solid): number | undefined {
+    return this.visualStyle === "realistic" && s.group === "slab" && s.materialId && materialIn(this.lastAuthored?.view.elements, s.materialId)?.pattern === "water" ? s.size[1] : undefined;
+  }
+
+  /**
+   * One material per group, system colour, physical mode, and material id (so
+   * instancing & wall batching still share materials). An add-on's material
+   * resolves by id; a model's own project material (a catalog record) is read
+   * from the drawn model and keyed by its definition too, so editing it redraws.
+   */
+  private material(group: RenderGroup, tint?: number, materialId?: string, depthM?: number): THREE.MeshStandardMaterial {
     const physical = this.visualStyle === "realistic";
-    const key = `${group}:${tint ?? ""}:${materialId ?? ""}:${physical ? "p" : "s"}`;
+    const matDef = materialIn(this.lastAuthored?.view.elements, materialId);
+    const own = matDef && isProjectAssetRef(matDef.id) ? matDef : null;
+    const key = `${group}:${tint ?? ""}:${materialId ?? ""}:${physical ? "p" : "s"}:${depthM ?? ""}${own ? `:${materialFingerprint(own)}` : ""}`;
     let entry = this.materials.get(key);
     if (!entry) {
       const style = GROUP_STYLE[group];
-      const matDef = materialId ? materialOf(materialId) : null;
       const matColor = matDef ? (parseHexColor(matDef.color) ?? style.color) : style.color;
       const color = tint ?? matColor;
       const roughness = matDef?.roughness ?? style.roughness;
@@ -1970,6 +1981,7 @@ export class ModelViewer3D {
         ...(matDef ? { matDef } : {}),
         ...(materialId ? { materialId } : {}),
         physical,
+        ...(depthM !== undefined ? { depthM } : {}),
         doubleSide: group === "duct" || group === "duct_fitting" || group === "pipe" || group === "insulation",
         // Push coplanar slab edges and roof/column faces subtly behind exterior wall cladding so flush wall-to-slab/parapet joints never z-fight.
         ...(group === "slab"
@@ -2543,7 +2555,8 @@ export class ModelViewer3D {
   private styleMaterial(entry: { group: RenderGroup; tint?: number; material: THREE.MeshStandardMaterial }) {
     const m = entry.material;
     m.wireframe = this.visualStyle === "wireframe";
-    m.color.set(this.visualStyle === "hidden_line" || m.map ? 0xffffff : (entry.tint ?? GROUP_STYLE[entry.group].color));
+    const surfaceColor = typeof m.userData.surfaceColor === "number" ? m.userData.surfaceColor : undefined;
+    m.color.set(this.visualStyle === "hidden_line" || m.map ? 0xffffff : (surfaceColor ?? entry.tint ?? GROUP_STYLE[entry.group].color));
     m.needsUpdate = true;
   }
 
@@ -2687,7 +2700,7 @@ export class ModelViewer3D {
   private drawInstanced(solids: Solid[], toneOf: (s: Solid) => string, materialFor: (s: Solid) => THREE.Material) {
     const byKey = new Map<string, Solid[]>();
     for (const s of solids) {
-      const key = `${s.group}:${s.shape}:${toneOf(s)}:${s.tint ?? ""}:${s.materialId ?? ""}`;
+      const key = `${s.group}:${s.shape}:${toneOf(s)}:${s.tint ?? ""}:${s.materialId ?? ""}:${this.waterDepthM(s) ?? ""}`;
       const list = byKey.get(key) ?? [];
       list.push(s);
       byKey.set(key, list);

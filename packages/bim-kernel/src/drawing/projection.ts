@@ -1,7 +1,7 @@
 import { p3 } from "../routing/geometry";
 import type { RunPoint } from "../routing/types";
 import type { Vec2 } from "../types";
-import { chainLoops, evenOddStrips, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
+import { evenOddStrips, meshCutLoops, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
 import type { ElementSolid, Piece } from "./solids";
 
 /**
@@ -575,18 +575,7 @@ function projectMesh(owner: string, mesh: WorldMesh, proj: Projector, faces: Fac
     farthest = Math.min(farthest, c[0].near, c[1].near);
   }
   if (Number.isFinite(hi)) {
-    const segments: Array<[ProjPoint, ProjPoint]> = [];
-    for (let t = 0; t < tris; t++) {
-      const ps = [0, 1, 2].map((k) => projected[mesh.indices[3 * t + k] ?? 0] as ProjPoint);
-      const crossing: ProjPoint[] = [];
-      for (let k = 0; k < 3; k++) {
-        const a = ps[k] as ProjPoint;
-        const b = ps[(k + 1) % 3] as ProjPoint;
-        if ((a.near - hi) * (b.near - hi) < 0) crossing.push(lerp(a, b, (hi - a.near) / (b.near - a.near)));
-      }
-      if (crossing.length === 2) segments.push([crossing[0] as ProjPoint, crossing[1] as ProjPoint]);
-    }
-    const loops = chainLoops(segments, 0.01);
+    const loops = meshCutLoops(mesh.indices, projected, (q) => hi - q.near, lerp);
     for (const l of loops) if (Math.abs(signedArea(l)) > 1) cutOutlines.push(l);
     cutFills.push(...evenOddStrips(cutOutlines, (u, v) => ({ u, v, near: hi })));
   }
@@ -674,15 +663,20 @@ export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNe
   const nearAt = edgeNear ?? ((t: number) => a.near + (b.near - a.near) * t);
   const near0 = nearAt(0);
   const near1 = nearAt(1);
-  const intervals: Array<[number, number]> = [];
+  // An inset keeps an object's own silhouette. Retain the true coverage as
+  // well, so we can tell an inset seam from a real gap even at grazing angles.
+  const intervals: Array<[start: number, end: number, insetStart: number, insetEnd: number]> = [];
   for (const f of index.query(minU, minV, maxU, maxV)) {
     if (ignore?.(f)) continue;
     // A face hides a stretch only where its plane is nearer than the edge by DEPTH_EPS. That margin is linear along the edge: not nearer at either end, never nearer.
     const e0 = f.a * a.u + f.b * a.v + f.c - near0 - DEPTH_EPS_MM;
     const e1 = f.a * b.u + f.b * b.v + f.c - near1 - DEPTH_EPS_MM;
     if (e0 <= 0 && e1 <= 0) continue;
-    let t0 = 0;
-    let t1 = 1;
+    // Trim both intervals to the same depth crossing.
+    let t0 = e0 > 0 ? 0 : e0 / (e0 - e1);
+    let t1 = e1 > 0 ? 1 : e0 / (e0 - e1);
+    let start = t0;
+    let end = t1;
     let empty = false;
     const poly = f.poly;
     for (let i = 0; i < poly.length && !empty; i++) {
@@ -700,23 +694,19 @@ export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNe
         continue;
       }
       const t = -g0 / gd;
-      if (gd > 0) t0 = Math.max(t0, t);
-      else t1 = Math.min(t1, t);
+      const actual = -(g0 + INSET_MM) / gd;
+      if (gd > 0) {
+        t0 = Math.max(t0, t);
+        start = Math.max(start, actual);
+      } else {
+        t1 = Math.min(t1, t);
+        end = Math.min(end, actual);
+      }
       if (t1 - t0 < 1e-9) empty = true;
     }
     if (empty) continue;
-    // Within [t0, t1], hidden where face depth exceeds edge depth: h(t) = faceNear - edgeNear - EPS > 0.
-    const h0 = f.a * (a.u + du * t0) + f.b * (a.v + dv * t0) + f.c - nearAt(t0) - DEPTH_EPS_MM;
-    const h1 = f.a * (a.u + du * t1) + f.b * (a.v + dv * t1) + f.c - nearAt(t1) - DEPTH_EPS_MM;
-    if (h0 <= 0 && h1 <= 0) continue;
-    if (h0 > 0 && h1 > 0) {
-      intervals.push([t0, t1]);
-      // One face hides all of it: nothing else can change the answer.
-      if (t0 <= 1e-9 && t1 >= 1 - 1e-9) break;
-      continue;
-    }
-    const tz = t0 + ((t1 - t0) * h0) / (h0 - h1);
-    intervals.push(h0 > 0 ? [t0, tz] : [tz, t1]);
+    intervals.push([start, end, t0, t1]);
+    if (t0 <= 1e-9 && t1 >= 1 - 1e-9) break;
   }
   const visible: Array<[ProjPoint, ProjPoint]> = [];
   const hidden: Array<[ProjPoint, ProjPoint]> = [];
@@ -727,12 +717,19 @@ export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNe
   }
   intervals.sort((x, y) => x[0] - y[0]);
   const merged: Array<[number, number]> = [];
-  for (const iv of intervals) {
+  let coveredTo = 0;
+  for (const [start, end, s, e] of intervals) {
     const last = merged[merged.length - 1];
-    if (last && iv[0] <= last[1] + 1e-9) last[1] = Math.max(last[1], iv[1]);
-    else merged.push([iv[0], iv[1]]);
+    // Only bridge the insets if the two nearer faces actually meet.
+    if (last && start <= coveredTo + 1e-9) {
+      last[0] = Math.min(last[0], s);
+      last[1] = Math.max(last[1], e);
+      coveredTo = Math.max(coveredTo, end);
+    } else {
+      merged.push([s, e]);
+      coveredTo = end;
+    }
   }
-  // Slivers left between two covering faces are not lines anyone draws.
   const minT = MIN_EDGE_MM / (Math.hypot(du, dv) || 1);
   let cursor = 0;
   for (const [s, e] of merged) {

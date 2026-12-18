@@ -136,7 +136,7 @@ export default defineScript({
 
 ## branches.proposeMerge
 
-Requests proposing a merge of the current hosted branch into Main (a person approves the merge). When it is proposed the host runs the automated checks over what the branch changed, like CI on a pull request: clashes around the changed elements, validation issues naming them, and Print Proof on the sheets it changed. The result carries them as `checks` (counts by severity and the top findings); read them later on the branch's `proposal` in `branches.list` or `branches.current`. Checks inform the reviewer and never block the merge. Run in its own script without model edits.
+Requests proposing a merge of the current hosted branch into Main (a person approves the merge). When it is proposed the host runs the automated checks over what the branch changed, like CI on a pull request: clashes around the changed elements, validation issues naming them, and Print Proof on the sheets it changed. The result carries them as `checks` (counts by severity and the top findings); read them later on the branch's `proposal` in `branches.list` or `branches.current`. Checks inform the reviewer and never block the merge. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
 
 ```ts
 proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
@@ -196,15 +196,15 @@ export default defineScript({
 
 ## branches.mergeInto
 
-Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. Removing a level, host, type or system that the target's new or changed records still stand on is a `deleted_on_branch` conflict on the removed record with `dependentIds` (the records that use it), never a silent orphan: `ours` keeps it; move or remove those records first to take the removal. A carried record that uses something the target removed is a `deleted_on_main` conflict. Long id lists in the answer show the first 50 with `<list>_count`. `closeSource: true` closes the source afterwards. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.
+Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. Removing a level, host, type or system that the target's new or changed records still stand on is a `deleted_on_branch` conflict on the removed record with `dependentIds` (the records that use it), never a silent orphan: `ours` keeps it; move or remove those records first to take the removal. A carried record that uses something the target removed is a `deleted_on_main` conflict. Each conflict's `words` name the two branches (never Main) and end with how to settle it: resolve, then preview the merge again. An element the merge would change that is locked or pinned on the target (its own lock: existing conditions or issued work; or a locked element, group or category) is a `locked_on_target` conflict with `lock` (`kind`, `reason`, `by`), named in the preview because landing it would be refused: release the lock on the target first (`building.unlock` for a pin, the editor for element, group or category locks), or keep the target's copy with `ours`. `ours` on the whole element also applies to an element without a conflict (created, changed, auto-merged or removed by the source): its incoming change and connections are left out. The answer's `resolutions` reports each one as `applied`, `not_applied` (with words) or `unmatched` (no such id in this merge). Long id lists in the answer show the first 50 with `<list>_count`. `closeSource: true` also requires edit access to the source and closes it after the merge. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.
 
 ```ts
 mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void
 ```
 
-Topics: into another branch, branch to branch, integrate, coordination, parent branch, resolutions, conflicts
+Topics: into another branch, branch to branch, integrate, coordination, parent branch, resolutions, conflicts, locked, pinned, locked_on_target
 
-Search phrases: into another branch, merge into another branch, merge branch into branch, combine branches, integrate trade branches, trade branch into unified branch, merge deleted level conflict, orphaned elements after merge
+Search phrases: into another branch, merge into another branch, merge branch into branch, combine branches, integrate trade branches, trade branch into unified branch, merge deleted level conflict, orphaned elements after merge, merge refused locked element, merge pinned element on target, locked on target, keep target copy ours, resolution ignored, auto merged ours
 
 <details><summary>Example script</summary>
 
@@ -221,6 +221,8 @@ export default defineScript({
       summary: "Condensate interface",
       // Settle a conflict (ours = target, theirs = source):
       // resolutions: [{ elementId: "sd-1", choose: "theirs" }],
+      // Keep the target's copy of an element (a pinned wall, or any change without a conflict):
+      // resolutions: [{ elementId: "wall-1", choose: "ours" }],
     });
     ctx.label("Merge Plumbing into the unified construction set");
   },

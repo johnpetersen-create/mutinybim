@@ -1,6 +1,6 @@
 import { qty, to } from "@permitzip/bim-units";
 import { CALC_POINT, CHART_KIND_POINT, CLASS_POINT, COMMAND_POINT, ELEMENT_KIND_POINT, FIELD_PROVIDER_POINT, LIBRARY_ROWS_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PACK_READ_POINT, PARAMETER_SET_POINT, SERVICE_POINT, ZONE_PURPOSE_POINT, EXISTING_CONDITIONS_POINT, contribute, defineCalc, definePack, type BimElement, type Pack, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
-import { FORM_SCHEDULE_POINT, MATERIAL_POINT, PIPE_MATERIAL_POINT, VIEW_GRAPHICS_POINT, unitSystemOf, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
+import { FORM_SCHEDULE_POINT, MATERIAL_POINT, MEASURE_RULE_POINT, slabClassMeasureRule, PIPE_MATERIAL_POINT, VIEW_GRAPHICS_POINT, unitSystemOf, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
 import { CIVIL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { IMPORT_LANDXML_SURFACES_COMMAND, SURFACE_CUT_FILL_CALC } from "./grading-command";
 import { GRADING_SURFACE_KIND_ROW } from "./surfaces";
@@ -172,6 +172,11 @@ export const MANNING_CAPACITY_CALC = defineCalc({
 
 export const CIVIL_PACK: Pack = definePack(CIVIL_MANIFEST, [
   contribute(CLASS_POINT, [...CIVIL_CLASSES, ...CIVIL_UTILITY_CLASSES, ...CIVIL_SITE_LAYOUT_CLASSES]),
+  contribute(MEASURE_RULE_POINT, [
+    slabClassMeasureRule({ classId: CIVIL_CLASS.siteSurface, label: "Site surfaces", primary: "area", countsAsFloorArea: false }),
+    slabClassMeasureRule({ classId: CIVIL_CLASS.basinBase, label: "Basin bases", primary: "area", countsAsFloorArea: false }),
+    slabClassMeasureRule({ classId: CIVIL_CLASS.waterBody, label: "Water bodies", primary: "volume", countsAsFloorArea: false }),
+  ]),
   contribute(ZONE_PURPOSE_POINT, CIVIL_SITE_ZONE_PURPOSES),
   contribute(EXISTING_CONDITIONS_POINT, CIVIL_EXISTING_CONDITIONS),
   contribute(ELEMENT_KIND_POINT, [GRADING_SURFACE_KIND_ROW, FEATURE_LINE_KIND_ROW, SPOT_ELEVATION_KIND_ROW, TERRAIN_WALL_CONTACT_KIND_ROW]),

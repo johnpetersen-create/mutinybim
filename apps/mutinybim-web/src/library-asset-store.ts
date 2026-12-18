@@ -485,6 +485,8 @@ export function toMaterialDef(material: StoredLibraryMaterial): MaterialDef {
     ...(num("specificHeatJPerKgK") !== undefined ? { specificHeatJPerKgK: num("specificHeatJPerKgK") } : {}),
     ...(num("shgc") !== undefined ? { shgc: num("shgc") } : {}),
     ...(num("reflectance") !== undefined ? { reflectance: num("reflectance") } : {}),
+    ...(num("solarReflectance") !== undefined ? { solarReflectance: num("solarReflectance") } : {}),
+    ...(num("thermalEmittance") !== undefined ? { thermalEmittance: num("thermalEmittance") } : {}),
     ...(num("visibleTransmittance") !== undefined ? { visibleTransmittance: num("visibleTransmittance") } : {}),
     ...(num("clearcoat") !== undefined ? { clearcoat: num("clearcoat") } : {}),
     ...(num("clearcoatRoughness") !== undefined ? { clearcoatRoughness: num("clearcoatRoughness") } : {}),

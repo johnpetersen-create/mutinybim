@@ -618,7 +618,11 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly stackedRunSpacingMm?: number;
   /** Plans: emit a combined multi-line callout tag (service code, nominal size, and elevation) for each stacked single-line run group, suppressing redundant per-segment labels on grouped runs. Absent: off. */
   readonly stackedRunCallout?: boolean;
-  /** Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view). */
+  /**
+   * Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view).
+   * In a plan drawn for one discipline, also the other disciplines whose members (beams, columns, walls, slabs, footings) print their
+   * automatic labels here (`"all"`: every one); absent, another discipline's members print as reference without their labels.
+   */
   readonly showReferenceDisciplines?: readonly string[];
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
@@ -907,6 +911,23 @@ export const PAPER_SIZES: Record<TitleBlockType, Vec2> = {
 /** A sheet's paper: its library title block's, else its built-in title block's. */
 export function sheetPaperSize(sheet: { readonly props?: Pick<SheetProps, "titleBlock" | "titleBlockRow"> }): Vec2 {
   return sheet.props?.titleBlockRow?.definition.paperMm ?? PAPER_SIZES[sheet.props?.titleBlock ?? "arch_d_mutinybim"];
+}
+
+/**
+ * The title block a sheet prints with. A library or custom title block
+ * (`titleBlockRow`) draws in place of the built-in `titleBlock` the sheet
+ * still stores (every sheet keeps one, ARCH D by default), so the row wins,
+ * as it does for the paper and the drawing.
+ */
+export type SheetTitleBlockInUse =
+  | { readonly source: "library"; readonly name: string; readonly rowId: string; readonly revision: number; readonly paperMm: Vec2 }
+  | { readonly source: "built_in"; readonly name: TitleBlockType; readonly paperMm: Vec2 };
+
+export function sheetTitleBlock(sheet: { readonly props?: Pick<SheetProps, "titleBlock" | "titleBlockRow"> }): SheetTitleBlockInUse {
+  const row = sheet.props?.titleBlockRow;
+  if (row) return { source: "library", name: row.name, rowId: row.id, revision: row.revision, paperMm: row.definition.paperMm };
+  const name = sheet.props?.titleBlock ?? "arch_d_mutinybim";
+  return { source: "built_in", name, paperMm: PAPER_SIZES[name] };
 }
 
 export const DEFAULT_PLAN_SCALE = 48;

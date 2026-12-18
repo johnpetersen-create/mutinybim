@@ -6,7 +6,11 @@ import type { Command } from "@permitzip/bim-kernel";
  * Main and a "Plumbing (condensate interface)" branch from it, each with its
  * own edit, so the walkthrough runs on real hosted branches. A third branch,
  * "Levels rework (per building)", removes a mezzanine the unified set drew a
- * wall on after it started: merging it is a conflict, never an orphan (#1402). Main only
+ * wall on after it started: merging it is a conflict, never an orphan (#1402). A fourth,
+ * "Facade rework (storefront)", changes the storefront wall the unified set pinned after
+ * it started: the preview names the pinned wall (`locked_on_target`) before anyone
+ * approves, and `ours` keeps the unified set's copy while the rest lands. The conflict
+ * words name the branches, never Main (step 9). Main only
  * changes through the reviewed merge (`branches.proposeMerge`).
  */
 export const SHOWCASE_UNIFIED_BRANCH = "Unified construction set";
@@ -16,6 +20,12 @@ export const SHOWCASE_LEVELS_BRANCH = "Levels rework (per building)";
 /** The demo level the levels branch removes; the unified set draws SHOWCASE_MEZZANINE_WALL on it after the fork. */
 export const SHOWCASE_MEZZANINE_LEVEL = "lvl-g708-mezzanine";
 export const SHOWCASE_MEZZANINE_WALL = "wall-g708-mezzanine";
+/** A branch of the unified set that thickens the storefront wall and adds a canopy wall; the unified set pins the storefront wall after it starts. */
+export const SHOWCASE_FACADE_BRANCH = "Facade rework (storefront)";
+/** The unified set's storefront wall, pinned there (existing conditions, "Pinned by user") after the facade branch starts. */
+export const SHOWCASE_STOREFRONT_WALL = "wall-g708-storefront";
+/** The facade branch's new canopy wall: it lands when the storefront wall is kept with ours. */
+export const SHOWCASE_CANOPY_WALL = "wall-g708-canopy";
 
 export function branchMergeIntoShowcaseCommands(): readonly Command[] {
   const sheetId = "sheet-g708-branch-merge-into";
@@ -51,6 +61,8 @@ export function branchMergeIntoShowcaseCommands(): readonly Command[] {
         paragraph("5. A second merge carries only the trade branch's newer changes. Step \"rebase\" pulls the unified set's changes into the trade branch."),
         paragraph("6. A merge into Main is refused: Main only changes through branches.proposeMerge, reviewed by the engineer of record. Main is not changed by any step on this sheet."),
         paragraph(`7. Merge "${SHOWCASE_LEVELS_BRANCH}" into "${SHOWCASE_UNIFIED_BRANCH}": it removes the G-708 mezzanine level, but the unified set drew a wall on it after the branch started. The preview is a conflict on the level with the wall's id in dependentIds, and nothing lands; ours keeps the level. A merge never leaves walls or slabs on a level that is gone.`),
+        paragraph(`8. Merge "${SHOWCASE_FACADE_BRANCH}" into "${SHOWCASE_UNIFIED_BRANCH}": the unified set pinned the storefront wall the facade thickens. The preview names it as locked_on_target with who pinned it, since landing it would be refused. Unlock it there (building.unlock), or keep the unified set's copy with { elementId: "${SHOWCASE_STOREFRONT_WALL}", choose: "ours" }; the canopy wall still lands, and the answer reports which resolutions applied.`),
+        paragraph(`9. Merge the other way, "${SHOWCASE_UNIFIED_BRANCH}" into "${SHOWCASE_LEVELS_BRANCH}": the unified set's mezzanine wall uses the level the levels branch removed. The conflict names "${SHOWCASE_LEVELS_BRANCH}" as the branch that removed it, never Main, and says to resolve it with ours, theirs or custom, then preview the merge again.`),
       ],
     },
   ];

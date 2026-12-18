@@ -5,7 +5,7 @@ import { modelLevels } from "../levels";
 import { inSlabOpening } from "../placement/slab-top";
 import { containsPoint } from "../spaces/space-geometry";
 import { spaceAt } from "../spaces/space-index";
-import { hostTopMm, partBaseMm } from "../spatial";
+import { hostSupport, partBaseMm } from "../spatial";
 import { recordsOfKinds } from "../store";
 import type { BimElement, ElementId, Level, ModelState, Vec2 } from "../types";
 import { faceHoldsUp, surfaceFaceKinds, surfaceFaceRow, type SurfaceFaceRow } from "./faces";
@@ -309,7 +309,7 @@ function probeOf(model: ModelState, target: SurfacesTarget): Probe | string {
     let host: Probe["host"] = null;
     if (el.host?.kind === "linked") host = { topMm: el.host.topMm, name: `${el.host.name} (linked)`, surface: el.host.surface ?? null, globalId: el.host.globalId ?? null };
     else if (el.host?.kind === "slab") {
-      const top = hostTopMm(model, el.host, el.position);
+      const top = hostSupport(model, el).topMm;
       if (top !== null) host = { topMm: top, name: `slab ${el.host.elementId}`, surface: "slab", globalId: null };
     }
     return { point: { x: el.position.x, y: el.position.y }, z: partBaseMm(model, el), level, host };

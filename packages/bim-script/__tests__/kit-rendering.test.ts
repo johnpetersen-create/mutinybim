@@ -106,6 +106,34 @@ describe("bim-script rendering kit", () => {
   });
 
   describe("materials() and material()", () => {
+    it("persists project water properties and reads them back from a fresh script slice", async () => {
+      const model = emptyModel();
+      const spec = {
+        id: "project.blue", name: "Blue", color: "#3b84ce", pattern: "water", surfaceHatch: "water",
+        ripples: "agitated", supportsPlacement: false, ior: 1.33, transmission: 0.75,
+      } as const;
+      const create = defineScript({
+        kind: "layout", reads: { levels: true }, parameters: {},
+        run(ctx) { rendering.defineMaterial(ctx, spec); },
+      });
+      const features = [...FEATURES, ...Object.values(PROTOCOL_FEATURES)];
+      const out = await runScript(create, {
+        slice: sliceModel(model, create.manifest.reads, [], features), values: {}, scriptHash: "sha256:project-water",
+      });
+      const saved = applyOutput(model, out);
+      const read = defineScript({
+        kind: "layout", reads: { levels: true }, parameters: {},
+        run(ctx) { ctx.report("Water", rendering.materials(ctx, { pattern: "water", query: "project.blue" })); },
+      });
+      const result = await runScript(read, {
+        slice: sliceModel(saved, read.manifest.reads, [], features), values: {}, scriptHash: "sha256:read-project-water",
+      });
+      expect(result.report?.[0]?.value).toMatchObject([{
+        id: "project.blue", project: true, pattern: "water", ripples: "agitated", supportsPlacement: false,
+        ior: 1.33, transmission: 0.75,
+      }]);
+    });
+
     it("lists registered PBR materials, filters by pattern and query, and exposes full PBR + texture fields", async () => {
       const customPack: Pack = definePack(
         {

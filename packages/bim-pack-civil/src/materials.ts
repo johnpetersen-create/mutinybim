@@ -20,7 +20,29 @@ export const CIVIL_MATERIAL = {
   darkBronzeMetal: "civil.dark_bronze_metal",
   crushedStone: "civil.crushed_stone",
   adaTactileYellow: "civil.ada_tactile_yellow",
+  waterPool: "civil.water_pool",
+  waterPond: "civil.water_pond",
+  waterFountain: "civil.water_fountain",
+  waterRetention: "civil.water_retention",
 } as const;
+
+/**
+ * Open water, shared by every water body: refractive index 1.33, the density,
+ * heat capacity and conductivity of fresh water near 20 °C, and the plan water
+ * symbol. Each body differs only in colour, clarity and surface.
+ */
+const WATER_BODY = {
+  category: "water",
+  metalness: 0,
+  pattern: "water",
+  supportsPlacement: false,
+  ior: 1.33,
+  planCutHatch: "none",
+  surfaceHatch: "water",
+  thermalConductivityWPerMK: 0.6,
+  densityKgPerM3: 998,
+  specificHeatJPerKgK: 4182,
+} as const satisfies Partial<MaterialDef>;
 
 export const CIVIL_MATERIALS: readonly MaterialDef[] = [
   {
@@ -165,5 +187,57 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     pattern: "solid",
     planCutFill: "#e0b32b",
     planCutHatch: "solid",
+  },
+  // Water bodies. Put one on a slab whose top is the water line: a pool or
+  // fountain basin is a recessed floor with this slab over it, a pond or
+  // retention basin a slab at its normal water level. Realistic views see
+  // through it to the basin floor; plans draw the water symbol inside it.
+  {
+    ...WATER_BODY,
+    id: CIVIL_MATERIAL.waterPool,
+    ripples: "gentle",
+    name: "Pool Water (Clear, Treated)",
+    color: "#3fa9cf",
+    roughness: 0.04,
+    transmission: 0.92,
+    planCutFill: "#e3f1f8",
+    reflectance: 0.04,
+    visibleTransmittance: 0.9,
+  },
+  {
+    ...WATER_BODY,
+    id: CIVIL_MATERIAL.waterPond,
+    ripples: "still",
+    name: "Pond Water (Natural, Still)",
+    color: "#2c4a3f",
+    roughness: 0.02,
+    transmission: 0.28,
+    planCutFill: "#dde8e3",
+    reflectance: 0.06,
+    visibleTransmittance: 0.25,
+  },
+  {
+    ...WATER_BODY,
+    id: CIVIL_MATERIAL.waterFountain,
+    ripples: "agitated",
+    name: "Fountain Water (Agitated)",
+    color: "#6cc3dc",
+    roughness: 0.16,
+    transmission: 0.75,
+    planCutFill: "#e6f3f8",
+    reflectance: 0.08,
+    visibleTransmittance: 0.7,
+  },
+  {
+    ...WATER_BODY,
+    id: CIVIL_MATERIAL.waterRetention,
+    ripples: "still",
+    name: "Retention Basin Water (Turbid Stormwater)",
+    color: "#5b5a3e",
+    roughness: 0.06,
+    transmission: 0.15,
+    planCutFill: "#e4e3da",
+    reflectance: 0.05,
+    visibleTransmittance: 0.12,
   },
 ];

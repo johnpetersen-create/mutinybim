@@ -1278,7 +1278,19 @@ export type Vec3 = readonly [number, number, number];
 export type ResolvedPrimitive =
   | { readonly kind: "box"; readonly center: Vec3; readonly size: Vec3; readonly material?: string }
   | { readonly kind: "cylinder"; readonly center: Vec3; readonly radius: number; readonly height: number; readonly axis: "x" | "y" | "z"; readonly material?: string }
-  | { readonly kind: "extrusion"; readonly profile: readonly Vec2[]; readonly z: number; readonly height: number; readonly material?: string };
+  | { readonly kind: "extrusion"; readonly profile: readonly Vec2[]; readonly z: number; readonly height: number; readonly material?: string }
+  /**
+   * A prism lying along x: its cross-section, in the (y, z) plane, runs from x = `x` for `length`. Only made by
+   * `mountedGeometry`, for an upright extrusion stood on its side; never stored. Its own kind (and field names), so
+   * every reader says how it draws one instead of drawing it upright by mistake.
+   */
+  | { readonly kind: "lying_extrusion"; readonly section: readonly LyingPoint[]; readonly x: number; readonly length: number; readonly material?: string };
+
+/** A point of a lying extrusion's cross-section. */
+export interface LyingPoint {
+  readonly y: number;
+  readonly z: number;
+}
 
 export type SymbolUnits = "model" | "paper";
 export type SymbolPen = "thin" | "medium" | "wide" | "heavy";
@@ -1469,6 +1481,11 @@ export function localBounds(prims: readonly ResolvedPrimitive[]): LocalBox {
       const ext: Vec3 = p.axis === "x" ? [h, p.radius, p.radius] : p.axis === "y" ? [p.radius, h, p.radius] : [p.radius, p.radius, h];
       grow(p.center[0] - ext[0], p.center[1] - ext[1], p.center[2] - ext[2]);
       grow(p.center[0] + ext[0], p.center[1] + ext[1], p.center[2] + ext[2]);
+    } else if (p.kind === "lying_extrusion") {
+      for (const q of p.section) {
+        grow(p.x, q.y, q.z);
+        grow(p.x + p.length, q.y, q.z);
+      }
     } else {
       for (const q of p.profile) {
         grow(q.x, q.y, p.z);

@@ -18,17 +18,26 @@ export function solidDepth(s: Solid, p: readonly [number, number, number]) {
     const radial = Math.hypot(...axes.map(i => i === k ? 0 : p[i] - s.center[i]))
     return Math.min(s.radius - radial, s.height / 2 - Math.abs(p[k] - s.center[k]))
   }
+  // A lying extrusion (only on a placed part stood on its side) is the same prism along x: its section in (y, z).
+  if (s.kind === 'lying_extrusion') {
+    const section = s.section.map((q) => ({ x: q.y, y: q.z }))
+    return prismDepth(section, s.x, s.length, [p[1], p[2], p[0]])
+  }
+  return prismDepth(s.profile, s.z, s.height, p)
+}
+
+function prismDepth(profile: readonly { x: number; y: number }[], z0: number, height: number, p: readonly [number, number, number]) {
   const [x, y, z] = p
   let near = Infinity
-  for (const [i, a] of s.profile.entries()) {
-    const b = s.profile[(i + 1) % s.profile.length]!
+  for (const [i, a] of profile.entries()) {
+    const b = profile[(i + 1) % profile.length]!
     const dx = b.x - a.x, dy = b.y - a.y
     const length2 = dx * dx + dy * dy
     if (!length2) continue
     const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / length2))
     near = Math.min(near, Math.hypot(x - a.x - t * dx, y - a.y - t * dy))
   }
-  return Math.min(z - s.z, s.z + s.height - z, pointInPolygon({ x, y }, s.profile) ? near : -near)
+  return Math.min(z - z0, z0 + height - z, pointInPolygon({ x, y }, profile) ? near : -near)
 }
 
 // There is no stored owner id for a port. Only carry an anchor when its

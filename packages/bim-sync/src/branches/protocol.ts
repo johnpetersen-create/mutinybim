@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { BimElement, BranchBase, BranchRef, Changeset, HistoryCommitSummary, MergeConflict, SavedVersion } from "@permitzip/bim-kernel";
+import type { BimElement, BranchBase, BranchRef, Changeset, HistoryCommitSummary, MergeConflict, MergeResolutionOutcome, SavedVersion } from "@permitzip/bim-kernel";
 import { coverageCheckSchema, type CoverageResult } from "./coverage";
 import { STATE_AT_MAX_IDS, UNDO_HISTORY_MAX_CHANGESETS } from "./limits";
 
@@ -179,7 +179,10 @@ export interface BranchMergeIntoResult {
   readonly edits: readonly string[];
   readonly deletes: readonly string[];
   readonly autoMergedIds: readonly string[];
+  /** Each conflict; `locked_on_target` names an element a lock on the target holds (`lock`: its kind, reason and who locked it). */
   readonly conflicts: readonly MergeConflict[];
+  /** What became of each supplied resolution (`applied`, `not_applied`, `unmatched`), in the order given. Absent when none were supplied, and from older servers. */
+  readonly resolutions?: readonly MergeResolutionOutcome[];
   /** `merged`: the target's new revision. */
   readonly revision?: number;
   /** `merged` with `closeSource`: the source as saved (closed). */

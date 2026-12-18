@@ -2104,7 +2104,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
       if (!frame || !openView || rectMoved(d.start, d.rect) < 0.3) return
       const a = paperToModel(frame, { x: d.rect.min.x, y: d.rect.max.y })
       const b = paperToModel(frame, { x: d.rect.max.x, y: d.rect.min.y })
-      const crop = cropForWindow(openView, viewCrop(openView), { min: a, max: b })
+      const crop = cropForWindow(openView, viewCrop(openView), { min: a, max: b }, model)
       send({ type: 'set_view_crop', viewId: openView.id, crop }, `change the crop box of ${openView.name}`)
       return
     }

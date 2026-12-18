@@ -291,6 +291,17 @@ export class GeometryWriter {
     return solid ? this.shape(solid) : null;
   }
 
+  /**
+   * A prism lying along the element's x: its cross-section (`y`, `z` in the element's frame) pushed from `x` by
+   * `length`. The profile's plane is the element's y-z plane (profile x ← y, profile y ← z), pushed along x.
+   */
+  lyingPrism(section: readonly Vec2[], x: number, length: number): StepRef | null {
+    const ring = this.ring(section);
+    if (!ring || !(length > EPS)) return null;
+    const profile = this.g.add("IFCARBITRARYCLOSEDPROFILEDEF", [en("AREA"), $, this.closedPolyline(ring)]);
+    return this.shape(this.extrude(profile, this.axis({ x, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }), length));
+  }
+
   private uprightPrism(ring: readonly Vec2[], first: Vec2, base: number, depth: number, rise: Vec2, holes: readonly (readonly Vec2[])[] = []): StepRef | null {
     const profile = (inFace: (point: Vec2) => Vec2) => {
       const curve = this.closedPolyline(ring.map(inFace));

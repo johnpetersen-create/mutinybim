@@ -369,7 +369,8 @@ function partClassOf(e: ReadEntity, entity: string, type: ReadEntity | undefined
   if (e.args.slice(8, index).some((v) => v.kind !== "null")) return;
   const legacy = schema.startsWith("IFC2X3");
   if (type && (!isIfcGuid(globalIdOf(type)) || !str(type.args[2])?.trim() || (legacy && entity === "IfcBuildingElementPart"))) return;
-  const omitted = legacy && entity !== "IfcCovering";
+  // In IFC2X3 most of these classes had no PredefinedType of their own; a covering and a railing did.
+  const omitted = legacy && entity !== "IfcCovering" && entity !== "IfcRailing";
   if (e.args.length !== index + (omitted ? 0 : 1)) return;
   const slot = e.args[index];
   if (!omitted && slot?.kind !== "null" && slot?.kind !== "enum") return;

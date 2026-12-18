@@ -19,6 +19,9 @@
  *   changes through the reviewed merge. "Levels rework (per building)", a
  *   branch of the unified set, removes a mezzanine the unified set drew a
  *   wall on afterwards: merging it is a conflict, never an orphan (#1402).
+ *   "Facade rework (storefront)", another branch of the unified set, thickens
+ *   the storefront wall the unified set pins afterwards: the merge preview
+ *   names the pinned wall, and `ours` keeps it while the canopy wall lands.
  * - "Merge checks demo (CRAH relocation)" places a second CRAH on top of
  *   CRAH-1 and adds a sheet whose client line can't fit its title block.
  *   Sheet G-711 proposes it: the automated checks attach a clash and a Print
@@ -31,7 +34,7 @@
 import { forkLineage, lineageModelId, ROOT_LINEAGE_ID, type LineageRoleId } from "@permitzip/bim-kernel/lineages";
 import { asRevision, type Command } from "@permitzip/bim-kernel";
 import type { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { SHOWCASE_CHECKS_BRANCH, SHOWCASE_CHECKS_PART, SHOWCASE_CHECKS_SHEET, SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
+import { SHOWCASE_CANOPY_WALL, SHOWCASE_CHECKS_BRANCH, SHOWCASE_CHECKS_PART, SHOWCASE_CHECKS_SHEET, SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_FACADE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_STOREFRONT_WALL, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
 
 export interface ShowcaseCopy {
   readonly name: string;
@@ -86,6 +89,11 @@ export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
       { type: "set_parameters", id: "dc-crah-1", scope: "instance", values: { serves: "Data Hall 01 (unified construction set)" } } as Command,
       // #1402: the mezzanine the levels branch removes (G-708 step 7).
       { type: "create_level", levelId: SHOWCASE_MEZZANINE_LEVEL, name: "G-708 Mezzanine (merge demo)", elevationMm: 2200 } as Command,
+      // G-708 step 8: the storefront wall the facade branch thickens, pinned here after that branch starts.
+      {
+        type: "create_element", kind: "wall", elementId: SHOWCASE_STOREFRONT_WALL, levelId: "L1",
+        placement: { kind: "line", start: { x: 0, y: -9000 }, end: { x: 9000, y: -9000 } }, size: { thicknessMm: 150 },
+      } as Command,
     ],
   },
   {
@@ -107,6 +115,23 @@ export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
         type: "create_element", kind: "wall", elementId: SHOWCASE_MEZZANINE_WALL, levelId: SHOWCASE_MEZZANINE_LEVEL,
         placement: { kind: "line", start: { x: 0, y: -6000 }, end: { x: 6000, y: -6000 } }, size: { thicknessMm: 150 },
       } as Command,
+    ],
+  },
+  {
+    name: SHOWCASE_FACADE_BRANCH,
+    role: "proposal",
+    party: "firm:architect",
+    parent: SHOWCASE_UNIFIED_BRANCH,
+    edits: [
+      { type: "set_element_thickness", elementIds: [SHOWCASE_STOREFRONT_WALL], thicknessMm: 300 } as Command,
+      {
+        type: "create_element", kind: "wall", elementId: SHOWCASE_CANOPY_WALL, levelId: "L1",
+        placement: { kind: "line", start: { x: 0, y: -10500 }, end: { x: 9000, y: -10500 } }, size: { thicknessMm: 150 },
+      } as Command,
+    ],
+    // After this branch starts, the unified set pins the storefront wall: the merge preview names it (G-708 step 8).
+    parentEditsAfterFork: [
+      { type: "lock_elements", elementIds: [SHOWCASE_STOREFRONT_WALL], state: "existing", reason: "Pinned by user" } as Command,
     ],
   },
   {

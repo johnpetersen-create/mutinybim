@@ -41,12 +41,15 @@ export function compactTaskHints<T extends { tasks: Record<string, string> }>(
     const saving = JSON.stringify(name).length - JSON.stringify(task).length;
     const words = task.toLowerCase().split(/\s+/);
     if (saving <= 0) return [];
-    const title = name.toLowerCase();
-    let from = 0;
+    // A task can repeat the words of its title in a different order.
+    // Consume each occurrence only once. The resolver below still has
+    // to confirm the whole alias selects this exact recipe.
+    const remaining = name.toLowerCase().split(/[^\p{L}\p{N}]+/u);
     const repeated = words.every((word) => {
-      const at = title.indexOf(word, from);
-      from = at + word.length;
-      return at >= 0;
+      const at = remaining.indexOf(word);
+      if (at < 0) return false;
+      remaining.splice(at, 1);
+      return true;
     });
     const priority = words.length < 2 ? 2 : repeated ? 0 : 1;
     if (mode === "redundant" && priority !== 0) return [];
