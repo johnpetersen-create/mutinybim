@@ -10,6 +10,7 @@ import { coefficientTableSchema, entryIssue } from "./fittings/coefficients";
 import { ogeeLength, straightPiece } from "./fittings/geometry";
 import { familyMismatch, fittingFamily, missingFittingFamilyWords, paramIssue, resolveFitting, resolveParams } from "./fittings/library";
 import { add3, dir3, dot3, len3, p3, round3, scale3, segmentAxis, sub3, unit3, withLink } from "./geometry";
+import { lastResortFittingWords } from "./last-resort";
 import { RunPropagator } from "./propagate";
 import { branchClearance, runLabel } from "./validate";
 import { executePipeCommand, pipeCommandSchemas } from "./pipe/commands";
@@ -168,6 +169,7 @@ function swapFitting(model: ModelState, cmd: Extract<FittingCommand, { type: "sw
   requireRoom(model.elements, working, next, family.name, unitSystemOf(model));
   const summary = [`Now a ${family.name}; its connections are unchanged`];
   if (cleared) summary.push(`The engineer's coefficient (${cleared.c}) was for the old type and was cleared`);
+  summary.push(...lastResortFittingWords(model.elements, working, [f.id]));
   const authored: AuthoredWrite[] = [{ elementId: f.id, field: "family", value: family.id }];
   return finish(reader, working, [f.id], authored, () => [{ kind: "field_equals", elementId: f.id, field: "family", value: family.id }], { summary });
 }

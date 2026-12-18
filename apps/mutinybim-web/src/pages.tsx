@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
-import { approvalPlanEvidence } from "./approval-plan";
+import { approvalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import { Alert, Badge, Button, buttonVariants, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, cn, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalTitle, type PendingApproval } from "./assistant-approvals";
@@ -1842,7 +1842,7 @@ export function hostedApprovalPage(config: WebConfig, user: UserRow, item: Hoste
   </Card>, { title: item.title, user: frameUser(user), quote: config.quote, current: "approvals" });
 }
 
-export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false): string {
+export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false, standing?: ApprovalStanding): string {
   const title = approvalTitle(item);
   const review = item.kind === "retry" ? approvalPlanEvidence(item.landing) : undefined;
   const canReturn = !stale && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
@@ -1866,7 +1866,16 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
         </pre>
       ) : null}
       {review ? <ApprovalPlanView id={item.id} review={review} mode={mode} canReturn={canReturn} /> : null}
-      {stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
+      {item.state === "waiting" && standing?.state === "rebased" ? (
+        <Alert role="status" data-testid="approval-rebased">
+          Rebased onto Rev {standing.onto}. No tracked elements overlap with the {standing.later} later change{standing.later === 1 ? "" : "s"}. Your assistant will check the script again before saving.
+        </Alert>
+      ) : null}
+      {stale && standing?.state === "conflict" ? (
+        <Alert variant="destructive" role="status" data-testid="approval-conflict">
+          Another edit affected {standing.ids.slice(0, 8).join(", ")}{standing.ids.length > 8 ? ", …" : ""}. Nothing was saved. Ask your assistant for a new preview.
+        </Alert>
+      ) : stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
       {item.outcome ? (
         <CardDescription role="status" data-testid="approval-outcome">
           {item.outcome}

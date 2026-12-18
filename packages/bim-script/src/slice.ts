@@ -4,6 +4,7 @@ import { z } from "zod";
 import { builtinCalcRegistry, type CalcInfo } from "@permitzip/bim-calc";
 import {
   audienceWithheld as withheldFor,
+  DEFAULT_PHASE_ID,
   elementLevel,
   extractLinkedOpenings,
   extractLinkedSpaces,
@@ -41,6 +42,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet, installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
+import type { MergeProposalChecks } from "@permitzip/bim-lint";
 
 /**
  * The slice of a model a script reads (SCRIPTING-PROPOSAL §5.1): only what
@@ -58,6 +60,29 @@ export interface SliceBranchInfo {
   readonly baseRevision: number;
   /** #1339: the branch this one was started from; null (or absent, on an older host) when it was started from Main. */
   readonly parentId?: string | null;
+  /** Waiting proposal with any automated checks. Null if none, absent when the host cannot tell. */
+  readonly proposal?: SliceBranchProposal | null;
+}
+
+/**
+ * The open merge proposal into Main on a branch, with the automated checks
+ * the host ran over what the branch changed when it was proposed (like CI on
+ * a pull request). Read on `branches.list` / `branches.current`.
+ */
+export interface SliceBranchProposal {
+  readonly id: string;
+  /** A host can confirm a waiting status without publishing check details. */
+  readonly state: string;
+  readonly summary?: string;
+  /** Who proposed it (the host's id for the person or agent). */
+  readonly proposedBy?: string;
+  readonly proposedAt?: string;
+  /** The branch revision proposed (and checked). */
+  readonly branchHead?: number;
+  /** Main's head when it was proposed; absent when the host couldn't preview the merge. */
+  readonly mainHead?: number;
+  /** Clash, validation and Print Proof findings over what the branch changed. They inform the review and never block it. */
+  readonly checks?: MergeProposalChecks;
 }
 
 export interface ModelSlice {
@@ -219,6 +244,16 @@ const sliceBranchInfoSchema = z.object({
   state: z.string().min(1).max(40),
   baseRevision: z.number().int().min(0),
   parentId: z.string().min(1).max(64).nullable().optional(),
+  proposal: z.object({
+    id: z.string().min(1).max(200),
+    state: z.string().min(1).max(40),
+    summary: z.string().max(400).optional(),
+    proposedBy: z.string().max(300).optional(),
+    proposedAt: z.string().max(64).optional(),
+    branchHead: z.number().int().min(0).optional(),
+    mainHead: z.number().int().min(0).optional(),
+    checks: z.custom<MergeProposalChecks>((v) => typeof v === "object" && v !== null && (v as { version?: unknown }).version === 1).optional(),
+  }).nullable().optional(),
 });
 
 const linkedSurfaceElementSchema = z.object({
@@ -600,12 +635,26 @@ export function sliceModel(
       elements[el.id] = el;
     }
   }
+  // Never mistake a custom phase for New construction in a partial read.
+  // Use the existing dependency walk to carry the selected elements' phase
+  // records (and any reordered default), without unrelated organization data.
+  const addPhase = (id: string) => {
+    const phase = model.elements[id];
+    if (phase?.kind === "organization" && !phase.deleted && phase.entry.type === "phase") elements[id] = phase;
+  };
+  const addPhases = (el: BimElement) => {
+    if (whole || (el.phaseCreated === undefined && el.phaseDemolished === undefined)) return;
+    if (el.phaseCreated !== undefined) addPhase(el.phaseCreated);
+    if (el.phaseDemolished !== undefined) addPhase(el.phaseDemolished);
+    addPhase(DEFAULT_PHASE_ID);
+  };
   // Hydrate elements referenced by `Reliance` on any governed record already in the slice so
   // `documents.recordValidity()` and `documents.unifiedStorybook()` never report false "was removed"
   // staleness merely because a script omitted `"slab"` or `"part"` from `reads.kinds`.
   const MAX_RELIANCE_HYDRATE = 250;
   let hydratedReliance = 0;
   for (const el of Object.values(elements)) {
+    addPhases(el);
     const rel = relianceOfRecord(el);
     if (!rel) continue;
     for (const fact of rel.facts) {
@@ -614,6 +663,7 @@ export function sliceModel(
       const target = model.elements[fact.id];
       if (target) {
         elements[target.id] = target;
+        addPhases(target);
         hydratedReliance += 1;
       }
     }

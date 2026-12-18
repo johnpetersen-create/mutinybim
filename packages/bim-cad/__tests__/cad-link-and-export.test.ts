@@ -417,10 +417,12 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(secBatch).toBeDefined();
     expect(secBatch!.segmentCount).toBeGreaterThan(10);
 
-    // Keep every wall in the check. Only the remote sill, the A-1080 garage and the P-109 door clearance demo are outside the campus DWG.
+    // Check every wall, including the remote sill, A-1080 garage, P-109 doors and S-601 precast bay outside the campus DWG.
     // The 24 in north curb is the only upper deck wall whose probe is within 4 m of the plan.
     const offCampus = [
       "showcase-sill-wall",
+      "pc-existing-wall", // EW-1 in the separate S-601 bay, about 400 m north and east of the campus.
+      "m211-ext-wall", // The M-211 opening study sits outside the campus DWG at (460 m, 250 m).
       "a1080-wall-p1-w", "a1080-wall-p1-e", "a1080-wall-p1-s", "a1080-wall-p1-n", "a1080-wall-p2-n", "p109-entry-wall", "p109-interior-wall",
     ];
     const wallIds = Object.values(showcase.elements)

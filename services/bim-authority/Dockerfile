@@ -28,6 +28,7 @@ COPY packages/bim-pack-mechanical /app/packages/bim-pack-mechanical
 COPY packages/bim-pack-thermal /app/packages/bim-pack-thermal
 COPY packages/bim-pack-structural /app/packages/bim-pack-structural
 COPY packages/bim-pack-civil /app/packages/bim-pack-civil
+COPY packages/bim-pack-development /app/packages/bim-pack-development
 COPY packages/bim-pack-architecture /app/packages/bim-pack-architecture
 # Linked-model imports (Propose changes to this model) read IFC on this server.
 COPY packages/bim-ifc /app/packages/bim-ifc

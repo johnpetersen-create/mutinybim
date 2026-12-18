@@ -51,6 +51,10 @@ import {
   nearestLockableCategory,
   nearestWallFace,
   organizationOf,
+  isOrganized,
+  laterPhaseWork,
+  laterPhaseWorkWarning,
+  phaseStatusAt,
   parseThermalTextValue,
   planLevelSync,
   previewGroupAssignment,
@@ -89,6 +93,8 @@ import {
   type LoadService,
   type LoadTemplateItem,
   type LockableCategory,
+  type ModelState,
+  type PhaseStatus,
   type MaterialLayer,
   type NativeSubsystemReceipt,
   type NativeSubsystemRecipe,
@@ -135,7 +141,7 @@ export type { CopyTargetSpec, CopyToLevelsResult, CopyToLevelsSpec, LevelCopyRes
 export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } from "./kit-material-flow-alternatives";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
-import { hasSliceFeature, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { hasSliceFeature, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
@@ -1000,6 +1006,41 @@ function insulationThickness(ctx: ScriptContext, thickness: Measure) {
   return { [INSULATION_THICKNESS]: mm(thickness, "Insulation thickness") };
 }
 
+/** `building.createPhase`: a construction phase and where it goes in time. */
+export interface PhaseSpec {
+  readonly name: string;
+  /** The phase it comes right after (id or name); null: first; absent: last. */
+  readonly after?: string | null;
+  /** Default `phase-<name>`. */
+  readonly id?: string;
+}
+
+function phaseSlug(name: string): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `phase-${slug || "new"}`;
+}
+
+/** A phase name or position depends on the project's complete phase order, even for one wall. */
+function withPhaseOrder<T>(ctx: ScriptContext, helper: string, read: (model: ModelState) => T): T {
+  return onWorking(ctx, helper, (model) => {
+    const slice = sliceOf(ctx);
+    if (!slice || !sliceHoldsAll(slice, "organization")) {
+      throw new ScriptReadError(`${helper} needs the saved phase order. Include "organization" in reads.kinds along with the elements to check.`);
+    }
+    return read(model);
+  });
+}
+
+/** A live phase by id, else by name (case-insensitive); refused in words, listing the phases, when neither matches. */
+function phaseIdIn(model: ModelState, ref: string): string {
+  const org = organizationOf(model);
+  if (org.phaseIndex.has(ref)) return ref;
+  const low = ref.trim().toLowerCase();
+  const byName = org.phases.find((p) => p.entry.name.trim().toLowerCase() === low);
+  if (byName) return byName.id;
+  throw new ScriptRunError(`There is no phase "${ref}". The phases, in order: ${org.phases.map((p) => `${p.entry.name} (${p.id})`).join(", ")}. Read them with reads: { kinds: ["organization"] } or { all: true }.`);
+}
+
 export const building = {
   /** Measure only explicitly selected saved native levels; no current script edits. */
   levelAreaCoverage(ctx: ScriptContext, input: SavedLevelCoverageSpec): SavedLevelCoverage {
@@ -1163,6 +1204,61 @@ export const building = {
   levelSyncPlan(ctx: ScriptContext, spec: LevelSyncSpec): LevelSyncPlan {
     const storeys = storeysOf(ctx, spec);
     return onWorking(ctx, "building.levelSyncPlan", (model) => planLevelSync(model, spec.reference, storeys));
+  },
+  /**
+   * Adds a construction phase right after another (`after`: its id or name; null: first; absent: last) and returns its id
+   * (`id`, default `phase-<name>`). When it lands before phases that already hold work, the preview says so in a report:
+   * a view set to it won't draw that work, and anything that already exists belongs in an earlier phase (`building.setPhases`).
+   * Site context the add-ons mark as existing conditions (a parcel, setback or easement zone, an existing-ground surface) is
+   * created in the first phase already, so it stays visible in every phase after.
+   */
+  createPhase(ctx: ScriptContext, spec: PhaseSpec): string {
+    const id = spec.id ?? phaseSlug(spec.name);
+    // The preview counts work in every later phase. Check completeness before staging the edit.
+    const after = onCompleteWorking(ctx, "building.createPhase", (model) =>
+      spec.after === undefined || spec.after === null ? spec.after : phaseIdIn(model, spec.after),
+    );
+    ctx.edit({ type: "create_phase", phaseId: id, name: spec.name, ...(after !== undefined ? { after } : {}) });
+    const hidden = onWorking(ctx, "building.createPhase", (model) => {
+      const org = organizationOf(model);
+      const at = org.phaseIndex.get(id) ?? -1;
+      const self = org.phases[at];
+      if (!self) return null;
+      const earlier = org.phases[at - 1];
+      return laterPhaseWorkWarning(spec.name, laterPhaseWork(model, org, id, self.entry.order), earlier ? { id: earlier.id, name: earlier.entry.name } : undefined);
+    });
+    if (hidden) ctx.report(`Phase "${spec.name}": work its views won't draw`, hidden);
+    return id;
+  },
+  /**
+   * Sets the phase elements are created in and, optionally, demolished in (phase ids or names; `demolished: null` clears it),
+   * as one set_element_phases edit. A demolition before creation is refused in words.
+   */
+  setPhases(ctx: ScriptContext, ids: readonly string[], spec: { readonly created?: string; readonly demolished?: string | null }): void {
+    const [created, demolished] = withPhaseOrder(ctx, "building.setPhases", (model) => [
+      spec.created === undefined ? undefined : phaseIdIn(model, spec.created),
+      spec.demolished === undefined || spec.demolished === null ? spec.demolished : phaseIdIn(model, spec.demolished),
+    ] as const);
+    if (created === undefined && demolished === undefined) throw new ScriptRunError("building.setPhases: give created, demolished or both.");
+    ctx.edit({ type: "set_element_phases", ids: [...ids], ...(created !== undefined ? { phaseCreated: created } : {}), ...(demolished !== undefined ? { phaseDemolished: demolished } : {}) });
+  },
+  /**
+   * Where each element stands as of one phase (id or name), as a view set to that phase sees it: "new", "existing",
+   * "demolished", "temporary" (created and demolished in it), "future" (created later: not drawn) or "gone" (demolished
+   * earlier: not drawn). Ids that aren't organized model elements (views, levels, sheets) are left out. Reads only.
+   */
+  phaseStatus(ctx: ScriptContext, ids: readonly string[], phase: string): Readonly<Record<string, PhaseStatus | "future" | "gone">> {
+    return withPhaseOrder(ctx, "building.phaseStatus", (model) => {
+      const org = organizationOf(model);
+      const at = org.phaseIndex.get(phaseIdIn(model, phase)) ?? 0;
+      const out: Record<string, PhaseStatus | "future" | "gone"> = {};
+      for (const id of ids) {
+        const el = model.elements[id];
+        if (!el) throw new ScriptRunError(`building.phaseStatus: ${id} isn't in what the script reads.`);
+        if (isOrganized(el)) out[id] = phaseStatusAt(org, el, at);
+      }
+      return out;
+    });
   },
   /** One review of assigning the eligible selected ids to one existing group; does not write. */
   groupAssignmentReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly group: string }): GroupAssignmentReview {
@@ -2103,7 +2199,8 @@ export const building = {
   },
   /**
    * A plain opening in a wall that nothing fills: a sleeve or framed hole a pipe or duct is meant to pass through.
-   * A straight run through it is listed as a penetration, not a clash. Give `diameter` or both `width` and `height`, plus `sill`; returns its id.
+   * A straight run whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a penetration, not a clash,
+   * and a part seated in it (a unit's wall plenum) meets no wall; one that clips its rim is still a hard clash that says the opening is too small or off-centre. Give `diameter` or both `width` and `height`, plus `sill`; returns its id.
    */
   wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string {
     assertKnownOptions(spec, WALL_OPENING_OPTIONS, "wallOpening");

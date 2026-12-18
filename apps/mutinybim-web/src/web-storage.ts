@@ -26,6 +26,13 @@ export interface WebModels extends Pick<ModelStore,
   "filesCanPublishFrom" | "keepExactCopyRevision" | "confirmSavedRevision" | "remove"
 >, NotePublicationModels {
   hubFor(baseModelId: string, requested: string | null): Promise<WebModelHub | null>;
+  /**
+   * #1401: the changes on Main or one branch since `revision` (ids only are
+   * read), so a waiting approval can tell later work that touches none of
+   * its records from a conflict. Absent, or null: any later change reads as
+   * stale, as before.
+   */
+  changesSinceOn?(baseModelId: string, modelId: string, revision: number): Promise<readonly { readonly revision: number; readonly elements: readonly { readonly id: string }[]; readonly removedIds?: readonly string[] }[] | null>;
 }
 
 export type WebModelCreator = Pick<ModelCreator, "create" | "fork" | "forkReceipt" | "recover" | "cancel">;

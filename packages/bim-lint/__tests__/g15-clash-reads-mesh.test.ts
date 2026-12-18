@@ -41,7 +41,18 @@ describe("g15-clash-reads-mesh", () => {
   it("the same duct through the casing above still clashes", () => {
     const m = withUnit();
     m.duct("sa", SUPPLY, [[20 - 300 / FT, 20], [20 + 300 / FT, 20]], ((14 + 20) * IN) / FT, small, "lvl-roof");
-    expect((rulesFired(m.head, []).get("clash-hard") ?? []).length).toBeGreaterThan(0);
+    const engine = new LintEngine();
+    const hard = () => {
+      engine.build(m.head);
+      return engine.check({ config: config() }).find(f => f.rule === "clash-hard");
+    };
+    expect(hard()?.message).toContain("mesh hulls");
+    setPartMeshProvider(null);
+    try {
+      expect(hard()?.message).toContain("feature boxes");
+    } finally {
+      setPartMeshProvider(mesh);
+    }
   });
 });
 

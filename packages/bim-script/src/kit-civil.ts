@@ -570,7 +570,7 @@ export const civil = {
     return ctx.read("civil.terrain_wall_findings", { id, toleranceMm: lengthMm(tolerance, "Wall contact tolerance") });
   },
 
-  /** Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with optional pad exclusions and surface compositing; returns its element id. */
+  /** Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with optional pad exclusions and surface compositing; returns its element id. An existing-ground surface (`role: "existing"`) is created in the first phase. */
   buildGradingSurface(ctx: ScriptContext, spec: CivilBuildGradingSurfaceSpec): string {
     const id = spec.id ?? slugId("gs", spec.name);
     const levelId = spec.level !== undefined ? levelOf(ctx, spec.level) : undefined;
@@ -883,7 +883,7 @@ export const civil = {
     return ctx.read("civil.export_landxml", options);
   },
 
-  /** Creates a civil site-plan, zoning, easement, parking, E&SC, or landscape zone on a level with optional parameters and construction stage. */
+  /** Creates a civil site-plan, zoning, easement, parking, E&SC, or landscape zone on a level with optional parameters and construction stage. Parcel, setback and easement zones are site context, created in the first phase. */
   siteZone(ctx: ScriptContext, spec: CivilSiteZoneSpec): string {
     const levelId = levelOf(ctx, spec.level ?? "Level 1");
     const zoneId = spec.id ?? slugId("zone", spec.name);

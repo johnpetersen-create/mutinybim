@@ -86,6 +86,7 @@ export { BRANCH_PORT, OPPOSITE_BRANCH_PORT, DOUBLE_STATION_TOL_MM, doubleFamilie
 export * from "./routing/topology";
 export { collectHeightChange, type HeightChangeSet } from "./routing/height-change";
 export * from "./routing/commands";
+export * from "./routing/last-resort";
 export { routeFittingSlots, routeFittingSlotsFor } from "./routing/route-fitting-slots";
 export * from "./routing/route-height";
 export * from "./routing/connect-commands";
@@ -147,6 +148,8 @@ export * from "./drawing/detail-staleness";
 export { NOTE_FONT_FACES, NOTE_FONT_FILES } from "./annotation/font-metrics.generated";
 export * from "./organization/model";
 export * from "./organization/rules";
+export * from "./organization/existing-conditions";
+export { laterPhaseWork, laterPhaseWorkWarning, type PhaseWork } from "./organization/phase-order";
 export * from "./organization/commands";
 export * from "./organization/setup";
 export * from "./organization/interop";

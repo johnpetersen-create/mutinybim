@@ -317,42 +317,122 @@ export function webMercatorTileBoundsWgs84(z: number, x: number, y: number): Geo
   return { south, west, north, east };
 }
 
-/** Map a geo-referenced imagery URI + WGS84 bounding box to a local-site `SiteImageryDrape`. */
+/** Credit and source facts carried with a site imagery drape (`SiteImageryDrape`). */
+export interface SiteImageryCredit {
+  readonly attribution?: string;
+  readonly provider?: string;
+  readonly capturedOn?: string;
+  readonly license?: string;
+}
+
+/** Options shared by the site imagery drape builders. */
+export interface SiteImageryDrapeOptions extends SiteImageryCredit {
+  /** Blend opacity, clamped to [0.05, 1]. */
+  readonly opacity?: number;
+}
+
+function drapeFromCentre(
+  uri: string,
+  centre: Vec2,
+  widthMm: number,
+  heightMm: number,
+  rotationDeg: number,
+  opts: SiteImageryDrapeOptions | undefined,
+): SiteImageryDrape {
+  const w = Math.max(widthMm, 1000);
+  const h = Math.max(heightMm, 1000);
+  const opacity = opts?.opacity !== undefined && Number.isFinite(opts.opacity)
+    ? Math.max(0.05, Math.min(1, opts.opacity))
+    : undefined;
+  const turn = Number.isFinite(rotationDeg) ? Math.round(rotationDeg * 10000) / 10000 : 0;
+  const credit = (key: keyof SiteImageryCredit) => {
+    const v = opts?.[key]?.trim();
+    return v ? { [key]: v } : {};
+  };
+  return {
+    uri,
+    boundsMm: {
+      minX: roundMm(centre.x - w / 2),
+      minY: roundMm(centre.y - h / 2),
+      maxX: roundMm(centre.x + w / 2),
+      maxY: roundMm(centre.y + h / 2),
+    },
+    ...(opacity !== undefined ? { opacity } : {}),
+    ...(turn !== 0 && turn !== -0 ? { rotationDeg: turn } : {}),
+    ...credit("attribution"),
+    ...credit("provider"),
+    ...credit("capturedOn"),
+    ...credit("license"),
+  };
+}
+
+/**
+ * Map a north-up, geo-referenced (equirectangular) image and its WGS84
+ * bounding box to a local-site `SiteImageryDrape`: the picture's centre lands
+ * where its centre is on the ground, its width and height are its true ground
+ * size at that latitude, and it turns by `-trueNorthDeg` so north stays north
+ * on a site whose plan north is not true north.
+ */
 export function buildSiteImageryDrapeFromGeoBounds(
   uri: string,
   boundsWgs84: GeoBoundingBoxWgs84,
   origin: SiteGeoOrigin,
-  opts?: { readonly opacity?: number },
+  opts?: SiteImageryDrapeOptions,
 ): SiteImageryDrape {
-  const corners = [
-    wgs84ToLocalSiteMm(boundsWgs84.south, boundsWgs84.west, origin),
-    wgs84ToLocalSiteMm(boundsWgs84.south, boundsWgs84.east, origin),
-    wgs84ToLocalSiteMm(boundsWgs84.north, boundsWgs84.west, origin),
-    wgs84ToLocalSiteMm(boundsWgs84.north, boundsWgs84.east, origin),
-  ];
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const c of corners) {
-    if (c.x < minX) minX = c.x;
-    if (c.y < minY) minY = c.y;
-    if (c.x > maxX) maxX = c.x;
-    if (c.y > maxY) maxY = c.y;
-  }
-  const opacity = opts?.opacity !== undefined && Number.isFinite(opts.opacity)
-    ? Math.max(0.05, Math.min(1, opts.opacity))
-    : undefined;
-  return {
-    uri,
-    boundsMm: {
-      minX: roundMm(minX),
-      minY: roundMm(minY),
-      maxX: roundMm(Math.max(maxX, minX + 1000)),
-      maxY: roundMm(Math.max(maxY, minY + 1000)),
-    },
-    ...(opacity !== undefined ? { opacity } : {}),
+  const midLat = (boundsWgs84.south + boundsWgs84.north) / 2;
+  const centre = wgs84ToLocalSiteMm(midLat, (boundsWgs84.west + boundsWgs84.east) / 2, origin);
+  const { metersPerDegLat, metersPerDegLon } = metersPerDegreeAtLat(midLat);
+  const widthMm = Math.abs(boundsWgs84.east - boundsWgs84.west) * metersPerDegLon * 1000;
+  const heightMm = Math.abs(boundsWgs84.north - boundsWgs84.south) * metersPerDegLat * 1000;
+  return drapeFromCentre(uri, centre, widthMm, heightMm, -(origin.trueNorthDeg ?? 0), opts);
+}
+
+/** A grid-north-up image's bounding box in the site's projected CRS (State Plane, UTM), in the CRS's linear unit. */
+export interface ProjectedImageryBounds {
+  readonly minEasting: number;
+  readonly minNorthing: number;
+  readonly maxEasting: number;
+  readonly maxNorthing: number;
+  /** The CRS's linear unit. Absent: the site CRS's `linearUnit`, else metres. */
+  readonly unit?: "m" | "ft" | "ftUS";
+}
+
+/** Millimetres per projected-CRS linear unit. */
+export function projectedUnitMm(unit: "m" | "ft" | "ftUS"): number {
+  return unit === "m" ? 1000 : unit === "ft" ? FEET_TO_MM : 1_200_000 / 3937;
+}
+
+/**
+ * Map a grid-north-up image whose bounding box is in the site's projected CRS
+ * to a local-site `SiteImageryDrape` through the site's shared coordinates
+ * (`basePointShared` is the project base point's easting/northing in mm). The
+ * picture turns by `-trueNorthDeg`, the same turn `sharedToModel` applies.
+ */
+export function buildSiteImageryDrapeFromProjectedBounds(
+  uri: string,
+  bounds: ProjectedImageryBounds,
+  site: {
+    readonly basePoint: { readonly x: number; readonly y: number };
+    readonly basePointShared: { readonly eastWest: number; readonly northSouth: number };
+    readonly trueNorthDeg: number;
+    readonly crs?: { readonly linearUnit?: string };
+  },
+  opts?: SiteImageryDrapeOptions,
+): SiteImageryDrape {
+  const siteUnit = site.crs?.linearUnit;
+  const unit = bounds.unit ?? (siteUnit === "ft" || siteUnit === "ftUS" || siteUnit === "m" ? siteUnit : "m");
+  const k = projectedUnitMm(unit);
+  const e = ((bounds.minEasting + bounds.maxEasting) / 2) * k - site.basePointShared.eastWest;
+  const n = ((bounds.minNorthing + bounds.maxNorthing) / 2) * k - site.basePointShared.northSouth;
+  // sharedToModel: rotate (e, n) by -trueNorthDeg about the base point.
+  const a = (-site.trueNorthDeg * Math.PI) / 180;
+  const centre = {
+    x: site.basePoint.x + e * Math.cos(a) - n * Math.sin(a),
+    y: site.basePoint.y + e * Math.sin(a) + n * Math.cos(a),
   };
+  const widthMm = Math.abs(bounds.maxEasting - bounds.minEasting) * k;
+  const heightMm = Math.abs(bounds.maxNorthing - bounds.minNorthing) * k;
+  return drapeFromCentre(uri, centre, widthMm, heightMm, -site.trueNorthDeg, opts);
 }
 
 function parseLengthMmFromTag(raw: unknown): number | null {

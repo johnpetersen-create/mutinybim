@@ -239,7 +239,7 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
       expect(back.angleDeg).toBe(90);
       expect(back.domain).toBe("duct");
       expect(back.position).toEqual(f.position);
-      expect(back.provenance).toEqual({ ifcGlobalId: expect.any(String), source: "rt" });
+      expect(back.provenance).toEqual({ ifcGlobalId: expect.any(String), ifcReferenceId: "ref", source: "rt" });
       // In the system its duct is in, on the level it sits on.
       const joined = twin(f.ports[0]?.link?.elementId ?? "");
       expect(joined?.kind === "run_segment" ? joined.systemId : "?").toBe(back.systemId);

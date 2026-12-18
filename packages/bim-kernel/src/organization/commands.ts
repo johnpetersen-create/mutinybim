@@ -6,7 +6,7 @@ import { documentIndex } from "../commands/views";
 import { TrackedReader } from "../model";
 import { draftElements, elementOrder, elementValues, isFrozenElements } from "../store";
 import { organizationMembersOf } from "./members";
-import { phaseName, phaseOrderProblem } from "./phase-order";
+import { laterPhaseWork, laterPhaseWorkWarning, phaseName, phaseOrderProblem } from "./phase-order";
 import { isLockableCategory, LOCKABLE_CATEGORIES, nearestLockableCategory } from "../categories/locks";
 import { operatingScheduleIssues, operatingScheduleSchema, performanceCurveIssues, performanceCurveSchema } from "../performance";
 import { routingZoneRuleProblems, routingZoneRuleSchema } from "../policy/routing-zones";
@@ -505,6 +505,13 @@ function phaseOrderAfter(org: Organization, after: string | null | undefined, se
   return orderBetween(others[i]?.entry.order, others[i + 1]?.entry.order);
 }
 
+/** The live phase right before `order`, skipping `self`. */
+function phaseJustBefore(org: Organization, order: number, self: string | null): { readonly id: string; readonly name: string } | undefined {
+  let best: Resolved<PhaseEntry> | undefined;
+  for (const p of org.phases) if (p.id !== self && p.entry.order < order) best = p;
+  return best ? { id: best.id, name: best.entry.name } : undefined;
+}
+
 /** Elements that would be demolished before (or without being) created; a plain refusal if any. */
 function checkPhaseOrder(org: Organization, el: BimElement, created: string, demolished: string | null): void {
   const message = phaseOrderProblem(org, created, demolished);
@@ -694,8 +701,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       case "create_phase": {
         mustBeNewId(edit, command.phaseId);
         uniqueName(org.phases, command.name, null, "phase");
-        edit.putEntry(command.phaseId, { type: "phase", name: command.name, order: phaseOrderAfter(org, command.after, null) });
-        return edit.done();
+        const order = phaseOrderAfter(org, command.after, null);
+        edit.putEntry(command.phaseId, { type: "phase", name: command.name, order });
+        // Saved either way (a later phase holding new work is normal); said, so nobody is surprised by a view that draws less.
+        const hidden = laterPhaseWorkWarning(command.name, laterPhaseWork(model, org, command.phaseId, order), phaseJustBefore(org, order, null));
+        return edit.done(hidden ? [hidden] : []);
       }
       case "update_phase": {
         const p = livePhase(org, command.phaseId);
@@ -703,7 +713,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         const order = command.after === undefined ? p.entry.order : phaseOrderAfter(org, command.after, p.id);
         if (order !== p.entry.order) checkReorder(model, org, p.id, order);
         edit.putEntry(p.id, { ...p.entry, ...(command.name !== undefined ? { name: command.name } : {}), order });
-        return edit.done();
+        if (order >= p.entry.order) return edit.done();
+        // Moved earlier: only the phases it now comes before are news.
+        const wasLater = new Set(org.phases.filter((q) => q.entry.order > p.entry.order).map((q) => q.id));
+        const hidden = laterPhaseWorkWarning(command.name ?? p.entry.name, laterPhaseWork(model, org, p.id, order, wasLater), phaseJustBefore(org, order, p.id));
+        return edit.done(hidden ? [hidden] : []);
       }
       case "delete_phase": {
         const p = livePhase(org, command.phaseId);

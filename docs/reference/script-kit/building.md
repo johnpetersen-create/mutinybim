@@ -47,7 +47,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setGlazingDividers`](#buildingsetglazingdividers): Divide the glass in a glazed single swing door.
 - [`building.flipDoor`](#buildingflipdoor): Flips an existing door's swing face (`"swing"`), hinge/hand (`"hinge"`, works on single swing, double-acting, swing+fixed, sliding, and folding doors), or both (`"both"`).
 - [`building.floorOpening`](#buildingflooropening): Cut a through-hole in an existing floor slab.
-- [`building.wallOpening`](#buildingwallopening): A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight run that passes through it is listed as a `penetration`, not a `clash-hard`.
+- [`building.wallOpening`](#buildingwallopening): A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight duct, pipe or conduit whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a `penetration`, not a `clash-hard`, and a part seated in it (a packaged unit's wall plenum in a louver opening) meets no wall; a run or part that clips its rim is still a `clash-hard` that says the opening is too small or off-centre (example `duct-through-wall-opening`).
 - [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; returns its id.
 - [`building.spaceUses`](#buildingspaceuses): Lists the built-in and add-on space uses (`office_space`, `conference_meeting`, `restaurant_dining`, `toilet_public`, …) with default occupant density per 1,000 ft² where defined.
 - [`building.space`](#buildingspace): A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level; returns its id.
@@ -57,6 +57,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.level`](#buildinglevel): Returns a level ID for the requested name and elevation.
 - [`building.setBuildingStory`](#buildingsetbuildingstory): Marks a level a building story (true) or a reference datum (false: a ceiling, beam underside, top of steel, roof bearing), over what its name says; null goes back to reading it from the name.
 - [`building.isBuildingStory`](#buildingisbuildingstory): Whether a level is a building story: its own buildingStory when set, else what its name says ("U.S. 4TH FLOOR BEAM", "B.O.JOIST", "T.O.
+- [`building.createPhase`](#buildingcreatephase): Adds a construction phase right after another (`after`: id or name; null: first; absent: last); returns its id (default `phase-<name>`).
+- [`building.setPhases`](#buildingsetphases): Sets the phase elements are created in and, optionally, demolished in (phase ids or names; `demolished: null` clears it) as one set_element_phases edit.
+- [`building.phaseStatus`](#buildingphasestatus): Where each element stands as of one phase (id or name), as a view set to that phase sees it: new, existing, demolished, temporary, future (created later: not drawn) or gone (demolished earlier: not drawn).
 - [`building.groupAssignmentReview`](#buildinggroupassignmentreview): Preview assigning eligible selected elements to an existing group.
 - [`building.spaceInWalls`](#buildingspaceinwalls): A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id.
 - [`building.wallGapRepairPreview`](#buildingwallgaprepairpreview): Finds one short straight wall-end extension that closes the room around the picked point, or explains why it cannot suggest one.
@@ -1406,13 +1409,13 @@ const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
 
 ## building.wallOpening
 
-A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight run that passes through it is listed as a `penetration`, not a `clash-hard`. Use `diameter` for a round bore or `width` and `height` for a rectangle. Returns its id.
+A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight duct, pipe or conduit whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a `penetration`, not a `clash-hard`, and a part seated in it (a packaged unit's wall plenum in a louver opening) meets no wall; a run or part that clips its rim is still a `clash-hard` that says the opening is too small or off-centre (example `duct-through-wall-opening`). Use `diameter` for a round bore or `width` and `height` for a rectangle. Returns its id.
 
 ```ts
 wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string
 ```
 
-Topics: round wall bore, core drill wall, opening, sleeve, penetration, wall opening, pipe through wall, duct through wall, architecture, coordination
+Topics: round wall bore, core drill wall, opening, sleeve, penetration, wall opening, pipe through wall, duct through wall, louver opening, wall cap, opening too small, architecture, coordination
 
 <details><summary>Example script</summary>
 
@@ -1839,6 +1842,276 @@ export default defineScript({
     });
     ctx.note({ publicNote: "Route a riser through a beam datum and tap a branch just above it; the riser is cut only at building stories." });
     ctx.label("Tap a branch just above a beam datum on a riser");
+  },
+});
+```
+
+</details>
+
+## building.createPhase
+
+Adds a construction phase right after another (`after`: id or name; null: first; absent: last); returns its id (default `phase-<name>`). When it lands before phases that already hold work, the preview reports what a view set to it won't draw and how to move work that already exists to an earlier phase. Site context (parcel, setback and easement zones, existing ground) is created in the first phase already, so later phases still draw it. One create_phase edit. Use reads: { all: true } to count all work the new phase hides.
+
+```ts
+createPhase(ctx: ScriptContext, spec: { name: string; after?: string | null; id?: string }): string
+```
+
+Topics: phase, phasing, create phase, construction phase, phase 1, phase 2, existing, new construction, demolition, renovation, create_phase, hidden, future, 4D
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Phase a renovation: existing conditions, demolition in Phase 1, new work in Phase 2.
+ *
+ * A parcel is site context: the civil add-on marks it as existing conditions, so it
+ * is created in Existing, the first phase, without being told, and every later phase
+ * still draws the property line. The existing walls are moved to Existing with
+ * `building.setPhases`. Phase 1 and Phase 2 go after Existing with
+ * `building.createPhase`; when a new phase lands before phases that already hold
+ * work, the preview reports what its views won't draw. One existing wall is
+ * demolished in Phase 1, the addition is built in Phase 2, and a plan per phase
+ * shows each step. `building.phaseStatus` reads what each plan draws.
+ *
+ * Run: npm run example -- phasing
+ */
+import { building, civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const xy = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Phase a renovation: existing, demolition in Phase 1, addition in Phase 2");
+    ctx.note({ publicNote: "Put the site and existing walls in Existing, demolish one wall in Phase 1, build an addition in Phase 2, and add a plan per phase." });
+    const level = building.level(ctx, { name: "Renovation L1", elevation: ft(0) });
+
+    // Site context: created in Existing (the first phase) by the civil add-on's existing-conditions row.
+    const parcel = civil.siteZone(ctx, { name: "Renovation parcel", purpose: "civil.parcel", level, outline: [xy(-20, -20), xy(80, -20), xy(80, 60), xy(-20, 60)] });
+
+    // The building as found: four walls and a partition, moved to Existing.
+    const wall = (id: string, from: { x: number; y: number }, to: { x: number; y: number }) =>
+      building.wall(ctx, { id, level, from: xy(from.x, from.y), to: xy(to.x, to.y), thickness: units.in(8), height: ft(10) });
+    const south = wall("reno-south", { x: 0, y: 0 }, { x: 40, y: 0 });
+    const partition = wall("reno-partition", { x: 20, y: 0 }, { x: 20, y: 30 });
+    const existing = [
+      south,
+      wall("reno-east", { x: 40, y: 0 }, { x: 40, y: 30 }),
+      wall("reno-north", { x: 40, y: 30 }, { x: 0, y: 30 }),
+      wall("reno-west", { x: 0, y: 30 }, { x: 0, y: 0 }),
+      partition,
+    ];
+    building.setPhases(ctx, existing, { created: "Existing" });
+
+    // Two construction phases between Existing and New construction.
+    const phase1 = building.createPhase(ctx, { name: "Phase 1", after: "Existing" });
+    const phase2 = building.createPhase(ctx, { name: "Phase 2", after: phase1 });
+
+    // Phase 1 takes the partition out; Phase 2 adds a room to the east.
+    building.setPhases(ctx, [partition], { demolished: phase1 });
+    const addEast = wall("reno-add-east", { x: 60, y: 0 }, { x: 60, y: 30 });
+    const addition = [wall("reno-add-south", { x: 40, y: 0 }, { x: 60, y: 0 }), addEast, wall("reno-add-north", { x: 60, y: 30 }, { x: 40, y: 30 })];
+    building.setPhases(ctx, addition, { created: phase2 });
+
+    // A plan per phase: Existing shows the building as found, Phase 1 the demolition dashed, Phase 2 the addition.
+    for (const [phase, name] of [["phase-existing", "Existing"], [phase1, "Phase 1 - demolition"], [phase2, "Phase 2 - addition"]] as const) {
+      const view = documents.planView(ctx, { level, name: `Renovation plan - ${name}`, scale: 96 });
+      ctx.edit({ type: "set_view_properties", viewId: view, props: { phaseId: phase, phaseFilterId: "pf-all" } });
+    }
+
+    const ids = [parcel, south, partition, addEast];
+    const byPhase = {
+      existing: building.phaseStatus(ctx, ids, "Existing"),
+      phase1: building.phaseStatus(ctx, ids, phase1),
+      phase2: building.phaseStatus(ctx, ids, phase2),
+    };
+    if (byPhase.phase2[parcel] !== "existing" || byPhase.phase1[partition] !== "demolished" || byPhase.phase2[partition] !== "gone" || byPhase.phase1[addEast] !== "future" || byPhase.phase2[addEast] !== "new") {
+      throw new Error(`Unexpected phase statuses: ${JSON.stringify(byPhase)}`);
+    }
+    ctx.report("What each phase's plan draws", byPhase);
+  },
+});
+```
+
+</details>
+
+## building.setPhases
+
+Sets the phase elements are created in and, optionally, demolished in (phase ids or names; `demolished: null` clears it) as one set_element_phases edit. Put existing walls in "Existing", demolish in "Phase 1", build in "Phase 2". A demolition before creation is refused in words. Include organization in reads.kinds along with the target elements to use the saved phase order.
+
+```ts
+setPhases(ctx: ScriptContext, ids: readonly string[], spec: { created?: string; demolished?: string | null }): void
+```
+
+Topics: phase, phasing, existing, demolish, demolition, phase created, phase demolished, set_element_phases, renovation, move to existing
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Phase a renovation: existing conditions, demolition in Phase 1, new work in Phase 2.
+ *
+ * A parcel is site context: the civil add-on marks it as existing conditions, so it
+ * is created in Existing, the first phase, without being told, and every later phase
+ * still draws the property line. The existing walls are moved to Existing with
+ * `building.setPhases`. Phase 1 and Phase 2 go after Existing with
+ * `building.createPhase`; when a new phase lands before phases that already hold
+ * work, the preview reports what its views won't draw. One existing wall is
+ * demolished in Phase 1, the addition is built in Phase 2, and a plan per phase
+ * shows each step. `building.phaseStatus` reads what each plan draws.
+ *
+ * Run: npm run example -- phasing
+ */
+import { building, civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const xy = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Phase a renovation: existing, demolition in Phase 1, addition in Phase 2");
+    ctx.note({ publicNote: "Put the site and existing walls in Existing, demolish one wall in Phase 1, build an addition in Phase 2, and add a plan per phase." });
+    const level = building.level(ctx, { name: "Renovation L1", elevation: ft(0) });
+
+    // Site context: created in Existing (the first phase) by the civil add-on's existing-conditions row.
+    const parcel = civil.siteZone(ctx, { name: "Renovation parcel", purpose: "civil.parcel", level, outline: [xy(-20, -20), xy(80, -20), xy(80, 60), xy(-20, 60)] });
+
+    // The building as found: four walls and a partition, moved to Existing.
+    const wall = (id: string, from: { x: number; y: number }, to: { x: number; y: number }) =>
+      building.wall(ctx, { id, level, from: xy(from.x, from.y), to: xy(to.x, to.y), thickness: units.in(8), height: ft(10) });
+    const south = wall("reno-south", { x: 0, y: 0 }, { x: 40, y: 0 });
+    const partition = wall("reno-partition", { x: 20, y: 0 }, { x: 20, y: 30 });
+    const existing = [
+      south,
+      wall("reno-east", { x: 40, y: 0 }, { x: 40, y: 30 }),
+      wall("reno-north", { x: 40, y: 30 }, { x: 0, y: 30 }),
+      wall("reno-west", { x: 0, y: 30 }, { x: 0, y: 0 }),
+      partition,
+    ];
+    building.setPhases(ctx, existing, { created: "Existing" });
+
+    // Two construction phases between Existing and New construction.
+    const phase1 = building.createPhase(ctx, { name: "Phase 1", after: "Existing" });
+    const phase2 = building.createPhase(ctx, { name: "Phase 2", after: phase1 });
+
+    // Phase 1 takes the partition out; Phase 2 adds a room to the east.
+    building.setPhases(ctx, [partition], { demolished: phase1 });
+    const addEast = wall("reno-add-east", { x: 60, y: 0 }, { x: 60, y: 30 });
+    const addition = [wall("reno-add-south", { x: 40, y: 0 }, { x: 60, y: 0 }), addEast, wall("reno-add-north", { x: 60, y: 30 }, { x: 40, y: 30 })];
+    building.setPhases(ctx, addition, { created: phase2 });
+
+    // A plan per phase: Existing shows the building as found, Phase 1 the demolition dashed, Phase 2 the addition.
+    for (const [phase, name] of [["phase-existing", "Existing"], [phase1, "Phase 1 - demolition"], [phase2, "Phase 2 - addition"]] as const) {
+      const view = documents.planView(ctx, { level, name: `Renovation plan - ${name}`, scale: 96 });
+      ctx.edit({ type: "set_view_properties", viewId: view, props: { phaseId: phase, phaseFilterId: "pf-all" } });
+    }
+
+    const ids = [parcel, south, partition, addEast];
+    const byPhase = {
+      existing: building.phaseStatus(ctx, ids, "Existing"),
+      phase1: building.phaseStatus(ctx, ids, phase1),
+      phase2: building.phaseStatus(ctx, ids, phase2),
+    };
+    if (byPhase.phase2[parcel] !== "existing" || byPhase.phase1[partition] !== "demolished" || byPhase.phase2[partition] !== "gone" || byPhase.phase1[addEast] !== "future" || byPhase.phase2[addEast] !== "new") {
+      throw new Error(`Unexpected phase statuses: ${JSON.stringify(byPhase)}`);
+    }
+    ctx.report("What each phase's plan draws", byPhase);
+  },
+});
+```
+
+</details>
+
+## building.phaseStatus
+
+Where each element stands as of one phase (id or name), as a view set to that phase sees it: new, existing, demolished, temporary, future (created later: not drawn) or gone (demolished earlier: not drawn). Use it to check that a phased plan still draws the parcel, existing ground or walls you expect. Reads only. Include organization in reads.kinds along with the target elements to use the saved phase order.
+
+```ts
+phaseStatus(ctx: ScriptContext, ids: readonly string[], phase: string): Readonly<Record<string, "new" | "existing" | "demolished" | "temporary" | "future" | "gone">>
+```
+
+Topics: phase, phase status, phasing, future, hidden by phase, not shown, missing from plan, existing, demolished, view phase, phase filter
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Phase a renovation: existing conditions, demolition in Phase 1, new work in Phase 2.
+ *
+ * A parcel is site context: the civil add-on marks it as existing conditions, so it
+ * is created in Existing, the first phase, without being told, and every later phase
+ * still draws the property line. The existing walls are moved to Existing with
+ * `building.setPhases`. Phase 1 and Phase 2 go after Existing with
+ * `building.createPhase`; when a new phase lands before phases that already hold
+ * work, the preview reports what its views won't draw. One existing wall is
+ * demolished in Phase 1, the addition is built in Phase 2, and a plan per phase
+ * shows each step. `building.phaseStatus` reads what each plan draws.
+ *
+ * Run: npm run example -- phasing
+ */
+import { building, civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const xy = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Phase a renovation: existing, demolition in Phase 1, addition in Phase 2");
+    ctx.note({ publicNote: "Put the site and existing walls in Existing, demolish one wall in Phase 1, build an addition in Phase 2, and add a plan per phase." });
+    const level = building.level(ctx, { name: "Renovation L1", elevation: ft(0) });
+
+    // Site context: created in Existing (the first phase) by the civil add-on's existing-conditions row.
+    const parcel = civil.siteZone(ctx, { name: "Renovation parcel", purpose: "civil.parcel", level, outline: [xy(-20, -20), xy(80, -20), xy(80, 60), xy(-20, 60)] });
+
+    // The building as found: four walls and a partition, moved to Existing.
+    const wall = (id: string, from: { x: number; y: number }, to: { x: number; y: number }) =>
+      building.wall(ctx, { id, level, from: xy(from.x, from.y), to: xy(to.x, to.y), thickness: units.in(8), height: ft(10) });
+    const south = wall("reno-south", { x: 0, y: 0 }, { x: 40, y: 0 });
+    const partition = wall("reno-partition", { x: 20, y: 0 }, { x: 20, y: 30 });
+    const existing = [
+      south,
+      wall("reno-east", { x: 40, y: 0 }, { x: 40, y: 30 }),
+      wall("reno-north", { x: 40, y: 30 }, { x: 0, y: 30 }),
+      wall("reno-west", { x: 0, y: 30 }, { x: 0, y: 0 }),
+      partition,
+    ];
+    building.setPhases(ctx, existing, { created: "Existing" });
+
+    // Two construction phases between Existing and New construction.
+    const phase1 = building.createPhase(ctx, { name: "Phase 1", after: "Existing" });
+    const phase2 = building.createPhase(ctx, { name: "Phase 2", after: phase1 });
+
+    // Phase 1 takes the partition out; Phase 2 adds a room to the east.
+    building.setPhases(ctx, [partition], { demolished: phase1 });
+    const addEast = wall("reno-add-east", { x: 60, y: 0 }, { x: 60, y: 30 });
+    const addition = [wall("reno-add-south", { x: 40, y: 0 }, { x: 60, y: 0 }), addEast, wall("reno-add-north", { x: 60, y: 30 }, { x: 40, y: 30 })];
+    building.setPhases(ctx, addition, { created: phase2 });
+
+    // A plan per phase: Existing shows the building as found, Phase 1 the demolition dashed, Phase 2 the addition.
+    for (const [phase, name] of [["phase-existing", "Existing"], [phase1, "Phase 1 - demolition"], [phase2, "Phase 2 - addition"]] as const) {
+      const view = documents.planView(ctx, { level, name: `Renovation plan - ${name}`, scale: 96 });
+      ctx.edit({ type: "set_view_properties", viewId: view, props: { phaseId: phase, phaseFilterId: "pf-all" } });
+    }
+
+    const ids = [parcel, south, partition, addEast];
+    const byPhase = {
+      existing: building.phaseStatus(ctx, ids, "Existing"),
+      phase1: building.phaseStatus(ctx, ids, phase1),
+      phase2: building.phaseStatus(ctx, ids, phase2),
+    };
+    if (byPhase.phase2[parcel] !== "existing" || byPhase.phase1[partition] !== "demolished" || byPhase.phase2[partition] !== "gone" || byPhase.phase1[addEast] !== "future" || byPhase.phase2[addEast] !== "new") {
+      throw new Error(`Unexpected phase statuses: ${JSON.stringify(byPhase)}`);
+    }
+    ctx.report("What each phase's plan draws", byPhase);
   },
 });
 ```
@@ -2304,7 +2577,7 @@ export default defineScript({
 
 ## building.surfacesAt
 
-The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm). The model's own surfaces; linked models' slabs are the host's.
+The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm). The model's own surfaces; linked models' slabs are the host's. A part set on one of the model's roofs (from the roof's underside, its level's datum, up) stands on that roof: its floor and roof are the roof's top. The coordination check's placement rules (outside-building, floating-equipment) read roofs the same way.
 
 ```ts
 surfacesAt(ctx: ScriptContext, target: { element: string } | { at: PlanPoint; level?: string; elevation?: Measure }): SurfacesAt

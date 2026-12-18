@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import CameraControls from "camera-controls";
 import { FragmentsModels, type FragmentsModel } from "@thatopen/fragments";
-import { asElementId, DEFAULT_SITE, elementEntries, isIdentityMaterialUvTransform, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type Flythrough, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, findLevelByName, normalizeLevelName, samePoint } from "@permitzip/bim-kernel";
+import { asElementId, type BimElement, DEFAULT_SITE, elementEntries, isIdentityMaterialUvTransform, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type Flythrough, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, findLevelByName, normalizeLevelName, samePoint } from "@permitzip/bim-kernel";
 import { atmosphereStateFromView, viewAtmosphereFromState } from "./view-atmosphere-sync";
 import { captureViewerStill, type StillCaptureProgress, type StillCaptureResult } from "./still-capture";
 import { recordCameraFlythrough, type FlythroughHost, type FlythroughProgress, type FlythroughResult } from "./camera-path";
@@ -72,6 +72,7 @@ import { cameraRouteGuide } from "./camera-route-guide";
 import { releaseWalkOnBlur, WALK_SPEED_SCALE_MAX, WALK_SPEED_SCALE_MIN, WALK_SPEED_WHEEL_LOG_STEP, WalkMotion } from "./walk";
 import { walkKeyOf } from "./walk-keys";
 import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, baseMaterials, overlayMaterial, referenceMayWinPick, sameReferenceTone, setReferencePlanFaces, toneMaterial, type ReferenceTone } from "./reference-tone";
+import { NO_REPLACED, replacedGlobalIds, replacedItems, sameReplaced, type ReplacedBySource } from "./reference-replaced";
 import { NO_INSETS, planFit, type FrameInsets } from "./plan-fit";
 import { CropBoxOutline, cropBoxScenePlanes, faceDragOffsetMm, gripsOnScreen, keptByPlanes, type GripOnScreen } from "./crop-box";
 import { CropCaps } from "./crop-caps";
@@ -112,6 +113,10 @@ interface LoadedEntry {
   readonly toIfc: THREE.Matrix4;
   /** True when tone paint/category hides were deferred while the reference was hidden. */
   dirtyTone?: boolean;
+  /** Items the open model has its own converted element for, and their parts (`reference-replaced.ts`), sorted. */
+  replacedIds?: number[];
+  /** Every version of this link (absent: the host didn't say), so a converted element hides only in the link it came from. */
+  readonly versionIds?: readonly string[];
 }
 export type ReferenceDiscipline = "architecture" | "mep";
 
@@ -122,6 +127,8 @@ export interface ReferenceSpec {
   readonly bytes: ArrayBuffer;
   /** Link -> host placement as recorded by the exporter (IFC axes, metres, row-major). */
   readonly ifcPlacement?: Mat4Rows;
+  /** Every version of this link; a converted element remembers the version it came from (`reference-replaced.ts`). */
+  readonly versionIds?: readonly string[];
 }
 
 export interface LoadedReference {
@@ -338,6 +345,20 @@ function probeWebGLGpu(renderer: THREE.WebGLRenderer): {
  */
 let pendingFragmentsDispose: Promise<void> = Promise.resolve();
 
+const NO_HOSTED: readonly object[] = [];
+
+/** The doors and windows in each wall of `view`, by the wall's id. */
+function hostedOpenings(view: ModelState): Map<string, object[]> {
+  const out = new Map<string, object[]>();
+  for (const [, el] of elementEntries(view.elements)) {
+    if (el.kind !== "opening" || ("deleted" in el && el.deleted)) continue;
+    const list = out.get(el.hostId);
+    if (list) list.push(el);
+    else out.set(el.hostId, [el]);
+  }
+  return out;
+}
+
 export class ModelViewer3D {
   readonly scene = new THREE.Scene();
   readonly renderer: THREE.WebGLRenderer;
@@ -433,6 +454,12 @@ export class ModelViewer3D {
   private readonly referenceTones = new Map<string, ReferenceTone>();
   /** Linked models switched off in this tab only. */
   private readonly sessionHiddenReferences = new Set<string>();
+  /** Linked elements the open model has converted, by the version they came from (`reference-replaced.ts`). */
+  private replaced: ReplacedBySource = NO_REPLACED;
+  /** Whether a converted element on a level the view leaves out has a body, by its record (those are not among the drawn solids). */
+  private bodyOffLevel = new WeakMap<object, { readonly hosted: readonly object[]; readonly has: boolean }>();
+  /** Hides for `replacedGlobalIds`, one after another, so a quick run of edits can't leave an older set applied. */
+  private replacedQueue: Promise<void> = Promise.resolve();
   /** Frames left to look for meshes using materials Fragments just made (a tile streaming in), so toned models tone them too. */
   private referenceMaterialFrames = 0;
   private readonly nativeRoot = new THREE.Group();
@@ -928,7 +955,7 @@ export class ModelViewer3D {
     const hiddenIds = Object.values(hidden).flat();
     const levels = await storeyItems(model);
     const info = { id: spec.id, label: spec.label, discipline: spec.discipline, loadMs: 0, levels } satisfies LoadedReference;
-    const entry: LoadedEntry = { model, info, hiddenIds, toneHiddenIds: [], categoryIds: new Map(), dirtyTone: false, toIfc };
+    const entry: LoadedEntry = { model, info, hiddenIds, toneHiddenIds: [], categoryIds: new Map(), dirtyTone: false, toIfc, ...(spec.versionIds ? { versionIds: [...spec.versionIds] } : {}) };
     // A replacement arrives after the view has already isolated its storey or plan.
     if (this.isolatedLevel !== null || this.mode === "plan") await this.applyReferenceVisibility(entry);
     else if (hiddenIds.length > 0) await model.setVisible(hiddenIds, false);
@@ -936,6 +963,8 @@ export class ModelViewer3D {
     this.gameWalk?.invalidateColliders();
     info.loadMs = Math.round(performance.now() - t0);
     this.references.set(spec.id, entry);
+    // A new link can make a GlobalId ambiguous in the others, so every link is matched again.
+    await this.queueReplaced();
     this.referencesBoxCache = null;
     if (this.referenceTones.has(spec.id) || this.sessionHiddenReferences.has(spec.id)) await this.applyReferenceTone(spec.id, entry);
     void this.refreshOrbitFallback();
@@ -948,6 +977,7 @@ export class ModelViewer3D {
     const ref = this.references.get(id);
     if (!ref) return;
     this.references.delete(id);
+    void this.queueReplaced();
     this.setMarkers(id, []);
     this.referenceRoot.remove(ref.model.object);
     this.gameWalk?.invalidateColliders();
@@ -1153,7 +1183,86 @@ export class ModelViewer3D {
     }
     if (hiddenIds.length > 0) await model.setVisible(hiddenIds, false);
     if (toneHiddenIds.length > 0) await model.setVisible(toneHiddenIds, false);
+    if (entry.replacedIds?.length) await model.setVisible(entry.replacedIds, false);
     if (withPlanCategories && this.mode === "plan") await this.planCategoriesOf(entry, false);
+  }
+
+  /**
+   * Hide the linked elements the open model has its own converted element
+   * for, in the link each came from, with their parts; show again the ones it
+   * no longer has. Called with each model the viewer draws; nothing happens
+   * while the set is the same.
+   */
+  setReplacedReferenceItems(bySource: ReplacedBySource): Promise<void> {
+    if (sameReplaced(bySource, this.replaced ?? NO_REPLACED)) return this.replacedQueue ?? Promise.resolve();
+    this.replaced = bySource;
+    return this.queueReplaced();
+  }
+
+  /** Match every loaded link again, after the ones already asked for (a quick run of models ends on the last). */
+  private queueReplaced(): Promise<void> {
+    const queue = (this.replacedQueue ?? Promise.resolve())
+      .then(() => this.applyReplaced())
+      .catch((err: unknown) => console.error("[viewer] hiding converted linked elements failed", err));
+    this.replacedQueue = queue;
+    return queue;
+  }
+
+  private async applyReplaced(): Promise<void> {
+    for (;;) {
+      if (this.disposed) return;
+      const wanted = this.replaced ?? NO_REPLACED;
+      const entries = [...this.references.values()];
+      if (wanted.size === 0 && entries.every((e) => !e.replacedIds?.length)) return;
+      const items = await replacedItems(wanted, entries.map((entry) => ({
+        key: entry,
+        referenceId: entry.info.id,
+        ...(entry.versionIds ? { versionIds: entry.versionIds } : {}),
+        lookup: async (globalIds: string[]) => {
+          const found = await entry.model.getLocalIdsByGuids(globalIds);
+          const out = new Map<string, number>();
+          found.forEach((id, i) => {
+            const g = globalIds[i];
+            if (typeof id === "number" && g !== undefined) out.set(g, id);
+          });
+          return out;
+        },
+      })));
+      // The model or the links moved on while Fragments looked: match again.
+      if (wanted !== (this.replaced ?? NO_REPLACED) || entries.some((e) => this.references.get(e.info.id) !== e) || entries.length !== this.references.size) continue;
+      let changed = false;
+      for (const entry of entries) {
+        const ids = (items.get(entry) ?? []).sort((x, y) => x - y);
+        const before = entry.replacedIds ?? [];
+        if (ids.length === before.length && ids.every((id, i) => id === before[i])) continue;
+        entry.replacedIds = ids;
+        changed = true;
+        await this.applyReferenceVisibility(entry);
+      }
+      if (!changed || this.disposed) return;
+      this.referencesBoxCache = null;
+      await this.fragments.update(true);
+      this.gameWalk?.invalidateColliders();
+      this.invalidateShadows();
+      return;
+    }
+  }
+
+  /** Whether a converted element draws a body, whatever the view filters (levels, groups, phases). */
+  private convertedHasBody(el: BimElement, view: ModelState, levels: ReadonlySet<string> | null, hostedIn: () => ReadonlyMap<string, readonly object[]>): boolean {
+    if (this.solidsById?.has(el.id)) return true;
+    // Every element's solids are in `solidsById` unless the view keeps to some levels.
+    if (levels === null) return false;
+    // Off the shown levels the answer is kept per record, and read again when the doors and windows in it change
+    // (a window can fill a wall). Other things a body reads from the model (its type, its neighbours' joins)
+    // trim it rather than take it away, so they don't renew the answer.
+    const cache = this.bodyOffLevel ?? (this.bodyOffLevel = new WeakMap());
+    const hosted = hostedIn().get(el.id) ?? NO_HOSTED;
+    const kept = cache.get(el);
+    if (kept && kept.hosted.length === hosted.length && kept.hosted.every((o, i) => o === hosted[i])) return kept.has;
+    const has = elementSolids(el, this.elevations, view).length > 0;
+    cache.set(el, { hosted, has });
+    return has;
   }
 
   /** Everything the linked IFC knows about one element: instance and type property sets, quantities, systems, ports. */
@@ -1226,6 +1335,11 @@ export class ModelViewer3D {
       if (list) list.push(s);
       else this.solidsById.set(s.elementId, [s]);
     }
+    // After the solids: a converted element hides its linked copy only when it draws a body.
+    const bodyLevels = levels ?? null;
+    let hosted: Map<string, object[]> | null = null;
+    const hostedIn = () => (hosted ??= hostedOpenings(view));
+    void this.setReplacedReferenceItems(replacedGlobalIds(view, (el) => this.convertedHasBody(el, view, bodyLevels, hostedIn)));
     this.markPlanFootprintsStale();
     this.drawHighlight();
     this.drawOverlay(this.groupRoot, this.groupIds, this.palette.groupSelected);
@@ -2820,8 +2934,9 @@ export class ModelViewer3D {
     const items = await entry.model.getItemsOfCategories([/^IFCSLAB$/, /^IFCROOF$/, /^IFCCOVERING$/, /^IFCSITE$/]);
     const ids = Object.values(items).flat();
     if (ids.length > 0) await entry.model.setVisible(ids, visible);
-    // Back in 3D, slabs return, but not the ones the view hides by category.
+    // Back in 3D, slabs return, but not the ones the view hides by category or the model has converted.
     if (visible && entry.toneHiddenIds.length > 0) await entry.model.setVisible(entry.toneHiddenIds, false);
+    if (visible && entry.replacedIds?.length) await entry.model.setVisible(entry.replacedIds, false);
   }
 
   getMode(): ViewMode {

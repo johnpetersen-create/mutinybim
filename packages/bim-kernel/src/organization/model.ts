@@ -608,7 +608,8 @@ export function phaseCreatedOf(org: Organization, el: BimElement): string {
   return phaseCreatedOfIds(org, el.phaseCreated);
 }
 
-function phaseCreatedOfIds(org: Organization, id: string | undefined): string {
+/** The phase a stored `phaseCreated` id resolves to: itself while it is live, else the default phase (else the last). */
+export function phaseCreatedOfIds(org: Organization, id: string | undefined): string {
   if (id !== undefined && org.phaseIndex.has(id)) return id;
   return org.phaseIndex.has(DEFAULT_PHASE_ID) ? DEFAULT_PHASE_ID : (org.phases[org.phases.length - 1]?.id ?? DEFAULT_PHASE_ID);
 }
@@ -627,6 +628,45 @@ export function phaseStatusAt(org: Organization, el: BimElement, at: number): Ph
   const created = org.phaseIndex.get(phaseCreatedOf(org, el)) ?? at;
   const demolishedId = phaseDemolishedOf(org, el);
   return statusAt(created, demolishedId === null ? undefined : org.phaseIndex.get(demolishedId), at);
+}
+
+/**
+ * Whether two elements ever stand in the model at the same time, by their
+ * phases. Demolition in a phase comes before that phase's new work, so an
+ * element demolished in phase P never meets one created in P or later. A
+ * temporary element (created and demolished in P) still meets the rest of
+ * P's new work. Content with no phases (views, levels…) meets everything.
+ * Constant work: two element reads and four map reads.
+ */
+export function phasesCoexist(org: Organization, a: BimElement, b: BimElement): boolean {
+  if (!isOrganized(a) || !isOrganized(b)) return true;
+  const ca = org.phaseIndex.get(phaseCreatedOf(org, a)) ?? 0;
+  const cb = org.phaseIndex.get(phaseCreatedOf(org, b)) ?? 0;
+  return lastStandingPhase(org, a, ca) >= cb && lastStandingPhase(org, b, cb) >= ca;
+}
+
+/** Last phase in which the element stands during new work. Temporary work stands in its creation phase. */
+function lastStandingPhase(org: Organization, el: BimElement, created: number): number {
+  const id = phaseDemolishedOf(org, el);
+  const demolished = id === null ? undefined : org.phaseIndex.get(id);
+  return demolished === undefined ? org.phases.length - 1 : Math.max(created, demolished - 1);
+}
+
+/**
+ * Whether a third element stands throughout the time two others stand together.
+ * For example, a sleeve or cut must already exist when the service and host
+ * first meet, and last until one of them goes. Empty overlaps give no cover.
+ * Omit the second element to require coverage throughout the first one's life.
+ */
+export function phaseCoversOverlap(org: Organization, cover: BimElement, a: BimElement, b: BimElement = a): boolean {
+  if (!isOrganized(a) || !isOrganized(b) || !isOrganized(cover)) return false;
+  const ca = org.phaseIndex.get(phaseCreatedOf(org, a)) ?? 0;
+  const cb = a === b ? ca : org.phaseIndex.get(phaseCreatedOf(org, b)) ?? 0;
+  const cc = org.phaseIndex.get(phaseCreatedOf(org, cover)) ?? 0;
+  const start = Math.max(ca, cb);
+  const lastA = lastStandingPhase(org, a, ca);
+  const end = a === b ? lastA : Math.min(lastA, lastStandingPhase(org, b, cb));
+  return start <= end && cc <= start && lastStandingPhase(org, cover, cc) >= end;
 }
 
 function statusAt(created: number, demolished: number | undefined, at: number): PhaseStatus | "future" | "gone" {

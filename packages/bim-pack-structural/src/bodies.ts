@@ -20,14 +20,21 @@ import { precastSectionById, withFlangeWidth, type PrecastSection, type ProfileP
  * - Pad footings (`struct.footing_pad`): concrete pad footing prism extending
  *   below its top-of-footing elevation by `struct.footing_thickness_mm`
  *   (default 18" = 457.2 mm).
+ * - Every other footing (`struct.footing`): the same prism, only from a stated
+ *   `struct.footing_thickness_mm` (an imported footing states its file's depth).
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-/** Shared by the footing solid, its field and its quantity. */
-export function footingThicknessMm(elements: Elements, el: BimElement): number {
+/** A footing's thickness from its own or its type's value, mm; null when neither states a positive one. */
+export function statedFootingThicknessMm(elements: Elements, el: BimElement): number | null {
   const raw = elementTypeValue(elements, el, "struct.footing_thickness_mm");
-  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : 18 * 25.4;
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+/** Shared by the pad footing solid, its field and its quantity: the stated thickness, else 18 in. */
+export function footingThicknessMm(elements: Elements, el: BimElement): number {
+  return statedFootingThicknessMm(elements, el) ?? 18 * 25.4;
 }
 
 function rotPoint(c: Vec2, dx: number, dy: number, cos: number, sin: number): Vec2 {
@@ -137,34 +144,54 @@ export const STEEL_COLUMN_BODY: ClassSolidsRow = {
   },
 };
 
+/** The thickness a footing is drawn and measured at: a pad footing's (stated, else 18 in.), any other's stated one, else null. */
+export function drawnFootingThicknessMm(elements: Elements, el: BimElement): number | null {
+  return "classId" in el && el.classId === PAD_CLASS ? footingThicknessMm(elements, el) : statedFootingThicknessMm(elements, el);
+}
+
+const PAD_CLASS = "struct.footing_pad";
+
+/** A footing's block: its plan size and turn, from its top of footing down by `thickMm`. */
+function footingBlock(el: BimElement, floorMm: number, thickMm: number | null): readonly ClassSolidPart[] | null {
+  if (el.kind !== "component" || thickMm === null) return null;
+  const c = el.position;
+  const rad = (el.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const hx = el.size.x / 2;
+  const hy = el.size.y / 2;
+  if (!(hx > 0) || !(hy > 0)) return null;
+  const offMm = el.placement?.kind === "point" ? el.placement.offsetMm : 0;
+  const topZ = floorMm + offMm;
+  return [
+    {
+      shape: {
+        form: "prism",
+        category: "structure",
+        role: "architecture",
+        outline: rectPoly(c, -hx, hx, -hy, hy, cos, sin),
+        z0: topZ - thickMm,
+        z1: topZ,
+      },
+    },
+  ];
+}
+
 export const PAD_FOOTING_BODY: ClassSolidsRow = {
   classId: "struct.footing_pad",
   label: "Concrete pad footing",
-  solids(el, ctx) {
-    if (el.kind !== "component") return null;
-    const c = el.position;
-    const rad = (el.rotationDeg * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    const hx = el.size.x / 2;
-    const hy = el.size.y / 2;
-    if (hx <= 0 || hy <= 0) return null;
-    const offMm = el.placement?.kind === "point" ? el.placement.offsetMm : 0;
-    const topZ = ctx.floorMm + offMm;
-    const thickMm = footingThicknessMm(ctx.elements, el);
-    return [
-      {
-        shape: {
-          form: "prism",
-          category: "structure",
-          role: "architecture",
-          outline: rectPoly(c, -hx, hx, -hy, hy, cos, sin),
-          z0: topZ - thickMm,
-          z1: topZ,
-        },
-      },
-    ];
-  },
+  solids: (el, ctx) => footingBlock(el, ctx.floorMm, footingThicknessMm(ctx.elements, el)),
+};
+
+/**
+ * Every other footing (strip, combined, imported of any predefined type): the
+ * same block, from a stated thickness only. One that states none keeps no body,
+ * as before: the pad's 18 in. default is a pad's, not every footing's.
+ */
+export const FOOTING_BODY: ClassSolidsRow = {
+  classId: "struct.footing",
+  label: "Concrete footing",
+  solids: (el, ctx) => footingBlock(el, ctx.floorMm, statedFootingThicknessMm(ctx.elements, el)),
 };
 
 /**
@@ -249,4 +276,4 @@ export const PRECAST_BEAM_BODY: ClassSolidsRow = {
   },
 };
 
-export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PRECAST_BEAM_BODY, PAD_FOOTING_BODY];
+export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PRECAST_BEAM_BODY, PAD_FOOTING_BODY, FOOTING_BODY];

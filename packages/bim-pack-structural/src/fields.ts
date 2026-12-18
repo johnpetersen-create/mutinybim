@@ -1,7 +1,7 @@
 import { columnVerticalSpan, lineLengthsMm, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
-import { footingThicknessMm } from "./bodies";
+import { drawnFootingThicknessMm } from "./bodies";
 import { STRUCT_KEYS } from "./frame";
 import { structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { memberSectionById } from "./sections";
@@ -215,12 +215,12 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       },
     },
 
-    // Pad footing thickness
+    // Footing thickness: a pad's stated or 18 in.; any other footing's stated one, as its body and volume
     mmLength(
       "thickness",
       "Thickness",
       ["struct.footing"],
-      (el, els) => el.kind === "component" ? footingThicknessMm(els, el) : null,
+      (el, els) => el.kind === "component" ? drawnFootingThicknessMm(els, el) : null,
       locked("Set struct.footing_thickness_mm on the footing or its type."),
       READS_TYPE,
     ),

@@ -4,11 +4,18 @@ import type { Command } from "@permitzip/bim-kernel";
  * Showcase sheet G-708: branch from a branch and merge branch into branch
  * (#1339). The demo server seeds a "Unified construction set" branch from
  * Main and a "Plumbing (condensate interface)" branch from it, each with its
- * own edit, so the walkthrough runs on real hosted branches. Main only
+ * own edit, so the walkthrough runs on real hosted branches. A third branch,
+ * "Levels rework (per building)", removes a mezzanine the unified set drew a
+ * wall on after it started: merging it is a conflict, never an orphan (#1402). Main only
  * changes through the reviewed merge (`branches.proposeMerge`).
  */
 export const SHOWCASE_UNIFIED_BRANCH = "Unified construction set";
 export const SHOWCASE_TRADE_BRANCH = "Plumbing (condensate interface)";
+/** #1402: a branch of the unified set that removes the demo mezzanine the unified set drew a wall on after it started. */
+export const SHOWCASE_LEVELS_BRANCH = "Levels rework (per building)";
+/** The demo level the levels branch removes; the unified set draws SHOWCASE_MEZZANINE_WALL on it after the fork. */
+export const SHOWCASE_MEZZANINE_LEVEL = "lvl-g708-mezzanine";
+export const SHOWCASE_MEZZANINE_WALL = "wall-g708-mezzanine";
 
 export function branchMergeIntoShowcaseCommands(): readonly Command[] {
   const sheetId = "sheet-g708-branch-merge-into";
@@ -43,6 +50,7 @@ export function branchMergeIntoShowcaseCommands(): readonly Command[] {
         paragraph("4. A conflict (both branches changed the same field) comes back with the element id and field. Run again with resolutions: ours keeps the target, theirs takes the source."),
         paragraph("5. A second merge carries only the trade branch's newer changes. Step \"rebase\" pulls the unified set's changes into the trade branch."),
         paragraph("6. A merge into Main is refused: Main only changes through branches.proposeMerge, reviewed by the engineer of record. Main is not changed by any step on this sheet."),
+        paragraph(`7. Merge "${SHOWCASE_LEVELS_BRANCH}" into "${SHOWCASE_UNIFIED_BRANCH}": it removes the G-708 mezzanine level, but the unified set drew a wall on it after the branch started. The preview is a conflict on the level with the wall's id in dependentIds, and nothing lands; ours keeps the level. A merge never leaves walls or slabs on a level that is gone.`),
       ],
     },
   ];

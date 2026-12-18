@@ -14,6 +14,7 @@ import { Skeleton } from '../../ui/skeleton'
 import { Spinner } from '../../ui/spinner'
 import { Textarea } from '../../ui/textarea'
 import { MergeItems } from './MergeItems'
+import { MergeChecksPanel } from './MergeChecksPanel'
 import type { ProposalView } from '../../contracts/bim/merge/model'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { decideMergePartFrom, fetchMergesFrom, proposeMergeFrom, recordLandedFrom, takeResponsibilityFrom } from '../../contracts/bim/responsibilities/client'
@@ -26,7 +27,9 @@ import { takeOutcomeWords } from '../responsibilities/signoff-words'
  * puts it in each approver's Checklist › Merges waiting for you; the
  * proposer then presses Merge approved parts, and the model server lands
  * only what every covering person approved and nothing that hangs on a part
- * still waiting. A merge is never a change order and never a cost.
+ * still waiting. A merge is never a change order and never a cost. Before
+ * the parts, Automated checks shows the clash, validation and Print Proof
+ * findings over what the branch changed; they inform and never block.
  *
  * The model-server calls come in as props (lane B's branch session sends
  * `merge_preview` / `merge_apply`), so this screen holds no socket.
@@ -272,6 +275,12 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
                   </ul>
                 </AlertDescription>
               </Alert>
+            ) : null}
+            {model && !liveMoved ? (
+              <MergeChecksPanel
+                model={model}
+                changedIds={load.preview.parts.filter((p) => p.discipline !== MODEL_SETTINGS_DISCIPLINE).flatMap((p) => p.elementIds)}
+              />
             ) : null}
             <p className="text-sm" data-testid="propose-merge-waiting-for">
               {(() => {

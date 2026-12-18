@@ -1,3 +1,4 @@
+import { signedPolygonArea } from "../placement/area-pieces";
 import type { Vec2 } from "../types";
 
 /**
@@ -7,16 +8,7 @@ import type { Vec2 } from "../types";
 
 const EPS = 1e-6;
 
-/** Signed area (positive for CCW, negative for CW). */
-export function signedPolygonArea(poly: readonly Vec2[]): number {
-  let area = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
-    area += a.x * b.y - b.x * a.y;
-  }
-  return area / 2;
-}
+export { signedPolygonArea };
 
 /** Axis-aligned bounding box of a polygon, or null when empty. */
 export function polygonBounds(poly: readonly Vec2[]): { readonly min: Vec2; readonly max: Vec2 } | null {
@@ -200,10 +192,12 @@ function ensureCcw(poly: readonly Vec2[]): Vec2[] {
 
 /**
  * Triangulate a simple (possibly non-convex) polygon via ear clipping.
- * Returns CCW triangles; empty if degenerate.
+ * Returns CCW triangles; empty if degenerate. Drawing outlines normally
+ * drop tiny details. A solid cap must keep the original corners to meet
+ * its side faces, even on a very thin return.
  */
-export function triangulateSimplePolygon(poly: readonly Vec2[]): Array<[Vec2, Vec2, Vec2]> {
-  const verts = ensureCcw(poly);
+export function triangulateSimplePolygon(poly: readonly Vec2[], preserveCorners = false): Array<[Vec2, Vec2, Vec2]> {
+  const verts = preserveCorners ? (signedPolygonArea(poly) < 0 ? [...poly].reverse() : poly) : ensureCcw(poly);
   if (verts.length < 3) return [];
   const idx = verts.map((_, i) => i);
   const tris: Array<[Vec2, Vec2, Vec2]> = [];

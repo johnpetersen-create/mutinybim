@@ -61,7 +61,7 @@ import { finishSignIn, SignInError, startSignIn, type Fetch } from "./oauth";
 import { createLinkedHosts, LINK_STATE_PREFIX, linkedReturnFor, readLinkKeys, type LinkedProvider, type LinkKeys } from "./linked-hosts";
 import { readReviewFeedback, requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { approvalPlanMode } from "./approval-plan-view";
-import { approvalPlanEvidence } from "./approval-plan";
+import { approvalPlanEvidence, approvalStanding, standingAllowsApproval, type ApprovalStanding } from "./approval-plan";
 import { hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
 import { confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
 import { INVITATION_DAYS, normalizeInviteEmail, type InvitationRole } from "./model-invitations";
@@ -1872,7 +1872,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           }
         }
         const form = method === "POST" ? await readForm(req) : null;
-        let stale = false;
+        let standing: ApprovalStanding = { state: "current" };
         const review = pending.kind === "retry" ? approvalPlanEvidence(pending.landing) : undefined;
         const returned = pending.kind === "retry" ? returnedPlanReview(pending.landing) : undefined;
         if ((review || returned) && !await canReviewPlan(user.id, pending.modelId)) return notFound();
@@ -1880,15 +1880,21 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           const baseModelId = baseModelOf(pending.modelId);
           const head = await models.headFor(baseModelId, pending.modelId);
           if (!head) return notFound();
-          stale = head.modelId !== pending.modelId || head.revision !== review.baseRevision;
+          // #1401: compare with the exact model or branch the plan changes; later work that touches none of its ids leaves it approvable.
+          const changesSinceOn = models.changesSinceOn?.bind(models);
+          standing = await approvalStanding(review, pending.modelId, head,
+            async (revision) => changesSinceOn ? changesSinceOn(baseModelId, pending.modelId, revision) : null);
         }
-        if (!form) return html(res, 200, approvalPage(config, user, pending, mode, stale), headers);
+        const stale = !standingAllowsApproval(standing);
+        if (!form) return html(res, 200, approvalPage(config, user, pending, mode, stale, standing), headers);
         // The editor's notice answers in the background and reads the result as JSON; a page form gets the page.
         const decision = form.get("decision");
         if (decision !== "approve" && decision !== "decline" && decision !== "return") throw new Refusal(400, "Choose Approve, Decline or Return for changes. Nothing changed.");
         if (decision !== "decline" && stale) {
-          const words = "The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.";
-          return wantsJson ? json(res, 409, { error: words }) : html(res, 409, approvalPage(config, user, pending, mode, true), headers);
+          const words = standing.state === "conflict"
+            ? `Changes since this proposal touched what it changes (${standing.ids.slice(0, 8).join(", ")}${standing.ids.length > 8 ? ", …" : ""}). Nothing changed from this request. Ask your assistant to preview it again.`
+            : "The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.";
+          return wantsJson ? json(res, 409, { error: words }) : html(res, 409, approvalPage(config, user, pending, mode, true, standing), headers);
         }
         if (decision === "return") {
           const recipient = requestedPlanReview(pending.landing)?.recipientGrant;

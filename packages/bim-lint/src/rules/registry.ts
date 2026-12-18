@@ -68,6 +68,11 @@ export interface RuleContext {
   nativeCeilings(): readonly string[];
   /** True when two of our elements are joined by a link, or both join the same fitting or segment (they meet by design). */
   joined(a: string, b: string): boolean;
+  /**
+   * False when two of our elements never stand at the same time by their phases (one is
+   * demolished before the other is built): they can't clash. True for linked or unknown ids.
+   */
+  coexists(a: string, b: string): boolean;
   levelNameOf(el: BimElement): string;
   /** Floor elevation of one of our levels by name (exact or normalised), or null. */
   elevationOfLevel(name: string): number | null;

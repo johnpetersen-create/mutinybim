@@ -3,6 +3,7 @@ import { elementViewCategory } from "../categories/element";
 import { activeCategoryRegistry } from "../categories/registry";
 import { storedField } from "../kinds";
 import { elementKindTable } from "../registry/element-kind-point";
+import { existingConditionsTest } from "./existing-conditions";
 import { DEFAULT_GROUP_ID, DEFAULT_PHASE_ID, groupOf, isOrganized, organizationOf, type Organization } from "./model";
 
 /**
@@ -20,7 +21,10 @@ import { DEFAULT_GROUP_ID, DEFAULT_PHASE_ID, groupOf, isOrganized, organizationO
  * Stamp new elements with the active group and phase. Writes into `working`.
  * `restored` lists elements an undo brings back: they return exactly as they
  * were, so an implicit group or phase stays implicit rather than taking
- * whatever happens to be active now.
+ * whatever happens to be active now. A record an add-on marks as existing
+ * conditions (`EXISTING_CONDITIONS_POINT`: a parcel, existing ground) is
+ * created in the first phase instead: the site as found exists in every
+ * phase after it, whichever phase is active while it is drawn.
  */
 export function stampNewElements(
   base: ModelState,
@@ -31,15 +35,19 @@ export function stampNewElements(
   const org = organizationOf(base);
   const group = org.activeGroupId;
   const phase = org.activePhaseId;
-  if (group === DEFAULT_GROUP_ID && phase === DEFAULT_PHASE_ID) return;
+  const first = org.phases[0]?.id ?? DEFAULT_PHASE_ID;
+  // Existing conditions only matter when they'd land somewhere else than the active phase.
+  const asFound = first !== phase ? existingConditionsTest() : null;
+  if (group === DEFAULT_GROUP_ID && phase === DEFAULT_PHASE_ID && !asFound) return;
   for (const id of touched) {
     if (base.elements[id] || restored.has(id)) continue;
     const el = working[id];
     if (!el || !isOrganized(el)) continue;
+    const createdIn = el.phaseCreated === undefined && asFound?.(el) ? first : phase;
     const needsGroup = group !== DEFAULT_GROUP_ID && el.groupId === undefined;
-    const needsPhase = phase !== DEFAULT_PHASE_ID && el.phaseCreated === undefined;
+    const needsPhase = createdIn !== DEFAULT_PHASE_ID && el.phaseCreated === undefined;
     if (!needsGroup && !needsPhase) continue;
-    working[id] = { ...el, ...(needsGroup ? { groupId: group } : {}), ...(needsPhase ? { phaseCreated: phase } : {}) };
+    working[id] = { ...el, ...(needsGroup ? { groupId: group } : {}), ...(needsPhase ? { phaseCreated: createdIn } : {}) };
   }
 }
 

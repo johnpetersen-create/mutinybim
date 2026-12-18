@@ -4,7 +4,7 @@ import { automaticSpaceLabelsShown, spaceLabelAnchor, spaceLabelLines, visibleVi
 import { viewModelLevel } from "../levels";
 import { spacesOnLevel } from "../spaces/space-index";
 import { elementsOfKind } from "../store";
-import { elementSolid } from "../drawing/solids";
+import { elementSolid, meshAabbCorners } from "../drawing/solids";
 import { activeCategoryRegistry } from "../categories/registry";
 import { beamDimensions } from "../elements/read";
 import { addOnRun, addOnTagCategory } from "./addon-kinds";
@@ -522,7 +522,9 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
       // A slab (like a room) covers the plan: its outline is no obstacle, or nothing on it could be tagged.
       // A part or unit blocks its whole footprint on a plan; elsewhere, a small box at its point.
       const solid = view.viewType === "section" || view.viewType === "elevation" ? null : elementSolid(model, el, 0);
-      const outline = solid ? solid.pieces.flatMap((piece) => [...piece.r0, ...piece.r1]).map((q) => toPaper({ x: q.x, y: q.y })) : [];
+      // A notched or modeled part is a mesh: its box's corners count too, as for a view's extent.
+      const corners = solid ? [...solid.pieces.flatMap((piece) => [...piece.r0, ...piece.r1]), ...(solid.mesh ? meshAabbCorners(solid.mesh.positions) : [])] : [];
+      const outline = corners.map((q) => toPaper({ x: q.x, y: q.y }));
       const p = toPaper(mid);
       const xs = outline.length > 0 ? outline.map((q) => q.x) : [p.x - 1.5, p.x + 1.5];
       const ys = outline.length > 0 ? outline.map((q) => q.y) : [p.y - 1.5, p.y + 1.5];

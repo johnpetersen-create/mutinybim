@@ -206,9 +206,9 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_delete_group` | ctx.edit: `delete_group` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_assign_to_group` | ctx.edit: `assign_elements_to_group` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_active_group_and_phase` | ctx.edit: `set_active_group`, `set_active_phase` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_create_phase` | ctx.edit: `create_phase` | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_create_phase` | `building.createPhase` (reports work the new phase's views won't draw) or ctx.edit: `create_phase` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_update_phase` | ctx.edit: `update_phase` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_set_element_phases` | ctx.edit: `set_element_phases`, `demolish_elements` | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_set_element_phases` | `building.setPhases`, `building.phaseStatus`, or ctx.edit: `set_element_phases`, `demolish_elements` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_view_organization` | ctx.edit: `set_view_properties` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_phase_filter` | ctx.edit: `create_phase_filter`, `update_phase_filter` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_delete_phase` | ctx.edit: `delete_phase` | covered | script covers it → retirement candidate (maintainer's call) |
