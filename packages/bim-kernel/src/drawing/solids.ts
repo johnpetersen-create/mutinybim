@@ -1,10 +1,11 @@
 import type { ViewCategory } from "../documents";
+import { statedBeamDimensions } from "../elements/read";
 import { rectangularBeamPrism } from "../elements/beam-prism";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { kindRowOf } from "../kinds/rows";
 import type { KindSolidShape } from "../registry/kind-row-faces";
 import { activeClassRegistry } from "../registry";
-import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
+import { classSolidsOf, hasClassSolids, type ClassSolidPart, type ClassSolidPurpose } from "../kinds/class-solids-point";
 import { localBounds, partToWorld, resolveGeometry, type Vec3 } from "../parts";
 import { lyingConvexPieces, lyingIsConvex, lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
@@ -130,8 +131,8 @@ export function hull2(points: readonly Vec2[]): Vec2[] {
  * documents, systems). `floorMm` places legacy elements that carry no level
  * elevation (the drawing view's level).
  */
-export function elementSolid(model: ModelState, el: BimElement, floorMm: number): ElementSolid | null {
-  const byClass = hasClassSolids() ? classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry()) : null;
+export function elementSolid(model: ModelState, el: BimElement, floorMm: number, purpose: ClassSolidPurpose = "display"): ElementSolid | null {
+  const byClass = hasClassSolids() ? classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry(), purpose) : null;
   if (byClass) return solidOfParts(el.id, byClass);
   const face = kindRowOf(el.kind)?.solid;
   if (face) {
@@ -322,6 +323,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       };
     }
     case "beam": {
+      if (purpose === "check" && !statedBeamDimensions(model.elements, el)) return null;
       const block = rectangularBeamPrism(el, { elements: model.elements, floorMm });
       if (!block) return null;
       const piece = prism(block.outline, block.z0, block.z1, block.tilt0, block.tilt1);

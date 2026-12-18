@@ -266,7 +266,7 @@ function standsOn(el: BimElement, levelId: ElementId): boolean {
 }
 
 /** A copy of an element that named the level by `from`, naming it `to` instead; null when it doesn't name it. */
-function renamedOn(el: BimElement, from: string, to: string): BimElement | null {
+export function renameLevelReferences(el: BimElement, from: string, to: string): BimElement | null {
   let next: BimElement | null = null;
   if (el.partition && el.partition.level === from && el.partition !== GLOBAL_PARTITION) next = { ...el, partition: { ...el.partition, level: to } };
   if (el.kind === "view" && el.props) {
@@ -355,7 +355,7 @@ function applyLevelChanges(reader: TrackedReader, working: Record<string, BimEle
       for (const el of all) {
         if (el.id === c.level.id) continue;
         const current = working[el.id] ?? el;
-        const next = renamedOn(current, from, c.name);
+        const next = renameLevelReferences(current, from, c.name);
         if (!next) continue;
         reader.get(el.id);
         working[el.id] = next;

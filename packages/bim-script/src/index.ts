@@ -58,6 +58,7 @@ export * from "./kit-cost";
 export * from "./kit-schedule";
 export * from "./kit-electrical";
 export * from "./kit-plumbing";
+export type { ServiceAmenityKind, ServiceAmenitySpec, ServiceDemandReport, ServiceDemandRow, ServiceDemandSpec, ServiceSewerRatesSpec, ServiceUnitTypeSpec, SewerRateBasis } from "./kit-service-demand";
 export * from "./kit-mechanical";
 export * from "./kit-thermal";
 export * from "./kit-civil";

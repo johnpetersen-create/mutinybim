@@ -865,6 +865,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1095",
       "A-1096",
       "A-1097",
+      "A-1100",
       "A-151",
       "A-201",
       "A-202",
@@ -902,6 +903,7 @@ describe("createShowcaseDemoModel", () => {
       "G-028",
       "G-057",
       "G-058",
+      "G-059",
       "G-061",
       "G-075",
       "G-439",
@@ -959,6 +961,7 @@ describe("createShowcaseDemoModel", () => {
       "P-110",
       "P-111",
       "P-112",
+      "P-113",
       "P-501",
       "Q-001",
       "Q-005",
@@ -995,7 +998,11 @@ describe("createShowcaseDemoModel", () => {
 
     for (const sh of sheets) {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
-      if (sh.number === "G-058") {
+      if (sh.number === "G-059") {
+        const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const mark of ["LOAD-01", "D-01", "B-01", "G-01"]) expect(plan).toContain(mark);
+        expect(plan).toContain("Inspect decision");
+      } else if (sh.number === "G-058") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThan(0);
       } else if (sh.number === "G-057") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
@@ -1057,6 +1064,13 @@ describe("createShowcaseDemoModel", () => {
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text).toContain("LINE-OF-SIGHT STUDY");
         expect(text).toContain("PARTLY VISIBLE");
+      } else if (sh.number === "A-1100") {
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("WALK PROFILE");
+        expect(model.elements["vp-a1100"]).toMatchObject({ viewId: "view-3d-walkthrough-low-body", sheetId: sh.id });
+        expect(model.elements["view-3d-walkthrough-low-body"]).toMatchObject({
+          props: { walkProfile: { eyeHeightMm: 1200, bandsMm: [50, 250, 450, 740, 1100], maxStepMm: 13 } },
+        });
       } else if (sh.number === "A-1097") {
         // Two 3D views of one small pavilion, its floors, roof and ceiling printed as solids, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(100);
@@ -1088,6 +1102,12 @@ describe("createShowcaseDemoModel", () => {
         // One small riser plan (#1247): the riser, three takeoffs and their caps, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("OPPOSED TAKEOFFS ON A SHAFT RISER");
+      } else if (sh.number === "P-113") {
+        // One table: the utility demand summary, marked preliminary.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("UTILITY DEMAND SUMMARY");
+        expect(text).toContain("PRELIMINARY, FOR COORDINATION ONLY");
       } else if (sh.number === "M-212") {
         // One small roof plan: the wing roof, a shaft cap and two condensers, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
@@ -1320,6 +1340,12 @@ describe("createShowcaseDemoModel", () => {
         }
         expect(plain).not.toContain("NOT EVALUATED");
       }
+      if (sh.number === "C-001") {
+        const text = svg.replace(/\u00a0/g, " ");
+        expect(text).toContain("441 points");
+        expect(text).toContain("800 triangles");
+        expect(text).toContain("Missed rise   /   22 m");
+      }
       if (sh.number === "C-106") {
         // Bug #7: the same grading in NAVD88 — contours on whole datum feet, FFE from the Level 1 slab top.
         const c106Text = scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
@@ -1448,6 +1474,20 @@ describe("createShowcaseDemoModel", () => {
         expect(svg.replace(/\u00a0/g, " ")).toContain("NEEDS LICENSED REVIEW");
       }
     }
+  });
+
+  it("checks the full column head at C2B-2 on S-301 and notices a lowered deck", () => {
+    const sheet = buildSheetSceneFor(model, "sheet-s301", { projectName: "Showcase" });
+    expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("COLUMN C2B-2");
+    const deck = model.elements["deck-roof-west"];
+    if (deck?.kind !== "slab") throw new Error("Missing roof deck");
+    const engine = new LintEngine(activeLintRules().filter(rule => rule.id === "struct.column_head_contact"));
+    engine.build(model);
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([]);
+    engine.build({ ...model, elements: { ...model.elements, [deck.id]: { ...deck, thickness: deck.thickness + 50 } } });
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([
+      expect.objectContaining({ elementIds: ["c2b-head", "col-l2-2b", deck.id], message: expect.stringContaining("overlap") }),
+    ]);
   });
 
   it("exercises the full @permitzip/bim-pack-structural gravity load path, column constraints, tributary zones, and footing lint", () => {

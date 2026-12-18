@@ -28,7 +28,7 @@ import {
   type AnalysisEngineHandler,
 } from "@permitzip/bim-mcp";
 import { EPJSON_EXPORT_TARGET, registerEpJsonExportTarget } from "@permitzip/bim-pack-thermal";
-import { ScriptRunError, defineScript, runScript, sliceModel, thermal, type CompileEpJsonResult } from "../src";
+import { ScriptRunError, defineScript, runScript, searchReference, sliceModel, thermal, type CompileEpJsonResult } from "../src";
 
 beforeAll(() => {
   installFirstPartyAddOns();
@@ -110,6 +110,10 @@ function buildSampleOfficeModel(trueNorthDeg = 30): ModelState {
 }
 
 describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
+  it.each(["interzone wall", "interzone walls"])("finds the EnergyPlus compiler first for %s", query => {
+    expect(searchReference(query)[0]).toMatchObject({ kind: "function", name: "thermal.compileEpJson" });
+  });
+
   it("thermal.compileEpJson compiles synchronously in-script with report-safe summary, assemblies, and true north", async () => {
     const model = buildSampleOfficeModel(30);
     let capturedFull: CompileEpJsonResult | undefined;

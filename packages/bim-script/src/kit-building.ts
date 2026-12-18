@@ -1914,6 +1914,15 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
+  /** Declare contact over a column's entire head. Neither member is moved or cut. */
+  columnHeadContact(ctx: ScriptContext, spec: { readonly columnId: string; readonly targetId: string; readonly clearance?: Measure; readonly id?: string }): string {
+    const id = (spec.id ?? ctx.id("contact")).trim();
+    ctx.edit({
+      type: "struct.create_column_head_contact", id, columnId: spec.columnId, targetId: spec.targetId,
+      ...(spec.clearance !== undefined && { clearanceMm: mm(spec.clearance, "Column head clearance") }),
+    } as unknown as Command);
+    return id;
+  },
   /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth`, AISC `section` or precast concrete `section` (`12DT30`, field-topped `12DT34+3`, `IT32/20`, `L32/20`, `RB36/24`, `SP72/8`; a double tee's `width` is its flange width), `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. An unknown section is refused. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). */
   beam(
     ctx: ScriptContext,

@@ -4,6 +4,60 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Inspect successive decisions
+
+Reviews hard clashes against a fixed load envelope. Three edits clear the bollard, guide and duct. Each check records its revision, reconstructed focus and standard camera path.
+
+Run it: `npm run example -- inspect-decision --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/inspect-decision.ts`](../../packages/bim-script/examples/inspect-decision.ts).
+
+```ts
+// Run with npm run example -- inspect-decision --showcase.
+// G-059 models the space a load needs as a stationary solid. Each check is
+// a local hard clash against that envelope, not a simulated vehicle motion.
+import { building, checks, defineScript, parts, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Checked the three Receiving Hall obstructions against the same load envelope." },
+  async run(ctx) {
+    const subjectId = "review-load";
+    // The CLI also runs on a new or starter model. Build the four boxes there.
+    if (!ctx.model.find(subjectId)) {
+      const levelId = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      const place = (id: string, x: number, y: number, z: number, dx: number, dy: number, dz: number) => {
+        const part = parts.part("Receiving Hall", { type: id, category: "generic" });
+        part.box({ length: units.mm(dx), width: units.mm(dy), height: units.mm(dz) });
+        ctx.edit({ type: "place_part", partId: id, typeId: id + "-type", partType: part.build(),
+          levelId, position: { x, y }, offsetMm: z, mark: id });
+      };
+      place(subjectId, 0, 0, 0, 2200, 12000, 3100);
+      place("review-bollard", 300, -4000, 0, 360, 360, 1320);
+      place("review-guide", -900, 0, 0, 520, 520, 4380);
+      place("review-duct", 0, 4000, 2840, 4400, 1250, 620);
+    }
+    const inspect = (sequence: number, obstacleId: string, commandId: string) =>
+      checks.inspectDecision(ctx, { subjectId, obstacleId, sequence, commandId });
+    const initial = await inspect(0, "review-bollard", "initial-check");
+    // Native move_elements deltas are in millimetres.
+    ctx.edit({ type: "move_elements", ids: ["review-bollard"], delta: { x: 1050, y: 0 } });
+    const guide = await inspect(1, "review-guide", "move-bollard-east");
+    ctx.edit({ type: "move_elements", ids: ["review-guide"], delta: { x: -720, y: 0 } });
+    const duct = await inspect(2, "review-duct", "move-guide-west");
+    ctx.edit({ type: "move_elements", ids: ["review-duct"], delta: { x: 0, y: 0 }, dzMm: 650 });
+    const final = await inspect(3, "review-duct", "raise-duct");
+    const reviews = [initial, guide, duct, final];
+    const remaining = checks.clashes(ctx, { onlyRules: ["clash-hard"], ids: [subjectId], involving: true });
+    if (reviews.map(r => r.decision.verdict).join(",") !== "blocked,blocked,blocked,clear" || remaining.length) {
+      throw new Error("Expected three baseline clashes and a clear envelope after editing. Start with a fresh G-059.");
+    }
+    ctx.report("Receiving Hall", { decisions: reviews.map(r => r.decision), paths: reviews.map(r => r.path), remaining: remaining.length });
+    ctx.label("Clear the Receiving Hall load envelope in three edits");
+  },
+});
+```
+
 ## Link and reload a model drawing
 
 Links synthetic DXF linework, refreshes it in place and reports the retained model file reference.
@@ -293,6 +347,38 @@ export default defineScript({
 });
 ```
 
+## Round duct saddle on a spiral main
+
+Seats a conical tap and a straight collar on a round duct. Inspect the curved rim in 3D.
+
+Run it: `npm run example -- round-duct-saddle`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/round-duct-saddle.ts`](../../packages/bim-script/examples/round-duct-saddle.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** View the host edge of two taps on a round duct. No sheet metal allowances. */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Synthetic round takeoff comparison for checking the saddle profile in 3D." });
+    const { ft, in: inch } = units;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const at = (x: number, y: number) => ({ x: ft(x + 1320), y: ft(y + 820) });
+    const run = { level, domain: "duct", height: ft(10), system: { id: "saddle-air", kind: "exhaust_air", name: "Round takeoffs" } } as const;
+    const main = routes.along(ctx, { ...run, id: "saddle-main", size: routes.round(inch(12)), points: [at(0, 0), at(20, 0)] });
+    for (const [id, x, family] of [["saddle-flare", 5, "duct.tap.conical"], ["saddle-collar", 15, "duct.tap.straight"]] as const) {
+      routes.branch(ctx, { ...run, id, trunk: main.segment(1), size: routes.round(inch(6)),
+        fittings: { branch_round: { family } }, points: [at(x, 0), at(x, 6)] });
+    }
+    ctx.report("Hosted taps", routes.hostedOn(ctx, main.segment(1)));
+    ctx.label("Compare round takeoff seats on a 12 in main");
+  },
+});
+```
+
 ## Duct top/bottom face taps and SMACNA tees
 
 Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.
@@ -407,6 +493,40 @@ export default defineScript({
       bullheadBranch: bullheadBranch.prefix,
       riserBranch: riserBranch.prefix,
     });
+  },
+});
+```
+
+## Check a duct tap for overhang
+
+Find a conical tap rim wider than its host, change the fitting and check again.
+
+Run it: `npm run example -- duct-tap-fit`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/duct-tap-fit.ts`](../../packages/bim-script/examples/duct-tap-fit.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Check the host end of a takeoff before and after a family change. */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Synthetic rim fit check. Confirm the selected fitting and pressure loss separately." });
+    const { ft, in: inch } = units;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const at = (x: number, y: number) => ({ x: ft(x + 1300), y: ft(y + 800) });
+    const run = { level, domain: "duct", height: ft(10), system: { id: "fit-air", kind: "exhaust_air", name: "Rim check" } } as const;
+    const main = routes.along(ctx, { ...run, id: "fit-main", size: routes.round(inch(8)), points: [at(0, 0), at(20, 0)] });
+    routes.branch(ctx, { ...run, id: "fit-side", trunk: main.segment(1), size: routes.round(inch(7)),
+      fittings: { branch_round: { family: "duct.tap.conical" } }, points: [at(10, 0), at(10, 6)] });
+    const inspect = () => checks.clashReport(ctx, { onlyRules: ["duct-tap-overhang"], scope: "touched", detail: "compact", maxFindings: 5 });
+    // A 9 in rim on an 8 in main projects 1/2 in beyond each side.
+    ctx.report("Conical", inspect());
+    ctx.edit({ type: "swap_fitting", fittingId: "fit-side-f1", family: "duct.tap.straight" });
+    ctx.report("Straight", inspect());
+    ctx.label("Compare conical and straight tap rims on the same 8 in main");
   },
 });
 ```
@@ -5382,6 +5502,125 @@ export default defineScript({
 });
 ```
 
+## Water and sewer demand for a utility service-availability letter
+
+Draws eight dwelling units as spaces (Unit 1BR, Unit 2BR, Unit 3BR) with a pool and a clubhouse, saves each unit type's load template, then plumbing.serviceDemand reads the unit mix from the spaces and works total WSFU, peak gpm (ASHRAE Curve C), average-day gpd, the meter and service size, and the sewer flow by bedroom and use with its Harmon peak factor, every rate cited, and prints a preliminary utility demand summary on a sheet.
+
+Run it: `npm run example -- utility-demand-letter`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/utility-demand-letter.ts`](../../packages/bim-script/examples/utility-demand-letter.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Water and sewer demand for a utility service-availability letter, from a
+ * small multifamily floor: eight dwelling units drawn as spaces (Unit 1BR,
+ * Unit 2BR, Unit 3BR), a pool and a clubhouse. plumbing.serviceDemand reads
+ * the unit mix from the spaces (each row says which spaces it came from) and
+ * each unit's fixture units from the project's typical-unit load templates,
+ * then reports:
+ *
+ * - water: total WSFU, peak gpm on ASHRAE Curve C (apartments), average-day
+ *   gpd, the meter (AWWA C700 maximum flows) and the service line (8 ft/s);
+ * - sewer: average gpd by bedroom and use (12VAC5-610-670 Table 5.1:
+ *   150 gpd per bedroom, 10 gpd per swimmer), the Harmon peak factor and the
+ *   peak flow.
+ *
+ * Every rate is a default with its citation: give `sewerRates`, `meterSchedule`
+ * or `peakFactor` to use the serving utility's own, which govern. The table on
+ * the sheet is marked PRELIMINARY, FOR COORDINATION ONLY: a licensed engineer
+ * reviews it before it goes to a utility.
+ *
+ * The templates' fixture units are illustrative: use the firm's adopted
+ * private-use values (the code's table, IPC Table E103.3(2), is not in the
+ * code library).
+ *
+ * npm run example -- utility-demand-letter
+ */
+import { building, defineScript, documents, plumbing, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+// Plan in feet, clear of anything else in the model.
+const at = (x: number, y: number) => ({ x: ft(3000 + x), y: ft(3000 + y) });
+const rect = (x: number, y: number, w: number, h: number) => [at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h)];
+
+// One typical unit's water fixtures (fixture units each, cold and total), by bathrooms.
+const unitTemplate = (key: string, name: string, baths: number) => ({
+  key,
+  name,
+  items: [
+    { label: "Water closet, tank", count: baths, service: "cold_water" as const, values: { wsfu_cold: 2.2, wsfu_total: 2.2 } },
+    { label: "Lavatory", count: baths, service: "cold_water" as const, values: { wsfu_cold: 0.7, wsfu_total: 1.0 } },
+    { label: "Kitchen sink", service: "cold_water" as const, values: { wsfu_cold: 1.5, wsfu_total: 2.0 } },
+  ],
+});
+
+// Eight units along a corridor: four 1BR, three 2BR, one 3BR.
+const UNITS: ReadonlyArray<readonly [string, string, number]> = [
+  ["101", "Unit 1BR", 25],
+  ["102", "Unit 1BR", 25],
+  ["103", "Unit 1BR", 25],
+  ["104", "Unit 1BR", 25],
+  ["105", "Unit 2BR", 32],
+  ["106", "Unit 2BR", 32],
+  ["107", "Unit 2BR", 32],
+  ["108", "Unit 3BR", 40],
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Utility demand summary for a service-availability letter");
+    ctx.note({ publicNote: "Preliminary water and sewer demand for the utility's service-availability letter, for coordination; a licensed engineer reviews it before it is sent." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    building.loadTemplate(ctx, unitTemplate("P801-1BR", "P-801 One bedroom", 1));
+    building.loadTemplate(ctx, unitTemplate("P801-2BR", "P-801 Two bedrooms", 2));
+    building.loadTemplate(ctx, unitTemplate("P801-3BR", "P-801 Three bedrooms", 2));
+
+    const spaceIds: string[] = [];
+    let x = 0;
+    for (const [number, name, width] of UNITS) {
+      spaceIds.push(building.space(ctx, { level, number: "P801-" + number, name, outline: rect(x, 0, width, 30) }));
+      x += width;
+    }
+    spaceIds.push(building.space(ctx, { level, number: "P801-120", name: "Pool", outline: rect(0, 40, 60, 30), occupants: 30 }));
+    spaceIds.push(building.space(ctx, { level, number: "P801-121", name: "Clubhouse", outline: rect(60, 40, 40, 30) }));
+
+    const sheet = documents.sheet(ctx, { number: "P-801", name: "UTILITY DEMAND SUMMARY", discipline: "plumbing" });
+    // No unitMix: the unit mix comes from the spaces. The pool and clubhouse are given, so their spaces aren't counted twice.
+    const demand = plumbing.serviceDemand(ctx, {
+      spaceIds,
+      unitTypes: {
+        "1BR": { templateKey: "P801-1BR" },
+        "2BR": { templateKey: "P801-2BR" },
+        "3BR": { templateKey: "P801-3BR" },
+      },
+      amenities: [
+        { kind: "pool", label: "Pool", persons: 30, fixtures: { HB: 1 } },
+        { kind: "clubhouse", label: "Clubhouse", fixtures: { "WC-FT": 2, LAV: 2, SK1: 1 } },
+      ],
+      table: { sheet, at: { x: units.mm(300), y: units.mm(200) } },
+    });
+
+    ctx.report("Utility demand", {
+      units: demand.dwellingUnits,
+      bedrooms: demand.bedrooms,
+      unitMix: demand.rows.map((r) => `${r.label}: ${r.count} (${r.source})`),
+      totalWsfu: demand.water.totalWsfu,
+      peakGpm: demand.water.peakGpm,
+      averageDayGpd: demand.water.averageDayGpd,
+      meter: demand.water.meter?.size ?? null,
+      service: demand.water.service?.size ?? null,
+      sewerAverageGpd: demand.sewer.averageGpd,
+      sewerPeakFactor: demand.sewer.peakFactor,
+      sewerPeakGpd: demand.sewer.peakGpd,
+    });
+    ctx.report("Notes and citations", { notes: demand.notes, citations: demand.citations, issues: demand.issues.map((i) => `${i.severity}: ${i.message}`) });
+  },
+});
+```
+
 ## Change order priced with each party's own book
 
 Prices one change order's shared quantity lines with an owner estimate and a GC bid, each read only by its own party. A line a book has no rate for is named as unpriced, never $0. Report-only; nothing is stored in the model.
@@ -8222,6 +8461,40 @@ export default defineScript({
 });
 ```
 
+## Column head contact
+
+A flat post head meets a sloping underside at its centre. Separate markers show the gap and overlap at opposite edges.
+
+Run it: `npm run example -- column-head-contact`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/column-head-contact.ts`](../../packages/bim-script/examples/column-head-contact.ts).
+
+```ts
+/** Run locally with `npm run example -- column-head-contact`. */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { id: "contact-level", name: "Column contact example", elevation: mm(0) });
+    const point = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+    const columnId = building.column(ctx, { level, at: point(0, 0), width: mm(80), depth: mm(120), height: mm(1000) });
+    const targetId = building.roof(ctx, {
+      level, points: [point(-40, -100), point(40, -100), point(40, 100), point(-40, 100)],
+      form: "shed", baseOffset: mm(921), thickness: mm(160), slopeDirectionDeg: 90, slopeRise: 0.79,
+    });
+    const contact = building.columnHeadContact(ctx, { columnId, targetId });
+    ctx.report("Post edges", checks.clashReport(ctx, { ids: [contact], types: ["junctions"], detail: "full", tolerance: mm(2) }));
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Compared the whole column head with the sloping roof underside." });
+    }
+    ctx.label("Check both edges of a post under a sloping rafter");
+  },
+});
+```
+
 ## Cover sheet with a logo, a title block picture and solid fills
 
 Makes an ANSI B cover sheet with a custom title block whose top panel carries a made-up studio mark as a picture (PNG kept in the model), places the mark on the sheet by its top-left corner 40 mm wide (height from its shape), draws a solid black band (grey 0) and a mid-grey swatch, and lists the title block fonts the host serves.
@@ -8344,6 +8617,50 @@ export default defineScript({
     ctx.report("Title block fonts", fonts.map((f) => `${f.family} ${f.weight}`));
     ctx.note({ publicNote: "Made cover sheet G-001 with a logo picture, a title block panel picture and a solid black band." });
     ctx.label("Cover sheet with a logo, a title block picture and solid fills");
+  },
+});
+```
+
+## Catch a ridge missed by a coarser elevation grid
+
+Replays the synthetic 21 by 21 DEM on C-001, builds a proposed Civil TIN and compares centreline peaks at two spacings. Runs offline.
+
+Run it: `npm run example -- site-dem-grid`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/site-dem-grid.ts`](../../packages/bim-script/examples/site-dem-grid.ts).
+
+```ts
+// Run with npm run example -- site-dem-grid. This fixed, synthetic DEM
+// matches the sampling exercise on C-001. It never contacts a provider.
+import { defineScript, rendering } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { levels: true, kinds: ["site", "civil.grading_surface"] },
+  run(ctx) {
+    const id = "dem-ridge-fixture";
+    ctx.label("Compare terrain spacing on a synthetic ridge");
+    if (ctx.model.find(id)) {
+      ctx.report("Existing example retained", id);
+      return;
+    }
+    ctx.note({ publicNote: "Add the synthetic C-001 ridge as a proposed example surface. No surveyed elevations are implied." });
+    const ridge = [40, 42, 45, 48, 51, 49, 50, 53, 76, 66, 54, 50, 47, 43, 40, 39, 38, 39, 40, 42, 43];
+    const grid = {
+      cols: 21, rows: 21,
+      boundsWgs84: { south: 42.99729955341574, west: -80.00367913219884, north: 43.00270044658426, east: -79.99632086780116 },
+      elevationsM: Array.from({ length: 21 }, (_, r) => ridge.map(z => z + (r - 10) / 10)).flat(),
+      demSource: { kind: "synthetic" as const, provider: "Synthetic ridge", resolutionM: 30, spacingM: 30 },
+    };
+    const surface = rendering.importSiteDemGrid(ctx, grid, {
+      id, origin: { latitudeDeg: 43, longitudeDeg: -80 }, name: "C-001 ridge example", role: "proposed",
+    });
+    const peakM = Math.max(...ridge);
+    const coarsePeakM = Math.max(...Array.from({ length: 7 }, (_, k) => {
+      const i = k * 20 / 6;
+      const left = ridge[Math.floor(i)]!;
+      return left + (ridge[Math.ceil(i)]! - left) * (i % 1);
+    }));
+    ctx.report("Centre profile", { ...surface, peakM, coarsePeakM, missedRiseM: peakM - coarsePeakM });
   },
 });
 ```
@@ -10897,9 +11214,9 @@ export default defineScript({
     ctx.label("Riverside Commons presentation flythrough: five realistic shots, captions, title cards and a soundtrack");
 
     // A 120 x 60 ft block: shops and fitness on the ground floor, homes on two floors above.
-    const ground = building.level(ctx, { name: "Level 1", elevation: ft(0) });
-    const l2 = building.level(ctx, { name: "Level 2", elevation: ft(16) });
-    const l3 = building.level(ctx, { name: "Level 3", elevation: ft(27) });
+    const ground = building.level(ctx, { name: "Riverside Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "Riverside Level 2", elevation: ft(16) });
+    const l3 = building.level(ctx, { name: "Riverside Level 3", elevation: ft(27) });
     const box = [at(0, 0), at(120, 0), at(120, 60), at(0, 60)];
     building.walls(ctx, { level: ground, points: box, closed: true, thickness: units.in(10), height: ft(16) });
     building.walls(ctx, { level: l2, points: box, closed: true, thickness: units.in(8), height: ft(11) });
@@ -10910,7 +11227,13 @@ export default defineScript({
     building.spaceInWalls(ctx, { level: ground, inside: at(20, 30), number: "101", name: "Dry cleaner" });
     building.spaceInWalls(ctx, { level: ground, inside: at(60, 30), number: "102", name: "Sandwich shop" });
     building.spaceInWalls(ctx, { level: ground, inside: at(100, 30), number: "103", name: "Fitness" });
-    building.room(ctx, { level: ground, number: "104", name: "Pool deck", outline: [at(124, 0), at(170, 0), at(170, 60), at(124, 60)] });
+    const deck = building.room(ctx, { level: ground, number: "104", name: "Pool deck", outline: [at(124, 0), at(170, 0), at(170, 60), at(124, 60)] });
+
+    // An interactive low-body alternative to the fixed shots. Probe heights and step are measured from the floor.
+    const deckWalk = rendering.walkthroughPreset(ctx, {
+      roomId: deck, eyeHeight: units.m(1.2), lookDirectionDeg: 180,
+      walkProfile: { bands: [units.mm(50), units.mm(450), units.mm(740), units.m(1.1)], maxStep: units.mm(13) },
+    });
 
     // Five realistic shots. Each is a saved 3D view on its own, too.
     const aerial = rendering.realisticView(ctx, { name: "Shot 1 — Aerial", eye: xyz(-140, -160, 150), target: xyz(70, 30, 10), fovDeg: 40, lightingPreset: "afternoon" });
@@ -10941,6 +11264,7 @@ export default defineScript({
     const saved = rendering.flythroughs(ctx).find((f) => f.id === flythrough);
     ctx.report("Flythrough", {
       id: flythrough,
+      deckWalk,
       durationSec: saved?.durationSec,
       shots: saved?.shots.map((s) => `${s.label}: ${s.caption}`),
       unitMix: UNIT_MIX,

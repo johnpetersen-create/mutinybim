@@ -5,6 +5,10 @@ bedrock rule apply to agents exactly as to people.
 
 ## Developer workflows
 
+For building design in any discipline, use
+[Design Contributor](.agents/skills/design-contributor/SKILL.md) to keep
+modeling while isolating reproducible tool gaps.
+
 Use [Kernel Lens](.agents/skills/kernel-lens/SKILL.md) before cross-package
 design, review, bug fixes or performance changes. Report the layer decision
 and planned verification before editing. Consult the
@@ -17,10 +21,10 @@ the [evidence template](.agents/skills/feature-qc/references/evidence.md).
 Keep earlier results distinct from checks on the current commit. Report
 any gates still open.
 
-In Codex CLI or the IDE, type `$kernel-lens` or `$feature-qc` from this
-checkout. In a browser, mention an installed skill with `@` or ask the
-agent to read the linked file directly. Repository files alone do not
-install a personal browser skill. Use disposable local models for QC.
+In Codex CLI or the IDE, type `$design-contributor`, `$kernel-lens` or
+`$feature-qc` from this checkout. In a browser, mention an installed skill
+with `@` or ask the agent to read the linked file directly. Repository files
+alone do not install a personal browser skill. Use disposable local models for QC.
 Keep production models and unrelated processes untouched.
 
 **Start here:** the example scripts in `packages/bim-script/examples`

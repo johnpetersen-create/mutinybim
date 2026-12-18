@@ -48,6 +48,7 @@ import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
+import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
 
 /**
  * `plumbing`: commercial & residential plumbing and fuel-gas scripting helpers.
@@ -2721,6 +2722,20 @@ export const plumbing = {
       exhaust,
       ...(intake ? { intake } : {}),
     };
+  },
+
+  /**
+   * Domestic water and sewer demand for a utility service-availability letter
+   * (`plumbing.service_demand`): a unit mix (`{ "1BR": 120, "2BR": 80 }`, or the
+   * model's unit spaces) and amenities give total fixture units, peak gpm on a
+   * demand curve, average-day gpd, the meter and service size, and sewer average
+   * gpd by bedroom and use with the peak factor and peak flow. Every rate has a
+   * cited default and an override (the utility's rates govern). With `table`, a
+   * "Utility demand summary" static table is placed on a sheet. Preliminary, for
+   * coordination. The script reads `calc: ["plumbing.service_demand"]`.
+   */
+  serviceDemand(ctx: ScriptContext, spec: ServiceDemandSpec): ServiceDemandReport {
+    return serviceDemand(ctx, spec);
   },
 
   /**

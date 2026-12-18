@@ -19,6 +19,7 @@ export {
   type LinkedWallSnapOptions,
 } from "./linked-geometry";
 export { uncoveredRoofSpans, type RoofUncoveredSpan } from "./roof-junction-plan";
+export { legacyFaceLevels, measureVerticalFaceContact, type FaceContactWitness, type VerticalFaceContact } from "./vertical-face-contact";
 export { measureRoofJunctionClearance, type RoofJunctionClearance, type RoofJunctionWitness } from "./roof-junction-clearance";
 export {
   measureFloorJunctionClearance, measureWallTopSlabClearance, slabCutKinds, slabMaterialProblem,

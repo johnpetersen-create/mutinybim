@@ -4,7 +4,8 @@ import {
   type InsulationPenetrationResult, type InsulationPenetrationSpec,
 } from "@permitzip/bim-pack-architecture";
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
-import { ALL_RULES, findingId, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
+export type { DecisionReview } from "@permitzip/bim-lint";
+import { prepareClashDecision, type DecisionReview, ALL_RULES, findingId, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   ROUTING_ZONE_KINDS,
@@ -14,6 +15,7 @@ import {
   elementValues,
   elementsOfKind,
   evaluateRoutingZones,
+  hostIdOf,
   openEndsOf,
   recordsOfKinds,
   rebaseCommands as kernelRebaseCommands,
@@ -52,7 +54,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
-import { ScriptReadError, sliceHoldsAll, type ModelSlice } from "./slice";
+import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { ScriptBuildError, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
@@ -511,8 +513,34 @@ function allowedRules(types: readonly ClashType[] | undefined): ReadonlySet<stri
 export function junctionInputRules() {
   return activeLintRules().flatMap(rule =>
     rule.coordinationGroup === "junctions" && rule.kinds && rule.dependencyIds
-      ? [{ kinds: rule.kinds, dependencyIds: rule.dependencyIds, requiresArrivalSlab: rule.id === STAIR_ARRIVAL_RULE }]
+      ? [{ kinds: rule.kinds, reads: rule.reads, dependencyIds: rule.dependencyIds, requiresArrivalSlab: rule.id === STAIR_ARRIVAL_RULE }]
       : []);
+}
+
+/** Use the same selection when loading a scoped preview and filtering its findings.
+ * Removed or rehosted cuts and former level-name matches can vanish from the new inputs.
+ * The old records are lookup keys only. Always measure the edited model. */
+export function junctionInputFilter(model: ModelState, ids: ReadonlySet<string>, before?: ModelState) {
+  const lostInput = before && [...ids].some(id => {
+    const old = before.elements[id], next = model.elements[id];
+    if (old?.kind === "level") return next?.kind !== "level" || old.name !== next.name;
+    const host = hostIdOf(old);
+    return host !== null && host !== hostIdOf(next);
+  });
+  const selected = (id: string) => ids.has(id);
+  return (el: BimElement, inputs: ReturnType<typeof junctionInputRules>[number]["dependencyIds"], current = inputs(model, el)) =>
+    ids.has(el.id) || current.some(selected) ||
+    !!(lostInput && inputs(before, before.elements[el.id] ?? el).some(selected));
+}
+
+function reportLevel(model: ModelState, ref: string) {
+  const q = ref.trim().toLowerCase();
+  return elementsOfKind(model.elements, "level").find(el => el.id.toLowerCase() === q || el.name.toLowerCase() === q);
+}
+
+/** Match the same level by id or name when loading a scoped report and filtering its findings. */
+export function clashLevelName(model: ModelState, ref: string): string {
+  return reportLevel(model, ref)?.name ?? ref.trim();
 }
 
 /** Runs `@permitzip/bim-lint` on `model` with configurable clash types, severity, scope, tolerances and cap. */
@@ -553,11 +581,12 @@ export function evaluateClashes(
   const idSet = ids?.length ? new Set(ids) : null;
   const touched = scope === "touched" ? idSet : null;
   const involving = options.involving && options.ids?.length ? idSet : null;
+  const before = touched && input ? ("format" in input ? sliceAsModel(input) : input) : undefined;
+  const selected = idSet && junctionInputFilter(model, idSet, before);
   const affected = new Map<string, Set<string>>();
   const partial = slice && !slice.complete && !slice.reads.all
     ? { holdsAll: (kind: string) => sliceHoldsAll(slice, kind) } : null;
-  // An exact match on a complete model needs no second scan for dependent readers.
-  if (partial || (touched && !involving)) {
+  if (partial || (selected && !involving)) {
     for (const rule of rulesFor(activeLintRules(), effectiveLintConfig(model, config))) {
       if ((rules && !rules.has(rule.id)) || (only && !only.includes(rule.id))) continue;
       if (partial && only) {
@@ -566,11 +595,11 @@ export function evaluateClashes(
       }
       if (!rule.coordinationGroup || !rule.kinds) continue;
       let subjects = recordsOfKinds(model.elements, rule.kinds);
-      if (touched && rule.dependencyIds) {
+      if (selected && rule.dependencyIds) {
         // The engine rechecks all readers of a changed kind. Keep only the ones
         // using this particular record, including when validating partial reads.
         const inputs = rule.dependencyIds;
-        subjects = subjects.filter(el => touched.has(el.id) || inputs(model, el).some(id => touched.has(id)));
+        subjects = subjects.filter(el => selected(el, inputs));
         affected.set(rule.id, new Set(subjects.map(el => el.id)));
       }
       if (!partial) continue;
@@ -603,27 +632,17 @@ export function evaluateClashes(
   const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 2;
   const previous = !involving && touched && input && (!rules || rules.has(STAIR_ARRIVAL_RULE))
     ? previousArrivalReaders(model, input.elements, touched) : undefined;
-  let wantedLevel: string | null = null;
-  if (options.level) {
-    const q = options.level.trim().toLowerCase();
-    const matched = elementValues(model.elements).find(
-      (el) => el.kind === "level" && (el.id.toLowerCase() === q || el.name.toLowerCase() === q),
-    );
-    wantedLevel = matched?.kind === "level" ? matched.name.toLowerCase() : q;
-  }
+  const wantedLevel = options.level ? clashLevelName(model, options.level).toLowerCase() : null;
   const kept = raw.filter((f) => {
     if (rules && !rules.has(f.rule)) return false;
     if (SEVERITY_RANK[f.severity] > minRank) return false;
     if (wantedLevel !== null && !findingOnLevel(f, model, wantedLevel)) return false;
     // A touched dependency can trigger a recheck without being named in its finding.
     if (involving) return f.elementIds.some(id => involving.has(id));
-    if (touched && !f.elementIds.some(id => touched.has(id) || affected.get(f.rule)?.has(id))) {
+    const readers = affected.get(f.rule);
+    if (idSet && (touched || readers) && !f.elementIds.some(id => idSet.has(id) || readers?.has(id))) {
       return f.rule === STAIR_ARRIVAL_RULE && !!previous && f.elementIds.some(id => previous.has(id));
     }
-    // A changed slab reruns readers beyond the local search box. An explicit
-    // filter on an unrelated slab should not return these distant arrivals.
-    if (!touched && idSet && f.rule === STAIR_ARRIVAL_RULE
-        && !f.elementIds.some(id => idSet.has(id)) && !f.dependencyIds?.some(id => idSet.has(id))) return false;
     return true;
   });
   const wantsOpenEnds = rules?.has(OPEN_END_RULE) && !only && !(options.skipRules ?? []).includes(OPEN_END_RULE) && minRank >= SEVERITY_RANK.warning;
@@ -929,14 +948,7 @@ export function evaluateOpenEnds(model: ModelState, spec: OpenEndsSpec = {}, tou
   if (scope === "touched" && (!ids || ids.length === 0)) {
     return { scope, total: 0, runEnds: [], partConnectors: [], intentionalCount: 0, byDomain: {}, summary: "No open run ends or unconnected part connectors" };
   }
-  let wantedLevelId: string | null = null;
-  if (spec.level) {
-    const q = spec.level.trim().toLowerCase();
-    const matched = elementValues(model.elements).find(
-      (el) => el.kind === "level" && (el.id.toLowerCase() === q || el.name.toLowerCase() === q),
-    );
-    wantedLevelId = matched?.kind === "level" ? matched.id : spec.level;
-  }
+  const wantedLevelId = spec.level ? reportLevel(model, spec.level)?.id ?? spec.level : null;
   const all = openEndsOf(model.elements, {
     ...(ids && ids.length > 0 ? { ids: ids as readonly ElementId[] } : {}),
     ...(spec.domains && spec.domains.length > 0 ? { domains: spec.domains } : {}),
@@ -1101,6 +1113,14 @@ export const checks = {
    */
   rules(ctx: ScriptContext, spec: CheckRulesSpec = {}): readonly CheckRuleInfo[] {
     return onWorking(ctx, "checks.rules", (model) => listCheckRules(model, spec));
+  },
+  /** Create a deterministic witness replay for two named elements in the complete working model. */
+  inspectDecision(ctx: ScriptContext, spec: { subjectId: string; obstacleId: string; commandId: string; sequence: number }): Promise<DecisionReview> {
+    const finish = onCompleteWorking(ctx, "checks.inspectDecision", model => prepareClashDecision(model, {
+      subjectId: spec.subjectId, obstacleId: spec.obstacleId, sequence: spec.sequence, commandId: spec.commandId,
+      actor: `script:${ctx.kind}`,
+    }));
+    return finish();
   },
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, `maxFindings`, and `onlyRules` (run the named rules and no others). */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
