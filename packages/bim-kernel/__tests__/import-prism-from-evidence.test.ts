@@ -221,6 +221,21 @@ describe("prismFromEvidence: a right prism lying level, from faces", () => {
     expect(sorted(ahead.shape.kind === "extrusion" ? ahead.shape.profile.map((q) => P(q.x, q.y, 0)) : [])).toEqual(sorted(back.shape.kind === "extrusion" ? back.shape.profile.map((q) => P(q.x, q.y, 0)) : []));
   });
 
+  it("reads its two ends to the file's stated precision, as an upright prism reads its bottom and top", () => {
+    // One corner of the far end two thousandths of a millimetre short of it.
+    const list = lyingFaces(SLEEPER, P(0, 0, 0), 0, 2600);
+    const off = list.map((f) => f.map((p) => (p.x === 2600 && p.y === 130 && p.z === 0 ? P(2600 - 0.002, p.y, p.z) : p)));
+    expect(off.flat().some((p) => p.x === 2600 - 0.002)).toBe(true);
+    const at = (precisionMm?: number): ImportGeometry => ({ extrusions: [], bounds: null, unread: "a mesh", boxEvidence: { faces: off, ...(precisionMm !== undefined ? { precisionMm } : {}) } });
+    expect(prismFromEvidence(at(), 0)).toBeNull();
+    const found = prism(at(0.01), 0);
+    expect(found.lying).toBe(true);
+    expect(found.height).toBeCloseTo(2600, 2);
+    // Trusted only to a hundredth of a millimetre, whatever the file states, as standing up.
+    const far = off.map((f) => f.map((p) => (p.x === 2600 - 0.002 ? P(2600 - 0.02, p.y, p.z) : p)));
+    expect(prismFromEvidence({ extrusions: [], bounds: null, unread: "a mesh", boxEvidence: { faces: far, precisionMm: 1000 } }, 0)).toBeNull();
+  });
+
   it("reads a sleeper, whose corners are at only two heights, as lying, not upright", () => {
     const found = prism(faces(lyingFaces(SLEEPER, P(0, 0, 0), 90, 2600)), 90);
     expect(found.lying).toBe(true);

@@ -5,10 +5,10 @@
  * section shows its L, not its box; the pipe in its open corner, inside the
  * box but clear of the unit, is not reported as a clash.
  */
-import { buildSheetSceneFor, buildViewPickIndex, elementsAabb, lyingMesh, pickAt, placedGeometry, sheetProof, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewPickIndex, elementsAabb, lyingMesh, pickAt, placedGeometry, sheetProof, validateModel, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
 import { LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
-import { PARTS_ON_SIDE_SECTION_VIEW, PARTS_ON_SIDE_SHEET } from "../src/seed/showcase-parts-on-side";
+import { PARTS_ON_SIDE_SECTION_VIEW, PARTS_ON_SIDE_SHEET, PARTS_ON_SIDE_X0, PARTS_ON_SIDE_Y0 } from "../src/seed/showcase-parts-on-side";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g909");
 
@@ -54,4 +54,27 @@ it("holds the plan, the section and the note on G-909, its labels clear", () => 
   const scene = JSON.stringify(buildSheetSceneFor(model, PARTS_ON_SIDE_SHEET, { projectName: "Showcase" }));
   for (const text of ["G-909", "PARTS ON THEIR SIDE", "g909-pipe-s1"]) expect(scene).toContain(text);
   expect(sheetProof(model, PARTS_ON_SIDE_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
+});
+
+it("adds no model problems: no lint finding on any G-909 element or the sheet, and nothing invalid", () => {
+  const engine = new LintEngine();
+  engine.build(model, []);
+  const g909 = (ids: readonly string[]) => ids.some((id) => id.startsWith("g909-") || id === PARTS_ON_SIDE_SHEET);
+  const findings = engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" }, projectName: "Showcase" }).filter((f) => g909(f.elementIds));
+  expect(findings.map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
+  expect(validateModel(model).filter((i) => g909(i.elementIds ?? []))).toEqual([]);
+});
+
+it("sits near the rest of the Showcase and keeps clear of it", () => {
+  const near = (p: { x: number; y: number } | undefined) => !!p && typeof p.x === "number" && p.x > PARTS_ON_SIDE_X0 - 3000 && p.x < PARTS_ON_SIDE_X0 + 7000 && p.y > PARTS_ON_SIDE_Y0 - 3000 && p.y < PARTS_ON_SIDE_Y0 + 7000;
+  const others = Object.values(model.elements).filter((el) => {
+    if (el.id.startsWith("g909-")) return false;
+    const r = el as { position?: { x: number; y: number }; outline?: readonly { x: number; y: number }[]; start?: { x: number; y: number }; end?: { x: number; y: number } };
+    return [r.position, r.start, r.end, ...(r.outline ?? [])].some(near);
+  });
+  expect(others.map((el) => el.id)).toEqual([]);
+  // Beside the S-505 footings and the M-212 rooftop units, not tens of metres out.
+  expect(PARTS_ON_SIDE_X0).toBeGreaterThan(330_000);
+  expect(PARTS_ON_SIDE_X0).toBeLessThan(440_000);
+  expect(PARTS_ON_SIDE_Y0).toBeLessThan(400_000);
 });

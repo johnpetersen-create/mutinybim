@@ -24,8 +24,11 @@ import type { Command, ModelState, PartTypeDefinition } from "@permitzip/bim-ker
 
 const FT = 304.8;
 const IN = 25.4;
-const X0 = 420_000;
-const Y0 = 520_000;
+// Between the footings of S-505 and the rooftop units of M-212, clear of both.
+export const PARTS_ON_SIDE_X0 = 360_000;
+export const PARTS_ON_SIDE_Y0 = 330_000;
+const X0 = PARTS_ON_SIDE_X0;
+const Y0 = PARTS_ON_SIDE_Y0;
 const at = (x: number, y: number) => ({ x: X0 + x, y: Y0 + y });
 
 export const PARTS_ON_SIDE_GROUP = "group-g909-parts-on-side";
@@ -78,6 +81,9 @@ export function showcasePartsOnSide(): readonly Command[] {
       system: { id: PARTS_ON_SIDE_SYSTEM, kind: "domestic_cold_water", name: "DCW (G-909)" },
       points: [at(200, 0), at(1800, 0)],
     },
+    // A demonstration length of pipe: both ends capped, so it has no open end to report.
+    { type: "trim_extend_runs", mode: "axis", primaryId: `${PIPE}-s1`, end: "start", byMm: 0, cap: true, idPrefix: "g909-cap-start" },
+    { type: "trim_extend_runs", mode: "axis", primaryId: `${PIPE}-s1`, end: "end", byMm: 0, cap: true, idPrefix: "g909-cap-end" },
   ];
 }
 

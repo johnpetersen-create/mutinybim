@@ -6,8 +6,9 @@ import type { Vec2 } from "./types";
 /**
  * A part's extrusion stood on its side (`mountedGeometry`) is a prism lying along x: its outline is a cross-section in
  * the (y, z) plane, from `x` to `x + length`. These are the shapes every reader takes from it, in the part's own frame
- * (before its plan turn). Each falls back to the prism's box when the outline can't be cut or meshed, so a part never
- * loses its body; the box is the most any of them covers.
+ * (before its plan turn). Each falls back to the prism's box when the outline can't be meshed (crossing or touching
+ * itself), so a part never loses its body and every reader agrees; the box is the most any of them covers. A prism
+ * with no length (a type of zero or negative height) has no body at all, as an upright one has none.
  */
 export type LyingExtrusion = Extract<ResolvedPrimitive, { kind: "lying_extrusion" }>;
 
@@ -19,6 +20,17 @@ function sectionRing(p: LyingExtrusion): Vec2[] | null {
   const area = signedPolygonArea(ring);
   if (!(Math.abs(area) > 0)) return null;
   return area < 0 ? ring.reverse() : ring;
+}
+
+/** Whether it has a body at all: a length above zero, and finite. */
+function hasLength(p: LyingExtrusion): boolean {
+  return Number.isFinite(p.x) && Number.isFinite(p.length) && p.length > 0;
+}
+
+/** Its cross-section when the readers can draw it exactly: a ring the mesher closes from its own corners. */
+function exactRing(p: LyingExtrusion): Vec2[] | null {
+  const ring = sectionRing(p);
+  return ring && prismMesh(ring, 0, 1) ? ring : null;
 }
 
 /** From the ring's frame (a, b, t) back to the part's: x ← t, y ← a, z ← b. A cyclic swap of axes, so a turn: faces keep facing out. */
@@ -50,10 +62,13 @@ export function lyingIsConvex(p: LyingExtrusion): boolean {
 
 /**
  * Its body as convex pieces, each given by its cross-section ring at both ends (`[start, end]`). A notched section (an
- * L, a Z) is cut into convex pieces, as a slab's outline is. Its box's two ends when the section can't be cut.
+ * L, a Z) is cut into convex pieces, as a slab's outline is. Its box's two ends when the section can't be cut or
+ * meshed; none when it has no length.
  */
 export function lyingConvexPieces(p: LyingExtrusion): [Vec3[], Vec3[]][] {
-  const ring = sectionRing(p);
+  if (!hasLength(p)) return [];
+  // The same outline the mesh reads, so clash and sections agree with the 3D view and exports.
+  const ring = exactRing(p);
   let plan: Vec2[][] = [];
   if (ring) {
     try {
@@ -73,9 +88,11 @@ export function lyingConvexPieces(p: LyingExtrusion): [Vec3[], Vec3[]][] {
 
 /**
  * Its body as one closed mesh in the part's frame, faces turned out: the cross-section triangulated at each end, one
- * quad per side. Its box as a mesh when the section can't be triangulated from its own corners.
+ * quad per side. Its box as a mesh when the section can't be triangulated from its own corners; empty when it has no
+ * length.
  */
 export function lyingMesh(p: LyingExtrusion): { positions: Float64Array; indices: Uint32Array; exact: boolean } {
+  if (!hasLength(p)) return { positions: new Float64Array(), indices: new Uint32Array(), exact: false };
   const ring = sectionRing(p);
   const shape = ring ? prismMesh(ring, p.x, p.x + p.length) : null;
   if (shape) {

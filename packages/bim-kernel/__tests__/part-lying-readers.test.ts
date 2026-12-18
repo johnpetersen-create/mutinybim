@@ -139,6 +139,25 @@ describe("an extrusion stood on its side", () => {
     const mesh = lyingMesh({ ...flat, section: [{ y: 0, z: 0 }, { y: 1000, z: 0 }, { y: 500, z: 0 }, { y: 0, z: 10 }] });
     expect(mesh.indices.length).toBeGreaterThan(0);
   });
+
+  it("an outline touching itself is its box for every reader: clash and sections agree with the 3D view", () => {
+    // Two 100 mm squares meeting at one corner: the mesher can't close it from its own corners, so all read the box.
+    const bowtie = { kind: "lying_extrusion" as const, section: [{ y: 0, z: 0 }, { y: 100, z: 0 }, { y: 100, z: 100 }, { y: 200, z: 100 }, { y: 200, z: 200 }, { y: 100, z: 200 }, { y: 100, z: 100 }, { y: 0, z: 100 }], x: -50, length: 50 };
+    const mesh = lyingMesh(bowtie);
+    expect(mesh.exact).toBe(false);
+    const pieces = lyingConvexPieces(bowtie);
+    expect(pieces).toHaveLength(1);
+    const ends = pieces[0]![0].map((q) => [q[1], q[2]]).sort();
+    expect(ends).toEqual([[0, 0], [0, 200], [200, 0], [200, 200]]);
+  });
+
+  it("a prism with no length (a type of zero or negative height) has no body, as an upright one has none", () => {
+    for (const length of [0, -100]) {
+      const p = { kind: "lying_extrusion" as const, section: WEDGE.map(([x, y]) => ({ y, z: x })), x: 0, length };
+      expect(lyingConvexPieces(p)).toEqual([]);
+      expect(lyingMesh(p).indices.length).toBe(0);
+    }
+  });
 });
 
 describe("readers of a part stood on its side", () => {

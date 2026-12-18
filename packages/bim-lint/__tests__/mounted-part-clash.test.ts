@@ -88,7 +88,19 @@ describe("mounted-part-clash", () => {
     const pump = builtinPartType("builtin:plumbing-sump-pump-federal-pump-c-2r-a-2-1a@1");
     if (!pump) throw new Error("the plumbing library is missing the Federal Pump sump pump");
     // Its pit is a cut-away wall 12 mm thick, 762 mm tall (an extrusion). On its side it lies along x from -762 to 0,
-    // the wall's arc in y and z round the pump inside. What was drawn before: the same part, its extrusions as their boxes.
+    // the wall's arc in y and z round the pump inside. Before, clash read each extrusion on its side as the convex hull of
+    // its outline, and the 3D view, sections and exports as its box: the same part with its extrusions as either.
+    const hullOf = (ring: readonly (readonly [number, number])[]): [number, number][] => {
+      const pts = [...ring].map((q) => [Number(q[0]), Number(q[1])] as [number, number]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+      const half = (list: [number, number][]) => list.reduce<[number, number][]>((h, q) => {
+        while (h.length >= 2 && cross(h[h.length - 2]!, h[h.length - 1]!, q) <= 0) h.pop();
+        return [...h, q];
+      }, []);
+      const lower = half(pts), upper = half([...pts].reverse());
+      return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+    };
+    const asHulls: PartTypeDefinition = { ...pump.definition, geometry: pump.definition.geometry.map((g) => (g.kind === "extrusion" ? { ...g, profile: hullOf(g.profile as readonly [number, number][]) } : g)) };
     const asBoxes: PartTypeDefinition = { ...pump.definition, geometry: pump.definition.geometry.map((g) => {
       if (g.kind !== "extrusion") return g;
       const xs = g.profile.map((q) => Number(q[0])), ys = g.profile.map((q) => Number(q[1]));
@@ -103,10 +115,12 @@ describe("mounted-part-clash", () => {
       m.duct("sa", SUPPLY, [[20 - 700 / FT, 20 + yMm / FT], [20 - 450 / FT, 20 + yMm / FT]], (1000 + zMm) / FT, { shape: "rect", width: 2 * IN, height: 2 * IN }, "lvl-1");
       return (rulesFired(m.head, []).get("clash-hard") ?? []).filter((message) => /SP-1/.test(message));
     });
-    // In the empty pit: before, inside the box, a clash; now clear.
+    // In the empty pit: before, inside the hull (and the box), a clash; now clear.
+    expect(clashes(asHulls, 180, 0).length).toBeGreaterThan(0);
     expect(clashes(asBoxes, 180, 0).length).toBeGreaterThan(0);
     expect(clashes(pump.definition, 180, 0)).toEqual([]);
     // Through the pump's discharge riser, solid either way: still a clash.
+    expect(clashes(asHulls, 0, 120).length).toBeGreaterThan(0);
     expect(clashes(asBoxes, 0, 120).length).toBeGreaterThan(0);
     expect(clashes(pump.definition, 0, 120).length).toBeGreaterThan(0);
   });
