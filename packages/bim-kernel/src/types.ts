@@ -217,13 +217,12 @@ export type IfcKeptValue =
   | (IfcKeptMeasure & { readonly kind: "single"; readonly value: IfcKeptScalar | null })
   | (IfcKeptMeasure & { readonly kind: "list"; readonly values: readonly IfcKeptScalar[] })
   | (IfcKeptMeasure & { readonly kind: "bounded"; readonly lower?: IfcKeptScalar; readonly upper?: IfcKeptScalar; readonly setPoint?: IfcKeptScalar })
-  | {
+  | (IfcKeptMeasure & {
       readonly kind: "enumerated";
       readonly values: readonly IfcKeptScalar[];
-      readonly measure?: string;
       /** The enumeration the values are chosen from, when the file names one. */
       readonly enumeration?: { readonly name: string; readonly choices: readonly IfcKeptScalar[] };
-    }
+    })
   | {
       readonly kind: "table";
       readonly defining: readonly IfcKeptScalar[];

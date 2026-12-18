@@ -1113,6 +1113,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
           kind: "enumerated",
           values: chosen.values,
           ...(chosen.measure ?? choices?.measure ? { measure: chosen.measure ?? choices?.measure } : {}),
+          // The unit the enumeration names (else the project's) settles both its choices and the chosen values.
+          ...(chosen.unit ?? choices?.unit ? { unit: chosen.unit ?? choices?.unit } : {}),
           ...(choices && enumName ? { enumeration: { name: enumName, choices: choices.values } } : {}),
         });
       }

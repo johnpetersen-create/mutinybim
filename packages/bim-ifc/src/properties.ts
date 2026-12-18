@@ -337,7 +337,12 @@ function unsettled(v: IfcKeptValue): boolean {
 }
 
 const SIZE_UNIT_TYPES: ReadonlySet<string> = new Set(["LENGTHUNIT", "AREAUNIT", "VOLUMEUNIT"]);
-const sizeMeasure = (measure: string | undefined): boolean => !!measure && SIZE_UNIT_TYPES.has(unitTypeOfMeasure(measure) ?? "");
+/**
+ * Whether a value written this way is a size: its measure type is a length, area or volume measure, or its number
+ * is in a length, area or volume unit (an `IfcReal` the file gave a unit in millimetres is a length).
+ */
+const sizeMeasure = (measure: string | undefined, unit?: string): boolean =>
+  (!!measure && SIZE_UNIT_TYPES.has(unitTypeOfMeasure(measure) ?? "")) || (!!unit && SIZE_UNIT_TYPES.has(measureOf(1, unit).unitType ?? ""));
 
 /** Whether a kept value is a length, an area or a volume: a size, which an edit to the element can make wrong. */
 function isSize(v: IfcKeptValue): boolean {
@@ -346,8 +351,8 @@ function isSize(v: IfcKeptValue): boolean {
     case "list":
     case "bounded":
     case "enumerated":
-      return sizeMeasure(v.measure);
-    case "table": return sizeMeasure(v.definingMeasure?.measure) || sizeMeasure(v.definedMeasure?.measure);
+      return sizeMeasure(v.measure, v.unit);
+    case "table": return sizeMeasure(v.definingMeasure?.measure, v.definingMeasure?.unit) || sizeMeasure(v.definedMeasure?.measure, v.definedMeasure?.unit);
     case "complex": return false;
     case "quantity": return true;
   }
@@ -415,7 +420,7 @@ class KeptWriter {
         return g.add("IFCPROPERTYBOUNDEDVALUE", [name, description, at(v.upper), at(v.lower), $, at(v.setPoint)]);
       }
       case "enumerated": {
-        const m = { ...(v.measure ? { measure: v.measure } : {}) };
+        const m = { ...(v.measure ? { measure: v.measure } : {}), ...(v.unit ? { unit: v.unit } : {}) };
         return g.add("IFCPROPERTYENUMERATEDVALUE", [name, description, list(v.values.map((x) => this.scalar(x, m))), v.enumeration ? this.enumeration(v.enumeration, m) : $]);
       }
       case "table":
@@ -468,7 +473,7 @@ class KeptWriter {
   private enumeration(e: { readonly name: string; readonly choices: readonly IfcKeptScalar[] }, m: IfcKeptMeasure): StepValue {
     let written = KeptWriter.enumerations.get(this.g);
     if (!written) KeptWriter.enumerations.set(this.g, (written = new Map()));
-    const key = JSON.stringify([e.choices, m.measure ?? null]);
+    const key = JSON.stringify([e.choices, m.measure ?? null, m.unit ?? null]);
     const had = written.get(e.name);
     // An enumeration's name is unique in a file: one of the same name and other choices can't be written again.
     if (had) return had.key === key ? had.ref : $;

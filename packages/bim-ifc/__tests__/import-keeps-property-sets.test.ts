@@ -299,6 +299,63 @@ describe("kept sets an export can trust", () => {
     expect(wallCurrent(wider)).toBe(false);
   });
 
+  it("a hole changed through the door's type, two doors moved in one command, or a door deleted makes the wall's quantities out of date", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const wall = f.wall("Level 1", "Two-door wall", [0, 0], 6000, 200, 3000, 15);
+    // The fixture's door sits `d` east of the start it is given: hand it a start that puts it on the 15° wall.
+    const onWall = (d: number) => [d * Math.cos((15 * Math.PI) / 180) - d, d * Math.sin((15 * Math.PI) / 180)] as const;
+    f.door("Level 1", wall, onWall(1300), 1300, 900, 2100, "D-1");
+    f.door("Level 1", wall, onWall(2700), 2700, 900, 2100, "D-2");
+    f.add("IFCRELDEFINESBYPROPERTIES", `${f.guid()},$,$,$,(#${wall}),#${f.add("IFCELEMENTQUANTITY", `${f.guid()},$,'Qto_WallBaseQuantities',$,$,(#${f.add("IFCQUANTITYAREA", "'NetSideArea',$,$,14.22,$")}))`)}`);
+    const model = landedFrom(f.text());
+    const host = only(model, "wall");
+    const doors = Object.values(model.elements).filter((e) => e.kind === "opening").map((e) => e.id).sort();
+    expect(doors).toHaveLength(2);
+    const current = (m: ModelState) => keptSetsCurrent(m.elements[host.id] as BimElement, m.elements);
+    expect(current(model)).toBe(true);
+    const run = (m: ModelState, command: Parameters<typeof executeCommand>[1]): ModelState => {
+      const done = withUpgradePolicy(() => true, () => executeCommand(m, command));
+      if (!done.ok) throw new Error(JSON.stringify(done.error));
+      return done.model;
+    };
+    // Through the type: a type giving the sill the doors already have leaves the hole as it was; changing the type's sill moves both holes.
+    const typed = run(run(model, { type: "create_element_type", typeId: "door-type", name: "Flush door", forKinds: ["opening"], values: { "opening.sill_mm": 0 } }), { type: "set_element_type", elementIds: doors, typeId: "door-type" });
+    expect(current(typed)).toBe(true);
+    expect(current(run(typed, { type: "set_element_values", elementIds: ["door-type"], values: { "opening.sill_mm": 200 } }))).toBe(false);
+    // Both doors along the wall in one command, then one door deleted.
+    const step = 250;
+    const angle = (15 * Math.PI) / 180;
+    expect(current(run(model, { type: "move_elements", ids: doors, delta: { x: step * Math.cos(angle), y: step * Math.sin(angle) } }))).toBe(false);
+    expect(current(run(model, { type: "delete_elements", ids: [doors[0] ?? ""], policy: "refuse" }))).toBe(false);
+  });
+
+  it("a wall moved at a shared corner carries its neighbour's end, so the neighbour's kept quantities are out of date too", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const a = f.wall("Level 1", "A", [0, 0], 4000, 200, 3000);
+    const b = f.wall("Level 1", "B", [4000, 0], 3000, 200, 3000, 90);
+    for (const [w, area] of [[a, "12."], [b, "9."]] as const) {
+      f.add("IFCRELDEFINESBYPROPERTIES", `${f.guid()},$,$,$,(#${w}),#${f.add("IFCELEMENTQUANTITY", `${f.guid()},$,'Qto_WallBaseQuantities',$,$,(#${f.add("IFCQUANTITYAREA", `'NetSideArea',$,$,${area},$`)}))`)}`);
+    }
+    const model = landedFrom(f.text());
+    const walls = Object.values(model.elements).filter((e) => e.kind === "wall");
+    const wallA = walls.find((w) => w.kind === "wall" && Math.abs(w.end.y) < 1 && Math.abs(w.start.y) < 1);
+    const wallB = walls.find((w) => w !== wallA);
+    if (!wallA || !wallB) throw new Error("both walls should land");
+    for (const w of walls) expect(keptSetsCurrent(w, model.elements)).toBe(true);
+    const moved = executeCommand(model, { type: "move_wall", wallId: wallB.id, delta: { x: 500, y: 0 } });
+    if (!moved.ok) throw new Error(JSON.stringify(moved.error));
+    expect(keptSetsCurrent(moved.model.elements[wallA.id] as BimElement, moved.model.elements)).toBe(false);
+  });
+
+  it("export, import and export again writes the same kept sets", () => {
+    const first = exportIfc({ model: landedFrom(wallWithEverything()), project: PROJECT, timeStamp: STAMP });
+    const second = exportIfc({ model: landedFrom(first.text), project: PROJECT, timeStamp: STAMP });
+    const setLines = (text: string) => text.split("\n").map((l) => l.replace(/^#\d+=/, "").replace(/#\d+/g, "#")).filter((l) => /^IFC(PROPERTY|QUANTITY|COMPLEXPROPERTY|PHYSICALCOMPLEXQUANTITY|ELEMENTQUANTITY|PROPERTYSET)/.test(l)).sort();
+    expect(setLines(second.text)).toEqual(setLines(first.text));
+  });
+
   it("refuses to delete a shared set an element still keeps; once none does, it may go", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
@@ -310,7 +367,7 @@ describe("kept sets an export can trust", () => {
     expect(shared).toHaveLength(1);
     const setId = shared[0]?.id ?? "";
     const wallIds = Object.values(model.elements).filter((e) => e.kind === "wall").map((e) => e.id);
-    for (const policy of ["refuse", "cascade"] as const) {
+    for (const policy of ["refuse", "disconnect", "cascade"] as const) {
       const refused = executeCommand(model, { type: "delete_elements", ids: [setId], policy } as Parameters<typeof executeCommand>[1]);
       expect(refused.ok).toBe(false);
       if (refused.ok) continue;
@@ -374,6 +431,46 @@ describe("kept sets an export can trust", () => {
         },
       }],
     });
+  });
+
+  it("an edited element leaves out a size however the file writes it: a number with a length unit, a choice, a range, a table, a group", () => {
+    const text = wallWithSet("Pset_Sizes", (f) => {
+      const mm = f.add("IFCSIUNIT", "*,.LENGTHUNIT.,.MILLI.,.METRE.");
+      const m2 = f.add("IFCSIUNIT", "*,.AREAUNIT.,$,.SQUARE_METRE.");
+      const choices = f.add("IFCPROPERTYENUMERATION", `'PEnum_Thickness',(IFCLENGTHMEASURE(100.),IFCLENGTHMEASURE(200.)),#${mm}`);
+      const realChoices = f.add("IFCPROPERTYENUMERATION", `'PEnum_RealThickness',(IFCREAL(100.),IFCREAL(200.)),#${mm}`);
+      return [
+        f.add("IFCPROPERTYSINGLEVALUE", `'RealWidth',$,IFCREAL(200.),#${mm}`),
+        f.add("IFCPROPERTYSINGLEVALUE", `'RealArea',$,IFCREAL(12.),#${m2}`),
+        f.add("IFCPROPERTYENUMERATEDVALUE", `'ThicknessChoice',$,(IFCLENGTHMEASURE(200.)),#${choices}`),
+        f.add("IFCPROPERTYENUMERATEDVALUE", `'RealThicknessChoice',$,(IFCREAL(200.)),#${realChoices}`),
+        f.add("IFCPROPERTYBOUNDEDVALUE", `'ThicknessRange',$,IFCPOSITIVELENGTHMEASURE(250.),IFCPOSITIVELENGTHMEASURE(150.),$,$`),
+        f.add("IFCPROPERTYTABLEVALUE", `'LossByThickness',$,(IFCREAL(36.),IFCREAL(48.)),(IFCLENGTHMEASURE(100.),IFCLENGTHMEASURE(200.)),$,$,$,.LINEAR.`),
+        f.add("IFCCOMPLEXPROPERTY", `'Measured',$,'Survey',(#${f.add("IFCPHYSICALCOMPLEXQUANTITY", `'Layers',$,(#${f.add("IFCQUANTITYLENGTH", "'LayerWidth',$,$,200.,$")}),'LAYER',$,$`)})`),
+        f.add("IFCPROPERTYSINGLEVALUE", "'Ratio',$,IFCREAL(0.5),$"),
+        f.add("IFCPROPERTYSINGLEVALUE", "'Comments',$,IFCTEXT('Block wall'),$"),
+      ];
+    });
+    const model = landedFrom(text);
+    const wall = only(model, "wall");
+    const before = exportIfc({ model, project: PROJECT, timeStamp: STAMP });
+    for (const name of ["RealWidth", "RealArea", "ThicknessChoice", "RealThicknessChoice", "ThicknessRange", "LossByThickness", "Measured", "Ratio", "Comments"]) expect(before.text).toContain(`'${name}'`);
+    // An enumeration of lengths keeps the unit it names, so it is written, and comes back the same.
+    expect(before.report.warnings.join("\n")).not.toMatch(/didn't say what unit/);
+    const again = keptOfWall(before.text);
+    expect(prop(again, "Pset_Sizes", "ThicknessChoice")).toEqual({ kind: "enumerated", values: [200], measure: "IFCLENGTHMEASURE", unit: "mm", enumeration: { name: "PEnum_Thickness", choices: [100, 200] } });
+    expect(prop(again, "Pset_Sizes", "RealThicknessChoice")).toMatchObject({ kind: "enumerated", values: [200], unit: "mm" });
+    const edited = withUpgradePolicy(() => true, () => executeCommand(model, { type: "set_element_thickness", elementIds: [wall.id], thicknessMm: 300 }));
+    if (!edited.ok) throw new Error(JSON.stringify(edited.error));
+    const after = exportIfc({ model: edited.model, project: PROJECT, timeStamp: STAMP });
+    const gone = ["RealWidth", "RealArea", "ThicknessChoice", "RealThicknessChoice", "ThicknessRange", "LossByThickness", "LayerWidth"];
+    expect(gone.filter((name) => after.text.includes(`'${name}'`))).toEqual([]);
+    // A group left with nothing in it goes too; a ratio and a text stay.
+    expect(after.text).not.toContain("'Measured'");
+    expect(after.text).toContain("'Ratio'");
+    expect(after.text).toContain("'Comments'");
+    const warning = after.report.warnings.find((w) => w.startsWith(`${wall.id}: 7 sizes kept from its imported file left out`));
+    expect(warning).toBeDefined();
   });
 
   it("a property set and a quantity set of the same name each get their own GlobalId, and the element stays in the file", () => {
