@@ -11690,7 +11690,7 @@ export default defineScript({
 
 ## Opening effective sill
 
-Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall. In a second wall, three 930 x 2100 doors cut holes of their own size, a 1045 x 2190 frame opening (building.door hole) and one off to a side (building.setOpeningHole), each read back with building.openingHole.
+In Showcase, reads the existing A-1076 windows and A-1098 doors without edits. In an empty model, places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall. In a second wall, three 930 x 2100 doors cut holes of their own size, a 1045 x 2190 frame opening (building.door hole) and one off to a side (building.setOpeningHole), each read back with building.openingHole.
 
 Run it: `npm run example -- opening-effective-sill`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/opening-effective-sill.ts`](../../packages/bim-script/examples/opening-effective-sill.ts).
 
@@ -11703,6 +11703,14 @@ export default defineScript({
   reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
   parameters: {},
   run(ctx) {
+    // A-1076 and A-1098 already contain these walls in Showcase. Read them in place so a preview never doubles the quantities.
+    if (ctx.model.find("showcase-sill-wall") || ctx.model.find("showcase-door-hole-wall")) {
+      for (const id of ["showcase-sill-default", "showcase-sill-inherited", "showcase-door-hole-own", "showcase-door-hole-frame", "showcase-door-hole-side"]) {
+        const opening = ctx.model.find(id);
+        if (opening?.kind === "opening") ctx.report(opening.mark || id, building.openingHole(ctx, id));
+      }
+      return;
+    }
     const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
     const p = (x: number) => ({ x: units.mm(250_000 + x), y: units.mm(260_000) });
     const wall = building.wall(ctx, { level, from: p(0), to: p(6000), height: units.mm(2700), thickness: units.mm(200) });
