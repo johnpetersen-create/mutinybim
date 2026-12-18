@@ -40,7 +40,7 @@ import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
 import { DEPTH_FIELD_OPTION, footingBlock } from "./footing-block";
-import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
+import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT } from "./host-from-shape";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
 import { unevenLayers } from "./uneven-layers";
@@ -794,8 +794,9 @@ const opening: ImportRuleDef = {
     if (typeof level === "string") return fail(level);
     // A door or window the file doesn't link to a wall goes in the one wall it sits inside (`host-from-shape.ts`).
     const found = product.hostId ? null : ctx.hostFromShape?.(product);
-    // One the file puts in a curtain wall has no wall to be in while that curtain wall stays linked: say so.
-    const unhosted = (reason: string) => fail(product.curtainWallId && !ctx.converted(product.curtainWallId) ? LINKED_CURTAIN_WALL : reason);
+    // One the file puts in a curtain wall that stays linked, and no wall here holds: say it is in that curtain wall.
+    const cw = product.curtainWallId && !ctx.converted(product.curtainWallId);
+    const unhosted = (reason: string) => fail(cw && (reason === NO_HOST_IN_FILE || reason === NO_WALL_HOLDS_IT) ? LINKED_CURTAIN_WALL : reason);
     if (found && "reason" in found) return unhosted(found.reason);
     const p = found ? { ...product, hostId: found.sourceId } : product;
     if (!p.hostId) return unhosted(NO_HOST_IN_FILE);

@@ -8,6 +8,7 @@ import { hostModel, IfcText } from "./i9-fixtures";
  * panels (IfcPlate), doors and windows put in it with IfcRelAggregates. The curtain wall stays on the linked model;
  * its mullions and panels come in on their own. Its doors and windows have no wall to go in, and their reason says
  * they are part of a curtain wall, instead of "the file doesn't say which wall it is in", which the file does say.
+ * Only that reason changes: a frame piece, or one inside two walls, keeps its own.
  * Synthetic STEP only.
  */
 
@@ -15,13 +16,16 @@ beforeAll(() => installFirstPartyAddOns());
 
 const IN_CURTAIN_WALL = "it is part of a curtain wall, which stays on the linked model";
 const NO_WALL = "the file doesn't say which wall it is in, and it isn't inside a wall on its level, lined up with it";
+const IN_TWO_WALLS = "the file doesn't say which wall it is in, and it is inside 2 walls, so which one isn't clear";
+const PART_OF_FRAME =
+  "it has no size of its own and stands against a door or window that has one, so it is part of that one's frame, not a door or window by itself";
 
 function box(f: IfcText, x: number, y: number, z: number): number {
   return f.body([f.extrude(f.rect(x, y), z)]);
 }
 
 /** A 3000 mm curtain wall along +x from `x0`: a mullion, a panel, a door and a window, all aggregated into it. */
-function curtainWall(f: IfcText, x0: number): void {
+function curtainWall(f: IfcText, x0: number): number {
   const cw = f.product("Level 1", "IFCCURTAINWALL", `CW ${x0}`, [x0, 0, 0], null, ".NOTDEFINED.");
   const parts = [
     f.product("Level 1", "IFCMEMBER", "Mullion", [x0, 0, 0], box(f, 50, 150, 2400), ".MULLION."),
@@ -30,6 +34,7 @@ function curtainWall(f: IfcText, x0: number): void {
     f.product("Level 1", "IFCWINDOW", "CW Window", [x0 + 750, 0, 900], box(f, 1200, 60, 1200), "1200.,1200.", { tag: "W-CW" }),
   ];
   f.add("IFCRELAGGREGATES", `${f.guid()},$,$,$,#${cw},(${parts.map((p) => `#${p}`).join(",")})`);
+  return cw;
 }
 
 function plan(text: string) {
@@ -83,6 +88,34 @@ describe("a door or window in a curtain wall", () => {
     f.add("IFCRELAGGREGATES", `${f.guid()},$,$,$,#${stair},(#${flight})`);
     const { products } = plan(f.text());
     for (const p of products) expect(p.curtainWallId).toBeUndefined();
+  });
+
+  it("a frame piece in a curtain wall keeps its own reason, on its own line", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const cw = curtainWall(f, 0);
+    const frame = f.product("Level 1", "IFCDOOR", "Frame piece", [2250, 0, 0], box(f, 1400, 60, 2100), "", { tag: "F" });
+    f.add("IFCRELAGGREGATES", `${f.guid()},$,$,$,#${cw},(#${frame})`);
+    const { products, linked } = plan(f.text());
+    expect(products.find((p) => p.name === "Frame piece")?.curtainWallId).toEqual(expect.any(String));
+    expect(linked.filter((l) => l.label === "Doors")).toEqual(expect.arrayContaining([
+      { label: "Doors", reason: PART_OF_FRAME, count: 1 },
+      { label: "Doors", reason: IN_CURTAIN_WALL, count: 1 },
+    ]));
+  });
+
+  it("one inside two walls keeps saying which one isn't clear", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    f.wall("Level 1", "A", [0, 0], 6000, 200, 3000);
+    f.wall("Level 1", "B", [0, 0], 6000, 200, 3000);
+    curtainWall(f, 1000);
+    const { linked } = plan(f.text());
+    expect(linked).toEqual(expect.arrayContaining([
+      { label: "Doors", reason: IN_TWO_WALLS, count: 1 },
+      { label: "Windows", reason: IN_TWO_WALLS, count: 1 },
+    ]));
+    expect(linked.some((l) => l.reason === IN_CURTAIN_WALL)).toBe(false);
   });
 
   it("a curtain-wall door that sits inside a converted wall still goes in that wall", () => {
