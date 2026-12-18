@@ -498,7 +498,7 @@ describe("importIfc: the entire solid must match the saved box", () => {
     const plan = shaped((t) => [t.extrude(t.rect(200, 100), 100, null, [0.001, 0, 1])]);
     expect(ofKind(plan.records, "part")).toEqual([]);
     expect(plan.report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([
-      { reason: "it is a prism or cylinder tilted out of plumb, and a generic model here only stands upright", count: 1 },
+      { reason: "it is a prism or cylinder tilted, neither plumb nor level, and a generic model here only stands upright or lies level", count: 1 },
     ]);
   });
 
