@@ -78,6 +78,7 @@ describe("civil pack contract", () => {
       "civil.esc_perimeter_control_missing",
       "civil.landscape_compliance",
       "civil.swept_path_conflict",
+      "civil.swept_path_terrain",
     ]);
     expect(inside.calcs).toEqual([
       "civil.rational_runoff",

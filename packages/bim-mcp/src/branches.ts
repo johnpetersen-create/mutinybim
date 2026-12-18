@@ -77,7 +77,10 @@ export type AgentBranchResult =
 
 /** The branch actions open to one caller, behind approval. */
 export interface CallerBranchActions {
-  /** Start a branch from the current session, then point this thread at it. */
+  /**
+   * Start a branch from the current session. It never moves the caller's current branch: other agents may
+   * share the connection. The result names the branch; the caller opts in with `branch` or `checkout`.
+   */
   start(input: {
     readonly session: AgentSession;
     readonly name: string;
@@ -85,7 +88,10 @@ export interface CallerBranchActions {
     /** #1339: the branch to start from (id or exact name) or "main"; absent: the session's own line. */
     readonly from?: string;
   }): Promise<AgentBranchResult>;
-  /** Switch this thread onto an existing open branch (by id or name), or "main" to return to Main. */
+  /**
+   * Switch this connection onto an existing open branch (by id or name), or "main" to return to Main. Later calls
+   * that name no branch read and preview there; an apply still lands only on the line its preview ran on.
+   */
   checkout(input: {
     readonly session: AgentSession;
     readonly target: string;
@@ -395,7 +401,11 @@ export function sliceBranchContext(current: BranchRef | null, visible: readonly 
   return { branches, branch: current ? branches[index] ?? toSliceBranchInfo(current) : null };
 }
 
-/** Per-caller in-memory active branch map for standalone MCP servers. */
+/**
+ * The current branch of each MCP connection (in memory, for standalone servers), read by every call that names
+ * no branch. Every agent sharing a connection shares this entry, so only an explicit `branches.checkout` (or
+ * closing the current branch) writes it; `branches.create` never does, and an apply never follows it.
+ */
 export interface ActiveBranchStore {
   get(callerKey: string, baseModelId: string): string | null;
   set(callerKey: string, baseModelId: string, branchId: string | null): void;
@@ -643,15 +653,14 @@ export function sessionBranchActions(store?: ActiveBranchStore, proposals: Merge
         if (reply.type !== "branch_saved") {
           return { status: "refused", message: `Unexpected model server reply (${reply.type}) while creating branch "${name}".` };
         }
-        const baseId = baseModelIdOf(session);
-        if (store) {
-          store.set(key, baseId, reply.branch.branchId);
-        }
+        // Creating a branch never moves the connection's current branch: every agent sharing this
+        // connection keeps its target. The caller opts in with `branch` or an explicit checkout.
         return {
           status: "started",
           branch: reply.branch,
-          thread: store ? "switched" : "no_thread",
-          message: `Created branch "${reply.branch.name}" (${reply.branch.branchId}) from ${reply.branch.parentBranchId ? `branch ${reply.branch.parentBranchId}` : "Main"} Rev ${reply.branch.baseRevision}${store ? " and switched this session onto it" : ""}.`,
+          thread: store ? "not_switched" : "no_thread",
+          message: `Created branch "${reply.branch.name}" (${reply.branch.branchId}) from ${reply.branch.parentBranchId ? `branch ${reply.branch.parentBranchId}` : "Main"} Rev ${reply.branch.baseRevision}.` +
+            ` This connection's active branch has not changed. To work on the new branch, pass branch: "${reply.branch.branchId}" (or model_id "${baseModelIdOf(session)}~${reply.branch.branchId}"), or check it out with branches.checkout.`,
         };
       },
 

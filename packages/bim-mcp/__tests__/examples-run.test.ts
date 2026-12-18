@@ -83,6 +83,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("civil-swept-terrain replays grades and all four clearance cases without an edit", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["civil-swept-terrain"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([
+      { label: "fl-c107-a", value: { status: "PASS", peakGradePct: 6, firstConflictMm: null } },
+      { label: "fl-c107-b", value: { status: "CONFLICT", peakGradePct: 12, firstConflictMm: 8100 } },
+      ...["cross_slope_exceeded", "high_centred", "front_overhang_strike", "rear_overhang_strike"].map((kind, i) => ({
+        label: "fl-c108-" + ["cross", "crest", "front", "rear"][i],
+        value: { status: "CONFLICT", firstConflictMm: 0, findings: [expect.stringContaining(kind)] },
+      })),
+    ]);
+  }, 120_000);
+
   it("insulation-fit measures the same Showcase gap against two expectations without an edit", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["insulation-fit"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -158,6 +173,17 @@ describe("examples: every showcase script runs through the core tools", () => {
         notices: expect.arrayContaining([expect.stringContaining("licensed engineer"), expect.stringContaining("Not checked")]),
       } }],
     });
+  }, 120_000);
+
+  it("play-4d-schedule follows both C-103 stage links without saving", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["play-4d-schedule"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report?.map((row) => row.value)).toEqual([
+      expect.objectContaining({ phase: "phase-esc-1", active: expect.arrayContaining(["esc-lod-1"]) }),
+      expect.objectContaining({ phase: "phase-esc-2", active: expect.arrayContaining(["esc-ps-1"]) }),
+    ]);
   }, 120_000);
 
   it("feeder-schedule checks the active design before editing the shared type", async () => {
@@ -819,6 +845,62 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     } } });
     expect(ofKind(model, "sheet")).toEqual(expect.arrayContaining([expect.objectContaining({ number: "A-103" })]));
     expect(label).toBe("Flip DEMO-1 and verify the Door Schedule handing");
+  }, 120_000);
+
+  it("room-rejoin-review: saves the setup, then reviews without a new approval or revision", async () => {
+    const { model } = await run("room-rejoin-review");
+    const read = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["room-rejoin-review"]!, {
+      repoRoot: REPO_ROOT, apply: false, values: { review: true },
+    });
+    expect(read.checked.findings).toEqual([]);
+    expect(read.applied).toBeNull();
+    expect(read.preview).not.toHaveProperty("apply_with");
+    expect(read.preview).toMatchObject({ status: "reported", report: [{ value: {
+      status: "would_rejoin", snapshot: { modelId: model.modelId, revision: model.revision },
+      parent: { id: "demo-room-rejoin" }, removedChildren: { total: 2, shown: ["demo-room-east", "demo-room-west"] },
+      references: { left: 1, total: 2, shown: [
+        { id: "demo-west-ceiling", effect: "would_leave_reference" },
+        { id: "demo-east-zone", effect: "would_remove_membership" },
+      ] },
+    } }] });
+    expect(read.model).toEqual(model);
+  }, 120_000);
+
+  it("room-rejoin-review previews both restroom deletions and the A-103 split on a fresh Showcase without edits", async () => {
+    const model = freshShowcase();
+    const read = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["room-rejoin-review"]!, {
+      repoRoot: REPO_ROOT, values: { showcase: true }, apply: false, acceptReports: true,
+    });
+    expect(read.checked.findings).toEqual([]);
+    expect(read.applied).toBeNull();
+    expect(read.preview).not.toHaveProperty("apply_with");
+    expect(read.preview).toMatchObject({ status: "reported", report: [
+      { value: { status: "refused", spaceId: "sp-102" } },
+      { value: { status: "refused", spaceId: "sp-202" } },
+      { value: {
+        status: "would_rejoin", snapshot: { modelId: model.modelId, revision: model.revision },
+        parent: { id: "sp-219", number: "219" }, removedChildren: { total: 2, shown: ["sp-219a", "sp-219b"] },
+        references: { left: 0, total: 2, shown: [
+          { id: "dc-zone-219-lights", targetId: "sp-219a", effect: "would_remove_membership" },
+          { id: "dc-zone-219-lights", targetId: "sp-219b", effect: "would_remove_membership" },
+        ] },
+      } },
+    ] });
+    expect(read.model).toEqual(model);
+  }, 120_000);
+
+  it("room-rejoin-review adds a work note when Showcase requires strict provenance", async () => {
+    const { model } = await runExample(KIT_EXAMPLE_SOURCES["room-rejoin-review"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase("room-rejoin-showcase"),
+    });
+    expect(model.settings.strictProvenance).toBe(true);
+    expect(model.elements["demo-room-rejoin"]).toMatchObject({ kind: "space" });
+    expect(ofKind(model, "determination")).toContainEqual(expect.objectContaining({
+      determination: expect.objectContaining({
+        key: "script.change_note",
+        publicNote: "Draw a synthetic room and split it in two, so a second run can review rejoining it.",
+      }),
+    }));
   }, 120_000);
 
   it("piece-mark-schedule: one row per mark with the summed length and volume of its pieces, not <varies>", async () => {

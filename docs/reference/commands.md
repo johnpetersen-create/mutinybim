@@ -434,6 +434,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - priority?: number
 - crossSlopePct?: number
 - parentFeatureLineId?: string
+- sweptPathTerrain?: { groundClearanceMm?: number; approachAngleDeg?: number; departureAngleDeg?: number; maxGradePct?: number; maxCrossSlopePct?: number; surfaceId: string }
 - targetSurfaceId?: string
 - stageId?: string
 - levelId?: string

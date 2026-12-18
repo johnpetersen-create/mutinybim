@@ -2,8 +2,8 @@
  * @jest-environment node
  *
  * Approvals on a branch name the branch (collaborators each on their own
- * branch of one model). After branches.create switches the session onto a
- * branch, a preview with no branch argument ran on that branch: its
+ * branch of one model). After branches.checkout switches the session onto a
+ * branch (branches.create never does), a preview with no branch argument ran on that branch: its
  * apply_with and the approval it asks name `<model>~<branch>`, so a host
  * that pins approvals to the previewed revision compares against that
  * branch's head. A revision on another branch, or on Main, while the
@@ -85,15 +85,18 @@ describe("an approval on a branch names that branch and survives work elsewhere"
     // A bare Main preview must not follow a later switch on this same thread.
     const pendingMain = await preview(level("lvl-before", "Before switch", 3500));
     const a = await call("bim_apply_output", await preview(script('branches.create(ctx, { name: "Architect A" });')));
-    expect(a).toMatchObject({ status: "saved", branch_result: "started", thread: "switched", routing_note: expect.stringContaining('later calls without branch (from any agent sharing this connection)') });
+    expect(a).toMatchObject({ status: "saved", branch_result: "started", thread: "not_switched" });
+    expect(a).not.toHaveProperty("routing_note");
     const aId = (a.branch as { id: string }).id;
+    const switched = await call("bim_apply_output", await preview(script('branches.checkout(ctx, { target: "Architect A" });')));
+    expect(switched).toMatchObject({ status: "saved", branch_result: "checked_out", thread: "switched", routing_note: expect.stringContaining("later reads and previews without branch (from any agent sharing this connection)") });
     const onA = `${model_id}~${aId}`;
     expect(await call("bim_apply_output", pendingMain)).toMatchObject({ status: "saved" });
     expect((await models.head(onA))!.elements["lvl-before"]).toBeUndefined();
     expect((await models.head(model_id))!.elements["lvl-before"]).toBeDefined();
     expect(asked.at(-1)?.modelId).toBe(model_id);
 
-    // No branch argument: the session is on A after branches.create.
+    // No branch argument: the session is on A after branches.checkout.
     const pending = await preview(level("lvl-a", "A level", 4000));
     expect(pending).toMatchObject({ model_id: onA });
     expect(pending).not.toHaveProperty("branch");
@@ -104,7 +107,7 @@ describe("an approval on a branch names that branch and survives work elsewhere"
     const b = await call("bim_apply_output", await preview(script('branches.create(ctx, { name: "Engineer B", from: "main" });'), { branch: "main" }));
     expect(b).toMatchObject({ status: "saved", branch_result: "started" });
     const onB = `${model_id}~${(b.branch as { id: string }).id}`;
-    expect(await call("bim_apply_output", await preview(level("lvl-b", "B level", 5000)))).toMatchObject({ status: "saved" });
+    expect(await call("bim_apply_output", await preview(level("lvl-b", "B level", 5000), { branch: "Engineer B" }))).toMatchObject({ status: "saved" });
     expect(await call("bim_apply_output", await preview(level("lvl-main", "Main level", 6000), { branch: "main" }))).toMatchObject({ status: "saved" });
     expect((await models.head(onB))!.elements["lvl-b"]).toBeDefined();
     expect((await models.head(model_id))!.elements["lvl-main"]).toBeDefined();
@@ -133,8 +136,8 @@ describe("an approval on a branch names that branch and survives work elsewhere"
     expect(unified).toMatchObject({ status: "saved", branch_result: "started" });
     expect(await call("bim_apply_output", await preview(script('branches.create(ctx, { name: "Trade big", from: "Unified big" });')))).toMatchObject({ status: "saved" });
     const many = script('for (let i = 0; i < 60; i++) ctx.edit({ type: "create_level", levelId: `lvl-many-${i}`, name: `Many ${i}`, elevationMm: 10000 + i * 100 });', "{ levels: true }");
-    expect(await call("bim_apply_output", await preview(many))).toMatchObject({ status: "saved" });
-    const merge = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Unified big" });') } });
+    expect(await call("bim_apply_output", await preview(many, { branch: "Trade big" }))).toMatchObject({ status: "saved" });
+    const merge = await call("bim_run_script", { model_id, branch: "Trade big", script: { source: script('branches.mergeInto(ctx, { target: "Unified big" });') } });
     expect(merge).toMatchObject({ status: "previewed", merge_into: { status: "preview", creates_count: 60, ids_truncated: true } });
     expect((merge.merge_into as { creates: string[] }).creates).toHaveLength(50);
     expect((merge.apply_with as { args: { changes: unknown } }).args.changes).toEqual({ creates: 60, edits: 0, deletes: 0 });

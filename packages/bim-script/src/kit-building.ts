@@ -144,6 +144,10 @@ export type { CopyTargetSpec, CopyToLevelsResult, CopyToLevelsSpec, LevelCopyRes
 export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } from "./kit-material-flow-alternatives";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
+import { previewSpaceDelete, type SpaceDeletePreview } from "./space-delete-preview";
+export type { SpaceImpact } from "./space-impact";
+export type { SpaceDeleteEffect, SpaceDeleteIdList, SpaceDeletePreview, SpaceDeleteReference, SpaceDeleteRelationship } from "./space-delete-preview";
+import { previewSpaceRejoin, type SpaceRejoinReview, type SpaceRejoinSnapshot, type SpaceRejoinSpec } from "./space-rejoin-review";
 import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
 import { placeValueRefusal } from "./place-values";
@@ -1203,6 +1207,10 @@ function assemblyThermal(
 }
 
 export const building = {
+  /** Read the exact native delete outcome and known direct relationships without deleting anything. */
+  previewSpaceDelete(ctx: ScriptContext, spaceId: string, expected?: SpaceRejoinSnapshot): SpaceDeletePreview {
+    return previewSpaceDelete(ctx, spaceId, expected);
+  },
   /** Measure only explicitly selected saved native levels; no current script edits. */
   levelAreaCoverage(ctx: ScriptContext, input: SavedLevelCoverageSpec): SavedLevelCoverage {
     return onWorking(ctx, "building.levelAreaCoverage", (model) => {
@@ -2505,6 +2513,11 @@ export const building = {
     ctx.edit({ type: "create_space", spaces: [space] });
     return spaceId;
   },
+  /** Review what rejoining a saved native split would do, without editing it. */
+  previewSpaceRejoin(ctx: ScriptContext, spec: SpaceRejoinSpec): SpaceRejoinReview {
+    return previewSpaceRejoin(ctx, spec);
+  },
+
   /** Review or stage a bounded redraw of explicitly selected drawn spaces. */
   redrawSpaceRegion(ctx: ScriptContext, input: SpaceRegionRedraw): SpaceRegionReview {
     const planned = onWorking(ctx, "building.redrawSpaceRegion", (model) => {

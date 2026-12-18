@@ -84,7 +84,7 @@ describe("branches.proposeMerge on a model server with no merge reviews", () => 
     expect(created).toMatchObject({ status: "saved", branch_result: "started" });
     const mainBefore = await models.head(model_id);
 
-    const preview = await call("bim_run_script", { model_id, script: { source: script('branches.proposeMerge(ctx, { summary: "Ready" });') } });
+    const preview = await call("bim_run_script", { model_id, branch: "West hall", script: { source: script('branches.proposeMerge(ctx, { summary: "Ready" });') } });
     expect(preview.status).not.toBe("previewed");
     expect(preview.message).toBe(MERGE_REVIEWS_UNAVAILABLE_MESSAGE);
     expect(preview.apply_with).toBeUndefined();
@@ -134,7 +134,7 @@ describe("branches.proposeMerge on a model server that reviews merges (control)"
   it("previews, and the approved proposal carries its id and checks", async () => {
     const started = await call("bim_run_script", { model_id, script: { source: script('branches.create(ctx, { name: "East hall" });') } });
     expect(await call("bim_apply_output", (started.apply_with as { args: Body }).args)).toMatchObject({ branch_result: "started" });
-    const preview = await call("bim_run_script", { model_id, script: { source: script('branches.proposeMerge(ctx, { summary: "Ready" });') } });
+    const preview = await call("bim_run_script", { model_id, branch: "East hall", script: { source: script('branches.proposeMerge(ctx, { summary: "Ready" });') } });
     expect(preview).toMatchObject({ status: "previewed", kind: "branch_action" });
     const proposed = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
     expect(proposed).toMatchObject({ status: "saved", branch_result: "proposed", proposal_id: expect.any(String) });

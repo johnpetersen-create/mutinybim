@@ -134,6 +134,7 @@ describe("branches.list(ctx) proposal status through the core MCP tools", () => 
     const westId = (west.branch as { id: string }).id;
     const east = await apply(script('branches.create(ctx, { name: "East hall", from: "main" });'));
     const eastId = (east.branch as { id: string }).id;
+    await apply(script('branches.checkout(ctx, { target: "East hall" });'));
 
     // A standalone server knows only the proposals made through it: before one, it claims none either way.
     const before = await list({ branch: westId });
@@ -159,7 +160,7 @@ describe("branches.list(ctx) proposal status through the core MCP tools", () => 
       pendingMerge: [{ id: westId, proposal: { id: proposalId } }],
       open: expect.arrayContaining([expect.objectContaining({ id: eastId, merge: "not known here" })]),
     } }] });
-    // This session is on the branch it started last (East hall); its list still carries West's proposal.
+    // This session is on the branch it checked out (East hall); its list still carries West's proposal.
     const onEast = await list();
     expect(onEast.current).toMatchObject({ id: eastId, state: "open" });
     expect(onEast.current).not.toHaveProperty("proposal");

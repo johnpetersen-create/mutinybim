@@ -62,6 +62,7 @@ const ADDED_CIVIL = [
   "civil.esc_perimeter_control_missing",
   "civil.landscape_compliance",
   "civil.swept_path_conflict",
+  "civil.swept_path_terrain",
 ];
 
 /** WS-6 (#210) kernel-neutral governance lint rules: stale linked details and equipment requirements drift. */

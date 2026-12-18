@@ -1036,6 +1036,10 @@ own words. Every name is trade-neutral.
   members; `withoutDropped` takes a dropped member off a link and a dropped link's name off the
   parts, and drops a link whose source is dropped (`linksLostWith` gives the reason for the report).
 
+- 1.14.0 (Dec 18 2026), additive. A line-only kind can supply
+  `shape.polyline3d(el, elements)` in project millimetres. Repeat the first point
+  to close a path. Return null when unresolved. IFC writes the path as a 3D
+  axis in its storey frame. A kind with a solid still uses its solid.
 - 1.14.0 (Dec 18 2026), additive: a `mesh` body (`KindSolidShape`, from a kind row or
   `kernel.class_solids`) may carry `convex: ConvexLoft[]`, the same body as convex pieces that fill
   it once (each the hull of two matching rings, `r0[i]` swept to `r1[i]`). Clash and clearance

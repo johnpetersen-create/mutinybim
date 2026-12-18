@@ -98,6 +98,7 @@ describe("merge proposal checks (script path)", () => {
     // An old clash on Main, far from the branch's change: not the branch's to answer for.
     expect(await runAndApply("checks", script(`${duct("old-sa", "supply_air", [300, 10], [340, 10])} ${duct("old-ra", "return_air", [320, 0], [320, 30])} ctx.label("Old clash");`, "{ levels: true }"), { levels: true })).toMatchObject({ status: "saved" });
     expect(await runAndApply("checks", script('branches.create(ctx, { name: "Duct reroute" }); ctx.label("Start");'))).toMatchObject({ branch_result: "started" });
+    expect(await runAndApply("checks", script('branches.checkout(ctx, { target: "Duct reroute" }); ctx.label("Work there");'))).toMatchObject({ branch_result: "checked_out" });
     expect(await proposals("checks")).toEqual([]);
 
     // The branch's change: a return duct across a supply duct.

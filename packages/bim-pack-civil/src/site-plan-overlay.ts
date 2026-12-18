@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { civilStationText } from "./stationing";
 import {
   displayContextOf,
   displayResolver,
@@ -22,7 +23,7 @@ import { readFeatureLines, resolveFeatureLinePoints } from "./feature-lines";
 import { CIVIL_CLASS } from "./ids";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, standardPlantCategory } from "./site-layout";
 import { evaluateSiteStatistics, isZoneOfCivilClass } from "./site-zoning";
-import { evaluateSweptPath } from "./swept-path";
+import { evaluateSweptPath, evaluateTerrainLine } from "./swept-path";
 import { evaluateEscPlan } from "./esc";
 import { siteAreaText, siteDistanceText, siteElevationText } from "./units-text";
 import { CIVIL_ELEVATION_REFERENCES, civilViewElevationFrame, type CivilElevationFrame, type CivilElevationReference } from "./vertical-datum";
@@ -53,7 +54,7 @@ export interface CivilSiteViewProps {
   readonly showParkingStriping?: boolean;
   /** Draw parcel boundary metes-and-bounds bearing/distance labels (`L1..Ln`) directly on the plan (default true on site_plan). */
   readonly showMetesAndBounds?: boolean;
-  /** Draw vehicle swept-path centerline & outer body envelope (default true on site_plan). */
+  /** Show swept paths by default on site plans. On grading plans, opt in to saved terrain checks. */
   readonly showSweptPath?: boolean;
   /** Filter E&SC overlay to a specific construction stage id. */
   readonly escStageId?: string;
@@ -1022,6 +1023,52 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
   }
 
   if (mode === "grading") {
+    if (hints.showSweptPath) {
+      for (const line of featureLines) {
+        if (!line.sweptPathTerrain) continue;
+        const checked = evaluateTerrainLine(ctx.model, line);
+        if (!checked) continue;
+        const { plan, terrain } = checked;
+        const start = plan.centerlineMm[0]!;
+        const first = terrain.conflicts[0];
+        const witness = first ? plan.poses.find(p => p.stationMm === first.stationMm) : plan.poses.at(-1);
+        drawClosedPoly(prims, ctx, plan.bodyEnvelopeMm, { pen: "medium" });
+        if (witness) {
+          drawClosedPoly(prims, ctx, witness.tractorCorners, { pen: "wide" });
+          const [left, right] = witness.tractorCorners;
+          const dx = (left.x - right.x) / 2;
+          const dy = (left.y - right.y) / 2;
+          for (const axle of [witness.frontAxle, witness.rearAxle]) {
+            const a = ctx.toPaper({ x: axle.x + dx, y: axle.y + dy });
+            const b = ctx.toPaper({ x: axle.x - dx, y: axle.y - dy });
+            if (insideWindow(a, ctx.window) && insideWindow(b, ctx.window)) {
+              prims.push({ kind: "line", a, b, pen: "medium" });
+            }
+          }
+          if (witness.trailerCorners) drawClosedPoly(prims, ctx, witness.trailerCorners, { pen: "wide" });
+        }
+        const label = ctx.toPaper(start);
+        const grade = terrain.limits.maxGradePct === undefined || terrain.peakGradePct === null ? "" : `  /  ${terrain.peakGradePct.toFixed(1)}% peak`;
+        const status = terrain.status === "NOT_EVALUATED" ? "NOT EVALUATED" : terrain.status;
+        const offset = plan.vehicle.widthFt * FT_MM / (2 * ctx.scale) + 9;
+        const above = { x: label.x, y: label.y - offset };
+        if (insideWindow(above, ctx.window, 6)) prims.push({
+          kind: "text", at: above, anchor: "middle", size: 3.6, bold: true, mask: true,
+          text: `${line.name}  /  TERRAIN ${status}${grade}`,
+        });
+        if (first && witness) {
+          const at = ctx.toPaper(witness.frontAxle);
+          const below = { x: at.x, y: at.y + offset + 3 };
+          if (!insideWindow(at, ctx.window) || !insideWindow(below, ctx.window, 6)) continue;
+          prims.push({ kind: "line", a: at, b: { x: at.x, y: below.y - 5 }, pen: "wide" });
+          const station = civilStationText(first.stationMm, unitSystemOf(ctx.model));
+          prims.push({
+            kind: "text", at: below, anchor: "middle", size: 3.6, bold: true, mask: true,
+            text: `${station}  /  ${first.kind.replaceAll("_", " ").toUpperCase()}`,
+          });
+        }
+      }
+    }
     if (maskBuilding) {
       drawBuildingFootprintMask(prims, ctx, "PROPOSED BUILDING PAD", { frame: elevationFrame, slabId: hints.finishedFloorSlabId, separator: " — " });
     }

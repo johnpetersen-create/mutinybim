@@ -938,9 +938,16 @@ export function showcaseDataHall(): readonly Command[] {
         { spaceId: "sp-216", levelId: "L1", number: "216", name: "SECURITY MANTRAP", use: storageUse, ceilingHeightMm: 3353, outline: [pt(160 * FT, -4 * FT), pt(176 * FT, -4 * FT), pt(176 * FT, 24 * FT), pt(160 * FT, 24 * FT)] },
         { spaceId: "sp-217", levelId: "L1", number: "217", name: "DATA HALL 02 (EAST POD)", use: storageUse, ceilingHeightMm: 3353, outline: [pt(176 * FT, -4 * FT), pt(212 * FT, -4 * FT), pt(212 * FT, 52 * FT), pt(176 * FT, 52 * FT)] },
         { spaceId: "sp-218", levelId: "L1", number: "218", name: "NOC / OPERATIONS CENTER", use: officeUse, ceilingHeightMm: 3048, outline: [pt(212 * FT, 24 * FT), pt(232 * FT, 24 * FT), pt(232 * FT, 52 * FT), pt(212 * FT, 52 * FT)] },
-        { spaceId: "sp-219", levelId: "L1", number: "219", name: "OPS OFFICE & BREAK", use: officeUse, ceilingHeightMm: 3048, outline: [pt(212 * FT, -4 * FT), pt(232 * FT, -4 * FT), pt(232 * FT, 24 * FT), pt(212 * FT, 24 * FT)] },
       ],
     },
+
+    // A-103. Keep office 219's identity, use and ceiling height. Trace its
+    // inside faces and split the lit room without adding another enclosure.
+    { type: "place_space_in_walls", levelId: "L1", spaceId: "sp-219", number: "219", name: "OPS OFFICE & BREAK", use: officeUse, seed: pt(217 * FT, 8 * FT) },
+    { type: "edit_space", spaceId: "sp-219", ceilingHeightMm: 3048 },
+    { type: "split_space", spaceId: "sp-219", separatorId: "sp-219-line", childIds: ["sp-219a", "sp-219b"],
+      line: { start: pt(211 * FT, 10 * FT), end: pt(233 * FT, 10 * FT) } },
+    { type: "create_zone", zoneId: "dc-zone-219-lights", name: "219 office and break lights", purpose: "lighting_control", spaceIds: ["sp-219a", "sp-219b"] },
 
     // All 48 IT Racks + 2N Switchboards/UPS/Batteries + CRAHs/CDUs + NOC + Outdoor Generators/Transformers/Chillers
     ...equipmentCmds,

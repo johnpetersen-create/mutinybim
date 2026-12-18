@@ -695,6 +695,14 @@ export interface DisplayContext {
   readonly phaseFilterId?: string;
   /** Per group: show, halftone or hide. Absent groups use their default visibility. */
   readonly groupDisplay?: Readonly<Record<string, GroupVisibility>>;
+  /**
+   * 4D playback in the live model only: work planned to start after this
+   * day (YYYY-MM-DD) hides and work under way draws halftone
+   * (`plannedStateResolver`). Drawings and saved views never read it.
+   */
+  readonly plannedDate?: string;
+  /** Opt in to following linked phases during live playback. Otherwise keep the view phase. */
+  readonly followPlannedPhase?: boolean;
 }
 
 export function displayContextOf(view: ViewElement | null | undefined): DisplayContext {

@@ -133,7 +133,17 @@ export interface CivilLandscapeSpec {
   readonly peripheralTreeSpacingFt?: number;
 }
 
+/** Only the supplied vehicle or project limits are checked on the selected surface. */
+export interface CivilSweptPathTerrain {
+  readonly surfaceId: string;
+  readonly groundClearanceMm?: number;
+  readonly approachAngleDeg?: number;
+  readonly departureAngleDeg?: number;
+  readonly maxGradePct?: number;
+  readonly maxCrossSlopePct?: number;
+}
 export interface CivilSweptPathSpec {
+  readonly terrain?: CivilSweptPathTerrain;
   readonly vehicle?: "fire_apparatus" | "su_30" | "refuse_truck" | "wb_50" | "wb_67";
   readonly featureLineId?: string;
   readonly centerlineFt?: readonly { readonly xFt: number; readonly yFt: number }[];
@@ -163,6 +173,8 @@ export interface CivilFeatureLineVertexSpec {
 }
 
 export interface CivilFeatureLineSpec {
+  /** Persist the terrain check for a swept_path line. */
+  readonly sweptPathTerrain?: CivilSweptPathTerrain;
   readonly id?: string;
   readonly name: string;
   readonly role: CivilFeatureLineRole;
@@ -451,7 +463,7 @@ export interface CivilSitePlanGraphicsSpec {
   readonly showMetesAndBounds?: boolean;
   /** Draw 9'×18' parking stall striping and ADA aisles in parking bays (site_plan). Default true. */
   readonly showParkingStriping?: boolean;
-  /** Draw the fire-apparatus swept-path envelope (site_plan). Default true. */
+  /** Show swept paths by default on site plans. On grading plans, opt in to saved terrain checks. */
   readonly showSweptPath?: boolean;
   /** E&SC: show only this construction stage's BMPs (`construction_stage` id). */
   readonly escStageId?: string;
@@ -562,6 +574,7 @@ export const civil = {
       ...(spec.priority !== undefined ? { priority: spec.priority } : {}),
       ...(spec.crossSlopePct !== undefined ? { crossSlopePct: spec.crossSlopePct } : {}),
       ...(spec.parentFeatureLineId !== undefined ? { parentFeatureLineId: spec.parentFeatureLineId } : {}),
+      ...(spec.sweptPathTerrain !== undefined ? { sweptPathTerrain: spec.sweptPathTerrain } : {}),
       ...(spec.targetSurfaceId !== undefined ? { targetSurfaceId: spec.targetSurfaceId } : {}),
       ...(spec.stageId !== undefined ? { stageId: spec.stageId } : {}),
       ...(levelId !== undefined ? { levelId } : {}),
@@ -998,6 +1011,7 @@ export const civil = {
         ...(spec.featureLineId !== undefined ? { featureLineId: spec.featureLineId } : {}),
         ...(spec.centerlineFt !== undefined ? { centerlineFt: spec.centerlineFt } : {}),
         ...(spec.clearanceBufferFt !== undefined ? { clearanceBufferFt: spec.clearanceBufferFt } : {}),
+        ...(spec.terrain !== undefined ? { terrain: spec.terrain } : {}),
         ...(spec.stepFt !== undefined ? { stepFt: spec.stepFt } : {}),
       },
     });

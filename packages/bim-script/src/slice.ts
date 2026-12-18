@@ -646,7 +646,10 @@ export function sliceModel(
     if (phase?.kind === "organization" && !phase.deleted && phase.entry.type === "phase") elements[id] = phase;
   };
   const addPhases = (el: BimElement) => {
-    if (whole || (el.phaseCreated === undefined && el.phaseDemolished === undefined)) return;
+    if (whole) return;
+    // The schedule names a design phase independently of a member's own life.
+    if (el.kind === "construction_stage" && el.stage.phaseId !== undefined) addPhase(el.stage.phaseId);
+    if (el.phaseCreated === undefined && el.phaseDemolished === undefined) return;
     if (el.phaseCreated !== undefined) addPhase(el.phaseCreated);
     if (el.phaseDemolished !== undefined) addPhase(el.phaseDemolished);
     addPhase(DEFAULT_PHASE_ID);

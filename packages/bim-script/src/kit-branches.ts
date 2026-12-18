@@ -7,7 +7,7 @@ import { ScriptBuildError, recordBranchAction, workingSlice } from "./working";
 /**
  * Script-first hosted branching kit: inspect the active hosted branch, list
  * hosted branches on the model, create a new branch (from Main or from another
- * branch), switch the thread's active branch, pull the parent's changes into
+ * branch), switch the connection's current branch, pull the parent's changes into
  * the active branch, merge one branch into another branch (never into Main),
  * propose merging the current branch into Main (each branch's open proposal
  * and the automated checks the host ran on it ride on `list` and `current`),
@@ -226,7 +226,10 @@ export const branches = {
     ctx.edit({ type: "discard_branch_changes", ids: [...new Set(clean)], ...(reason ? { reason } : {}) });
   },
 
-  /** Requests creating a new hosted branch (from Main, the current branch, or `from` another branch) and switching this thread onto it. */
+  /**
+   * Requests creating a new hosted branch (from Main, the current branch, or `from` another branch). It never moves
+   * the connection's current branch; work on it by passing `branch` to the tools, or with `checkout`.
+   */
   create(ctx: ScriptContext, spec: BranchCreateSpec): void {
     const name = validateBranchText(spec?.name, "Branch name", 80);
     const from = spec.from !== undefined ? validateBranchText(spec.from, "from", 80) : undefined;
@@ -243,7 +246,10 @@ export const branches = {
     });
   },
 
-  /** Requests switching this thread onto an existing open branch (by id or exact name), or `"main"` to return to Main. */
+  /**
+   * Requests switching this connection onto an existing open branch (by id or exact name), or `"main"` to return to
+   * Main. Calls that name no branch then read there; an apply lands only on the line its preview ran on.
+   */
   checkout(ctx: ScriptContext, spec: BranchCheckoutSpec): void {
     const target = validateBranchText(spec?.target, "Checkout target", 80);
     recordBranchAction(ctx, "branches.checkout", { action: "checkout", target });

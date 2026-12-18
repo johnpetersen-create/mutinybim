@@ -661,8 +661,8 @@ test("#1401: a pending approval on a person's own branch names that branch and s
     const started = await land(client, { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: branchScript("Architect A") } });
     expect(started).toMatchObject({ status: "saved", branch_result: "started" });
     const onA = `${modelId}~${(started.branch as { id: string }).id}`;
-    // No branch argument: the session is on its new branch.
-    const preview = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { reads, source: wallScript } });
+    // Creating a branch doesn't move the connection; the caller opts in with branch.
+    const preview = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: (started.branch as { id: string }).id, script: { reads, source: wallScript } });
     expect(preview).toMatchObject({ status: "previewed" });
     const args = (preview.apply_with as { args: Body }).args;
     expect(args).toMatchObject({ model_id: onA });
@@ -683,7 +683,7 @@ test("#1401: a pending approval on a person's own branch names that branch and s
     expect(await land(elsewhere, { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: LEVEL_SCRIPT("main-later", "Main later", 6000), reads: { levels: true } } })).toMatchObject({ status: "saved" });
     const other = await land(elsewhere, { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: branchScript("Engineer B") } });
     expect(other).toMatchObject({ status: "saved", branch_result: "started" });
-    expect(await land(elsewhere, { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: LEVEL_SCRIPT("b-later", "B later", 7000), reads: { levels: true } } })).toMatchObject({ status: "saved" });
+    expect(await land(elsewhere, { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "Engineer B", script: { source: LEVEL_SCRIPT("b-later", "B later", 7000), reads: { levels: true } } })).toMatchObject({ status: "saved" });
     expect(await approveDisabled()).toEqual({ disabled: false, stale: false, branchLink: true });
 
     // Another writer lands disjoint work on the same branch: the card says it was rebased and stays approvable.

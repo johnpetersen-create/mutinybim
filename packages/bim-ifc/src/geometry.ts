@@ -95,6 +95,27 @@ export class GeometryWriter {
     return this.g.add("IFCCARTESIANPOINT", [list([real(p.x), real(p.y), real(p.z)])]);
   }
 
+  /** A line-only product has a true 3D axis, with no fabricated section or material quantities. */
+  polyline3d(context: StepRef, path: readonly Vec3[]): StepRef | null {
+    const vertices: Vec3[] = [];
+    for (const p of path) {
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) return null;
+      const last = vertices.at(-1);
+      if (!last || p.x !== last.x || p.y !== last.y || p.z !== last.z) vertices.push(p);
+    }
+    if (vertices.length < 2) return null;
+    const first = vertices[0]!;
+    const points = [this.point(first)];
+    for (let i = 1; i < vertices.length; i++) {
+      const p = vertices[i]!;
+      const closes = i === vertices.length - 1 && p.x === first.x && p.y === first.y && p.z === first.z;
+      points.push(closes ? points[0]! : this.point(p));
+    }
+    const curve = this.g.add("IFCPOLYLINE", [list(points)]);
+    const rep = this.g.add("IFCSHAPEREPRESENTATION", [context, str("Axis"), str("Curve3D"), list([curve])]);
+    return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([rep])]);
+  }
+
   point2(p: Vec2): StepRef {
     return this.g.add("IFCCARTESIANPOINT", [list([real(p.x), real(p.y)])]);
   }

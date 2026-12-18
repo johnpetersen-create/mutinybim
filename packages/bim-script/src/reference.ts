@@ -1983,6 +1983,56 @@ export interface ComponentRatingReview {
   }[];
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface SpaceImpact {
+  /** Exact membership in native gen.space list schedules. No name matching. */
+  readonly schedules: { readonly checked: number; readonly unchecked: number; readonly total: number;
+    readonly shown: readonly { readonly viewId: string; readonly spaceId: string; readonly before: boolean; readonly after: boolean }[] };
+  /** Grouped service loads anchored to the reviewed spaces. No automatic repair. */
+  readonly assemblyLoads: { readonly total: number; readonly shown: readonly {
+    readonly groupId: string; readonly loadId: string; readonly before: string | null; readonly after: string | null;
+  }[] };
+}
+export type SpaceDeleteRelationship = "load_anchor" | "zone_membership" | "hosted_ceiling" | "child_space" | "separation_line";
+export type SpaceDeleteEffect = "blocks_delete" | "unchanged_on_refusal" | "would_remove_record" | "would_remove_reference" | "would_leave_reference";
+export interface SpaceDeleteReference { readonly id: string; readonly relationship: SpaceDeleteRelationship; readonly effect: SpaceDeleteEffect }
+export interface SpaceDeleteIdList { readonly total: number; readonly ids: readonly string[] }
+export type SpaceDeletePreview =
+  | { readonly status: "not_checked"; readonly spaceId: string; readonly reason: string }
+  | {
+      readonly status: "would_delete" | "refused";
+      readonly spaceId: string;
+      readonly scope: "native_delete_spaces";
+      readonly snapshot: SpaceRejoinSnapshot;
+      readonly impact: SpaceImpact;
+      readonly checkedRelationships: readonly SpaceDeleteRelationship[];
+      readonly refusal?: { readonly code: string; readonly message: string; readonly implicated: SpaceDeleteIdList };
+      readonly wouldChange: SpaceDeleteIdList;
+      readonly wouldRemove: SpaceDeleteIdList;
+      readonly references: {
+        readonly total: number;
+        readonly byEffect: Readonly<Record<SpaceDeleteEffect, number>>;
+        readonly shown: readonly SpaceDeleteReference[];
+      };
+    };
+export interface SpaceRejoinSnapshot { readonly modelId: string; readonly revision: number }
+export interface SpaceRejoinSpec { readonly spaceId: string; readonly expected?: SpaceRejoinSnapshot }
+export type SpaceRejoinEffect = "would_move_anchor" | "would_remove_record" | "would_remove_membership" | "would_leave_reference";
+export interface SpaceRejoinReference {
+  readonly id: string;
+  readonly kind: "space_load" | "zone_membership" | "ceiling_host" | "room_boundary";
+  readonly targetId: string;
+  readonly effect: SpaceRejoinEffect;
+  readonly newTargetId?: string;
+}
+export interface SpaceRejoinList<T> { readonly total: number; readonly shown: readonly T[] }
+export type SpaceRejoinReview =
+  | { readonly status: "not_checked" | "refused"; readonly message: string; readonly code?: string }
+  | { readonly status: "would_rejoin"; readonly snapshot: SpaceRejoinSnapshot;
+      readonly parent: { readonly id: string; readonly name: string; readonly number: string; readonly levelId: string };
+      readonly impact: SpaceImpact;
+      readonly separationLineId: string; readonly removedChildren: SpaceRejoinList<string>;
+      readonly changedIds: SpaceRejoinList<string>; readonly removedIds: SpaceRejoinList<string>;
+      readonly createdLoadIds: SpaceRejoinList<string>; readonly references: SpaceRejoinList<SpaceRejoinReference> & { readonly left: number } };
 export interface NativeLevelCoverageSelection {
   readonly levelId: string; readonly role: "ordinary" | "setback" | "mezzanine" | "basement";
   readonly slabIds: readonly string[]; readonly roomIds: readonly string[];
@@ -4702,6 +4752,8 @@ export interface CivilFeatureLineVertexSpec {
   readonly relativeToSurfaceId?: string; readonly offset?: Measure | number; readonly label?: string;
 }
 export interface CivilFeatureLineSpec {
+  /** Persist the terrain check for a swept_path line. */
+  readonly sweptPathTerrain?: CivilSweptPathTerrain;
   readonly id?: string; readonly name: string; readonly role: CivilFeatureLineRole;
   readonly closed?: boolean; readonly vertices: readonly CivilFeatureLineVertexSpec[];
   readonly site?: string; readonly priority?: number; readonly crossSlopePct?: number;
@@ -4859,7 +4911,17 @@ export interface CivilSiteStatisticsSpec {
 }
 export interface CivilEscTakeoffSpec { readonly stageId?: string; readonly inletProtectionRadiusFt?: number; readonly perimeterThresholdSqFt?: number; }
 export interface CivilLandscapeSpec { readonly minInteriorPct?: number; readonly peripheralTreeSpacingFt?: number; }
+/** Only the supplied vehicle or project limits are checked on the selected surface. */
+export interface CivilSweptPathTerrain {
+  readonly surfaceId: string;
+  readonly groundClearanceMm?: number;
+  readonly approachAngleDeg?: number;
+  readonly departureAngleDeg?: number;
+  readonly maxGradePct?: number;
+  readonly maxCrossSlopePct?: number;
+}
 export interface CivilSweptPathSpec {
+  readonly terrain?: CivilSweptPathTerrain;
   readonly vehicle?: "fire_apparatus" | "su_30" | "refuse_truck" | "wb_50" | "wb_67";
   readonly featureLineId?: string; readonly centerlineFt?: readonly { readonly xFt: number; readonly yFt: number }[];
   readonly clearanceBufferFt?: number; readonly stepFt?: number;
@@ -4889,6 +4951,7 @@ export interface ScheduleStageSummary {
   readonly phaseId?: string; readonly plannedStart?: string; readonly plannedFinish?: string;
   readonly baselineStart?: string; readonly baselineFinish?: string; readonly percentComplete: number;
   readonly dependencies: readonly StageDependency[]; readonly segments: readonly StageSegment[]; readonly elementCount: number;
+  readonly plannedState?: PlannedStageState;
 }
 export interface AddScheduleStageSpec {
   readonly id?: string; readonly name: string; readonly kind?: "task" | "milestone"; readonly order?: number;
@@ -4940,6 +5003,15 @@ export interface CascadeShiftItem {
 export interface CascadeShiftPreview {
   readonly rootStageId: string; readonly requestedDeltaDays: number; readonly updates: readonly CascadeShiftItem[];
 }
+export interface SchedulePlayback {
+  readonly completeRead: boolean;
+  readonly date: string;
+  readonly dates: readonly string[];
+  readonly linkedPhase: { readonly id: string; readonly name: string } | null;
+  readonly elementIds: Readonly<Record<PlannedStageState, readonly string[]>>;
+  readonly undatedStageIds: readonly string[];
+}
+export type PlannedStageState = "not-started" | "in-progress" | "complete";
 export type PackSet = unknown;
 export interface Money { readonly minor: number; readonly currency: string; }
 export type ReaderParty = string;
