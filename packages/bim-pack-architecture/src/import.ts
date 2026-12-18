@@ -616,7 +616,7 @@ export const STAIR_IMPORT_RULE: ImportRuleDef = {
 };
 
 /** Why a railing the railing class takes stays linked (see `RAILING_IMPORT_RULE`). */
-export const GUARDRAIL_LINKED = "the file marks it a guardrail, and a guardrail here is drawn from a plan path, a height and a style the file doesn't give";
+export const GUARDRAIL_LINKED = "the file marks it a guardrail, and a guardrail here is drawn from a plan path and an infill style, which the file doesn't give";
 
 /**
  * Railings. A railing here is a level plan path drawn with its own posts and rails (`railing.ts`); a file gives only

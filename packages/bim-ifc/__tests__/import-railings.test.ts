@@ -20,7 +20,7 @@ const project = { id: "p", name: "Railings" };
 const timeStamp = "2026-12-18T00:00:00";
 
 const ofKind = <K extends BimElement["kind"]>(els: readonly BimElement[], kind: K) => els.filter((e): e is Extract<BimElement, { kind: K }> => e.kind === kind);
-const GUARDRAIL_LINKED = "the file marks it a guardrail, and a guardrail here is drawn from a plan path, a height and a style the file doesn't give";
+const GUARDRAIL_LINKED = "the file marks it a guardrail, and a guardrail here is drawn from a plan path and an infill style, which the file doesn't give";
 const linkedReasons = (plan: ReturnType<typeof importIfc>) => plan.report.classes.flatMap((c) => c.linked ?? []);
 
 function start(): IfcText {

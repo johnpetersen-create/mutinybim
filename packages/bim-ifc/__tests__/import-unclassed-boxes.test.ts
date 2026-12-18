@@ -201,10 +201,10 @@ describe("importIfc: the box is the last resort", () => {
     expect(plan.report.classes.find((c) => c.classId === "arch.ceiling")?.linked).toHaveLength(1);
   });
 
+  // A handrail, where only guardrails are a class, now comes in as its exact box: `import-railings.test.ts`.
   it.each([
     ["a gable roof, where only flat roofs are a class", "IFCROOF", ".GABLE_ROOF."],
     ["a half-turn stair, where only straight stairs are a class", "IFCSTAIR", ".HALF_TURN_STAIR."],
-    ["a handrail, where only guardrails are a class", "IFCRAILING", ".HANDRAIL."],
   ])("%s stays linked, not a box", (_what, step, rest) => {
     const plan = one(step, rest);
     expect(ofKind(plan.records, "part")).toEqual([]);
