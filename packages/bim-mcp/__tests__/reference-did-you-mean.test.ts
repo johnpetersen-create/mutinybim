@@ -15,7 +15,7 @@ import { installModelSetupHost } from "@permitzip/bim-kernel";
 import { PACK_READ_POINT, contribute, definePack, type Pack } from "@permitzip/bim-kernel/packs";
 import { addOnPack } from "../../bim-script-runner/__tests__/fixtures/opt-in-showcase";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
-import { allKitRecipes, KIT_EXAMPLES, KIT_RECIPES, RECIPE_STAGES, recipesForStage, referenceTopic } from "@permitzip/bim-script";
+import { allKitRecipes, kitNamespaceCatalog, KIT_EXAMPLES, KIT_RECIPES, RECIPE_STAGES, recipesForStage, referenceTopic } from "@permitzip/bim-script";
 import { createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -143,9 +143,20 @@ describe("reference-did-you-mean", () => {
       expect(JSON.stringify(disabled).length).toBeLessThan(7_000);
       const recipes = Object.fromEntries(allKitRecipes().map((r) => [r.task, r.name]));
       const standard = await reference({});
+      const guide = await reference({ topic: "BIMScript rules" });
+      expect(guide.rules).toMatchObject({ levels: "ctx.model.levels()", units: expect.stringContaining("ctx.edit:mm") });
       for (const reply of [enabled, unavailable, disabled, standard, await reference({}, false), await reference({}, "off")]) {
         expect(JSON.stringify(reply).length).toBeLessThan(7_000);
         expect((reply.examples as string[]).map((row) => row.split(": ", 1)[0])).toEqual(KIT_EXAMPLES.map(({ name }) => name));
+        const rules = reply.rules as Record<string, string>;
+        expect(rules.provenance).toContain("strictProvenance");
+        if (rules.topic) expect(rules.topic).toBe(guide.name);
+        else expect(rules).toEqual(guide.rules);
+        for (const [i, { namespace, count, names }] of kitNamespaceCatalog(1).entries()) {
+          const line = (reply.kit as string[])[i]!;
+          if (namespace) expect(line.split(": ", 1)[0]).toBe(`${namespace} (${count})`);
+          else expect(line).toBe(names.join(","));
+        }
         const tasks = reply.tasks as Record<string, string>;
         expect(Object.keys(tasks)).toEqual(Object.keys(recipes));
         for (const [task, topic] of Object.entries(tasks)) {

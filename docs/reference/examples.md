@@ -1669,6 +1669,129 @@ export default defineScript({
 });
 ```
 
+## Floor area net of holes
+
+Draws a 60 x 40 ft floor with a stairwell drawn with it and a shaft cut later with building.floorOpening, and a mezzanine with no holes, then totals floor area with building.planArea: 3,000 SF gross, 224 SF of holes, 2,776 SF net. A slab keeps its holes in placement.holes, not beside outline, so a total from outline alone counts them as floor.
+
+Run it: `npm run example -- slab-net-area`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/slab-net-area.ts`](../../packages/bim-script/examples/slab-net-area.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Total floor area net of stairwells, shafts and floor openings.
+ *
+ * A slab keeps its holes in `placement.holes`, not beside `outline` on the
+ * element a script reads. A total summed from `outline` alone counts every
+ * stairwell and shaft as floor. `building.planArea` reads the outline with
+ * its holes and gives gross, hole and net area as area measures; the net is
+ * the slab's `qto.area` in schedules and Properties.
+ *
+ * This script draws two floors: a 60 x 40 ft floor with a 10 x 20 ft
+ * stairwell drawn with it and a 4 x 6 ft shaft cut later with
+ * `building.floorOpening`, and a 30 x 20 ft mezzanine with no holes. It
+ * reports each floor's gross, hole and net area in square feet and the
+ * totals: 3,000 SF gross, 224 SF of holes, 2,776 SF net.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- slab-net-area`.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// Far outside the Showcase campus and the other examples.
+const X0 = 900;
+const Y0 = 820;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const level = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    const floor = building.floor(ctx, { level, points: rect(0, 0, 60, 40), holes: [rect(5, 5, 15, 25)], thickness: units.in(8), mark: "NET-1" });
+    building.floorOpening(ctx, { floor, center: at(45, 30), width: ft(4), depth: ft(6) });
+    const mezzanine = building.floor(ctx, { level, points: rect(70, 0, 100, 20), thickness: units.in(6), mark: "NET-2" });
+
+    const sf = (m: Parameters<typeof units.in_>[0]) => Math.round(units.in_(m, "ft2") * 100) / 100;
+    const rows = [floor, mezzanine].map((id) => {
+      const a = building.planArea(ctx, id);
+      return { id, holes: a.holes.length, grossSf: sf(a.grossArea), holesSf: sf(a.holesArea), netSf: sf(a.netArea) };
+    });
+    const total = (key: "grossSf" | "holesSf" | "netSf") => Math.round(rows.reduce((s, r) => s + r[key], 0) * 100) / 100;
+    ctx.report("Floor area less holes", { rows, grossSf: total("grossSf"), holesSf: total("holesSf"), netSf: total("netSf") });
+    ctx.note({ publicNote: "Total floor area net of its stairwell and shaft with building.planArea." });
+    ctx.label("Floor area net of holes: a floor with a stairwell and a shaft, and a mezzanine");
+  },
+});
+```
+
+## Closed railing round a deck
+
+Draws a raised 28 x 18 ft deck with a light well, a picket railing all the way round it with building.railing({ points, closed: true }) and a glass guard round the well (first corner repeated last): one continuous railing each, a post at every corner. Reports 92 ft and 32 ft of railing and 444 SF of deck net of the well.
+
+Run it: `npm run example -- closed-railing-deck`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/closed-railing-deck.ts`](../../packages/bim-script/examples/closed-railing-deck.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * One railing all the way round a deck, and one round a light well in it.
+ *
+ * `building.railing({ points, closed: true })` runs a railing on round from
+ * its last corner back to its first: one continuous railing with one post
+ * at every corner, not one railing per side. A last point equal to the
+ * first means the same thing.
+ *
+ * This script draws a 28 x 18 ft deck 30 in. above Level 1 with a 6 x 10 ft
+ * light well, a picket railing round the deck (`closed: true`) and a glass
+ * guard round the well (its first corner repeated last), both standing on
+ * the deck's top. It reports each railing's corners and length and the
+ * deck's net area: 92 ft and 32 ft of railing, 444 SF of deck.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- closed-railing-deck`.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// Far outside the Showcase campus and the other examples.
+const X0 = 900;
+const Y0 = 900;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab", "architecture.railing"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const level = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const deckTop = units.in(30);
+
+    const well = rect(16, 4, 22, 14);
+    const deck = building.floor(ctx, { level, points: rect(0, 0, 28, 18), holes: [well], thickness: units.in(6), baseOffset: deckTop, mark: "DECK-1" });
+    // All the way round the deck: one railing, a post at each corner.
+    const fence = building.railing(ctx, { level, points: rect(0, 0, 28, 18), closed: true, style: "picket", height: units.in(42), postSpacing: ft(6), baseOffset: deckTop });
+    // Round the light well: the first corner repeated last closes it too.
+    const guard = building.railing(ctx, { level, points: [...well, well[0]!], style: "glass", height: units.in(42), baseOffset: deckTop });
+
+    const path = (id: string) => String((ctx.model.get(id) as { values?: Record<string, unknown> }).values?.["architecture.railing_path"] ?? "")
+      .split(";").map((p) => p.split(",").map(Number) as [number, number]);
+    const railing = (id: string) => {
+      const pts = path(id);
+      const mm = pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i]![0], p[1] - pts[i]![1]), 0);
+      return { id, corners: pts.length - 1, closed: pts[0]![0] === pts[pts.length - 1]![0] && pts[0]![1] === pts[pts.length - 1]![1], lengthFt: Math.round((mm / 304.8) * 100) / 100 };
+    };
+    const area = building.planArea(ctx, deck);
+    ctx.report("Deck railings", { fence: railing(fence), guard: railing(guard), deckNetSf: Math.round(units.in_(area.netArea, "ft2") * 100) / 100 });
+    ctx.note({ publicNote: "A closed railing round a deck and round a light well in it." });
+    ctx.label("Closed railings: round a deck and round its light well");
+  },
+});
+```
+
 ## Footing concrete volume
 
 Draws a 5 x 5 ft pad footing 24 in. thick, a 30 ft strip footing 2 ft wide and 12 in. thick (classId struct.footing) and a strip footing with no thickness, then puts a footing concrete schedule (thickness and qto.volume on struct.footing, in cubic yards, with a total) in the model and reads it back. Every footing is drawn and measured from its stated thickness; a pad without one assumes 18 in.; the strip footing with none has no body and a blank volume, not zero. A footing imported from IFC comes in with its file's depth as its thickness.
@@ -3741,6 +3864,35 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(250) });
     const proof = documents.proofSheet(ctx, sheet, { labelsOnly: true });
     ctx.report(`Sheet ${proof.sheetNumber}: ${proof.counts.collision} label collision(s)`, proof);
+  },
+});
+```
+
+## Check sheet values in a generator
+
+Read the G-025 cover on Showcase and report an assumed margin. Remove the ASSUMED comment to see the warning.
+
+Run it: `npm run example -- sheet-values --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/sheet-values.ts`](../../packages/bim-script/examples/sheet-values.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// @sheet-values G-025
+// Remove the ASSUMED comment to see a warning in the check and preview.
+// Add another sheet number to the marker to look for a missing read.
+import { defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const cover = ctx.model.ofKind("sheet").find(s => s.number === "G-025");
+    if (!cover) {
+      ctx.report("Sheet values", "Open Showcase to read the G-025 cover.");
+      return;
+    }
+    const marginMm = 28; // ASSUMED: left margin carried over from the draft
+    ctx.report("Sheet values", { sheet: cover.number, name: cover.title, marginMm, source: "ASSUMED draft margin" });
   },
 });
 ```
@@ -11769,6 +11921,90 @@ export default defineScript({
       ctx.note({ publicNote: "Checked the low wall against the lowered slab and restored its designed 20 mm clearance." });
     }
     ctx.label("Check the wall head below its slab");
+  },
+});
+```
+
+## Walls whose top stops short of the slab or roof over them
+
+Ties three partitions to Level 2, 10 in. under it: reports the 2 in. slot under an 8 in. slab and the 10 in. slot under a flat roof, leaves the wall under a double tee alone, then attaches both tops to the structure above.
+
+Run it: `npm run example -- wall-top-structure-gap`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-top-structure-gap.ts`](../../packages/bim-script/examples/wall-top-structure-gap.ts).
+
+```ts
+/**
+ * Three partitions are tied to Level 2 with their tops 10 in. under it. P-1 is
+ * under an 8 in. slab (a 2 in. slot of daylight) and P-2 under a flat roof
+ * built up from Level 2 (a 10 in. slot). P-3 stands in the trough of a 12DT34
+ * tee under a 3 in. topping: it is under the tee's flange, not short of the
+ * topping. The junctions check reports P-1 and P-2 (rule
+ * `wall-top-structure-gap`), a project allowance of 3 in. keeps only P-2, and
+ * attaching both tops to the structure above clears them.
+ *
+ * Run locally with `npm run example -- wall-top-structure-gap`.
+ */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+const RULE = "wall-top-structure-gap";
+/** Far from anything else in the model, in feet. */
+const X0 = 400;
+const Y0 = 400;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "slab", "beam", "architecture.roof"] },
+  parameters: {},
+  run(ctx) {
+    const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+    const l2 =
+      ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 2")?.id ??
+      building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(10) });
+    const level2 = ctx.model.get(l2);
+    const level1 = ctx.model.get(l1);
+    if (level2.kind !== "level" || level1.kind !== "level") throw new Error("Expected both levels.");
+    const storeyIn = (level2.elevationMm - level1.elevationMm) / 25.4;
+
+    // 1. The structure over Level 1: an 8 in. slab, a 10 in. flat roof, and a 12DT34 tee under a 3 in. topping.
+    building.floor(ctx, { id: "gap-slab", level: l2, thickness: inch(8), mark: "S-1", points: rect(-2, -2, 6, 14) });
+    building.roof(ctx, { id: "gap-roof", level: l2, thickness: inch(10), form: "flat", values: { mark: "R-1" }, points: rect(8, -2, 16, 14) });
+    building.floor(ctx, { id: "gap-topping", level: l2, thickness: inch(3), mark: "S-2", points: rect(18, -2, 30, 14) });
+    building.beam(ctx, { id: "gap-dt", level: l2, section: "12DT34", mark: "DT-1", from: at(24, -2), to: at(24, 14), baseOffset: inch(-3) });
+    // The tee's ends bear 8 in. on two walls, so the structure check has nothing to say about them either.
+    for (const [mark, y] of [["BW-1", -2 + 4 / 12], ["BW-2", 14 - 4 / 12]] as const) {
+      building.wall(ctx, { id: `gap-${mark.toLowerCase()}`, level: l1, thickness: inch(8), height: inch(storeyIn - 3 - 34), values: { mark }, from: at(18, y), to: at(30, y) });
+    }
+
+    // 2. Three partitions tied to Level 2, 10 in. under it.
+    const partition = (mark: string, x: number) =>
+      building.wall(ctx, { id: `gap-${mark.toLowerCase()}`, level: l1, thickness: inch(4.875), topLevel: l2, topOffset: inch(-10), values: { mark }, from: at(x, 1), to: at(x, 11) });
+    const ids = [partition("P-1", 2), partition("P-2", 12), partition("P-3", 24)];
+
+    // 3. The junctions check: P-1 is 2 in. short of the slab and P-2 10 in. short of the roof; P-3 is under the tee.
+    const before = checks.clashReport(ctx, { ids, involving: true, types: ["junctions"], detail: "full" });
+    ctx.report("Before: tops tied to Level 2", before);
+
+    // 4. The same rule alone, with a project allowance of 3 in.: only P-2's 10 in. slot is left.
+    const allowance = checks.clashes(ctx, { onlyRules: [RULE], ids, involving: true, ruleParams: { [RULE]: { min_gap_in: 3 } } });
+    ctx.report("With a 3 in. allowance", allowance.map((f) => f.message));
+
+    // 5. Attach P-1's and P-2's tops to the structure above: each runs up to the face it was short of.
+    for (const id of ids.slice(0, 2)) {
+      const wall = ctx.model.get(id);
+      if (wall.kind !== "wall") throw new Error(`Expected wall ${id}.`);
+      ctx.edit({
+        type: "set_element_placement", elementId: id,
+        placement: {
+          kind: "line", levelId: l1, start: wall.start, end: wall.end, startOffsetMm: 0, endOffsetMm: 0,
+          lateral: "center", vertical: "bottom", topSurface: { to: "structure" },
+        },
+      });
+    }
+    const after = checks.clashReport(ctx, { ids, involving: true, types: ["junctions"], detail: "full" });
+    ctx.report("After: tops attached to the structure above", after);
+    ctx.label("Find partition tops short of the slab or roof over them, and attach them");
   },
 });
 ```

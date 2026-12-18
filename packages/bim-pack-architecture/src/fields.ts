@@ -1,4 +1,4 @@
-import { boundsRooms, OPENING_VOID_ROW, polygonAreaAndCentroid, type BimElement, type FieldProvider, type FieldWriter, type Vec2 } from "@permitzip/bim-kernel";
+import { boundsRooms, OPENING_VOID_ROW, measuredPlanRings, type BimElement, type FieldProvider, type FieldWriter, type Vec2 } from "@permitzip/bim-kernel";
 import { treatmentRow } from "./acoustic-treatment";
 import { ARCHITECTURE_CLASSES } from "./classes";
 import { resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
@@ -21,9 +21,9 @@ const textOrNull = (v: string | null | undefined): string | null => (v === undef
 const dist = (a: Vec2, b: Vec2): number => Math.hypot(b.x - a.x, b.y - a.y);
 
 /** Plan area less its holes, the same figure as the slab's qto.area. */
-function slabNetAreaM2(el: Extract<BimElement, { kind: "slab" }>): number {
-  const holes = el.placement?.kind === "area" ? (el.placement.holes ?? []) : [];
-  return Math.abs(polygonAreaAndCentroid(el.outline, holes).areaMm2) / MM2_PER_M2;
+function slabNetAreaM2(el: Extract<BimElement, { kind: "slab" }>): number | null {
+  const plan = measuredPlanRings(el);
+  return plan ? plan.netAreaMm2 / MM2_PER_M2 : null;
 }
 
 const mmLength = (path: string, label: string, classes: readonly string[], read: (el: BimElement) => number | null, writer: FieldWriter = locked("Edit it in the model.")): Field => ({

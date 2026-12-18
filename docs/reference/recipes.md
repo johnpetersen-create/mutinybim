@@ -356,6 +356,18 @@ Capture count, length and area from one calibrated PDF page as evidence separate
 
 Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `documents.takeoffSchedule`
 
+## No sheet values typed into generators
+
+Task: sheet values
+
+Mark a script built from sheets // @sheet-values A-101: the check flags nonzero numeric literals.
+
+1. Take each size from a read: a reviewed reference measurement, ctx.read, the model, or a parameter.
+2. A value not on a sheet yet carries // ASSUMED: <its source> on its line.
+3. Check and preview warn about other nonzero literals. They recognize direct model lookups and label or number selectors. Confirm the pinned read and revision independently.
+
+Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `building.walls`
+
 ## Beam concrete volume
 
 Task: beam concrete volume

@@ -41,6 +41,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Open ends and connector dispositions": { stage: "check" },
   "Imports": { stage: "exchange" },
   "PDF reference measurements and quantity handoff": { stage: "exchange", access: "app_and_script" },
+  "No sheet values typed into generators": { stage: "check" },
   "IFC export": { stage: "exchange" },
   "IFC import (app step)": { stage: "exchange", access: "app" },
   "Calculations": { stage: "check" },

@@ -180,7 +180,9 @@ import { showcaseOpeningSills } from "./showcase-opening-sills";
 import { showcaseWallTops } from "./showcase-wall-tops";
 import { showcasePrecastBearing } from "./showcase-precast-bearing";
 import { showcaseDoubleTeeTroughs } from "./showcase-double-tee-trough";
+import { showcaseWallHeadGap } from "./showcase-wall-head-gap";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
+import { showcaseDeckLoop, showcaseDeckLoopSheet } from "./showcase-deck-loop";
 import { showcaseWaterFeatures, showcaseWaterFeaturesSheet } from "./showcase-water-features";
 import { showcaseProjectMaterials, showcaseProjectMaterialsSheet } from "./showcase-project-materials";
 import { showcaseProFormaMassing, showcaseProFormaSheet } from "./showcase-pro-forma";
@@ -6992,6 +6994,14 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it." }] },
     ],
   }]);
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-g025-sheet-values", ownerId: "sheet-g025-title", at: { x: 28, y: 162 }, width: 290, textSize: 3.9,
+    paragraphs: [
+      { runs: [{ text: "CHECK A GENERATOR AGAINST ITS SHEETS", bold: true }] },
+      { runs: [{ text: "Run sheet-values, then remove its ASSUMED comment and check again to see the typed 28 mm margin flagged." }] },
+      { runs: [{ text: "Add M-999 to the @sheet-values line and check again to see an unread sheet flagged." }] },
+    ],
+  }]);
   const reviewedAtRev = m.revision;
   m = runCmds(m, [
     {
@@ -7566,8 +7576,12 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcasePrecastBearing());
   // S-603: jet fans in double tee troughs, clash-tested by the tees' section.
   m = runCmds(m, showcaseDoubleTeeTroughs());
+  // A-202: partitions whose tops stop short of the slab or flat roof over them (wall-top-structure-gap).
+  m = runCmds(m, showcaseWallHeadGap());
   m = runCmds(m, showcaseBuildingCodeGarage());
   m = runCmds(m, showcaseBuildingCodeSheet(m));
+  m = runCmds(m, showcaseDeckLoop());
+  m = runCmds(m, showcaseDeckLoopSheet());
   // A-1095: a pool and a pond, each a basin floor with a water slab at its water line (civil water materials).
   m = runCmds(m, showcaseWaterFeatures());
   m = runCmds(m, showcaseWaterFeaturesSheet());

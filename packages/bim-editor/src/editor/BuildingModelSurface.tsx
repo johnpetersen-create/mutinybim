@@ -979,9 +979,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   useEffect(() => {
     // The hub and part workspace also cover the project renderer completely.
     const is2d = showDrawing || scheduleGridOpen || open.kind === 'hub'
-    viewer?.setPaused(is2d || partPage)
     const session = sessionRef.current
     if (!session) return
+    session.setCanvasCovered(is2d || partPage)
     session.set2dDrawingActive(is2d)
     if (!is2d) {
       if (awaitingInitialViewRestore) return

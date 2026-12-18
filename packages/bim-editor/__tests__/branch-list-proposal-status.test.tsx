@@ -126,6 +126,30 @@ describe('Branch menu: every branch, with its status', () => {
     expect(screen.queryByText(/awaiting approval/i)).toBeNull()
   })
 
+  it('drops the unchanged Main message when another session merges some or all of the branch', () => {
+    const { rerender } = render(<BranchBanner branch={PROPOSED} onBackToMain={() => {}} />)
+    const banner = screen.getByRole('status')
+    expect(banner).toHaveTextContent('Main is not changed.')
+
+    rerender(<BranchBanner branch={PROPOSED} onBackToMain={() => {}} proposal={{ id: 'p', status: 'partly_merged' }} />)
+    expect(banner).toHaveTextContent('Partly merged')
+    expect(banner).not.toHaveTextContent('Main is not changed.')
+
+    rerender(<BranchBanner branch={{ ...PROPOSED, state: 'merged' }} onBackToMain={() => {}} />)
+    expect(banner).toHaveTextContent('This branch was merged. Start a new branch to keep working.')
+    expect(banner).not.toHaveTextContent('Main is not changed.')
+    expect(within(banner).getByRole('button', { name: 'Back to Main' })).toBeInTheDocument()
+  })
+
+  it('keeps the branch origin separate from the merge destination and preserves closed branch guidance', () => {
+    const { rerender } = render(<BranchBanner branch={{ ...MERGED, parentBranchId: 'team' }} parentName="Coordination" onBackToMain={() => {}} />)
+    expect(screen.getByText('Branch: UPS feeders (from “Coordination” version 10).')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('This branch was merged.')
+    rerender(<BranchBanner branch={CLOSED} onBackToMain={() => {}} />)
+    expect(screen.getByRole('status')).toHaveTextContent('Main is not changed.')
+    expect(screen.getByRole('status')).toHaveTextContent('This branch was closed.')
+  })
+
   it('the branch banner says the merge waits and opens the proposal', () => {
     const onReview = jest.fn()
     render(<BranchBanner branch={PROPOSED} onBackToMain={() => {}} proposal={{ id: 'p', status: 'open', review: 'waiting' }} onReviewProposal={onReview} />)

@@ -547,6 +547,8 @@ function touchedIds(written: readonly ElementId[], change: TouchedRecord): Eleme
 
 export class ModelSession {
   viewer: ModelViewer3D | null = null
+  private canvasCovered = false
+  private waitingForContent = false
   private client: SyncClient | null = null
   private socket: WebSocket | null = null
   private accepted: ModelState | null = null
@@ -835,13 +837,27 @@ export class ModelSession {
     this.viewer?.setColors(colors)
   }
 
+  /** A covered canvas stays paused even when the first snapshot arrives. */
+  setCanvasCovered(covered: boolean): void {
+    this.canvasCovered = covered
+    this.viewer?.setPaused(covered || this.waitingForContent)
+  }
+
+  private firstContentReady(): void {
+    if (!this.waitingForContent) return
+    this.waitingForContent = false
+    this.viewer?.setPaused(this.canvasCovered)
+  }
+
   private createViewer(viewerModule: ViewerModule): ModelViewer3D {
-    return new viewerModule.ModelViewer3D(this.container, {
+    const viewer = new viewerModule.ModelViewer3D(this.container, {
       workerUrl: '/api/building-model/fragments-worker',
       visualAssetDecoderConfig: this.visualAssetDecoderConfig,
       onStats: (stats) => this.events.onStats(stats),
       colors: this.viewerColors,
     })
+    if (this.waitingForContent || this.canvasCovered) viewer.setPaused(true)
+    return viewer
   }
 
   async open(config: SessionConfig): Promise<void> {
@@ -865,6 +881,9 @@ export class ModelSession {
     this.ratedRoutes = ratedRoutes
     this.viewerModule = viewerModule
     this.syncModule = sync
+    // Avoid rendering an empty scene during the handshake. A linked or
+    // standalone canvas can show useful content without an authored model.
+    this.waitingForContent = !!(this.authority ?? config.authority) && config.references.length === 0
     try {
       this.viewer = this.createViewer(viewerModule)
       this.viewer.setDisplayContext(this.displayContext)
@@ -1061,6 +1080,7 @@ export class ModelSession {
         }
         this.referenceLabels.set(ref.id, ref.label)
         this.referenceInfo.set(ref.id, ref)
+        this.firstContentReady()
         this.events.onReferenceLoaded({ ...info, bytes: byteLength })
         void this.loadUnplaced(ref)
       } finally {
@@ -1612,6 +1632,7 @@ export class ModelSession {
     if (!this.is2dDrawingActive) {
       this.viewer?.setAuthored(this.accepted, shown)
     }
+    this.firstContentReady()
     this.events.onModel(this.accepted, shown, this.changedSinceLastModel(shown))
     if (this.selectedId) {
       const element = (this.preview ?? this.view).elements[this.selectedId]

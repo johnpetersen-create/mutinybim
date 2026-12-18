@@ -127,6 +127,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     // Match by GlobalId. A tee that vanished or was replaced by a box must fail even if another mesh took its place.
     const meshes = beams(model).filter((b) => b.classId === "struct.beam_precast");
     expect(meshes.map((b) => b.id).sort()).toEqual([
+      "a202-dt", // A-202's 12DT34 over a partition.
       "ramp-dt-1", "ramp-dt-2", "ramp-sp-n", "ramp-sp-s",
       "s501-dt1", "s501-dt2", "s501-dt3", "s501-it1", "s501-lb1", "s501-sp1", "s501-sp2",
       "s603-dt-a", "s603-dt-b",
@@ -140,7 +141,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     }
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 74, linked: [] });
     // The tie beams come back as precast beams: the importer reads the catalogue section they name.
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 13 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 14 }] });
     for (const el of level) {
       const got = of(el);
       if (got?.kind !== "beam") throw new Error(`${el.id} did not come back as a beam`);

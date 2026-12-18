@@ -35,7 +35,7 @@ export interface BranchBannerProps {
   readonly onReviewProposal?: () => void
 }
 
-/** Embedded branch controls and expanded warnings: which branch, where it came from, that Main is untouched, and primary branch actions. */
+/** Embedded branch controls and expanded warnings: branch origin, current status and available actions. */
 export function BranchBanner({
   branch,
   parentName = 'Main',
@@ -52,6 +52,7 @@ export function BranchBanner({
   onReviewProposal,
 }: BranchBannerProps) {
   const ended = branch.state === 'merged' || branch.state === 'closed'
+  const hasLandedChanges = branch.state === 'merged' || proposal?.status === 'partly_merged'
   const shownConflicts = rebaseConflict?.conflicts.slice(0, 5) ?? []
   const hiddenCount = rebaseConflict ? Math.max(0, rebaseConflict.conflicts.length - shownConflicts.length) : 0
   const hasProposeMerge = !ended && Boolean(proposeMergeAction || onProposeMerge)
@@ -60,7 +61,8 @@ export function BranchBanner({
     <Alert role="status" aria-live="polite">
       <GitBranchIcon aria-hidden />
       <AlertTitle>
-        Branch: {branch.name} (from {parentName === 'Main' ? '' : `“${parentName}” `}version {branch.baseRevision}). Main is not changed.
+        Branch: {branch.name} (from {parentName === 'Main' ? '' : `“${parentName}” `}version {branch.baseRevision}).
+        {!hasLandedChanges && ' Main is not changed.'}
       </AlertTitle>
       {ended ? (
         <AlertDescription>

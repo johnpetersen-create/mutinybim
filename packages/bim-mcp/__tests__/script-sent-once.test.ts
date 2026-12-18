@@ -19,7 +19,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { allKitRecipes, KIT_EXAMPLES, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
+import { allKitRecipes, formatKitNamespaceLine, kitNamespaceCatalog, KIT_EXAMPLES, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
 import { KEPT_SCRIPT_ID, KEPT_SCRIPT_KEEP_MS, LOCAL_SCHEMAS, SCRIPT_EXPIRED_WORDS, createBimToolServer, type BimToolHost } from "@permitzip/bim-mcp";
 import { createLocalHost, startInMemoryModelServer, starterModel, type LocalHostOptions, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
@@ -398,6 +398,17 @@ describe("script-sent-once", () => {
     expect(index.tasks[task]).toBe(name);
   });
 
+  it("retains namespace counts with verified synonyms when no shorter title word is available", () => {
+    const task = "floor area";
+    const name = "Measure the net surface after openings";
+    const index = { tasks: { [task]: name }, kit: ["frame (4): beams"], examples: ["slab", "deck"] };
+    const wanted = { ...index, tasks: { [task]: "cutouts" } };
+    const recipes = [{ task, name, topics: ["floor", "void", "X0", "GFA", "cutouts"] }];
+    const resolve = (topic: string) => topic === "void" ? "Different recipe" : name;
+    expect(compactReferenceHints(index, ["frame"], resolve, JSON.stringify(wanted).length + 1, recipes)).toEqual(wanted);
+    expect(index.tasks[task]).toBe(name);
+  });
+
   it("keeps growing example lists by using verified recipe tags without redirecting a shared task", () => {
     const task = "recheck all revisions";
     const name = "Recheck all revisions after changes";
@@ -527,6 +538,12 @@ describe("script-sent-once", () => {
     expect(fullExample).toMatchObject({ example: featured.name, title: featured.title, builds: featured.builds, source: featured.source });
     // Top-level kit lines summarize every namespace dynamically ("routes (20): duct, ..."), O(namespaces).
     expect(index.kit).toEqual(expect.arrayContaining([expect.stringMatching(/^routes \(\d+\): /), expect.stringMatching(/^documents \(\d+\): /)]));
+    // A compact namespace still advertises a real topic or function.
+    // All top-level names stay available even with no namespace.
+    for (const [i, entry] of kitNamespaceCatalog(1).entries()) {
+      const allowed = [formatKitNamespaceLine(entry), ...entry.names.map((name) => formatKitNamespaceLine({ ...entry, topics: [name] }))];
+      expect(allowed).toContain((index.kit as string[])[i]);
+    }
     expect(String(index.send_once)).toContain("script_id");
 
     // Progressive namespace drill-down: large namespaces return compact name+summary; namespace+search narrows to full examples.

@@ -77,6 +77,27 @@ test('a branch with nothing to flag says so', async () => {
   expect(await screen.findByTestId('propose-merge-checks-clean')).toHaveTextContent('No findings')
 })
 
+test('a removal alone needs manual review and has no clean result for any check', async () => {
+  const { model } = branchModel()
+  open(model, ['removed-wall'])
+  await screen.findByTestId('propose-merge-checks-words')
+  const panel = screen.getByTestId('propose-merge-checks')
+  expect(panel).toHaveTextContent('Review removals')
+  expect(screen.queryByTestId('propose-merge-checks-clean')).toBeNull()
+  expect(screen.queryByRole('list', { name: 'Checks' })).toBeNull()
+  expect(screen.getByTestId('propose-merge-propose')).toBeEnabled()
+})
+
+test('a removal alongside checked work keeps the actual findings visible', async () => {
+  const { model, changed } = branchModel()
+  open(model, [...changed, 'removed-wall'])
+  await screen.findByTestId('propose-merge-checks-words')
+  const panel = screen.getByTestId('propose-merge-checks')
+  expect(panel).toHaveTextContent('Review removals')
+  expect(panel).toHaveTextContent(/\d+ errors?/)
+  expect(screen.getByTestId('propose-merge-check-sheet')).toHaveTextContent('M-711')
+})
+
 test('reports incomplete checks when Print Proof fails without blocking proposal review', async () => {
   const { model } = branchModel()
   const broken = { ...model, elements: { ...model.elements, 'sheet-long': { ...model.elements['sheet-long'], viewIds: null } } } as unknown as ModelState

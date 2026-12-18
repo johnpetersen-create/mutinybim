@@ -2,6 +2,7 @@ export * from "./types";
 export * from "./store";
 export * from "./geometry";
 export * from "./display-units";
+export { lengthLabelText, type LengthLabel } from "./length-label";
 export * from "./model";
 export type { StoryRead } from "./story-reads";
 export * from "./topology";
@@ -353,7 +354,7 @@ export * from "./sightline";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
 export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
 export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";
-export { roundBore } from "./placement/area-holes";
+export { areaRingsProblem, roundBore } from "./placement/area-holes";
 export { planAreaCoverage, type PlanAreaCoverage } from "./placement/plan-coverage";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
 export * from "./view-atmosphere";

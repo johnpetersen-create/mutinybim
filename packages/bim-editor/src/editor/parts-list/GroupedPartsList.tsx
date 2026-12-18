@@ -160,10 +160,10 @@ function TypeRow({ entry, selected, onSelect, onOpenEditor, canEdit }: { entry: 
           onClick={onSelect}
           onDoubleClick={onOpenEditor}
           aria-pressed={selected}
-          title="Click to place. Double-click to open in the part editor."
+          title={canEdit ? why ?? 'Click to place. Double-click to open in the part editor.' : 'Select this part.'}
           data-testid={`part-type-${entry.typeId}`}
         >
-          <PartPreview definition={entry.definition} className="h-11 w-14 shrink-0" />
+          <PartPreview definition={entry.definition} className="h-11 w-14 shrink-0 @max-[196px]/parts:hidden" />
           <ItemContent className="min-w-0 break-words">
             <ItemTitle className="text-xs">{entry.definition.typeName}</ItemTitle>
             {origin && <ItemDescription className="text-xs">{origin}</ItemDescription>}

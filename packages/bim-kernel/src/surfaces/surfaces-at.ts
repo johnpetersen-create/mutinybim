@@ -8,7 +8,7 @@ import { spaceAt } from "../spaces/space-index";
 import { hostSupport, partBaseMm } from "../spatial";
 import { recordsOfKinds } from "../store";
 import type { BimElement, ElementId, Level, ModelState, Vec2 } from "../types";
-import { faceHoldsUp, surfaceFaceKinds, surfaceFaceRow, type SurfaceFaceRow } from "./faces";
+import { faceHoldsUp, surfaceFaceKinds, surfaceFaceRow, type FacePair, type SurfaceFaceRole, type SurfaceFaceRow } from "./faces";
 
 /**
  * What is under and over a point (ROADMAP S3, NEXT-BATCH 5b-4): the floor or
@@ -278,6 +278,48 @@ function faceOrigin(f: NativeFace): SurfaceOrigin {
   return { kind: "element", id: f.el.id, name: `${f.row.label.toLowerCase()} ${f.el.id}`, elementKind: f.el.kind };
 }
 
+/** Our faced elements over a plan point with their faces there, leaving out a slab where the point is in one of its openings. */
+function* nativeFacesAt(model: Pick<ModelState, "elements">, point: Vec2): Generator<{ readonly f: NativeFace; readonly face: FacePair }> {
+  for (const f of nativeFaceGrid(model).at(point)) {
+    if (f.el.kind === "slab" && inSlabOpening(f.el, point)) continue;
+    const face = f.row.faceAt(f.el, model.elements, point);
+    if (face) yield { f, face };
+  }
+}
+
+/** The structure over a point as `surfacesAt` finds it in this model: the face, what it is and the element that offers it. */
+export interface StructureAbove {
+  /** Model elevation of its underside at the point, mm. */
+  readonly elevationMm: number;
+  readonly source: SurfaceOrigin;
+  readonly element: BimElement;
+  /** What its underside is to what is under it (`kernel.surface_face`). */
+  readonly role: SurfaceFaceRole;
+}
+
+/**
+ * The lowest underside over a plan point among this model's slabs, roofs and
+ * decks that don't hold up what stands at `probeMm` (outside slab openings):
+ * the face a top bound to `structure` runs to (`placement/surface-bind.ts`),
+ * and `surfacesAt`'s `structureAbove` when no linked model is read.
+ * Filter candidate faces before choosing the lowest, so an excluded surface
+ * cannot hide another one over the same point.
+ */
+export function structureAboveAt(
+  model: Pick<ModelState, "elements">,
+  point: Vec2,
+  probeMm: number,
+  include?: (element: BimElement) => boolean,
+): StructureAbove | null {
+  let best: StructureAbove | null = null;
+  for (const { f, face } of nativeFacesAt(model, point)) {
+    if (include && !include(f.el)) continue;
+    if (faceHoldsUp(f.row.role, face, probeMm, STAND_TOLERANCE_MM)) continue;
+    if (!best || face.underside < best.elevationMm) best = { elevationMm: face.underside, source: faceOrigin(f), element: f.el, role: f.row.role };
+  }
+  return best;
+}
+
 function levelById(model: ModelState, id: ElementId | undefined): Level | null {
   if (!id) return null;
   const el = model.elements[id];
@@ -338,10 +380,7 @@ export function surfacesAt(model: ModelState, target: SurfacesTarget, linked: re
   let nativeRoof: Candidate | null = null;
   /** One of our roofs the probe is set in (its base between the roof's underside and top): the roof it stands on, even under a stated host. */
   let roofSetIn: Candidate | null = null;
-  for (const f of nativeFaceGrid(model).at(point)) {
-    if (f.el.kind === "slab" && inSlabOpening(f.el, point)) continue;
-    const face = f.row.faceAt(f.el, model.elements, point);
-    if (!face) continue;
+  for (const { f, face } of nativeFacesAt(model, point)) {
     const source = faceOrigin(f);
     const isRoof = f.row.role === "roof";
     // A roof holds what is set from its underside up (its level's datum), so a unit placed on the roof's level stands on it.
