@@ -346,6 +346,36 @@ describe("kept sets an export can trust", () => {
     expect(after.report.warnings.filter((w) => w.startsWith(`${wall.id}: 2 sizes kept from its imported file left out (Unconnected Height, Area)`))).toHaveLength(1);
   });
 
+  it("removes a nested size after resizing a wall and keeps its sibling label on re-import", () => {
+    const text = wallWithSet("Pset_Nested", (f) => {
+      const width = f.add("IFCPROPERTYSINGLEVALUE", "'NestedWidth',$,IFCLENGTHMEASURE(200.),$");
+      const label = f.add("IFCPROPERTYSINGLEVALUE", "'Finish',$,IFCLABEL('Paint'),$");
+      const inner = f.add("IFCCOMPLEXPROPERTY", `'Inner',$,'Panel',(#${width},#${label})`);
+      return [f.add("IFCCOMPLEXPROPERTY", `'Outer',$,'Assembly',(#${inner})`)];
+    });
+    const model = landedFrom(text);
+    const wall = only(model, "wall");
+    const before = exportIfc({ model, project: PROJECT, timeStamp: STAMP });
+    expect(before.text).toContain("'NestedWidth'");
+    expect(before.report.warnings.join("\n")).not.toContain("NestedWidth");
+
+    const edited = withUpgradePolicy(() => true, () => executeCommand(model, { type: "set_element_thickness", elementIds: [wall.id], thicknessMm: 300 }));
+    if (!edited.ok) throw new Error(JSON.stringify(edited.error));
+    const after = exportIfc({ model: edited.model, project: PROJECT, timeStamp: STAMP });
+    expect(after.report.warnings.filter((w) => w.includes("1 size kept from its imported file left out (NestedWidth)"))).toHaveLength(1);
+    expect(after.text).not.toContain("'NestedWidth'");
+    expect(prop(keptOfWall(after.text), "Pset_Nested", "Outer")).toEqual({
+      kind: "complex", usage: "Assembly",
+      properties: [{
+        name: "Inner",
+        value: {
+          kind: "complex", usage: "Panel",
+          properties: [{ name: "Finish", value: { kind: "single", value: "Paint", measure: "IFCLABEL" } }],
+        },
+      }],
+    });
+  });
+
   it("a property set and a quantity set of the same name each get their own GlobalId, and the element stays in the file", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);

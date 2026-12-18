@@ -357,8 +357,10 @@ function withoutSizeProperties(props: readonly IfcKeptProperty[], left: string[]
   const out: IfcKeptProperty[] = [];
   for (const p of props) {
     if (p.value.kind === "complex") {
+      // Removing a nested size can leave the number of direct children unchanged.
+      const before = left.length;
       const inner = withoutSizeProperties(p.value.properties, left);
-      if (inner.length > 0) out.push(inner.length === p.value.properties.length ? p : { ...p, value: { ...p.value, properties: inner } });
+      if (inner.length > 0) out.push(left.length === before ? p : { ...p, value: { ...p.value, properties: inner } });
     } else if (isSize(p.value)) left.push(p.name);
     else out.push(p);
   }
